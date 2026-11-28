@@ -96,6 +96,25 @@ def safe_file_in_workspace(path: Path, workspace_root: Path) -> bool:
         return False
 
 
+def find_existing_scaffold(
+    output_path: Path,
+    framework: str,
+    name: str,
+) -> Optional[Path]:
+    base = (
+        output_path.parent.parent
+        if framework == "prisma" else output_path.parent
+    )
+    pattern = (
+        f"*_{name}"
+        if framework == "prisma"
+        else f"*_{name}{output_path.suffix}"
+    )
+    if not base.is_dir():
+        return None
+    return next(iter(sorted(base.glob(pattern))), None)
+
+
 def _validate_regular_file(path: Path, value: os.stat_result) -> None:
     if not stat.S_ISREG(value.st_mode):
         raise UnsafeFileError(f"目标不是普通文件: {path}")

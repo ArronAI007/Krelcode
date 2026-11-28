@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import (
@@ -291,6 +292,8 @@ class HarnessRuntimeFacade:
                 self.task_runtime.record_resumed(self._query.task_id)
             return
         if isinstance(event, ContextCheckpointCreated):
+            pending = _pending_side_effect_ids(
+                self.task_runtime.inspect(self._query.task_id))
             checkpoint = RuntimeCheckpointRef(
                 checkpoint_id=event.checkpoint_id,
                 kind="context",
@@ -298,8 +301,15 @@ class HarnessRuntimeFacade:
                 turn_id=event.turn_id or self._query.turn_id,
                 task_id=self._query.task_id,
                 digest=event.history_hash,
+                safe_to_resume=not pending,
+                state_snapshot_id=self.task_runtime.state_ref(
+                    self._query.task_id).state_id,
+                pending_side_effects=pending,
+                created_at=time.time(),
             )
         elif isinstance(event, CompactCheckpointCreated):
+            pending = _pending_side_effect_ids(
+                self.task_runtime.inspect(self._query.task_id))
             checkpoint = RuntimeCheckpointRef(
                 checkpoint_id=event.checkpoint_id,
                 kind="compact",
@@ -307,6 +317,11 @@ class HarnessRuntimeFacade:
                 turn_id=self._query.turn_id,
                 task_id=self._query.task_id,
                 digest=event.summary_digest,
+                safe_to_resume=not pending,
+                state_snapshot_id=self.task_runtime.state_ref(
+                    self._query.task_id).state_id,
+                pending_side_effects=pending,
+                created_at=time.time(),
             )
         else:
             return
@@ -494,6 +509,7 @@ class HarnessRuntimeFacade:
         agent_contract: Optional[AgentContract] = None,
         task_id: str = "",
         parent_task_id: str = "",
+        session_id: str = "",
         idempotency_key: str = "",
         call_id: str = "",
         continuation: Optional[TaskContinuation] = None,
@@ -511,6 +527,7 @@ class HarnessRuntimeFacade:
             agent_contract=agent_contract,
             task_id=task_id,
             parent_task_id=parent_task_id,
+            session_id=session_id or self._session_id,
             idempotency_key=idempotency_key,
             call_id=call_id,
             continuation=continuation,
@@ -680,7 +697,7 @@ class HarnessRuntimeFacade:
         if self.is_running:
             raise RuntimeError("已有任务正在运行")
         self._query = await self.query_engine.recover(
-            task_id, detach=detach)
+            task_id, detach=detach, session_id=self._session_id)
         self._task = self._query.task
         return self._query
 
@@ -731,6 +748,16 @@ class HarnessRuntimeFacade:
         except KeyError:
             return False
         return True
+
+
+def _pending_side_effect_ids(state: RuntimeTaskState) -> tuple[str, ...]:
+    return tuple(
+        item.effect_id for item in state.side_effects
+        if SideEffectStatus(item.status) in {
+            SideEffectStatus.PENDING,
+            SideEffectStatus.UNKNOWN,
+        }
+    )
 
 
 # Public compatibility name retained while callers migrate to the explicit

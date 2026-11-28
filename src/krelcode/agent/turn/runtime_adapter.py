@@ -59,6 +59,19 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         )
         self._loop.services.core.tool_context.runtime = runtime
 
+    def bind_call_context(
+        self,
+        call_id: str,
+        *,
+        task_id: str = "",
+        parent_task_id: str = "",
+    ) -> None:
+        self._loop.bind_call_context(
+            call_id,
+            task_id=task_id,
+            parent_task_id=parent_task_id,
+        )
+
     def bind_runtime_identity(self, identity: RuntimeIdentity) -> None:
         principal = _RuntimePrincipal(identity)
         self._loop.services.core.tool_context.principal = principal

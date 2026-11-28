@@ -20,8 +20,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ...core.redact import redact_obvious_secrets
-from ...contracts.tool import ToolContext
-from krelcode.contracts.tool import ToolResult, ToolTier
+from ...contracts.tool import ToolContext, ToolResult, ToolTier
 from ..paths import (
     FileChangedError,
     PathOutsideWorkspaceError,
@@ -29,7 +28,7 @@ from ..paths import (
     atomic_write_text,
     read_text_file_with_snapshot,
     resolve_in_workspace,
-    safe_file_in_workspace,
+    safe_file_in_workspace, find_existing_scaffold,
 )
 from ..prompt import ToolPromptExample
 from ...core.secret_guard import classify_secret_path
@@ -367,8 +366,9 @@ rolling back a scaffold still requires a separately approved run_command.
             path_value = str(args.get("path") or "").strip()
             output_path, content, note = _build_migration_scaffold(
                 ctx, framework, name, path_value, discovery)
-            if output_path.exists():
-                return ToolResult(content=f"迁移文件已存在: {output_path}", is_error=True)
+            if (existing := find_existing_scaffold(
+                    output_path, framework, name)) is not None:
+                return ToolResult(content=f"迁移文件已存在: {existing}", is_error=True)
             atomic_write_text(output_path, content)
             return ToolResult(
                 content=(

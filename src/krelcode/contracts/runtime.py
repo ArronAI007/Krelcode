@@ -162,11 +162,34 @@ class RuntimeCheckpointRef:
     task_id: str = ""
     digest: str = ""
     path: str = ""
+    safe_to_resume: bool = True
+    state_snapshot_id: str = ""
+    idempotency_key: str = ""
+    environment_digest: str = ""
+    pending_side_effects: tuple[str, ...] = ()
+    created_at: float = 0.0
     metadata: Mapping[str, object] = dataclass_field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "checkpoint_id", str(self.checkpoint_id or ""))
         object.__setattr__(self, "kind", str(self.kind or "context"))
+        for name in (
+            "session_id", "turn_id", "task_id", "digest", "path",
+            "state_snapshot_id", "idempotency_key", "environment_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(self, "safe_to_resume", bool(self.safe_to_resume))
+        object.__setattr__(
+            self,
+            "pending_side_effects",
+            tuple(dict.fromkeys(
+                text for item in self.pending_side_effects
+                if (text := str(item).strip())
+            )),
+        )
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at or 0.0)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -258,6 +281,8 @@ class RuntimeTask:
     task_id: str = ""
     parent_task_id: str = ""
     root_task_id: str = ""
+    origin_session_id: str = ""
+    call_id: str = ""
     idempotency_key: str = ""
     creator: str = ""
     executor: str = ""
@@ -267,8 +292,8 @@ class RuntimeTask:
 
     def __post_init__(self) -> None:
         for name in (
-            "task_id", "parent_task_id", "root_task_id", "idempotency_key",
-            "creator", "executor",
+            "task_id", "parent_task_id", "root_task_id", "origin_session_id",
+            "call_id", "idempotency_key", "creator", "executor",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -507,6 +532,14 @@ class HarnessTurnControlPort(Protocol):
     def shell_jobs(self) -> object | None: ...
 
     def bind_session(self, session_id: Optional[str]) -> None: ...
+
+    def bind_call_context(
+        self,
+        call_id: str,
+        *,
+        task_id: str = "",
+        parent_task_id: str = "",
+    ) -> None: ...
 
     def bind_runtime_identity(self, identity: RuntimeIdentity) -> None: ...
 

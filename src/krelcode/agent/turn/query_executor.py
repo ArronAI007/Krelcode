@@ -1,0 +1,64 @@
+"""Runtime executor binding Call, Session and Task identities to one turn."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from krelcode.contracts.runtime import (
+    HarnessTurnControlPort,
+    RuntimeContinuationPort,
+    RuntimeTask,
+    RuntimeTaskExecutorPort,
+)
+
+
+class LoopTurnExecutor(RuntimeTaskExecutorPort):
+    """Adapt the semantic Agent turn to a runtime task executor."""
+
+    def __init__(
+        self,
+        turn: HarnessTurnControlPort,
+        continuation: Optional[RuntimeContinuationPort] = None,
+        *,
+        call_id: str = "",
+        session_id: str = "",
+    ) -> None:
+        self.turn = turn
+        self.continuation = continuation
+        self.call_id = call_id
+        self.session_id = session_id
+
+    async def execute(self, task: RuntimeTask) -> str:
+        self.turn.bind_session(
+            self.session_id or task.origin_session_id or None)
+        self.turn.bind_call_context(
+            self.call_id or task.call_id,
+            task_id=task.task_id,
+            parent_task_id=task.parent_task_id,
+        )
+        self.turn.bind_runtime_identity(task.identity)
+        self.turn.validate_harness_release(task.harness_release)
+        self.turn.validate_sandbox_binding(task.sandbox)
+        if task.resume_from is not None:
+            if self.continuation is None:
+                raise RuntimeError(
+                    "Runtime task 要求恢复 checkpoint，但 ContinuationPort 未配置")
+            self.continuation.resume(task.resume_from)
+        try:
+            return await self.turn.run_turn(
+                task.message,
+                images=list(task.images) or None,
+                turn_id=task.turn_id,
+                tool_allowlist=(
+                    list(task.tool_allowlist)
+                    if task.tool_allowlist is not None else None
+                ),
+                reminder_ids=list(task.reminder_ids) or None,
+                application_request=task.application,
+                agent_contract=task.agent_contract,
+            )
+        finally:
+            self.turn.bind_call_context("")
+
+
+__all__ = ["LoopTurnExecutor"]

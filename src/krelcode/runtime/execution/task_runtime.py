@@ -31,8 +31,7 @@ from krelcode.contracts.task_lifecycle import (
     SideEffectStatus,
     TaskErrorClass,
     TaskErrorInfo,
-    TaskRecoveryCheck,
-    TaskRecoveryDecision,
+    TaskRecoveryCheck, TaskRecoveryDecision,
     TaskRecoveryVerifierPort,
     TaskResultLocation,
     classify_task_error,
@@ -46,7 +45,7 @@ from .task_state_store import (
 from .task_events import LocalTaskEventJournal
 from .task_errors import RuntimeSideEffectRecoveryRequired, RuntimeTaskConflict, RuntimeTaskRecoveryBlocked, RuntimeTaskTimeout
 from .task_handle import LocalRuntimeTaskHandle
-from .task_state_control import TaskStateControlMixin
+from .task_state_control import TaskStateControlMixin, unsafe_checkpoint_recovery
 from .task_identity import task_request_digest
 
 class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
@@ -655,9 +654,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         state: RuntimeTaskState,
     ) -> TaskRecoveryDecision:
         continuation = state.continuation or task.continuation
+        if (unsafe := unsafe_checkpoint_recovery(
+                task_id, state.checkpoint, continuation)) is not None:
+            return unsafe
         if self.recovery_verifier is not None:
-            return await self.recovery_verifier.verify(
-                task, state, continuation)
+            return await self.recovery_verifier.verify(task, state, continuation)
         checks: list[TaskRecoveryCheck] = []
         if not task.message and not task.application.goal:
             checks.append(TaskRecoveryCheck(

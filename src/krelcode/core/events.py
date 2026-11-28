@@ -30,6 +30,9 @@ class RunStarted(AgentEvent):
     user_input: str
     turn_id: str = ""
     session_id: str = ""
+    task_id: str = field(default="", compare=False)
+    parent_task_id: str = field(default="", compare=False)
+    call_id: str = field(default="", compare=False)
     application: Mapping[str, object] = field(default_factory=dict, compare=False)
     agent_contract: Mapping[str, object] = field(
         default_factory=dict, compare=False)

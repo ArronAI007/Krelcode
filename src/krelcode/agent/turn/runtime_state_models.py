@@ -164,6 +164,9 @@ class TurnRuntimeState:
     turn_counter: Iterator[int] = field(default_factory=lambda: count(1))
     direct_counter: Iterator[int] = field(default_factory=lambda: count(1))
     current_turn_id: str = ""
+    current_call_id: str = ""
+    current_task_id: str = ""
+    current_parent_task_id: str = ""
     input_counter: Iterator[int] = field(default_factory=lambda: count(1))
     turn_prepared: bool = False
     turn_reminder_selection: Optional["ReminderSelection"] = None
@@ -182,6 +185,14 @@ class TurnRuntimeState:
     steering_queue: asyncio.Queue[SteeringInput | str] = field(
         default_factory=lambda: asyncio.Queue()
     )
+
+    def run_correlation(self, session_id: str) -> dict[str, str]:
+        return {
+            "session_id": str(session_id or ""),
+            "task_id": self.current_task_id,
+            "parent_task_id": self.current_parent_task_id,
+            "call_id": self.current_call_id,
+        }
 
 
 @dataclass

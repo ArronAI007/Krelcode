@@ -56,6 +56,7 @@ from krelcode.contracts.task_lifecycle import (
 from krelcode.contracts.loop import WaitCondition
 from krelcode.contracts.loop import WaitKind
 from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query_executor import LoopTurnExecutor
 from krelcode.agent.turn.runtime_adapter import as_turn_control
 from krelcode.agent.turn.query_session import DetachControl, QuerySession
 
@@ -67,40 +68,6 @@ QueryEvent = SessionEvent
 class _QueryEnd:
     cancelled: bool = False
     error: Optional[BaseException] = None
-
-
-class _LoopTurnExecutor(RuntimeTaskExecutorPort):
-    """Adapt the semantic Agent turn to a runtime task executor."""
-
-    def __init__(
-        self,
-        turn: HarnessTurnControlPort,
-        continuation: Optional[RuntimeContinuationPort] = None,
-    ) -> None:
-        self.turn = turn
-        self.continuation = continuation
-
-    async def execute(self, task: RuntimeTask) -> str:
-        self.turn.bind_runtime_identity(task.identity)
-        self.turn.validate_harness_release(task.harness_release)
-        self.turn.validate_sandbox_binding(task.sandbox)
-        if task.resume_from is not None:
-            if self.continuation is None:
-                raise RuntimeError(
-                    "Runtime task 要求恢复 checkpoint，但 ContinuationPort 未配置")
-            self.continuation.resume(task.resume_from)
-        return await self.turn.run_turn(
-            task.message,
-            images=list(task.images) or None,
-            turn_id=task.turn_id,
-            tool_allowlist=(
-                list(task.tool_allowlist)
-                if task.tool_allowlist is not None else None
-            ),
-            reminder_ids=list(task.reminder_ids) or None,
-            application_request=task.application,
-            agent_contract=task.agent_contract,
-        )
 
 
 class _InlineRuntimeHandle(RuntimeTaskHandle):
@@ -489,6 +456,7 @@ class QueryEngine:
         agent_contract: Optional[AgentContract] = None,
         task_id: str = "",
         parent_task_id: str = "",
+        session_id: str = "",
         idempotency_key: str = "",
         call_id: str = "",
         continuation: Optional[TaskContinuation] = None,
@@ -543,6 +511,7 @@ class QueryEngine:
         )
         call_context = CallContext(
             call_id=resolved_call_id,
+            session_id=session_id,
             task_id=resolved_task_id,
             principal=resolved_contract.principal,
             channel=resolved_application.trigger.value,
@@ -563,6 +532,8 @@ class QueryEngine:
             agent_contract=resolved_contract,
             task_id=resolved_task_id,
             parent_task_id=parent_task_id,
+            origin_session_id=session_id,
+            call_id=resolved_call_id,
             idempotency_key=idempotency_key,
             creator=resolved_contract.principal.principal_id,
             continuation=continuation,
@@ -605,6 +576,9 @@ class QueryEngine:
                 parent_task_id=(
                     parent_task_id_ref[0]
                     if parent_task_id_ref else ""),
+                session_id=(
+                    str(getattr(event, "session_id", "") or "")
+                    or session_id),
                 call_id=call_context.call_id,
             )
             if task_id_ref:
@@ -618,7 +592,7 @@ class QueryEngine:
         unsubscribe: Callable[[], None] = self.turn.bus.subscribe(on_event)
         handle = self._task_runtime.submit(
             runtime_task,
-            _LoopTurnExecutor(self.turn, self.continuation),
+            LoopTurnExecutor(self.turn, self.continuation),
         )
         task_id_ref[0] = handle.task_id
         parent_task_id_ref[0] = handle.state.parent_task_id
@@ -666,17 +640,24 @@ class QueryEngine:
         task_id: str,
         *,
         detach: bool = True,
+        session_id: str = "",
     ) -> QuerySession:
         """Recover one interrupted/paused task and journal its new events."""
-        handle = await self._task_runtime.recover(
-            task_id,
-            _LoopTurnExecutor(self.turn, self.continuation),
-        )
         recovered_call = CallContext(
             call_id=f"call-recover-{uuid.uuid4().hex[:16]}",
-            task_id=handle.task_id,
+            session_id=session_id,
+            task_id=task_id,
             principal=self.runtime_identity,
             channel="recover",
+        )
+        handle = await self._task_runtime.recover(
+            task_id,
+            LoopTurnExecutor(
+                self.turn,
+                self.continuation,
+                call_id=recovered_call.call_id,
+                session_id=session_id,
+            ),
         )
         queue: asyncio.Queue[QueryEvent | _QueryEnd] = asyncio.Queue(
             maxsize=self.queue_size)
@@ -692,6 +673,7 @@ class QueryEngine:
                 event=as_session_event_payload(event),
                 task_id=handle.task_id,
                 parent_task_id=handle.state.parent_task_id,
+                session_id=session_id,
                 call_id=recovered_call.call_id,
             )
             if not isinstance(item.event, (

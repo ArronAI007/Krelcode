@@ -23,6 +23,8 @@ class SessionInfo:
     provider: str = ""
     model: str = ""
     workspace: str = ""
+    task_ids: tuple[str, ...] = ()
+    call_ids: tuple[str, ...] = ()
     search_text: str = field(default="", repr=False, compare=False)
 
     @property
@@ -36,6 +38,8 @@ def inspect_session(path: Path) -> Optional[SessionInfo]:
     preview = ""
     metadata: dict[str, Any] = {}
     searchable: list[str] = []
+    task_ids: set[str] = set()
+    call_ids: set[str] = set()
     last_history_len = 0
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -48,6 +52,23 @@ def inspect_session(path: Path) -> Optional[SessionInfo]:
                 except json.JSONDecodeError:
                     continue
                 rtype = record.get("type")
+                event_meta = record.get("_event_log")
+                event_meta = (
+                    event_meta if isinstance(event_meta, dict) else {})
+                task_id = str(
+                    record.get("task_id")
+                    or event_meta.get("task_id")
+                    or ""
+                )
+                call_id = str(
+                    record.get("call_id")
+                    or event_meta.get("call_id")
+                    or ""
+                )
+                if task_id:
+                    task_ids.add(task_id)
+                if call_id:
+                    call_ids.add(call_id)
                 if rtype == "run_finished":
                     num_runs += 1
                 elif rtype == "user_input" and not preview:
@@ -91,6 +112,8 @@ def inspect_session(path: Path) -> Optional[SessionInfo]:
         provider=str(metadata.get("provider") or ""),
         model=str(metadata.get("model") or ""),
         workspace=str(metadata.get("workspace") or ""),
+        task_ids=tuple(sorted(task_ids)),
+        call_ids=tuple(sorted(call_ids)),
         search_text="\n".join(searchable),
     )
 

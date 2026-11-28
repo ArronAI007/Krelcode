@@ -11,7 +11,7 @@ from typing import Iterable, Mapping, Optional
 
 from ...contracts.acceptance import AcceptanceEvidence, AcceptanceResult
 from ...contracts.agent import AgentContract, DeliverableKind
-from ...contracts.artifact import ArtifactStorePort
+from ...contracts.artifact import ArtifactStatus, ArtifactStorePort
 from ...contracts.runtime import ArtifactIdentity
 from ...core.messages import Message
 from ...tools.schema import validate_tool_arguments
@@ -230,6 +230,7 @@ def deliverable_evidence_from_contract(
                         data,
                         media_type=requirement.media_type or "application/json",
                         name=f"{requirement.id}.json",
+                        status=ArtifactStatus.READY,
                         metadata={
                             "deliverable_id": requirement.id,
                             "contract_id": contract.contract_id,
@@ -324,6 +325,7 @@ def deliverable_evidence_from_contract(
                         requirement.media_type
                         or "application/octet-stream"),
                     name=requirement.path,
+                    status=ArtifactStatus.READY,
                     metadata={
                         "deliverable_id": requirement.id,
                         "contract_id": contract.contract_id,

@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from krelcode.contracts.knowledge import KnowledgeServicePort
     from krelcode.contracts.tool import RuntimeSnapshot, ToolContext
     from krelcode.contracts.artifact import ArtifactStorePort
+    from krelcode.contracts.workspace import WorkspaceStorePort
     from krelcode.contracts.governance import ControlPlanePort
     from krelcode.contracts.tool_execution import ExecutionRuntimePort
     from krelcode.llm.base import LLMProvider
@@ -310,6 +311,7 @@ class CoreRuntimeServices:
         Callable[["RuntimeSnapshot"], "RuntimeSnapshot"]
     ] = None
     artifact_store: Optional["ArtifactStorePort"] = None
+    workspace_store: Optional["WorkspaceStorePort"] = None
 
 
 @dataclass(slots=True)

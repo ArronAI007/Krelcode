@@ -38,7 +38,10 @@ from krelcode.core.messages import Message
 from krelcode.core.messages import ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_runtime import RuntimeTaskConflict
+from krelcode.runtime.execution.task_runtime import (
+    RuntimeTaskConflict,
+    RuntimeTaskRecoveryBlocked,
+)
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.state_checkpoint import LocalStateCheckpointStore
 from krelcode.session.continuation import SessionContinuationAdapter
@@ -254,6 +257,48 @@ def test_recovery_preflight_blocks_stale_continuation() -> None:
     asyncio.run(scenario())
 
 
+def test_recovery_rejects_checkpoint_with_pending_side_effects() -> None:
+    class SlowExecutor(RuntimeTaskExecutorPort):
+        def __init__(self):
+            self.started = asyncio.Event()
+
+        async def execute(self, task: RuntimeTask) -> str:
+            self.started.set()
+            await asyncio.sleep(30)
+            return "never"
+
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime()
+        executor = SlowExecutor()
+        handle = runtime.submit(_task(task_id="unsafe-checkpoint"), executor)
+        await executor.started.wait()
+        runtime.record_checkpoint(
+            handle.task_id,
+            RuntimeCheckpointRef(
+                checkpoint_id="checkpoint-unsafe",
+                kind="context",
+                task_id=handle.task_id,
+                safe_to_resume=False,
+                pending_side_effects=("effect-deploy",),
+            ),
+        )
+        assert await runtime.pause(handle.task_id) is True
+
+        with pytest.raises(RuntimeTaskRecoveryBlocked) as blocked:
+            await runtime.recover(handle.task_id, _ImmediateExecutor())
+        decision = blocked.value.decision
+        assert decision.allowed is False
+        assert decision.requires_user is True
+        assert decision.checks[0].code == "checkpoint.safe_to_resume"
+        assert runtime.inspect(handle.task_id).checkpoint is not None
+        assert runtime.inspect(
+            handle.task_id).checkpoint.pending_side_effects == (
+                "effect-deploy",
+            )
+
+    asyncio.run(scenario())
+
+
 def test_graceful_shutdown_preserves_active_task_for_restart(
     tmp_path: Path,
 ) -> None:
@@ -281,6 +326,20 @@ def test_graceful_shutdown_preserves_active_task_for_restart(
             executor,
         )
         await executor.started.wait()
+        runtime.record_checkpoint(
+            handle.task_id,
+            RuntimeCheckpointRef(
+                checkpoint_id="ctx-1",
+                kind="context",
+                session_id="session-1",
+                task_id=handle.task_id,
+                safe_to_resume=False,
+                state_snapshot_id="snapshot-7",
+                idempotency_key="idem-7",
+                environment_digest="env-7",
+                pending_side_effects=("effect-7",),
+            ),
+        )
         assert await runtime.preserve_for_restart() == ("preserved-task",)
         assert (
             runtime.inspect(handle.task_id).status
@@ -292,6 +351,12 @@ def test_graceful_shutdown_preserves_active_task_for_restart(
         assert restored.status is RuntimeTaskStatus.INTERRUPTED
         assert restored.continuation is not None
         assert restored.continuation.recovery_checkpoint_id == "ctx-1"
+        assert restored.checkpoint is not None
+        assert restored.checkpoint.safe_to_resume is False
+        assert restored.checkpoint.state_snapshot_id == "snapshot-7"
+        assert restored.checkpoint.idempotency_key == "idem-7"
+        assert restored.checkpoint.environment_digest == "env-7"
+        assert restored.checkpoint.pending_side_effects == ("effect-7",)
 
     asyncio.run(scenario())
 

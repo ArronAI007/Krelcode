@@ -437,9 +437,9 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         )
         self._select_turn_reminders()
         await self._emit(RunStarted(
-            user_input,
-            turn_id=self._current_turn_id,
-            session_id=self._turn_tool_context.runtime.session_id or "",
+            user_input, turn_id=self._current_turn_id,
+            **self.runtime_state.turn.run_correlation(
+                self._turn_tool_context.runtime.session_id or ""),
             application=(self.application_request.to_dict() if self.application_request is not None else {}),
             agent_contract=(
                 self.agent_contract.to_dict()

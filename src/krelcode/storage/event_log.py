@@ -65,6 +65,7 @@ class LocalEventLog(EventLogPort):
         task_id: str = "",
         parent_task_id: str = "",
         root_task_id: str = "",
+        call_id: str = "",
     ) -> EventLogAppendResult:
         with self._lock:
             self._refresh_if_changed()
@@ -88,6 +89,7 @@ class LocalEventLog(EventLogPort):
                 task_id=str(task_id or ""),
                 parent_task_id=str(parent_task_id or ""),
                 root_task_id=str(root_task_id or ""),
+                call_id=str(call_id or ""),
                 timestamp=timestamp,
                 payload=normalized,
                 previous_hash=self._latest_digest,
@@ -104,6 +106,7 @@ class LocalEventLog(EventLogPort):
                     "task_id": str(task_id or ""),
                     "parent_task_id": str(parent_task_id or ""),
                     "root_task_id": str(root_task_id or ""),
+                    "call_id": str(call_id or ""),
                     "timestamp": timestamp,
                     "previous_hash": self._latest_digest,
                     "digest": digest,
@@ -217,6 +220,7 @@ class LocalEventLog(EventLogPort):
             task_id = str(metadata.get("task_id") or "")
             parent_task_id = str(metadata.get("parent_task_id") or "")
             root_task_id = str(metadata.get("root_task_id") or "")
+            call_id = str(metadata.get("call_id") or "")
             timestamp = _float_or_default(
                 metadata.get("timestamp", payload.get("ts")),
                 time.time(),
@@ -234,6 +238,7 @@ class LocalEventLog(EventLogPort):
                     task_id=task_id,
                     parent_task_id=parent_task_id,
                     root_task_id=root_task_id,
+                    call_id=call_id,
                     timestamp=timestamp,
                     payload=payload,
                     previous_hash=previous,
@@ -247,6 +252,7 @@ class LocalEventLog(EventLogPort):
                 task_id=task_id,
                 parent_task_id=parent_task_id,
                 root_task_id=root_task_id,
+                call_id=call_id,
                 timestamp=timestamp,
                 payload=payload,
                 previous_hash=previous,
@@ -285,6 +291,7 @@ def _entry_digest(
     task_id: str,
     parent_task_id: str,
     root_task_id: str,
+    call_id: str,
     timestamp: float,
     payload: Mapping[str, object],
     previous_hash: str,
@@ -298,6 +305,7 @@ def _entry_digest(
         "task_id": task_id,
         "parent_task_id": parent_task_id,
         "root_task_id": root_task_id,
+        "call_id": call_id,
         "timestamp": timestamp,
         "payload": payload,
         "previous_hash": previous_hash,

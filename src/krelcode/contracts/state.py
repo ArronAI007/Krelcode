@@ -347,6 +347,12 @@ def _checkpoint_to_dict(checkpoint: RuntimeCheckpointRef) -> dict[str, object]:
         "task_id": checkpoint.task_id,
         "digest": checkpoint.digest,
         "path": checkpoint.path,
+        "safe_to_resume": checkpoint.safe_to_resume,
+        "state_snapshot_id": checkpoint.state_snapshot_id,
+        "idempotency_key": checkpoint.idempotency_key,
+        "environment_digest": checkpoint.environment_digest,
+        "pending_side_effects": list(checkpoint.pending_side_effects),
+        "created_at": checkpoint.created_at,
         "metadata": dict(checkpoint.metadata),
     }
 
@@ -568,6 +574,7 @@ def _recovery_check_from_mapping(
 def _checkpoint_from_mapping(raw: object) -> Optional[RuntimeCheckpointRef]:
     if not isinstance(raw, Mapping):
         return None
+    pending_raw = raw.get("pending_side_effects")
     return RuntimeCheckpointRef(
         checkpoint_id=str(raw.get("checkpoint_id") or ""),
         kind=str(raw.get("kind") or "context"),
@@ -576,6 +583,16 @@ def _checkpoint_from_mapping(raw: object) -> Optional[RuntimeCheckpointRef]:
         task_id=str(raw.get("task_id") or ""),
         digest=str(raw.get("digest") or ""),
         path=str(raw.get("path") or ""),
+        safe_to_resume=bool(raw.get("safe_to_resume", True)),
+        state_snapshot_id=str(raw.get("state_snapshot_id") or ""),
+        idempotency_key=str(raw.get("idempotency_key") or ""),
+        environment_digest=str(raw.get("environment_digest") or ""),
+        pending_side_effects=tuple(
+            str(item) for item in (
+                pending_raw if isinstance(pending_raw, list) else ()
+            )
+        ),
+        created_at=_float_value(raw.get("created_at"), 0.0),
         metadata=_mapping(raw.get("metadata")),
     )
 

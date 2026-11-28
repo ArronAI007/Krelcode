@@ -20,6 +20,8 @@ from ...contracts.task_lifecycle import (
     TaskContinuation,
     TaskErrorClass,
     TaskEventCursor,
+    TaskRecoveryCheck,
+    TaskRecoveryDecision,
     TaskResultLocation,
     TaskSideEffectRecord,
     evaluate_side_effect_replay,
@@ -297,4 +299,28 @@ class TaskStateControlMixin:
         return updated
 
 
-__all__ = ["TaskStateControlMixin"]
+def unsafe_checkpoint_recovery(
+    task_id: str,
+    checkpoint: RuntimeCheckpointRef | None,
+    continuation: TaskContinuation | None,
+) -> TaskRecoveryDecision | None:
+    if checkpoint is None or checkpoint.safe_to_resume:
+        return None
+    return TaskRecoveryDecision(
+        allowed=False,
+        requires_user=True,
+        checks=(TaskRecoveryCheck(
+            code="checkpoint.safe_to_resume",
+            passed=False,
+            reason="checkpoint has unresolved side effects",
+            evidence={
+                "checkpoint_id": checkpoint.checkpoint_id,
+                "pending_side_effects": list(checkpoint.pending_side_effects),
+            },
+        ),),
+        continuation=continuation,
+        metadata={"task_id": task_id},
+    )
+
+
+__all__ = ["TaskStateControlMixin", "unsafe_checkpoint_recovery"]

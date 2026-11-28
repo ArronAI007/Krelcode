@@ -12,10 +12,15 @@ import json
 import os
 import threading
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
-from krelcode.contracts.artifact import ArtifactRef, ArtifactStorePort
+from krelcode.contracts.artifact import (
+    ArtifactRef,
+    ArtifactStatus,
+    ArtifactStorePort,
+)
 
 
 class ArtifactStoreError(RuntimeError):
@@ -28,6 +33,10 @@ class ArtifactNotFound(ArtifactStoreError, KeyError):
 
 class ArtifactIntegrityError(ArtifactStoreError):
     """Stored bytes no longer match their content address."""
+
+
+class ArtifactTransitionError(ArtifactStoreError, ValueError):
+    """An artifact lifecycle transition is not allowed."""
 
 
 class LocalArtifactStore(ArtifactStorePort):
@@ -53,6 +62,13 @@ class LocalArtifactStore(ArtifactStorePort):
         *,
         media_type: str = "application/octet-stream",
         name: str = "",
+        status: ArtifactStatus | str | None = None,
+        creator: str = "",
+        source: str = "",
+        session_id: str = "",
+        task_id: str = "",
+        permission_scope: str = "task",
+        expires_at: float | None = None,
         metadata: Optional[Mapping[str, object]] = None,
     ) -> ArtifactRef:
         payload = bytes(data)
@@ -67,6 +83,10 @@ class LocalArtifactStore(ArtifactStorePort):
                 existing = blob_path.read_bytes()
                 if hashlib.sha256(existing).hexdigest() != digest:
                     _atomic_write_bytes(blob_path, payload)
+            existing_ref = (
+                self._read_metadata(digest)
+                if metadata_path.exists() else None
+            )
             ref = ArtifactRef(
                 artifact_id=artifact_id,
                 digest=digest,
@@ -77,7 +97,24 @@ class LocalArtifactStore(ArtifactStorePort):
                     metadata_path.stat().st_mtime
                     if metadata_path.exists() else 0.0
                 ) or _now(),
-                metadata=dict(metadata or {}),
+                status=(
+                    status
+                    if status is not None
+                    else existing_ref.status
+                    if existing_ref is not None
+                    else ArtifactStatus.DRAFT
+                ),
+                creator=creator,
+                source=source,
+                session_id=session_id,
+                task_id=task_id,
+                permission_scope=permission_scope,
+                expires_at=expires_at,
+                metadata=(
+                    dict(existing_ref.metadata)
+                    if existing_ref is not None and metadata is None
+                    else dict(metadata or {})
+                ),
             )
             _atomic_write_json(metadata_path, ref.as_dict())
             return ref
@@ -127,6 +164,50 @@ class LocalArtifactStore(ArtifactStorePort):
                     refs.append(ref)
         return tuple(refs)
 
+    def transition(
+        self,
+        artifact_id: str,
+        status: ArtifactStatus | str,
+        *,
+        actor: str = "",
+        evidence: Optional[Mapping[str, object]] = None,
+    ) -> ArtifactRef:
+        current = self.stat(artifact_id)
+        target = ArtifactStatus(status)
+        if target is ArtifactStatus(current.status):
+            return current
+        allowed = _TRANSITIONS[ArtifactStatus(current.status)]
+        if target not in allowed:
+            raise ArtifactTransitionError(
+                f"非法 artifact 状态迁移: "
+                f"{ArtifactStatus(current.status).value} -> "
+                f"{target.value}")
+        history_raw = current.metadata.get("status_history")
+        history = (
+            [dict(item) for item in history_raw if isinstance(item, Mapping)]
+            if isinstance(history_raw, list) else []
+        )
+        transitioned_at = _now()
+        history.append({
+            "from": ArtifactStatus(current.status).value,
+            "to": target.value,
+            "actor": str(actor or ""),
+            "evidence": dict(evidence or {}),
+            "at": transitioned_at,
+        })
+        updated = replace(
+            current,
+            status=target,
+            metadata={
+                **dict(current.metadata),
+                "status_history": history,
+                "status_updated_at": transitioned_at,
+                "status_reason": str((evidence or {}).get("reason") or ""),
+            },
+        )
+        self._write_metadata(updated)
+        return updated
+
     def delete(self, artifact_id: str) -> bool:
         digest = _digest_from_id(artifact_id)
         with self._lock:
@@ -141,6 +222,13 @@ class LocalArtifactStore(ArtifactStorePort):
                 except FileNotFoundError:
                     continue
             return deleted
+
+    def _write_metadata(self, ref: ArtifactRef) -> None:
+        digest = _digest_from_id(ref.artifact_id)
+        with self._lock:
+            if not self._blob_path(digest).is_file():
+                raise ArtifactNotFound(ref.artifact_id)
+            _atomic_write_json(self._metadata_path(digest), ref.as_dict())
 
     def _read_metadata(self, digest: str) -> Optional[ArtifactRef]:
         path = self._metadata_path(digest)
@@ -237,9 +325,32 @@ def _now() -> float:
     return time.time()
 
 
+_TRANSITIONS: Mapping[ArtifactStatus, frozenset[ArtifactStatus]] = {
+    ArtifactStatus.DRAFT: frozenset({
+        ArtifactStatus.VALIDATING,
+        ArtifactStatus.REJECTED,
+        ArtifactStatus.ARCHIVED,
+    }),
+    ArtifactStatus.VALIDATING: frozenset({
+        ArtifactStatus.READY,
+        ArtifactStatus.REJECTED,
+    }),
+    ArtifactStatus.READY: frozenset({
+        ArtifactStatus.PUBLISHED,
+        ArtifactStatus.REJECTED,
+        ArtifactStatus.ARCHIVED,
+    }),
+    ArtifactStatus.PUBLISHED: frozenset({ArtifactStatus.ARCHIVED}),
+    ArtifactStatus.REJECTED: frozenset({ArtifactStatus.ARCHIVED}),
+    ArtifactStatus.ARCHIVED: frozenset({ArtifactStatus.DELETED}),
+    ArtifactStatus.DELETED: frozenset(),
+}
+
+
 __all__ = [
     "ArtifactIntegrityError",
     "ArtifactNotFound",
     "ArtifactStoreError",
+    "ArtifactTransitionError",
     "LocalArtifactStore",
 ]

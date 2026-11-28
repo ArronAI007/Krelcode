@@ -82,6 +82,11 @@ class SessionRecorder:
         self.metadata = dict(metadata or {})
         self._unsub: Optional[object] = None
         self._session_start_written = False
+        self._current_session_id = str(
+            self.metadata.get("session_id") or "")
+        self._current_task_id = ""
+        self._current_parent_task_id = ""
+        self._current_call_id = ""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.event_log = LocalEventLog(
             self.path,
@@ -165,11 +170,21 @@ class SessionRecorder:
     def _event_record(self, event: AgentEvent) -> Optional[dict[str, Any]]:
         ts = _now()
         if isinstance(event, RunStarted):
+            self._current_session_id = event.session_id or self._current_session_id
+            self._current_task_id = event.task_id
+            self._current_parent_task_id = event.parent_task_id
+            self._current_call_id = event.call_id
             record = {"type": "user_input", "ts": ts, "content": event.user_input}
             if event.turn_id:
                 record["turn_id"] = event.turn_id
             if event.session_id:
                 record["session_id"] = event.session_id
+            if event.task_id:
+                record["task_id"] = event.task_id
+            if event.parent_task_id:
+                record["parent_task_id"] = event.parent_task_id
+            if event.call_id:
+                record["call_id"] = event.call_id
             if event.agent_contract:
                 record["agent_contract"] = dict(event.agent_contract)
             return record
@@ -486,16 +501,29 @@ class SessionRecorder:
         return None  # 其余事件（delta 等）不落盘，避免文件爆炸
 
     def _write(self, record: dict[str, Any]) -> None:
+        record = dict(record)
+        correlation = {
+            "session_id": self._current_session_id,
+            "task_id": self._current_task_id,
+            "parent_task_id": self._current_parent_task_id,
+            "call_id": self._current_call_id,
+        }
+        for name, value in correlation.items():
+            if value and not record.get(name):
+                record[name] = value
         try:
             self.event_log.append(
                 record,
                 event_type=str(record.get("type") or ""),
                 session_id=str(
                     record.get("session_id")
-                    or self.metadata.get("session_id")
+                    or self._current_session_id
                     or ""
                 ),
                 turn_id=str(record.get("turn_id") or ""),
+                task_id=str(record.get("task_id") or ""),
+                parent_task_id=str(record.get("parent_task_id") or ""),
+                call_id=str(record.get("call_id") or ""),
             )
         except (OSError, TypeError, ValueError):
             pass  # 持久化失败不阻断对话

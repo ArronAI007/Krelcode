@@ -9,6 +9,7 @@ from typing import Optional, Protocol
 from .artifact_store import LocalArtifactStore
 from .event_log import LocalEventLog
 from .state_store import LocalTransactionalStateStore
+from .workspace_store import LocalWorkspaceStore
 
 
 class _RedactorPort(Protocol):
@@ -20,6 +21,7 @@ class LocalStoragePorts:
     event_log: LocalEventLog
     state: LocalTransactionalStateStore
     artifacts: LocalArtifactStore
+    workspace: LocalWorkspaceStore
 
     @classmethod
     def for_workspace(
@@ -39,6 +41,7 @@ class LocalStoragePorts:
                 redactor=redactor,
             ),
             artifacts=LocalArtifactStore(root / ".krelcode" / "artifacts"),
+            workspace=LocalWorkspaceStore(root / ".krelcode" / "workspace"),
         )
 
 

@@ -7,6 +7,7 @@ from typing import Protocol
 from .artifact import ArtifactStorePort
 from .event_log import EventLogPort
 from .state import StateStorePort
+from .workspace import WorkspaceStorePort
 
 
 class StoragePorts(Protocol):
@@ -20,6 +21,9 @@ class StoragePorts(Protocol):
 
     @property
     def artifacts(self) -> ArtifactStorePort: ...
+
+    @property
+    def workspace(self) -> WorkspaceStorePort: ...
 
 
 __all__ = ["StoragePorts"]

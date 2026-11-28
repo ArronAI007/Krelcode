@@ -43,7 +43,7 @@ from .acceptance import (
     AcceptanceResult,
     AcceptanceStatus,
 )
-from .artifact import ArtifactRef, ArtifactStorePort
+from .artifact import ArtifactRef, ArtifactStatus, ArtifactStorePort
 from .budget import (
     BudgetAction,
     BudgetDimension,
@@ -233,6 +233,14 @@ from .state import (
     component_digest,
 )
 from .storage import StoragePorts
+from .workspace import (
+    WorkspaceArea,
+    WorkspaceManifest,
+    WorkspaceObject,
+    WorkspaceObjectStatus,
+    WorkspaceRetention,
+    WorkspaceStorePort,
+)
 from .task_lifecycle import (
     SideEffectIdentity,
     SideEffectReplayDecision,
@@ -325,6 +333,7 @@ __all__ = [
     "ApprovalRule",
     "ArtifactIdentity",
     "ArtifactRef",
+    "ArtifactStatus",
     "ArtifactStorePort",
     "BudgetAction",
     "BudgetDimension",
@@ -529,6 +538,12 @@ __all__ = [
     "UnfinishedItem",
     "UnfinishedManifest",
     "VersionManifestPort",
+    "WorkspaceArea",
+    "WorkspaceManifest",
+    "WorkspaceObject",
+    "WorkspaceObjectStatus",
+    "WorkspaceRetention",
+    "WorkspaceStorePort",
     "WorkspaceVersion",
     "VerificationGap",
     "VerificationLevel",

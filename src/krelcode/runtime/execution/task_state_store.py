@@ -130,6 +130,8 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
         "task_id": task.task_id,
         "parent_task_id": task.parent_task_id,
         "root_task_id": task.root_task_id,
+        "origin_session_id": task.origin_session_id,
+        "call_id": task.call_id,
         "idempotency_key": task.idempotency_key,
         "creator": task.creator,
         "executor": task.executor,
@@ -220,6 +222,8 @@ def task_from_mapping(raw: object) -> RuntimeTask:
         task_id=str(raw.get("task_id") or ""),
         parent_task_id=str(raw.get("parent_task_id") or ""),
         root_task_id=str(raw.get("root_task_id") or ""),
+        origin_session_id=str(raw.get("origin_session_id") or ""),
+        call_id=str(raw.get("call_id") or ""),
         idempotency_key=str(raw.get("idempotency_key") or ""),
         creator=str(raw.get("creator") or ""),
         executor=str(raw.get("executor") or ""),
@@ -481,6 +485,12 @@ def checkpoint_to_mapping(
         "task_id": checkpoint.task_id,
         "digest": checkpoint.digest,
         "path": checkpoint.path,
+        "safe_to_resume": checkpoint.safe_to_resume,
+        "state_snapshot_id": checkpoint.state_snapshot_id,
+        "idempotency_key": checkpoint.idempotency_key,
+        "environment_digest": checkpoint.environment_digest,
+        "pending_side_effects": list(checkpoint.pending_side_effects),
+        "created_at": checkpoint.created_at,
         "metadata": dict(checkpoint.metadata),
     }
 
@@ -489,6 +499,7 @@ def checkpoint_from_mapping(raw: object) -> Optional[RuntimeCheckpointRef]:
     if not isinstance(raw, Mapping):
         return None
     metadata = raw.get("metadata")
+    pending_raw = raw.get("pending_side_effects")
     return RuntimeCheckpointRef(
         checkpoint_id=str(raw.get("checkpoint_id") or ""),
         kind=str(raw.get("kind") or "context"),
@@ -497,6 +508,16 @@ def checkpoint_from_mapping(raw: object) -> Optional[RuntimeCheckpointRef]:
         task_id=str(raw.get("task_id") or ""),
         digest=str(raw.get("digest") or ""),
         path=str(raw.get("path") or ""),
+        safe_to_resume=bool(raw.get("safe_to_resume", True)),
+        state_snapshot_id=str(raw.get("state_snapshot_id") or ""),
+        idempotency_key=str(raw.get("idempotency_key") or ""),
+        environment_digest=str(raw.get("environment_digest") or ""),
+        pending_side_effects=tuple(
+            str(item) for item in (
+                pending_raw if isinstance(pending_raw, list) else ()
+            )
+        ),
+        created_at=_optional_float(raw.get("created_at")) or 0.0,
         metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
     )
 

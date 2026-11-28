@@ -62,7 +62,7 @@ from krelcode.session.memory_dream import (
     MemoryDreamStore,
 )
 from krelcode.session.restore import refresh_skill_system_prompt
-from krelcode.storage import LocalArtifactStore
+from krelcode.storage import LocalArtifactStore, LocalWorkspaceStore
 from krelcode.subagent.definition import AgentDefinitionManager
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.models import build_subagent_system_prompt
@@ -119,6 +119,8 @@ async def build_loop(
     workspace_root = foundation.workspace_root
     artifact_store = LocalArtifactStore(
         workspace_root / ".krelcode" / "artifacts")
+    workspace_store = LocalWorkspaceStore(
+        workspace_root / ".krelcode" / "workspace")
     policy = foundation.enterprise_policy
     bus = foundation.bus
     llm = foundation.llm
@@ -439,6 +441,7 @@ async def build_loop(
         artifact_store=artifact_store,
         external_events=external_event_broker,
     )
+    loop.services.core.workspace_store = workspace_store
     if context_manager is not None:
         context_manager.prompt_surface_registry = loop.prompt_surface_registry
     # fork_context 数据源：getter 形式，/resume 重绑定 loop.history 后依然正确

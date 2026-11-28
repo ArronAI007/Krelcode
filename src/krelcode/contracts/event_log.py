@@ -18,6 +18,7 @@ class EventLogEntry:
     task_id: str = ""
     parent_task_id: str = ""
     root_task_id: str = ""
+    call_id: str = ""
     payload: Mapping[str, object] = field(default_factory=dict)
     previous_hash: str = ""
     digest: str = ""
@@ -48,6 +49,7 @@ class EventLogPort(Protocol):
         task_id: str = "",
         parent_task_id: str = "",
         root_task_id: str = "",
+        call_id: str = "",
     ) -> EventLogAppendResult: ...
 
     def read(

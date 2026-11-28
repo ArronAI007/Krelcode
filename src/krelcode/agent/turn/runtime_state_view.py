@@ -221,6 +221,18 @@ class RuntimeStateView:
     def _direct_counter(self, value: Iterator[int]) -> None:
         self.runtime_state.turn.direct_counter = value
 
+    def bind_call_context(
+        self,
+        call_id: str,
+        *,
+        task_id: str = "",
+        parent_task_id: str = "",
+    ) -> None:
+        turn = self.runtime_state.turn
+        turn.current_call_id = str(call_id or "").strip()
+        turn.current_task_id = str(task_id or "").strip()
+        turn.current_parent_task_id = str(parent_task_id or "").strip()
+
     @property
     def _current_turn_id(self) -> str:
         return self.runtime_state.turn.current_turn_id

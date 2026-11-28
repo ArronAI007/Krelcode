@@ -24,6 +24,7 @@ from ..session.runtime_ports import (
     SessionRuntimePorts,
     UserInputBrokerPort,
 )
+from ..contracts.workspace import WorkspaceStorePort
 from ..ui.repl import run_repl
 from .application_builder import BuiltRuntime, build_application
 from .composition import ExtensionRuntime, RuntimeGraph
@@ -105,6 +106,10 @@ class BootstrappedApplication:
     @property
     def loop(self) -> AgentLoop:
         return self.graph.core.loop
+
+    @property
+    def workspace_store(self) -> WorkspaceStorePort | None:
+        return self.loop.services.core.workspace_store
 
     @property
     def extensions(self) -> ExtensionRuntime:

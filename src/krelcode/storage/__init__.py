@@ -4,6 +4,7 @@ from .artifact_store import (
     ArtifactIntegrityError,
     ArtifactNotFound,
     ArtifactStoreError,
+    ArtifactTransitionError,
     LocalArtifactStore,
 )
 from .event_log import EVENT_LOG_META_KEY, EVENT_LOG_VERSION, LocalEventLog
@@ -15,11 +16,18 @@ from .state_store import (
     StateIntegrityError,
     StateStoreError,
 )
+from .workspace_store import (
+    LocalWorkspaceStore,
+    WorkspaceObjectNotFound,
+    WorkspacePathError,
+    WorkspaceStoreError,
+)
 
 __all__ = [
     "ArtifactIntegrityError",
     "ArtifactNotFound",
     "ArtifactStoreError",
+    "ArtifactTransitionError",
     "EVENT_LOG_META_KEY",
     "EVENT_LOG_VERSION",
     "LocalArtifactStore",
@@ -30,4 +38,8 @@ __all__ = [
     "StateCommitError",
     "StateIntegrityError",
     "StateStoreError",
+    "LocalWorkspaceStore",
+    "WorkspaceObjectNotFound",
+    "WorkspacePathError",
+    "WorkspaceStoreError",
 ]
