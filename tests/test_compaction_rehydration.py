@@ -14,7 +14,11 @@ from krelcode.agent.context.rehydration import (
 from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.query import QueryEvent
-from krelcode.core.events import CompactionRehydrated, EventBus
+from krelcode.core.events import (
+    CompactionRehydrated,
+    CompactionValidated,
+    EventBus,
+)
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
@@ -163,6 +167,12 @@ def test_agent_loop_rehydrates_and_persists_report(tmp_path: Path) -> None:
     stored = checkpoint_store.load(checkpoint.id)
     assert stored is not None
     assert stored.rehydration["files"][0]["path"] == "recent.py"
+    quality = next(
+        event for event in events if isinstance(event, CompactionValidated))
+    assert quality.quality["fact_retention_rate"] >= 0.9
+    assert quality.quality["reference_availability_rate"] >= 0.8
+    assert stored.quality["fact_retention_rate"] >= 0.9
+    assert loop.last_compaction_quality is not None
 
     payload = StreamJsonEncoder(StreamJsonMetadata(
         session_id="session-1",

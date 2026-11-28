@@ -163,10 +163,16 @@ class TaskResultLocation:
 @dataclass(frozen=True)
 class TaskContinuation:
     objective: str
+    acceptance_criteria: tuple[str, ...] = ()
     plan: Mapping[str, object] = field(default_factory=dict)
     confirmed_facts: tuple[str, ...] = ()
+    blockers: tuple[str, ...] = ()
     failed_attempts: tuple[str, ...] = ()
     artifacts: tuple[Mapping[str, object], ...] = ()
+    memory_refs: tuple[str, ...] = ()
+    knowledge_refs: tuple[str, ...] = ()
+    active_resources: tuple[str, ...] = ()
+    next_step_brief: str = ""
     waiting_items: tuple[str, ...] = ()
     remaining_budget: TaskBudget = field(default_factory=TaskBudget)
     permission_mode: str = ""
@@ -181,8 +187,9 @@ class TaskContinuation:
             object.__setattr__(self, "objective", objective)
         object.__setattr__(self, "plan", MappingProxyType(dict(self.plan)))
         for name in (
-            "confirmed_facts", "failed_attempts", "waiting_items",
-            "instruction_ids",
+            "acceptance_criteria", "confirmed_facts", "blockers",
+            "failed_attempts", "memory_refs", "knowledge_refs",
+            "active_resources", "waiting_items", "instruction_ids",
         ):
             object.__setattr__(self, name, _strings(getattr(self, name)))
         object.__setattr__(
@@ -205,6 +212,8 @@ class TaskContinuation:
         object.__setattr__(
             self, "permission_mode", str(self.permission_mode or ""))
         object.__setattr__(
+            self, "next_step_brief", str(self.next_step_brief or "").strip())
+        object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
     @property
@@ -220,10 +229,16 @@ class TaskContinuation:
     def to_dict(self) -> dict[str, object]:
         return {
             "objective": self.objective,
+            "acceptance_criteria": list(self.acceptance_criteria),
             "plan": dict(self.plan),
             "confirmed_facts": list(self.confirmed_facts),
+            "blockers": list(self.blockers),
             "failed_attempts": list(self.failed_attempts),
             "artifacts": [dict(item) for item in self.artifacts],
+            "memory_refs": list(self.memory_refs),
+            "knowledge_refs": list(self.knowledge_refs),
+            "active_resources": list(self.active_resources),
+            "next_step_brief": self.next_step_brief,
             "waiting_items": list(self.waiting_items),
             "remaining_budget": self.remaining_budget.to_dict(),
             "permission_mode": self.permission_mode,
@@ -241,8 +256,10 @@ class TaskContinuation:
         artifacts = value.get("artifacts")
         return cls(
             objective=str(value.get("objective") or ""),
+            acceptance_criteria=_strings(value.get("acceptance_criteria")),
             plan=_mapping(value.get("plan")),
             confirmed_facts=_strings(value.get("confirmed_facts")),
+            blockers=_strings(value.get("blockers")),
             failed_attempts=_strings(value.get("failed_attempts")),
             artifacts=tuple(
                 dict(item) for item in (
@@ -250,6 +267,10 @@ class TaskContinuation:
                 if isinstance(item, Mapping)
             ),
             waiting_items=_strings(value.get("waiting_items")),
+            memory_refs=_strings(value.get("memory_refs")),
+            knowledge_refs=_strings(value.get("knowledge_refs")),
+            active_resources=_strings(value.get("active_resources")),
+            next_step_brief=str(value.get("next_step_brief") or ""),
             remaining_budget=TaskBudget.from_mapping(
                 budget if isinstance(budget, Mapping) else {}),
             permission_mode=str(value.get("permission_mode") or ""),

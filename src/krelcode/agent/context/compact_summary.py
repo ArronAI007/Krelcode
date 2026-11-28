@@ -10,12 +10,18 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple, cast
 
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.tokens import estimate_text_tokens
 from krelcode.agent.value_utils import merge_by_key
+from .compact_summary_audit import CompactionCoverage
+from .compact_summary_values import (
+    CompactFile,
+    CompactSummaryError,
+    CompactTestStatus,
+)
 
 COMPACT_SUMMARY_VERSION = 2
 SUMMARY_MARKER_START = "{"
@@ -31,10 +37,6 @@ _TEST_COMMAND_PARTS = (
     "vitest", "jest", "cargo test", "go test", "ruff", "mypy",
     "check_syntax",
 )
-
-
-class CompactSummaryError(ValueError):
-    """A model-produced summary does not satisfy the v2 schema."""
 
 
 COMPACT_SUMMARY_JSON_SCHEMA = {
@@ -106,54 +108,6 @@ COMPACT_SUMMARY_JSON_SCHEMA = {
 
 
 @dataclass(frozen=True)
-class CompactFile:
-    path: str
-    status: str = "touched"
-    note: str = ""
-
-    def as_dict(self) -> dict[str, object]:
-        return {"path": self.path, "status": self.status, "note": self.note}
-
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "CompactFile":
-        if not isinstance(raw, Mapping):
-            raise CompactSummaryError("files[] 必须是 object")
-        path = _required_string(raw.get("path"), "files[].path")
-        status = _bounded(raw.get("status", "touched"), 80).lower()
-        if status not in {"created", "modified", "read", "touched"}:
-            raise CompactSummaryError(f"files[].status 非法: {status}")
-        return cls(
-            path=path,
-            status=status,
-            note=_bounded(raw.get("note", ""), _MAX_ITEM_CHARS),
-        )
-
-
-@dataclass(frozen=True)
-class CompactTestStatus:
-    name: str
-    status: str = "unknown"
-    detail: str = ""
-
-    def as_dict(self) -> dict[str, object]:
-        return {"name": self.name, "status": self.status, "detail": self.detail}
-
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "CompactTestStatus":
-        if not isinstance(raw, Mapping):
-            raise CompactSummaryError("tests[] 必须是 object")
-        name = _required_string(raw.get("name"), "tests[].name")
-        status = _bounded(raw.get("status", "unknown"), 80).lower()
-        if status not in {"passed", "failed", "skipped", "unknown"}:
-            raise CompactSummaryError(f"tests[].status 非法: {status}")
-        return cls(
-            name=name,
-            status=status,
-            detail=_bounded(raw.get("detail", ""), _MAX_ITEM_CHARS),
-        )
-
-
-@dataclass(frozen=True)
 class CompactSummary:
     """Bounded handoff state stored as JSON inside one summary message."""
 
@@ -174,6 +128,7 @@ class CompactSummary:
     source: str = "model"
     generation: int = 1
     compacted_messages: int = 0
+    coverage: CompactionCoverage = field(default_factory=CompactionCoverage)
     created_at: float = 0.0
 
     def __post_init__(self) -> None:
@@ -185,6 +140,37 @@ class CompactSummary:
             self, "compacted_messages", max(0, int(self.compacted_messages or 0)))
         object.__setattr__(
             self, "created_at", float(self.created_at or 0.0))
+
+    @property
+    def coverage_start(self) -> int:
+        return self.coverage.start
+
+    @property
+    def coverage_end(self) -> int:
+        return self.coverage.end
+
+    @property
+    def coverage_digest(self) -> str:
+        return self.coverage.digest
+
+    @property
+    def source_refs(self) -> Tuple[str, ...]:
+        return self.coverage.source_refs
+    @property
+    def coverage_record(self) -> dict[str, object]:
+        return self.coverage.as_dict()
+
+    def with_coverage(
+        self,
+        *,
+        start: int,
+        end: int,
+        digest: str = "",
+        source_refs: Sequence[str] = (),
+    ) -> "CompactSummary":
+        """Attach immutable coverage used for replay and audit."""
+        return replace(self, coverage=CompactionCoverage(
+            start, end, digest, tuple(source_refs)))
 
     @property
     def token_count(self) -> int:
@@ -209,6 +195,7 @@ class CompactSummary:
             "source": self.source,
             "generation": self.generation,
             "compacted_messages": self.compacted_messages,
+            **self.coverage.as_dict(),
             "created_at": self.created_at,
         }
 
@@ -239,6 +226,7 @@ class CompactSummary:
             "next_steps": list(self.next_steps),
             "critical_constraints": list(self.critical_constraints),
             "handoff_notes": list(self.handoff_notes),
+            "coverage": self.coverage.as_dict(),
         }
 
     def render(self) -> str:
@@ -312,6 +300,7 @@ class CompactSummary:
                 raw.get("generation", raw.get("i", 1)), "generation")),
             compacted_messages=max(
                 0, _int_value(raw.get("compacted_messages", 0), "compacted_messages")),
+            coverage=CompactionCoverage.from_dict(raw),
             created_at=_float_value(raw.get("created_at", 0.0), "created_at"),
         )
         issues = summary.validate()
@@ -389,11 +378,17 @@ class CompactSummary:
             "tokens": self.token_count,
             "goal_chars": len(self.goal),
             "completed": len(self.completed),
+            "commands": len(self.commands),
             "files": len(self.files),
             "tests": len(self.tests),
             "errors": len(self.errors),
+            "handoff_notes": len(self.handoff_notes),
             "critical_constraints": len(self.critical_constraints),
             "compacted_messages": self.compacted_messages,
+            "coverage_start": self.coverage_start,
+            "coverage_end": self.coverage_end,
+            "coverage_digest": self.coverage_digest,
+            "source_refs": len(self.source_refs),
         }
 
 
@@ -428,6 +423,7 @@ def merge_summaries(
             generation=max(result.generation, candidate.generation),
             compacted_messages=max(
                 result.compacted_messages, candidate.compacted_messages),
+            coverage=result.coverage.merged(candidate.coverage),
             created_at=max(result.created_at, candidate.created_at),
         )
     return result
@@ -602,6 +598,7 @@ def summary_from_history(messages: Sequence[Message]) -> Optional[CompactSummary
         if summary is None:
             continue
         meta = message.provider_meta or {}
+        raw_coverage = meta.get("compact_coverage")
         summary = replace(
             summary,
             source=str(meta.get("compact_source", summary.source)),
@@ -609,6 +606,9 @@ def summary_from_history(messages: Sequence[Message]) -> Optional[CompactSummary
                 1, int(meta.get("compact_generation", summary.generation))),
             compacted_messages=max(
                 0, int(meta.get("compact_messages", summary.compacted_messages))),
+            coverage=(
+                CompactionCoverage.from_dict(raw_coverage)
+                if isinstance(raw_coverage, Mapping) else summary.coverage),
         )
         merged = merge_summaries(merged, summary)
     return merged

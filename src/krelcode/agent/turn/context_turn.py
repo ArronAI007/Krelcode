@@ -51,6 +51,7 @@ from krelcode.agent.context.context_turn_observability import (
 from krelcode.agent.context.context_usage import build_context_usage_snapshot
 from krelcode.agent.context.rehydration import apply_compaction_rehydration, emit_compaction_rehydration
 from krelcode.agent.context.context_manifest import emit_context_manifest
+from krelcode.agent.context.compaction_lifecycle import build_compaction_commit_snapshot, complete_compaction_lifecycle
 from krelcode.agent.context.compression import CompactResult
 from krelcode.agent.turn.dependencies import AgentDependencies
 from krelcode.agent.prompt.fragments import (
@@ -94,7 +95,6 @@ class ContextTurnCoordinator:
         self.host = host
         self.dependencies = dependencies
         self._initialize_observability_state()
-
     def _initialize_observability_state(self) -> None:
         host = self.host
         host.last_prompt_plan = None
@@ -120,7 +120,6 @@ class ContextTurnCoordinator:
         host.last_mode_permission_contract = None
         host.last_microcompact_report = None
         host.last_compact_checkpoint = None
-
     def reset(self) -> None:
         host = self.host
         host.last_prompt_plan = None
@@ -357,6 +356,7 @@ class ContextTurnCoordinator:
             microcompact=not pre_microcompacted,
             current_turn_id=host._current_turn_id,
             focus=focus,
+            authoritative_summary=(commit := build_compaction_commit_snapshot(host)).to_compact_summary(compacted_messages=0),
         )
         report = manager.last_microcompact_report
         if report is not None and report.changed and not pre_microcompacted:
@@ -377,8 +377,8 @@ class ContextTurnCoordinator:
         result = cast(Optional[CompactResult], manager.last_compact_result)
         rehydration = await apply_compaction_rehydration(host, workspace_root=self.dependencies.workspace_root, history=pre_compact_history, working_context=working_snapshot, trigger=result.trigger, generation=result.generation, policy=self.dependencies.compaction_rehydration_policy, redactor=self.dependencies.redactor.redact if self.dependencies.redactor is not None else None) if result is not None else None
         after = estimate_history_tokens(host.history) + extra_tokens
-        checkpoint = None
-        store = self.dependencies.compact_checkpoint_store
+        quality = await complete_compaction_lifecycle(host, commit=commit, summary=result.summary, pre_compact_history=pre_compact_history, head_end=result.boundary.head_end, middle_end=result.boundary.middle_end, before_tokens=before, after_tokens=after, rehydration_tokens=rehydration.total_tokens if rehydration is not None else 0, workspace_root=self.dependencies.workspace_root) if result is not None else None
+        checkpoint, store = None, self.dependencies.compact_checkpoint_store
         if result is not None and store is not None:
             working = working_snapshot.as_checkpoint_record()
             checkpoint = store.record(
@@ -401,6 +401,7 @@ class ContextTurnCoordinator:
                 source_savings=result.savings_dict(),
                 working_context=working,
                 rehydration=rehydration.as_dict() if rehydration is not None else {},
+                quality=quality.as_dict() if quality is not None else {},
             )
             host.last_compact_checkpoint = checkpoint
             if checkpoint is not None:
@@ -437,7 +438,6 @@ class ContextTurnCoordinator:
         if rehydration is not None:
             await emit_compaction_rehydration(host, rehydration)
         return True
-
     def repair_after_cancel(self) -> None:
         sanitize_history(self.host.history)
         if self.host.history and self.host.history[-1].role == "user":

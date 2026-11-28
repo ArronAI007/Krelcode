@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     )
     from krelcode.agent.context.context_plan import ContextPlanSnapshot
     from krelcode.agent.context.rehydration import CompactionRehydrationReport
+    from krelcode.agent.context.compaction_lifecycle import CompactionQualityReport
     from krelcode.contracts.context_manifest import ContextManifest
     from krelcode.agent.context.compression import ContextManager
     from krelcode.agent.context.context_checkpoint import (
@@ -401,6 +402,17 @@ class RuntimeStateView:
         value: Optional["CompactionRehydrationReport"],
     ) -> None:
         self.runtime_state.context.last_compaction_rehydration = value
+
+    @property
+    def last_compaction_quality(self) -> Optional["CompactionQualityReport"]:
+        return self.runtime_state.context.last_compaction_quality
+
+    @last_compaction_quality.setter
+    def last_compaction_quality(
+        self,
+        value: Optional["CompactionQualityReport"],
+    ) -> None:
+        self.runtime_state.context.last_compaction_quality = value
 
     @property
     def last_context_restore(self) -> Optional[ContextRestoreResult]:

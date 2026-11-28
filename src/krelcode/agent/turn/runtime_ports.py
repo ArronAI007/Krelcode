@@ -47,6 +47,8 @@ if TYPE_CHECKING:
     from krelcode.agent.context.workspace import WorkspaceContext
     from krelcode.agent.context.context_policy import ContextBudgetPolicy
     from krelcode.agent.context.rehydration import CompactionRehydrationReport
+    from krelcode.agent.context.compact_summary import CompactSummary
+    from krelcode.agent.context.compaction_lifecycle import CompactionQualityReport
     from krelcode.contracts.context_manifest import ContextManifest
     from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
     from krelcode.agent.context.context_plan import ContextPlanSnapshot
@@ -103,6 +105,7 @@ class ContextManagerPort(Protocol):
         microcompact: bool = True,
         current_turn_id: str = "",
         focus: str = "",
+        authoritative_summary: Optional["CompactSummary"] = None,
     ) -> bool: ...
 
 
@@ -311,6 +314,7 @@ class CompactCheckpointStorePort(Protocol):
         source_savings: Optional[Mapping[str, int]] = None,
         working_context: Optional[Mapping[str, object]] = None,
         rehydration: Optional[Mapping[str, object]] = None,
+        quality: Optional[Mapping[str, object]] = None,
         file_hashes: Optional[Sequence[Any]] = None,
         created_at: Optional[float] = None,
     ) -> Optional["CompactCheckpointResultPort"]: ...
@@ -379,7 +383,10 @@ class ContextTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     last_microcompact_report: Optional["MicrocompactReport"]
     last_compact_checkpoint: Optional["CompactCheckpointResultPort"]
     last_compaction_rehydration: Optional["CompactionRehydrationReport"]
+    last_compaction_quality: Optional["CompactionQualityReport"]
     workspace_context: Optional["WorkspaceContext"]
+    working_context_store: "WorkingContextPort"
+    budget_ledger: Optional["BudgetLedger"]
 
     async def run_lifecycle_hook(
         self,

@@ -12,6 +12,10 @@ import pytest
 from krelcode.agent.turn.query import QueryEngine
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.context.context_plan import (
+    ContextPlanSnapshot,
+    ContextSourceSnapshot,
+)
 from krelcode.contracts.application import ApplicationRequestFactory, TaskBudget
 from krelcode.contracts.runtime import (
     RuntimeCheckpointRef,
@@ -360,10 +364,16 @@ def test_task_errors_are_classified_and_result_location_is_recorded() -> None:
 def test_task_continuation_round_trips_through_state_store(tmp_path: Path) -> None:
     continuation = TaskContinuation(
         objective="finish durable task",
+        acceptance_criteria=("all durable tests pass",),
         plan={"mode": "planner_executor", "nodes": []},
         confirmed_facts=("input validated",),
+        blockers=("external review pending",),
         failed_attempts=("provider timeout",),
         artifacts=({"id": "artifact-1", "kind": "patch"},),
+        memory_refs=("memory:user-preference",),
+        knowledge_refs=("knowledge:runbook",),
+        active_resources=("side-effect:deploy:pending",),
+        next_step_brief="wait for review",
         waiting_items=("external_event: review",),
         remaining_budget=TaskBudget(max_steps=4, max_tokens=800),
         permission_mode="default",
@@ -397,6 +407,24 @@ def test_task_continuation_round_trips_through_state_store(tmp_path: Path) -> No
         assert loaded.runtime_state.continuation is not None
         assert loaded.runtime_state.continuation.confirmed_facts == (
             "input validated",
+        )
+        assert loaded.runtime_state.continuation.acceptance_criteria == (
+            "all durable tests pass",
+        )
+        assert loaded.runtime_state.continuation.blockers == (
+            "external review pending",
+        )
+        assert loaded.runtime_state.continuation.memory_refs == (
+            "memory:user-preference",
+        )
+        assert loaded.runtime_state.continuation.knowledge_refs == (
+            "knowledge:runbook",
+        )
+        assert loaded.runtime_state.continuation.active_resources == (
+            "side-effect:deploy:pending",
+        )
+        assert loaded.runtime_state.continuation.next_step_brief == (
+            "wait for review"
         )
         assert loaded.runtime_state.event_cursor.sequence > 0
 
@@ -434,6 +462,36 @@ def test_continuation_capture_rebuilds_goal_plan_permission_and_workspace(
             (PlanNode(id="verify", objective="verify continuation"),),
             trigger_fact="continuation capture",
         )
+        loop.last_context_plan = ContextPlanSnapshot(source_records=(
+            ContextSourceSnapshot(
+                "memory",
+                "memory",
+                "memory:preference",
+                "user",
+                "1",
+                "memory",
+                "user",
+                "user-scope",
+                "relevant",
+                10,
+                "summary",
+                "hash",
+            ),
+            ContextSourceSnapshot(
+                "knowledge",
+                "knowledge",
+                "knowledge:runbook",
+                "project",
+                "2",
+                "knowledge",
+                "organization",
+                "project-scope",
+                "retrieved",
+                20,
+                "excerpt",
+                "hash",
+            ),
+        ))
         adapter = SessionContinuationAdapter(
             loop,
             task_runtime=runtime,
@@ -447,6 +505,10 @@ def test_continuation_capture_rebuilds_goal_plan_permission_and_workspace(
         assert continuation.permission_mode == "default"
         assert continuation.workspace_version
         assert continuation.plan["mode"] == "todo"
+        assert continuation.acceptance_criteria
+        assert continuation.next_step_brief == "verify continuation"
+        assert continuation.memory_refs == ("memory:preference",)
+        assert continuation.knowledge_refs == ("knowledge:runbook",)
         assert continuation.remaining_budget.max_steps is not None
         assert continuation.recovery_checkpoint_id == "ctx-continuation"
 

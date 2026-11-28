@@ -36,7 +36,6 @@ from krelcode.agent.context.compact_summary import (
     build_history_fallback,
     build_working_context_fallback,
     is_compact_summary_message,
-    merge_summaries,
     summary_from_history,
 )
 from krelcode.core.tokens import (
@@ -55,6 +54,7 @@ from krelcode.agent.context.tool_microcompact import (
     MicrocompactReport,
     ToolMicrocompactor,
 )
+from krelcode.agent.context.compaction_lifecycle import apply_compaction_coverage, merge_compaction_summaries
 
 SUMMARY_SYSTEM_PROMPT = """\
 You are the structured compact engine for a coding agent. Return exactly one
@@ -459,7 +459,7 @@ class ContextManager:
         model_context_window: Optional[int] = None,
         microcompact: bool = True,
         current_turn_id: str = "",
-        focus: str = "",
+        focus: str = "", authoritative_summary: Optional[CompactSummary] = None,
     ) -> bool:
         """Apply microcompaction and, at a turn boundary, Structured Compact v2.
 
@@ -535,14 +535,15 @@ class ContextManager:
             previous=previous,
             compacted_messages=compacted_messages,
             focus=focus,
+            authoritative_summary=authoritative_summary,
         )
         history[head_count:cut] = [Message(
             role="user",
             content=summary.render(),
             provider_meta={
-                "compact_source": summary.source,
-                "compact_generation": summary.generation,
+                "compact_source": summary.source, "compact_generation": summary.generation,
                 "compact_messages": summary.compacted_messages,
+                "compact_coverage": summary.coverage.as_dict(),
             },
         )]
         after_tokens = estimate_history_tokens(history)
@@ -583,7 +584,7 @@ class ContextManager:
         *,
         previous: Optional[CompactSummary],
         compacted_messages: int,
-        focus: str = "",
+        focus: str = "", authoritative_summary: Optional[CompactSummary] = None,
     ) -> CompactSummary:
         rendered = render_messages(middle)
         snapshot = None
@@ -650,8 +651,7 @@ class ContextManager:
             raw_model_text="" if model_summary else raw_text,
             compacted_messages=compacted_messages,
         )
-        merged = merge_summaries(
-            previous, working_fallback, history_fallback, model_summary)
+        merged = merge_compaction_summaries(previous=previous, authoritative=authoritative_summary, working=working_fallback, history=history_fallback, model=model_summary)
         generation = (previous.generation if previous else 0) + 1
         source = (
             "model" if model_summary is not None
@@ -664,6 +664,8 @@ class ContextManager:
             compacted_messages=compacted_messages,
             created_at=time.time(),
         )
+        merged = apply_compaction_coverage(
+            merged, middle=middle, compacted_messages=compacted_messages)
         merged = _redact_compact_summary(
             merged,
             self.redactor.redact if self.redactor is not None else None,
@@ -823,9 +825,7 @@ def _projected_compact_tokens(
 
 
 def _tool_result_tokens(messages: Sequence[Message]) -> int:
-    return sum(
-        estimate_message_tokens(message)
-        for message in messages if message.role == "tool")
+    return sum(estimate_message_tokens(message) for message in messages if message.role == "tool")
 
 
 def _source_savings(

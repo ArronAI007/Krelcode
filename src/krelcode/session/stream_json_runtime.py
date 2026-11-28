@@ -6,6 +6,7 @@ from typing import Any, Dict
 
 from ..core.events import (
     CompactionRehydrated,
+    CompactionValidated,
     ContextManifestCreated,
     MiddlewareEvaluated,
     RecoveryDecided,
@@ -66,8 +67,17 @@ def context_manifest_payload(event: ContextManifestCreated) -> Dict[str, Any]:
     }
 
 
+def compaction_validated_payload(event: CompactionValidated) -> Dict[str, Any]:
+    return {
+        "type": "compact",
+        "subtype": "validated",
+        "quality": dict(event.quality),
+    }
+
+
 __all__ = [
     "compaction_rehydrated_payload",
+    "compaction_validated_payload",
     "context_manifest_payload",
     "middleware_payload",
     "recovery_payload",

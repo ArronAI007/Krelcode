@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable, Optional, cast
+from typing import Callable, Mapping, Optional, cast
 
 from ..agent.context.context_checkpoint import (
     ContextCheckpoint,
@@ -321,6 +321,12 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
     ) -> TaskContinuation:
         application = self.loop.application_request
         goal = str(application.goal if application is not None else "")
+        acceptance_criteria = (
+            application.acceptance.criteria
+            if application is not None
+            else self.loop.agent_contract.acceptance.criteria
+            if self.loop.agent_contract is not None else ()
+        )
         tool_context = self.loop.tool_context
         plan_control = tool_context.plan_control
         plan = (
@@ -340,6 +346,11 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             for entry in snapshot.entries
             if entry.status in {"failed", "error", "blocked"}
         )
+        blockers = tuple(
+            entry.content for entry in snapshot.entries
+            if entry.kind in {"error", "open_issue", "verification_gap"}
+            or entry.status in {"failed", "blocked"}
+        )
         artifacts = tuple(
             {
                 "id": str(
@@ -351,11 +362,22 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             if entry.metadata.get("artifact_id")
         )
         waiting: tuple[str, ...] = ()
+        active_resources: list[str] = []
         if task_state is not None and (
             task_state.wait_reason or task_state.wait_kind
         ):
             waiting = (
                 f"{task_state.wait_kind}:{task_state.wait_reason}".rstrip(":"),
+            )
+            active_resources.append(
+                f"wait:{task_state.wait_kind}:{task_state.wait_reason}")
+        if task_state is not None:
+            active_resources.extend(
+                f"side-effect:{item.effect_id}:"
+                f"{getattr(item.status, 'value', item.status)}"
+                for item in task_state.side_effects
+                if getattr(item.status, "value", item.status)
+                in {"pending", "unknown"}
             )
         budget = None
         ledger = self.loop.budget_ledger
@@ -363,7 +385,6 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             budget = ledger.remaining_task_budget()
         if budget is None and application is not None:
             budget = application.budget
-        permission_mode = ""
         permission_mode = tool_context.runtime.permission_mode.value
         workspace = workspace_fingerprint(
             self.loop.tool_context.workspace_root).as_dict()
@@ -373,13 +394,44 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                 prompt_plan.fragments if prompt_plan is not None else ())
             if fragment.metadata.get("instruction")
         )
+        context_plan = self.loop.last_context_plan
+        memory_refs = tuple(
+            item.source_id
+            for item in (
+                context_plan.source_records
+                if context_plan is not None else ())
+            if item.source_type == "memory"
+        )
+        knowledge_refs = tuple(
+            item.source_id
+            for item in (
+                context_plan.source_records
+                if context_plan is not None else ())
+            if item.source_type == "knowledge"
+        )
+        next_steps = _plan_next_steps(plan)
+        manager = self.loop.context_manager
+        if not next_steps and manager is not None:
+            next_steps = tuple(
+                item for item in manager.last_summary.next_steps
+                if item
+            ) if manager.last_summary is not None else ()
         stored = self._stored_continuation(checkpoint.task_id)
         return TaskContinuation(
             objective=goal or stored.objective,
+            acceptance_criteria=(
+                acceptance_criteria or stored.acceptance_criteria),
             plan=plan or dict(stored.plan),
             confirmed_facts=confirmed or stored.confirmed_facts,
+            blockers=blockers or stored.blockers,
             failed_attempts=failed or stored.failed_attempts,
             artifacts=artifacts or stored.artifacts,
+            memory_refs=memory_refs or stored.memory_refs,
+            knowledge_refs=knowledge_refs or stored.knowledge_refs,
+            active_resources=(
+                tuple(active_resources) or stored.active_resources),
+            next_step_brief=(
+                next_steps[0] if next_steps else stored.next_step_brief),
             waiting_items=waiting or stored.waiting_items,
             remaining_budget=budget or stored.remaining_budget,
             permission_mode=permission_mode or stored.permission_mode,
@@ -426,6 +478,23 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             return latest.runtime_state.continuation or TaskContinuation(
                 objective="")
         return TaskContinuation(objective="")
+
+
+def _plan_next_steps(plan: Mapping[str, object]) -> tuple[str, ...]:
+    nodes = plan.get("nodes")
+    if not isinstance(nodes, (list, tuple)):
+        return ()
+    steps: list[str] = []
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            continue
+        status = str(node.get("status") or "")
+        objective = str(node.get("objective") or "").strip()
+        if objective and status in {
+            "pending", "in_progress", "blocked", "failed",
+        }:
+            steps.append(objective)
+    return tuple(steps[:12])
 
 
 __all__ = ["SessionContinuationAdapter", "SessionContinuationError"]

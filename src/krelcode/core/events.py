@@ -257,6 +257,13 @@ class CompactionRehydrated(AgentEvent):
 
 
 @dataclass(frozen=True)
+class CompactionValidated(AgentEvent):
+    """Structured quality report for one compacted context."""
+
+    quality: Mapping[str, object]
+
+
+@dataclass(frozen=True)
 class ContextCheckpointCreated(AgentEvent):
     """A full resume/fork context checkpoint was persisted.
 

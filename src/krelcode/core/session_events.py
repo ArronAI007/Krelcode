@@ -21,6 +21,7 @@ from .events import (
     BudgetUpdated,
     CompactCheckpointCreated,
     CompactionRehydrated,
+    CompactionValidated,
     ContextAssembled,
     ContextManifestCreated,
     ContextCheckpointCreated,
@@ -126,6 +127,7 @@ SessionEventPayload: TypeAlias = (
     | MemoryWritten
     | CompactCheckpointCreated
     | CompactionRehydrated
+    | CompactionValidated
     | UserSteered
     | PlanUpdated
     | UserInputRequested
@@ -178,6 +180,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     MemoryWritten: SessionEventKind.MEMORY,
     CompactCheckpointCreated: SessionEventKind.COMPACT,
     CompactionRehydrated: SessionEventKind.COMPACT,
+    CompactionValidated: SessionEventKind.COMPACT,
     UserSteered: SessionEventKind.USER,
     PlanUpdated: SessionEventKind.PLAN,
     UserInputRequested: SessionEventKind.INPUT,

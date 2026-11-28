@@ -155,6 +155,7 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "report_digest": {"type": "string"},
     "model_call_id": {"type": "string"},
     "manifest": _FIELD_OBJECT,
+    "quality": _FIELD_OBJECT,
     "files": _FIELD_ARRAY,
     "skills": _FIELD_ARRAY,
     "omitted_files": _FIELD_ARRAY,
@@ -283,6 +284,8 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
         "compact", "rehydrated", "trigger", "generation", "report_digest",
         "files", "skills", "omitted_files", "omitted_skills",
         "file_tokens", "skill_tokens", "total_tokens"),
+    ("compact", "validated"): _event(
+        "compact", "validated", "quality"),
     ("hook", "triggered"): _event(
         "hook", "triggered", "trigger", "matched", "blocked", "tool", "reason",
         "system_message"),

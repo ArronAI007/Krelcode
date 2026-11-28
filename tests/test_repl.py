@@ -439,12 +439,29 @@ def test_tool_output_can_expand_while_run_in_progress(tmp_path, capsys):
             yield StreamFinished(message=msg, finish_reason="stop", usage={})
 
     loop = make_loop_with(tmp_path, ToolThenWaitProvider())
-    inp = TimedInput([
-        ("任务", 0),
-        ("/tool-output 1", 0.1),  # 工具已结束，LLM 仍在生成最终回答
-        ("/exit", 0.3),
-    ])
-    rc = asyncio.run(run_repl(loop, input_fn=inp))
+    state = {"task_sent": False, "expanded": False}
+
+    async def input_fn(prompt):
+        if not state["task_sent"]:
+            state["task_sent"] = True
+            return "任务"
+        if not state["expanded"]:
+            for _ in range(300):
+                if any(
+                    message.role == "tool"
+                    and message.tool_call_id == "c1"
+                    for message in loop.history
+                ):
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("工具结果未在最终回答前写入历史")
+            state["expanded"] = True
+            return "/tool-output 1"
+        await asyncio.sleep(0.35)
+        return "/exit"
+
+    rc = asyncio.run(run_repl(loop, input_fn=input_fn))
     out = capsys.readouterr().out
     assert rc == 0
     assert "Tool output #1" in out

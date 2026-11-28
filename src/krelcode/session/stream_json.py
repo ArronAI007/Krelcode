@@ -18,6 +18,7 @@ from ..core.events import (
     BudgetUpdated,
     CompactCheckpointCreated,
     CompactionRehydrated,
+    CompactionValidated,
     ContextAssembled,
     ContextManifestCreated,
     ContextCompressed,
@@ -65,7 +66,7 @@ from ..agent.turn.query import QueryEvent
 from ..contracts.application import ApplicationRequest, ApplicationRequestFactory
 from ..contracts.agent import AgentContract
 from .stream_json_contracts import parse_contracts
-from .stream_json_runtime import compaction_rehydrated_payload, context_manifest_payload, middleware_payload, recovery_payload
+from .stream_json_runtime import compaction_rehydrated_payload, compaction_validated_payload, context_manifest_payload, middleware_payload, recovery_payload
 from .stream_json_schema import (
     STREAM_JSON_PROTOCOL_NAME as PROTOCOL_NAME,
     STREAM_JSON_PROTOCOL_VERSION as PROTOCOL_VERSION,
@@ -126,12 +127,7 @@ class StreamJsonEncoder:
         return payload
 
     def session_end_message(self, reason: str = "eof") -> Dict[str, Any]:
-        payload = {
-            "type": "system",
-            "subtype": "session_end",
-            "session_id": self.metadata.session_id,
-            "reason": reason,
-        }
+        payload = {"type": "system", "subtype": "session_end", "session_id": self.metadata.session_id, "reason": reason}
         validate_stream_event(payload)
         return payload
 
@@ -391,6 +387,8 @@ class StreamJsonEncoder:
             }
         elif isinstance(event, CompactionRehydrated):
             payload = compaction_rehydrated_payload(event)
+        elif isinstance(event, CompactionValidated):
+            payload = compaction_validated_payload(event)
         elif isinstance(event, HookTriggered):
             payload = {
                 "type": "hook",

@@ -66,6 +66,7 @@ class CompactCheckpoint:
     source_savings: Dict[str, int] = field(default_factory=dict)
     working_context: Dict[str, object] = field(default_factory=dict)
     rehydration: Dict[str, object] = field(default_factory=dict)
+    quality: Dict[str, object] = field(default_factory=dict)
     file_hashes: Tuple[FileHash, ...] = ()
     pre_compact_history: Tuple[Message, ...] = ()
 
@@ -84,6 +85,7 @@ class CompactCheckpoint:
             "file_count": len(self.file_hashes),
             "summary": self.summary.record(),
             "rehydration": dict(self.rehydration),
+            "quality": dict(self.quality),
         }
 
     def matches_history(self, history: Sequence[Message]) -> bool:
@@ -122,6 +124,7 @@ class CompactCheckpointStore:
         source_savings: Optional[Mapping[str, int]] = None,
         working_context: Optional[Mapping[str, object]] = None,
         rehydration: Optional[Mapping[str, object]] = None,
+        quality: Optional[Mapping[str, object]] = None,
         file_hashes: Optional[Sequence[FileHash]] = None,
         created_at: Optional[float] = None,
     ) -> Optional[CompactCheckpoint]:
@@ -156,6 +159,7 @@ class CompactCheckpointStore:
             },
             working_context=working_record,
             rehydration=dict(rehydration or {}),
+            quality=dict(quality or {}),
             file_hashes=captured_hashes,
             pre_compact_history=tuple(pre_compact_history),
         )
@@ -302,6 +306,7 @@ class CompactCheckpointStore:
             },
             working_context=dict(raw.get("working_context") or {}),
             rehydration=dict(raw.get("rehydration") or {}),
+            quality=dict(raw.get("quality") or {}),
             file_hashes=file_hashes,
             pre_compact_history=messages,
         )

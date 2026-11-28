@@ -25,6 +25,7 @@ from ..core.events import (
     AgentEvent,
     CompactCheckpointCreated,
     CompactionRehydrated,
+    CompactionValidated,
     ContextAssembled,
     ContextManifestCreated,
     ContextCheckpointCreated,
@@ -408,6 +409,12 @@ class SessionRecorder:
                 "file_tokens": event.file_tokens,
                 "skill_tokens": event.skill_tokens,
                 "total_tokens": event.total_tokens,
+            }
+        if isinstance(event, CompactionValidated):
+            return {
+                "type": "compaction_validated",
+                "ts": ts,
+                "quality": dict(event.quality),
             }
         if isinstance(event, CompactCheckpointCreated):
             return {

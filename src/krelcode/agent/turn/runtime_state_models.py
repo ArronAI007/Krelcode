@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     )
     from krelcode.agent.context.context_plan import ContextPlanSnapshot
     from krelcode.agent.context.rehydration import CompactionRehydrationReport
+    from krelcode.agent.context.compaction_lifecycle import CompactionQualityReport
     from krelcode.contracts.context_manifest import ContextManifest
     from krelcode.agent.context.compression import ContextManager
     from krelcode.agent.context.context_checkpoint import (
@@ -196,6 +197,7 @@ class ContextRuntimeState:
     last_compact_checkpoint: Optional[CompactCheckpointResultPort] = None
     last_compaction_rehydration: Optional[
         "CompactionRehydrationReport"] = None
+    last_compaction_quality: Optional["CompactionQualityReport"] = None
     last_context_restore: Optional["ContextRestoreResult"] = None
     last_context_plan: Optional["ContextPlanSnapshot"] = None
     last_context_manifest: Optional["ContextManifest"] = None
