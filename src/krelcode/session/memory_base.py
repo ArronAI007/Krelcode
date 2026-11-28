@@ -28,6 +28,10 @@ class MemoryStoreBase:
     _lock: threading.RLock
 
     @property
+    def session_id(self) -> Optional[str]:
+        raise NotImplementedError
+
+    @property
     def memory_dir(self) -> Path:
         raise NotImplementedError
 

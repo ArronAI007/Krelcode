@@ -33,6 +33,7 @@ class SkillSelectionRequest:
     available_environment: tuple[str, ...] | None = None
     available_dependencies: tuple[str, ...] | None = None
     model: str = ""
+    principal_id: str = ""
     tenant_id: str = ""
     organization_id: str = ""
     project_id: str = ""
@@ -42,7 +43,7 @@ class SkillSelectionRequest:
     def __post_init__(self) -> None:
         object.__setattr__(self, "stage", SkillStage(self.stage))
         for name in (
-            "task_goal", "permission_mode", "model", "tenant_id",
+            "task_goal", "permission_mode", "model", "principal_id", "tenant_id",
             "organization_id", "project_id", "session_id", "task_id",
         ):
             object.__setattr__(
@@ -288,12 +289,17 @@ def _identity_allowed(
     if asset is None:
         return True
     allowed, _reason = asset.allows_identity(
-        principal_id="",
+        principal_id=request.principal_id,
         tenant_id=request.tenant_id,
         organization_id=request.organization_id,
         project_id=request.project_id,
         session_id=request.session_id,
         task_id=request.task_id,
+        require_scope_context=any((
+            request.principal_id, request.tenant_id,
+            request.organization_id, request.project_id,
+            request.session_id, request.task_id,
+        )),
     )
     return allowed
 

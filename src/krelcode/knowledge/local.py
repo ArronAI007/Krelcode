@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable, Mapping, Optional, Sequence
 
@@ -51,12 +51,14 @@ class LocalKnowledgeSource:
         *,
         scope: KnowledgeScope = KnowledgeScope.PROJECT,
         kind: KnowledgeSourceKind = KnowledgeSourceKind.LOCAL_DOCUMENTS,
+        project_id: str = "",
         redactor: Optional[SecretRedactor] = None,
     ) -> None:
         self._source_id = source_id
         self.root = Path(root)
         self.scope = KnowledgeScope(scope)
         self.source_kind = KnowledgeSourceKind(kind)
+        self.project_id = str(project_id or "")
         self.redactor = redactor
 
     @property
@@ -147,6 +149,11 @@ class LocalKnowledgeSource:
                     "relative_path": relative,
                     "source_root": str(self.root),
                     "source_kind": self.source_kind.value,
+                    **(
+                        {"project_id": self.project_id}
+                        if self.scope is KnowledgeScope.PROJECT
+                        and self.project_id else {}
+                    ),
                     **metadata,
                 },
             ))
@@ -229,6 +236,8 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         return tuple(results)
 
     def search(self, query: KnowledgeQuery) -> KnowledgeSearchResult:
+        if not query.project_id:
+            query = replace(query, project_id=str(self.workspace_root))
         terms = _tokens(query.query)
         if not terms:
             return KnowledgeSearchResult(query=query, issues=("empty-query",))
@@ -262,6 +271,11 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                     project_id=query.project_id,
                     session_id=query.session_id,
                     task_id=query.task_id,
+                    require_scope_context=any((
+                        query.principal, query.tenant_id,
+                        query.organization_id, query.project_id,
+                        query.session_id, query.task_id,
+                    )),
                 )
                 if not asset_allowed:
                     issues.append(f"{document.document_id}:{asset_reason}")
@@ -321,6 +335,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 "local-project",
                 self.workspace_root / ".krelcode" / "knowledge",
                 scope=KnowledgeScope.PROJECT,
+                project_id=str(self.workspace_root),
                 redactor=self.redactor,
             ),
             LocalKnowledgeSource(

@@ -382,6 +382,18 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         validate_memory_structure(normalized_type, safe_why, safe_how)
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         safe_metadata = self._sanitize_metadata(dict(metadata or {}))
+        if isinstance(safe_metadata, dict):
+            if (
+                normalized_scope is MemoryScope.PROJECT
+                and not safe_metadata.get("project_id")
+            ):
+                safe_metadata["project_id"] = str(self.workspace_root)
+            if (
+                normalized_scope is MemoryScope.SESSION
+                and self.session_id
+                and not safe_metadata.get("session_id")
+            ):
+                safe_metadata["session_id"] = self.session_id
         if normalized_class is MemoryClass.PROCEDURAL:
             if not safe_how:
                 raise ValueError("Procedural Memory 必须提供 how_to_apply")

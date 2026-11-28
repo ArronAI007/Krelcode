@@ -65,6 +65,20 @@ class MemoryStoreRecordMixin(MemoryStoreBase):
                 sanitized_metadata
                 if isinstance(sanitized_metadata, Mapping) else {}
             )
+            if scope is MemoryScope.PROJECT and not metadata.get("project_id"):
+                metadata = {
+                    **dict(metadata),
+                    "project_id": str(self.workspace_root),
+                }
+            if (
+                scope is MemoryScope.SESSION
+                and self.session_id
+                and not metadata.get("session_id")
+            ):
+                metadata = {
+                    **dict(metadata),
+                    "session_id": self.session_id,
+                }
             raw_asset = payload.get("asset")
             asset = (
                 AssetEnvelope.from_dict(raw_asset)

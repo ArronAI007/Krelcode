@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -48,13 +49,26 @@ class Skill:
                 tuple(str(item) for item in raw_derived)
                 if isinstance(raw_derived, (list, tuple)) else ()
             )
-            scope = (
-                AssetScope.PROJECT
-                if self.source.startswith("project:")
-                else AssetScope.GLOBAL
-                if self.source.startswith(("global:", "builtin:"))
-                else AssetScope.USER
-            )
+            raw_scope = str(self.metadata.get("scope") or "").lower()
+            try:
+                scope = AssetScope(raw_scope)
+            except ValueError:
+                scope = (
+                    AssetScope.PROJECT
+                    if self.source.startswith("project:")
+                    else AssetScope.GLOBAL
+                    if self.source.startswith(("global:", "builtin:"))
+                    else AssetScope.USER
+                )
+            try:
+                stat = self.skill_file.stat()
+                created_at = stat.st_mtime
+                updated_at = stat.st_mtime
+                content_digest = hashlib.sha256(
+                    self.skill_file.read_bytes()).hexdigest()
+            except OSError:
+                created_at = updated_at = 0.0
+                content_digest = ""
             object.__setattr__(self, "asset", AssetEnvelope(
                 asset_id=f"skill:{self.name}",
                 asset_type="skill",
@@ -65,6 +79,11 @@ class Skill:
                     self.metadata.get("organization_id") or ""),
                 project_id=str(self.metadata.get("project_id") or ""),
                 version=self.version,
+                created_at=created_at,
+                updated_at=updated_at,
+                content_digest=content_digest,
+                policy_version=str(
+                    self.metadata.get("policy_version") or ""),
                 retention=str(
                     self.metadata.get("retention") or "project"),
                 derived_from=derived_from,

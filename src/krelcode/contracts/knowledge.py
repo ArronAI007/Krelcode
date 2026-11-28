@@ -160,6 +160,11 @@ class KnowledgeDocument:
                 user_id=str(self.metadata.get("user_id") or ""),
                 session_id=str(self.metadata.get("session_id") or ""),
                 version=version.version or self.digest[:12],
+                created_at=version.created_at,
+                updated_at=self.updated_at,
+                last_verified_at=self.updated_at or None,
+                content_digest=self.digest,
+                policy_version=self.access.policy_version,
                 retention=str(
                     self.metadata.get("retention")
                     or AssetRetention.PROJECT.value),

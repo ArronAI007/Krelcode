@@ -13,11 +13,13 @@ from .application import (
 from .asset import (
     AssetDeletionMode,
     AssetDeletionPlan,
+    AssetDeletionResult,
     AssetEnvelope,
     AssetRetention,
     AssetScope,
     AssetSensitivity,
     AssetStatus,
+    AssetTombstone,
 )
 from .agent import (
     AGENT_CONTRACT_SCHEMA_VERSION,
@@ -326,10 +328,12 @@ __all__ = [
     "AssetEnvelope",
     "AssetDeletionMode",
     "AssetDeletionPlan",
+    "AssetDeletionResult",
     "AssetRetention",
     "AssetScope",
     "AssetSensitivity",
     "AssetStatus",
+    "AssetTombstone",
     "ApprovalDecision",
     "ApprovalRule",
     "ArtifactIdentity",

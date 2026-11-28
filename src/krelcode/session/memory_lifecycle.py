@@ -7,7 +7,11 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Optional
 
-from ..contracts.asset import AssetDeletionMode, AssetDeletionPlan
+from ..contracts.asset import (
+    AssetDeletionMode,
+    AssetDeletionPlan,
+    AssetStatus,
+)
 from ..governance.asset_registry import AssetDependencyGraph
 from .memory_base import MemoryStoreBase
 from .memory_models import (
@@ -94,21 +98,77 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         *,
         scope: Optional[MemoryScope | str] = None,
         expected_revision: Optional[int] = None,
-        mode: AssetDeletionMode | str = AssetDeletionMode.QUARANTINE,
+        mode: AssetDeletionMode | str = AssetDeletionMode.HARD_DELETE,
     ) -> MemoryDeletionReport:
         target = str(entry_id or "").strip()
         plan = self.deletion_plan(target, mode=mode)
-        removed = self.remove(
-            target,
-            scope=scope,
-            expected_revision=expected_revision,
-        )
+        normalized_mode = AssetDeletionMode(mode)
+        quarantined: list[str] = []
+        removed_ids: list[str] = []
+        removed: MemoryEntry | None = None
+        if normalized_mode is AssetDeletionMode.QUARANTINE:
+            for affected_id in plan.affected_asset_ids:
+                entry, entry_scope = self._find_entry(affected_id, scope)
+                if entry is None:
+                    continue
+                asset = (
+                    entry.asset.with_status(
+                        AssetStatus.QUARANTINED,
+                        reason="memory forget quarantine",
+                    )
+                    if entry.asset is not None else None
+                )
+                self._replace_entry(
+                    replace(
+                        entry,
+                        asset=asset,
+                        review_state=MemoryReviewState.QUARANTINED,
+                    ),
+                    expected_revision=(
+                        expected_revision
+                        if affected_id == target else None),
+                )
+                quarantined.append(affected_id)
+        else:
+            removed = self.remove(
+                target,
+                scope=scope,
+                expected_revision=expected_revision,
+            )
+            if removed is not None:
+                removed_ids.append(removed.id)
+            for affected_id in plan.affected_asset_ids:
+                if affected_id == target:
+                    continue
+                derived = self.remove(affected_id)
+                if derived is not None:
+                    removed_ids.append(derived.id)
         return MemoryDeletionReport(
             entry_id=target,
             removed=removed,
             plan=plan,
-            index_refreshed=removed is not None,
+            index_refreshed=bool(removed_ids or quarantined),
+            removed_ids=tuple(removed_ids),
+            quarantined_ids=tuple(quarantined),
         )
+
+    def _find_entry(
+        self,
+        entry_id: str,
+        scope: Optional[MemoryScope | str],
+    ) -> tuple[MemoryEntry | None, MemoryScope | None]:
+        selected = (
+            (coerce_memory_scope(scope),)
+            if scope is not None else MEMORY_SCOPE_ORDER)
+        for current_scope in selected:
+            entry = next(
+                (item for item in self._load_scope(current_scope)
+                 if item.id == entry_id),
+                None,
+            )
+            if entry is not None:
+                return entry, current_scope
+        return None, None
 
     def remove(
         self,

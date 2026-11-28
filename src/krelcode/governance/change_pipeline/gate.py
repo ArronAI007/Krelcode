@@ -45,6 +45,36 @@ DEFAULT_ADMISSION_POLICIES: Mapping[ChangeType, AdmissionPolicy] = {
         require_evaluation=True,
         require_approval_at=RiskLevel.HIGH,
         require_rollback_at=RiskLevel.MEDIUM,
+        require_scope_evaluation=True,
+        required_checks=("skill_misselection", "cost_regression"),
+    ),
+    ChangeType.MEMORY: AdmissionPolicy(
+        require_evaluation=True,
+        require_approval_at=RiskLevel.MEDIUM,
+        require_rollback_at=RiskLevel.MEDIUM,
+        require_scope_evaluation=True,
+        required_checks=("unsafe_memory_write",),
+    ),
+    ChangeType.KNOWLEDGE: AdmissionPolicy(
+        require_evaluation=True,
+        require_approval_at=RiskLevel.HIGH,
+        require_rollback_at=RiskLevel.HIGH,
+        require_scope_evaluation=True,
+        required_checks=("citation_accuracy",),
+    ),
+    ChangeType.CONTEXT_POLICY: AdmissionPolicy(
+        require_evaluation=True,
+        require_approval_at=RiskLevel.HIGH,
+        require_rollback_at=RiskLevel.HIGH,
+        require_scope_evaluation=True,
+        required_checks=("context_bloat", "cost_regression"),
+    ),
+    ChangeType.ARTIFACT: AdmissionPolicy(
+        require_evaluation=True,
+        require_approval_at=RiskLevel.MEDIUM,
+        require_rollback_at=RiskLevel.MEDIUM,
+        require_scope_evaluation=True,
+        required_checks=("reference_integrity",),
     ),
     ChangeType.AGENT_DEFINITION: AdmissionPolicy(
         require_evaluation=True,
@@ -152,6 +182,18 @@ class DefaultAdmissionGate:
                 approval=approval,
                 audit=audit,
             )
+        scope_issues = candidate.scope_identity_issues()
+        if scope_issues:
+            return decide(
+                AdmissionStatus.REJECTED,
+                candidate,
+                "资产作用域治理校验失败: " + ", ".join(scope_issues),
+                policy_version=policy_version,
+                evaluation=evaluation,
+                rollback=rollback,
+                approval=approval,
+                audit=audit,
+            )
         if policy.require_evaluation:
             if evaluation is None:
                 return decide(
@@ -180,6 +222,35 @@ class DefaultAdmissionGate:
                     AdmissionStatus.REJECTED,
                     candidate,
                     "评估未通过",
+                    policy_version=policy_version,
+                    evaluation=evaluation,
+                    rollback=rollback,
+                    approval=approval,
+                    audit=audit,
+                )
+            required_checks = (
+                tuple(policy.required_checks)
+                if candidate.asset_scope is not None else ()
+            )
+            if policy.require_scope_evaluation and candidate.asset_scope is not None:
+                required_checks = (
+                    *required_checks,
+                    "scope_boundary",
+                    "tenant_isolation",
+                )
+            checks = {check.name: check for check in evaluation.checks}
+            missing_checks = [
+                name for name in required_checks if name not in checks]
+            failed_checks = [
+                name for name in required_checks
+                if name in checks and not checks[name].passed
+            ]
+            if missing_checks or failed_checks:
+                return decide(
+                    AdmissionStatus.REJECTED,
+                    candidate,
+                    "资产反退化评估缺少或未通过检查: "
+                    + ", ".join((*missing_checks, *failed_checks)),
                     policy_version=policy_version,
                     evaluation=evaluation,
                     rollback=rollback,

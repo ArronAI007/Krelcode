@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -377,6 +378,13 @@ class MemoryEntry:
                     str(metadata.get("session_id") or "")
                     if scope is MemoryScope.SESSION else ""),
                 version=str(self.revision),
+                created_at=_iso_timestamp(self.created_at),
+                updated_at=_iso_timestamp(self.updated_at),
+                last_verified_at=_iso_timestamp(self.last_verified_at),
+                content_digest=hashlib.sha256(
+                    self.text.encode("utf-8")).hexdigest(),
+                policy_version=str(
+                    metadata.get("policy_version") or ""),
                 sensitivity=str(
                     metadata.get("sensitivity")
                     or AssetSensitivity.INTERNAL.value),
@@ -510,6 +518,8 @@ class MemoryDeletionReport:
     removed: Optional[MemoryEntry] = None
     plan: Optional[AssetDeletionPlan] = None
     index_refreshed: bool = False
+    removed_ids: tuple[str, ...] = ()
+    quarantined_ids: tuple[str, ...] = ()
 
 
 def _optional_float(value: object) -> float | None:
@@ -533,6 +543,15 @@ def _string_tuple(value: object) -> tuple[str, ...]:
         text for item in values
         if (text := str(item).strip())
     )
+
+
+def _iso_timestamp(value: str) -> float:
+    if not value:
+        return 0.0
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def memory_lifecycle_score(
@@ -630,5 +649,9 @@ def memory_asset_allowed(
         project_id=project_id,
         session_id=session_id,
         task_id=task_id,
+        require_scope_context=any((
+            principal_id, tenant_id, organization_id, project_id,
+            session_id, task_id,
+        )),
     )
     return allowed

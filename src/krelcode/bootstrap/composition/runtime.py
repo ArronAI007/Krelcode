@@ -445,6 +445,8 @@ async def build_loop(
     skill_manager.set_runtime_context(
         available_tools=registry.names(),
         model=str(getattr(llm, "model", "") or ""),
+        principal_id=str(getattr(principal, "subject", "") or ""),
+        organization_id=foundation.enterprise_policy.organization,
         project_id=str(workspace_root),
     )
     if context_manager is not None:

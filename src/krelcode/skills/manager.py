@@ -156,6 +156,9 @@ class SkillManager:
             raise ValueError(f"SKILL.md 过大（{size} > {MAX_SKILL_BYTES} bytes）")
         text = skill_file.read_text(encoding="utf-8")
         metadata, _ = parse_skill_document(text, fallback_name=directory.name)
+        metadata = dict(metadata)
+        if source.startswith("project:") and not metadata.get("project_id"):
+            metadata["project_id"] = str(self.workspace_root)
         name = str(metadata.get("name") or directory.name).strip()
         description = _one_line(str(metadata.get("description") or ""))
         if not NAME_RE.match(name):
@@ -238,6 +241,7 @@ class SkillManager:
         available_environment: Optional[Iterable[str]] = None,
         available_dependencies: Optional[Iterable[str]] = None,
         model: str = "",
+        principal_id: str = "",
         tenant_id: str = "",
         organization_id: str = "",
         project_id: str = "",
@@ -254,6 +258,7 @@ class SkillManager:
         self._runtime_model = str(model or "")
         self._runtime_identity = {
             "tenant_id": str(tenant_id or ""),
+            "principal_id": str(principal_id or ""),
             "organization_id": str(organization_id or ""),
             "project_id": str(project_id or ""),
             "session_id": str(session_id or ""),
@@ -277,6 +282,7 @@ class SkillManager:
             available_environment=self._runtime_environment,
             available_dependencies=self._runtime_dependencies,
             model=self._runtime_model,
+            principal_id=identity.get("principal_id", ""),
             tenant_id=identity.get("tenant_id", ""),
             organization_id=identity.get("organization_id", ""),
             project_id=identity.get("project_id", ""),

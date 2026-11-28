@@ -546,7 +546,7 @@ class MemoryContextSource:
             principal_id=request.principal.principal_id,
             tenant_id=request.principal.tenant_id,
             organization_id=request.principal.organization_id,
-            project_id=request.project_id,
+            project_id=request.project_id or str(request.workspace_root),
             session_id=request.session_id,
             task_id=request.task_id,
         )
