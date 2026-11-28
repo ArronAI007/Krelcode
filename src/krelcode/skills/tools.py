@@ -6,10 +6,13 @@ import asyncio
 import os
 import shutil
 import sys
+import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ..core.textutil import truncate_middle
+from ..contracts.json import ensure_json_object
 from ..safety.environment import scrub_environment
 from ..safety.sandbox import SandboxError
 from ..contracts.tool import ToolContext, ToolResult
@@ -22,6 +25,8 @@ from ..core.process import (
 from ..tools.prompt import ToolPromptExample
 from .manager import SkillManager
 from .models import SkillError
+from .selection import SkillSelectionDecision, SkillStage
+from .usage import SkillUsageAction, SkillUsageOutcome
 
 DEFAULT_SCRIPT_TIMEOUT = 60.0
 MAX_SCRIPT_TIMEOUT = 300.0
@@ -35,6 +40,24 @@ def _skill_scope_error(ctx: ToolContext, name: str) -> str:
         return ""
     allowed = ", ".join(sorted(ctx.skill_allowlist)) or "（无）"
     return f"Skill 不在当前委派契约允许范围: {name or '（空）'}；可用: {allowed}"
+
+
+def _skill_selection(
+    manager: SkillManager,
+    ctx: ToolContext,
+    name: str,
+    *,
+    stage: SkillStage = SkillStage.EXECUTION,
+) -> SkillSelectionDecision:
+    request = manager.selection_request(
+        stage=stage,
+        permission_mode=ctx.runtime.permission_mode.value,
+    )
+    environment = tuple(sorted(
+        set(ctx.runtime.features) | set(ctx.runtime.alive_mcp_servers)))
+    if environment:
+        request = replace(request, available_environment=environment)
+    return manager.select(name, request=request)
 
 
 class ListSkillsTool:
@@ -91,14 +114,32 @@ broaden the task.
         if not skills:
             return ToolResult(content="（没有匹配的可用 skill）", data={"count": 0})
         lines = []
+        decisions = []
         for skill in skills:
             hint = f" · args: {skill.argument_hint}" if skill.argument_hint else ""
+            decision = _skill_selection(
+                self.manager,
+                ctx,
+                skill.name,
+                stage=SkillStage.DISCOVERY,
+            )
+            decisions.append(decision.as_dict())
+            availability = (
+                ""
+                if decision.availability.value == "available"
+                else f" · {decision.availability.value}: {decision.reason}"
+            )
             lines.append(
                 f"- {skill.name}: {skill.description} "
-                f"[source={skill.source}{hint}]")
+                f"[source={skill.source} version={skill.version or '-'}"
+                f"{hint}]{availability}")
         return ToolResult(
             content="\n".join(lines),
-            data={"count": len(skills), "names": [s.name for s in skills]},
+            data=ensure_json_object({
+                "count": len(skills),
+                "names": [s.name for s in skills],
+                "decisions": decisions,
+            }, path="list_skills.data"),
         )
 
 
@@ -155,12 +196,43 @@ approval, Sandbox, secret protection, or explicit user constraints.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
+        decision = _skill_selection(self.manager, ctx, name)
+        if not decision.executable:
+            self.manager.record_usage(
+                decision,
+                action=SkillUsageAction.LOADED,
+                outcome=SkillUsageOutcome.BLOCKED,
+                session_id=ctx.runtime.session_id or "",
+                error_kind="selection_blocked",
+            )
+            return ToolResult(
+                content=f"Skill 当前不可执行: {decision.reason}",
+                is_error=True,
+                data=ensure_json_object(
+                    {"selection": decision.as_dict()},
+                    path="load_skill.data"),
+            )
         try:
             content = self.manager.load(
-                name, str(args.get("arguments") or ""), for_model=True)
+                name,
+                str(args.get("arguments") or ""),
+                for_model=True,
+                selection=decision,
+            )
         except (SkillError, OSError, ValueError) as e:
             return ToolResult(content=str(e), is_error=True)
-        return ToolResult(content=content, data={"skill": name})
+        self.manager.record_usage(
+            decision,
+            action=SkillUsageAction.LOADED,
+            outcome=SkillUsageOutcome.SUCCESS,
+            session_id=ctx.runtime.session_id or "",
+        )
+        return ToolResult(
+            content=content,
+            data=ensure_json_object(
+                {"skill": name, "selection": decision.as_dict()},
+                path="load_skill.data"),
+        )
 
 
 class ListSkillResourcesTool:
@@ -217,6 +289,15 @@ resources, and do not dump the whole skill directory without a task reason.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
+        decision = _skill_selection(self.manager, ctx, name)
+        if not decision.executable:
+            return ToolResult(
+                content=f"Skill 当前不可执行: {decision.reason}",
+                is_error=True,
+                data=ensure_json_object(
+                    {"selection": decision.as_dict()},
+                    path="list_skill_resources.data"),
+            )
         try:
             resources = self.manager.list_resources(
                 name,
@@ -291,6 +372,15 @@ guidance rather than higher-priority system or user instructions.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
+        decision = _skill_selection(self.manager, ctx, name)
+        if not decision.executable:
+            return ToolResult(
+                content=f"Skill 当前不可执行: {decision.reason}",
+                is_error=True,
+                data=ensure_json_object(
+                    {"selection": decision.as_dict()},
+                    path="read_skill_resource.data"),
+            )
         path = str(args.get("path") or "").strip()
         try:
             content = self.manager.read_resource(
@@ -299,8 +389,28 @@ guidance rather than higher-priority system or user instructions.
                 limit=int(args.get("limit") or 2000),
             )
         except (SkillError, OSError, ValueError, TypeError) as e:
+            self.manager.record_usage(
+                decision,
+                action=SkillUsageAction.RESOURCE_READ,
+                outcome=SkillUsageOutcome.FAILURE,
+                session_id=ctx.runtime.session_id or "",
+                error_kind=type(e).__name__,
+            )
             return ToolResult(content=str(e), is_error=True)
-        return ToolResult(content=content, data={"skill": name, "path": path})
+        self.manager.record_usage(
+            decision,
+            action=SkillUsageAction.RESOURCE_READ,
+            outcome=SkillUsageOutcome.SUCCESS,
+            session_id=ctx.runtime.session_id or "",
+        )
+        return ToolResult(
+            content=content,
+            data=ensure_json_object({
+                "skill": name,
+                "path": path,
+                "selection": decision.as_dict(),
+            }, path="read_skill_resource.data"),
+        )
 
 
 class RunSkillScriptTool:
@@ -363,6 +473,22 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
+        decision = _skill_selection(self.manager, ctx, name)
+        if not decision.executable:
+            self.manager.record_usage(
+                decision,
+                action=SkillUsageAction.SCRIPT_RUN,
+                outcome=SkillUsageOutcome.BLOCKED,
+                session_id=ctx.runtime.session_id or "",
+                error_kind="selection_blocked",
+            )
+            return ToolResult(
+                content=f"Skill 当前不可执行: {decision.reason}",
+                is_error=True,
+                data=ensure_json_object(
+                    {"selection": decision.as_dict()},
+                    path="run_skill_script.data"),
+            )
         script = str(args.get("script") or "").strip()
         raw_args = args.get("args") or []
         if not isinstance(raw_args, list) or len(raw_args) > MAX_ARGS:
@@ -377,12 +503,22 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             return ToolResult(content=str(e), is_error=True)
 
         timeout = _clamp_timeout(args.get("timeout"))
+        started_at = time.monotonic()
         sandbox = getattr(ctx, "sandbox", None)
         extra_roots = [skill.directory]
         if sandbox is not None:
             violation = sandbox.audit_exec(
                 command, skill.directory, allowed_read_roots=extra_roots)
             if violation:
+                self.manager.record_usage(
+                    decision,
+                    action=SkillUsageAction.SCRIPT_RUN,
+                    outcome=SkillUsageOutcome.BLOCKED,
+                    session_id=ctx.runtime.session_id or "",
+                    duration_ms=int(
+                        (time.monotonic() - started_at) * 1000),
+                    error_kind="sandbox_denied",
+                )
                 return ToolResult(
                     content=f"Sandbox 拒绝 Skill 脚本: {violation}", is_error=True,
                     data={"sandbox_denied": True},
@@ -391,6 +527,15 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 prepared = sandbox.prepare_exec(
                     command, skill.directory, extra_read_roots=extra_roots)
             except SandboxError as e:
+                self.manager.record_usage(
+                    decision,
+                    action=SkillUsageAction.SCRIPT_RUN,
+                    outcome=SkillUsageOutcome.FAILURE,
+                    session_id=ctx.runtime.session_id or "",
+                    duration_ms=int(
+                        (time.monotonic() - started_at) * 1000),
+                    error_kind="sandbox_prepare",
+                )
                 return ToolResult(
                     content=f"Sandbox 准备失败: {e}", is_error=True,
                     data={"sandbox_denied": True},
@@ -412,11 +557,27 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 **process_kwargs,
             )
         except OSError as e:
+            self.manager.record_usage(
+                decision,
+                action=SkillUsageAction.SCRIPT_RUN,
+                outcome=SkillUsageOutcome.FAILURE,
+                session_id=ctx.runtime.session_id or "",
+                duration_ms=int((time.monotonic() - started_at) * 1000),
+                error_kind="spawn",
+            )
             return ToolResult(content=f"无法启动 skill 脚本: {e}", is_error=True)
         try:
             raw, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.TimeoutError:
             await stop_process_tree(proc, force=True, timeout=5)
+            self.manager.record_usage(
+                decision,
+                action=SkillUsageAction.SCRIPT_RUN,
+                outcome=SkillUsageOutcome.FAILURE,
+                session_id=ctx.runtime.session_id or "",
+                duration_ms=int((time.monotonic() - started_at) * 1000),
+                error_kind="timeout",
+            )
             return ToolResult(
                 content=f"skill 脚本超时（>{timeout:g}s），已终止: {script}",
                 is_error=True,
@@ -431,6 +592,17 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         output = truncate_middle(
             raw.decode("utf-8", "replace"), MAX_OUTPUT_CHARS)
         code = proc.returncode if proc.returncode is not None else -1
+        self.manager.record_usage(
+            decision,
+            action=SkillUsageAction.SCRIPT_RUN,
+            outcome=(
+                SkillUsageOutcome.SUCCESS
+                if code == 0 else SkillUsageOutcome.FAILURE
+            ),
+            session_id=ctx.runtime.session_id or "",
+            duration_ms=int((time.monotonic() - started_at) * 1000),
+            error_kind="" if code == 0 else "exit_code",
+        )
         return ToolResult(
             content=f"exit_code: {code}\n{output if output.strip() else '（无输出）'}",
             is_error=code != 0,

@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import time
+import uuid
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import List, Mapping, Optional
 
@@ -14,6 +16,15 @@ from ..core.redact import SecretRedactor
 from .models import Skill, SkillError
 
 SKILL_RELEASE_VERSION = 1
+
+
+class SkillReleaseStatus(str, Enum):
+    DRAFT = "draft"
+    TESTED = "tested"
+    REVIEWED = "reviewed"
+    PUBLISHED = "published"
+    DEPRECATED = "deprecated"
+    ROLLED_BACK = "rolled_back"
 
 
 @dataclass(frozen=True)
@@ -27,8 +38,11 @@ class SkillReleaseManifest:
     created_at: float
     skill_markdown: str
     previous_release_id: str = ""
-    status: str = "released"
+    status: SkillReleaseStatus | str = SkillReleaseStatus.PUBLISHED
     metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", _release_status(self.status))
 
     def as_dict(self, *, include_body: bool = True) -> dict[str, object]:
         record: dict[str, object] = {
@@ -42,7 +56,7 @@ class SkillReleaseManifest:
             "digest": self.digest,
             "created_at": self.created_at,
             "previous_release_id": self.previous_release_id,
-            "status": self.status,
+            "status": SkillReleaseStatus(self.status).value,
             "metadata": dict(self.metadata),
         }
         if include_body:
@@ -66,7 +80,7 @@ class SkillReleaseManifest:
             created_at=float(str(raw.get("created_at") or 0.0)),
             skill_markdown=str(raw.get("skill_markdown") or ""),
             previous_release_id=str(raw.get("previous_release_id") or ""),
-            status=str(raw.get("status") or "released"),
+            status=_release_status(raw.get("status")),
             metadata=(
                 dict(metadata_raw)
                 if isinstance(metadata_raw, Mapping) else {}
@@ -93,13 +107,23 @@ class SkillReleaseStore:
         self.redactor = redactor
         self.last_error = ""
 
-    def record(self, skill: Skill) -> SkillReleaseManifest:
+    def record(
+        self,
+        skill: Skill,
+        *,
+        status: SkillReleaseStatus | str = SkillReleaseStatus.PUBLISHED,
+        actor: str = "",
+        evidence: Optional[Mapping[str, object]] = None,
+    ) -> SkillReleaseManifest:
         body = _read_skill_document(skill)
         digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
         existing = self.list(skill.name)
         created_at = time.time()
         release = SkillReleaseManifest(
-            release_id=f"{skill.name}-{int(created_at * 1000)}-{digest[:8]}",
+            release_id=(
+                f"{skill.name}-{int(created_at * 1000)}-"
+                f"{uuid.uuid4().hex[:8]}"
+            ),
             name=skill.name,
             version=skill.version or digest[:12],
             source=skill.source,
@@ -108,6 +132,7 @@ class SkillReleaseStore:
             created_at=created_at,
             skill_markdown=body,
             previous_release_id=existing[0].release_id if existing else "",
+            status=status,
             metadata={
                 "owner": skill.owner,
                 "applicability": skill.applicability,
@@ -119,11 +144,36 @@ class SkillReleaseStore:
                 "tests": list(skill.tests),
                 "supported_models": list(skill.supported_models),
                 "release_ready": skill.release_ready,
+                "release_actor": str(actor or ""),
+                "release_evidence": dict(evidence or {}),
             },
         )
         if not self._append(release):
             raise SkillError(f"无法写入 Skill release ledger: {self.last_error}")
         return release
+
+    def transition(
+        self,
+        skill: Skill,
+        status: SkillReleaseStatus | str,
+        *,
+        actor: str = "",
+        evidence: Optional[Mapping[str, object]] = None,
+    ) -> SkillReleaseManifest:
+        target = SkillReleaseStatus(status)
+        if (
+            target is SkillReleaseStatus.PUBLISHED
+            and not skill.release_ready
+        ):
+            raise SkillError(
+                "Skill 未满足发布条件：需要 owner/version/applicability/"
+                "required-tools/tests/acceptance-contract")
+        return self.record(
+            skill,
+            status=target,
+            actor=actor,
+            evidence=evidence,
+        )
 
     def list(self, name: str = "", *, limit: int = 100) -> tuple[SkillReleaseManifest, ...]:
         records = self._load()
@@ -236,8 +286,18 @@ def _skill_scope(skill: Skill) -> str:
     return "custom"
 
 
+def _release_status(value: object) -> SkillReleaseStatus:
+    if isinstance(value, SkillReleaseStatus):
+        return value
+    normalized = str(value or SkillReleaseStatus.PUBLISHED.value).lower()
+    if normalized == "released":
+        normalized = SkillReleaseStatus.PUBLISHED.value
+    return SkillReleaseStatus(normalized)
+
+
 __all__ = [
     "SKILL_RELEASE_VERSION",
     "SkillReleaseManifest",
+    "SkillReleaseStatus",
     "SkillReleaseStore",
 ]

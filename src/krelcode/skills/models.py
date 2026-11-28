@@ -74,8 +74,11 @@ class Skill:
     @property
     def release_ready(self) -> bool:
         return bool(
-            self.description
+            self.version
+            and self.owner
+            and self.description
             and self.applicability
+            and self.required_tools
             and self.acceptance_contract
             and self.tests
         )

@@ -12,6 +12,18 @@ from typing import Any, Iterable, List, Optional, Tuple
 from ..core.secret_guard import classify_secret_path, redact_secret_text
 from .models import Skill, SkillError, SkillIssue, SkillReloadReport, SkillResource
 from .parser import SkillParseError, parse_skill_document, split_allowed_tools
+from .selection import (
+    SkillSelectionDecision,
+    SkillSelectionRequest,
+    SkillStage,
+    evaluate_skill_selection,
+)
+from .usage import (
+    SkillUsageAction,
+    SkillUsageOutcome,
+    SkillUsageStore,
+    SkillUsageSummary,
+)
 
 MAX_SKILL_BYTES = 256_000
 MAX_PROMPT_SKILLS = 100
@@ -59,6 +71,13 @@ class SkillManager:
         self.enabled = enabled
         self._skills: dict[str, Skill] = {}
         self._issues: Tuple[SkillIssue, ...] = ()
+        self._runtime_tools: Optional[Tuple[str, ...]] = None
+        self._runtime_permissions: Optional[Tuple[str, ...]] = None
+        self._runtime_environment: Optional[Tuple[str, ...]] = None
+        self._runtime_dependencies: Optional[Tuple[str, ...]] = None
+        self._runtime_model = ""
+        self._runtime_identity: dict[str, str] = {}
+        self.usage_store = SkillUsageStore(self.workspace_root)
         self._roots = self._build_roots()
         if enabled:
             self.reload()
@@ -201,12 +220,110 @@ class SkillManager:
         if query:
             items = [
                 s for s in items
-                if query in s.name.lower() or query in s.description.lower()
+                if query in s.name.lower()
+                or query in s.description.lower()
+                or query in s.applicability.lower()
+                or query in s.owner.lower()
             ]
         return sorted(items, key=lambda s: s.name.lower())
 
     def get(self, name: str) -> Optional[Skill]:
         return self._skills.get(str(name).strip())
+
+    def set_runtime_context(
+        self,
+        *,
+        available_tools: Optional[Iterable[str]] = None,
+        available_permissions: Optional[Iterable[str]] = None,
+        available_environment: Optional[Iterable[str]] = None,
+        available_dependencies: Optional[Iterable[str]] = None,
+        model: str = "",
+        tenant_id: str = "",
+        organization_id: str = "",
+        project_id: str = "",
+        session_id: str = "",
+        task_id: str = "",
+    ) -> None:
+        def items(value: Optional[Iterable[str]]) -> Optional[Tuple[str, ...]]:
+            return None if value is None else tuple(str(item) for item in value)
+
+        self._runtime_tools = items(available_tools)
+        self._runtime_permissions = items(available_permissions)
+        self._runtime_environment = items(available_environment)
+        self._runtime_dependencies = items(available_dependencies)
+        self._runtime_model = str(model or "")
+        self._runtime_identity = {
+            "tenant_id": str(tenant_id or ""),
+            "organization_id": str(organization_id or ""),
+            "project_id": str(project_id or ""),
+            "session_id": str(session_id or ""),
+            "task_id": str(task_id or ""),
+        }
+
+    def selection_request(
+        self,
+        *,
+        stage: SkillStage | str = SkillStage.SELECTION,
+        task_goal: str = "",
+        permission_mode: str = "",
+    ) -> SkillSelectionRequest:
+        identity = self._runtime_identity
+        return SkillSelectionRequest(
+            task_goal=task_goal,
+            stage=stage,
+            permission_mode=permission_mode,
+            available_tools=self._runtime_tools,
+            available_permissions=self._runtime_permissions,
+            available_environment=self._runtime_environment,
+            available_dependencies=self._runtime_dependencies,
+            model=self._runtime_model,
+            tenant_id=identity.get("tenant_id", ""),
+            organization_id=identity.get("organization_id", ""),
+            project_id=identity.get("project_id", ""),
+            session_id=identity.get("session_id", ""),
+            task_id=identity.get("task_id", ""),
+        )
+
+    def select(
+        self,
+        name: str,
+        *,
+        request: Optional[SkillSelectionRequest] = None,
+    ) -> SkillSelectionDecision:
+        skill = self._require_skill(name)
+        return evaluate_skill_selection(
+            skill,
+            request or self.selection_request(),
+        )
+
+    def record_usage(
+        self,
+        decision: SkillSelectionDecision,
+        *,
+        action: SkillUsageAction | str,
+        outcome: SkillUsageOutcome | str,
+        session_id: str = "",
+        duration_ms: int = 0,
+        error_kind: str = "",
+        metadata: Optional[dict[str, object]] = None,
+    ) -> None:
+        self.usage_store.record(
+            decision,
+            action=action,
+            outcome=outcome,
+            session_id=session_id,
+            duration_ms=duration_ms,
+            error_kind=error_kind,
+            metadata=metadata,
+        )
+
+    def usage_summary(
+        self,
+        name: str,
+        *,
+        version: str = "",
+    ) -> SkillUsageSummary:
+        return self.usage_store.summary(name, version=version)
 
     @property
     def issues(self) -> Tuple[SkillIssue, ...]:
@@ -231,6 +348,12 @@ class SkillManager:
             line = f"- {skill.name}: {description}"
             if skill.applicability:
                 line += f" | when: {skill.applicability[:160]}"
+            decision = self.select(
+                skill.name,
+                request=self.selection_request(stage=SkillStage.DISCOVERY),
+            )
+            if decision.availability.value == "discoverable_only":
+                line += " | currently unavailable: " + decision.reason
             if used + len(line) + 1 > MAX_PROMPT_CHARS:
                 lines.append("- …[更多 skill 请调用 list_skills]")
                 break
@@ -243,8 +366,22 @@ class SkillManager:
         index = self.prompt_index()
         return f"{base_prompt.rstrip()}\n\n{index}\n" if index else base_prompt
 
-    def load(self, name: str, arguments: str = "", *, for_model: bool = True) -> str:
+    def load(
+        self,
+        name: str,
+        arguments: str = "",
+        *,
+        for_model: bool = True,
+        selection: Optional[SkillSelectionDecision] = None,
+    ) -> str:
         skill = self._require_skill(name)
+        decision = selection or self.select(
+            name,
+            request=self.selection_request(stage=SkillStage.EXECUTION),
+        )
+        if not decision.executable:
+            raise SkillError(
+                f"skill {name!r} 当前不可执行: {decision.reason}")
         if for_model and skill.disable_model_invocation:
             raise SkillError(f"skill {name!r} 禁止模型主动调用")
         if not for_model and not skill.user_invocable:
@@ -264,7 +401,9 @@ class SkillManager:
             body = body.rstrip() + "\n\n## User arguments\n\n" + arguments
         lines = [
             f'<skill name="{skill.name}" '
-            f'source="{html.escape(skill.source, quote=True)}">',
+            f'source="{html.escape(skill.source, quote=True)}" '
+            f'version="{html.escape(skill.version, quote=True)}" '
+            f'manifest_hash="{decision.manifest_hash}">',
             f"Location: {html.escape(str(skill.directory), quote=False)}",
         ]
         if skill.allowed_tools:

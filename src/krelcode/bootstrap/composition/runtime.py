@@ -442,6 +442,11 @@ async def build_loop(
         external_events=external_event_broker,
     )
     loop.services.core.workspace_store = workspace_store
+    skill_manager.set_runtime_context(
+        available_tools=registry.names(),
+        model=str(getattr(llm, "model", "") or ""),
+        project_id=str(workspace_root),
+    )
     if context_manager is not None:
         context_manager.prompt_surface_registry = loop.prompt_surface_registry
     # fork_context 数据源：getter 形式，/resume 重绑定 loop.history 后依然正确
