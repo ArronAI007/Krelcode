@@ -45,9 +45,12 @@ from .memory_models import (
     _SENSITIVE_METADATA_KEY_RE,
     MemoryEntry,
     MemoryIndexSnapshot,
+    MemoryClass,
+    MemoryDeletionReport,
     MemoryKind,
     MemoryMigrationReport,
     MemoryRevisionConflict,
+    MemoryReviewState,
     MemoryScope,
     MemoryStoreSnapshot,
     MemoryTopic,
@@ -147,6 +150,9 @@ def memory_lines(entries: Iterable[MemoryEntry]) -> list[str]:
 
 __all__ = [
     "MemoryRevisionConflict",
+    "MemoryClass",
+    "MemoryDeletionReport",
+    "MemoryReviewState",
     "MemoryStore",
     "memory_lines",
     "sync_memory_fragment",

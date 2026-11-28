@@ -366,7 +366,10 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         if not entry_id:
             return _ok(f"  用法: /memory {operation} <id>")
         try:
-            removed = store.remove(entry_id)
+            removed = (
+                store.forget(entry_id).removed
+                if operation == "forget" else store.remove(entry_id)
+            )
         except OSError as exc:
             return _ok(f"  [memory] 删除失败: {exc}")
         if removed is None:

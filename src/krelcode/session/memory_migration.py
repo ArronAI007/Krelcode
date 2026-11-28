@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
@@ -77,22 +78,13 @@ class MemoryStoreMigrationMixin(MemoryStoreBase):
                     continue
                 duplicates += 1
                 if entry.pinned and not previous.pinned:
-                    replacement = MemoryEntry(
-                        id=previous.id,
-                        text=previous.text,
-                        created_at=previous.created_at,
-                        scope=previous.scope,
-                        kind=previous.kind,
-                        source=previous.source,
+                    replacement = replace(
+                        previous,
                         tags=tuple(dict.fromkeys(
                             (*previous.tags, *entry.tags))),
                         updated_at=max(previous.updated_at, entry.updated_at),
                         metadata={**entry.metadata, **previous.metadata},
                         pinned=True,
-                        memory_type=previous.memory_type,
-                        topic=previous.topic,
-                        why=previous.why,
-                        how_to_apply=previous.how_to_apply,
                     )
                     index = ordered.index(previous)
                     ordered[index] = replacement

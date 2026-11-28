@@ -145,6 +145,11 @@ class MemoryCandidateQueue:
                 memory_type=str(payload.get("memory_type") or "reference"),
                 why=str(payload.get("why") or ""),
                 how_to_apply=str(payload.get("how_to_apply") or ""),
+                memory_class=str(
+                    payload.get("memory_class") or "semantic"),
+                applicability=str(payload.get("applicability") or ""),
+                outcome=str(payload.get("outcome") or ""),
+                source_event_id=str(payload.get("source_event_id") or ""),
                 evidence=tuple(evidence),
                 conflict_ids=conflicts,
                 existing_memory_id=str(payload.get("existing_memory_id") or ""),
@@ -257,6 +262,10 @@ class MemoryCandidateQueue:
                     memory_type=draft.memory_type,
                     why=why,
                     how_to_apply=how_to_apply,
+                    memory_class=draft.memory_class,
+                    applicability=draft.applicability,
+                    outcome=draft.outcome,
+                    source_event_id=draft.source_event_id,
                     evidence=evidence,
                 )
                 records.append(candidate)
@@ -290,6 +299,11 @@ class MemoryCandidateQueue:
                 memory_type=draft.memory_type,
                 why=why or existing.why,
                 how_to_apply=how_to_apply or existing.how_to_apply,
+                memory_class=draft.memory_class or existing.memory_class,
+                applicability=draft.applicability or existing.applicability,
+                outcome=draft.outcome or existing.outcome,
+                source_event_id=(
+                    draft.source_event_id or existing.source_event_id),
                 updated_at=now,
             )
             records = [updated if item.id == existing.id else item for item in records]

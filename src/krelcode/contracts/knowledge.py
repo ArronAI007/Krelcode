@@ -256,6 +256,127 @@ class KnowledgeHit:
     score: float
     freshness: KnowledgeFreshness
     access_reason: str = ""
+    retrieval_reason: str = ""
+    matched_terms: tuple[str, ...] = ()
+    instruction_risk: bool = False
+    query_trace: str = ""
+
+    def to_evidence(self) -> "KnowledgeEvidence":
+        document = self.document
+        asset = document.asset
+        return KnowledgeEvidence(
+            evidence_id=self.chunk.chunk_id,
+            content=self.chunk.content,
+            source_id=document.source_id,
+            document_id=document.document_id,
+            version=document.version.version,
+            effective_from=document.effective_from,
+            owner=document.owner,
+            authority_level=document.authority_level,
+            scope=KnowledgeScope(document.scope),
+            tenant_id=str(asset.tenant_id if asset is not None else ""),
+            project_id=str(asset.project_id if asset is not None else ""),
+            permission_scope=self.access_reason or "asset-scope",
+            retrieval_reason=self.retrieval_reason or "lexical-relevance",
+            score=self.score,
+            freshness=self.freshness,
+            expires_at=document.expires_at,
+            citation=(
+                f"{document.uri}#{self.chunk.chunk_id}"
+                if document.uri else self.chunk.chunk_id
+            ),
+            query_trace=self.query_trace,
+            instruction_risk=self.instruction_risk,
+            metadata={
+                "matched_terms": list(self.matched_terms),
+                "source_kind": document.metadata.get("source_kind", ""),
+                "tags": list(document.tags),
+            },
+        )
+
+
+@dataclass(frozen=True)
+class KnowledgeEvidence:
+    """Structured, citation-ready fact returned by knowledge retrieval."""
+
+    evidence_id: str
+    content: str
+    source_id: str
+    document_id: str
+    version: str = ""
+    effective_from: float = 0.0
+    owner: str = ""
+    authority_level: str = "reference"
+    scope: KnowledgeScope | str = KnowledgeScope.PROJECT
+    tenant_id: str = ""
+    project_id: str = ""
+    permission_scope: str = ""
+    retrieval_reason: str = ""
+    score: float = 0.0
+    freshness: KnowledgeFreshness | str = KnowledgeFreshness.UNKNOWN
+    expires_at: Optional[float] = None
+    citation: str = ""
+    query_trace: str = ""
+    instruction_risk: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "evidence_id", "source_id", "document_id", "version", "owner",
+            "authority_level", "tenant_id", "project_id", "permission_scope",
+            "retrieval_reason", "citation", "query_trace",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.evidence_id:
+            raise ValueError("knowledge evidence_id 不能为空")
+        if not self.content.strip():
+            raise ValueError("knowledge evidence content 不能为空")
+        object.__setattr__(self, "scope", KnowledgeScope(self.scope))
+        object.__setattr__(
+            self, "freshness", KnowledgeFreshness(self.freshness))
+        object.__setattr__(
+            self, "authority_level",
+            str(self.authority_level or "reference").lower())
+        object.__setattr__(self, "score", max(0.0, float(self.score)))
+        object.__setattr__(
+            self,
+            "effective_from",
+            max(0.0, float(self.effective_from or 0.0)),
+        )
+        object.__setattr__(
+            self,
+            "expires_at",
+            float(self.expires_at) if self.expires_at is not None else None,
+        )
+        object.__setattr__(
+            self, "instruction_risk", bool(self.instruction_risk))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "evidence_id": self.evidence_id,
+            "content": self.content,
+            "source_id": self.source_id,
+            "document_id": self.document_id,
+            "version": self.version,
+            "effective_from": self.effective_from,
+            "owner": self.owner,
+            "authority_level": self.authority_level,
+            "scope": KnowledgeScope(self.scope).value,
+            "tenant_id": self.tenant_id,
+            "project_id": self.project_id,
+            "permission_scope": self.permission_scope,
+            "retrieval_reason": self.retrieval_reason,
+            "score": self.score,
+            "freshness": KnowledgeFreshness(self.freshness).value,
+            "expires_at": self.expires_at,
+            "citation": self.citation,
+            "query_trace": self.query_trace,
+            "instruction_risk": self.instruction_risk,
+            "metadata": dict(self.metadata),
+        }
 
 
 @dataclass(frozen=True)
@@ -264,6 +385,10 @@ class KnowledgeSearchResult:
     hits: tuple[KnowledgeHit, ...] = ()
     issues: tuple[str, ...] = ()
     source_count: int = 0
+
+    @property
+    def evidence(self) -> tuple[KnowledgeEvidence, ...]:
+        return tuple(hit.to_evidence() for hit in self.hits)
 
 
 @dataclass(frozen=True)
@@ -311,6 +436,7 @@ __all__ = [
     "KnowledgeAccessPolicy",
     "KnowledgeChunk",
     "KnowledgeDocument",
+    "KnowledgeEvidence",
     "KnowledgeFreshness",
     "KnowledgeHit",
     "KnowledgeQuery",

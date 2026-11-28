@@ -84,6 +84,15 @@ class MemoryStoreBase:
     def _load_scope(self, scope: MemoryScope) -> list[MemoryEntry]:
         raise NotImplementedError
 
+    def _sanitize(self, text: str) -> str:
+        raise NotImplementedError
+
+    def _sanitize_tag(self, value: object) -> str:
+        raise NotImplementedError
+
+    def _sanitize_metadata(self, value: object, *, depth: int = 0) -> object:
+        raise NotImplementedError
+
     def list(
         self,
         *,

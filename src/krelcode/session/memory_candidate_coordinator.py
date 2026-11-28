@@ -29,6 +29,7 @@ from .memory_candidate_models import (
 from .memory_candidate_queue import MemoryCandidateQueue
 from .memory_models import (
     MemoryEntry,
+    MemoryClass,
     MemoryKind,
     MemoryScope,
     validate_memory_structure,
@@ -201,10 +202,18 @@ class AutoMemoryCoordinator:
             candidate.text,
             scope=MemoryScope.PROJECT,
             kind=MemoryKind.KNOWLEDGE,
+            memory_class=candidate.memory_class,
             memory_type=candidate.memory_type,
             topic=candidate.topic,
             why=candidate.why,
             how_to_apply=candidate.how_to_apply,
+            confidence=candidate.confidence,
+            applicability=candidate.applicability,
+            source_event_id=candidate.source_event_id,
+            conflict_ids=candidate.conflict_ids,
+            last_outcome=candidate.outcome,
+            review_state=(
+                "needs_review" if candidate.conflict_ids else "active"),
             tags=("auto-memory", candidate.trigger_value),
             source="auto-memory:review",
             metadata={
@@ -214,6 +223,8 @@ class AutoMemoryCoordinator:
                 "digest": candidate.digest,
                 "project_id": candidate.project_id,
                 "evidence_count": len(candidate.evidence),
+                "conflict_count": len(candidate.conflict_ids),
+                "memory_class": MemoryClass(candidate.memory_class).value,
             },
             deduplicate=True,
         )

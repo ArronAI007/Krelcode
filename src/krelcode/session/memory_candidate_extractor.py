@@ -16,7 +16,7 @@ from .memory_candidate_models import (
     _meaningful_candidate_text,
     _now,
 )
-from .memory_models import MemoryType, coerce_memory_type
+from .memory_models import MemoryClass, MemoryType, coerce_memory_type
 from .memory_utils import (
     extract_test_command,
     normalize_memory_text,
@@ -142,6 +142,8 @@ class MemoryCandidateExtractor:
                 turn,
                 evidence_kind="task_completion",
                 excerpt=completion,
+                memory_class=MemoryClass.EPISODIC,
+                outcome="completed",
             ))
         return tuple(item for item in drafts if _meaningful_candidate_text(item.text))
 
@@ -161,6 +163,8 @@ class MemoryCandidateExtractor:
         memory_type: MemoryType | str = MemoryType.PROJECT,
         why: str = "",
         how_to_apply: str = "",
+        memory_class: MemoryClass | str = MemoryClass.SEMANTIC,
+        outcome: str = "",
     ) -> MemoryCandidateDraft:
         clean_text, prefix_type = self._type_prefix(text)
         normalized_type = prefix_type or coerce_memory_type(memory_type)
@@ -189,6 +193,13 @@ class MemoryCandidateExtractor:
             memory_type=normalized_type,
             why=safe_why,
             how_to_apply=safe_how,
+            memory_class=memory_class,
+            applicability=safe_how,
+            outcome=outcome,
+            source_event_id=(
+                f"{turn.turn_id}:{evidence_kind}"
+                if turn.turn_id else evidence_kind
+            ),
         )
 
     @staticmethod
@@ -318,6 +329,8 @@ class MemoryCandidateExtractor:
                 command=command,
                 exit_code=0,
                 topic="test_command",
+                memory_class=MemoryClass.PROCEDURAL,
+                outcome="success",
             ))
         return drafts
 

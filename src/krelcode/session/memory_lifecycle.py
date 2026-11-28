@@ -12,7 +12,9 @@ from ..governance.asset_registry import AssetDependencyGraph
 from .memory_base import MemoryStoreBase
 from .memory_models import (
     MEMORY_SCOPE_ORDER,
+    MemoryDeletionReport,
     MemoryEntry,
+    MemoryReviewState,
     MemoryScope,
     coerce_memory_scope,
 )
@@ -52,13 +54,22 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
             )
             if entry is None:
                 continue
+            failures = entry.failure_count + (0 if success else 1)
+            review_state = (
+                MemoryReviewState.NEEDS_REVIEW
+                if failures >= 3 and (
+                    failures >= entry.success_count + 2)
+                else entry.review_state
+            )
             return self._replace_entry(replace(
                 entry,
                 use_count=entry.use_count + 1,
                 success_count=entry.success_count + (1 if success else 0),
-                failure_count=entry.failure_count + (0 if success else 1),
+                failure_count=failures,
                 last_outcome="success" if success else "failure",
                 last_verified_at=now if success else entry.last_verified_at,
+                last_used_at=now,
+                review_state=review_state,
             ))
         return None
 
@@ -76,6 +87,28 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         ]
         return AssetDependencyGraph(assets).plan_delete(
             str(entry_id or "").strip(), mode=mode)
+
+    def forget(
+        self,
+        entry_id: str,
+        *,
+        scope: Optional[MemoryScope | str] = None,
+        expected_revision: Optional[int] = None,
+        mode: AssetDeletionMode | str = AssetDeletionMode.QUARANTINE,
+    ) -> MemoryDeletionReport:
+        target = str(entry_id or "").strip()
+        plan = self.deletion_plan(target, mode=mode)
+        removed = self.remove(
+            target,
+            scope=scope,
+            expected_revision=expected_revision,
+        )
+        return MemoryDeletionReport(
+            entry_id=target,
+            removed=removed,
+            plan=plan,
+            index_refreshed=removed is not None,
+        )
 
     def remove(
         self,

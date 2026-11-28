@@ -78,6 +78,11 @@ class KnowledgeContextSource:
                     "conflict_group": hit.document.conflict_group,
                     "freshness": hit.freshness.value,
                     "score": hit.score,
+                    "retrieval_reason": hit.retrieval_reason,
+                    "matched_terms": list(hit.matched_terms),
+                    "instruction_risk": hit.instruction_risk,
+                    "query_trace": hit.query_trace,
+                    "citation": hit.to_evidence().citation,
                     "tokens": estimate_text_tokens(hit.chunk.content),
                 } for hit in result.hits),
                 "knowledge_issues": result.issues,
@@ -128,6 +133,7 @@ def _knowledge_query_text(request: "ContextRequest") -> str:
 
 def _knowledge_evidence_record(hit: KnowledgeHit) -> EvidenceRecord:
     document = hit.document
+    evidence = hit.to_evidence()
     return EvidenceRecord(
         id=hit.chunk.chunk_id,
         source=EvidenceSource.KNOWLEDGE,
@@ -135,7 +141,11 @@ def _knowledge_evidence_record(hit: KnowledgeHit) -> EvidenceRecord:
         scope=KnowledgeScope(document.scope).value,
         kind="knowledge",
         trust="untrusted",
-        confidence=min(0.95, 0.3 + hit.score / 20.0),
+        confidence=(
+            min(0.75, 0.25 + hit.score / 20.0)
+            if hit.instruction_risk
+            else min(0.95, 0.3 + hit.score / 20.0)
+        ),
         requires_validation=True,
         origin=document.source_id,
         metadata={
@@ -152,6 +162,12 @@ def _knowledge_evidence_record(hit: KnowledgeHit) -> EvidenceRecord:
             "freshness": hit.freshness.value,
             "source_kind": document.metadata.get("source_kind", ""),
             "tags": list(document.tags),
+            "retrieval_reason": hit.retrieval_reason,
+            "matched_terms": list(hit.matched_terms),
+            "permission_scope": hit.access_reason,
+            "citation": evidence.citation,
+            "query_trace": hit.query_trace,
+            "instruction_risk": hit.instruction_risk,
         },
     )
 

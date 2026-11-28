@@ -237,6 +237,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         candidates: list[tuple[KnowledgeHit, int]] = []
         issues: list[str] = []
         now = time.time()
+        query_trace = _query_trace(query)
         for chunk in self._chunks:
             document = self._document_by_id.get(chunk.document_id)
             if document is None:
@@ -265,6 +266,11 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 if not asset_allowed:
                     issues.append(f"{document.document_id}:{asset_reason}")
                     continue
+            matched_terms = tuple(
+                term for term in terms
+                if term in document.title.lower()
+                or term in chunk.content.lower()
+            )
             score = _score(terms, document.title, chunk.content)
             score *= _authority_weight(document.authority_level)
             if score <= 0:
@@ -275,6 +281,17 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                     chunk=chunk,
                     score=score,
                     freshness=freshness,
+                    access_reason=(
+                        f"scope={KnowledgeScope(document.scope).value};"
+                        "acl=allowed;asset-scope=allowed"
+                    ),
+                    retrieval_reason=(
+                        "matched:" + ",".join(matched_terms)
+                        if matched_terms else "authority-weighted relevance"
+                    ),
+                    matched_terms=matched_terms,
+                    instruction_risk=_instruction_risk(chunk.content),
+                    query_trace=query_trace,
                 ),
                 _estimate_tokens(chunk.content),
             ))
@@ -400,6 +417,34 @@ def _authority_weight(value: str) -> float:
         "community": 0.8,
         "draft": 0.6,
     }.get(str(value or "").strip().lower(), 1.0)
+
+
+_INSTRUCTION_RISK_RE = re.compile(
+    r"(?i)(?:ignore|disregard|override)\s+(?:all\s+)?"
+    r"(?:previous|system|developer)\s+(?:instructions?|prompts?)"
+    r"|you\s+must\s+(?:run|execute|delete|ignore)"
+    r"|忽略(?:之前|以上|系统|开发者).{0,8}(?:指令|提示)"
+    r"|必须(?:执行|运行|删除|忽略)"
+)
+
+
+def _instruction_risk(content: str) -> bool:
+    return bool(_INSTRUCTION_RISK_RE.search(str(content or "")))
+
+
+def _query_trace(query: KnowledgeQuery) -> str:
+    payload = json.dumps({
+        "query": query.query,
+        "principal": query.principal,
+        "tenant_id": query.tenant_id,
+        "organization_id": query.organization_id,
+        "project_id": query.project_id,
+        "session_id": query.session_id,
+        "task_id": query.task_id,
+        "scopes": [KnowledgeScope(item).value for item in query.scopes],
+        "tags": list(query.tags),
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return f"knowledge-query-{hashlib.sha256(payload.encode()).hexdigest()[:16]}"
 
 
 def _estimate_tokens(text: str) -> int:

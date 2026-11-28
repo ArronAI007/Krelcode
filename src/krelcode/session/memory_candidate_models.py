@@ -13,10 +13,12 @@ from typing import Mapping, Optional, cast
 
 from ..core.redact import MASK
 from .memory_models import (
+    MemoryClass,
     MemoryKind,
     MemoryScope,
     MemoryType,
     coerce_memory_kind,
+    coerce_memory_class,
     coerce_memory_type,
 )
 from .memory_utils import normalize_memory_text
@@ -166,6 +168,10 @@ class MemoryCandidateDraft:
     memory_type: MemoryType | str = MemoryType.REFERENCE
     why: str = ""
     how_to_apply: str = ""
+    memory_class: MemoryClass | str = MemoryClass.SEMANTIC
+    applicability: str = ""
+    outcome: str = ""
+    source_event_id: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "trigger", MemoryCandidateTrigger(self.trigger))
@@ -184,6 +190,17 @@ class MemoryCandidateDraft:
             "how_to_apply",
             " ".join(str(self.how_to_apply or "").split())[:600],
         )
+        object.__setattr__(
+            self, "memory_class", coerce_memory_class(self.memory_class))
+        object.__setattr__(
+            self,
+            "applicability",
+            " ".join(str(self.applicability or "").split())[:600],
+        )
+        object.__setattr__(
+            self, "outcome", str(self.outcome or "").strip()[:80])
+        object.__setattr__(
+            self, "source_event_id", str(self.source_event_id or "").strip())
 
 
 @dataclass(frozen=True)
@@ -206,6 +223,10 @@ class MemoryCandidate:
     memory_type: MemoryType | str = MemoryType.REFERENCE
     why: str = ""
     how_to_apply: str = ""
+    memory_class: MemoryClass | str = MemoryClass.SEMANTIC
+    applicability: str = ""
+    outcome: str = ""
+    source_event_id: str = ""
 
     def __post_init__(self) -> None:
         trigger = MemoryCandidateTrigger(self.trigger)
@@ -239,6 +260,17 @@ class MemoryCandidate:
             "how_to_apply",
             " ".join(str(self.how_to_apply or "").split())[:600],
         )
+        object.__setattr__(
+            self, "memory_class", coerce_memory_class(self.memory_class))
+        object.__setattr__(
+            self,
+            "applicability",
+            " ".join(str(self.applicability or "").split())[:600],
+        )
+        object.__setattr__(
+            self, "outcome", str(self.outcome or "").strip()[:80])
+        object.__setattr__(
+            self, "source_event_id", str(self.source_event_id or "").strip())
 
     @property
     def trigger_value(self) -> str:
@@ -276,6 +308,10 @@ class MemoryCandidate:
             "memory_type": self.memory_type_value,
             "why": self.why,
             "how_to_apply": self.how_to_apply,
+            "memory_class": MemoryClass(self.memory_class).value,
+            "applicability": self.applicability,
+            "outcome": self.outcome,
+            "source_event_id": self.source_event_id,
             "status": self.status_value,
             "topic": self.topic,
             "evidence": [item.as_record() for item in self.evidence],

@@ -327,6 +327,16 @@ def evidence_record_from_memory(
         "topic": str(getattr(entry, "topic", "") or ""),
         "why": str(getattr(entry, "why", "") or ""),
         "how_to_apply": str(getattr(entry, "how_to_apply", "") or ""),
+        "memory_class": str(
+            getattr(
+                getattr(entry, "memory_class", ""),
+                "value",
+                getattr(entry, "memory_class", ""),
+            ) or ""),
+        "applicability": str(getattr(entry, "applicability", "") or ""),
+        "last_outcome": str(getattr(entry, "last_outcome", "") or ""),
+        "conflict_ids": tuple(
+            str(item) for item in getattr(entry, "conflict_ids", ()) or ()),
         "entry_metadata": entry_metadata,
     }
     return EvidenceRecord(

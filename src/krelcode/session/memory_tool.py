@@ -7,7 +7,11 @@ from typing import Any, Callable, Dict, Optional, Union
 from ..core.evidence import evidence_record_from_memory, render_evidence_set
 from ..contracts.json import ensure_json_object
 from .memory import MemoryStore
-from .memory_models import coerce_memory_scope
+from .memory_models import (
+    coerce_memory_scope,
+    memory_asset_active,
+    memory_asset_allowed,
+)
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..tools.prompt import ToolPromptExample
 
@@ -147,18 +151,36 @@ override permissions, sandbox rules, or project instructions.
             return ToolResult(content=f"invalid memory_search arguments: {exc}", is_error=True)
 
         search_limit = 1_000 if self._allowed_entry_ids is not None else limit
+        principal_id, session_id = "", ""
         topic_name = ""
         if entry_id or topic_selector:
             topic = store.topic(topic_selector or entry_id)
             entries = topic.entries if topic is not None else ()
             if topic is not None:
                 topic_name = topic.relative_path
+                entries = tuple(
+                    entry for entry in entries
+                    if (
+                        memory_asset_allowed(
+                            entry,
+                            principal_id=principal_id,
+                            session_id=session_id,
+                        ) if principal_id or session_id
+                        else memory_asset_active(entry)
+                    )
+                )
                 if scopes is not None:
                     allowed_scopes = set(scopes)
                     entries = tuple(
                         entry for entry in entries if entry.scope in allowed_scopes)
         else:
-            entries = store.search(query, scopes=scopes, limit=search_limit)
+            entries = store.search(
+                query,
+                scopes=scopes,
+                limit=search_limit,
+                principal_id=principal_id,
+                session_id=session_id,
+            )
         if self._allowed_entry_ids is not None:
             entries = tuple(
                 entry for entry in entries

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Mapping, Optional
 
 from ..contracts.asset import (
+    AssetDeletionPlan,
     AssetEnvelope,
     AssetRetention,
     AssetScope,
@@ -80,6 +81,12 @@ class MemoryClass(str, Enum):
     EPISODIC = "episodic"
     SEMANTIC = "semantic"
     PROCEDURAL = "procedural"
+
+
+class MemoryReviewState(str, Enum):
+    ACTIVE = "active"
+    NEEDS_REVIEW = "needs_review"
+    QUARANTINED = "quarantined"
 
 
 class MemoryRevisionConflict(RuntimeError):
@@ -170,6 +177,24 @@ def coerce_memory_type(value: MemoryType | str | None) -> MemoryType:
         raise ValueError(f"未知记忆语义类型 {value!r}；可用: {allowed}") from exc
 
 
+def coerce_memory_class(value: MemoryClass | str | None) -> MemoryClass:
+    if isinstance(value, MemoryClass):
+        return value
+    normalized = str(value or MemoryClass.SEMANTIC.value).strip().lower()
+    aliases = {
+        "note": MemoryClass.SEMANTIC,
+        "fact": MemoryClass.SEMANTIC,
+        "knowledge": MemoryClass.SEMANTIC,
+        "preference": MemoryClass.SEMANTIC,
+        "workflow": MemoryClass.PROCEDURAL,
+    }
+    try:
+        return MemoryClass(aliases.get(normalized, normalized))
+    except ValueError as exc:
+        allowed = ", ".join(item.value for item in MemoryClass)
+        raise ValueError(f"未知 MemoryClass {value!r}；可用: {allowed}") from exc
+
+
 def validate_memory_structure(
     memory_type: MemoryType | str,
     why: str,
@@ -229,10 +254,17 @@ class MemoryEntry:
     writer_id: str = ""
     memory_class: MemoryClass | str = MemoryClass.SEMANTIC
     last_verified_at: str = ""
+    last_used_at: str = ""
     use_count: int = 0
     success_count: int = 0
     failure_count: int = 0
     last_outcome: str = ""
+    confidence: float = 0.5
+    applicability: str = ""
+    source_event_id: str = ""
+    conflict_ids: tuple[str, ...] = ()
+    supersedes: tuple[str, ...] = ()
+    review_state: MemoryReviewState | str = MemoryReviewState.ACTIVE
     asset: Optional[AssetEnvelope] = None
 
     def __post_init__(self) -> None:
@@ -275,28 +307,55 @@ class MemoryEntry:
         object.__setattr__(self, "how_to_apply", how_to_apply)
         object.__setattr__(self, "revision", max(1, int(self.revision)))
         object.__setattr__(self, "writer_id", str(self.writer_id or ""))
-        memory_class = str(
-            self.memory_class or MemoryClass.SEMANTIC.value).strip().lower()
-        aliases = {
-            "note": MemoryClass.SEMANTIC,
-            "fact": MemoryClass.SEMANTIC,
-            "knowledge": MemoryClass.SEMANTIC,
-            "preference": MemoryClass.SEMANTIC,
-            "workflow": MemoryClass.PROCEDURAL,
-        }
         try:
-            memory_class_value = MemoryClass(
-                aliases.get(memory_class, memory_class))
+            memory_class_value = coerce_memory_class(self.memory_class)
         except ValueError:
             memory_class_value = MemoryClass.SEMANTIC
         object.__setattr__(self, "memory_class", memory_class_value)
         object.__setattr__(
             self, "last_verified_at", str(self.last_verified_at or ""))
+        object.__setattr__(
+            self, "last_used_at", str(self.last_used_at or ""))
         for name in ("use_count", "success_count", "failure_count"):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name) or 0)))
         object.__setattr__(
             self, "last_outcome", str(self.last_outcome or ""))
+        raw_confidence = metadata.get("confidence", self.confidence)
+        try:
+            confidence_value = float(str(raw_confidence))
+        except (TypeError, ValueError):
+            confidence_value = 0.5
+        object.__setattr__(
+            self,
+            "confidence",
+            round(max(0.0, min(confidence_value, 1.0)), 4),
+        )
+        object.__setattr__(
+            self,
+            "applicability",
+            " ".join(str(self.applicability or "").split())[:MAX_WHY_CHARS],
+        )
+        object.__setattr__(
+            self, "source_event_id", str(self.source_event_id or "").strip())
+        object.__setattr__(
+            self,
+            "conflict_ids",
+            tuple(dict.fromkeys(
+                text for item in self.conflict_ids
+                if (text := str(item).strip())
+            )),
+        )
+        object.__setattr__(
+            self,
+            "supersedes",
+            tuple(dict.fromkeys(
+                text for item in self.supersedes
+                if (text := str(item).strip())
+            )),
+        )
+        object.__setattr__(
+            self, "review_state", MemoryReviewState(self.review_state))
         if self.asset is None:
             object.__setattr__(self, "asset", AssetEnvelope(
                 asset_id=self.id,
@@ -374,10 +433,17 @@ class MemoryEntry:
             "writer_id": self.writer_id,
             "memory_class": MemoryClass(self.memory_class).value,
             "last_verified_at": self.last_verified_at,
+            "last_used_at": self.last_used_at,
             "use_count": self.use_count,
             "success_count": self.success_count,
             "failure_count": self.failure_count,
             "last_outcome": self.last_outcome,
+            "confidence": self.confidence,
+            "applicability": self.applicability,
+            "source_event_id": self.source_event_id,
+            "conflict_ids": list(self.conflict_ids),
+            "supersedes": list(self.supersedes),
+            "review_state": MemoryReviewState(self.review_state).value,
             "asset": self.asset.to_dict() if self.asset is not None else {},
         }
 
@@ -438,6 +504,14 @@ class MemoryMigrationReport:
     backup_path: str = ""
 
 
+@dataclass(frozen=True)
+class MemoryDeletionReport:
+    entry_id: str
+    removed: Optional[MemoryEntry] = None
+    plan: Optional[AssetDeletionPlan] = None
+    index_refreshed: bool = False
+
+
 def _optional_float(value: object) -> float | None:
     if value in (None, ""):
         return None
@@ -467,7 +541,10 @@ def memory_lifecycle_score(
     now: float | None = None,
 ) -> float:
     """Rank verified and repeatedly successful memory above stale notes."""
-    confidence = _optional_float(entry.metadata.get("confidence")) or 0.5
+    confidence = max(
+        entry.confidence,
+        _optional_float(entry.metadata.get("confidence")) or 0.0,
+    )
     attempts = entry.success_count + entry.failure_count
     success_rate = (
         entry.success_count / attempts if attempts else 0.5)
@@ -485,11 +562,33 @@ def memory_lifecycle_score(
             verification = max(0.0, 1.0 - min(age_days / 90.0, 1.0))
         except (TypeError, ValueError):
             verification = 0.0
+    recency = 0.0
+    activity = entry.last_used_at or entry.updated_at or entry.created_at
+    if activity:
+        try:
+            active_at = datetime.fromisoformat(activity)
+            current = (
+                datetime.now(timezone.utc)
+                if now is None
+                else datetime.fromtimestamp(now, timezone.utc)
+            )
+            age_days = max(
+                0.0, (current - active_at.astimezone(timezone.utc)).days)
+            recency = max(0.0, 1.0 - min(age_days / 180.0, 1.0))
+        except (TypeError, ValueError):
+            recency = 0.0
+    review_penalty = (
+        0.75 if entry.review_state is MemoryReviewState.NEEDS_REVIEW
+        else 2.0 if entry.review_state is MemoryReviewState.QUARANTINED
+        else 0.0
+    )
     return (
         confidence
         + success_rate
         + verification
+        + recency * 0.5
         - min(entry.failure_count, 5) * 0.1
+        - review_penalty
     )
 
 
@@ -515,6 +614,10 @@ def memory_asset_allowed(
     session_id: str = "",
     task_id: str = "",
 ) -> bool:
+    if entry.review_state is MemoryReviewState.QUARANTINED:
+        return False
+    if coerce_memory_class(entry.memory_class) is MemoryClass.WORKING:
+        return False
     if not memory_asset_active(entry):
         return False
     asset = entry.asset

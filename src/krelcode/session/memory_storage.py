@@ -15,14 +15,12 @@ from typing import ContextManager, Iterable, List, Mapping, Optional
 
 from ..core.redact import MASK, SecretRedactor
 from ..core.file_lock import InterProcessFileLock
-from ..contracts.asset import AssetEnvelope
-from .memory_base import MemoryStoreBase
+from .memory_record_codec import MemoryStoreRecordMixin
 from .memory_models import (
     INJECT_ENTRIES,
     MAX_ENTRIES,
     MAX_ENTRY_CHARS,
     MAX_TAG_CHARS,
-    MAX_TOPIC_CHARS,
     MAX_WHY_CHARS,
     MEMORY_SCOPE_ORDER,
     STRUCTURED_MEMORY_TYPES,
@@ -31,14 +29,20 @@ from .memory_models import (
     MemoryClass,
     MemoryEntry,
     MemoryKind,
+    MemoryClass,
+    MemoryReviewState,
+    MemoryReviewState,
     MemoryRevisionConflict,
     MemoryScope,
     MemoryType,
     coerce_memory_kind,
+    coerce_memory_class,
     coerce_memory_scope,
     coerce_memory_type,
     default_user_memory_path,
     memory_lifecycle_score,
+    memory_asset_active,
+    memory_asset_allowed,
     validate_memory_structure,
 )
 from .memory_utils import (
@@ -47,7 +51,7 @@ from .memory_utils import (
     sanitize_memory_text,
 )
 
-class MemoryStoreStorageMixin(MemoryStoreBase):
+class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
     """Manage user/project/session memory with common bounds and redaction."""
 
     def __init__(
@@ -295,122 +299,6 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
         selected = {coerce_memory_scope(scope) for scope in scopes}
         return tuple(scope for scope in MEMORY_SCOPE_ORDER if scope in selected)
 
-    def _load_scope(self, scope: MemoryScope) -> list[MemoryEntry]:
-        path = self.scope_path(scope)
-        if path is None:
-            return list(self._session_entries)
-        if not self._safe_scope_path(scope, path):
-            return []
-        if not path.is_file():
-            return []
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return []
-        entries: list[MemoryEntry] = []
-        for line_number, line in enumerate(lines):
-            try:
-                payload = json.loads(line)
-            except (ValueError, TypeError):
-                continue
-            if not isinstance(payload, dict):
-                continue
-            text = payload.get("text")
-            entry_id = payload.get("id")
-            created_at = payload.get("created_at", "")
-            if not isinstance(text, str) or not text.strip():
-                continue
-            try:
-                safe_text = self._sanitize(text)
-            except ValueError:
-                continue
-            raw_tags = payload.get("tags")
-            if not isinstance(raw_tags, list):
-                raw_tags = ()
-            tags = tuple(
-                tag for raw in raw_tags
-                if (tag := self._sanitize_tag(raw))
-            )
-            raw_metadata = payload.get("metadata")
-            sanitized_metadata = (
-                self._sanitize_metadata(raw_metadata)
-                if isinstance(raw_metadata, dict) else {}
-            )
-            metadata: Mapping[str, object] = (
-                sanitized_metadata
-                if isinstance(sanitized_metadata, Mapping)
-                else {}
-            )
-            raw_asset = payload.get("asset")
-            asset = (
-                AssetEnvelope.from_dict(raw_asset)
-                if isinstance(raw_asset, Mapping) else None
-            )
-            try:
-                kind = coerce_memory_kind(payload.get("kind"))
-            except ValueError:
-                # Unknown future kinds must not make an otherwise valid note
-                # disappear when an older client reads the file.
-                kind = MemoryKind.NOTE
-            try:
-                memory_type = coerce_memory_type(
-                    payload.get("memory_type") or MemoryType.REFERENCE)
-            except ValueError:
-                memory_type = MemoryType.REFERENCE
-            why = ""
-            how_to_apply = ""
-            for key, target in (
-                ("why", "why"),
-                ("how_to_apply", "how"),
-            ):
-                raw_value = payload.get(key)
-                if isinstance(raw_value, str) and raw_value.strip():
-                    safe_value = sanitize_memory_text(
-                        raw_value,
-                        redactor=self.redactor,
-                        max_chars=MAX_WHY_CHARS,
-                    )
-                    if target == "why":
-                        why = safe_value
-                    else:
-                        how_to_apply = safe_value
-            try:
-                entry = MemoryEntry(
-                    id=str(entry_id or f"legacy-{scope.value}-{line_number}"),
-                    text=safe_text,
-                    created_at=str(created_at),
-                    # File location is authoritative: a forged record cannot
-                    # smuggle itself into another scope by editing this field.
-                    scope=scope,
-                    kind=kind,
-                    source=str(payload.get("source") or "manual"),
-                    tags=tags,
-                    updated_at=str(payload.get("updated_at") or created_at),
-                    metadata=metadata,
-                    pinned=bool(payload.get("pinned", False)),
-                    memory_type=memory_type,
-                    topic=str(payload.get("topic") or "")[:MAX_TOPIC_CHARS],
-                    why=why,
-                    how_to_apply=how_to_apply,
-                    revision=max(1, int(payload.get("revision") or 1)),
-                    writer_id=str(payload.get("writer_id") or ""),
-                    memory_class=str(
-                        payload.get("memory_class") or "semantic"),
-                    last_verified_at=str(
-                        payload.get("last_verified_at") or ""),
-                    use_count=max(0, int(payload.get("use_count") or 0)),
-                    success_count=max(
-                        0, int(payload.get("success_count") or 0)),
-                    failure_count=max(
-                        0, int(payload.get("failure_count") or 0)),
-                    last_outcome=str(payload.get("last_outcome") or ""),
-                    asset=asset,
-                )
-            except (TypeError, ValueError):
-                continue
-            entries.append(entry)
-        return entries
-
     def list(
         self,
         *,
@@ -464,9 +352,21 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
         deduplicate: bool = False,
         expected_revision: Optional[int] = None,
         memory_class: MemoryClass | str = MemoryClass.SEMANTIC,
+        confidence: float = 0.5,
+        applicability: str = "",
+        source_event_id: str = "",
+        conflict_ids: Iterable[str] = (),
+        supersedes: Iterable[str] = (),
+        review_state: MemoryReviewState | str = MemoryReviewState.ACTIVE,
+        last_outcome: str = "",
     ) -> MemoryEntry:
         normalized_scope = coerce_memory_scope(scope)
         normalized_type = coerce_memory_type(memory_type)
+        normalized_class = coerce_memory_class(memory_class)
+        if normalized_class is MemoryClass.WORKING:
+            raise ValueError(
+                "Working Memory 必须保存在 Working Context 或 Workspace，"
+                "不能写入长期 Memory Store")
         safe_text = self._sanitize(text)
         safe_why = ""
         safe_how = ""
@@ -482,6 +382,13 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
         validate_memory_structure(normalized_type, safe_why, safe_how)
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         safe_metadata = self._sanitize_metadata(dict(metadata or {}))
+        if normalized_class is MemoryClass.PROCEDURAL:
+            if not safe_how:
+                raise ValueError("Procedural Memory 必须提供 how_to_apply")
+            safe_metadata = {
+                **(safe_metadata if isinstance(safe_metadata, dict) else {}),
+                "promotion_target": "skill",
+            }
         entry = MemoryEntry(
             id=f"{normalized_scope.value}-{uuid.uuid4().hex[:12]}",
             text=safe_text,
@@ -497,7 +404,14 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
             metadata=safe_metadata if isinstance(safe_metadata, dict) else {},
             pinned=pinned,
             writer_id=self.writer_id,
-            memory_class=memory_class,
+            memory_class=normalized_class,
+            confidence=confidence,
+            applicability=applicability or safe_how,
+            source_event_id=source_event_id,
+            conflict_ids=tuple(conflict_ids),
+            supersedes=tuple(supersedes),
+            review_state=review_state,
+            last_outcome=last_outcome,
         )
         with self._lock, self._scope_lock(normalized_scope):
             current_revision = self._assert_revision(
@@ -611,10 +525,17 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
                 writer_id=entry.writer_id,
                 memory_class=entry.memory_class,
                 last_verified_at=entry.last_verified_at,
+                last_used_at=entry.last_used_at,
                 use_count=entry.use_count,
                 success_count=entry.success_count,
                 failure_count=entry.failure_count,
                 last_outcome=entry.last_outcome,
+                confidence=entry.confidence,
+                applicability=entry.applicability,
+                source_event_id=entry.source_event_id,
+                conflict_ids=entry.conflict_ids,
+                supersedes=entry.supersedes,
+                review_state=entry.review_state,
                 asset=entry.asset,
             ), expected_revision=expected_revision)
         return None
@@ -647,6 +568,12 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
         *,
         limit: int = 8,
         scopes: Optional[Iterable[MemoryScope | str]] = None,
+        principal_id: str = "",
+        tenant_id: str = "",
+        organization_id: str = "",
+        project_id: str = "",
+        session_id: str = "",
+        task_id: str = "",
     ) -> tuple[MemoryEntry, ...]:
         """Rank bounded memory retrieval by query relevance and pin state."""
         normalized_query = normalize_memory_text(query)
@@ -656,7 +583,25 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
                 normalized_query,
             )
         ]
-        entries = self.list(limit=0, scopes=scopes)
+        identity_filter = any((
+            principal_id, tenant_id, organization_id, project_id,
+            session_id, task_id,
+        ))
+        entries = tuple(
+            entry for entry in self.list(limit=0, scopes=scopes)
+            if entry.review_state is not MemoryReviewState.QUARANTINED
+            and (
+                memory_asset_allowed(
+                    entry,
+                    principal_id=principal_id,
+                    tenant_id=tenant_id,
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    session_id=session_id,
+                    task_id=task_id,
+                ) if identity_filter else memory_asset_active(entry)
+            )
+        )
         ranked: list[tuple[bool, float, str, int, MemoryEntry]] = []
         for index, entry in enumerate(entries):
             haystack = normalize_memory_text(
@@ -665,9 +610,11 @@ class MemoryStoreStorageMixin(MemoryStoreBase):
                     *entry.tags,
                     entry.kind_value,
                     entry.memory_type_value,
+                    MemoryClass(entry.memory_class).value,
                     entry.topic,
                     entry.why,
                     entry.how_to_apply,
+                    entry.applicability,
                 )))
             score = 0.0
             if not normalized_query:
