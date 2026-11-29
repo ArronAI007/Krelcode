@@ -120,6 +120,16 @@ from .delegation import (
     HandoffContract,
     WorkspaceVersion,
 )
+from .directives import (
+    DirectiveApplication,
+    DirectiveKind,
+    DirectivePriority,
+    DirectiveStatus,
+    InterruptRequest,
+    InterruptScope,
+    TaskDirective,
+    directive_from_text,
+)
 from .degradation import DegradationDecision
 from .environment import (
     CleanupMode,
@@ -348,6 +358,7 @@ from .service_ports import (
     ShellJobStatusPort,
 )
 from .tool import (
+    ActionInterrupted,
     CommandDescriptor,
     Tool,
     ToolCatalog,
@@ -472,6 +483,10 @@ __all__ = [
     "DelegationRetryPolicy",
     "DelegationScope",
     "DelegationStatus",
+    "DirectiveApplication",
+    "DirectiveKind",
+    "DirectivePriority",
+    "DirectiveStatus",
     "CleanupMode",
     "CleanupPolicy",
     "EnvironmentAuditPolicy",
@@ -510,6 +525,8 @@ __all__ = [
     "GovernanceDecision",
     "GovernanceRequest",
     "HandoffContract",
+    "InterruptRequest",
+    "InterruptScope",
     "GatewayAuditPort",
     "GatewayContext",
     "GatewayDecision",
@@ -639,6 +656,7 @@ __all__ = [
     "SideEffectStatus",
     "TaskAttachment",
     "TaskCancelMode",
+    "TaskDirective",
     "TaskContinuation",
     "TaskErrorClass",
     "TaskErrorInfo",
@@ -661,6 +679,7 @@ __all__ = [
     "ToolDescriptor",
     "ActionPatchOperation",
     "ActionRequest",
+    "ActionInterrupted",
     "ActionReversibility",
     "ActionResultStatus",
     "ActionStatePatch",
@@ -674,6 +693,7 @@ __all__ = [
     "ToolSideEffectContract",
     "SideEffectKind",
     "ToolSource",
+    "directive_from_text",
     "ToolTier",
     "TraceReplayPort",
     "TurnAbortSignal",

@@ -30,6 +30,7 @@ WORKING_CONTEXT_KINDS = (
     "verification_gap",
     "observation",
     "open_issue",
+    "task_directive",
 )
 _KIND_ALIASES = {
     "task": "goal",
@@ -54,6 +55,7 @@ _KIND_PRIORITY = {
     "critical_constraint": 5,
     "command": 6,
     "observation": 7,
+    "task_directive": 2,
 }
 _GROUP_TAGS = {
     "goal": "goal",
@@ -66,6 +68,7 @@ _GROUP_TAGS = {
     "verification_gap": "open_issues",
     "observation": "observations",
     "open_issue": "open_issues",
+    "task_directive": "task_directives",
 }
 _METADATA_KEYS = (
     "path", "action", "status", "turn_id", "tool", "created", "bytes",
@@ -80,16 +83,13 @@ _METADATA_KEYS = (
 _MAX_METADATA_STRING = 400
 _SECRETISH_PATTERN = re.compile(
     r"(?i)(api[_-]?key|secret|token|password|authorization)\s*[:=]\s*\S+")
-
 Redactor = Callable[[str], str]
-
 def normalize_kind(kind: str) -> str:
     value = str(kind or "").strip().lower().replace("-", "_")
     value = _KIND_ALIASES.get(value, value)
     if value not in WORKING_CONTEXT_KINDS:
         raise ValueError(f"未知 Working Context 类型: {kind}")
     return value
-
 def _bounded_text(text: object, limit: int, redactor: Optional[Redactor] = None) -> str:
     value = str(text or "").strip()
     if redactor is not None:

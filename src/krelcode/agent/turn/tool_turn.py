@@ -33,13 +33,16 @@ from krelcode.core.messages import (
     ToolCall,
     ToolResultBlock,
 )
-from krelcode.core.textutil import truncate_middle
 from krelcode.contracts.governance import (
     GovernanceDecision,
     PolicyVersion,
     SecurityDecisionValue,
 )
-from krelcode.contracts.tool import ToolDescriptor, ToolExecutionRuntime, ToolResult
+from krelcode.contracts.tool import (
+    ToolDescriptor,
+    ToolExecutionRuntime,
+    ToolResult,
+)
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.contracts.plan import PlanControl
 from krelcode.agent.turn.plan_event import build_plan_control_event
@@ -53,6 +56,7 @@ from krelcode.agent.turn.observation import (
 from krelcode.agent.turn.tool_interactions import request_tool_user_input
 from krelcode.agent.turn.tool_support import (
     call_signature,
+    persist_tool_output,
     persisted_output_path,
     redact_json,
 )
@@ -79,6 +83,7 @@ from krelcode.tools.schema import validate_tool_arguments
 from krelcode.agent.turn.dependencies import AgentDependencies
 from krelcode.agent.turn.runtime_ports import ToolTurnHostPort
 from krelcode.agent.turn.streaming_tools import StreamingToolExecutor
+from krelcode.agent.turn.action_interrupt import execute_with_action_interrupt
 from krelcode.agent.turn.tool_pool import TurnToolPool
 from krelcode.agent.turn.tool_result_metadata import build_tool_result_metadata
 from krelcode.agent.turn.tool_governance import (
@@ -173,14 +178,18 @@ class ToolBatchExecutor:
         """Execute one streamed call and publish completion immediately."""
         await self.host._before_tool_execution(tool_call)
         await self.host._emit(ToolCallStarted(tool_call))
-        result = await self.execute_one(tool_call)
-        published = await self.publish_tool_result(tool_call, result)
-        await self.host._record_observation(tool_observation(
-            turn_id=self.host._current_turn_id,
-            tool_call=tool_call,
-            result=published,
-        ))
-        return published
+        try:
+            result = await self.execute_one(tool_call)
+            published = await self.publish_tool_result(tool_call, result)
+            await self.host._record_observation(tool_observation(
+                turn_id=self.host._current_turn_id,
+                tool_call=tool_call,
+                result=published,
+            ))
+            return published
+        finally:
+            if self.host._turn_abort_signal.action_only:
+                self.host._turn_abort_signal.reset()
 
     async def publish_tool_result(
         self, tool_call: ToolCall, result: ToolExecutionResult,
@@ -238,26 +247,12 @@ class ToolBatchExecutor:
 
     def persist_large_output(self, tool_call: ToolCall, content: str) -> str:
         """Store full large output and keep a truncated reference in history."""
-        limit = self.dependencies.tool_output_inline_limit
-        if len(content) <= limit:
-            return content
-        try:
-            out_dir = (
-                self.dependencies.workspace_root / ".krelcode" / "tool_outputs")
-            out_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = "".join(
-                c if c.isalnum() or c in "-_" else "_" for c in tool_call.name
-            )
-            call_id = tool_call.id or f"call{len(self.host.history)}"
-            path = out_dir / f"{safe_name}_{call_id}.txt"
-            path.write_text(content, encoding="utf-8")
-        except OSError as e:
-            return truncate_middle(content, limit) + (
-                f"\n[注意: 输出落盘失败({e})，已就地截断]"
-            )
-        return (
-            truncate_middle(content, limit)
-            + f"\n[输出过长（{len(content)} 字符），全文已存盘: {path}]"
+        return persist_tool_output(
+            tool_call,
+            content,
+            workspace_root=self.dependencies.workspace_root,
+            inline_limit=self.dependencies.tool_output_inline_limit,
+            history_size=len(self.host.history),
         )
 
     async def execute_one(self, tool_call: ToolCall) -> ToolExecutionResult:
@@ -270,30 +265,35 @@ class ToolBatchExecutor:
             host._turn_tool_context,
         )
         started_at = time.time()
+        host.current_action_id = action.action_id if action is not None else ""
         await emit_action_state(host, action, ActionStatus.REQUESTED)
-        result = await self._execute_one_impl(tool_call, action, started_at)
-        result = finalize_action_result(
-            action, tool_call, result, started_at=started_at)
-        await emit_action_state(
-            host,
-            action,
-            action_final_status(result.status),
-            detail={
-                "retryable": result.retryable,
-                "error_kind": result.diagnostics.get("error_kind", ""),
-                "result_status": ActionResultStatus(result.status).value,
-                "actor_id": result.executed_actor,
-                "environment": dict(result.environment),
-                "capability_version": result.capability_version,
-                "started_at": result.started_at,
-                "ended_at": result.ended_at,
-                "artifact_refs": list(result.artifact_refs),
-                "raw_result_ref": result.raw_result_ref,
-                "verification": result.evidence.get(
-                    "verification", {}),
-            },
-        )
-        return result
+        try:
+            result = await self._execute_one_impl(
+                tool_call, action, started_at)
+            result = finalize_action_result(
+                action, tool_call, result, started_at=started_at)
+            await emit_action_state(
+                host,
+                action,
+                action_final_status(result.status),
+                detail={
+                    "retryable": result.retryable,
+                    "error_kind": result.diagnostics.get("error_kind", ""),
+                    "result_status": ActionResultStatus(result.status).value,
+                    "actor_id": result.executed_actor,
+                    "environment": dict(result.environment),
+                    "capability_version": result.capability_version,
+                    "started_at": result.started_at,
+                    "ended_at": result.ended_at,
+                    "artifact_refs": list(result.artifact_refs),
+                    "raw_result_ref": result.raw_result_ref,
+                    "verification": result.evidence.get(
+                        "verification", {}),
+                },
+            )
+            return result
+        finally:
+            host.current_action_id = ""
 
     async def _execute_one_impl(
         self,
@@ -762,7 +762,14 @@ class ToolBatchExecutor:
                 await emit_action_state(
                     host, action, ActionStatus.WAITING_RESULT)
         try:
-            result = await deps.execution_runtime.execute(intent)
+            result = await execute_with_action_interrupt(
+                host,
+                lambda: deps.execution_runtime.execute(intent),
+                intent,
+                action_id=(
+                    action.action_id if action is not None else ""),
+                source=descriptor.source.value,
+            )
         finally:
             if wait_kind is not None:
                 await host._resume_waiting(tool_call.id)

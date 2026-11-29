@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Protocol, Sequence
 
 from krelcode.agent.context.context_ports import (
@@ -9,7 +10,7 @@ from krelcode.agent.context.context_ports import (
     WorkingEntryPort,
 )
 from krelcode.core.events import EventBus
-from krelcode.core.messages import Message
+from krelcode.core.messages import Message, SteeringInput
 from krelcode.contracts.tool import ToolContext
 
 if TYPE_CHECKING:
@@ -41,6 +42,18 @@ class MemoryEntryPort(Protocol):
 
 class RedactorPort(Protocol):
     def redact(self, text: str) -> str: ...
+
+
+class ToolRegistryPort(Protocol):
+    def names(self) -> Sequence[str]: ...
+
+
+class PromptProfileResolutionPort(Protocol):
+    @property
+    def release_id(self) -> str: ...
+
+    @property
+    def release_hash(self) -> str: ...
 
 
 class RuleSourcePort(Protocol):
@@ -149,6 +162,9 @@ class CheckpointCoreServicesPort(Protocol):
     @property
     def redactor(self) -> Optional[RedactorPort]: ...
 
+    @property
+    def registry(self) -> ToolRegistryPort: ...
+
 
 class CheckpointRuntimeServicesPort(Protocol):
     @property
@@ -211,6 +227,14 @@ class CheckpointLoopPort(Protocol):
     application_request: Optional["ApplicationRequest"]
     budget_ledger: Optional["BudgetLedger"]
     last_prompt_plan: Optional["PromptPlan"]
+
+    @property
+    def prompt_profile_resolution(
+        self,
+    ) -> Optional[PromptProfileResolutionPort]: ...
+
+    @property
+    def steering_queue(self) -> asyncio.Queue[SteeringInput | str]: ...
 
     def rebuild_working_context(self) -> "WorkingContextSnapshot": ...
     def sync_context_attachments(

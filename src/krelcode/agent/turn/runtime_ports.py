@@ -420,6 +420,9 @@ class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
 
     history: list["Message"]
     _current_turn_id: str
+    _turn_abort_signal: "TurnAbortSignal"
+    current_action_id: str
+
     @property
     def current_task_id(self) -> str: ...
 

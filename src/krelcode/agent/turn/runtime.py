@@ -70,6 +70,11 @@ from krelcode.agent.turn.runtime_adapter import (
     InlineRuntimeResourceRegistry,
     as_turn_control,
 )
+from krelcode.agent.turn.steering_control import (
+    interrupt_action,
+    record_directive_event,
+    submit_task_directive,
+)
 from krelcode.agent.turn.environment_runtime import EnvironmentRuntimeMixin
 
 
@@ -132,6 +137,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
         self._closed = False
         self.last_close_errors: tuple[str, ...] = ()
         self.task_runtime = task_runtime
+        self._directive_sequence = 0
         self.resource_registry = (
             resource_registry or InlineRuntimeResourceRegistry())
         self.query_engine = QueryEngine(
@@ -172,6 +178,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
             self._record_checkpoint_event)
         self._unsubscribe_side_effects = self.bus.subscribe(
             self._record_side_effect_event)
+        self._unsubscribe_directives = self.bus.subscribe(
+            self._record_directive_event)
 
     @property
     def loop(self) -> AgentLoop:
@@ -210,6 +218,10 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
     @property
     def tool_names(self) -> list[str]:
         return list(self._turn.tool_names)
+
+    @property
+    def current_action_id(self) -> str:
+        return self._turn.current_action_id
 
     @property
     def active_task(self) -> Optional[asyncio.Task[str]]:
@@ -560,25 +572,16 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
             application_request=application_request,
         ).task
 
-    def steer(
-        self,
-        message: str,
-        *,
-        images: Optional[list[ImageRef]] = None,
-    ) -> str:
-        """向运行中的 turn 注入用户补充要求及可选附件。"""
-        text = message.strip()
-        if not text:
-            return ""
-        item: SteeringInput | str = (
-            SteeringInput(text, tuple(images or ())) if images else text
-        )
-        self._turn.submit_steering(item)
-        return text if len(text) <= 40 else text[:40] + "…"
+    steer = submit_task_directive
 
     def drain_steering(self) -> list[SteeringInput | str]:
         """取走任务结束后未送达的 steering 项。"""
-        return self._turn.drain_steering()
+        return [
+            item.text
+            if isinstance(item, SteeringInput) and not item.images
+            else item
+            for item in self._turn.drain_steering()
+        ]
 
     async def stop(self) -> bool:
         """取消当前 turn 并等待清理；无活动任务返回 False。"""
@@ -596,6 +599,11 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
         self._task = None
         return True
 
+    interrupt_current_action = interrupt_action
+
+    def _record_directive_event(self, event: AgentEvent) -> None:
+        record_directive_event(self, event)
+
     async def reload_mcp(self) -> Sequence[str]:
         if self.mcp_reload is None:
             return []
@@ -609,6 +617,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
         await self.stop()
         self._unsubscribe_checkpoints()
         self._unsubscribe_side_effects()
+        self._unsubscribe_directives()
         self.last_close_errors = await self.resource_registry.close_all()
 
     def inspect_task(self, task_id: Optional[str] = None) -> Optional[RuntimeTaskState]:

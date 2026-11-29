@@ -15,6 +15,7 @@ from typing import Mapping, TypeAlias, cast
 
 from .events import (
     AgentEvent,
+    ActionInterrupted,
     ActionStateChanged,
     ApprovalRequested,
     AcceptanceEvaluated,
@@ -29,8 +30,11 @@ from .events import (
     ContextCompressed,
     ContextDropped,
     ContextMicrocompacted,
+    DirectiveApplied,
     ErrorOccurred,
     HookTriggered,
+    InterruptAcknowledged,
+    InterruptRequested,
     KnowledgeLoaded,
     LLMResponseReceived,
     LLMStreamDelta,
@@ -112,6 +116,9 @@ SessionEventPayload: TypeAlias = (
     | ToolOutputDelta
     | ToolCallCompleted
     | ActionStateChanged
+    | InterruptRequested
+    | InterruptAcknowledged
+    | ActionInterrupted
     | HookTriggered
     | ApprovalRequested
     | AcceptanceEvaluated
@@ -131,6 +138,7 @@ SessionEventPayload: TypeAlias = (
     | CompactionRehydrated
     | CompactionValidated
     | UserSteered
+    | DirectiveApplied
     | PlanUpdated
     | UserInputRequested
     | UserInputResolved
@@ -166,6 +174,9 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     ToolOutputDelta: SessionEventKind.TOOL,
     ToolCallCompleted: SessionEventKind.TOOL,
     ActionStateChanged: SessionEventKind.TOOL,
+    InterruptRequested: SessionEventKind.USER,
+    InterruptAcknowledged: SessionEventKind.USER,
+    ActionInterrupted: SessionEventKind.TOOL,
     HookTriggered: SessionEventKind.HOOK,
     ApprovalRequested: SessionEventKind.PERMISSION,
     AcceptanceEvaluated: SessionEventKind.RUN,
@@ -185,6 +196,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     CompactionRehydrated: SessionEventKind.COMPACT,
     CompactionValidated: SessionEventKind.COMPACT,
     UserSteered: SessionEventKind.USER,
+    DirectiveApplied: SessionEventKind.PLAN,
     PlanUpdated: SessionEventKind.PLAN,
     UserInputRequested: SessionEventKind.INPUT,
     UserInputResolved: SessionEventKind.INPUT,

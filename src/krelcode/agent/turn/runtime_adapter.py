@@ -60,6 +60,10 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
     def shell_jobs(self) -> object | None:
         return getattr(self._loop.services.core.tool_context, "shell_jobs", None)
 
+    @property
+    def current_action_id(self) -> str:
+        return self._loop.current_action_id
+
     def bind_session(self, session_id: Optional[str]) -> None:
         runtime = replace(
             self._loop.services.core.tool_context.runtime,
@@ -235,6 +239,12 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
 
     def abort_current_turn(self, reason: str = "用户中止") -> None:
         self._loop.abort_current_turn(reason)
+
+    def interrupt_current_action(
+        self,
+        reason: str = "用户中断当前 Action",
+    ) -> None:
+        self._loop.interrupt_current_action(reason)
 
     async def close_runtime_resources(self) -> None:
         compact_scheduler = self._loop.compact_scheduler

@@ -226,6 +226,14 @@ class RuntimeStateView:
         return self.runtime_state.turn.current_task_id
 
     @property
+    def current_action_id(self) -> str:
+        return self.runtime_state.turn.current_action_id
+
+    @current_action_id.setter
+    def current_action_id(self, value: str) -> None:
+        self.runtime_state.turn.current_action_id = str(value or "").strip()
+
+    @property
     def current_call_id(self) -> str:
         return self.runtime_state.turn.current_call_id
 

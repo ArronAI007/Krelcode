@@ -167,6 +167,7 @@ class TurnRuntimeState:
     current_call_id: str = ""
     current_task_id: str = ""
     current_parent_task_id: str = ""
+    current_action_id: str = ""
     input_counter: Iterator[int] = field(default_factory=lambda: count(1))
     turn_prepared: bool = False
     turn_reminder_selection: Optional["ReminderSelection"] = None

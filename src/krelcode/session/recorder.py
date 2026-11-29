@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from ..core.events import (
+    ActionInterrupted,
     ActionStateChanged,
     AcceptanceEvaluated,
     BudgetThresholdReached,
@@ -33,8 +34,11 @@ from ..core.events import (
     ContextCompressed,
     ContextDropped,
     ContextMicrocompacted,
+    DirectiveApplied,
     EventBus,
     HookTriggered,
+    InterruptAcknowledged,
+    InterruptRequested,
     KnowledgeLoaded,
     LoopPhaseChanged,
     MiddlewareEvaluated,
@@ -278,6 +282,38 @@ class SessionRecorder:
                 "capability_id": event.capability_id,
                 "detail": dict(event.detail),
             }
+        if isinstance(event, InterruptRequested):
+            return {
+                "type": "interrupt_requested",
+                "ts": ts,
+                "request_id": event.request_id,
+                "scope": event.scope,
+                "task_id": event.task_id,
+                "action_id": event.action_id,
+                "reason": event.reason[:300],
+                "operator": event.operator,
+                "force": event.force,
+            }
+        if isinstance(event, InterruptAcknowledged):
+            return {
+                "type": "interrupt_acknowledged",
+                "ts": ts,
+                "request_id": event.request_id,
+                "scope": event.scope,
+                "task_id": event.task_id,
+                "action_id": event.action_id,
+                "task_preserved": event.task_preserved,
+            }
+        if isinstance(event, ActionInterrupted):
+            return {
+                "type": "action_interrupted",
+                "ts": ts,
+                "action_id": event.action_id,
+                "tool_call_id": event.tool_call_id,
+                "reason": event.reason[:300],
+                "request_id": event.request_id,
+                "task_preserved": event.task_preserved,
+            }
         if isinstance(event, HookTriggered):
             return {"type": "hook_triggered", "ts": ts,
                     "trigger": event.trigger, "matched": event.matched,
@@ -289,6 +325,16 @@ class SessionRecorder:
                     "name": event.tool_call.name, "reason": event.reason}
         if isinstance(event, UserSteered):
             return {"type": "user_steered", "ts": ts, "content": event.text[:200]}
+        if isinstance(event, DirectiveApplied):
+            return {
+                "type": "directive_applied",
+                "ts": ts,
+                "directive_id": event.directive_id,
+                "kind": event.kind,
+                "status": event.status,
+                "plan_revision_id": event.plan_revision_id,
+                "requires_reapproval": event.requires_reapproval,
+            }
         if isinstance(event, ShellJobStarted):
             return {"type": "shell_job_started", "ts": ts,
                     "job_id": event.job_id, "command": event.command,

@@ -18,17 +18,21 @@ from typing import Mapping, Optional
 from ..agent.turn.query import QueryEvent
 from ..core.context_usage import ContextUsageSnapshot
 from ..core.events import (
+    ActionInterrupted,
     ApprovalRequested,
     CompactCheckpointCreated,
     ContextAssembled,
     ContextCompressed,
     ContextDropped,
     ContextMicrocompacted,
+    DirectiveApplied,
     ErrorOccurred,
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
     KnowledgeLoaded,
+    InterruptAcknowledged,
+    InterruptRequested,
     MemoryCandidateObserved,
     MemoryLoaded,
     MemoryWritten,
@@ -334,6 +338,14 @@ class SessionEventReducer:
                 f" · generation {event.generation or '-'}")
         elif isinstance(event, UserSteered):
             state.progress = "已接收运行中插话"
+        elif isinstance(event, InterruptRequested):
+            state.progress = f"已请求中断 {event.scope}"
+        elif isinstance(event, InterruptAcknowledged):
+            state.progress = "中断请求已确认，任务状态已保留"
+        elif isinstance(event, ActionInterrupted):
+            state.progress = "当前 Action 已中断，任务可恢复"
+        elif isinstance(event, DirectiveApplied):
+            state.progress = "任务指令已应用到计划"
         elif isinstance(event, PlanUpdated):
             state.plan_items = tuple(event.items)
             state.plan_statuses = tuple(event.statuses)

@@ -177,6 +177,41 @@ class ActionStateChanged(AgentEvent):
 
 
 @dataclass(frozen=True)
+class InterruptRequested(AgentEvent):
+    """One operator request to interrupt an Action or Task."""
+
+    request_id: str
+    scope: str = "action"
+    task_id: str = ""
+    action_id: str = ""
+    reason: str = ""
+    operator: str = ""
+    force: bool = False
+
+
+@dataclass(frozen=True)
+class InterruptAcknowledged(AgentEvent):
+    """The runtime accepted an interrupt request without losing task state."""
+
+    request_id: str
+    scope: str = "action"
+    task_id: str = ""
+    action_id: str = ""
+    task_preserved: bool = True
+
+
+@dataclass(frozen=True)
+class ActionInterrupted(AgentEvent):
+    """One Action stopped at a cooperative boundary; the Task remains resumable."""
+
+    action_id: str
+    tool_call_id: str = ""
+    reason: str = ""
+    request_id: str = ""
+    task_preserved: bool = True
+
+
+@dataclass(frozen=True)
 class HookTriggered(AgentEvent):
     """Hook 已完成一次可观察/可阻断的决策（不暴露完整命令与输出）。"""
     trigger: str
@@ -393,6 +428,18 @@ class CompactCheckpointCreated(AgentEvent):
 class UserSteered(AgentEvent):
     """运行中用户插话被注入历史（Step 26 steering）。"""
     text: str
+
+
+@dataclass(frozen=True)
+class DirectiveApplied(AgentEvent):
+    """A durable TaskDirective reached a safe point and was committed."""
+
+    directive_id: str
+    kind: str = "add_requirement"
+    status: str = "applied"
+    plan_revision_id: str = ""
+    requires_reapproval: bool = False
+    evidence: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

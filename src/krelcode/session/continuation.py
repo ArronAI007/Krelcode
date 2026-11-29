@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Callable, Mapping, Optional, cast
 
@@ -25,6 +27,9 @@ from ..contracts.runtime import (
 )
 from ..contracts.state import StateCheckpointBundle, StateCheckpointStorePort
 from ..contracts.task_lifecycle import TaskContinuation
+from ..contracts.directives import TaskDirective
+from ..contracts.directives import DirectiveStatus
+from ..core.messages import SteeringInput
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
 from .restore import refresh_skill_system_prompt, restore_session
 from .state_checkpoint import LocalStateCheckpointStore
@@ -84,6 +89,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         task_state = self._record_applied(checkpoint)
         continuation = self._continuation(
             checkpoint, result, task_state)
+        self._requeue_pending_directives(continuation)
         record_continuation = (
             getattr(self.task_runtime, "record_continuation", None)
             if self.task_runtime is not None else None
@@ -131,6 +137,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             task_state = self._record_applied(checkpoint)
             continuation = self._continuation(
                 checkpoint, restored, task_state)
+            self._requeue_pending_directives(continuation)
             record_continuation = (
                 getattr(self.task_runtime, "record_continuation", None)
                 if self.task_runtime is not None else None
@@ -361,6 +368,38 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             for entry in snapshot.entries
             if entry.metadata.get("artifact_id")
         )
+        directives = tuple(
+            dict(cast(Mapping[str, object], entry.metadata["directive"]))
+            for entry in snapshot.entries
+            if entry.kind == "task_directive"
+            and isinstance(entry.metadata.get("directive"), Mapping)
+        )
+        directive_records = {
+            str(item.get("directive_id") or ""): dict(item)
+            for item in directives
+            if item.get("directive_id")
+        }
+        if self.task_runtime is not None:
+            for event in self.task_runtime.read_events(
+                    checkpoint.task_id, after_sequence=0, limit=10_000):
+                raw_payload = event.get("payload")
+                payload = (
+                    raw_payload if isinstance(raw_payload, Mapping) else {})
+                raw_directive = payload.get("directive")
+                if isinstance(raw_directive, Mapping):
+                    directive = TaskDirective.from_mapping(raw_directive)
+                    directive_records[directive.directive_id] = (
+                        directive.to_dict())
+                raw_application = payload.get("application")
+                if isinstance(raw_application, Mapping):
+                    directive_id = str(
+                        raw_application.get("directive_id") or "")
+                    if directive_id in directive_records:
+                        updated = dict(directive_records[directive_id])
+                        updated["status"] = str(
+                            raw_application.get("status") or "applied")
+                        updated["application"] = dict(raw_application)
+                        directive_records[directive_id] = updated
         waiting: tuple[str, ...] = ()
         active_resources: list[str] = []
         if task_state is not None and (
@@ -417,6 +456,24 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                 if item
             ) if manager.last_summary is not None else ()
         stored = self._stored_continuation(checkpoint.task_id)
+        plan_revision = plan.get("revision")
+        plan_revision_id = (
+            str(plan_revision.get("revision_id") or "")
+            if isinstance(plan_revision, Mapping) else "")
+        environment = tool_context.environment
+        environment_digest = (
+            environment.digest if environment is not None else "")
+        resolution = self.loop.prompt_profile_resolution
+        tool_names = tuple(sorted(
+            str(item) for item in self.loop.services.core.registry.names()))
+        tool_catalog_digest = hashlib.sha256(json.dumps(
+            tool_names,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        contract_hash = str(
+            self.loop.agent_contract.contract_hash
+            if self.loop.agent_contract is not None else "")
         return TaskContinuation(
             objective=goal or stored.objective,
             acceptance_criteria=(
@@ -438,10 +495,20 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             workspace_version=workspace or dict(stored.workspace_version),
             recovery_checkpoint_id=checkpoint.checkpoint_id,
             instruction_ids=instruction_ids or stored.instruction_ids,
+            directives=tuple(directive_records.values()) or stored.directives,
             metadata={
                 "session_id": str(
                     getattr(result, "session_id", "") or ""),
                 "turn_id": str(getattr(result, "turn_id", "") or ""),
+                "plan_revision_id": plan_revision_id,
+                "plan_approval": str(plan.get("approval") or ""),
+                "environment_digest": environment_digest,
+                "harness_release_id": str(
+                    resolution.release_id if resolution is not None else ""),
+                "harness_release_hash": str(
+                    resolution.release_hash if resolution is not None else ""),
+                "agent_contract_hash": contract_hash,
+                "tool_catalog_digest": tool_catalog_digest,
             },
         )
 
@@ -478,6 +545,21 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             return latest.runtime_state.continuation or TaskContinuation(
                 objective="")
         return TaskContinuation(objective="")
+
+    def _requeue_pending_directives(
+        self,
+        continuation: TaskContinuation,
+    ) -> None:
+        queue = self.loop.steering_queue
+        for raw in continuation.directives:
+            directive = TaskDirective.from_mapping(raw)
+            if directive.status is not DirectiveStatus.PENDING:
+                continue
+            queue.put_nowait(SteeringInput(
+                directive.text,
+                directive.images,
+                directive=directive,
+            ))
 
 
 def _plan_next_steps(plan: Mapping[str, object]) -> tuple[str, ...]:

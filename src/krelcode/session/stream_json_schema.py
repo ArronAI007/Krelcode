@@ -154,6 +154,12 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "call_id": {"type": "string"},
     "action_id": {"type": "string"},
     "capability_id": {"type": "string"},
+    "directive_id": {"type": "string"},
+    "operator": {"type": "string"},
+    "force": {"type": "boolean"},
+    "task_preserved": {"type": "boolean"},
+    "plan_revision_id": {"type": "string"},
+    "requires_reapproval": {"type": "boolean"},
     "state": _FIELD_OBJECT,
     "report_digest": {"type": "string"},
     "model_call_id": {"type": "string"},
@@ -253,6 +259,15 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
         "tool", "completed", "tool_call", "content", "is_error", "data"),
     ("action", "state"): _event(
         "action", "state", "action_id", "status", "capability_id", "state"),
+    ("action", "interrupted"): _event(
+        "action", "interrupted", "action_id", "tool_call_id", "reason",
+        "request_id", "task_preserved"),
+    ("interrupt", "requested"): _event(
+        "interrupt", "requested", "request_id", "scope", "task_id",
+        "action_id", "reason", "operator", "force"),
+    ("interrupt", "acknowledged"): _event(
+        "interrupt", "acknowledged", "request_id", "scope", "task_id",
+        "action_id", "task_preserved"),
     ("permission", "requested"): _event(
         "permission", "requested", "tool_call", "reason", "permission_id",
         optional=("approval_request",)),
@@ -322,6 +337,9 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
         "subagent", "finished", "agent_id", "status", "preview",
         optional=("delegation_id", "accepted", "responsibility_owner")),
     ("user", "steered"): _event("user", "steered", "content"),
+    ("directive", "applied"): _event(
+        "directive", "applied", "directive_id", "kind", "status",
+        "plan_revision_id", "requires_reapproval", "evidence"),
     ("plan", "updated"): _event(
         "plan", "updated", "items", "active_index", "statuses", "explanation",
         optional=("plan_control",)),

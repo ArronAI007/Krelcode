@@ -179,6 +179,7 @@ class TaskContinuation:
     workspace_version: Mapping[str, object] = field(default_factory=dict)
     recovery_checkpoint_id: str = ""
     instruction_ids: tuple[str, ...] = ()
+    directives: tuple[Mapping[str, object], ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -198,6 +199,15 @@ class TaskContinuation:
             tuple(
                 MappingProxyType(dict(item))
                 for item in self.artifacts
+                if isinstance(item, Mapping)
+            ),
+        )
+        object.__setattr__(
+            self,
+            "directives",
+            tuple(
+                MappingProxyType(dict(item))
+                for item in self.directives
                 if isinstance(item, Mapping)
             ),
         )
@@ -245,6 +255,7 @@ class TaskContinuation:
             "workspace_version": dict(self.workspace_version),
             "recovery_checkpoint_id": self.recovery_checkpoint_id,
             "instruction_ids": list(self.instruction_ids),
+            "directives": [dict(item) for item in self.directives],
             "metadata": dict(self.metadata),
         }
 
@@ -254,6 +265,7 @@ class TaskContinuation:
         budget = value.get("remaining_budget")
         workspace = value.get("workspace_version")
         artifacts = value.get("artifacts")
+        directives = value.get("directives")
         return cls(
             objective=str(value.get("objective") or ""),
             acceptance_criteria=_strings(value.get("acceptance_criteria")),
@@ -279,6 +291,12 @@ class TaskContinuation:
             recovery_checkpoint_id=str(
                 value.get("recovery_checkpoint_id") or ""),
             instruction_ids=_strings(value.get("instruction_ids")),
+            directives=tuple(
+                dict(item) for item in (
+                    directives if isinstance(directives, list) else ()
+                )
+                if isinstance(item, Mapping)
+            ),
             metadata=_mapping(value.get("metadata")),
         )
 

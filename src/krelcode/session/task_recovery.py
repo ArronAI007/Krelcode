@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Optional, Protocol
+import hashlib
+import inspect
+import json
+from typing import (
+    Awaitable,
+    Callable,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+)
 
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
 from ..contracts.application import TaskBudget
+from ..contracts.directives import DirectiveStatus, TaskDirective
+from ..contracts.plan import (
+    PlanApprovalStatus,
+    PlanControl,
+    PlanControlMode,
+)
 from ..contracts.runtime import RuntimeTask, RuntimeTaskState
 from ..contracts.tool import ToolContext
 from ..contracts.task_lifecycle import (
@@ -17,14 +33,57 @@ from ..contracts.task_lifecycle import (
 
 
 class _RecoveryLoopPort(Protocol):
-    tool_context: ToolContext
+    @property
+    def tool_context(self) -> ToolContext: ...
+
+    @property
+    def services(self) -> _RecoveryServicesPort: ...
+
+    @property
+    def prompt_profile_resolution(
+        self,
+    ) -> Optional[_ReleaseResolutionPort]: ...
+
+
+class _ToolRegistryPort(Protocol):
+    def names(self) -> Sequence[str]: ...
+
+
+class _RecoveryCoreServicesPort(Protocol):
+    @property
+    def registry(self) -> _ToolRegistryPort: ...
+
+
+class _RecoveryServicesPort(Protocol):
+    @property
+    def core(self) -> _RecoveryCoreServicesPort: ...
+
+
+class _ReleaseResolutionPort(Protocol):
+    @property
+    def release_id(self) -> str: ...
+
+    @property
+    def release_hash(self) -> str: ...
+
+
+ResourceVerifier = Callable[
+    [tuple[str, ...]],
+    Mapping[str, object] | Awaitable[Mapping[str, object]],
+]
 
 
 class SessionTaskRecoveryVerifier:
     """Reject stale, unauthorized or exhausted task continuations."""
 
-    def __init__(self, loop: _RecoveryLoopPort) -> None:
+    def __init__(
+        self,
+        loop: _RecoveryLoopPort,
+        *,
+        resource_verifier: Optional[ResourceVerifier] = None,
+    ) -> None:
         self.loop = loop
+        self.resource_verifier = resource_verifier
 
     async def verify(
         self,
@@ -127,6 +186,10 @@ class SessionTaskRecoveryVerifier:
                 else "remaining task budget is exhausted"
             ),
         ))
+        checks.append(self._steering_check(continuation))
+        checks.append(self._plan_check(continuation))
+        checks.extend(self._identity_checks(task, state, continuation))
+        checks.append(await self._resource_check(continuation))
         replay = evaluate_side_effect_replay(state.side_effects)
         checks.append(TaskRecoveryCheck(
             code="side_effects",
@@ -148,7 +211,18 @@ class SessionTaskRecoveryVerifier:
         ))
         failed = [item for item in checks if not item.passed]
         requires_user = any(
-            item.code in {"permission", "workspace", "side_effects"}
+            item.code in {
+                "permission",
+                "workspace",
+                "side_effects",
+                "steering",
+                "plan",
+                "environment",
+                "harness_release",
+                "agent_contract",
+                "tool_catalog",
+                "resources",
+            }
             for item in failed)
         return TaskRecoveryDecision(
             allowed=not failed,
@@ -160,6 +234,167 @@ class SessionTaskRecoveryVerifier:
                 "failed_attempts": list(continuation.failed_attempts),
             },
         )
+
+    def _steering_check(
+        self,
+        continuation: TaskContinuation,
+    ) -> TaskRecoveryCheck:
+        try:
+            directives = [
+                TaskDirective.from_mapping(raw)
+                for raw in continuation.directives
+            ]
+        except (TypeError, ValueError) as exc:
+            return TaskRecoveryCheck(
+                code="steering",
+                passed=False,
+                reason=f"pending steering directive is invalid: {exc}",
+            )
+        pending = [
+            item for item in directives
+            if item.status is DirectiveStatus.PENDING
+        ]
+        return TaskRecoveryCheck(
+            code="steering",
+            passed=True,
+            reason=(
+                f"{len(pending)} pending directive(s) will replay at a safe point"
+                if pending else ""
+            ),
+            evidence={
+                "pending_ids": [item.directive_id for item in pending],
+                "applied_ids": [
+                    item.directive_id for item in directives
+                    if item.status is DirectiveStatus.APPLIED
+                ],
+            },
+        )
+
+    def _plan_check(
+        self,
+        continuation: TaskContinuation,
+    ) -> TaskRecoveryCheck:
+        if not continuation.plan:
+            return TaskRecoveryCheck(code="plan", passed=True)
+        try:
+            control = PlanControl.from_mapping(continuation.plan)
+        except (TypeError, ValueError) as exc:
+            return TaskRecoveryCheck(
+                code="plan",
+                passed=False,
+                reason=f"persisted plan is invalid: {exc}",
+            )
+        approval = PlanApprovalStatus(control.approval)
+        if approval is PlanApprovalStatus.PENDING:
+            return TaskRecoveryCheck(
+                code="plan",
+                passed=False,
+                reason="persisted plan still requires human approval",
+                evidence=control.as_dict(),
+            )
+        if approval is PlanApprovalStatus.CANCELLED:
+            return TaskRecoveryCheck(
+                code="plan",
+                passed=False,
+                reason="persisted plan approval was cancelled",
+                evidence=control.as_dict(),
+            )
+        current = self.loop.tool_context.plan_control
+        expected_revision = control.revision.revision_id
+        current_revision = (
+            current.revision.revision_id
+            if isinstance(current, PlanControl) else "")
+        if (
+            current_revision
+            and expected_revision
+            and current_revision != expected_revision
+        ):
+            return TaskRecoveryCheck(
+                code="plan",
+                passed=False,
+                reason=(
+                    "live plan revision changed after continuation: "
+                    f"{expected_revision} -> {current_revision}"),
+            )
+        if (
+            PlanControlMode(control.mode) is PlanControlMode.PLAN_MODE
+            and approval is PlanApprovalStatus.NONE
+        ):
+            return TaskRecoveryCheck(
+                code="plan",
+                passed=False,
+                reason="plan-mode continuation has no approval decision",
+                evidence=control.as_dict(),
+            )
+        return TaskRecoveryCheck(
+            code="plan",
+            passed=True,
+            evidence={
+                "revision_id": expected_revision,
+                "approval": approval.value,
+            },
+        )
+
+    def _identity_checks(
+        self,
+        task: RuntimeTask,
+        state: RuntimeTaskState,
+        continuation: TaskContinuation,
+    ) -> tuple[TaskRecoveryCheck, ...]:
+        metadata = continuation.metadata
+        resolution = self.loop.prompt_profile_resolution
+        return (
+            _match_check(
+                "environment",
+                str(metadata.get("environment_digest") or ""),
+                _current_environment_digest(self.loop)
+                or state.environment_digest,
+                "environment digest changed after continuation",
+            ),
+            _match_check(
+                "harness_release",
+                str(metadata.get("harness_release_id") or ""),
+                str(resolution.release_id if resolution is not None else ""),
+                "Harness release changed after continuation",
+            ),
+            _match_check(
+                "harness_release",
+                str(metadata.get("harness_release_hash") or ""),
+                str(resolution.release_hash if resolution is not None else ""),
+                "Harness release hash changed after continuation",
+            ),
+            _contract_check(task, metadata),
+            _match_check(
+                "tool_catalog",
+                str(metadata.get("tool_catalog_digest") or ""),
+                _current_tool_catalog_digest(self.loop),
+                "tool catalog changed after continuation",
+            ),
+        )
+
+    async def _resource_check(
+        self,
+        continuation: TaskContinuation,
+    ) -> TaskRecoveryCheck:
+        resources = tuple(
+            item for item in continuation.active_resources
+            if not item.startswith("side-effect:")
+        )
+        if not resources:
+            return TaskRecoveryCheck(code="resources", passed=True)
+        if self.resource_verifier is None:
+            return TaskRecoveryCheck(
+                code="resources",
+                passed=False,
+                reason=(
+                    "active background resources cannot be verified: "
+                    + ", ".join(resources)),
+                evidence={"resources": list(resources)},
+            )
+        result = self.resource_verifier(resources)
+        if inspect.isawaitable(result):
+            result = await result
+        return _resource_result_check(resources, result)
 
 
 def _workspace_compatible(
@@ -176,6 +411,101 @@ def _workspace_compatible(
         if expected and actual and expected != actual:
             return False
     return True
+
+
+def _match_check(
+    code: str,
+    expected: str,
+    current: str,
+    reason: str,
+) -> TaskRecoveryCheck:
+    if not expected or not current or expected == current:
+        return TaskRecoveryCheck(
+            code=code,
+            passed=True,
+            evidence={"expected": expected, "current": current},
+        )
+    return TaskRecoveryCheck(
+        code=code,
+        passed=False,
+        reason=reason,
+        evidence={"expected": expected, "current": current},
+    )
+
+
+def _contract_check(
+    task: RuntimeTask,
+    metadata: Mapping[str, object],
+) -> TaskRecoveryCheck:
+    expected = str(metadata.get("agent_contract_hash") or "")
+    current = str(
+        task.agent_contract.contract_hash
+        if task.agent_contract is not None else "")
+    return _match_check(
+        "agent_contract",
+        expected,
+        current,
+        "Agent Contract changed after continuation",
+    )
+
+
+def _current_environment_digest(loop: _RecoveryLoopPort) -> str:
+    environment = loop.tool_context.environment
+    return environment.digest if environment is not None else ""
+
+
+def _current_tool_catalog_digest(loop: _RecoveryLoopPort) -> str:
+    value = tuple(sorted(
+        str(item) for item in loop.services.core.registry.names()))
+    return hashlib.sha256(json.dumps(
+        value,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+
+
+def _resource_result_check(
+    resources: Sequence[str],
+    result: Mapping[str, object],
+) -> TaskRecoveryCheck:
+    raw_existing = result.get("existing")
+    existing = {
+        str(item) for item in raw_existing
+        if str(item).strip()
+    } if isinstance(raw_existing, (list, tuple, set)) else set()
+    raw_missing = result.get("missing")
+    missing = (
+        {str(item) for item in raw_missing}
+        if isinstance(raw_missing, (list, tuple, set))
+        else {str(item) for item in raw_missing}
+        if isinstance(raw_missing, Mapping)
+        else set()
+    )
+    unknown: list[str] = []
+    for resource in resources:
+        raw = result.get(resource)
+        if isinstance(raw, bool):
+            (existing if raw else missing).add(resource)
+        elif isinstance(raw, Mapping):
+            available = raw.get(
+                "available", raw.get("exists", raw.get("status") == "running"))
+            (existing if available else missing).add(resource)
+        elif resource not in existing:
+            unknown.append(resource)
+    unresolved = sorted(missing | set(unknown))
+    return TaskRecoveryCheck(
+        code="resources",
+        passed=not unresolved,
+        reason=(
+            "active resources no longer exist: " + ", ".join(unresolved)
+            if unresolved else ""
+        ),
+        evidence={
+            "existing": sorted(existing),
+            "missing": sorted(missing),
+            "unknown": unknown,
+        },
+    )
 
 
 def _budget_remaining(budget: TaskBudget) -> bool:

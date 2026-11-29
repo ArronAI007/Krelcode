@@ -12,6 +12,7 @@ from ...contracts.gateway import (
 )
 from ...contracts.json import JsonValueError
 from ...contracts.tool import (
+    ActionInterrupted,
     Tool,
     ToolExecutionRuntime,
     ToolResult,
@@ -89,6 +90,8 @@ class _BaseToolRuntime:
 
         try:
             raw = await tool.execute(arguments, intent.context)
+        except ActionInterrupted:
+            raise
         except Exception as exc:
             return self._error(
                 intent,

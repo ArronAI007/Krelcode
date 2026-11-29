@@ -68,6 +68,7 @@ class SteeringInput:
 
     text: str
     images: tuple[ImageRef, ...] = ()
+    directive: Optional[object] = None
 
 
 @dataclass(frozen=True)

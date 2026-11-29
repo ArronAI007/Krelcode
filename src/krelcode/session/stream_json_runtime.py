@@ -5,12 +5,19 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from ..core.events import (
+    ActionInterrupted,
     ActionStateChanged,
+    AgentEvent,
     CompactionRehydrated,
     CompactionValidated,
     ContextManifestCreated,
+    DirectiveApplied,
+    InterruptAcknowledged,
+    InterruptRequested,
     MiddlewareEvaluated,
+    PlanUpdated,
     RecoveryDecided,
+    UserSteered,
 )
 
 
@@ -87,11 +94,79 @@ def action_state_payload(event: ActionStateChanged) -> Dict[str, Any]:
     }
 
 
+def extended_runtime_payload(event: AgentEvent) -> Dict[str, Any] | None:
+    if isinstance(event, ActionStateChanged):
+        return action_state_payload(event)
+    if isinstance(event, InterruptRequested):
+        return {
+            "type": "interrupt",
+            "subtype": "requested",
+            "request_id": event.request_id,
+            "scope": event.scope,
+            "task_id": event.task_id,
+            "action_id": event.action_id,
+            "reason": event.reason,
+            "operator": event.operator,
+            "force": event.force,
+        }
+    if isinstance(event, InterruptAcknowledged):
+        return {
+            "type": "interrupt",
+            "subtype": "acknowledged",
+            "request_id": event.request_id,
+            "scope": event.scope,
+            "task_id": event.task_id,
+            "action_id": event.action_id,
+            "task_preserved": event.task_preserved,
+        }
+    if isinstance(event, ActionInterrupted):
+        return {
+            "type": "action",
+            "subtype": "interrupted",
+            "action_id": event.action_id,
+            "tool_call_id": event.tool_call_id,
+            "reason": event.reason,
+            "request_id": event.request_id,
+            "task_preserved": event.task_preserved,
+        }
+    if isinstance(event, UserSteered):
+        return {
+            "type": "user",
+            "subtype": "steered",
+            "content": event.text,
+        }
+    if isinstance(event, DirectiveApplied):
+        return {
+            "type": "directive",
+            "subtype": "applied",
+            "directive_id": event.directive_id,
+            "kind": event.kind,
+            "status": event.status,
+            "plan_revision_id": event.plan_revision_id,
+            "requires_reapproval": event.requires_reapproval,
+            "evidence": dict(event.evidence),
+        }
+    if isinstance(event, PlanUpdated):
+        payload: Dict[str, Any] = {
+            "type": "plan",
+            "subtype": "updated",
+            "items": list(event.items),
+            "active_index": event.active_index,
+            "statuses": list(event.statuses),
+            "explanation": event.explanation,
+        }
+        if event.plan_control:
+            payload["plan_control"] = dict(event.plan_control)
+        return payload
+    return None
+
+
 __all__ = [
     "compaction_rehydrated_payload",
     "compaction_validated_payload",
     "action_state_payload",
     "context_manifest_payload",
+    "extended_runtime_payload",
     "middleware_payload",
     "recovery_payload",
 ]

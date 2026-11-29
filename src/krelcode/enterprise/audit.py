@@ -26,8 +26,12 @@ from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 
 from ..core.events import (
     AgentEvent,
+    ActionInterrupted,
     ApprovalRequested,
+    DirectiveApplied,
     ErrorOccurred,
+    InterruptAcknowledged,
+    InterruptRequested,
     PermissionDenied,
     RunCancelled,
     RunFinished,
@@ -474,6 +478,41 @@ def _event_audit_record(
             "tool_call_id": event.tool_call.id,
             "tool": event.tool_call.name,
             "reason": _safe_text(event.reason, redactor=redactor),
+        }
+    if isinstance(event, InterruptRequested):
+        return "interrupt_requested", {
+            "request_id": event.request_id,
+            "scope": event.scope,
+            "task_id": event.task_id,
+            "action_id": event.action_id,
+            "reason": _safe_text(event.reason, redactor=redactor),
+            "operator": event.operator,
+            "force": bool(event.force),
+        }
+    if isinstance(event, InterruptAcknowledged):
+        return "interrupt_acknowledged", {
+            "request_id": event.request_id,
+            "scope": event.scope,
+            "task_id": event.task_id,
+            "action_id": event.action_id,
+            "task_preserved": bool(event.task_preserved),
+        }
+    if isinstance(event, ActionInterrupted):
+        return "action_interrupted", {
+            "action_id": event.action_id,
+            "tool_call_id": event.tool_call_id,
+            "reason": _safe_text(event.reason, redactor=redactor),
+            "request_id": event.request_id,
+            "task_preserved": bool(event.task_preserved),
+        }
+    if isinstance(event, DirectiveApplied):
+        return "directive_applied", {
+            "directive_id": event.directive_id,
+            "kind": event.kind,
+            "status": event.status,
+            "plan_revision_id": event.plan_revision_id,
+            "requires_reapproval": bool(event.requires_reapproval),
+            "evidence": _redact_value(dict(event.evidence), redactor),
         }
     if isinstance(event, RunFinished):
         return "run_finished", {

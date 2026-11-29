@@ -23,9 +23,8 @@ from krelcode.core.events import (
     HookTriggered,
     QueryPhaseChanged,
     RunStarted,
-    UserSteered,
 )
-from krelcode.core.messages import ImageRef, Message, SteeringInput, ToolCall, ToolResultBlock
+from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
 from krelcode.contracts import AcceptanceEvaluatorPort, KnowledgeServicePort
 from krelcode.contracts.artifact import ArtifactStorePort
@@ -60,7 +59,6 @@ from krelcode.agent.turn.loop_state import AgentLoopStateMachine
 from krelcode.agent.turn.middleware import LoopMiddlewarePipeline
 from krelcode.agent.turn.middleware_commit import MiddlewareHostMixin
 from krelcode.agent.turn.loop_control import before_tool_execution, bind_loop_state, enter_waiting, record_observation, record_turn_error, record_verification_gaps, resume_waiting
-from krelcode.agent.turn.observation import steering_observation
 from krelcode.agent.turn.planning import PlanControlPolicy
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler
 from krelcode.agent.prompt.prompt_surface import PromptSurfaceRegistry, main_prompt_surface
@@ -73,6 +71,10 @@ from krelcode.agent.turn.tool_pool import TurnToolPool
 from krelcode.agent.context.tool_microcompact import MicrocompactReport, ToolMicrocompactor
 from krelcode.agent.turn.tool_turn import ToolBatchExecutor
 from krelcode.agent.turn.tool_interactions import request_tool_user_input
+from krelcode.agent.turn.steering_runtime import (
+    STEERING_PREFIX,
+    consume_steering_queue,
+)
 from krelcode.agent.turn.runtime_ports import (
     CompactCheckpointStorePort,
     ContextManagerPort,
@@ -94,7 +96,6 @@ from krelcode.tools.registry import ToolRegistry
 
 DEFAULT_MAX_STEPS = 64
 INTERRUPTED_NOTE = "[已被用户中止]"
-STEERING_PREFIX = "[用户插话] "
 
 class _AsyncClosePort(Protocol):
     async def close(self) -> None: ...
@@ -480,6 +481,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
     ) -> None:
         resolved_turn_id = turn_id or f"turn-{next(self._turn_counter)}"
         self._current_turn_id = resolved_turn_id
+        self.current_action_id = ""
         self._turn_workflow = None
         self._turn_reminder_selection = None
         self._turn_requested_reminder_ids = tuple(dict.fromkeys(
@@ -586,39 +588,17 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         """向正在执行的工具广播协作式取消；Task.cancel 仍由 Runtime 负责。"""
         self._turn_abort_signal.cancel(reason)
 
+    def interrupt_current_action(self, reason: str = "用户中断当前 Action") -> None:
+        """Interrupt the current Action while preserving the Task for Resume."""
+        self._turn_abort_signal.cancel(reason, action_only=True)
+
     async def _inject_steering(self) -> None:
         """把插话队列里的消息注入历史（每个 step 开始前调用）。
 
         尾部若是 user 消息则合并（防连续 user——Anthropic 要求角色交替）；
         尾部是 tool/assistant 时作为新 user 消息追加（合法的交替点）。
         """
-        while not self.steering_queue.empty():
-            try:
-                item = self.steering_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-            if isinstance(item, SteeringInput):
-                text = item.text.strip()
-                images = list(item.images)
-            else:
-                text = str(item).strip()
-                images = []
-            if not text:
-                continue
-            if self.history and self.history[-1].role == "user":
-                last = self.history[-1]
-                last.content = (
-                    (last.content or "") + "\n" + STEERING_PREFIX + text)
-                if images:
-                    last.images = list(last.images or []) + images
-            else:
-                self.history.append(
-                    Message.user(STEERING_PREFIX + text, images=images or None))
-            await self._emit(UserSteered(text))
-            await self._record_observation(steering_observation(
-                turn_id=self._current_turn_id,
-                text=text,
-            ))
+        await consume_steering_queue(self)
 
     async def microcompact_tools(
         self,
@@ -717,7 +697,11 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         tool_calls: List[ToolCall],
         results: List[ToolExecutionResult],
     ) -> Optional[str]:
-        return await self.tool_executor.apply_results(tool_calls, results)
+        try:
+            return await self.tool_executor.apply_results(tool_calls, results)
+        finally:
+            if self._turn_abort_signal.action_only:
+                self._turn_abort_signal.reset()
 
     async def _run_stream_tool(
         self, tool_call: ToolCall,
