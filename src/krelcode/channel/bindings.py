@@ -108,6 +108,14 @@ class LocalChannelBindingStore(ChannelBindingStorePort):
                 reverse=True,
             ))
 
+    def list_all(self) -> tuple[ChannelBinding, ...]:
+        with self._lock:
+            return tuple(sorted(
+                self._bindings.values(),
+                key=lambda item: item.updated_at,
+                reverse=True,
+            ))
+
     def rebind_thread(
         self,
         source: ChannelThreadRef,

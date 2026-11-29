@@ -163,6 +163,18 @@ def _run_daemon(args: argparse.Namespace) -> int:
         return 1
 
 
+def _run_channel(args: argparse.Namespace) -> int:
+    try:
+        from krelcode.bootstrap.composition.channel import run_feishu_channel
+
+        return run_feishu_channel(args)
+    except KeyboardInterrupt:
+        return 130
+    except (ConfigError, RuntimeError, ValueError, OSError) as exc:
+        print(f"channel 错误: {exc}", file=sys.stderr)
+        return 1
+
+
 def _run_jobs(args: argparse.Namespace) -> int:
     from krelcode.daemon.client import DaemonJobManager, DaemonUnavailable
     from krelcode.jobs import ShellJobError
@@ -576,6 +588,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_init(args)
     if args.command == "daemon":
         return _run_daemon(args)
+    if args.command == "channel":
+        return _run_channel(args)
     if args.command == "jobs":
         return _run_jobs(args)
     if args.command == "agents":

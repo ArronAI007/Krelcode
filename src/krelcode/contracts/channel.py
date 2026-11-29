@@ -232,7 +232,11 @@ class ChannelBinding:
         task_id: str,
         *,
         session_id: str = "",
+        source_event_id: str = "",
     ) -> "ChannelBinding":
+        metadata = dict(self.metadata)
+        if source_event_id:
+            metadata["last_input_event_id"] = str(source_event_id)
         return ChannelBinding(
             thread=self.thread,
             principal=self.principal,
@@ -242,7 +246,23 @@ class ChannelBinding:
             capabilities=self.capabilities,
             created_at=self.created_at,
             updated_at=time.time(),
-            metadata=self.metadata,
+            metadata=metadata,
+        )
+
+    def with_input_event(self, event_id: str) -> "ChannelBinding":
+        metadata = dict(self.metadata)
+        if event_id:
+            metadata["last_input_event_id"] = str(event_id)
+        return ChannelBinding(
+            thread=self.thread,
+            principal=self.principal,
+            session_id=self.session_id,
+            active_task_id=self.active_task_id,
+            event_cursor=self.event_cursor,
+            capabilities=self.capabilities,
+            created_at=self.created_at,
+            updated_at=time.time(),
+            metadata=metadata,
         )
 
     def with_cursor(self, cursor: str) -> "ChannelBinding":

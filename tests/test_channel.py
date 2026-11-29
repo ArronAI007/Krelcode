@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -196,6 +197,26 @@ def test_channel_binds_thread_to_session_and_task(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="重复"):
         asyncio.run(service.handle_input(event))
+
+
+def test_channel_redelivery_after_crash_does_not_steer_or_resubmit(
+    tmp_path: Path,
+) -> None:
+    tasks = FakeTaskPort()
+    service, _bindings = make_service(tmp_path, tasks)
+    event = identity_event(event_id="event-crash-window")
+    asyncio.run(service.handle_input(event))
+
+    path = tmp_path / "channel-bindings.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["processed_events"] = {}
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    restored, _ = make_service(tmp_path, tasks)
+    asyncio.run(restored.handle_input(event))
+
+    assert len(tasks.submissions) == 1
+    assert tasks.steers == []
 
 
 def test_channel_routes_steering_approval_and_control(tmp_path: Path) -> None:

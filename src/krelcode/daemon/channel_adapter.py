@@ -86,6 +86,10 @@ class DaemonChannelTaskPort(ChannelTaskPort):
         request_id: str,
         decision: str,
     ) -> bool:
+        resolved = await self.client.resolve_approval(
+            task_id, request_id, decision)
+        if resolved:
+            return True
         if self.approval_resolver is None:
             return False
         return await self.approval_resolver(task_id, request_id, decision)
@@ -98,6 +102,14 @@ class DaemonChannelTaskPort(ChannelTaskPort):
         *,
         action: str = "submit",
     ) -> bool:
+        resolved = await self.client.resolve_user_input(
+            task_id,
+            request_id,
+            content,
+            action=action,
+        )
+        if resolved:
+            return True
         if self.user_input_resolver is None:
             return False
         return await self.user_input_resolver(
@@ -115,6 +127,9 @@ class DaemonChannelTaskPort(ChannelTaskPort):
             after_sequence=after_sequence,
             limit=limit,
         )
+
+    async def inspect(self, task_id: str) -> Mapping[str, object]:
+        return await self.client.inspect(task_id)
 
 
 __all__ = ["DaemonChannelTaskPort"]

@@ -431,6 +431,24 @@ class DaemonAgentService:
             message = _required(params, "message")
             agent_runtime.steer_task(task_id, message)
             return {"steered": True, "task_id": task_id}
+        if operation == "task.approval":
+            request_id = _required(params, "request_id")
+            decision = _required(params, "decision")
+            return {
+                "resolved": agent_runtime.resolve_task_approval(
+                    task_id, request_id, decision)
+            }
+        if operation == "task.user_input":
+            request_id = _required(params, "request_id")
+            content = str(params.get("content") or "")
+            return {
+                "resolved": agent_runtime.resolve_task_user_input(
+                    task_id,
+                    request_id,
+                    content,
+                    action=str(params.get("action") or "submit"),
+                )
+            }
         if operation == "task.cancel":
             return {"cancelled": await agent_runtime.cancel_task(task_id)}
         if operation == "task.pause":

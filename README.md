@@ -336,6 +336,38 @@ krelcode agents wait a1 --wait 60
 - 子代理 Sidechain 与审计记录。
 - 完成通知和失败状态恢复。
 
+## 飞书 Channel
+
+Krelcode 可以把飞书消息提交为 Daemon Task，并把进度、审批卡片、最终结果自动回传到原会话：
+
+```toml
+[channel.feishu]
+host = "127.0.0.1"
+port = 8787
+path = "/channels/feishu/events"
+allowed_user_ids = ["ou_xxx"]
+# allowed_chat_ids = ["oc_xxx"]
+```
+
+密钥建议只放环境变量：
+
+```bash
+export KRELCODE_FEISHU_APP_ID="cli_xxx"
+export KRELCODE_FEISHU_APP_SECRET="..."
+export KRELCODE_FEISHU_VERIFICATION_TOKEN="..."
+export KRELCODE_FEISHU_ENCRYPT_KEY="..."
+krelcode channel feishu serve --workspace /path/to/repo
+```
+
+在飞书开放平台中启用机器人能力，订阅 `im.message.receive_v1` 与
+`card.action.trigger`，把事件 Request URL 指向可公网访问的
+`https://<your-domain>/channels/feishu/events`。本地可用反向代理或内网穿透把该
+路径转发到 `127.0.0.1:8787`。Gateway 会自动启动 Daemon、持久化事件 cursor，
+断线后从上次位置继续，并将审批与用户输入通过 Daemon RPC 回送任务。
+
+`GET /healthz` 可用于健康检查。未配置 allowlist 时 Gateway 会拒绝启动；
+身份映射与租户边界默认 fail-closed。
+
 ## 安全说明
 
 Krelcode 默认采用最小授权原则：

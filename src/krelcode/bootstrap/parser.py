@@ -20,13 +20,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("command", nargs="?",
                    choices=("doctor", "init", "review", "security-review", "benchmark",
                             "daemon", "jobs", "agents", "enterprise", "audit", "auth",
-                            "telemetry"),
+                            "telemetry", "channel"),
                    default=None,
                    help="子命令：doctor=环境自检；init=生成配置/规则模板；"
                         "review=评审当前 git 变更；security-review=只读安全审查；"
                         "benchmark=真实模型 Prompt 行为评测；daemon/jobs/agents="
                         "持久化后台任务与子代理；enterprise/audit/auth=企业策略、审计与 SSO；"
-                        "telemetry=匿名遥测状态与显式启停；"
+                        "telemetry=匿名遥测状态与显式启停；channel=外部消息渠道网关；"
                         "缺省进入对话")
     p.add_argument("action", nargs="?", default=None,
                    help="daemon/jobs/agents 子操作（start/status/stop/list/output/...）")
@@ -127,6 +127,26 @@ def build_parser() -> argparse.ArgumentParser:
                    help="agents spawn：Agent Definition 名称")
     p.add_argument("--after", type=int, default=0,
                    help="jobs output/agents feed：起始 sequence")
+    p.add_argument("--channel-host", default=None,
+                   help="channel feishu：Webhook 监听地址")
+    p.add_argument("--channel-port", type=int, default=None,
+                   help="channel feishu：Webhook 监听端口")
+    p.add_argument("--channel-path", default=None,
+                   help="channel feishu：Webhook 路径")
+    p.add_argument("--channel-state-path", default=None,
+                   help="channel feishu：Gateway Cursor 状态文件")
+    p.add_argument("--feishu-app-id", default=None,
+                   help="channel feishu：飞书 App ID（优先使用环境变量）")
+    p.add_argument("--feishu-app-secret", default=None,
+                   help="channel feishu：飞书 App Secret（建议使用环境变量）")
+    p.add_argument("--feishu-verification-token", default=None,
+                   help="channel feishu：事件 Verification Token")
+    p.add_argument("--feishu-encrypt-key", default=None,
+                   help="channel feishu：事件 Encrypt Key")
+    p.add_argument("--feishu-allowed-user", action="append", default=None,
+                   help="channel feishu：允许的 Feishu open_id（可重复）")
+    p.add_argument("--feishu-allowed-chat", action="append", default=None,
+                   help="channel feishu：允许的 Feishu chat_id（可重复）")
     p.add_argument("--wait", type=float, default=0.0,
                    help="jobs output：等待新输出的秒数")
     p.add_argument("--isolated", action="store_true",

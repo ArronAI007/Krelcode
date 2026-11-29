@@ -118,6 +118,12 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
         continuation: Optional[RuntimeContinuationPort] = None,
         environment_runtime: Optional[EnvironmentRuntimePort] = None,
+        approval_resolver: Optional[
+            Callable[[str, str, str], bool]
+        ] = None,
+        user_input_resolver: Optional[
+            Callable[[str, str, str, str], bool]
+        ] = None,
     ) -> None:
         self._turn = as_turn_control(loop)
         self.subagents = subagents
@@ -149,6 +155,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
             continuation=continuation,
         )
         self.environment_runtime = environment_runtime
+        self.approval_resolver = approval_resolver
+        self.user_input_resolver = user_input_resolver
         self._turn.set_acceptance_evaluator(acceptance_evaluator)
         self._turn.set_verification_ports(verification_ports)
         self._turn.set_control_plane(control_plane)
@@ -427,6 +435,33 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
         if self._query is None or self._query.task_id != task_id:
             raise KeyError(f"Task 不是当前活动任务: {task_id}")
         return self.steer(message, images=images)
+
+    def resolve_task_approval(
+        self,
+        task_id: str,
+        request_id: str,
+        decision: str,
+    ) -> bool:
+        if self.approval_resolver is None:
+            return False
+        if self._query is None or self._query.task_id != task_id:
+            return False
+        return bool(self.approval_resolver(task_id, request_id, decision))
+
+    def resolve_task_user_input(
+        self,
+        task_id: str,
+        request_id: str,
+        content: str,
+        *,
+        action: str = "submit",
+    ) -> bool:
+        if self.user_input_resolver is None:
+            return False
+        if self._query is None or self._query.task_id != task_id:
+            return False
+        return bool(self.user_input_resolver(
+            task_id, request_id, content, action))
 
     def drain_steering(self) -> list[SteeringInput | str]:
         """取走任务结束后未送达的 steering 项。"""

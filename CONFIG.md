@@ -22,6 +22,7 @@ krelcode [子命令] [选项]
 | `audit verify|export` | 校验 JSONL 审计链；导出到显式目标文件 | `--audit-output <路径>` |
 | `auth login|status|logout` | OIDC Authorization Code + PKCE 登录、状态和退出 | `--issuer`、`--client-id`、`--redirect-uri`、`--token-dir`、`--no-open-browser`、`--allow-http-issuer` |
 | `telemetry status|enable [local\|remote]|disable|summary|export|clear|send` | 隐私优先的显式 opt-in 遥测；默认 off，项目配置不能静默开启 | `--telemetry-output`、`--telemetry-endpoint`、`--telemetry-sample-rate` |
+| `channel feishu serve` | 启动飞书 Webhook Gateway；自动提交 Daemon Task、轮询事件并回传消息 | `--channel-host`、`--channel-port`、`--channel-path`、`--channel-state-path`、`--feishu-app-id`、`--feishu-app-secret`、`--feishu-verification-token`、`--feishu-encrypt-key`、`--feishu-allowed-user`、`--feishu-allowed-chat` |
 
 ### 通用旗标
 
@@ -81,6 +82,16 @@ krelcode [子命令] [选项]
 | `--definition <name>` | 内置默认 | `agents spawn` 使用的 Agent Definition 名称 |
 | `--after <sequence>` | `0` | `jobs output` / `agents feed` 的起始 sequence |
 | `--wait <秒>` | `0` | `jobs output` 等待新输出的秒数；`agents wait` 最长等待秒数 |
+| `--channel-host <地址>` | `127.0.0.1` | `channel feishu` Webhook 监听地址；容器或反向代理场景可设为 `0.0.0.0` |
+| `--channel-port <端口>` | `8787` | `channel feishu` Webhook 监听端口 |
+| `--channel-path <路径>` | `/channels/feishu/events` | 飞书事件订阅 Request URL 的路径 |
+| `--channel-state-path <路径>` | 工作区状态目录 | Gateway 事件 cursor 与待处理用户输入状态文件 |
+| `--feishu-app-id <id>` | 配置/env | 飞书自建应用 App ID |
+| `--feishu-app-secret <secret>` | 配置/env | 飞书 App Secret；命令行会暴露给进程列表，生产建议使用环境变量 |
+| `--feishu-verification-token <token>` | 配置/env | 飞书事件 Verification Token |
+| `--feishu-encrypt-key <key>` | 配置/env | 飞书事件 Encrypt Key；设置后强制校验回调签名并解密事件 |
+| `--feishu-allowed-user <open_id>` | — | 允许触发 Agent 的飞书用户 open_id，可重复 |
+| `--feishu-allowed-chat <chat_id>` | — | 允许触发 Agent 的飞书会话 chat_id，可重复 |
 | `--isolated` | — | 在独立 git worktree 中运行子代理 |
 | `--fork-context` | — | 子代理继承指令与筛选 Memory，但不继承完整父历史 |
 | `--memory-mode off\|suggest\|auto` | 配置/`suggest` | Auto Memory：关闭；候选等待审核；高置信无冲突候选自动写入 |
@@ -387,6 +398,24 @@ process_limit = 512                  # RLIMIT_NPROC / 容器 pids-limit
 [daemon]                             # 持久化后台 Job / 子代理
 enabled = "auto"                     # off / auto / on；默认不存在时 off
 idle_timeout = 1800                  # 无运行中任务时的退出秒数；0 常驻
+
+[channel.feishu]                     # krelcode channel feishu serve
+app_id = "cli_xxx"
+app_secret = "优先使用 KRELCODE_FEISHU_APP_SECRET"
+verification_token = "可放配置，也可使用 KRELCODE_FEISHU_VERIFICATION_TOKEN"
+encrypt_key = "可放配置，也可使用 KRELCODE_FEISHU_ENCRYPT_KEY"
+host = "127.0.0.1"                   # 对外部署通常由反向代理转发到这里
+port = 8787
+path = "/channels/feishu/events"
+allowed_user_ids = ["ou_xxx"]        # 至少配置 user/chat allowlist 之一
+# allowed_chat_ids = ["oc_xxx"]
+# allowed_tenant_ids = ["tenant_key"]
+# allow_all_users = false            # 仅隔离测试环境可显式开启
+# require_signature = true           # encrypt_key 非空时自动启用
+# state_path = ".krelcode/channel/feishu-gateway-state.json"
+# poll_interval_seconds = 0.5
+# batch_size = 500
+# retry_delays = [1, 2, 5, 10, 30]
 
 [telemetry]                          # 默认关闭；此处 mode 不授予 consent
 # mode = "local"                     # 仅保留供说明；项目配置不能开启遥测
@@ -908,6 +937,10 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 | `KRELCODE_AUDIT_HMAC_KEY` | `[enterprise.audit].mode="hmac"` 时的审计 HMAC 密钥；不写入配置、日志或会话 |
 | `KRELCODE_SSO_ACCESS_TOKEN` | CI/非交互 SSO 入口；仅作为身份门禁，不替代 provider API key，且不会进入 chat/audit |
 | `KRELCODE_TELEMETRY` | `off/local/remote` 的显式进程级覆盖；managed `allow_telemetry=false` 始终优先 |
+| `KRELCODE_FEISHU_APP_ID` | 飞书 Gateway App ID |
+| `KRELCODE_FEISHU_APP_SECRET` | 飞书 Gateway App Secret；不写入日志或状态 |
+| `KRELCODE_FEISHU_VERIFICATION_TOKEN` | 飞书事件 Verification Token |
+| `KRELCODE_FEISHU_ENCRYPT_KEY` | 飞书事件 Encrypt Key；同时用于 AES 解密和回调签名校验 |
 | `NO_COLOR` | 设置后禁用全部 ANSI 颜色 |
 
 ## 5. 工作区状态目录（`.krelcode/`，对 LLM 写保护）
@@ -932,6 +965,7 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 ├── sidechains/        子代理 JSONL（按 manager run-id 分目录；定义/feed/状态/history/结果）
 ├── exports/           /export 缺省输出目录
 ├── sandbox/            隔离 HOME/TMP/cache（命令与 Skill 脚本使用）
+├── channel/            Channel Binding、Feishu Gateway cursor 与待处理输入
 └── allow_rules.json   审批规则（旧版 allow_programs/allow_commands + rules[]，仅用户可改）
 ```
 

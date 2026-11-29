@@ -314,6 +314,22 @@ async def build_core_services(
         mcp=supervisor,
         browser=loop.browser_runtime,
     )
+    input_broker = interactions.input_broker
+
+    def resolve_user_input(
+        task_id: str,
+        request_id: str,
+        content: str,
+        action: str,
+    ) -> bool:
+        del task_id
+        if input_broker is None:
+            return False
+        if action == "cancel":
+            return input_broker.cancel_request(request_id)
+        return input_broker.resolve(
+            content, request_id=request_id).accepted
+
     runtime = AgentRuntime(
         loop,
         subagents=subagents,
@@ -342,6 +358,17 @@ async def build_core_services(
         harness_release=harness_release,
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
+        approval_resolver=(
+            (
+                lambda task_id, request_id, decision:
+                approval.resolve_for(request_id, decision) is not None
+            )
+            if approval is not None else None
+        ),
+        user_input_resolver=(
+            resolve_user_input
+            if input_broker is not None else None
+        ),
     )
     if runtime.task_runtime is None:
         raise BuildStageError("AgentRuntime 未配置 task runtime")

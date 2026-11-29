@@ -97,6 +97,9 @@ class ChannelService:
             event,
             capabilities=capabilities or ChannelCapabilities(),
         )
+        if binding.metadata.get("last_input_event_id") == event.event_id:
+            self.bindings.mark_processed(event.event_id)
+            return self.normalizer.normalize(binding, event)
         normalized = self.normalizer.normalize(binding, event)
         kind = ChannelInputKind(event.kind)
         self.audit.record("channel.input", {
@@ -133,7 +136,16 @@ class ChannelService:
                 event,
             )
             self.bindings.save(binding.with_task(
-                task_id, session_id=session_id))
+                task_id,
+                session_id=session_id,
+                source_event_id=event.event_id,
+            ))
+        if kind not in {
+            ChannelInputKind.MESSAGE,
+        } or binding.active_task_id:
+            current = self.bindings.get(binding.thread)
+            if current is not None:
+                self.bindings.save(current.with_input_event(event.event_id))
         self.bindings.mark_processed(event.event_id)
         return normalized
 
@@ -158,7 +170,10 @@ class ChannelService:
         )
         self.normalizer.normalize(binding, event)
         updated = self.bindings.save(binding.with_task(
-            task_id, session_id=session_id))
+            task_id,
+            session_id=session_id,
+            source_event_id=event.event_id,
+        ))
         self.bindings.mark_processed(event.event_id)
         return updated
 
@@ -192,11 +207,13 @@ class ChannelService:
             "error": receipt.error,
         })
         if receipt.delivered:
-            self.bindings.save(binding.with_cursor(event_cursor(
-                task_id=event.task_id,
-                turn_id=event.turn_id,
-                sequence=event.sequence,
-            )))
+            current = self.bindings.get(binding.thread)
+            if current is not None and current.active_task_id == event.task_id:
+                self.bindings.save(current.with_cursor(event_cursor(
+                    task_id=event.task_id,
+                    turn_id=event.turn_id,
+                    sequence=event.sequence,
+                )))
         return receipt
 
     def resume_in_other_channel(

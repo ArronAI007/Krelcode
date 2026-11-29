@@ -79,13 +79,10 @@ class ChannelEventRenderer:
                 sequence=event.sequence,
                 event_type=event.event_type,
             ),
-            reply_to=stable_event_id(
-                session_id=event.session_id,
-                task_id=event.task_id,
-                turn_id=event.turn_id,
-                sequence=event.sequence,
-                event_type=event.event_type,
-            ),
+            # Channel event IDs are not platform reply/message IDs.  Leaving
+            # reply_to empty sends to the bound thread/chat instead of making
+            # Feishu reply to a non-existent message.
+            reply_to="",
             payload=self._redact_payload(payload),
         )
 
@@ -178,6 +175,7 @@ class ChannelEventRenderer:
             }
         if isinstance(item, UserInputRequested):
             return ChannelOutputKind.APPROVAL, item.prompt, {
+                "kind": "user_input",
                 "request_id": item.request_id,
                 "options": list(item.options),
                 "allow_free_text": item.allow_free_text,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
-from typing import TYPE_CHECKING, Optional, cast
+from typing import TYPE_CHECKING, Callable, Optional, cast
 
 from krelcode.core.redact import SecretRedactor
 
@@ -25,6 +25,8 @@ from ...skills import SkillManager
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
 from ...session.recovery_resources import RuntimeResourceInventory
+from ...session.interactions import UserInputBroker
+from ...ui.approval import ApprovalBroker
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
 from .gateways import install_agent_gateway, install_mcp_gateway
@@ -32,6 +34,24 @@ from .runtime import build_loop
 
 if TYPE_CHECKING:
     from ...daemon.server import DaemonAgentRuntime, DaemonAgentRuntimeRequest
+
+
+def _daemon_user_input_resolver(
+    broker: UserInputBroker,
+) -> Callable[[str, str, str, str], bool]:
+    def resolve(
+        task_id: str,
+        request_id: str,
+        content: str,
+        action: str,
+    ) -> bool:
+        del task_id
+        if action == "cancel":
+            return broker.cancel_request(request_id)
+        return broker.resolve(
+            content, request_id=request_id).accepted
+
+    return resolve
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -66,7 +86,15 @@ async def build_daemon_agent_runtime(
     # The daemon owns the concrete local manager; never recursively construct
     # an RPC client that points back at the same daemon process.
     args.daemon_worker = True
-    loop, agents = await build_loop(args, request.config, log=request.log)
+    approval_broker = ApprovalBroker()
+    input_broker = UserInputBroker()
+    loop, agents = await build_loop(
+        args,
+        request.config,
+        log=request.log,
+        approver=approval_broker.request,
+        user_input_port=input_broker,
+    )
     redactor = loop.services.core.redactor or SecretRedactor()
     supervisor = None
     if not args.no_mcp:
@@ -157,6 +185,11 @@ async def build_daemon_agent_runtime(
         strict_application_request=False,
         continuation=continuation,
         sandbox_binding=sandbox_binding,
+        approval_resolver=(
+            lambda task_id, request_id, decision:
+            approval_broker.resolve_for(request_id, decision) is not None
+        ),
+        user_input_resolver=_daemon_user_input_resolver(input_broker),
     )
     agent_gateway = install_agent_gateway(
         loop,

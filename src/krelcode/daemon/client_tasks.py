@@ -59,6 +59,35 @@ class DaemonTaskClient:
         })
         return bool(data.get("steered"))
 
+    async def resolve_approval(
+        self,
+        task_id: str,
+        request_id: str,
+        decision: str,
+    ) -> bool:
+        data = await self._request("task.approval", {
+            "task_id": task_id,
+            "request_id": request_id,
+            "decision": decision,
+        })
+        return bool(data.get("resolved"))
+
+    async def resolve_user_input(
+        self,
+        task_id: str,
+        request_id: str,
+        content: str,
+        *,
+        action: str = "submit",
+    ) -> bool:
+        data = await self._request("task.user_input", {
+            "task_id": task_id,
+            "request_id": request_id,
+            "content": content,
+            "action": action,
+        })
+        return bool(data.get("resolved"))
+
     async def events(
         self,
         task_id: str,

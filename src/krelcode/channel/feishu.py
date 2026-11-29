@@ -349,6 +349,7 @@ class FeishuChannelConnector(ChannelDeliveryPort):
         }]
         options = output.payload.get("options")
         request_id = str(output.payload.get("request_id") or "")
+        input_kind = str(output.payload.get("kind") or "approval")
         if isinstance(options, (list, tuple)) and request_id:
             actions = []
             for option in options:
@@ -362,9 +363,11 @@ class FeishuChannelConnector(ChannelDeliveryPort):
                     "type": "primary" if decision == "allow" else "default",
                     "value": {
                         "krelcode": {
-                            "kind": "approval",
+                            "kind": input_kind,
                             "request_id": request_id,
                             "decision": decision,
+                            "text": decision,
+                            "action": "submit",
                         },
                     },
                 })
@@ -459,6 +462,7 @@ class FeishuChannelConnector(ChannelDeliveryPort):
         open_message_id = str(
             event.get("open_message_id")
             or event.get("message_id")
+            or _context_value(event, "open_message_id")
             or header.get("event_id")
             or "")
         operator_raw = event.get("operator")
@@ -470,10 +474,12 @@ class FeishuChannelConnector(ChannelDeliveryPort):
             operator_id.get("open_id")
             or operator_id.get("union_id")
             or operator_id.get("user_id")
+            or event.get("open_id")
             or "")
         chat_id = str(
             event.get("open_chat_id")
             or event.get("chat_id")
+            or _context_value(event, "open_chat_id")
             or open_message_id)
         if kind_text == "approval":
             kind = ChannelInputKind.APPROVAL
@@ -500,7 +506,10 @@ class FeishuChannelConnector(ChannelDeliveryPort):
                 if control is not None else None),
             reply_to=open_message_id,
             event_id=str(header.get("event_id") or ""),
-            metadata={"card_action": dict(nested)},
+            metadata={
+                "card_action": dict(nested),
+                "action": str(nested.get("action") or "submit"),
+            },
         )
 
     def _verify_token(self, token: object) -> None:
@@ -541,6 +550,12 @@ def _post_text(value: object) -> str:
         return "\n".join(
             item for item in (_post_text(child) for child in value) if item)
     return ""
+
+
+def _context_value(event: Mapping[str, object], key: str) -> str:
+    context_raw = event.get("context")
+    context = context_raw if isinstance(context_raw, Mapping) else {}
+    return str(context.get(key) or "")
 
 
 def _int(value: object) -> int:
