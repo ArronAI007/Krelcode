@@ -152,6 +152,17 @@ class WorkingContextPort(Protocol):
 
     def snapshot(self) -> "WorkingContextSnapshot": ...
 
+    def upsert(
+        self,
+        kind: str,
+        content: object,
+        *,
+        id: Optional[str] = None,
+        source: str = "agent",
+        status: str = "active",
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> object | None: ...
+
     def restore_snapshot(
         self,
         raw: Mapping[str, object],
@@ -409,6 +420,11 @@ class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
 
     history: list["Message"]
     _current_turn_id: str
+    @property
+    def current_task_id(self) -> str: ...
+
+    @property
+    def current_call_id(self) -> str: ...
     _failure_counts: dict[str, int]
     _input_counter: Iterator[int]
     _turn_tool_context: "ToolContext"

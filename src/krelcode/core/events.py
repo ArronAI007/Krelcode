@@ -167,6 +167,16 @@ class ToolCallCompleted(AgentEvent):
 
 
 @dataclass(frozen=True)
+class ActionStateChanged(AgentEvent):
+    """One validated transition in the unified Harness Action lifecycle."""
+
+    action_id: str
+    status: str
+    capability_id: str = ""
+    detail: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class HookTriggered(AgentEvent):
     """Hook 已完成一次可观察/可阻断的决策（不暴露完整命令与输出）。"""
     trigger: str

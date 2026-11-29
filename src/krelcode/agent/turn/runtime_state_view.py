@@ -221,6 +221,14 @@ class RuntimeStateView:
     def _direct_counter(self, value: Iterator[int]) -> None:
         self.runtime_state.turn.direct_counter = value
 
+    @property
+    def current_task_id(self) -> str:
+        return self.runtime_state.turn.current_task_id
+
+    @property
+    def current_call_id(self) -> str:
+        return self.runtime_state.turn.current_call_id
+
     def bind_call_context(
         self,
         call_id: str,

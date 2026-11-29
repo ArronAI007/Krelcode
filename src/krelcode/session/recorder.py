@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from ..core.events import (
+    ActionStateChanged,
     AcceptanceEvaluated,
     BudgetThresholdReached,
     BudgetUpdated,
@@ -268,6 +269,15 @@ class SessionRecorder:
                 content = content[:500] + "…"
             return {"type": "tool_result", "ts": ts, "id": event.tool_call.id,
                     "is_error": event.is_error, "content": content}
+        if isinstance(event, ActionStateChanged):
+            return {
+                "type": "action_state",
+                "ts": ts,
+                "action_id": event.action_id,
+                "status": event.status,
+                "capability_id": event.capability_id,
+                "detail": dict(event.detail),
+            }
         if isinstance(event, HookTriggered):
             return {"type": "hook_triggered", "ts": ts,
                     "trigger": event.trigger, "matched": event.matched,

@@ -13,6 +13,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from ..core.events import (
     AcceptanceEvaluated,
+    ActionStateChanged,
     ApprovalRequested,
     BudgetThresholdReached,
     BudgetUpdated,
@@ -66,7 +67,7 @@ from ..agent.turn.query import QueryEvent
 from ..contracts.application import ApplicationRequest, ApplicationRequestFactory
 from ..contracts.agent import AgentContract
 from .stream_json_contracts import parse_contracts
-from .stream_json_runtime import compaction_rehydrated_payload, compaction_validated_payload, context_manifest_payload, middleware_payload, recovery_payload
+from .stream_json_runtime import action_state_payload, compaction_rehydrated_payload, compaction_validated_payload, context_manifest_payload, middleware_payload, recovery_payload
 from .stream_json_schema import (
     STREAM_JSON_PROTOCOL_NAME as PROTOCOL_NAME,
     STREAM_JSON_PROTOCOL_VERSION as PROTOCOL_VERSION,
@@ -259,6 +260,7 @@ class StreamJsonEncoder:
                 "is_error": event.is_error,
                 "data": dict(event.data),
             }
+        elif isinstance(event, ActionStateChanged): payload = action_state_payload(event)
         elif isinstance(event, ApprovalRequested):
             payload = {
                 "type": "permission",

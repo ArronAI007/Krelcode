@@ -7,6 +7,7 @@ large-output persistence, result events and history/working-context writes.
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, cast
 
@@ -14,7 +15,7 @@ from krelcode.core.events import (
     ErrorOccurred,
     PermissionDenied,
     PlanUpdated,
-    SecurityDecisionRecorded,
+    ActionStateChanged,
     ToolCallCompleted,
     ToolCallStarted,
     ToolOutputDelta,
@@ -34,18 +35,11 @@ from krelcode.core.messages import (
 )
 from krelcode.core.textutil import truncate_middle
 from krelcode.contracts.governance import (
-    AuditCorrelation,
     GovernanceDecision,
-    GovernanceRequest,
     PolicyVersion,
-    PluginTrustContext,
-    PromptReleaseIdentity,
-    SandboxProfile,
-    SandboxResourceLimits,
-    SecurityDecision,
     SecurityDecisionValue,
 )
-from krelcode.contracts.tool import ToolContext, ToolDescriptor, ToolExecutionRuntime, ToolResult, ToolSource
+from krelcode.contracts.tool import ToolDescriptor, ToolExecutionRuntime, ToolResult
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.contracts.plan import PlanControl
 from krelcode.agent.turn.plan_event import build_plan_control_event
@@ -69,8 +63,17 @@ from krelcode.agent.turn.budget_control import (
     reserve_tool_call,
 )
 from krelcode.contracts.tool_execution import (
+    ActionRequest,
+    ActionStatus,
+    ActionResultStatus,
     ToolExecutionResult,
     ToolIntent,
+)
+from krelcode.agent.turn.action_plane import (
+    build_action_request,
+    commit_action_patch,
+    emit_action_state,
+    finalize_action_result,
 )
 from krelcode.tools.schema import validate_tool_arguments
 from krelcode.agent.turn.dependencies import AgentDependencies
@@ -78,6 +81,11 @@ from krelcode.agent.turn.runtime_ports import ToolTurnHostPort
 from krelcode.agent.turn.streaming_tools import StreamingToolExecutor
 from krelcode.agent.turn.tool_pool import TurnToolPool
 from krelcode.agent.turn.tool_result_metadata import build_tool_result_metadata
+from krelcode.agent.turn.tool_governance import (
+    _emit_security_decision,
+    _governance_request,
+    _security_decision,
+)
 class ToolBatchExecutor:
     """Execute and persist model-requested tools without owning the turn loop."""
 
@@ -125,11 +133,21 @@ class ToolBatchExecutor:
                     metadata=metadata,
                 )
             )
-            self.dependencies.working_context_store.record_tool_result(
-                tool_call,
-                result,
-                turn_id=host._current_turn_id,
-            )
+            patch = execution_result.state_patch
+            if patch is not None:
+                commit_action_patch(
+                    self.dependencies.working_context_store,
+                    patch,
+                    tool_call=tool_call,
+                    result=result,
+                    turn_id=host._current_turn_id,
+                )
+            else:
+                self.dependencies.working_context_store.record_tool_result(
+                    tool_call,
+                    result,
+                    turn_id=host._current_turn_id,
+                )
             signature = call_signature(tool_call)
             if result.is_error:
                 host._failure_counts[signature] = (
@@ -183,10 +201,12 @@ class ToolBatchExecutor:
                 dict(result.diagnostics),
             )
         )
-        return ToolExecutionResult.from_tool_result(
-            legacy,
-            runtime=result.runtime,
-            diagnostics=result.diagnostics,
+        return replace(
+            result,
+            content=legacy.content,
+            is_error=legacy.is_error,
+            blocks=legacy.blocks,
+            data=dict(legacy.data),
         )
 
     def _redact_tool_block(self, block: ToolResultBlock) -> ToolResultBlock:
@@ -236,6 +256,44 @@ class ToolBatchExecutor:
         )
 
     async def execute_one(self, tool_call: ToolCall) -> ToolExecutionResult:
+        host = self.host
+        descriptor = host._current_tool_pool().descriptor(tool_call.name)
+        action = build_action_request(
+            host,
+            tool_call,
+            descriptor or ToolDescriptor(),
+            host._turn_tool_context,
+        )
+        started_at = time.time()
+        await emit_action_state(host, action, ActionStatus.REQUESTED)
+        result = await self._execute_one_impl(tool_call, action, started_at)
+        result = finalize_action_result(
+            action, tool_call, result, started_at=started_at)
+        await emit_action_state(
+            host,
+            action,
+            _action_final_status(result.status),
+            detail={
+                "retryable": result.retryable,
+                "error_kind": result.diagnostics.get("error_kind", ""),
+                "result_status": ActionResultStatus(result.status).value,
+                "actor_id": result.executed_actor,
+                "environment": dict(result.environment),
+                "capability_version": result.capability_version,
+                "started_at": result.started_at,
+                "ended_at": result.ended_at,
+                "artifact_refs": list(result.artifact_refs),
+                "raw_result_ref": result.raw_result_ref,
+            },
+        )
+        return result
+
+    async def _execute_one_impl(
+        self,
+        tool_call: ToolCall,
+        action: ActionRequest | None,
+        started_at: float,
+    ) -> ToolExecutionResult:
         host = self.host
         deps = self.dependencies
         pool = host._current_tool_pool()
@@ -381,6 +439,7 @@ class ToolBatchExecutor:
             descriptor=descriptor,
             parameters=prompt_spec.parameters,
             context=execution_ctx,
+            action=action,
         )
 
         if tool_call.has_invalid_arguments:
@@ -416,6 +475,8 @@ class ToolBatchExecutor:
                     "error_kind": "schema_validation",
                 },
             )
+        if action is not None:
+            await emit_action_state(host, action, ActionStatus.VALIDATED)
         budget_error = await reserve_tool_call(
             cast(BudgetControlHost, host), tool_call)
         if budget_error:
@@ -498,6 +559,13 @@ class ToolBatchExecutor:
         high_risk_action = False
         if deps.policy is not None:
             await execution_ctx.emit_progress("安全策略检查中")
+            if (
+                action is not None
+                and governance_decision.security_decision.decision
+                is SecurityDecisionValue.REQUIRE_APPROVAL
+            ):
+                await emit_action_state(
+                    host, action, ActionStatus.WAITING_APPROVAL)
             try:
                 policy_decision = await deps.policy.check(
                     tool_call, execution_ctx)
@@ -641,6 +709,8 @@ class ToolBatchExecutor:
             approval_id=approval_id,
             reason=policy_reason or governance_decision.reason,
         )
+        if action is not None:
+            await emit_action_state(host, action, ActionStatus.AUTHORIZED)
         governance_decision = replace(
             governance_decision,
             security_decision=security_decision,
@@ -654,9 +724,12 @@ class ToolBatchExecutor:
             descriptor=descriptor,
             parameters=prompt_spec.parameters,
             context=execution_ctx,
+            action=action,
         )
         await _emit_security_decision(host, tool_call, security_decision)
         await execution_ctx.emit_progress("开始执行")
+        if action is not None:
+            await emit_action_state(host, action, ActionStatus.RUNNING)
         wait_kind = tool_wait_kind(tool_call.name)
         if wait_kind is not None:
             await host._enter_waiting(WaitCondition(
@@ -664,6 +737,9 @@ class ToolBatchExecutor:
                 request_id=tool_call.id,
                 reason=f"{tool_call.name} 等待外部完成",
             ))
+            if action is not None:
+                await emit_action_state(
+                    host, action, ActionStatus.WAITING_RESULT)
         try:
             result = await deps.execution_runtime.execute(intent)
         finally:
@@ -694,104 +770,18 @@ class ToolBatchExecutor:
             )
         return result
 
-def _security_decision(
-    governance: GovernanceDecision,
-    tool_call: ToolCall,
-    *,
-    decision: SecurityDecisionValue,
-    policy_id: str,
-    approval_id: str = "",
-    reason: str = "",
-) -> SecurityDecision:
-    return SecurityDecision(
-        policy_id=policy_id,
-        policy_version=governance.policy_version.version,
-        resource=f"tool:{tool_call.name}",
-        action="tool.execute",
-        decision=decision,
-        reason=reason,
-        approval_id=approval_id,
-        sandbox_profile=governance.sandbox_profile,
-        trace_id=(
-            governance.audit.trace_id
-            or governance.audit.correlation_id
-        ),
-        evidence={
-            "governance_decision_hash": governance.decision_hash,
-            "policy_organization": governance.policy_version.organization,
-            "policy_digest": governance.policy_version.digest,
-        },
-    )
 
-async def _emit_security_decision(
-    host: ToolTurnHostPort,
-    tool_call: ToolCall,
-    decision: SecurityDecision,
-) -> None:
-    await host._emit(SecurityDecisionRecorded(
-        tool_call_id=tool_call.id,
-        security=decision.to_dict(),
-    ))
+def _action_final_status(status: ActionResultStatus | str) -> ActionStatus:
+    normalized = ActionResultStatus(status)
+    return {
+        ActionResultStatus.SUCCESS: ActionStatus.SUCCEEDED,
+        ActionResultStatus.FAILURE: ActionStatus.FAILED,
+        ActionResultStatus.PARTIAL: ActionStatus.PARTIAL,
+        ActionResultStatus.ACCEPTED: ActionStatus.ACCEPTED,
+        ActionResultStatus.WAITING_RESULT: ActionStatus.WAITING_RESULT,
+        ActionResultStatus.CANCELLED: ActionStatus.CANCELLED,
+        ActionResultStatus.UNKNOWN: ActionStatus.UNKNOWN,
+    }[normalized]
 
-def _governance_request(
-    host: ToolTurnHostPort,
-    context: ToolContext,
-    descriptor: ToolDescriptor,
-    tool_call: ToolCall,
-) -> GovernanceRequest:
-    runtime = context.runtime
-    sandbox = context.sandbox
-    plugin_name = descriptor.plugin_name or ""
-    plugin_required = descriptor.source is ToolSource.PLUGIN
-    resolution = host.prompt_profile_resolution
-    release_id = str(getattr(resolution, "release_id", "") or "")
-    release_hash = str(getattr(resolution, "release_hash", "") or "")
-    contract = getattr(host, "agent_contract", None)
-    permission_profile = str(
-        tool_call.arguments.get("sandbox_permission") or "auto")
-    sandbox_limits = getattr(sandbox, "resource_limits", None)
-    return GovernanceRequest(
-        identity=context.principal,
-        enterprise_policy=context.enterprise_policy,
-        runtime=runtime,
-        action="tool.execute",
-        resource="tool",
-        tool_name=tool_call.name,
-        tool_arguments=tool_call.arguments,
-        workspace_root=context.workspace_root,
-        sandbox_profile=SandboxProfile(
-            name=f"runtime:{runtime.permission_mode.value}",
-            backend=str(getattr(sandbox, "backend", "none")),
-            enabled=context.sandbox_enabled,
-            network=bool(getattr(sandbox, "network", False)),
-            permission_profile=permission_profile,
-            resource_limits=SandboxResourceLimits(
-                cpu_seconds=getattr(sandbox_limits, "cpu_seconds", None),
-                memory_mb=getattr(sandbox_limits, "memory_mb", None),
-                storage_mb=getattr(sandbox_limits, "storage_mb", None),
-                process_limit=getattr(sandbox_limits, "process_limit", None),
-            ),
-        ),
-        plugin_trust=PluginTrustContext(
-            name=plugin_name,
-            required=plugin_required,
-            allowed=True,
-            trust_status="loaded" if plugin_required else "",
-        ),
-        prompt_release=PromptReleaseIdentity(
-            release_id=release_id,
-            release_hash=release_hash,
-            required=bool(release_id and release_hash),
-        ),
-        audit=AuditCorrelation(
-            correlation_id=f"{host._current_turn_id}:{tool_call.id}",
-            session_id=runtime.session_id or "",
-            turn_id=host._current_turn_id,
-            request_id=tool_call.id,
-        ),
-        authority=contract.authority if contract is not None else None,
-        mcp_server=descriptor.mcp_server or "",
-        tool_source=descriptor.source.value,
-    )
 
 __all__ = ["ToolBatchExecutor"]

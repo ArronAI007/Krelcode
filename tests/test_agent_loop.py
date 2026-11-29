@@ -13,7 +13,7 @@ import pytest
 from krelcode.agent.loop import AgentLoop, max_steps_reached_text
 from krelcode.agent.turn.loop_state import AgentLoopTerminated
 from krelcode.core.events import (
-    AgentEvent, LLMResponseReceived, PermissionDenied, RunFinished,
+    ActionStateChanged, AgentEvent, LLMResponseReceived, PermissionDenied, RunFinished,
     RunStarted, StepStarted, ToolCallCompleted, ToolCallStarted,
 )
 from krelcode.core.messages import Message, ToolCall
@@ -119,7 +119,9 @@ def test_full_tool_call_cycle():
     ]
     # 事件序列完整
     # 第一轮 assistant 只有 tool_calls（无文本 delta），第二轮有文本 delta
-    assert rec.types() == [
+    assert [
+        item for item in rec.types() if item != "ActionStateChanged"
+    ] == [
             "RunStarted", "QueryPhaseChanged", "StepStarted",
             "BudgetUpdated", "LoopPhaseChanged", "QueryPhaseChanged",
             "ContextManifestCreated", "ContextAssembled",
@@ -133,6 +135,10 @@ def test_full_tool_call_cycle():
             "LLMStreamDelta", "LLMResponseReceived",
         "LoopPhaseChanged", "LoopPhaseChanged", "RunFinished",
     ]
+    assert [
+        event.status for event in rec.events
+        if isinstance(event, ActionStateChanged)
+    ] == ["requested", "validated", "authorized", "running", "succeeded"]
     completed = [e for e in rec.events if isinstance(e, ToolCallCompleted)][0]
     assert not completed.is_error
 

@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import (
+    ActionStateChanged,
     AgentEvent,
     AcceptanceEvaluated,
     ApprovalRequested,
@@ -83,6 +84,7 @@ _KIND_BY_EVENT: tuple[tuple[type[AgentEvent], str], ...] = (
     (ToolProgress, "tool"),
     (ToolOutputDelta, "tool"),
     (ToolCallCompleted, "tool"),
+    (ActionStateChanged, "tool"),
     (HookTriggered, "hook"),
     (MiddlewareEvaluated, "loop"),
     (RecoveryDecided, "loop"),

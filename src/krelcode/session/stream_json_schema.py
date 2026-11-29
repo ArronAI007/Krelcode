@@ -152,6 +152,9 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "agent_id": {"type": "string"},
     "task_id": {"type": "string"},
     "call_id": {"type": "string"},
+    "action_id": {"type": "string"},
+    "capability_id": {"type": "string"},
+    "state": _FIELD_OBJECT,
     "report_digest": {"type": "string"},
     "model_call_id": {"type": "string"},
     "manifest": _FIELD_OBJECT,
@@ -247,6 +250,8 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
         "tool", "output_delta", "tool_call_id", "tool_name", "text", "stream"),
     ("tool", "completed"): _event(
         "tool", "completed", "tool_call", "content", "is_error", "data"),
+    ("action", "state"): _event(
+        "action", "state", "action_id", "status", "capability_id", "state"),
     ("permission", "requested"): _event(
         "permission", "requested", "tool_call", "reason", "permission_id"),
     ("permission", "denied"): _event(

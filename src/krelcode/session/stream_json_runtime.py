@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from ..core.events import (
+    ActionStateChanged,
     CompactionRehydrated,
     CompactionValidated,
     ContextManifestCreated,
@@ -75,9 +76,21 @@ def compaction_validated_payload(event: CompactionValidated) -> Dict[str, Any]:
     }
 
 
+def action_state_payload(event: ActionStateChanged) -> Dict[str, Any]:
+    return {
+        "type": "action",
+        "subtype": "state",
+        "action_id": event.action_id,
+        "status": event.status,
+        "capability_id": event.capability_id,
+        "state": dict(event.detail),
+    }
+
+
 __all__ = [
     "compaction_rehydrated_payload",
     "compaction_validated_payload",
+    "action_state_payload",
     "context_manifest_payload",
     "middleware_payload",
     "recovery_payload",

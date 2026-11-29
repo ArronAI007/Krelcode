@@ -15,6 +15,7 @@ from typing import Mapping, TypeAlias, cast
 
 from .events import (
     AgentEvent,
+    ActionStateChanged,
     ApprovalRequested,
     AcceptanceEvaluated,
     BudgetThresholdReached,
@@ -110,6 +111,7 @@ SessionEventPayload: TypeAlias = (
     | ToolProgress
     | ToolOutputDelta
     | ToolCallCompleted
+    | ActionStateChanged
     | HookTriggered
     | ApprovalRequested
     | AcceptanceEvaluated
@@ -163,6 +165,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     ToolProgress: SessionEventKind.TOOL,
     ToolOutputDelta: SessionEventKind.TOOL,
     ToolCallCompleted: SessionEventKind.TOOL,
+    ActionStateChanged: SessionEventKind.TOOL,
     HookTriggered: SessionEventKind.HOOK,
     ApprovalRequested: SessionEventKind.PERMISSION,
     AcceptanceEvaluated: SessionEventKind.RUN,

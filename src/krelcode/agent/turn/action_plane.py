@@ -1,0 +1,326 @@
+"""Unified Harness Action request construction and state-patch commit."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from dataclasses import replace
+from typing import Mapping, Protocol
+
+from ...contracts.application import RiskLevel
+from ...contracts.tool import (
+    SideEffectKind,
+    ToolContext,
+    ToolDescriptor,
+    ToolResult,
+)
+from ...contracts.tool_execution import (
+    ActionPatchOperation,
+    ActionRequest,
+    ActionReversibility,
+    ActionResultStatus,
+    ActionStatePatch,
+    ActionStatus,
+    ToolExecutionResult,
+)
+from ...core.messages import ToolCall
+from ...core.events import ActionStateChanged, AgentEvent
+
+
+class ActionHostPort(Protocol):
+    @property
+    def current_task_id(self) -> str: ...
+
+    @property
+    def current_call_id(self) -> str: ...
+
+    @property
+    def _current_turn_id(self) -> str: ...
+
+    @property
+    def application_request(self) -> object | None: ...
+
+    @property
+    def agent_contract(self) -> object | None: ...
+
+
+class _ActionEventHostPort(Protocol):
+    async def _emit(self, event: AgentEvent) -> None: ...
+
+
+class _WorkingPatchPort(Protocol):
+    def record_tool_result(
+        self,
+        tool_call: ToolCall,
+        result: ToolResult,
+        *,
+        turn_id: str = "",
+    ) -> None: ...
+
+    def upsert(
+        self,
+        kind: str,
+        content: str,
+        *,
+        id: str | None = None,
+        source: str = "agent",
+        status: str = "active",
+        metadata: Mapping[str, object] | None = None,
+    ) -> object | None: ...
+
+
+def build_action_request(
+    host: ActionHostPort,
+    tool_call: ToolCall,
+    descriptor: ToolDescriptor,
+    context: ToolContext,
+) -> ActionRequest:
+    side_effect = SideEffectKind(descriptor.side_effect.kind)
+    risk = _risk_for_side_effect(side_effect, descriptor.read_only)
+    reversibility = _reversibility(descriptor)
+    goal = str(getattr(host.application_request, "goal", "") or "")
+    actor = (
+        context.principal.subject
+        if context.principal is not None else ""
+    )
+    contract_principal = getattr(host.agent_contract, "principal", None)
+    tenant_id = str(getattr(contract_principal, "tenant_id", "") or "")
+    return ActionRequest(
+        action_id=_action_id(
+            host._current_turn_id, tool_call.id, tool_call.name),
+        capability_id=tool_call.name,
+        capability_version=descriptor.version,
+        task_id=host.current_task_id,
+        parent_event_id=host.current_call_id,
+        arguments=tool_call.arguments,
+        expected_output_schema=dict(descriptor.output_schema),
+        actor_id=actor,
+        tenant_id=tenant_id,
+        purpose=goal,
+        environment={
+            "run_mode": context.runtime.run_mode.value,
+            "permission_mode": context.runtime.permission_mode.value,
+            "sandbox_enabled": context.sandbox_enabled,
+            "sandbox_backend": str(
+                getattr(context.sandbox, "backend", "none")),
+        },
+        resource_scope={
+            "workspace_root": str(context.workspace_root),
+            "tool_source": descriptor.source.value,
+            "mcp_server": descriptor.mcp_server or "",
+        },
+        side_effect=side_effect,
+        reversibility=reversibility,
+        risk=risk,
+        idempotency_key=_idempotency_key(tool_call),
+        timeout_seconds=descriptor.timeout_seconds,
+        requires_approval=(
+            side_effect is not SideEffectKind.NONE
+            and not descriptor.side_effect.idempotent
+        ),
+        audit_required=True,
+        metadata={"tool_call_id": tool_call.id},
+    )
+
+
+def default_action_patch(
+    action: ActionRequest,
+    tool_call: ToolCall,
+    result: ToolExecutionResult,
+) -> ActionStatePatch:
+    return ActionStatePatch(
+        patch_id=f"patch-{action.action_id.removeprefix('action-')}",
+        action_id=action.action_id,
+        operations=(ActionPatchOperation(
+            "tool_result",
+            {
+                "tool_call_id": tool_call.id,
+                "tool_name": tool_call.name,
+                "is_error": result.is_error,
+            },
+        ),),
+        metadata={
+            "side_effect": SideEffectKind(action.side_effect).value,
+            "retryable": result.retryable,
+        },
+    )
+
+
+async def emit_action_state(
+    host: _ActionEventHostPort,
+    action: ActionRequest,
+    status: ActionStatus | str,
+    *,
+    detail: Mapping[str, object] | None = None,
+) -> None:
+    normalized = ActionStatus(status)
+    await host._emit(ActionStateChanged(
+        action_id=action.action_id,
+        status=normalized.value,
+        capability_id=action.capability_id,
+        detail={
+            "risk": RiskLevel(action.risk).value,
+            "side_effect": SideEffectKind(action.side_effect).value,
+            "retryable": bool((detail or {}).get("retryable", False)),
+            **dict(detail or {}),
+        },
+    ))
+
+
+def finalize_action_result(
+    action: ActionRequest,
+    tool_call: ToolCall,
+    result: ToolExecutionResult,
+    *,
+    started_at: float,
+    ended_at: float | None = None,
+) -> ToolExecutionResult:
+    finished = time.time() if ended_at is None else float(ended_at)
+    status = ActionResultStatus(result.status)
+    if result.is_error and status is ActionResultStatus.SUCCESS:
+        status = ActionResultStatus.FAILURE
+    patch = result.state_patch or default_action_patch(
+        action, tool_call, result)
+    return replace(
+        result,
+        action_id=action.action_id,
+        status=status,
+        retryable=_retryable(result),
+        error_category=str(
+            result.error_category
+            or result.diagnostics.get("error_kind", "")
+        ),
+        raw_result_ref=str(
+            result.raw_result_ref
+            or result.diagnostics.get("raw_result_ref", "")
+        ),
+        logs_ref=str(
+            result.logs_ref or result.diagnostics.get("logs_ref", "")),
+        artifact_refs=tuple(dict.fromkeys((
+            *result.artifact_refs,
+            *(
+                (str(result.data.get("artifact_id")),)
+                if result.data.get("artifact_id") else ()
+            ),
+        ))),
+        side_effect_observed=(
+            SideEffectKind(action.side_effect) is not SideEffectKind.NONE
+            and (
+                not result.is_error
+                or "timeout" in str(result.diagnostics.get("error_kind", ""))
+            )
+        ),
+        executed_actor=action.actor_id,
+        environment=dict(action.environment),
+        capability_version=action.capability_version,
+        started_at=started_at,
+        ended_at=finished,
+        state_patch=patch,
+        evidence={
+            **dict(result.evidence),
+            "action_request": action.to_dict(),
+            "result_status": status.value,
+        },
+    )
+
+
+def _retryable(result: ToolExecutionResult) -> bool:
+    if bool(result.diagnostics.get("retryable", False)):
+        return True
+    return str(result.diagnostics.get("error_kind") or "") in {
+        "runtime_exception",
+        "timeout",
+        "connection_error",
+        "rate_limited",
+    }
+
+
+def commit_action_patch(
+    store: _WorkingPatchPort,
+    patch: ActionStatePatch,
+    *,
+    tool_call: ToolCall,
+    result: ToolResult,
+    turn_id: str,
+) -> int:
+    committed = 0
+    for operation in patch.operations:
+        if operation.kind == "tool_result":
+            store.record_tool_result(tool_call, result, turn_id=turn_id)
+            committed += 1
+            continue
+        if operation.kind == "upsert":
+            payload = operation.payload
+            kind = str(payload.get("kind") or "").strip()
+            content = str(payload.get("content") or "").strip()
+            if not kind or not content:
+                continue
+            metadata = payload.get("metadata")
+            store.upsert(
+                kind,
+                content,
+                id=str(payload.get("id") or "") or None,
+                source=str(payload.get("source") or "action"),
+                status=str(payload.get("status") or "active"),
+                metadata=(
+                    dict(metadata) if isinstance(metadata, Mapping) else {}),
+            )
+            committed += 1
+    return committed
+
+
+def _action_id(turn_id: str, call_id: str, capability_id: str) -> str:
+    digest = _digest({
+        "turn_id": turn_id,
+        "call_id": call_id,
+        "capability_id": capability_id,
+    })
+    return f"action-{digest[:16]}"
+
+
+def _idempotency_key(tool_call: ToolCall) -> str:
+    return "action-" + _digest({
+        "name": tool_call.name,
+        "arguments": tool_call.arguments,
+    })[:16]
+
+
+def _risk_for_side_effect(
+    side_effect: SideEffectKind,
+    read_only: bool,
+) -> RiskLevel:
+    if read_only or side_effect is SideEffectKind.NONE:
+        return RiskLevel.LOW
+    if side_effect is SideEffectKind.FILE_MUTATION:
+        return RiskLevel.MEDIUM
+    return RiskLevel.HIGH
+
+
+def _reversibility(descriptor: ToolDescriptor) -> ActionReversibility:
+    contract = descriptor.side_effect
+    if contract.kind is SideEffectKind.NONE:
+        return ActionReversibility.REVERSIBLE
+    if contract.compensation:
+        return ActionReversibility.COMPENSABLE
+    return ActionReversibility.IRREVERSIBLE
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")).hexdigest()
+
+
+__all__ = [
+    "ActionHostPort",
+    "build_action_request",
+    "commit_action_patch",
+    "default_action_patch",
+    "emit_action_state",
+    "finalize_action_result",
+]

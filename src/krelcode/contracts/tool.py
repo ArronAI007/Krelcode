@@ -345,6 +345,7 @@ class ToolSideEffectContract:
 
 @dataclass(frozen=True)
 class ToolDescriptor:
+    version: str = "1"
     source: ToolSource = ToolSource.BUILTIN
     mcp_server: Optional[str] = None
     read_only: bool = False
@@ -354,11 +355,15 @@ class ToolDescriptor:
     tier: Optional[ToolTier] = None
     search_terms: Tuple[str, ...] = ()
     execution_runtime: Optional[ToolExecutionRuntime] = None
+    output_schema: Mapping[str, object] = field(default_factory=dict)
+    timeout_seconds: float = 0.0
     side_effect: ToolSideEffectContract = field(
         default_factory=ToolSideEffectContract)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source", ToolSource(self.source))
+        object.__setattr__(
+            self, "version", str(self.version or "1").strip())
         tier = self.tier
         if tier is None:
             tier = (
@@ -391,6 +396,11 @@ class ToolDescriptor:
                 "execution_runtime",
                 ToolExecutionRuntime(self.execution_runtime),
             )
+        object.__setattr__(
+            self, "output_schema", MappingProxyType(dict(self.output_schema)))
+        object.__setattr__(
+            self, "timeout_seconds",
+            max(0.0, float(self.timeout_seconds or 0.0)))
 
     @property
     def resolved_execution_runtime(self) -> ToolExecutionRuntime:
@@ -417,6 +427,7 @@ class ToolDescriptor:
             side_effect = _default_side_effect_contract(
                 tool.name, read_only=read_only)
         return cls(
+            version=str(getattr(tool, "prompt_version", "") or "1"),
             source=source,
             mcp_server=mcp_server,
             read_only=read_only,
@@ -426,6 +437,8 @@ class ToolDescriptor:
             tier=getattr(tool, "tool_tier", None),
             search_terms=getattr(tool, "search_terms", ()),
             execution_runtime=getattr(tool, "execution_runtime", None),
+            output_schema=getattr(tool, "output_schema", {}),
+            timeout_seconds=float(getattr(tool, "timeout_seconds", 0.0) or 0.0),
             side_effect=side_effect,
         )
 

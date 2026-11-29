@@ -1,0 +1,133 @@
+"""Governance request and security-decision helpers for tool actions."""
+
+from __future__ import annotations
+
+from ...contracts.governance import (
+    AuditCorrelation,
+    GovernanceDecision,
+    GovernanceRequest,
+    PluginTrustContext,
+    PromptReleaseIdentity,
+    SandboxProfile,
+    SandboxResourceLimits,
+    SecurityDecision,
+    SecurityDecisionValue,
+)
+from ...contracts.tool import (
+    ToolContext,
+    ToolDescriptor,
+    ToolSource,
+)
+from ...core.events import SecurityDecisionRecorded
+from ...core.messages import ToolCall
+from .runtime_ports import ToolTurnHostPort
+
+
+def _security_decision(
+    governance: GovernanceDecision,
+    tool_call: ToolCall,
+    *,
+    decision: SecurityDecisionValue,
+    policy_id: str,
+    approval_id: str = "",
+    reason: str = "",
+) -> SecurityDecision:
+    return SecurityDecision(
+        policy_id=policy_id,
+        policy_version=governance.policy_version.version,
+        resource=f"tool:{tool_call.name}",
+        action="tool.execute",
+        decision=decision,
+        reason=reason,
+        approval_id=approval_id,
+        sandbox_profile=governance.sandbox_profile,
+        trace_id=(
+            governance.audit.trace_id
+            or governance.audit.correlation_id
+        ),
+        evidence={
+            "governance_decision_hash": governance.decision_hash,
+            "policy_organization": governance.policy_version.organization,
+            "policy_digest": governance.policy_version.digest,
+        },
+    )
+
+
+async def _emit_security_decision(
+    host: ToolTurnHostPort,
+    tool_call: ToolCall,
+    decision: SecurityDecision,
+) -> None:
+    await host._emit(SecurityDecisionRecorded(
+        tool_call_id=tool_call.id,
+        security=decision.to_dict(),
+    ))
+
+
+def _governance_request(
+    host: ToolTurnHostPort,
+    context: ToolContext,
+    descriptor: ToolDescriptor,
+    tool_call: ToolCall,
+) -> GovernanceRequest:
+    runtime = context.runtime
+    sandbox = context.sandbox
+    plugin_name = descriptor.plugin_name or ""
+    plugin_required = descriptor.source is ToolSource.PLUGIN
+    resolution = host.prompt_profile_resolution
+    release_id = str(getattr(resolution, "release_id", "") or "")
+    release_hash = str(getattr(resolution, "release_hash", "") or "")
+    contract = getattr(host, "agent_contract", None)
+    permission_profile = str(
+        tool_call.arguments.get("sandbox_permission") or "auto")
+    sandbox_limits = getattr(sandbox, "resource_limits", None)
+    return GovernanceRequest(
+        identity=context.principal,
+        enterprise_policy=context.enterprise_policy,
+        runtime=runtime,
+        action="tool.execute",
+        resource="tool",
+        tool_name=tool_call.name,
+        tool_arguments=tool_call.arguments,
+        workspace_root=context.workspace_root,
+        sandbox_profile=SandboxProfile(
+            name=f"runtime:{runtime.permission_mode.value}",
+            backend=str(getattr(sandbox, "backend", "none")),
+            enabled=context.sandbox_enabled,
+            network=bool(getattr(sandbox, "network", False)),
+            permission_profile=permission_profile,
+            resource_limits=SandboxResourceLimits(
+                cpu_seconds=getattr(sandbox_limits, "cpu_seconds", None),
+                memory_mb=getattr(sandbox_limits, "memory_mb", None),
+                storage_mb=getattr(sandbox_limits, "storage_mb", None),
+                process_limit=getattr(sandbox_limits, "process_limit", None),
+            ),
+        ),
+        plugin_trust=PluginTrustContext(
+            name=plugin_name,
+            required=plugin_required,
+            allowed=True,
+            trust_status="loaded" if plugin_required else "",
+        ),
+        prompt_release=PromptReleaseIdentity(
+            release_id=release_id,
+            release_hash=release_hash,
+            required=bool(release_id and release_hash),
+        ),
+        audit=AuditCorrelation(
+            correlation_id=f"{host._current_turn_id}:{tool_call.id}",
+            session_id=runtime.session_id or "",
+            turn_id=host._current_turn_id,
+            request_id=tool_call.id,
+        ),
+        authority=contract.authority if contract is not None else None,
+        mcp_server=descriptor.mcp_server or "",
+        tool_source=descriptor.source.value,
+    )
+
+
+__all__ = [
+    "_emit_security_decision",
+    "_governance_request",
+    "_security_decision",
+]
