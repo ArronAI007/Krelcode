@@ -52,6 +52,13 @@ class DaemonTaskClient:
             await self._request("task.inspect", {"task_id": task_id}),
         )
 
+    async def steer(self, task_id: str, message: str) -> bool:
+        data = await self._request("task.steer", {
+            "task_id": task_id,
+            "message": message,
+        })
+        return bool(data.get("steered"))
+
     async def events(
         self,
         task_id: str,

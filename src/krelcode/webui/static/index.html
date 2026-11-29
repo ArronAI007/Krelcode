@@ -52,6 +52,7 @@
 
       <nav class="tabs">
         <button class="tab active" data-tab="timeline">Live Timeline</button>
+        <button class="tab" data-tab="channel">Channel</button>
         <button class="tab" data-tab="context">Context</button>
         <button class="tab" data-tab="experiments">Experiments</button>
       </nav>
@@ -73,6 +74,17 @@
         <div id="timeline" class="timeline">
           <div class="empty">选择左侧 Run 查看事件。</div>
         </div>
+      </section>
+
+      <section id="panel-channel" class="panel">
+        <article class="card">
+          <div class="card-title">Channel Binding</div>
+          <div id="channel-summary" class="kv empty">当前 Run 未绑定 Channel</div>
+        </article>
+        <article class="card">
+          <div class="card-title">Capabilities</div>
+          <div id="channel-capabilities" class="kv empty">暂无 Channel 能力信息</div>
+        </article>
       </section>
 
       <section id="panel-context" class="panel">

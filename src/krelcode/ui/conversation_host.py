@@ -51,6 +51,7 @@ from ..session.repl_session import ReplSessionRunner, SessionPrompt
 from ..session.runtime_ports import CheckpointPort
 from ..session.state import SessionViewState
 from .approval import ApprovalBroker
+from .channel_bootstrap import build_repl_channel_bootstrap
 from .command_dispatch import _handle_command
 from .repl_primitives import RUNNING_HINT, ReplControl, TerminalSubmission
 from .repl_surface import (
@@ -173,6 +174,13 @@ class ConversationHost:
             tui_mouse=tui_mouse,
             ui_mode=ui_mode,
         )
+        channel = build_repl_channel_bootstrap(
+            self.runtime,
+            self.loop,
+            session_path=(
+                Path(session_path) if session_path is not None else None),
+            redactor=redactor,
+        )
         self.runner = ReplSessionRunner(
             self.controller,
             self.state,
@@ -184,6 +192,10 @@ class ConversationHost:
             approval_broker=approval_broker,
             input_broker=input_broker,
             redactor=redactor,
+            channel_service=channel.service,
+            channel_thread=channel.thread,
+            channel_identity=channel.identity,
+            channel_capabilities=channel.capabilities,
         )
         self.presenter.bind(
             self.controller,

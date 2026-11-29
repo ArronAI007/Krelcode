@@ -427,6 +427,10 @@ class DaemonAgentService:
                     limit=int(params.get("limit") or 1_000),
                 )),
             }
+        if operation == "task.steer":
+            message = _required(params, "message")
+            agent_runtime.steer_task(task_id, message)
+            return {"steered": True, "task_id": task_id}
         if operation == "task.cancel":
             return {"cancelled": await agent_runtime.cancel_task(task_id)}
         if operation == "task.pause":

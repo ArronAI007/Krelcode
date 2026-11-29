@@ -9,12 +9,14 @@ from .client import (
     DaemonUnavailable,
     RemoteAgentHandle,
 )
+from .channel_adapter import DaemonChannelTaskPort
 from .paths import DaemonPaths, DaemonStateError
 from .remote_task import DaemonRemoteAgentTransport
 from .server import DaemonServer
 
 __all__ = [
     "DaemonClient",
+    "DaemonChannelTaskPort",
     "DaemonJobManager",
     "DaemonPaths",
     "DaemonRemoteAgentTransport",

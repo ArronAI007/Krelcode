@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from pathlib import Path
 
 import pytest
@@ -39,21 +40,35 @@ from krelcode.contracts.channel import (
 from krelcode.contracts.runtime import RuntimeIdentity
 from krelcode.agent.loop import AgentLoop
 from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.usage import UsageTracker
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.core.events import (
     ApprovalRequested,
     ArtifactLifecycleChanged,
+    EventBus,
     LLMThinkingDelta,
+    RunFinished,
+    RunStarted,
 )
 from krelcode.core.messages import ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.session_events import SessionEvent
 from krelcode.session.input import InputAction, InputKind
+from krelcode.session.controller import SessionController
+from krelcode.session.repl_session import ReplSessionRunner, SessionPrompt
+from krelcode.session.state import SessionViewState
+from krelcode.session.stream_json_runner import (
+    StreamChannelBridge,
+    run_stream_json_session,
+)
 from krelcode.session.stream_json import StreamControlMessage
 from krelcode.llm.providers.mock import MockProvider
+from krelcode.observability import ObservabilitySink
+from krelcode.observability.models import RunManifest
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.tools.base import ToolContext
 from krelcode.tools.registry import ToolRegistry
+from krelcode.webui.store import DashboardStore
 
 
 class FakeTaskPort:
@@ -131,6 +146,14 @@ def make_service(
     bindings = LocalChannelBindingStore(tmp_path / "channel-bindings.json")
     resolver = StaticChannelIdentityResolver({
         ("im", "external-alice"): ChannelIdentityRule(
+            platform_principal_id="alice",
+            tenant_id="tenant-a",
+        ),
+        ("cli", "external-alice"): ChannelIdentityRule(
+            platform_principal_id="alice",
+            tenant_id="tenant-a",
+        ),
+        ("stream-json", "external-alice"): ChannelIdentityRule(
             platform_principal_id="alice",
             tenant_id="tenant-a",
         ),
@@ -404,3 +427,165 @@ def test_agent_runtime_channel_task_port_submits_durable_query(
         assert await query.wait() == "channel reply"
 
     asyncio.run(scenario())
+
+
+def test_dashboard_exposes_channel_binding(tmp_path: Path) -> None:
+    channel_id = "feishu"
+    thread = ChannelThreadRef(channel_id, "oc-chat-1")
+    bindings = LocalChannelBindingStore(
+        tmp_path / ".krelcode" / "channel" / "bindings.json")
+    bindings.save(ChannelBinding(
+        thread=thread,
+        principal=RuntimeIdentity("alice", "tenant-1"),
+        session_id="session-1",
+        active_task_id="task-1",
+        event_cursor="task-1:9",
+        capabilities=ChannelCapabilities(
+            supports_cards=True,
+            supports_buttons=True,
+        ),
+    ))
+    application = ApplicationRequestFactory.from_input_source(
+        "event",
+        goal="from feishu",
+        metadata={
+            "channel_id": channel_id,
+            "channel_thread_id": thread.thread_id,
+            "external_user_id": "ou-alice",
+            "input_kind": "message",
+        },
+    )
+    manifest = RunManifest(
+        run_id="run-channel",
+        started_at=1.0,
+        workspace_root=str(tmp_path),
+        code_version="test",
+        provider="mock",
+        model="mock",
+        run_mode="daemon",
+        permission_mode="default",
+        config_hash="config",
+        tool_catalog_hash="tools",
+        session_id="session-1",
+    )
+
+    async def write() -> None:
+        sink = ObservabilitySink(tmp_path, manifest, SecretRedactor())
+        bus = EventBus()
+        await sink.start()
+        sink.attach(bus)
+        await bus.emit(RunStarted(
+            "from feishu",
+            turn_id="turn-1",
+            session_id="session-1",
+            task_id="task-1",
+            application=application.to_dict(),
+        ))
+        await bus.emit(RunFinished("ok", turn_id="turn-1"))
+        await sink.flush()
+        await sink.close()
+
+    asyncio.run(write())
+    channel = DashboardStore(tmp_path).get_run("run-channel")["channel"]
+
+    assert channel["connected"] is True
+    assert channel["channel_id"] == channel_id
+    assert channel["thread_id"] == "oc-chat-1"
+    assert channel["principal_id"] == "alice"
+    assert channel["active_task_id"] == "task-1"
+    assert channel["capabilities"]["supports_cards"] is True
+
+
+def test_repl_runner_attaches_channel_binding_and_delivers(
+    tmp_path: Path,
+) -> None:
+    loop = AgentLoop(
+        llm=MockProvider(scripted=["repl reply"]),
+        registry=ToolRegistry(),
+        tool_context=ToolContext(
+            workspace_root=tmp_path,
+            sandbox_enabled=False,
+        ),
+        policy=AllowAllPolicy(),
+        system_prompt="SYS",
+    )
+    runtime = AgentRuntime(loop)
+    controller = SessionController(runtime, loop=loop)
+    tasks = FakeTaskPort()
+    service, bindings = make_service(tmp_path, tasks)
+    delivery = Delivery()
+    thread = ChannelThreadRef("cli", "cli-thread")
+    identity = ChannelIdentity("cli", "external-alice", tenant_id="tenant-a")
+    runner = ReplSessionRunner(
+        controller,
+        SessionViewState(),
+        on_event=lambda event: None,
+        channel_service=service,
+        channel_thread=thread,
+        channel_identity=identity,
+        channel_delivery=delivery,
+        channel_capabilities=ChannelCapabilities(),
+    )
+
+    async def scenario() -> None:
+        query = runner.start(SessionPrompt.create("hello"))
+        assert await query.wait() == "repl reply"
+        assert runner.consumer_task is not None
+        await runner.consumer_task
+
+    asyncio.run(scenario())
+
+    binding = bindings.get(thread)
+    assert binding is not None
+    assert binding.active_task_id
+    assert binding.principal.principal_id == "alice"
+    assert delivery.outputs
+
+
+def test_stream_json_runner_attaches_channel_binding_and_delivers(
+    tmp_path: Path,
+) -> None:
+    loop = AgentLoop(
+        llm=MockProvider(scripted=["stream reply"]),
+        registry=ToolRegistry(),
+        tool_context=ToolContext(
+            workspace_root=tmp_path,
+            sandbox_enabled=False,
+        ),
+        policy=AllowAllPolicy(),
+        system_prompt="SYS",
+    )
+    runtime = AgentRuntime(loop)
+    tasks = FakeTaskPort()
+    service, bindings = make_service(tmp_path, tasks)
+    delivery = Delivery()
+    thread = ChannelThreadRef("stream-json", "stream-thread")
+    identity = ChannelIdentity(
+        "stream-json", "external-alice", tenant_id="tenant-a")
+    bridge = StreamChannelBridge(
+        service=service,  # type: ignore[arg-type]
+        thread=thread,
+        identity=identity,
+        delivery=delivery,
+    )
+    output = io.StringIO()
+
+    rc = asyncio.run(run_stream_json_session(
+        runtime,
+        session_path=None,
+        input_processor=None,
+        usage=UsageTracker(model="mock"),
+        redactor=SecretRedactor(),
+        initial_prompt="hello",
+        input_stream=io.StringIO(""),
+        output_stream=output,
+        loop=loop,
+        channel=bridge,
+    ))
+
+    assert rc == 0
+    binding = bindings.get(thread)
+    assert binding is not None
+    assert binding.active_task_id
+    assert delivery.outputs
+    assert '"type":"result"' in output.getvalue()

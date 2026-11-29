@@ -231,6 +231,8 @@ class EventProjector:
                 "input": self._text(event.user_input),
                 "input_chars": len(event.user_input),
                 "application": self._value(event.application),
+                "task_id": self._text(event.task_id),
+                "parent_task_id": self._text(event.parent_task_id),
             }
         if isinstance(event, (LLMStreamDelta, LLMThinkingDelta)):
             return {"text": self._text(event.text), "text_chars": len(event.text)}

@@ -43,7 +43,7 @@ def event_payload(
         "step", "phase", "turn_id", "request_id", "tool_call_id",
         "tool_name", "is_error", "job_id", "agent_id", "checkpoint_id",
         "memory_id", "candidate_id", "generation", "tokens", "status",
-        "call_id",
+        "call_id", "task_id", "parent_task_id",
     )
     for name in common_fields:
         value = _safe_scalar(getattr(event, name, None))

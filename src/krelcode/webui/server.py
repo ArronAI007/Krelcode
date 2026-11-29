@@ -158,6 +158,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if (
                 len(parts) == 5
                 and parts[:3] == ["api", "v1", "runs"]
+                and parts[4] == "channel"
+            ):
+                self._send_json(self.dashboard.store.channel(parts[3]))
+                return
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "v1", "runs"]
                 and parts[4] == "release"
             ):
                 self._send_json(

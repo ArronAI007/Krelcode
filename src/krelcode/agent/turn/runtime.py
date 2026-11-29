@@ -417,6 +417,17 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
 
     steer = submit_task_directive
 
+    def steer_task(
+        self,
+        task_id: str,
+        message: str,
+        *,
+        images: Optional[list[ImageRef]] = None,
+    ) -> str:
+        if self._query is None or self._query.task_id != task_id:
+            raise KeyError(f"Task 不是当前活动任务: {task_id}")
+        return self.steer(message, images=images)
+
     def drain_steering(self) -> list[SteeringInput | str]:
         """取走任务结束后未送达的 steering 项。"""
         return [

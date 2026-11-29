@@ -24,6 +24,17 @@ from ..contracts.application import (
     ApplicationRequest,
     ApplicationRequestFactory,
 )
+from ..contracts.channel import (
+    ChannelAttachment,
+    ChannelBinding,
+    ChannelCapabilities,
+    ChannelDeliveryPort,
+    ChannelDeliveryReceipt,
+    ChannelIdentity,
+    ChannelInputEvent,
+    ChannelInputKind,
+    ChannelThreadRef,
+)
 from ..contracts.plan import PlanControl
 from .controller import SessionController
 from .envelope import SessionEnvelope
@@ -42,6 +53,24 @@ class ApprovalBrokerPort(Protocol):
     def resolve(self, raw: str) -> Optional[str]: ...
 
     def cancel_all(self) -> None: ...
+
+
+class _ChannelServicePort(Protocol):
+    def attach_external_input(
+        self,
+        event: ChannelInputEvent,
+        *,
+        task_id: str,
+        session_id: str = "",
+        capabilities: Optional[ChannelCapabilities] = None,
+    ) -> ChannelBinding: ...
+
+    async def deliver_event(
+        self,
+        binding: ChannelBinding,
+        event: QueryEvent,
+        delivery: ChannelDeliveryPort,
+    ) -> Optional[ChannelDeliveryReceipt]: ...
 
 
 EventSink = Callable[[AgentEvent], None]
@@ -114,6 +143,11 @@ class ReplSessionRunner:
         redactor: Optional[SecretRedactor] = None,
         event_router: Optional[SessionEventRouter] = None,
         envelope_sink: Optional[EnvelopeSink] = None,
+        channel_service: Optional[_ChannelServicePort] = None,
+        channel_thread: Optional[ChannelThreadRef] = None,
+        channel_identity: Optional[ChannelIdentity] = None,
+        channel_delivery: Optional[ChannelDeliveryPort] = None,
+        channel_capabilities: Optional[ChannelCapabilities] = None,
     ) -> None:
         self.controller = controller
         self.state = state
@@ -148,6 +182,12 @@ class ReplSessionRunner:
         self.input_task: Optional[asyncio.Task[Optional[UserInputRequest]]] = None
         self.pending_approval: Optional[Any] = None
         self.pending_input: Optional[Any] = None
+        self.channel_service = channel_service
+        self.channel_thread = channel_thread
+        self.channel_identity = channel_identity
+        self.channel_delivery = channel_delivery
+        self.channel_capabilities = channel_capabilities
+        self.channel_binding: Optional[ChannelBinding] = None
 
     @property
     def is_running(self) -> bool:
@@ -280,6 +320,7 @@ class ReplSessionRunner:
             application_request=prompt.application_request,
         )
         self.state.begin_turn(turn_id=query.turn_id)
+        self._attach_channel_input(prompt, query)
         self.active_query = query
         self.active_prompt = prompt
         self.consumer_task = asyncio.create_task(self._consume(query))
@@ -309,7 +350,53 @@ class ReplSessionRunner:
     async def _consume(self, query: QuerySession) -> None:
         async for item in query.events:
             self.last_envelope = self.event_router.route(item)
+            if (
+                self.channel_service is not None
+                and self.channel_binding is not None
+                and self.channel_delivery is not None
+            ):
+                await self.channel_service.deliver_event(
+                    self.channel_binding,
+                    item,
+                    self.channel_delivery,
+                )
             self._on_status(self.state)
+
+    def _attach_channel_input(
+        self,
+        prompt: SessionPrompt,
+        query: QuerySession,
+    ) -> None:
+        service = self.channel_service
+        thread = self.channel_thread
+        identity = self.channel_identity
+        if service is None or thread is None or identity is None:
+            return
+        attachments = tuple(
+            ChannelAttachment(
+                name=str(getattr(image, "source_path", "") or f"image-{index}"),
+                media_type=str(
+                    getattr(image, "media_type", "application/octet-stream")),
+                size=len(str(getattr(image, "data_b64", "") or "")),
+                content_ref=str(getattr(image, "data_b64", "") or ""),
+            )
+            for index, image in enumerate(prompt.images)
+        )
+        event = ChannelInputEvent(
+            thread=thread,
+            sender=identity,
+            kind=ChannelInputKind.MESSAGE,
+            text=prompt.text,
+            attachments=attachments,
+            event_id=f"repl:{query.task_id}:{query.turn_id}",
+            idempotency_key=query.call_id,
+        )
+        self.channel_binding = service.attach_external_input(
+            event,
+            task_id=query.task_id,
+            session_id=self.session_id,
+            capabilities=self.channel_capabilities,
+        )
 
     def queue_prompt(self, prompt: SessionPrompt) -> int:
         position = self.queue.append(prompt)

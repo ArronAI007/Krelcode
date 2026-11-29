@@ -5,6 +5,12 @@ from .audit import ChannelAuditAdapter, MemoryChannelAudit
 from .bindings import LocalChannelBindingStore
 from .identity import ChannelIdentityRule, StaticChannelIdentityResolver
 from .input import ChannelInputNormalizer, ChannelInputRejected
+from .feishu import (
+    FeishuCallbackResult,
+    FeishuChannelConnector,
+    FeishuConnectorConfig,
+    FeishuConnectorError,
+)
 from .render import ChannelEventRenderer
 from .runtime_adapter import AgentRuntimeChannelTaskPort
 from .service import ChannelService, NullChannelAudit
@@ -16,6 +22,10 @@ __all__ = [
     "ChannelIdentityRule",
     "ChannelInputNormalizer",
     "ChannelInputRejected",
+    "FeishuCallbackResult",
+    "FeishuChannelConnector",
+    "FeishuConnectorConfig",
+    "FeishuConnectorError",
     "ChannelService",
     "LocalChannelBindingStore",
     "MemoryChannelAudit",

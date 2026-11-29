@@ -137,6 +137,31 @@ class ChannelService:
         self.bindings.mark_processed(event.event_id)
         return normalized
 
+    def attach_external_input(
+        self,
+        event: ChannelInputEvent,
+        *,
+        task_id: str,
+        session_id: str = "",
+        capabilities: Optional[ChannelCapabilities] = None,
+    ) -> ChannelBinding:
+        """Bind a task submitted by an existing Runner.
+
+        This is the compatibility path for REPL and Stream JSON, which already
+        own turn lifecycle and only need Channel identity, binding and auditing.
+        """
+        if self.bindings.processed(event.event_id):
+            raise ValueError(f"重复 Channel 事件: {event.event_id}")
+        binding = self.ensure_binding(
+            event,
+            capabilities=capabilities or ChannelCapabilities(),
+        )
+        self.normalizer.normalize(binding, event)
+        updated = self.bindings.save(binding.with_task(
+            task_id, session_id=session_id))
+        self.bindings.mark_processed(event.event_id)
+        return updated
+
     async def deliver_event(
         self,
         binding: ChannelBinding,

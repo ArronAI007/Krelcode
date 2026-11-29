@@ -36,6 +36,8 @@ class DashboardStore:
         self.profile_path = (
             self.workspace_root / ".krelcode" / "observability"
             / "active-experiment.json")
+        self.channel_bindings_path = (
+            self.workspace_root / ".krelcode" / "channel" / "bindings.json")
 
     def list_runs(self, *, limit: int = 200) -> list[dict[str, object]]:
         if not self.runs_root.is_dir():
@@ -66,6 +68,75 @@ class DashboardStore:
             "application": self.application(run_id).to_dict(),
             "agent_contract": (
                 contract.to_dict() if contract is not None else {}),
+            "channel": self.channel(run_id),
+        }
+
+    def channel(self, run_id: str) -> dict[str, object]:
+        """Return Channel binding metadata associated with one run."""
+        run_id = safe_run_id(run_id)
+        manifest = self._manifest(run_id)
+        application = self.application(run_id)
+        metadata = dict(application.metadata)
+        task_id = ""
+        for event in self.events_after(run_id, 0, limit=1_000):
+            if event.name != "run_started":
+                continue
+            task_id = str(event.payload.get("task_id") or "")
+            break
+        binding: Mapping[str, object] = {}
+        if self.channel_bindings_path.is_file():
+            try:
+                raw = json.loads(
+                    self.channel_bindings_path.read_text(encoding="utf-8"))
+                raw_bindings = (
+                    raw.get("bindings")
+                    if isinstance(raw, Mapping) else None)
+                if isinstance(raw_bindings, Mapping):
+                    for value in raw_bindings.values():
+                        if not isinstance(value, Mapping):
+                            continue
+                        if (
+                            task_id
+                            and str(value.get("active_task_id") or "")
+                            == task_id
+                        ) or (
+                            manifest.session_id
+                            and str(value.get("session_id") or "")
+                            == manifest.session_id
+                        ):
+                            binding = value
+                            break
+            except (OSError, json.JSONDecodeError):
+                binding = {}
+        channel_id = str(
+            metadata.get("channel_id")
+            or binding.get("channel_id")
+            or application.trigger.value)
+        raw_capabilities = binding.get("capabilities")
+        return {
+            "connected": bool(binding),
+            "channel_id": channel_id,
+            "thread_id": str(
+                metadata.get("channel_thread_id")
+                or binding.get("thread_id")
+                or ""),
+            "external_user_id": str(
+                metadata.get("external_user_id")
+                or binding.get("principal_id")
+                or ""),
+            "principal_id": str(binding.get("principal_id") or ""),
+            "tenant_id": str(binding.get("tenant_id") or ""),
+            "session_id": str(
+                binding.get("session_id") or manifest.session_id or ""),
+            "active_task_id": str(
+                binding.get("active_task_id") or task_id),
+            "event_cursor": str(binding.get("event_cursor") or ""),
+            "capabilities": (
+                dict(raw_capabilities)
+                if isinstance(raw_capabilities, Mapping)
+                else {}),
+            "input_kind": str(metadata.get("input_kind") or ""),
+            "trigger": application.trigger.value,
         }
 
     def agent_contract(self, run_id: str) -> Optional[AgentContract]:

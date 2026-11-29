@@ -17,7 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
-from typing import Any, cast, Callable, Iterator, Optional, TextIO
+from typing import Any, cast, Callable, Iterator, Optional, Protocol, TextIO
 
 from ..agent.turn.loop import AgentLoop
 from ..agent.turn.runtime import AgentRuntime
@@ -31,6 +31,15 @@ from ..core.events import (
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEventPayload, as_session_event_payload
 from ..contracts.application import ApplicationRequestFactory
+from ..contracts.channel import (
+    ChannelBinding,
+    ChannelCapabilities,
+    ChannelDeliveryPort,
+    ChannelDeliveryReceipt,
+    ChannelIdentity,
+    ChannelInputEvent,
+    ChannelThreadRef,
+)
 from ..agent.turn.query import QueryEvent, QuerySession
 from .controller import SessionController
 from .input import InputAction, InputEnvelope, InputKind, InputProcessor
@@ -50,6 +59,7 @@ from .stream_json import (
     dumps_message,
     parse_input_line,
 )
+from .stream_channel import stream_channel_event
 
 
 _INPUT_DONE = object()
@@ -74,6 +84,42 @@ class _TurnOutcome:
     exit_code: int = 0
 
 
+class _ChannelServicePort(Protocol):
+    async def handle_input(
+        self,
+        event: ChannelInputEvent,
+        *,
+        capabilities: Optional[ChannelCapabilities] = None,
+    ) -> object: ...
+
+    def attach_external_input(
+        self,
+        event: ChannelInputEvent,
+        *,
+        task_id: str,
+        session_id: str = "",
+        capabilities: Optional[ChannelCapabilities] = None,
+    ) -> ChannelBinding: ...
+
+    async def deliver_event(
+        self,
+        binding: ChannelBinding,
+        event: QueryEvent,
+        delivery: ChannelDeliveryPort,
+    ) -> Optional[ChannelDeliveryReceipt]: ...
+
+
+@dataclass
+class StreamChannelBridge:
+    service: _ChannelServicePort
+    thread: ChannelThreadRef
+    identity: ChannelIdentity
+    delivery: Optional[ChannelDeliveryPort] = None
+    capabilities: ChannelCapabilities = field(
+        default_factory=ChannelCapabilities)
+    binding: Optional[ChannelBinding] = None
+
+
 async def run_stream_json_session(
     runtime: AgentRuntime,
     *,
@@ -88,6 +134,7 @@ async def run_stream_json_session(
     user_input_broker: Optional[UserInputBrokerPort] = None,
     log: Callable[[str], None] = print,
     loop: Optional[AgentLoop] = None,
+    channel: Optional[StreamChannelBridge] = None,
 ) -> int:
     """运行 stream-json 输入输出；返回进程退出码。"""
     input_stream = input_stream or sys.stdin
@@ -183,6 +230,7 @@ async def run_stream_json_session(
                 approval_broker=approval_broker,
                 user_input_broker=user_input_broker,
                 log=log,
+                channel=channel,
             )
             pending.extend(outcome.deferred)
             if outcome.exit_code:
@@ -219,6 +267,7 @@ async def _run_turn(
     approval_broker: Optional[ApprovalBrokerPort],
     user_input_broker: Optional[UserInputBrokerPort],
     log: Callable[[str], None],
+    channel: Optional[StreamChannelBridge] = None,
 ) -> _TurnOutcome:
     """执行一个 turn；同时监听 interrupt/end，并保留后续 user 消息顺序。"""
     started = time.monotonic()
@@ -291,6 +340,22 @@ async def _run_turn(
             application_request=application_request,
             agent_contract=message.agent_contract,
         )
+        if channel is not None:
+            channel_event = stream_channel_event(
+                message,
+                channel_id=channel.thread.channel_id,
+                thread_id=channel.thread.thread_id,
+                external_user_id=channel.identity.external_user_id,
+                tenant_id=channel.identity.tenant_id,
+                organization_id=channel.identity.organization_id,
+            )
+            if channel_event is not None:
+                channel.binding = channel.service.attach_external_input(
+                    channel_event,
+                    task_id=query.task_id,
+                    session_id=channel.thread.thread_id,
+                    capabilities=channel.capabilities,
+                )
     except Exception as exc:
         writer.emit(encoder.result_message(
             subtype="error",
@@ -317,6 +382,7 @@ async def _run_turn(
         encoder=encoder,
         approval_broker=approval_broker,
         user_input_broker=user_input_broker,
+        channel=channel,
     ))
 
     try:
@@ -341,6 +407,16 @@ async def _run_turn(
             ):
                 approval_broker.expect(str(encoded.get("permission_id", "")))
             writer.emit(encoded)
+            if (
+                channel is not None
+                and channel.binding is not None
+                and channel.delivery is not None
+            ):
+                await channel.service.deliver_event(
+                    channel.binding,
+                    item,
+                    channel.delivery,
+                )
             terminal_seen = (
                 terminal_seen or encoded.get("type") == "result")
         await query.wait()
@@ -401,6 +477,7 @@ async def _monitor_during_turn(
     encoder: StreamJsonEncoder,
     approval_broker: Optional[ApprovalBrokerPort],
     user_input_broker: Optional[UserInputBrokerPort],
+    channel: Optional[StreamChannelBridge] = None,
 ) -> None:
     """在 turn 运行期间消费控制消息，user 消息延后但保持顺序。"""
     while not query.task.done():
@@ -418,6 +495,43 @@ async def _monitor_during_turn(
             await runtime.stop()
             return
         if isinstance(item, StreamControlMessage):
+            if (
+                channel is not None
+                and channel.binding is not None
+                and item.subtype in {
+                    "permission_response",
+                    "user_input_response",
+                    "interrupt",
+                }
+            ):
+                channel_event = stream_channel_event(
+                    item,
+                    channel_id=channel.thread.channel_id,
+                    thread_id=channel.thread.thread_id,
+                    external_user_id=channel.identity.external_user_id,
+                    tenant_id=channel.identity.tenant_id,
+                    organization_id=channel.identity.organization_id,
+                )
+                if channel_event is not None:
+                    try:
+                        await channel.service.handle_input(
+                            channel_event,
+                            capabilities=channel.capabilities,
+                        )
+                    except Exception:
+                        pass
+                    else:
+                        _emit_interaction_ack(
+                            writer,
+                            encoder,
+                            item,
+                            accepted=True,
+                            detail="channel service accepted",
+                        )
+                        if item.subtype == "interrupt":
+                            await runtime.stop()
+                            return
+                        continue
             if item.subtype == "permission_response":
                 accepted = _resolve_permission(
                     approval_broker, item.request_id, item.decision)

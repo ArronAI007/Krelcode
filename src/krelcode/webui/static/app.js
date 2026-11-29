@@ -8,6 +8,7 @@ const state = {
   filter: "all",
   knobs: [],
   profile: null,
+  channel: null,
   knownSequences: new Set(),
   refreshTimer: null,
 };
@@ -176,6 +177,51 @@ function renderRunHeader(payload) {
   $("m-duration").textContent = formatDuration(metrics.duration_ms);
   $("m-events").textContent = formatNumber(metrics.event_count);
   $("m-health").textContent = `${formatNumber(metrics.sequence_gaps)} / ${formatNumber(metrics.errors)}`;
+  renderChannel(payload.channel || {});
+}
+
+function renderChannel(channel) {
+  state.channel = channel || {};
+  const summary = $("channel-summary");
+  const capabilities = $("channel-capabilities");
+  summary.replaceChildren();
+  capabilities.replaceChildren();
+  if (!channel || !Object.keys(channel).length) {
+    summary.className = "kv empty";
+    summary.textContent = "当前 Run 未绑定 Channel";
+    capabilities.className = "kv empty";
+    capabilities.textContent = "暂无 Channel 能力信息";
+    return;
+  }
+  summary.className = "kv";
+  const entries = [
+    ["Channel", channel.channel_id || "—"],
+    ["Thread", channel.thread_id || "—"],
+    ["Principal", channel.principal_id || channel.external_user_id || "—"],
+    ["Tenant", channel.tenant_id || "—"],
+    ["Session", shortId(channel.session_id || "—", 18)],
+    ["Task", shortId(channel.active_task_id || "—", 18)],
+    ["Event cursor", channel.event_cursor || "—"],
+    ["Input", channel.input_kind || channel.trigger || "—"],
+    ["Connected", channel.connected ? "yes" : "metadata only"],
+  ];
+  for (const [key, value] of entries) {
+    summary.append(make("span", "key", key), make("span", "value", value));
+  }
+  const caps = channel.capabilities || {};
+  const capEntries = Object.entries(caps).filter(([key]) => key !== "metadata");
+  if (!capEntries.length) {
+    capabilities.className = "kv empty";
+    capabilities.textContent = "暂无 Channel 能力信息";
+    return;
+  }
+  capabilities.className = "kv";
+  for (const [key, value] of capEntries) {
+    capabilities.append(
+      make("span", "key", key.replaceAll("_", " ")),
+      make("span", "value", typeof value === "boolean" ? (value ? "yes" : "no") : String(value)),
+    );
+  }
 }
 
 function connectStream(runId) {
