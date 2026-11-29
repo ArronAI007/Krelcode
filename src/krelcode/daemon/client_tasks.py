@@ -111,6 +111,17 @@ class DaemonTaskClient:
         data = await self._request("task.cancel", {"task_id": task_id})
         return bool(data.get("cancelled"))
 
+    async def interrupt_action(
+        self,
+        task_id: str,
+        reason: str = "",
+    ) -> bool:
+        data = await self._request("task.interrupt_action", {
+            "task_id": task_id,
+            "reason": reason,
+        })
+        return bool(data.get("interrupted"))
+
     async def pause(self, task_id: str) -> bool:
         data = await self._request("task.pause", {"task_id": task_id})
         return bool(data.get("paused"))

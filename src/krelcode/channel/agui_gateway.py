@@ -3,36 +3,33 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
-import json
-import os
 import threading
-import time
+import uuid
 from dataclasses import dataclass
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Coroutine, Mapping, Optional, TypeVar
-from urllib.parse import parse_qs, urlsplit
 
 from ..contracts.a2ui import A2UIAction
 from ..contracts.agui import (
     AGUI_PROTOCOL_NAME,
     AGUI_PROTOCOL_VERSION,
-    AGUI_RUN_ERROR,
-    AGUI_RUN_FINISHED,
-    AGUI_RUN_STARTED,
-    AGUIEvent,
-    agui_event,
 )
 from ..contracts.channel import (
     ChannelBinding,
     ChannelCapabilities,
+    ChannelControlAction,
+    ChannelIdentity,
+    ChannelInputEvent,
+    ChannelInputKind,
     ChannelPolicy,
     ChannelTaskEventPort,
     ChannelThreadRef,
+    ControlReceipt,
+    ControlReceiptStatus,
 )
 from ..contracts.runtime import RuntimeIdentity
+from ..contracts.viewer import ViewerRole
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEvent
 from .a2ui import A2UIEventRenderer, TrustedA2UICatalog
@@ -43,18 +40,21 @@ from .agui import (
     a2ui_action_event,
 )
 from .agui_actions import A2UIActionGrantRegistry
+from .agui_config import AGUIGatewayConfig
+from .agui_http import make_handler
+from .agui_recovery import AGUIRecoverySnapshot, build_recovery_snapshot
 from .agui_utils import (
     binding_cursor,
-    float_value,
     int_value,
-    is_loopback,
 )
 from .bindings import LocalChannelBindingStore
+from .delivery_policy import EventDeliveryPolicy
 from .identity import StaticChannelIdentityResolver
 from .input import ChannelInputNormalizer
 from .render import ChannelEventRenderer
 from .service import ChannelService
 from .task_events import decode_task_event
+from .view_policy import viewer_from_binding
 
 T = TypeVar("T")
 
@@ -83,93 +83,13 @@ class AGUIGatewayError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class AGUIGatewayConfig:
-    workspace: Path
-    host: str = "127.0.0.1"
-    port: int = 8788
-    path: str = "/agui"
-    access_token: str = ""
-    max_body_bytes: int = 2 * 1024 * 1024
-    poll_interval_seconds: float = 0.25
-    batch_size: int = 500
-    bindings_path: Optional[Path] = None
-    identity_tenant_id: str = "local"
-    include_debug: bool = False
-
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "workspace", Path(self.workspace).expanduser().resolve())
-        for name in ("host", "path", "access_token", "identity_tenant_id"):
-            object.__setattr__(
-                self, name, str(getattr(self, name) or "").strip())
-        if not self.host:
-            raise ValueError("AG-UI Gateway host 不能为空")
-        if not 0 <= int(self.port) <= 65_535:
-            raise ValueError("AG-UI Gateway port 必须在 0..65535")
-        object.__setattr__(self, "port", int(self.port))
-        if not self.path.startswith("/") or self.path == "/":
-            raise ValueError("AG-UI Gateway path 必须以 / 开头且不能是 /")
-        object.__setattr__(
-            self, "path", self.path.rstrip("/"))
-        object.__setattr__(
-            self, "max_body_bytes", max(1_024, int(self.max_body_bytes)))
-        object.__setattr__(
-            self, "poll_interval_seconds",
-            max(0.05, float(self.poll_interval_seconds)))
-        object.__setattr__(
-            self, "batch_size", max(1, min(1_000, int(self.batch_size))))
-        bindings = (
-            Path(self.bindings_path).expanduser()
-            if self.bindings_path is not None
-            else self.workspace / ".krelcode" / "channel" / "bindings.json"
-        )
-        if not bindings.is_absolute():
-            bindings = self.workspace / bindings
-        object.__setattr__(self, "bindings_path", bindings)
-        if not is_loopback(self.host) and not self.access_token:
-            raise ValueError(
-                "AG-UI Gateway 监听非 loopback 地址时必须配置 access_token")
-
-    @classmethod
-    def from_mapping(
-        cls,
-        raw: Mapping[str, object],
-        *,
-        workspace: Path,
-        environ: Optional[Mapping[str, str]] = None,
-    ) -> "AGUIGatewayConfig":
-        env = os.environ if environ is None else environ
-        state_path = raw.get("bindings_path")
-        return cls(
-            workspace=workspace,
-            host=str(raw.get("host") or "127.0.0.1"),
-            port=int_value(raw.get("port"), 8788),
-            path=str(raw.get("path") or "/agui"),
-            access_token=str(
-                env.get("KRELCODE_AGUI_TOKEN")
-                or raw.get("access_token")
-                or ""),
-            max_body_bytes=int_value(
-                raw.get("max_body_bytes"), 2 * 1024 * 1024),
-            poll_interval_seconds=float_value(
-                raw.get("poll_interval_seconds"), 0.25),
-            batch_size=int_value(raw.get("batch_size"), 500),
-            bindings_path=(
-                Path(str(state_path)).expanduser()
-                if state_path not in (None, "") else None
-            ),
-            identity_tenant_id=str(raw.get("tenant_id") or "local"),
-            include_debug=bool(raw.get("include_debug", False)),
-        )
-
-
-@dataclass(frozen=True)
 class AGUIRunHandle:
     thread_id: str
     run_id: str
     task_id: str
     binding: ChannelBinding
     after_sequence: int
+    snapshot_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -223,7 +143,7 @@ class AGUIGateway:
         try:
             server = ThreadingHTTPServer(
                 (self.config.host, self.config.port),
-                _make_handler(self),
+                make_handler(self, AGUIGatewayError),
             )
         except Exception:
             self._loop = None
@@ -277,13 +197,26 @@ class AGUIGateway:
                 run_id=request.input.run_id,
                 task_id=current.active_task_id,
                 binding=current,
-                after_sequence=max(
-                    binding_cursor(current), request.after_sequence),
+                after_sequence=_resume_cursor(
+                    current,
+                    current.active_task_id,
+                    request.after_sequence,
+                ),
+                snapshot_required=await self._snapshot_required(
+                    current,
+                    current.active_task_id,
+                    _resume_cursor(
+                        current,
+                        current.active_task_id,
+                        request.after_sequence,
+                    ),
+                    request.input.recovery_mode,
+                ),
             )
         try:
             await self.service.handle_input(
                 channel_event,
-                capabilities=AGUI_CAPABILITIES,
+                capabilities=self._viewer_capabilities(request),
             )
         except ValueError as exc:
             if "重复 Channel 事件" not in str(exc):
@@ -292,16 +225,79 @@ class AGUIGateway:
         if binding is None or not binding.active_task_id:
             raise AGUIGatewayError(
                 "AG-UI run 已提交但未找到活动 Task Binding")
-        cursor = binding_cursor(binding)
-        if request.resume_task_id == binding.active_task_id:
-            cursor = max(cursor, request.after_sequence)
+        cursor = _resume_cursor(
+            binding,
+            binding.active_task_id,
+            (
+                request.after_sequence
+                if request.resume_task_id == binding.active_task_id
+                else 0
+            ),
+        )
         return AGUIRunHandle(
             thread_id=request.input.thread_id,
             run_id=request.input.run_id,
             task_id=binding.active_task_id,
             binding=binding,
             after_sequence=cursor,
+            snapshot_required=await self._snapshot_required(
+                binding,
+                binding.active_task_id,
+                cursor,
+                request.input.recovery_mode,
+            ),
         )
+
+    async def recovery_snapshot(
+        self,
+        handle: AGUIRunHandle,
+    ) -> AGUIRecoverySnapshot:
+        inspect = await self.tasks.inspect(handle.task_id)
+        events: list[SessionEvent] = []
+        cursor = 0
+        while True:
+            records = await self.tasks.events(
+                handle.task_id,
+                after_sequence=cursor,
+                limit=self.config.batch_size,
+            )
+            if not records:
+                break
+            for record in records:
+                event = decode_task_event(record)
+                if event is not None:
+                    events.append(event)
+                cursor = max(cursor, int_value(record.get("sequence")))
+            if len(records) < self.config.batch_size:
+                break
+        return build_recovery_snapshot(
+            task_id=handle.task_id,
+            inspect=inspect,
+            events=events,
+            viewer=viewer_from_binding(handle.binding),
+        )
+
+    async def _snapshot_required(
+        self,
+        binding: ChannelBinding,
+        task_id: str,
+        cursor: int,
+        mode: str,
+    ) -> bool:
+        del binding
+        if mode == "snapshot":
+            return True
+        if mode == "events":
+            return False
+        try:
+            state = await self.tasks.inspect(task_id)
+        except Exception:
+            return False
+        latest = 0
+        raw = state.get("event_cursor")
+        if isinstance(raw, Mapping):
+            latest = int_value(raw.get("sequence"))
+        return latest - cursor >= self.config.snapshot_threshold_events
 
     async def handle_action(self, action: A2UIAction) -> Mapping[str, object]:
         if not action.thread_id:
@@ -317,7 +313,7 @@ class AGUIGateway:
         try:
             await self.service.handle_input(
                 event,
-                capabilities=AGUI_CAPABILITIES,
+                capabilities=binding.capabilities,
             )
         except ValueError as exc:
             if "重复 Channel 事件" not in str(exc):
@@ -326,11 +322,136 @@ class AGUIGateway:
         self._action_grants.consume(action)
         return {"ok": True}
 
+    async def handle_control(
+        self,
+        *,
+        thread_id: str,
+        task_id: str,
+        action: str,
+        request_id: str = "",
+        reason: str = "",
+        user_id: str = "",
+    ) -> ControlReceipt:
+        thread_id = str(thread_id or "").strip()
+        task_id = str(task_id or "").strip()
+        if not thread_id or not task_id:
+            raise ValueError("Control 需要 threadId/taskId")
+        binding = self.bindings.get(ChannelThreadRef(
+            AGUI_CHANNEL_ID, thread_id))
+        if binding is None or binding.active_task_id != task_id:
+            raise PermissionError("Control 与活动 Task Binding 不匹配")
+        if user_id and binding.principal.principal_id != user_id:
+            raise PermissionError("Control 用户身份与 Thread 不匹配")
+        resolved = ChannelControlAction(action)
+        resolved_request_id = request_id or f"control-{uuid.uuid4().hex[:16]}"
+        event = ChannelInputEvent(
+            thread=binding.thread,
+            sender=ChannelIdentity(
+                AGUI_CHANNEL_ID,
+                user_id or binding.principal.principal_id,
+                tenant_id=binding.principal.tenant_id,
+            ),
+            kind=ChannelInputKind.CONTROL,
+            control=resolved,
+            event_id=f"agui-control:{resolved_request_id}",
+            idempotency_key=f"agui-control:{resolved_request_id}",
+            metadata={
+                "control_request_id": resolved_request_id,
+                "reason": reason,
+            },
+        )
+        try:
+            await self.service.handle_input(
+                event,
+                capabilities=binding.capabilities,
+            )
+        except ValueError as exc:
+            if "重复 Channel 事件" in str(exc):
+                return ControlReceipt(
+                    request_id=resolved_request_id,
+                    task_id=task_id,
+                    action=resolved,
+                    status=ControlReceiptStatus.ACCEPTED,
+                    accepted=True,
+                    detail="duplicate request",
+                )
+            return ControlReceipt(
+                request_id=resolved_request_id,
+                task_id=task_id,
+                action=resolved,
+                status=ControlReceiptStatus.REJECTED,
+                accepted=False,
+                detail=str(exc),
+            )
+        status = (
+            ControlReceiptStatus.INTERRUPTING
+            if resolved is ChannelControlAction.INTERRUPT_ACTION
+            else ControlReceiptStatus.ACCEPTED
+        )
+        return ControlReceipt(
+            request_id=resolved_request_id,
+            task_id=task_id,
+            action=resolved,
+            status=status,
+            accepted=True,
+            detail=reason or "control request accepted",
+        )
+
+    def acknowledge_cursor(
+        self,
+        *,
+        thread_id: str,
+        task_id: str,
+        cursor: int,
+        event_id: str = "",
+        user_id: str = "",
+    ) -> Mapping[str, object]:
+        thread_id = str(thread_id or "").strip()
+        task_id = str(task_id or "").strip()
+        if not thread_id or not task_id:
+            raise ValueError("ACK 需要 threadId/taskId")
+        binding = self.bindings.get(ChannelThreadRef(
+            AGUI_CHANNEL_ID, thread_id))
+        if binding is None:
+            raise PermissionError("ACK Thread 未绑定")
+        known_task = (
+            binding.active_task_id == task_id
+            or str(binding.metadata.get("last_task_id") or "") == task_id
+            or str(binding.metadata.get("acknowledged_task_id") or "") == task_id
+        )
+        if not known_task:
+            raise PermissionError("ACK Task 与 Thread 不匹配")
+        if user_id and binding.principal.principal_id != user_id:
+            raise PermissionError("ACK 用户身份与 Thread 不匹配")
+        acknowledged = max(0, int(cursor))
+        previous = binding.acknowledged_cursor(task_id)
+        if binding.has_acknowledged_cursor(task_id):
+            acknowledged = max(previous, acknowledged)
+        delivered = binding_cursor(binding)
+        if delivered and acknowledged > delivered:
+            raise ValueError("ACK cursor 超过已发送位置")
+        updated = self.bindings.save(binding.with_acknowledged_cursor(
+            task_id=task_id,
+            cursor=acknowledged,
+            event_id=event_id,
+        ))
+        return {
+            "ok": True,
+            "taskId": task_id,
+            "acknowledgedCursor": updated.acknowledged_cursor(task_id),
+        }
+
     def register_a2ui_event(
         self,
         handle: AGUIRunHandle,
         event: SessionEvent,
     ) -> None:
+        viewer = viewer_from_binding(handle.binding)
+        if not (
+            viewer.has_role(ViewerRole.OWNER)
+            or viewer.is_approver
+        ):
+            return
         self._action_grants.register(
             thread_id=handle.thread_id,
             task_id=handle.task_id,
@@ -392,6 +513,49 @@ class AGUIGateway:
             run_id=handle.run_id,
             a2ui=self.a2ui,
             redactor=self.redactor,
+            delivery_policy=EventDeliveryPolicy(
+                text_interval_seconds=self.config.text_interval_seconds,
+                progress_interval_seconds=(
+                    self.config.progress_interval_seconds),
+                tool_interval_seconds=self.config.tool_interval_seconds,
+                usage_interval_seconds=self.config.usage_interval_seconds,
+            ),
+        )
+
+    def _viewer_capabilities(
+        self,
+        request: AGUIRunRequest,
+    ) -> ChannelCapabilities:
+        forwarded = dict(request.input.forwarded_props)
+        user_id = str(
+            forwarded.get("userId")
+            or forwarded.get("principalId")
+            or "anonymous")
+        roles = (
+            tuple(request.input.viewer_roles)
+            if self.config.allow_client_requested_roles
+            else self.config.viewer_role_map.get(
+                user_id, self.config.default_viewer_roles)
+        )
+        detail = (
+            request.input.detail_level
+            if self.config.allow_client_requested_roles
+            else self.config.viewer_detail_map.get(
+                user_id, self.config.default_detail_level)
+        )
+        return ChannelCapabilities(
+            supports_threads=True,
+            supports_cards=True,
+            supports_buttons=True,
+            supports_markdown=True,
+            supports_attachments=False,
+            supports_artifacts=True,
+            supports_streaming_edit=True,
+            max_text_chars=200_000,
+            metadata={
+                "viewer_roles": list(roles),
+                "detail_level": detail,
+            },
         )
 
     def record_cursor(
@@ -485,245 +649,14 @@ def build_agui_gateway(
     )
 
 
-def _make_handler(
-    gateway: AGUIGateway,
-) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        server_version = "KrelcodeAGUI/1"
-
-        def do_GET(self) -> None:
-            parsed = urlsplit(self.path)
-            if parsed.path == f"{gateway.config.path}/healthz":
-                self._send_json(HTTPStatus.OK, gateway.health())
-                return
-            if parsed.path in {"/ui", "/ui/"}:
-                self._send_static("agui_ui.html", "text/html; charset=utf-8")
-                return
-            if parsed.path == "/ui/agui.js":
-                self._send_static(
-                    "agui_ui.js", "application/javascript; charset=utf-8")
-                return
-            if parsed.path == "/ui/agui.css":
-                self._send_static("agui_ui.css", "text/css; charset=utf-8")
-                return
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
-
-        def do_POST(self) -> None:
-            parsed = urlsplit(self.path)
-            if parsed.path == gateway.config.path:
-                self._stream_run(parsed.query)
-                return
-            if parsed.path == f"{gateway.config.path}/action":
-                self._action(parsed.query)
-                return
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
-
-        def _stream_run(self, query: str) -> None:
-            if not self._authorized(query):
-                self._send_json(
-                    HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
-                return
-            try:
-                raw = self._read_json()
-                request = AGUIRunRequest.from_mapping(raw)
-                handle = gateway.call(gateway.begin_run(request))
-            except (ValueError, AGUIGatewayError) as exc:
-                self._send_json(
-                    HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-            except Exception as exc:
-                gateway.log(
-                    f"[agui:gateway] begin run failed: "
-                    f"{type(exc).__name__}: {exc}")
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": "internal_error"},
-                )
-                return
-            self._stream(handle)
-
-        def _stream(self, handle: AGUIRunHandle) -> None:
-            mapper = gateway.mapper(handle)
-            cursor = handle.after_sequence
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache, no-store")
-            self.send_header("Connection", "close")
-            self.send_header("X-Accel-Buffering", "no")
-            self.end_headers()
-            heartbeat = time.monotonic()
-            terminal = False
-            try:
-                if cursor > 0:
-                    self._write_event(agui_event(
-                        AGUI_RUN_STARTED,
-                        threadId=handle.thread_id,
-                        runId=handle.run_id,
-                        taskId=handle.task_id,
-                        continued=True,
-                    ))
-                    gateway.call(gateway.reconcile_action_grants(handle))
-                while True:
-                    page = gateway.call(gateway.task_page(
-                        handle.task_id,
-                        after_sequence=cursor,
-                    ))
-                    for record in page.records:
-                        sequence = int_value(record.get("sequence"))
-                        event = decode_task_event(record)
-                        if event is not None:
-                            gateway.register_a2ui_event(handle, event)
-                            for item in mapper.map(handle.binding, event):
-                                self._write_event(item)
-                        cursor = max(cursor, sequence)
-                        gateway.record_cursor(handle, cursor)
-                    if page.records:
-                        heartbeat = time.monotonic()
-                        continue
-                    if page.terminal:
-                        terminal = True
-                        break
-                    if time.monotonic() - heartbeat >= 15.0:
-                        self.wfile.write(b": heartbeat\n\n")
-                        self.wfile.flush()
-                        heartbeat = time.monotonic()
-                    time.sleep(gateway.config.poll_interval_seconds)
-                for item in mapper.finish_stream():
-                    self._write_event(item)
-                if not mapper.terminal_emitted:
-                    if page.status == "failed":
-                        self._write_event(agui_event(
-                            AGUI_RUN_ERROR,
-                            threadId=handle.thread_id,
-                            runId=handle.run_id,
-                            taskId=handle.task_id,
-                            message="Task failed",
-                            code="task_failed",
-                        ))
-                    else:
-                        self._write_event(agui_event(
-                            AGUI_RUN_FINISHED,
-                            threadId=handle.thread_id,
-                            runId=handle.run_id,
-                            taskId=handle.task_id,
-                            outcome=page.status,
-                        ))
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                return
-            finally:
-                if terminal:
-                    gateway.release_binding(handle)
-                self.close_connection = True
-
-        def _action(self, query: str) -> None:
-            if not self._authorized(query):
-                self._send_json(
-                    HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
-                return
-            try:
-                raw = self._read_json()
-                action = A2UIAction.from_mapping(raw)
-                result = gateway.call(gateway.handle_action(action))
-            except PermissionError as exc:
-                self._send_json(
-                    HTTPStatus.FORBIDDEN, {"error": str(exc)})
-                return
-            except ValueError as exc:
-                self._send_json(
-                    HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-            except Exception as exc:
-                gateway.log(
-                    f"[agui:gateway] action failed: "
-                    f"{type(exc).__name__}: {exc}")
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": "internal_error"},
-                )
-                return
-            self._send_json(HTTPStatus.OK, result)
-
-        def _read_json(self) -> Mapping[str, object]:
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError as exc:
-                raise ValueError("Content-Length 无效") from exc
-            if length <= 0:
-                raise ValueError("请求体为空")
-            if length > gateway.config.max_body_bytes:
-                raise ValueError("请求体超过 AG-UI Gateway 限制")
-            body = self.rfile.read(length)
-            try:
-                raw = json.loads(body.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise ValueError("请求体不是有效 JSON") from exc
-            if not isinstance(raw, Mapping):
-                raise ValueError("请求体必须是 JSON object")
-            return raw
-
-        def _write_event(self, event: AGUIEvent) -> None:
-            payload = json.dumps(
-                event.to_dict(),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-            event_id = event.event_id or event.cursor
-            if event_id:
-                self.wfile.write(f"id: {event_id}\n".encode("utf-8"))
-            self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
-            self.wfile.flush()
-
-        def _authorized(self, query: str) -> bool:
-            expected = gateway.config.access_token
-            if not expected:
-                return True
-            authorization = self.headers.get("Authorization", "")
-            if authorization.startswith("Bearer "):
-                if hmac.compare_digest(
-                    authorization.removeprefix("Bearer ").strip(),
-                    expected,
-                ):
-                    return True
-            values = parse_qs(query, keep_blank_values=True)
-            token = str((values.get("token") or [""])[0])
-            return bool(token) and hmac.compare_digest(token, expected)
-
-        def _send_static(self, name: str, content_type: str) -> None:
-            path = Path(__file__).with_name(name)
-            try:
-                body = path.read_bytes()
-            except OSError:
-                self._send_json(
-                    HTTPStatus.NOT_FOUND, {"error": "ui_asset_missing"})
-                return
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def _send_json(
-            self,
-            status: int,
-            payload: Mapping[str, object],
-        ) -> None:
-            body = json.dumps(
-                dict(payload),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ).encode("utf-8")
-            self.send_response(int(status))
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, _format: str, *args: object) -> None:
-            del args
-
-    return Handler
+def _resume_cursor(
+    binding: ChannelBinding,
+    task_id: str,
+    requested: int,
+) -> int:
+    if binding.has_acknowledged_cursor(task_id):
+        return binding.acknowledged_cursor(task_id)
+    return max(binding_cursor(binding), max(0, int(requested)))
 
 
 __all__ = [

@@ -28,6 +28,8 @@ from ..core.session_events import SessionEvent
 from ..session.semantic_protocol import event_cursor
 from .input import ChannelInputNormalizer
 from .render import ChannelEventRenderer
+from .delivery_policy import EventDeliveryPolicy
+from .view_policy import viewer_from_binding
 
 
 class NullChannelAudit(ChannelAuditPort):
@@ -52,6 +54,7 @@ class ChannelService:
         renderer: ChannelEventRenderer,
         policy: ChannelPolicy,
         audit: Optional[ChannelAuditPort] = None,
+        delivery_policy: Optional[EventDeliveryPolicy] = None,
     ) -> None:
         self.identity_resolver = identity_resolver
         self.bindings = bindings
@@ -60,6 +63,7 @@ class ChannelService:
         self.renderer = renderer
         self.policy = policy
         self.audit = audit or NullChannelAudit()
+        self.delivery_policy = delivery_policy or EventDeliveryPolicy()
 
     def ensure_binding(
         self,
@@ -183,6 +187,29 @@ class ChannelService:
         event: SessionEvent,
         delivery: ChannelDeliveryPort,
     ) -> Optional[ChannelDeliveryReceipt]:
+        viewer = viewer_from_binding(binding)
+        delivery_decision = self.delivery_policy.decide(
+            event,
+            viewer,
+            subscriber_key=(
+                f"{binding.principal.principal_id}:{binding.thread.key}"),
+        )
+        if not delivery_decision.deliver:
+            self.audit.record("channel.delivery_suppressed", {
+                "channel_id": binding.thread.channel_id,
+                "thread_id": binding.thread.thread_id,
+                "event_id": (
+                    f"{event.task_id or event.turn_id}:{event.sequence}"),
+                "event_class": delivery_decision.event_class.value,
+                "reason": delivery_decision.reason,
+            })
+            return ChannelDeliveryReceipt(
+                delivered=True,
+                metadata={
+                    "suppressed": True,
+                    "event_class": delivery_decision.event_class.value,
+                },
+            )
         output = self.renderer.render(binding, event)
         if output is None:
             return None

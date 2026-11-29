@@ -490,6 +490,18 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
 
     interrupt_current_action = interrupt_action
 
+    async def interrupt_task_action(
+        self,
+        task_id: str,
+        reason: str = "operator requested action interrupt",
+    ) -> bool:
+        if self._query is None or self._query.task_id != task_id:
+            return False
+        if self._query.done:
+            return False
+        await self.interrupt_current_action(reason, task_id=task_id)
+        return True
+
     def _record_directive_event(self, event: AgentEvent) -> None:
         record_directive_event(self, event)
 

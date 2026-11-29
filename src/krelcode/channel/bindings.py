@@ -72,6 +72,9 @@ class LocalChannelBindingStore(ChannelBindingStorePort):
                 if existing.principal.principal_id != principal.principal_id:
                     raise PermissionError(
                         "Channel thread 身份与现有 Binding 不一致")
+                if existing.capabilities != capabilities:
+                    return self.save(
+                        existing.with_capabilities(capabilities))
                 return existing
             binding = ChannelBinding(
                 thread=thread,

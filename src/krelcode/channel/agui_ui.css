@@ -33,7 +33,7 @@ h2 { font-size: 15px; margin: 0; }
   padding: 5px 10px; color: var(--muted);
 }
 .composer {
-  display: grid; grid-template-columns: 180px 1fr auto;
+  display: grid; grid-template-columns: 180px 120px 1fr auto;
   gap: 12px; align-items: end; padding: 16px;
   border: 1px solid var(--line); border-radius: 14px;
   background: var(--panel); margin-bottom: 16px;

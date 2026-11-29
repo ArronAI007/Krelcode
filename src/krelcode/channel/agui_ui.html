@@ -21,6 +21,14 @@
         Thread ID
         <input id="thread-id" autocomplete="off" value="web-thread">
       </label>
+      <label>
+        Recovery
+        <select id="recovery-mode">
+          <option value="auto">Auto</option>
+          <option value="snapshot">Snapshot</option>
+          <option value="events">Events</option>
+        </select>
+      </label>
       <label class="prompt-label">
         Task
         <textarea id="prompt" rows="3" placeholder="描述要让 Krelcode 完成的任务"></textarea>
@@ -28,6 +36,8 @@
       <div class="actions">
         <button id="send" type="button">开始任务</button>
         <button id="resume" type="button" class="secondary">恢复任务</button>
+        <button id="interrupt" type="button" class="secondary">中断 Action</button>
+        <button id="cancel" type="button" class="danger">取消任务</button>
       </div>
     </section>
 

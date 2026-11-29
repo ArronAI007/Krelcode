@@ -33,6 +33,13 @@ class ChannelControlAction(str, Enum):
     CANCEL = "cancel"
 
 
+class ControlReceiptStatus(str, Enum):
+    ACCEPTED = "accepted"
+    INTERRUPTING = "interrupting"
+    APPLIED = "applied"
+    REJECTED = "rejected"
+
+
 class ChannelOutputKind(str, Enum):
     TEXT = "text"
     PROGRESS = "progress"
@@ -237,6 +244,8 @@ class ChannelBinding:
         metadata = dict(self.metadata)
         if source_event_id:
             metadata["last_input_event_id"] = str(source_event_id)
+        if self.active_task_id:
+            metadata["last_task_id"] = self.active_task_id
         return ChannelBinding(
             thread=self.thread,
             principal=self.principal,
@@ -263,6 +272,63 @@ class ChannelBinding:
             created_at=self.created_at,
             updated_at=time.time(),
             metadata=metadata,
+        )
+
+    def with_capabilities(
+        self,
+        capabilities: ChannelCapabilities,
+    ) -> "ChannelBinding":
+        return ChannelBinding(
+            thread=self.thread,
+            principal=self.principal,
+            session_id=self.session_id,
+            active_task_id=self.active_task_id,
+            event_cursor=self.event_cursor,
+            capabilities=capabilities,
+            created_at=self.created_at,
+            updated_at=time.time(),
+            metadata=self.metadata,
+        )
+
+    def with_acknowledged_cursor(
+        self,
+        *,
+        task_id: str,
+        cursor: int,
+        event_id: str = "",
+    ) -> "ChannelBinding":
+        metadata = {
+            **dict(self.metadata),
+            "acknowledged_task_id": str(task_id),
+            "acknowledged_cursor": str(max(0, int(cursor))),
+        }
+        if event_id:
+            metadata["acknowledged_event_id"] = str(event_id)
+        return ChannelBinding(
+            thread=self.thread,
+            principal=self.principal,
+            session_id=self.session_id,
+            active_task_id=self.active_task_id,
+            event_cursor=self.event_cursor,
+            capabilities=self.capabilities,
+            created_at=self.created_at,
+            updated_at=time.time(),
+            metadata=metadata,
+        )
+
+    def acknowledged_cursor(self, task_id: str) -> int:
+        if str(self.metadata.get("acknowledged_task_id") or "") != task_id:
+            return 0
+        try:
+            return max(
+                0, int(str(self.metadata.get("acknowledged_cursor") or 0)))
+        except ValueError:
+            return 0
+
+    def has_acknowledged_cursor(self, task_id: str) -> bool:
+        return (
+            str(self.metadata.get("acknowledged_task_id") or "") == task_id
+            and "acknowledged_cursor" in self.metadata
         )
 
     def with_cursor(self, cursor: str) -> "ChannelBinding":
@@ -451,6 +517,40 @@ class ChannelDeliveryReceipt:
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
 
+@dataclass(frozen=True)
+class ControlReceipt:
+    request_id: str
+    task_id: str
+    action: ChannelControlAction | str
+    status: ControlReceiptStatus | str
+    accepted: bool
+    detail: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("request_id", "task_id", "detail"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "action", ChannelControlAction(self.action))
+        object.__setattr__(
+            self, "status", ControlReceiptStatus(self.status))
+        object.__setattr__(self, "accepted", bool(self.accepted))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "requestId": self.request_id,
+            "taskId": self.task_id,
+            "action": ChannelControlAction(self.action).value,
+            "status": ControlReceiptStatus(self.status).value,
+            "accepted": self.accepted,
+            "detail": self.detail,
+            "metadata": dict(self.metadata),
+        }
+
+
 class ChannelIdentityResolverPort(Protocol):
     def resolve(self, identity: ChannelIdentity) -> RuntimeIdentity: ...
 
@@ -585,4 +685,6 @@ __all__ = [
     "ChannelTaskPort",
     "ChannelTaskEventPort",
     "ChannelThreadRef",
+    "ControlReceipt",
+    "ControlReceiptStatus",
 ]

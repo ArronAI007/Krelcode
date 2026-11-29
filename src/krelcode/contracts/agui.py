@@ -99,6 +99,9 @@ class AGUIRunInput:
     forwarded_props: Mapping[str, object] = field(default_factory=dict)
     after_sequence: int = 0
     resume_task_id: str = ""
+    viewer_roles: tuple[str, ...] = ("owner",)
+    detail_level: str = "business"
+    recovery_mode: str = "auto"
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -121,6 +124,16 @@ class AGUIRunInput:
             self, "after_sequence", max(0, int(self.after_sequence)))
         object.__setattr__(
             self, "resume_task_id", str(self.resume_task_id or "").strip())
+        object.__setattr__(
+            self, "viewer_roles",
+            tuple(str(item) for item in self.viewer_roles if str(item)),
+        )
+        object.__setattr__(
+            self, "detail_level", str(self.detail_level or "business"))
+        recovery_mode = str(self.recovery_mode or "auto").strip().lower()
+        if recovery_mode not in {"auto", "events", "snapshot"}:
+            recovery_mode = "auto"
+        object.__setattr__(self, "recovery_mode", recovery_mode)
 
     @property
     def latest_user_text(self) -> str:
@@ -163,6 +176,19 @@ class AGUIRunInput:
                 forwarded.get("taskId")
                 or state.get("taskId")
                 or ""),
+            viewer_roles=_strings(
+                forwarded.get("roles")
+                or forwarded.get("viewerRoles")
+                or state.get("roles")
+                or ("owner",)),
+            detail_level=str(
+                forwarded.get("detailLevel")
+                or state.get("detailLevel")
+                or "business"),
+            recovery_mode=str(
+                forwarded.get("resumeMode")
+                or state.get("resumeMode")
+                or "auto"),
         )
 
 
@@ -215,6 +241,17 @@ def _mapping_tuple(value: object) -> tuple[Mapping[str, object], ...]:
         return ()
     return tuple(
         dict(item) for item in value if isinstance(item, Mapping))
+
+
+def _strings(value: object) -> tuple[str, ...]:
+    values: object
+    if isinstance(value, str):
+        values = (value,)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        values = value
+    else:
+        values = ()
+    return tuple(str(item) for item in values if str(item))
 
 
 def _int(value: object) -> int:

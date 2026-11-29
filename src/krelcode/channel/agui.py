@@ -35,8 +35,10 @@ from ..contracts.channel import (
     ChannelInputKind,
     ChannelThreadRef,
 )
+from .view_policy import EventDetail, EventViewPolicy, viewer_from_binding
 from ..core.events import (
     AcceptanceEvaluated,
+    ActionInterrupted,
     ApprovalRequested,
     ApprovalResolved,
     ArtifactLifecycleChanged,
@@ -65,6 +67,8 @@ from ..core.events import (
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEvent
 from .a2ui import A2UIEventRenderer
+from .delivery_policy import EventDeliveryPolicy
+from .agui_mapping_helpers import state_for_event
 
 AGUI_CHANNEL_ID = "agui"
 
@@ -126,6 +130,8 @@ class AGUIRunRequest:
                 "state": dict(self.input.state),
                 "context": [dict(item) for item in self.input.context],
                 "tools": [dict(item) for item in self.input.tools],
+                "viewer_roles": list(self.input.viewer_roles),
+                "detail_level": self.input.detail_level,
             },
         )
 
@@ -136,6 +142,22 @@ class AGUIRunRequest:
     @property
     def resume_task_id(self) -> str:
         return self.input.resume_task_id
+
+    def capabilities(self) -> ChannelCapabilities:
+        return ChannelCapabilities(
+            supports_threads=True,
+            supports_cards=True,
+            supports_buttons=True,
+            supports_markdown=True,
+            supports_attachments=False,
+            supports_artifacts=True,
+            supports_streaming_edit=True,
+            max_text_chars=200_000,
+            metadata={
+                "viewer_roles": list(self.input.viewer_roles),
+                "detail_level": self.input.detail_level,
+            },
+        )
 
 
 def a2ui_action_event(action: A2UIAction) -> ChannelInputEvent:
@@ -199,6 +221,7 @@ class AGUIEventMapper:
         run_id: str,
         a2ui: Optional[A2UIEventRenderer] = None,
         redactor: Optional[SecretRedactor] = None,
+        delivery_policy: Optional[EventDeliveryPolicy] = None,
     ) -> None:
         self.thread_id = thread_id
         self.run_id = run_id
@@ -209,6 +232,8 @@ class AGUIEventMapper:
         self._streamed_text = False
         self._step_id = ""
         self._terminal_emitted = False
+        self.view_policy = EventViewPolicy()
+        self.delivery_policy = delivery_policy or EventDeliveryPolicy()
 
     @property
     def terminal_emitted(self) -> bool:
@@ -228,6 +253,44 @@ class AGUIEventMapper:
         }
         events: list[AGUIEvent] = []
         item = event.event
+        viewer = viewer_from_binding(binding)
+        decision = self.view_policy.decide(event, viewer)
+        if not decision.deliver:
+            return ()
+        delivery = self.delivery_policy.decide(
+            event,
+            viewer,
+            subscriber_key=(
+                f"{binding.principal.principal_id}:{binding.thread.key}"),
+        )
+        if not delivery.deliver:
+            return ()
+        coalesced = (
+            [agui_event(
+                AGUI_CUSTOM,
+                event_id=f"{common['eventId']}:coalesced",
+                cursor=str(common["cursor"]),
+                name="krelcode.coalesced",
+                value={
+                    "droppedCount": delivery.dropped_count,
+                    "eventClass": delivery.event_class.value,
+                },
+                **_event_payload(common),
+            )]
+            if delivery.dropped_count else []
+        )
+        if (
+            decision.detail is EventDetail.SUMMARY
+            and isinstance(item, (
+                ToolCallStarted,
+                ToolProgress,
+                ToolCallCompleted,
+            ))
+        ):
+            return tuple([
+                *coalesced,
+                self._summary_progress("工具执行状态已更新", common),
+            ])
         if isinstance(item, RunStarted):
             events.append(agui_event(
                 AGUI_RUN_STARTED,
@@ -318,18 +381,24 @@ class AGUIEventMapper:
             ApprovalResolved,
             UserInputResolved,
         )):
-            state = _state_for_event(event)
+            state = state_for_event(event)
             events.extend(self._snapshot(event, state, **common))
         elif isinstance(item, ApprovalRequested):
-            state = _state_for_event(event, status="waiting_approval")
+            state = state_for_event(event, status="waiting_approval")
             events.extend(self._snapshot(event, state, **common))
-            events.extend(self._a2ui(binding, event, common))
+            if decision.detail is EventDetail.FULL:
+                events.extend(self._a2ui(binding, event, common))
         elif isinstance(item, UserInputRequested):
-            state = _state_for_event(event, status="waiting_input")
+            state = state_for_event(event, status="waiting_input")
             events.extend(self._snapshot(event, state, **common))
-            events.extend(self._a2ui(binding, event, common))
+            if decision.detail is EventDetail.FULL:
+                events.extend(self._a2ui(binding, event, common))
         elif isinstance(item, SideEffectConfirmationRequired):
-            events.extend(self._a2ui(binding, event, common))
+            if decision.detail is EventDetail.FULL:
+                events.extend(self._a2ui(binding, event, common))
+            else:
+                events.append(self._summary_progress(
+                    "任务等待副作用确认", common))
         elif isinstance(item, ArtifactLifecycleChanged):
             events.append(agui_event(
                 AGUI_CUSTOM,
@@ -369,11 +438,30 @@ class AGUIEventMapper:
                     "requestId": item.request_id,
                     "scope": item.scope,
                     "taskId": item.task_id,
+                    "state": (
+                        "accepted"
+                        if isinstance(item, InterruptAcknowledged)
+                        else "requested"
+                    ),
                 },
                 **_event_payload(common),
             ))
             events.extend(self._snapshot(
-                event, _state_for_event(event), **common))
+                event, state_for_event(event), **common))
+        elif isinstance(item, ActionInterrupted):
+            events.append(agui_event(
+                AGUI_CUSTOM,
+                event_id=str(common["eventId"]),
+                cursor=str(common["cursor"]),
+                name="krelcode.control",
+                value={
+                    "requestId": item.request_id,
+                    "actionId": item.action_id,
+                    "taskPreserved": item.task_preserved,
+                    "state": "action_stopped",
+                },
+                **_event_payload(common),
+            ))
         elif isinstance(item, UsageUpdated):
             events.append(agui_event(
                 AGUI_CUSTOM,
@@ -399,7 +487,11 @@ class AGUIEventMapper:
             ))
         elif isinstance(item, RunFailed):
             events.extend(self._finish_text("", common, force_close=True))
-            message = self._redact(item.detail or item.reason)
+            message = (
+                self._redact(item.detail or item.reason)
+                if decision.detail is EventDetail.FULL
+                else "任务执行失败"
+            )
             events.extend(self._a2ui(binding, event, common))
             self._close_step(events, event)
             self._terminal_emitted = True
@@ -419,6 +511,17 @@ class AGUIEventMapper:
             self._close_step(events, event)
             self._terminal_emitted = True
             events.append(agui_event(
+                AGUI_CUSTOM,
+                event_id=f"{common['eventId']}:control",
+                cursor=str(common["cursor"]),
+                name="krelcode.control",
+                value={
+                    "state": "cancelled",
+                    "reason": self._redact(item.reason),
+                },
+                **_event_payload(common),
+            ))
+            events.append(agui_event(
                 AGUI_RUN_FINISHED,
                 event_id=str(common["eventId"]),
                 cursor=str(common["cursor"]),
@@ -429,10 +532,12 @@ class AGUIEventMapper:
                 message=self._redact(item.reason),
             ))
         elif isinstance(item, (ErrorClassified, ErrorOccurred)):
-            message = (
-                item.message if isinstance(item, ErrorClassified)
-                else item.error
-            )
+            message = "任务执行错误"
+            if decision.detail is EventDetail.FULL:
+                message = (
+                    item.message if isinstance(item, ErrorClassified)
+                    else item.error
+                )
             events.append(agui_event(
                 AGUI_CUSTOM,
                 event_id=str(common["eventId"]),
@@ -441,7 +546,19 @@ class AGUIEventMapper:
                 value={"message": self._redact(message)},
                 **_event_payload(common),
             ))
-        return tuple(events)
+        elif viewer.can_debug:
+            events.append(agui_event(
+                AGUI_CUSTOM,
+                event_id=str(common["eventId"]),
+                cursor=str(common["cursor"]),
+                name="krelcode.debug",
+                value={
+                    "eventType": event.event_type,
+                    "payload": self._redact(repr(item)),
+                },
+                **_event_payload(common),
+            ))
+        return tuple([*coalesced, *events])
 
     def finish_stream(self) -> tuple[AGUIEvent, ...]:
         events: list[AGUIEvent] = []
@@ -573,6 +690,20 @@ class AGUIEventMapper:
         text = str(value or "")
         return self.redactor.redact(text) if self.redactor else text
 
+    def _summary_progress(
+        self,
+        message: str,
+        common: Mapping[str, object],
+    ) -> AGUIEvent:
+        return agui_event(
+            AGUI_CUSTOM,
+            event_id=f"{common['eventId']}:summary",
+            cursor=str(common["cursor"]),
+            name="krelcode.progress",
+            value={"message": message},
+            **_event_payload(common),
+        )
+
 
 def _input_kind(
     action: Mapping[str, object],
@@ -589,71 +720,6 @@ def _input_kind(
     if kind == "control" or forwarded.get("control"):
         return ChannelInputKind.CONTROL
     return ChannelInputKind.MESSAGE
-
-
-def _state_for_event(
-    event: SessionEvent,
-    *,
-    status: str = "",
-) -> Mapping[str, object]:
-    item = event.event
-    state: dict[str, object] = {
-        "sequence": event.sequence,
-        "status": status or _status(item),
-    }
-    if isinstance(item, ProgressUpdated):
-        state.update({
-            "stage": item.stage,
-            "milestone": item.milestone,
-            "message": item.message,
-            "completed": item.completed,
-            "total": item.total,
-            "percent": item.percent,
-        })
-    elif isinstance(item, PlanUpdated):
-        state.update({
-            "plan": {
-                "items": list(item.items),
-                "statuses": list(item.statuses),
-                "activeIndex": item.active_index,
-                "explanation": item.explanation,
-            },
-        })
-    elif isinstance(item, TaskStateChanged):
-        state.update({
-            "status": item.state,
-            "previousStatus": item.previous_state,
-            "waitKind": item.wait_kind,
-            "resumeToken": item.resume_token,
-            "reason": item.reason,
-        })
-    elif isinstance(item, (ApprovalRequested, ApprovalResolved)):
-        state.update({
-            "requestId": item.request_id,
-            "approval": True,
-        })
-    elif isinstance(item, (UserInputRequested, UserInputResolved)):
-        state.update({
-            "requestId": item.request_id,
-            "userInput": True,
-        })
-    return state
-
-
-def _status(item: object) -> str:
-    if isinstance(item, RunStarted):
-        return "running"
-    if isinstance(item, RunFinished):
-        return "completed"
-    if isinstance(item, RunFailed):
-        return "failed"
-    if isinstance(item, RunCancelled):
-        return "cancelled"
-    if isinstance(item, ApprovalRequested):
-        return "waiting_approval"
-    if isinstance(item, UserInputRequested):
-        return "waiting_input"
-    return "running"
 
 
 def _event_id(event: SessionEvent) -> str:

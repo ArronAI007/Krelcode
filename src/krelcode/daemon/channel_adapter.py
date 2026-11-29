@@ -75,9 +75,8 @@ class DaemonChannelTaskPort(ChannelTaskPort):
         if resolved is ChannelControlAction.CANCEL:
             return await self.client.cancel(task_id)
         if resolved is ChannelControlAction.INTERRUPT_ACTION:
-            # Daemon exposes task-level cancel; action-only interrupt requires
-            # an active object-capability route and is fail-closed here.
-            return False
+            return await self.client.interrupt_action(
+                task_id, "Channel requested action interrupt")
         return False
 
     async def resolve_approval(

@@ -24,6 +24,7 @@ class FakeTaskClient:
         self.paused = []
         self.resumed = []
         self.cancelled = []
+        self.interrupted = []
         self.approvals = []
         self.user_inputs = []
 
@@ -45,6 +46,10 @@ class FakeTaskClient:
 
     async def cancel(self, task_id):
         self.cancelled.append(task_id)
+        return True
+
+    async def interrupt_action(self, task_id, reason=""):
+        self.interrupted.append((task_id, reason))
         return True
 
     async def resolve_approval(self, task_id, request_id, decision):
@@ -86,6 +91,8 @@ def test_daemon_channel_task_port_routes_controls() -> None:
         assert await port.control(task_id, ChannelControlAction.PAUSE)
         assert await port.control(task_id, ChannelControlAction.RESUME)
         assert await port.control(task_id, ChannelControlAction.CANCEL)
+        assert await port.control(
+            task_id, ChannelControlAction.INTERRUPT_ACTION)
         assert await port.resolve_approval(task_id, "approval-1", "allow")
         assert await port.resolve_user_input(
             task_id, "input-1", "answer")
@@ -100,6 +107,8 @@ def test_daemon_channel_task_port_routes_controls() -> None:
     assert client.paused == ["task-1"]
     assert client.resumed == ["task-1"]
     assert client.cancelled == ["task-1"]
+    assert client.interrupted == [
+        ("task-1", "Channel requested action interrupt")]
     assert client.approvals == [("task-1", "approval-1", "allow")]
     assert client.user_inputs == [
         ("task-1", "input-1", "answer", "submit")]

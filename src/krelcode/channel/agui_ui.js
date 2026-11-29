@@ -4,6 +4,7 @@ const state = {
   threadId: localStorage.getItem("krelcode.agui.thread") || "web-thread",
   cursor: Number(localStorage.getItem("krelcode.agui.cursor") || 0),
   activeTaskId: localStorage.getItem("krelcode.agui.task") || "",
+  recoveryMode: localStorage.getItem("krelcode.agui.recovery") || "auto",
   token: new URLSearchParams(location.search).get("token") || "",
   surfaces: new Map(),
   activeAssistant: null,
@@ -62,7 +63,9 @@ async function startRun() {
   const prompt = $("prompt").value.trim();
   if (!prompt) return;
   state.threadId = $("thread-id").value.trim() || "web-thread";
+  state.recoveryMode = $("recovery-mode").value;
   localStorage.setItem("krelcode.agui.thread", state.threadId);
+  localStorage.setItem("krelcode.agui.recovery", state.recoveryMode);
   state.activeAssistant = null;
   const runId = crypto.randomUUID ? crypto.randomUUID() : `run-${Date.now()}`;
   setConnection("running", "ok");
@@ -74,6 +77,7 @@ async function startRun() {
     state: {
       afterSequence: state.cursor,
       ...(state.activeTaskId ? { taskId: state.activeTaskId } : {}),
+      resumeMode: state.recoveryMode,
     },
     tools: [],
     context: [],
@@ -82,6 +86,7 @@ async function startRun() {
       tenantId: "local",
       afterSequence: state.cursor,
       ...(state.activeTaskId ? { taskId: state.activeTaskId } : {}),
+      resumeMode: state.recoveryMode,
     },
   });
 }
@@ -97,6 +102,7 @@ async function resumeRun() {
     state: {
       afterSequence: state.cursor,
       taskId: state.activeTaskId,
+      resumeMode: state.recoveryMode,
     },
     tools: [],
     context: [],
@@ -105,8 +111,36 @@ async function resumeRun() {
       tenantId: "local",
       afterSequence: state.cursor,
       taskId: state.activeTaskId,
+      resumeMode: state.recoveryMode,
     },
   });
+}
+
+async function sendControl(action) {
+  if (!state.activeTaskId) return;
+  const requestId = crypto.randomUUID ?
+    `control-${crypto.randomUUID()}` : `control-${Date.now()}`;
+  try {
+    const response = await fetch("/agui/control", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders(),
+      },
+      body: JSON.stringify({
+        threadId: state.threadId,
+        taskId: state.activeTaskId,
+        action,
+        requestId,
+        userId: localStorage.getItem("krelcode.agui.user") || "web-user",
+      }),
+    });
+    const body = await response.json().catch(() => ({}));
+    addEvent("CONTROL_RECEIPT", action, body);
+    if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  } catch (error) {
+    addEvent("CONTROL_ERROR", action, String(error), "error");
+  }
 }
 
 async function requestRun(input) {
@@ -171,12 +205,14 @@ function handleSSEBlock(block) {
 }
 
 function handleAGUIEvent(event) {
+  acknowledgeEvent(event);
   switch (event.type) {
     case "RUN_STARTED":
       if (event.taskId) {
         state.activeTaskId = event.taskId;
         localStorage.setItem("krelcode.agui.task", event.taskId);
       }
+      updateControls();
       setConnection("running", "ok");
       break;
     case "TEXT_MESSAGE_START":
@@ -213,9 +249,54 @@ function handleAGUIEvent(event) {
   }
 }
 
+let ackTimer = null;
+let pendingAck = null;
+
+function acknowledgeEvent(event) {
+  const taskId = event.taskId || state.activeTaskId;
+  const cursor = Number(String(event.cursor || "").split(":").pop());
+  if (!taskId || !Number.isFinite(cursor) || cursor <= 0) return;
+  pendingAck = {
+    threadId: state.threadId,
+    taskId,
+    cursor,
+    eventId: event.eventId || "",
+    userId: localStorage.getItem("krelcode.agui.user") || "web-user",
+  };
+  if (ackTimer) return;
+  ackTimer = setTimeout(flushAck, 80);
+}
+
+async function flushAck() {
+  ackTimer = null;
+  const payload = pendingAck;
+  pendingAck = null;
+  if (!payload) return;
+  try {
+    await fetch("/agui/ack", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Server replay remains safe because events carry stable eventId values.
+  }
+}
+
 function clearActiveTask() {
   state.activeTaskId = "";
   localStorage.removeItem("krelcode.agui.task");
+  updateControls();
+}
+
+function updateControls() {
+  const active = Boolean(state.activeTaskId);
+  $("resume").disabled = !active;
+  $("interrupt").disabled = !active;
+  $("cancel").disabled = !active;
 }
 
 function handleCustomEvent(event) {
@@ -402,9 +483,12 @@ async function submitA2UIAction(surface, sourceComponentId, action) {
 }
 
 $("thread-id").value = state.threadId;
+$("recovery-mode").value = state.recoveryMode;
 $("send").addEventListener("click", startRun);
 $("resume").addEventListener("click", resumeRun);
-$("resume").disabled = !state.activeTaskId;
+$("interrupt").addEventListener("click", () => sendControl("interrupt_action"));
+$("cancel").addEventListener("click", () => sendControl("cancel"));
+updateControls();
 $("prompt").addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") startRun();
 });

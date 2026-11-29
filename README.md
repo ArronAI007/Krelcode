@@ -387,6 +387,8 @@ krelcode channel agui serve --workspace /path/to/repo
 
 - `POST /agui` 接收 `RunAgentInput` 并返回 AG-UI SSE。
 - `POST /agui/action` 接收 A2UI Action，并回送审批或用户输入。
+- `POST /agui/ack` 提交客户端已确认的 Cursor。
+- `POST /agui/control` 请求 cancel / interrupt / pause / resume，并立即返回 Control Receipt。
 - `GET /agui/healthz` 返回协议和 A2UI Catalog 状态。
 - `GET /ui` 打开本地受信 A2UI 渲染器。
 
@@ -398,6 +400,38 @@ A2UI 客户端只识别 `krelcode.basic.v1` Catalog 中的 `Text`、`Card`、`Co
 AG-UI 流覆盖运行生命周期、文本、工具、状态、中断、Artifact、Usage 和错误，
 并通过稳定 Task sequence 保存恢复 Cursor。审批和用户输入以 A2UI Surface
 呈现，动作再通过 Channel/Daemon 回送当前 Task。
+
+事件视图由 `ViewerContext` 决定。`RunAgentInput.forwardedProps` 可传入：
+
+```json
+{
+  "roles": ["owner", "approver", "operator", "observer"],
+  "detailLevel": "business",
+  "resumeMode": "auto"
+}
+```
+
+生产环境角色由服务端 `[channel.agui.viewer_role_map]` 分配；
+`allow_client_requested_roles=false` 时客户端传入的 `roles/detailLevel`
+不会提权。
+
+- `observer` 只接收业务状态和等待信息，不接收 Tool 参数、Trace 或审批动作。
+- `owner`/`approver` 接收可操作审批表单，但 Tool 日志保持摘要。
+- `operator` 接收详细 Tool 事件；`operator + debug` 才接收内部调试事件。
+- State、Approval、Artifact、Interrupt 和终态事件属于 Critical，永不采样或丢弃。
+- Progress、Token、Tool Progress 和 Usage 使用时间窗口合并；被合并后会发送
+  `krelcode.coalesced` 明确标记缺口。
+- `resumeMode=snapshot` 或 backlog 超过阈值时，先返回 Task Snapshot、未决交互、
+  Artifact 和最近关键事件，再续传快照之后的新事件。
+
+Cancel/Interrupt 的顺序为：
+
+```text
+HTTP Control Receipt: accepted/interrupting
+→ krelcode.control: requested/accepted
+→ State Snapshot
+→ krelcode.control: action_stopped/cancelled
+```
 
 ## 安全说明
 

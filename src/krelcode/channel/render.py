@@ -32,6 +32,7 @@ from ..core.events import (
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEvent
 from ..session.semantic_protocol import classify_event, stable_event_id
+from .view_policy import EventDetail, EventViewPolicy, viewer_from_binding
 
 
 class ChannelEventRenderer:
@@ -43,6 +44,7 @@ class ChannelEventRenderer:
         redactor: SecretRedactor | None = None,
     ) -> None:
         self.redactor = redactor
+        self.view_policy = EventViewPolicy()
 
     def render(
         self,
@@ -50,12 +52,20 @@ class ChannelEventRenderer:
         event: SessionEvent,
     ) -> ChannelOutputEvent | None:
         classification = classify_event(event.event)
+        decision = self.view_policy.decide(
+            event, viewer_from_binding(binding))
+        if not decision.deliver:
+            return None
         if classification.visibility in {
             EventVisibility.DEBUG,
             EventVisibility.INTERNAL,
         }:
             return None
-        rendered = self._render_payload(event)
+        rendered = (
+            self._render_summary(event, classification.category)
+            if decision.detail is EventDetail.SUMMARY
+            else self._render_payload(event)
+        )
         if rendered is None:
             return None
         kind, text, payload = rendered
@@ -85,6 +95,46 @@ class ChannelEventRenderer:
             reply_to="",
             payload=self._redact_payload(payload),
         )
+
+    def _render_summary(
+        self,
+        event: SessionEvent,
+        category: object,
+    ) -> tuple[ChannelOutputKind, str, Mapping[str, object]] | None:
+        item = event.event
+        if isinstance(item, (ApprovalRequested, UserInputRequested)):
+            return ChannelOutputKind.STATE, "任务正在等待审批或用户输入", {
+                "status": "waiting",
+            }
+        if isinstance(item, (
+            ToolCallStarted,
+            ToolProgress,
+            ToolCallCompleted,
+        )):
+            return ChannelOutputKind.PROGRESS, "工具执行状态已更新", {
+                "status": "running",
+            }
+        if isinstance(item, (ErrorClassified, ErrorOccurred, RunFailed)):
+            return ChannelOutputKind.ERROR, "任务执行失败", {
+                "status": "failed",
+            }
+        if isinstance(item, ProgressUpdated):
+            return ChannelOutputKind.PROGRESS, (
+                item.message or item.milestone or item.stage or "任务进行中"
+            ), {"percent": item.percent}
+        if isinstance(item, PlanUpdated):
+            return ChannelOutputKind.PROGRESS, "执行计划已更新", {
+                "status": "plan_updated",
+            }
+        if isinstance(item, TaskStateChanged):
+            return ChannelOutputKind.STATE, (
+                item.reason or f"任务状态：{item.state}"
+            ), {"state": item.state, "wait_kind": item.wait_kind}
+        if isinstance(item, RunFinished):
+            return ChannelOutputKind.TEXT, item.final_text, {"final": True}
+        return ChannelOutputKind.STATE, "任务状态已更新", {
+            "category": str(category),
+        }
 
     def _render_payload(
         self,

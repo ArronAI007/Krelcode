@@ -432,6 +432,19 @@ max_body_bytes = 2097152
 poll_interval_seconds = 0.25
 batch_size = 500
 tenant_id = "local"
+snapshot_threshold_events = 200     # backlog 达到阈值时走 Snapshot-first
+text_interval_seconds = 0.05        # 高频 Token 合并窗口
+progress_interval_seconds = 0.5     # 业务进度合并窗口
+tool_interval_seconds = 1.0         # Tool 日志合并窗口
+usage_interval_seconds = 5.0        # Usage 采样窗口
+default_viewer_roles = ["owner"]
+default_detail_level = "business"
+allow_client_requested_roles = false # 生产环境不要让客户端自报 operator/debug
+# [channel.agui.viewer_role_map]
+# user-1 = ["operator"]
+# user-2 = ["approver"]
+# [channel.agui.viewer_detail_map]
+# user-1 = "debug"
 # bindings_path = ".krelcode/channel/bindings.json"
 # include_debug = false
 

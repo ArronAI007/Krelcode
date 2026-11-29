@@ -451,6 +451,13 @@ class DaemonAgentService:
             }
         if operation == "task.cancel":
             return {"cancelled": await agent_runtime.cancel_task(task_id)}
+        if operation == "task.interrupt_action":
+            return {
+                "interrupted": await agent_runtime.interrupt_task_action(
+                    task_id,
+                    str(params.get("reason") or ""),
+                )
+            }
         if operation == "task.pause":
             return {"paused": await agent_runtime.pause_task(task_id)}
         if operation == "task.resume":
