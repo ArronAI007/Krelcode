@@ -524,6 +524,20 @@ class ChannelTaskPort(Protocol):
     ) -> bool: ...
 
 
+class ChannelTaskEventPort(ChannelTaskPort, Protocol):
+    """A Channel task port with durable event replay and state inspection."""
+
+    async def events(
+        self,
+        task_id: str,
+        *,
+        after_sequence: int = 0,
+        limit: int = 1_000,
+    ) -> Sequence[Mapping[str, object]]: ...
+
+    async def inspect(self, task_id: str) -> Mapping[str, object]: ...
+
+
 class ChannelDeliveryPort(Protocol):
     async def deliver(
         self,
@@ -569,5 +583,6 @@ __all__ = [
     "ChannelOutputKind",
     "ChannelPolicy",
     "ChannelTaskPort",
+    "ChannelTaskEventPort",
     "ChannelThreadRef",
 ]

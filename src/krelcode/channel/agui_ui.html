@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Krelcode AG-UI / A2UI</title>
+  <link rel="stylesheet" href="/ui/agui.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="header">
+      <div>
+        <p class="eyebrow">AG-UI + A2UI</p>
+        <h1>Krelcode Agent Interaction</h1>
+      </div>
+      <span id="connection" class="pill">idle</span>
+    </header>
+
+    <section class="composer">
+      <label>
+        Thread ID
+        <input id="thread-id" autocomplete="off" value="web-thread">
+      </label>
+      <label class="prompt-label">
+        Task
+        <textarea id="prompt" rows="3" placeholder="描述要让 Krelcode 完成的任务"></textarea>
+      </label>
+      <div class="actions">
+        <button id="send" type="button">开始任务</button>
+        <button id="resume" type="button" class="secondary">恢复任务</button>
+      </div>
+    </section>
+
+    <div class="layout">
+      <section class="panel">
+        <div class="panel-title">
+          <h2>Interaction Stream</h2>
+          <button id="clear" type="button" class="ghost">清空</button>
+        </div>
+        <div id="timeline" class="timeline"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-title">
+          <h2>A2UI Surface</h2>
+          <span class="muted">trusted catalog only</span>
+        </div>
+        <div id="surfaces" class="surfaces"></div>
+      </section>
+    </div>
+  </main>
+  <script src="/ui/agui.js"></script>
+</body>
+</html>

@@ -164,10 +164,22 @@ def _run_daemon(args: argparse.Namespace) -> int:
 
 
 def _run_channel(args: argparse.Namespace) -> int:
+    action = (args.action or "").strip().lower()
     try:
-        from krelcode.bootstrap.composition.channel import run_feishu_channel
+        if action == "feishu":
+            from krelcode.bootstrap.composition.channel import run_feishu_channel
 
-        return run_feishu_channel(args)
+            return run_feishu_channel(args)
+        if action == "agui":
+            from krelcode.bootstrap.composition.agui import run_agui_channel
+
+            return run_agui_channel(args)
+        print(
+            "用法: krelcode channel feishu serve | "
+            "krelcode channel agui serve",
+            file=sys.stderr,
+        )
+        return 2
     except KeyboardInterrupt:
         return 130
     except (ConfigError, RuntimeError, ValueError, OSError) as exc:

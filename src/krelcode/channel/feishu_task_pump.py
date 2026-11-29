@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Callable, Mapping, Optional, Protocol, Sequence
+from typing import Callable, Mapping, Optional, Protocol
 
 from ..contracts.channel import (
     ChannelBinding,
     ChannelDeliveryPort,
     ChannelDeliveryReceipt,
-    ChannelTaskPort,
+    ChannelTaskEventPort,
 )
 from ..core.events import (
     RunCancelled,
@@ -33,16 +33,8 @@ TERMINAL_TASK_STATUSES = {
 }
 
 
-class FeishuTaskEventPort(ChannelTaskPort, Protocol):
-    async def events(
-        self,
-        task_id: str,
-        *,
-        after_sequence: int = 0,
-        limit: int = 1_000,
-    ) -> Sequence[Mapping[str, object]]: ...
-
-    async def inspect(self, task_id: str) -> Mapping[str, object]: ...
+class FeishuTaskEventPort(ChannelTaskEventPort, Protocol):
+    pass
 
 
 class FeishuTaskEventPump:

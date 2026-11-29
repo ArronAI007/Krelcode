@@ -368,6 +368,37 @@ krelcode channel feishu serve --workspace /path/to/repo
 `GET /healthz` 可用于健康检查。未配置 allowlist 时 Gateway 会拒绝启动；
 身份映射与租户边界默认 fail-closed。
 
+## AG-UI 与 A2UI
+
+Krelcode 提供 AG-UI SSE Gateway，并通过 AG-UI `CUSTOM` 事件携带受信 A2UI
+声明式 Surface：
+
+```toml
+[channel.agui]
+host = "127.0.0.1"
+port = 8788
+path = "/agui"
+```
+
+```bash
+export KRELCODE_AGUI_TOKEN="optional-local-token"
+krelcode channel agui serve --workspace /path/to/repo
+```
+
+- `POST /agui` 接收 `RunAgentInput` 并返回 AG-UI SSE。
+- `POST /agui/action` 接收 A2UI Action，并回送审批或用户输入。
+- `GET /agui/healthz` 返回协议和 A2UI Catalog 状态。
+- `GET /ui` 打开本地受信 A2UI 渲染器。
+
+A2UI 客户端只识别 `krelcode.basic.v1` Catalog 中的 `Text`、`Card`、`Column`、
+`Row`、`List`、`Button`、`TextField`、`ChoicePicker`、`Divider` 和 `Badge`。
+未知组件、HTML/脚本属性和未注册 Catalog 会被拒绝；渲染器使用
+`textContent` 与固定 DOM 构造器，不执行模型生成的任意代码。
+
+AG-UI 流覆盖运行生命周期、文本、工具、状态、中断、Artifact、Usage 和错误，
+并通过稳定 Task sequence 保存恢复 Cursor。审批和用户输入以 A2UI Surface
+呈现，动作再通过 Channel/Daemon 回送当前 Task。
+
 ## 安全说明
 
 Krelcode 默认采用最小授权原则：

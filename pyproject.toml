@@ -40,7 +40,15 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-krelcode = ["builtin_skills/**/SKILL.md", "webui/static/*.html", "webui/static/*.css", "webui/static/*.js"]
+krelcode = [
+    "builtin_skills/**/SKILL.md",
+    "channel/agui_ui.html",
+    "channel/agui_ui.css",
+    "channel/agui_ui.js",
+    "webui/static/*.html",
+    "webui/static/*.css",
+    "webui/static/*.js",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

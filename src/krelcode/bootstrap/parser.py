@@ -147,6 +147,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="channel feishu：允许的 Feishu open_id（可重复）")
     p.add_argument("--feishu-allowed-chat", action="append", default=None,
                    help="channel feishu：允许的 Feishu chat_id（可重复）")
+    p.add_argument("--agui-host", default=None,
+                   help="channel agui：AG-UI SSE 监听地址")
+    p.add_argument("--agui-port", type=int, default=None,
+                   help="channel agui：AG-UI SSE 监听端口")
+    p.add_argument("--agui-path", default=None,
+                   help="channel agui：AG-UI Run 输入路径")
+    p.add_argument("--agui-token", default=None,
+                   help="channel agui：Bearer/query 访问令牌（优先环境变量）")
+    p.add_argument("--agui-bindings-path", default=None,
+                   help="channel agui：Channel Binding 与恢复 Cursor 文件")
     p.add_argument("--wait", type=float, default=0.0,
                    help="jobs output：等待新输出的秒数")
     p.add_argument("--isolated", action="store_true",

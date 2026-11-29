@@ -23,6 +23,7 @@ krelcode [子命令] [选项]
 | `auth login|status|logout` | OIDC Authorization Code + PKCE 登录、状态和退出 | `--issuer`、`--client-id`、`--redirect-uri`、`--token-dir`、`--no-open-browser`、`--allow-http-issuer` |
 | `telemetry status|enable [local\|remote]|disable|summary|export|clear|send` | 隐私优先的显式 opt-in 遥测；默认 off，项目配置不能静默开启 | `--telemetry-output`、`--telemetry-endpoint`、`--telemetry-sample-rate` |
 | `channel feishu serve` | 启动飞书 Webhook Gateway；自动提交 Daemon Task、轮询事件并回传消息 | `--channel-host`、`--channel-port`、`--channel-path`、`--channel-state-path`、`--feishu-app-id`、`--feishu-app-secret`、`--feishu-verification-token`、`--feishu-encrypt-key`、`--feishu-allowed-user`、`--feishu-allowed-chat` |
+| `channel agui serve` | 启动 AG-UI SSE Gateway 与受信 A2UI 客户端；支持双向交互、审批和恢复 Cursor | `--agui-host`、`--agui-port`、`--agui-path`、`--agui-token`、`--agui-bindings-path` |
 
 ### 通用旗标
 
@@ -92,6 +93,11 @@ krelcode [子命令] [选项]
 | `--feishu-encrypt-key <key>` | 配置/env | 飞书事件 Encrypt Key；设置后强制校验回调签名并解密事件 |
 | `--feishu-allowed-user <open_id>` | — | 允许触发 Agent 的飞书用户 open_id，可重复 |
 | `--feishu-allowed-chat <chat_id>` | — | 允许触发 Agent 的飞书会话 chat_id，可重复 |
+| `--agui-host <地址>` | `127.0.0.1` | AG-UI SSE 监听地址；非 loopback 地址必须同时配置访问令牌 |
+| `--agui-port <端口>` | `8788` | AG-UI Gateway 监听端口 |
+| `--agui-path <路径>` | `/agui` | AG-UI Run 输入与 SSE 输出路径 |
+| `--agui-token <token>` | 配置/env | AG-UI API Bearer/query token；推荐使用环境变量 |
+| `--agui-bindings-path <路径>` | `.krelcode/channel/bindings.json` | AG-UI Thread/Task Binding 与恢复 Cursor 文件 |
 | `--isolated` | — | 在独立 git worktree 中运行子代理 |
 | `--fork-context` | — | 子代理继承指令与筛选 Memory，但不继承完整父历史 |
 | `--memory-mode off\|suggest\|auto` | 配置/`suggest` | Auto Memory：关闭；候选等待审核；高置信无冲突候选自动写入 |
@@ -416,6 +422,18 @@ allowed_user_ids = ["ou_xxx"]        # 至少配置 user/chat allowlist 之一
 # poll_interval_seconds = 0.5
 # batch_size = 500
 # retry_delays = [1, 2, 5, 10, 30]
+
+[channel.agui]                       # krelcode channel agui serve
+host = "127.0.0.1"
+port = 8788
+path = "/agui"
+# access_token = "优先使用 KRELCODE_AGUI_TOKEN"
+max_body_bytes = 2097152
+poll_interval_seconds = 0.25
+batch_size = 500
+tenant_id = "local"
+# bindings_path = ".krelcode/channel/bindings.json"
+# include_debug = false
 
 [telemetry]                          # 默认关闭；此处 mode 不授予 consent
 # mode = "local"                     # 仅保留供说明；项目配置不能开启遥测
@@ -941,6 +959,7 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 | `KRELCODE_FEISHU_APP_SECRET` | 飞书 Gateway App Secret；不写入日志或状态 |
 | `KRELCODE_FEISHU_VERIFICATION_TOKEN` | 飞书事件 Verification Token |
 | `KRELCODE_FEISHU_ENCRYPT_KEY` | 飞书事件 Encrypt Key；同时用于 AES 解密和回调签名校验 |
+| `KRELCODE_AGUI_TOKEN` | AG-UI Gateway 的 Bearer/query 访问令牌；非 loopback 监听时必需 |
 | `NO_COLOR` | 设置后禁用全部 ANSI 颜色 |
 
 ## 5. 工作区状态目录（`.krelcode/`，对 LLM 写保护）
