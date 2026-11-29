@@ -310,6 +310,16 @@ class DaemonSubagentManager:
             lines.append(line)
         return lines
 
+    def active_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(
+            str(record.get("agent_id") or record.get("id") or "")
+            for record in self._sync_list()
+            if str(record.get("status") or "") in {
+                "running", "queued", "paused",
+            }
+            and (record.get("agent_id") or record.get("id"))
+        ))
+
     def definition_lines(self) -> List[str]:
         try:
             data = self.client._request_sync("agent.definitions", {}, timeout=10.0)

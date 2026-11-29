@@ -247,6 +247,21 @@ class SecurityDecisionRecorded(AgentEvent):
 
 
 @dataclass(frozen=True)
+class SideEffectConfirmationRequired(AgentEvent):
+    """An interrupted or unknown side effect must be confirmed before replay."""
+
+    effect_id: str
+    task_id: str = ""
+    action_id: str = ""
+    tool_call_id: str = ""
+    kind: str = ""
+    resource: str = ""
+    status: str = "unknown"
+    reason: str = ""
+    evidence: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class AcceptanceEvaluated(AgentEvent):
     """Final acceptance evidence for the current application request."""
 

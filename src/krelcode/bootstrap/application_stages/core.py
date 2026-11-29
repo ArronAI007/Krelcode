@@ -11,6 +11,7 @@ from typing import Optional, Sequence, cast
 
 from ... import __version__
 from ...agent.turn.runtime import AgentRuntime
+from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...application.acceptance import DefaultAcceptanceEvaluator
 from ...capabilities import CapabilityRegistry
 from ...config import load_config_layers
@@ -45,6 +46,8 @@ from ...runtime.execution import LocalRuntimeResourceRegistry, LocalTaskRuntime
 from ...runtime.environment import LocalEnvironmentProvisioner
 from ...session.memory import MemoryStore
 from ...session.task_recovery import SessionTaskRecoveryVerifier
+from ...session.continuation import SessionContinuationAdapter
+from ...session.recovery_resources import RuntimeResourceInventory
 from ...skills import SkillManager
 from ...agent.turn.runtime_services import MCPServicePort, RuntimeServiceBinderPort
 from ...safety.sandbox import ExecutionSandbox, SandboxError
@@ -305,6 +308,12 @@ async def build_core_services(
         retry_on_failure=bool(runtime_config.get("retry_on_failure", False)),
         retry_on_timeout=bool(runtime_config.get("retry_on_timeout", False)),
     )
+    inventory = RuntimeResourceInventory(
+        shell_jobs=loop.tool_context.shell_jobs,
+        subagents=subagents,
+        mcp=supervisor,
+        browser=loop.browser_runtime,
+    )
     runtime = AgentRuntime(
         loop,
         subagents=subagents,
@@ -324,7 +333,8 @@ async def build_core_services(
                 if runtime_config.get("default_timeout_seconds") is not None
                 else None
             ),
-            recovery_verifier=SessionTaskRecoveryVerifier(loop),
+            recovery_verifier=SessionTaskRecoveryVerifier(
+                loop, resource_verifier=inventory.verify),
         ),
         resource_registry=LocalRuntimeResourceRegistry(),
         strict_application_request=True,
@@ -335,6 +345,12 @@ async def build_core_services(
     )
     if runtime.task_runtime is None:
         raise BuildStageError("AgentRuntime 未配置 task runtime")
+    continuation = SessionContinuationAdapter(
+        cast(CheckpointLoopPort, loop),
+        task_runtime=runtime.task_runtime,
+        active_resource_provider=inventory.active_ids,
+    )
+    runtime.set_continuation(continuation)
     agent_gateway = install_agent_gateway(
         loop,
         runtime.task_runtime,

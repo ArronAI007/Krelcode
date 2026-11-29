@@ -10,6 +10,7 @@ from krelcode.core.redact import SecretRedactor
 
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from ...agent.turn.runtime import AgentRuntime
+from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...agent.turn.runtime_services import MCPServicePort
 from ...capabilities import CapabilityRegistry
 from ...contracts.runtime import RuntimeSandboxBinding
@@ -23,6 +24,7 @@ from ...safety.sandbox import ExecutionSandbox
 from ...skills import SkillManager
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
+from ...session.recovery_resources import RuntimeResourceInventory
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
 from .gateways import install_agent_gateway, install_mcp_gateway
@@ -102,17 +104,25 @@ async def build_daemon_agent_runtime(
             "lsp",
             lsp.close,
         ))
+    inventory = RuntimeResourceInventory(
+        shell_jobs=loop.tool_context.shell_jobs,
+        subagents=agents,
+        mcp=supervisor,
+        browser=loop.browser_runtime,
+    )
     task_runtime = LocalTaskRuntime(
         state_path=(
             request.workspace_root
             / ".krelcode" / "runtime" / "daemon-tasks.json"
         ),
-        recovery_verifier=SessionTaskRecoveryVerifier(loop),
+        recovery_verifier=SessionTaskRecoveryVerifier(
+            loop, resource_verifier=inventory.verify),
         redactor=redactor,
     )
     continuation = SessionContinuationAdapter(
-        loop,
+        cast(CheckpointLoopPort, loop),
         task_runtime=task_runtime,
+        active_resource_provider=inventory.active_ids,
     )
     sandbox = loop.services.core.tool_context.sandbox
     sandbox_binding = RuntimeSandboxBinding()

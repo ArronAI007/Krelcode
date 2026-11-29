@@ -211,6 +211,9 @@ class BrowserRuntimeServicePort(Protocol):
     @property
     def capabilities(self) -> Collection[str]: ...
 
+    @property
+    def session_ids(self) -> tuple[str, ...]: ...
+
 
 class OutputStyleEntryServicePort(Protocol):
     name: str

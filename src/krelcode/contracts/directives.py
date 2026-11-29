@@ -19,6 +19,7 @@ class DirectiveKind(str, Enum):
     NARROW_SCOPE = "narrow_scope"
     CHANGE_PRIORITY = "change_priority"
     STOP_ACTION = "stop_action"
+    PAUSE_TASK = "pause_task"
     REPLACE_PLAN = "replace_plan"
     CANCEL_TASK = "cancel_task"
 
@@ -304,6 +305,7 @@ def directive_from_text(
         affects_acceptance=resolved_kind in {
             DirectiveKind.NARROW_SCOPE,
             DirectiveKind.REPLACE_PLAN,
+            DirectiveKind.PAUSE_TASK,
             DirectiveKind.CANCEL_TASK,
         },
     )

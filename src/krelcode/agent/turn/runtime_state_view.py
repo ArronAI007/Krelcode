@@ -105,6 +105,7 @@ if TYPE_CHECKING:
     from krelcode.contracts.agent import AgentContract
     from krelcode.contracts.loop import Observation
     from .loop_state import AgentLoopStateMachine
+    from .steering_queue import SteeringQueue
     from .budget import BudgetLedger
     from krelcode.contracts.acceptance import AcceptanceResult
     from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, TurnAbortSignal
@@ -353,11 +354,11 @@ class RuntimeStateView:
         self.runtime_state.turn.budget_ledger = value
 
     @property
-    def steering_queue(self) -> asyncio.Queue[SteeringInput | str]:
+    def steering_queue(self) -> "SteeringQueue":
         return self.runtime_state.turn.steering_queue
 
     @steering_queue.setter
-    def steering_queue(self, value: asyncio.Queue[SteeringInput | str]) -> None:
+    def steering_queue(self, value: "SteeringQueue") -> None:
         self.runtime_state.turn.steering_queue = value
 
     @property

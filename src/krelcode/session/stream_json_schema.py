@@ -136,6 +136,8 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "action": {"type": "string"},
     "scope": {"type": "string"},
     "kind": {"type": "string"},
+    "effect_id": {"type": "string"},
+    "resource": {"type": "string"},
     "checkpoint_id": {"type": "string"},
     "summary_digest": {"type": "string"},
     "strategy": {"type": "string"},
@@ -340,6 +342,10 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
     ("directive", "applied"): _event(
         "directive", "applied", "directive_id", "kind", "status",
         "plan_revision_id", "requires_reapproval", "evidence"),
+    ("side_effect", "confirmation_required"): _event(
+        "side_effect", "confirmation_required", "effect_id", "task_id",
+        "action_id", "tool_call_id", "kind", "resource", "status",
+        "reason", "evidence"),
     ("plan", "updated"): _event(
         "plan", "updated", "items", "active_index", "statuses", "explanation",
         optional=("plan_control",)),

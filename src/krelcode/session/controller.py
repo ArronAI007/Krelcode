@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, cast, Optional, Sequence
 
 from ..agent.turn.loop import AgentLoop
+from ..agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ..agent.turn.planning import PlanControlPolicy
 from ..agent.turn.runtime import AgentRuntime
 from ..agent.turn.query import QuerySession
@@ -24,6 +25,7 @@ from ..contracts.tool import CommandDescriptor, ToolResult, ToolServices
 from ..core.messages import ImageRef, SteeringInput
 from .compact_checkpoint import CompactCheckpointStore
 from .continuation import SessionContinuationAdapter
+from .recovery_resources import RuntimeResourceInventory
 from .lifecycle import SessionLifecycle
 from .rewind import RewindCoordinator
 from .runtime_ports import CheckpointPort
@@ -102,12 +104,17 @@ class SessionController:
             self.loop = runtime
         self.session_path = session_path
         self.sessions_dir = sessions_dir
-        self.continuation = SessionContinuationAdapter(
-            self.loop,
-            context_checkpoints=self.loop.services.context.checkpoint,
-            compact_checkpoints=self.loop.services.context.compact_checkpoint,
-            memory_store=self.loop.services.session.memory,
-            task_runtime=self.runtime.task_runtime,
+        existing_continuation = self.runtime.query_engine.continuation
+        self.continuation = (
+            existing_continuation
+            if isinstance(existing_continuation, SessionContinuationAdapter)
+            else SessionContinuationAdapter(
+                cast(CheckpointLoopPort, self.loop),
+                context_checkpoints=self.loop.services.context.checkpoint,
+                compact_checkpoints=self.loop.services.context.compact_checkpoint,
+                memory_store=self.loop.services.session.memory,
+                task_runtime=self.runtime.task_runtime,
+            )
         )
         self.runtime.set_continuation(self.continuation)
         self.session_lifecycle = SessionLifecycle(
@@ -131,6 +138,12 @@ class SessionController:
         self.usage = usage
         self.model_switch = model_switch
         self.jobs = jobs if jobs is not None else self.runtime.shell_jobs
+        self.continuation.active_resource_provider = RuntimeResourceInventory(
+            shell_jobs=self.jobs,
+            subagents=self.subagents,
+            mcp=self.mcp_supervisor,
+            browser=self.loop.browser_runtime,
+        ).active_ids
         self.skills = skills
         self.skills_reload = skills_reload
         self.plugins = (

@@ -17,6 +17,7 @@ from ..core.events import (
     MiddlewareEvaluated,
     PlanUpdated,
     RecoveryDecided,
+    SideEffectConfirmationRequired,
     UserSteered,
 )
 
@@ -158,6 +159,20 @@ def extended_runtime_payload(event: AgentEvent) -> Dict[str, Any] | None:
         if event.plan_control:
             payload["plan_control"] = dict(event.plan_control)
         return payload
+    if isinstance(event, SideEffectConfirmationRequired):
+        return {
+            "type": "side_effect",
+            "subtype": "confirmation_required",
+            "effect_id": event.effect_id,
+            "task_id": event.task_id,
+            "action_id": event.action_id,
+            "tool_call_id": event.tool_call_id,
+            "kind": event.kind,
+            "resource": event.resource,
+            "status": event.status,
+            "reason": event.reason,
+            "evidence": dict(event.evidence),
+        }
     return None
 
 

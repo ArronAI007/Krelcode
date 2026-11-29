@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
-from typing import Callable, Mapping, Optional, cast
+from typing import Any, Callable, Mapping, Optional, Sequence, cast
 
 from ..agent.context.context_checkpoint import (
     ContextCheckpoint,
@@ -29,8 +30,10 @@ from ..contracts.state import StateCheckpointBundle, StateCheckpointStorePort
 from ..contracts.task_lifecycle import TaskContinuation
 from ..contracts.directives import TaskDirective
 from ..contracts.directives import DirectiveStatus
-from ..core.messages import SteeringInput
+from ..contracts.plan import PlanControl, PlanNodeStatus
+from ..core.messages import Message, SteeringInput
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
+from ..agent.turn.steering_runtime import project_recovery_directives
 from .restore import refresh_skill_system_prompt, restore_session
 from .state_checkpoint import LocalStateCheckpointStore
 
@@ -51,6 +54,9 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         memory_store: Optional[MemoryStorePort] = None,
         task_runtime: Optional[RuntimeTaskRuntimePort] = None,
         state_checkpoints: Optional[StateCheckpointStorePort] = None,
+        active_resource_provider: Optional[
+            Callable[[], Sequence[str]]
+        ] = None,
     ) -> None:
         self.loop = loop
         services = loop.services
@@ -60,6 +66,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             compact_checkpoints or services.context.compact_checkpoint)
         self.memory_store = memory_store or services.session.memory
         self.task_runtime = task_runtime
+        self.active_resource_provider = active_resource_provider
         self.state_checkpoints = (
             state_checkpoints
             or LocalStateCheckpointStore(
@@ -73,6 +80,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         checkpoint: RuntimeCheckpointRef,
         *,
         refresh_skills: bool = True,
+        continuation: Optional[TaskContinuation] = None,
     ) -> RuntimeContinuationResult:
         restored_checkpoint = self._load(checkpoint)
         if restored_checkpoint is None:
@@ -87,9 +95,12 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         if refresh_skills:
             refresh_skill_system_prompt(self.loop)
         task_state = self._record_applied(checkpoint)
-        continuation = self._continuation(
+        restored_continuation = self._continuation(
             checkpoint, result, task_state)
-        self._requeue_pending_directives(continuation)
+        restored_continuation = self._merge_recovery_continuation(
+            restored_continuation, continuation)
+        self._restore_applied_directives(restored_continuation)
+        self._requeue_pending_directives(restored_continuation)
         record_continuation = (
             getattr(self.task_runtime, "record_continuation", None)
             if self.task_runtime is not None else None
@@ -97,16 +108,16 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         if checkpoint.task_id and callable(record_continuation):
             try:
                 task_state = record_continuation(
-                    checkpoint.task_id, continuation)
+                    checkpoint.task_id, restored_continuation)
             except KeyError:
                 pass
         bundle = self._save_state_bundle(
-            checkpoint, result, task_state, continuation)
+            checkpoint, result, task_state, restored_continuation)
         return RuntimeContinuationResult(
             checkpoint_id=result.checkpoint_id,
             session_id=result.session_id,
             turn_id=result.turn_id,
-            history_messages=result.history_messages,
+            history_messages=len(self.loop.history),
             compact_checkpoint_id=result.compact_checkpoint_id,
             working_context_entries=result.working_context_entries,
             stale_files=result.integrity.stale,
@@ -114,7 +125,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             workspace_refresh_pending=result.workspace_refresh_pending,
             state=task_state,
             state_bundle_id=bundle.bundle_id if bundle is not None else "",
-            continuation=continuation,
+            continuation=restored_continuation,
         )
 
     def resume_session(
@@ -135,8 +146,10 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                 turn_id=restored.turn_id,
             )
             task_state = self._record_applied(checkpoint)
-            continuation = self._continuation(
+            continuation = project_recovery_directives(self._continuation(
                 checkpoint, restored, task_state)
+            )
+            self._restore_applied_directives(continuation)
             self._requeue_pending_directives(continuation)
             record_continuation = (
                 getattr(self.task_runtime, "record_continuation", None)
@@ -418,6 +431,11 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                 if getattr(item.status, "value", item.status)
                 in {"pending", "unknown"}
             )
+        if self.active_resource_provider is not None:
+            active_resources.extend(
+                str(item) for item in self.active_resource_provider()
+                if str(item).strip()
+            )
         budget = None
         ledger = self.loop.budget_ledger
         if ledger is not None and hasattr(ledger, "remaining_task_budget"):
@@ -546,6 +564,77 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                 objective="")
         return TaskContinuation(objective="")
 
+    def _merge_recovery_continuation(
+        self,
+        restored: TaskContinuation,
+        projected: Optional[TaskContinuation],
+    ) -> TaskContinuation:
+        if projected is None:
+            return restored
+        return replace(
+            restored,
+            plan=dict(projected.plan) or dict(restored.plan),
+            directives=(
+                tuple(projected.directives)
+                or tuple(restored.directives)),
+            metadata={
+                **dict(restored.metadata),
+                **dict(projected.metadata),
+            },
+        )
+
+    def _restore_applied_directives(
+        self,
+        continuation: TaskContinuation,
+    ) -> None:
+        store = cast(Any, self.loop.working_context_store)
+        snapshot = store.snapshot()
+        existing_ids = {
+            _directive_id_from_metadata(entry.metadata)
+            for entry in snapshot.entries
+            if entry.kind == "task_directive"
+        }
+        history_text = "\n".join(
+            str(message.content or "")
+            for message in self.loop.history[-40:]
+            if message.role == "user"
+        )
+        for raw in continuation.directives:
+            directive = TaskDirective.from_mapping(raw)
+            if directive.status is not DirectiveStatus.APPLIED:
+                continue
+            if directive.directive_id not in existing_ids:
+                store.upsert(
+                    "task_directive",
+                    directive.text,
+                    id=directive.directive_id,
+                    source="recovery",
+                    status="active",
+                    metadata={"directive": directive.to_dict()},
+                )
+            if directive.text not in history_text:
+                self.loop.history.append(Message.user(
+                    f"[恢复的任务指令] {directive.text}",
+                    images=list(directive.images) or None,
+                ))
+                history_text += "\n" + directive.text
+        projected_ids = continuation.metadata.get(
+            "recovery_projected_directive_ids")
+        if not projected_ids or not continuation.plan:
+            return
+        control = PlanControl.from_mapping(continuation.plan)
+        self.loop.tool_context = replace(
+            self.loop.tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
+        store.record_plan(
+            tuple(node.objective for node in control.nodes),
+            tuple(PlanNodeStatus(node.status).value for node in control.nodes),
+            active_index=-1,
+            explanation="recovery:projected_steering",
+        )
+
     def _requeue_pending_directives(
         self,
         continuation: TaskContinuation,
@@ -577,6 +666,13 @@ def _plan_next_steps(plan: Mapping[str, object]) -> tuple[str, ...]:
         }:
             steps.append(objective)
     return tuple(steps[:12])
+
+
+def _directive_id_from_metadata(metadata: Mapping[str, object]) -> str:
+    raw = metadata.get("directive")
+    if not isinstance(raw, Mapping):
+        return ""
+    return str(raw.get("directive_id") or "")
 
 
 __all__ = ["SessionContinuationAdapter", "SessionContinuationError"]

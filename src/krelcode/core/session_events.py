@@ -54,6 +54,7 @@ from .events import (
     RunFailed,
     RunStarted,
     SecurityDecisionRecorded,
+    SideEffectConfirmationRequired,
     ShellJobFinished,
     ShellJobOutput,
     ShellJobStarted,
@@ -124,6 +125,7 @@ SessionEventPayload: TypeAlias = (
     | AcceptanceEvaluated
     | PermissionDenied
     | SecurityDecisionRecorded
+    | SideEffectConfirmationRequired
     | ContextMicrocompacted
     | ContextCompressed
     | ContextCheckpointCreated
@@ -182,6 +184,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     AcceptanceEvaluated: SessionEventKind.RUN,
     PermissionDenied: SessionEventKind.PERMISSION,
     SecurityDecisionRecorded: SessionEventKind.PERMISSION,
+    SideEffectConfirmationRequired: SessionEventKind.PERMISSION,
     ContextMicrocompacted: SessionEventKind.CONTEXT,
     ContextCompressed: SessionEventKind.CONTEXT,
     ContextCheckpointCreated: SessionEventKind.CONTEXT,

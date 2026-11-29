@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from typing import Any, Optional, Protocol
+from typing import Any, Mapping, Optional, Protocol
 
 from ...contracts.directives import (
     DirectiveApplication,
@@ -14,6 +14,7 @@ from ...contracts.directives import (
     TaskDirective,
 )
 from ...contracts.tool import ToolContext
+from ...contracts.task_lifecycle import TaskContinuation
 from ...contracts.plan import (
     PlanApprovalStatus,
     PlanControl,
@@ -30,6 +31,68 @@ STEERING_PREFIX = "[用户插话] "
 class _SteeringHost(Protocol):
     _turn_tool_context: ToolContext
     working_context_store: object
+
+
+def project_recovery_directives(
+    continuation: TaskContinuation,
+) -> TaskContinuation:
+    """Apply pending steering to the authoritative pre-restore task state."""
+    control = (
+        PlanControl.from_mapping(continuation.plan)
+        if continuation.plan else None
+    )
+    records: list[Mapping[str, object]] = []
+    projected_ids: list[str] = []
+    unresolved_control_ids: list[str] = []
+    directives = [
+        TaskDirective.from_mapping(raw)
+        for raw in continuation.directives
+    ]
+    directives.sort(key=lambda item: (
+        -_priority_rank(item.priority),
+        item.sequence,
+        item.created_at,
+    ))
+    for directive in directives:
+        record = directive.to_dict()
+        if directive.status is not DirectiveStatus.PENDING:
+            records.append(record)
+            continue
+        kind = DirectiveKind(directive.kind)
+        if kind in {DirectiveKind.PAUSE_TASK, DirectiveKind.CANCEL_TASK}:
+            unresolved_control_ids.append(directive.directive_id)
+            records.append(record)
+            continue
+        revised = _revise_plan(control, directive)
+        if revised is not None:
+            control = revised
+        application = DirectiveApplication(
+            directive_id=directive.directive_id,
+            status=DirectiveStatus.APPLIED,
+            plan_revision_id=(
+                control.revision.revision_id if control is not None else ""),
+            requires_reapproval=directive.requires_reapproval,
+            evidence={
+                "recovered_before_context_restore": True,
+                "kind": kind.value,
+                "priority": DirectivePriority(directive.priority).value,
+                "target_plan_node_ids": list(
+                    directive.target_plan_node_ids),
+            },
+        )
+        record["status"] = DirectiveStatus.APPLIED.value
+        record["application"] = application.to_dict()
+        records.append(record)
+        projected_ids.append(directive.directive_id)
+    metadata = dict(continuation.metadata)
+    metadata["recovery_projected_directive_ids"] = projected_ids
+    metadata["recovery_unresolved_control_ids"] = unresolved_control_ids
+    return replace(
+        continuation,
+        plan=control.as_dict() if control is not None else continuation.plan,
+        directives=tuple(records),
+        metadata=metadata,
+    )
 
 
 def apply_task_directive(
@@ -148,6 +211,14 @@ def _revise_plan(
     )
 
 
+def _priority_rank(priority: DirectivePriority | str) -> int:
+    return {
+        DirectivePriority.URGENT: 3,
+        DirectivePriority.HIGH: 2,
+        DirectivePriority.NORMAL: 1,
+    }[DirectivePriority(priority)]
+
+
 def _record_plan(
     host: _SteeringHost,
     control: PlanControl,
@@ -190,4 +261,8 @@ def _record_directive(
     )
 
 
-__all__ = ["apply_task_directive", "consume_steering_queue"]
+__all__ = [
+    "apply_task_directive",
+    "consume_steering_queue",
+    "project_recovery_directives",
+]

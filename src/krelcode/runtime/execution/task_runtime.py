@@ -31,7 +31,6 @@ from krelcode.contracts.task_lifecycle import (
     SideEffectStatus,
     TaskErrorClass,
     TaskErrorInfo,
-    TaskRecoveryCheck, TaskRecoveryDecision,
     TaskRecoveryVerifierPort,
     TaskResultLocation,
     classify_task_error,
@@ -45,7 +44,11 @@ from .task_state_store import (
 from .task_events import LocalTaskEventJournal
 from .task_errors import RuntimeSideEffectRecoveryRequired, RuntimeTaskConflict, RuntimeTaskRecoveryBlocked, RuntimeTaskTimeout
 from .task_handle import LocalRuntimeTaskHandle
-from .task_state_control import TaskStateControlMixin, unsafe_checkpoint_recovery
+from .task_state_control import TaskStateControlMixin
+from .recovery_control import (
+    commit_recovery_continuation,
+    prepare_and_verify_recovery,
+)
 from .task_identity import task_request_digest
 
 class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
@@ -217,8 +220,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         }:
             raise RuntimeError(
                 f"只有 interrupted/paused task 可恢复，当前为 {state.status.value}")
-        decision = await self._verify_recovery(task_id, task, state)
+        decision = await prepare_and_verify_recovery(
+            self,
+            task_id, task, state, executor)
         if not decision.allowed:
+            state = commit_recovery_continuation(
+                self,
+                task_id, state, decision.continuation)
             self._states[task_id] = replace(
                 state,
                 recovery_decision=decision,
@@ -227,6 +235,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             )
             self._persist()
             raise RuntimeTaskRecoveryBlocked(decision)
+        state = commit_recovery_continuation(
+            self,
+            task_id, state, decision.continuation)
         self._executors[task_id] = executor
         self._reset_completion(task_id)
         self._states[task_id] = replace(
@@ -290,8 +301,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         executor = self._executors.get(task_id)
         if task_spec is None or executor is None:
             return False
-        decision = await self._verify_recovery(task_id, task_spec, state)
+        decision = await prepare_and_verify_recovery(
+            self,
+            task_id, task_spec, state, executor)
         if not decision.allowed:
+            state = commit_recovery_continuation(
+                self,
+                task_id, state, decision.continuation)
             self._states[task_id] = replace(
                 state,
                 recovery_decision=decision,
@@ -300,6 +316,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             )
             self._persist()
             return False
+        state = commit_recovery_continuation(
+            self,
+            task_id, state, decision.continuation)
         handle = self._handles.get(task_id)
         if handle is None:
             handle = LocalRuntimeTaskHandle(self, task_id, task_spec.turn_id)
@@ -487,6 +506,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 effective_task = replace(
                     task,
                     resume_from=state.checkpoint or task.resume_from,
+                    continuation=state.continuation or task.continuation,
                 )
                 try:
                     timeout = self._remaining_timeout(state)
@@ -644,39 +664,6 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if remaining <= 0:
             raise RuntimeTaskTimeout("task deadline exceeded")
         return remaining
-
-    async def _verify_recovery(
-        self,
-        task_id: str,
-        task: RuntimeTask,
-        state: RuntimeTaskState,
-    ) -> TaskRecoveryDecision:
-        continuation = state.continuation or task.continuation
-        if (unsafe := unsafe_checkpoint_recovery(
-                task_id, state.checkpoint, continuation)) is not None:
-            return unsafe
-        if self.recovery_verifier is not None:
-            return await self.recovery_verifier.verify(task, state, continuation)
-        checks: list[TaskRecoveryCheck] = []
-        if not task.message and not task.application.goal:
-            checks.append(TaskRecoveryCheck(
-                code="objective",
-                passed=False,
-                reason="task objective missing",
-            ))
-        if state.deadline_at is not None and state.deadline_at <= time.time():
-            checks.append(TaskRecoveryCheck(
-                code="budget.deadline",
-                passed=False,
-                reason="task deadline already exhausted",
-            ))
-        failed = any(not item.passed for item in checks)
-        return TaskRecoveryDecision(
-            allowed=not failed,
-            checks=tuple(checks),
-            continuation=continuation,
-            metadata={"task_id": task_id},
-        )
 
     def _transition(
         self,

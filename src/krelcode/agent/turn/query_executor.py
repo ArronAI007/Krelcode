@@ -29,22 +29,15 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
         self.session_id = session_id
 
     async def execute(self, task: RuntimeTask) -> str:
-        self.turn.bind_session(
-            self.session_id or task.origin_session_id or None)
-        self.turn.bind_call_context(
-            self.call_id or task.call_id,
-            task_id=task.task_id,
-            parent_task_id=task.parent_task_id,
-        )
-        self.turn.bind_runtime_identity(task.identity)
-        self.turn.validate_harness_release(task.harness_release)
-        self.turn.validate_sandbox_binding(task.sandbox, task.environment)
+        self.bind_recovery_context(task)
         if task.resume_from is not None:
             if self.continuation is None:
                 raise RuntimeError(
                     "Runtime task 要求恢复 checkpoint，但 ContinuationPort 未配置")
-            self.continuation.resume(task.resume_from)
-        self.turn.bind_environment(task.environment)
+            self.continuation.resume(
+                task.resume_from,
+                continuation=task.continuation,
+            )
         try:
             return await self.turn.run_turn(
                 task.message,
@@ -59,8 +52,24 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
                 agent_contract=task.agent_contract,
             )
         finally:
-            self.turn.bind_call_context("")
-            self.turn.bind_environment(None)
+            self.clear_recovery_context()
+
+    def bind_recovery_context(self, task: RuntimeTask) -> None:
+        self.turn.bind_session(
+            self.session_id or task.origin_session_id or None)
+        self.turn.bind_call_context(
+            self.call_id or task.call_id,
+            task_id=task.task_id,
+            parent_task_id=task.parent_task_id,
+        )
+        self.turn.bind_runtime_identity(task.identity)
+        self.turn.bind_environment(task.environment)
+        self.turn.validate_harness_release(task.harness_release)
+        self.turn.validate_sandbox_binding(task.sandbox, task.environment)
+
+    def clear_recovery_context(self) -> None:
+        self.turn.bind_call_context("")
+        self.turn.bind_environment(None)
 
 
 __all__ = ["LoopTurnExecutor"]

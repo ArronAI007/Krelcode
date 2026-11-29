@@ -21,6 +21,7 @@ from typing import (
     Mapping,
     Optional,
     Protocol,
+    runtime_checkable,
     Sequence,
 )
 
@@ -382,6 +383,15 @@ class RuntimeTaskExecutorPort(Protocol):
     async def execute(self, task: RuntimeTask) -> str: ...
 
 
+@runtime_checkable
+class RuntimeTaskRecoveryContextPort(Protocol):
+    """Executor-owned binding required before recovery preflight."""
+
+    def bind_recovery_context(self, task: RuntimeTask) -> None: ...
+
+    def clear_recovery_context(self) -> None: ...
+
+
 class RuntimeTaskRuntimePort(Protocol):
     """Task/state boundary between Harness orchestration and execution."""
 
@@ -477,6 +487,8 @@ class RuntimeContinuationPort(Protocol):
     def resume(
         self,
         checkpoint: RuntimeCheckpointRef,
+        *,
+        continuation: Optional[TaskContinuation] = None,
     ) -> "RuntimeContinuationResult": ...
 
 
@@ -703,6 +715,7 @@ __all__ = [
     "RuntimeStateRef",
     "RuntimeTask",
     "RuntimeTaskExecutorPort",
+    "RuntimeTaskRecoveryContextPort",
     "RuntimeTaskHandle",
     "RuntimeTaskRuntimePort",
     "RuntimeTaskState",

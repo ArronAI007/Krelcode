@@ -42,6 +42,7 @@ from ..core.events import (
     RunCancelled,
     RunFinished,
     RunStarted,
+    SideEffectConfirmationRequired,
     StepStarted,
     ToolCallCompleted,
     ToolCallStarted,
@@ -346,6 +347,8 @@ class SessionEventReducer:
             state.progress = "当前 Action 已中断，任务可恢复"
         elif isinstance(event, DirectiveApplied):
             state.progress = "任务指令已应用到计划"
+        elif isinstance(event, SideEffectConfirmationRequired):
+            state.progress = "外部副作用需要确认后才能恢复"
         elif isinstance(event, PlanUpdated):
             state.plan_items = tuple(event.items)
             state.plan_statuses = tuple(event.statuses)

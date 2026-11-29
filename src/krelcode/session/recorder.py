@@ -54,6 +54,7 @@ from ..core.events import (
     RunFailed,
     RunStarted,
     SecurityDecisionRecorded,
+    SideEffectConfirmationRequired,
     ShellJobFinished,
     ShellJobStarted,
     SubagentFeedUpdated,
@@ -263,6 +264,19 @@ class SessionRecorder:
                 "ts": ts,
                 "tool_call_id": event.tool_call_id,
                 "security": dict(event.security),
+            }
+        if isinstance(event, SideEffectConfirmationRequired):
+            return {
+                "type": "side_effect_confirmation_required",
+                "ts": ts,
+                "effect_id": event.effect_id,
+                "task_id": event.task_id,
+                "action_id": event.action_id,
+                "tool_call_id": event.tool_call_id,
+                "kind": event.kind,
+                "resource": event.resource,
+                "status": event.status,
+                "reason": event.reason[:300],
             }
         if isinstance(event, ToolCallStarted):
             return {"type": "tool_call", "ts": ts, "id": event.tool_call.id,

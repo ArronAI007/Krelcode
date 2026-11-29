@@ -487,7 +487,7 @@ class BrowserRuntime:
     @property
     def capabilities(self) -> frozenset[str]:
         return frozenset(self.backend.capabilities)
-
+    session_ids = property(lambda self: tuple(sorted(self._sessions)))
     async def open(self, url: str, *, max_chars: Optional[int] = None) -> BrowserPage:
         await self._prune()
         if len(self._sessions) >= self.options.max_sessions:

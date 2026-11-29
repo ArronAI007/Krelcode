@@ -15,6 +15,7 @@ from typing import (
 )
 
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
+from ..agent.turn.steering_runtime import project_recovery_directives
 from ..contracts.application import TaskBudget
 from ..contracts.directives import DirectiveStatus, TaskDirective
 from ..contracts.plan import (
@@ -126,6 +127,7 @@ class SessionTaskRecoveryVerifier:
                 checks=tuple(checks),
                 requires_user=True,
             )
+        continuation = project_recovery_directives(continuation)
         checks.append(TaskRecoveryCheck(
             code="objective.match",
             passed=(
@@ -209,12 +211,14 @@ class SessionTaskRecoveryVerifier:
                 "replay": replay.to_dict(),
             },
         ))
+        checks.append(_side_effect_confirmation_check(state))
         failed = [item for item in checks if not item.passed]
         requires_user = any(
             item.code in {
                 "permission",
                 "workspace",
                 "side_effects",
+                "side_effects.confirmation",
                 "steering",
                 "plan",
                 "environment",
@@ -254,6 +258,23 @@ class SessionTaskRecoveryVerifier:
             item for item in directives
             if item.status is DirectiveStatus.PENDING
         ]
+        unresolved_controls = [
+            item for item in pending
+            if item.kind in {"pause_task", "cancel_task"}
+        ]
+        if unresolved_controls:
+            return TaskRecoveryCheck(
+                code="steering",
+                passed=False,
+                reason=(
+                    "pending task-control directives require explicit "
+                    "user confirmation before recovery"),
+                evidence={
+                    "control_ids": [
+                        item.directive_id for item in unresolved_controls
+                    ],
+                },
+            )
         return TaskRecoveryCheck(
             code="steering",
             passed=True,
@@ -481,18 +502,31 @@ def _resource_result_check(
         if isinstance(raw_missing, Mapping)
         else set()
     )
-    unknown: list[str] = []
+    raw_unknown = result.get("unknown")
+    unknown = (
+        {str(item) for item in raw_unknown}
+        if isinstance(raw_unknown, (list, tuple, set))
+        else set()
+    )
+    details = result.get("details")
+    detail_map = details if isinstance(details, Mapping) else {}
     for resource in resources:
+        if resource in existing or resource in missing:
+            continue
+        if resource in unknown:
+            continue
         raw = result.get(resource)
+        if raw is None:
+            raw = detail_map.get(resource)
         if isinstance(raw, bool):
             (existing if raw else missing).add(resource)
         elif isinstance(raw, Mapping):
             available = raw.get(
                 "available", raw.get("exists", raw.get("status") == "running"))
             (existing if available else missing).add(resource)
-        elif resource not in existing:
-            unknown.append(resource)
-    unresolved = sorted(missing | set(unknown))
+        else:
+            unknown.add(resource)
+    unresolved = sorted(missing | unknown)
     return TaskRecoveryCheck(
         code="resources",
         passed=not unresolved,
@@ -503,8 +537,34 @@ def _resource_result_check(
         evidence={
             "existing": sorted(existing),
             "missing": sorted(missing),
-            "unknown": unknown,
+            "unknown": sorted(unknown),
         },
+    )
+
+
+def _side_effect_confirmation_check(
+    state: RuntimeTaskState,
+) -> TaskRecoveryCheck:
+    unresolved = [
+        effect.effect_id for effect in state.side_effects
+        if (
+            effect.status in {
+                "pending",
+                "unknown",
+                "committed",
+            }
+            and effect.preflight.get("confirmed") is not True
+        )
+    ]
+    return TaskRecoveryCheck(
+        code="side_effects.confirmation",
+        passed=not unresolved,
+        reason=(
+            "unresolved external side effects require explicit confirmation: "
+            + ", ".join(unresolved)
+            if unresolved else ""
+        ),
+        evidence={"effect_ids": unresolved},
     )
 
 

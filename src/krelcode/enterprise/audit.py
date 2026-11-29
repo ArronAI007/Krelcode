@@ -36,6 +36,7 @@ from ..core.events import (
     RunCancelled,
     RunFinished,
     RunStarted,
+    SideEffectConfirmationRequired,
     ToolCallCompleted,
     ToolCallStarted,
 )
@@ -513,6 +514,17 @@ def _event_audit_record(
             "plan_revision_id": event.plan_revision_id,
             "requires_reapproval": bool(event.requires_reapproval),
             "evidence": _redact_value(dict(event.evidence), redactor),
+        }
+    if isinstance(event, SideEffectConfirmationRequired):
+        return "side_effect_confirmation_required", {
+            "effect_id": event.effect_id,
+            "task_id": event.task_id,
+            "action_id": event.action_id,
+            "tool_call_id": event.tool_call_id,
+            "kind": event.kind,
+            "resource": _safe_text(event.resource, redactor=redactor),
+            "status": event.status,
+            "reason": _safe_text(event.reason, redactor=redactor),
         }
     if isinstance(event, RunFinished):
         return "run_finished", {

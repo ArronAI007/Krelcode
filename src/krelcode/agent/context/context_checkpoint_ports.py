@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Protocol, Sequence
 
 from krelcode.agent.context.context_ports import (
@@ -193,6 +192,7 @@ class WorkingStorePort(Protocol):
     ) -> object: ...
 
 
+
 class ContextManagerRestorePort(Protocol):
     def rebuild_state(self, history: Sequence[Message]) -> object: ...
 
@@ -234,7 +234,7 @@ class CheckpointLoopPort(Protocol):
     ) -> Optional[PromptProfileResolutionPort]: ...
 
     @property
-    def steering_queue(self) -> asyncio.Queue[SteeringInput | str]: ...
+    def steering_queue(self) -> "SteeringQueuePort": ...
 
     def rebuild_working_context(self) -> "WorkingContextSnapshot": ...
     def sync_context_attachments(
@@ -247,6 +247,14 @@ class CheckpointLoopPort(Protocol):
         include_reminders: bool = True,
     ) -> object: ...
     async def refresh_workspace_context(self) -> object: ...
+
+
+class SteeringQueuePort(Protocol):
+    def put_nowait(self, item: SteeringInput | str) -> None: ...
+
+    def get_nowait(self) -> SteeringInput | str: ...
+
+    def empty(self) -> bool: ...
 
 
 __all__ = [

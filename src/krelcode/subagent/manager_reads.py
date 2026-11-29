@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from ..core.messages import Message, sanitize_history
+from .contracts import STATUS_RUNNING
 from .definition import AgentDefinitionManager
 from .feed import AgentFeedPage
 from .models import AgentHandle
@@ -107,6 +108,12 @@ class SubagentReadMixin:
 
     def status_lines(self) -> List[str]:
         return format_status_lines(self._handles.values())
+
+    def active_ids(self) -> Tuple[str, ...]:
+        return tuple(sorted(
+            agent_id for agent_id, handle in self._handles.items()
+            if handle.status == STATUS_RUNNING
+        ))
 
 
 __all__ = [

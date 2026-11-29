@@ -106,6 +106,7 @@ if TYPE_CHECKING:
     from krelcode.contracts.loop import Observation
     from .loop_state import AgentLoopStateMachine
     from .budget import BudgetLedger
+    from .steering_queue import SteeringQueue
     from krelcode.contracts.acceptance import AcceptanceResult
     from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, TurnAbortSignal
     from krelcode.llm.base import LLMProvider
@@ -132,6 +133,12 @@ def _abort_signal() -> "TurnAbortSignal":
     from krelcode.contracts.tool import TurnAbortSignal
 
     return TurnAbortSignal()
+
+
+def _steering_queue() -> "SteeringQueue":
+    from .steering_queue import SteeringQueue
+
+    return SteeringQueue()
 
 
 def _attachment_store() -> "ContextAttachmentStore":
@@ -183,9 +190,8 @@ class TurnRuntimeState:
     middleware_evaluations: list[dict[str, object]] = field(
         default_factory=list)
     budget_ledger: Optional["BudgetLedger"] = None
-    steering_queue: asyncio.Queue[SteeringInput | str] = field(
-        default_factory=lambda: asyncio.Queue()
-    )
+    steering_queue: "SteeringQueue" = field(
+        default_factory=lambda: _steering_queue())
 
     def run_correlation(self, session_id: str) -> dict[str, str]:
         return {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any, Optional
 
@@ -44,9 +45,20 @@ def submit_task_directive(
         priority=priority,
         sequence=_next_sequence(runtime, task_id),
     )
-    runtime._turn.submit_steering(
-        SteeringInput(text, tuple(images or ()), directive=directive))
+    resolved_kind = DirectiveKind(directive.kind)
+    if resolved_kind not in {
+        DirectiveKind.PAUSE_TASK,
+        DirectiveKind.CANCEL_TASK,
+    }:
+        runtime._turn.submit_steering(
+            SteeringInput(text, tuple(images or ()), directive=directive))
     _record_directive(runtime, directive, task_id)
+    if resolved_kind in {
+        DirectiveKind.STOP_ACTION,
+        DirectiveKind.PAUSE_TASK,
+        DirectiveKind.CANCEL_TASK,
+    }:
+        _dispatch_control(runtime, directive, task_id)
     return text if len(text) <= 40 else text[:40] + "…"
 
 
@@ -158,6 +170,111 @@ def _record_interrupt(
         )
     except KeyError:
         pass
+
+
+def _dispatch_control(
+    runtime: Any,
+    directive: TaskDirective,
+    task_id: str,
+) -> None:
+    _record_control(runtime, directive, task_id, "scheduled")
+    try:
+        task = asyncio.get_running_loop().create_task(
+            _run_control(runtime, directive, task_id))
+    except RuntimeError as exc:
+        _record_control(
+            runtime,
+            directive,
+            task_id,
+            "failed",
+            error=str(exc),
+        )
+        return
+    control_tasks = getattr(runtime, "_control_tasks", None)
+    if isinstance(control_tasks, set):
+        control_tasks.add(task)
+        task.add_done_callback(control_tasks.discard)
+
+
+async def _run_control(
+    runtime: Any,
+    directive: TaskDirective,
+    task_id: str,
+) -> None:
+    kind = DirectiveKind(directive.kind)
+    try:
+        if kind is DirectiveKind.STOP_ACTION:
+            request = await runtime.interrupt_current_action(
+                directive.text,
+                operator=directive.source,
+                task_id=task_id,
+            )
+            result: object = request.to_dict()
+        elif kind is DirectiveKind.PAUSE_TASK:
+            result = bool(await runtime.pause_task(task_id))
+        else:
+            result = bool(await runtime.cancel_task(task_id))
+        _record_control(
+            runtime,
+            directive,
+            task_id,
+            "completed",
+            result=result,
+        )
+    except Exception as exc:
+        _record_control(
+            runtime,
+            directive,
+            task_id,
+            "failed",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+
+
+def _record_control(
+    runtime: Any,
+    directive: TaskDirective,
+    task_id: str,
+    status: str,
+    *,
+    result: object = None,
+    error: str = "",
+) -> None:
+    if runtime.task_runtime is None or not task_id:
+        return
+    try:
+        runtime.task_runtime.record_event(
+            task_id,
+            {"control": {
+                "directive_id": directive.directive_id,
+                "kind": DirectiveKind(directive.kind).value,
+                "status": status,
+                "result": result,
+                "error": error,
+            }},
+            event_type=f"task_control_{status}",
+        )
+    except KeyError:
+        pass
+    if status == "completed":
+        try:
+            runtime.task_runtime.record_event(
+                task_id,
+                {"application": {
+                    "directive_id": directive.directive_id,
+                    "kind": DirectiveKind(directive.kind).value,
+                    "status": "applied",
+                    "requires_reapproval": directive.requires_reapproval,
+                    "evidence": {
+                        "control_status": status,
+                        "control_result": result,
+                        "control_error": error,
+                    },
+                }},
+                event_type="directive_applied",
+            )
+        except KeyError:
+            pass
 
 
 __all__ = [
