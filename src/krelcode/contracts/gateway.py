@@ -21,6 +21,7 @@ from typing import Mapping, Optional, Protocol
 from ..core.messages import ImageRef
 from .application import ApplicationRequest, TaskBudget
 from .agent import AgentContract
+from .trace import TraceContext
 
 
 class GatewayLayer(str, Enum):
@@ -41,6 +42,8 @@ class GatewayContext:
     session_id: str = ""
     turn_id: str = ""
     trace_id: str = ""
+    traceparent: str = ""
+    trace_state: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in (
@@ -53,6 +56,25 @@ class GatewayContext:
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
+        if self.traceparent:
+            trace = TraceContext.from_traceparent(
+                self.traceparent, trace_state=self.trace_state)
+            trace_id = trace.trace_id
+            trace_state = dict(trace.trace_state)
+            traceparent = trace.traceparent
+        elif self.trace_id:
+            trace = TraceContext.new_root(seed=self.trace_id)
+            trace_id = trace.trace_id
+            trace_state = dict(self.trace_state)
+            traceparent = trace.traceparent
+        else:
+            trace_id = ""
+            trace_state = dict(self.trace_state)
+            traceparent = ""
+        object.__setattr__(self, "trace_id", trace_id)
+        object.__setattr__(self, "traceparent", traceparent)
+        object.__setattr__(
+            self, "trace_state", MappingProxyType(trace_state))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -64,6 +86,8 @@ class GatewayContext:
             "session_id": self.session_id,
             "turn_id": self.turn_id,
             "trace_id": self.trace_id,
+            "traceparent": self.traceparent,
+            "trace_state": dict(self.trace_state),
             "budget": self.budget.to_dict(),
         }
 

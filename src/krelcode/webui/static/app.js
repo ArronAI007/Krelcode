@@ -103,6 +103,56 @@ async function loadRuns() {
   }
 }
 
+async function loadSLO() {
+  try {
+    const payload = await fetchJSON("/api/v1/slo");
+    const metrics = payload.metrics || {};
+    const summary = $("slo-summary");
+    summary.replaceChildren();
+    summary.className = "kv";
+    for (const [label, value, format] of [
+      ["Samples", payload.total, formatNumber],
+      ["Success", metrics.success_rate, (v) => `${(Number(v || 0) * 100).toFixed(1)}%`],
+      ["User acceptance", metrics.user_acceptance_rate, (v) => `${(Number(v || 0) * 100).toFixed(1)}%`],
+      ["Rework", metrics.rework_rate, (v) => `${(Number(v || 0) * 100).toFixed(1)}%`],
+      ["Errors", metrics.error_rate, (v) => `${(Number(v || 0) * 100).toFixed(1)}%`],
+      ["P95 latency", metrics.p95_latency_ms, formatDuration],
+      ["Average cost", metrics.average_cost_usd, (v) => `$${Number(v || 0).toFixed(3)}`],
+    ]) {
+      summary.append(
+        make("span", "key", label),
+        make("strong", "value", format(value)),
+      );
+    }
+    const alerts = $("slo-alerts");
+    alerts.replaceChildren();
+    alerts.className = "mini-events";
+    for (const alert of payload.alerts || []) {
+      alerts.append(make("div", "mini-event", `${alert.severity}: ${alert.message}`));
+    }
+    if (!(payload.alerts || []).length) {
+      alerts.className = "mini-events empty";
+      alerts.textContent = "暂无告警";
+    }
+    const cohorts = $("slo-cohorts");
+    cohorts.replaceChildren();
+    cohorts.className = "mini-events";
+    for (const cohort of metrics.cohorts || []) {
+      cohorts.append(make(
+        "div",
+        "mini-event",
+        `${cohort.key} · success ${(cohort.success_rate * 100).toFixed(1)}% · p95 ${formatDuration(cohort.p95_latency_ms)}`,
+      ));
+    }
+    if (!(metrics.cohorts || []).length) {
+      cohorts.className = "mini-events empty";
+      cohorts.textContent = "暂无 cohort";
+    }
+  } catch (error) {
+    showError(`SLO 加载失败：${error.message}`);
+  }
+}
+
 function renderRuns() {
   const root = $("run-list");
   root.replaceChildren();
@@ -590,7 +640,7 @@ function bindUI() {
 async function init() {
   bindUI();
   await checkServer();
-  await Promise.all([loadRuns(), loadExperiments()]);
+  await Promise.all([loadRuns(), loadExperiments(), loadSLO()]);
   window.setInterval(loadRuns, 5000);
   window.setInterval(checkServer, 15000);
 }

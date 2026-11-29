@@ -433,6 +433,63 @@ HTTP Control Receipt: accepted/interrupting
 → krelcode.control: action_stopped/cancelled
 ```
 
+## Trace、Outcome 与 SLO 闭环
+
+Observability 事件现在包含 W3C Trace Context 与显式因果引用：
+
+```text
+trace_id / span_id / parent_span_id / traceparent
+parent_event_id
+model_call_id
+context_manifest_id
+action_id / approval_id / artifact_id / verifier_id
+```
+
+因此可以关联：
+
+```text
+Context Manifest
+→ Model Call
+→ Action / Approval
+→ State Patch / Artifact
+→ Verifier / Business Outcome
+```
+
+Trace 保留策略支持：
+
+- 普通 Trace 确定性采样。
+- Debug 事件单独采样。
+- Error、High-risk、Approval、Artifact、Verifier 关键事件永不采样丢弃。
+- 错误发生或长任务完成时，将已缓冲的 Tail Context 一并保留。
+
+生产业务系统、工单、CI、事故和人工反馈可通过 Web UI API 写回：
+
+```text
+PUT /api/v1/outcomes
+GET /api/v1/outcomes
+GET /api/v1/slo
+```
+
+Outcome 会与 Trace 中的延迟、成本、错误和 Tool/Artifact 事实连接，计算：
+
+- 成功率
+- 用户接受率
+- Rework 率
+- 错误率
+- P95 延迟
+- 平均成本
+- 按 Release / Model / Tenant 分层的 cohort
+
+`OutcomeEvaluator.evaluation_report()` 可生成现有 Admission Gate 能消费的
+`EvaluationReport`，把生产结果纳入变更准入。
+
+生产 Trace 可通过 [trace_replay.py](/Users/arron/Desktop/ArronAI007/Krelcode/src/krelcode/benchmarks/trace_replay.py)
+转换为 `BehaviorFixture`，在新候选 Harness 上重放并比较 Tool、Artifact、Token、
+成本与错误差异。
+
+Gateway Context、Remote Task Request/Binding 和 Delegation Parent Context
+都会传播 `traceparent/tracestate`，跨 Runtime 与 Remote Agent 保持同一条 Trace。
+
 ## 安全说明
 
 Krelcode 默认采用最小授权原则：

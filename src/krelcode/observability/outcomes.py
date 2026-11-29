@@ -1,0 +1,333 @@
+"""Durable business outcomes and production outcome evaluation."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from collections import defaultdict
+from pathlib import Path
+from typing import Mapping, Optional, Sequence
+
+from ..contracts.change_admission import (
+    EvaluationCheck,
+    EvaluationReport,
+)
+from ..contracts.outcome import (
+    BusinessOutcome,
+    OutcomeCohort,
+    OutcomeEvaluationReport,
+    OutcomeSource,
+    OutcomeStatus,
+)
+from ..core.redact import SecretRedactor
+from .models import EventEnvelope
+
+
+class OutcomeStore:
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        path: Optional[Path] = None,
+        redactor: Optional[SecretRedactor] = None,
+    ) -> None:
+        self.workspace_root = Path(workspace_root).expanduser().resolve()
+        self.path = path or (
+            self.workspace_root / ".krelcode" / "outcomes" / "outcomes.jsonl")
+        self.redactor = redactor or SecretRedactor()
+        self._lock = threading.RLock()
+
+    def record(self, outcome: BusinessOutcome) -> BusinessOutcome:
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            payload = outcome.to_dict()
+            if self.redactor is not None:
+                rendered = self.redactor.redact(json.dumps(
+                    payload, ensure_ascii=False, sort_keys=True, default=str))
+                decoded = json.loads(rendered)
+                payload = decoded if isinstance(decoded, dict) else payload
+            descriptor = os.open(
+                self.path,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                0o600,
+            )
+            try:
+                with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(
+                        payload,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        default=str,
+                    ) + "\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(self.path, 0o600)
+            finally:
+                pass
+            return BusinessOutcome.from_mapping(payload)
+
+    def list(
+        self,
+        *,
+        trace_id: str = "",
+        tenant_id: str = "",
+        agent_release_id: str = "",
+        limit: int = 10_000,
+    ) -> tuple[BusinessOutcome, ...]:
+        if not self.path.is_file():
+            return ()
+        output: list[BusinessOutcome] = []
+        try:
+            lines = self.path.read_text(
+                encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return ()
+        for line in reversed(lines):
+            if len(output) >= max(1, int(limit)):
+                break
+            try:
+                raw = json.loads(line)
+                if not isinstance(raw, Mapping):
+                    continue
+                outcome = BusinessOutcome.from_mapping(raw)
+            except (ValueError, TypeError, json.JSONDecodeError):
+                continue
+            if trace_id and outcome.trace_id != trace_id:
+                continue
+            if tenant_id and outcome.tenant_id != tenant_id:
+                continue
+            if (
+                agent_release_id
+                and outcome.agent_release_id != agent_release_id
+            ):
+                continue
+            output.append(outcome)
+        return tuple(output)
+
+
+class OutcomeEvaluator:
+    """Join production outcomes with trace metrics for evaluation/admission."""
+
+    def evaluate(
+        self,
+        outcomes: Sequence[BusinessOutcome],
+        events_by_trace: Mapping[str, Sequence[EventEnvelope]],
+    ) -> OutcomeEvaluationReport:
+        values = tuple(outcomes)
+        successes = sum(
+            outcome.status is OutcomeStatus.SUCCESS for outcome in values)
+        accepted = sum(
+            bool(outcome.user_feedback and outcome.user_feedback.accepted)
+            for outcome in values
+        )
+        rework = sum(
+            outcome.status is OutcomeStatus.REWORK for outcome in values)
+        latencies: list[float] = []
+        costs: list[float] = []
+        errors = 0
+        grouped: dict[str, list[BusinessOutcome]] = defaultdict(list)
+        for outcome in values:
+            grouped[
+                f"release={outcome.agent_release_id or '-'}:"
+                f"model={outcome.model or '-'}:"
+                f"tenant={outcome.tenant_id or '-'}"
+            ].append(outcome)
+            events = events_by_trace.get(outcome.trace_id, ())
+            latency = _latency_ms(events)
+            if latency is not None:
+                latencies.append(latency)
+            cost = _trace_cost(events)
+            costs.append(cost)
+            if _trace_has_error(events):
+                errors += 1
+        total = len(values)
+        cohorts = tuple(
+            _cohort(key, items, events_by_trace)
+            for key, items in sorted(grouped.items())
+        )
+        return OutcomeEvaluationReport(
+            total=total,
+            success_rate=_rate(successes, total),
+            user_acceptance_rate=_rate(accepted, total),
+            rework_rate=_rate(rework, total),
+            error_rate=_rate(errors, total),
+            p95_latency_ms=_percentile(latencies, 0.95),
+            average_cost_usd=(sum(costs) / total if total else 0.0),
+            cohorts=cohorts,
+        )
+
+    def evaluation_report(
+        self,
+        candidate_id: str,
+        report: OutcomeEvaluationReport,
+        *,
+        min_success_rate: float = 0.8,
+        min_user_acceptance_rate: float = 0.7,
+        max_rework_rate: float = 0.2,
+        max_error_rate: float = 0.1,
+        max_p95_latency_ms: float = 120_000.0,
+        max_average_cost_usd: float = 5.0,
+    ) -> EvaluationReport:
+        checks = (
+            _check(
+                "production_success_rate",
+                report.success_rate,
+                min_success_rate,
+                report.success_rate >= min_success_rate,
+                ">=",
+            ),
+            _check(
+                "production_user_acceptance",
+                report.user_acceptance_rate,
+                min_user_acceptance_rate,
+                report.user_acceptance_rate >= min_user_acceptance_rate,
+                ">=",
+            ),
+            _check(
+                "production_rework_rate",
+                report.rework_rate,
+                max_rework_rate,
+                report.rework_rate <= max_rework_rate,
+                "<=",
+            ),
+            _check(
+                "production_error_rate",
+                report.error_rate,
+                max_error_rate,
+                report.error_rate <= max_error_rate,
+                "<=",
+            ),
+            _check(
+                "production_p95_latency_ms",
+                report.p95_latency_ms,
+                max_p95_latency_ms,
+                report.p95_latency_ms <= max_p95_latency_ms,
+                "<=",
+            ),
+            _check(
+                "production_average_cost_usd",
+                report.average_cost_usd,
+                max_average_cost_usd,
+                report.average_cost_usd <= max_average_cost_usd,
+                "<=",
+            ),
+        )
+        return EvaluationReport.from_checks(
+            candidate_id,
+            checks,
+            metadata={
+                "source": "production_outcomes",
+                "sample_size": report.total,
+                "cohorts": [item.to_dict() for item in report.cohorts],
+            },
+        )
+
+
+def _cohort(
+    key: str,
+    outcomes: Sequence[BusinessOutcome],
+    events_by_trace: Mapping[str, Sequence[EventEnvelope]],
+) -> OutcomeCohort:
+    total = len(outcomes)
+    latencies = [
+        value for outcome in outcomes
+        if (value := _latency_ms(
+            events_by_trace.get(outcome.trace_id, ()))) is not None
+    ]
+    costs = [
+        _trace_cost(events_by_trace.get(outcome.trace_id, ()))
+        for outcome in outcomes
+    ]
+    errors = sum(
+        _trace_has_error(events_by_trace.get(outcome.trace_id, ()))
+        for outcome in outcomes
+    )
+    return OutcomeCohort(
+        key=key,
+        total=total,
+        success_rate=_rate(sum(
+            outcome.status is OutcomeStatus.SUCCESS for outcome in outcomes
+        ), total),
+        user_acceptance_rate=_rate(sum(
+            bool(outcome.user_feedback and outcome.user_feedback.accepted)
+            for outcome in outcomes
+        ), total),
+        rework_rate=_rate(sum(
+            outcome.status is OutcomeStatus.REWORK for outcome in outcomes
+        ), total),
+        error_rate=_rate(errors, total),
+        p95_latency_ms=_percentile(latencies, 0.95),
+        average_cost_usd=(sum(costs) / total if total else 0.0),
+    )
+
+
+def _check(
+    name: str,
+    score: float,
+    threshold: float,
+    passed: bool,
+    operator: str,
+) -> EvaluationCheck:
+    return EvaluationCheck(
+        name=name,
+        passed=passed,
+        reason=f"{score:g} {operator} {threshold:g}",
+        score=score,
+        threshold=threshold,
+    )
+
+
+def _latency_ms(events: Sequence[EventEnvelope]) -> Optional[float]:
+    started = next((
+        event.timestamp for event in events
+        if event.name == "run_started"
+    ), None)
+    terminal = next((
+        event.timestamp for event in reversed(events)
+        if event.name in {
+            "run_finished",
+            "run_failed",
+            "run_cancelled",
+        }
+    ), None)
+    if started is None or terminal is None:
+        return None
+    return max(0.0, (terminal - started) * 1000.0)
+
+
+def _trace_cost(events: Sequence[EventEnvelope]) -> float:
+    total = 0.0
+    for event in events:
+        usage = event.payload.get("usage")
+        if not isinstance(usage, Mapping):
+            continue
+        try:
+            total += max(0.0, float(usage.get("cost_usd") or 0.0))
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def _trace_has_error(events: Sequence[EventEnvelope]) -> bool:
+    return any(event.kind == "error" or event.name == "run_failed"
+               for event in events)
+
+
+def _rate(value: int, total: int) -> float:
+    return value / total if total else 0.0
+
+
+def _percentile(values: Sequence[float], percentile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = min(
+        len(ordered) - 1,
+        max(0, int(round((len(ordered) - 1) * percentile))),
+    )
+    return ordered[index]
+
+
+__all__ = ["OutcomeEvaluator", "OutcomeStore"]

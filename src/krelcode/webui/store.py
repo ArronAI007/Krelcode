@@ -16,6 +16,15 @@ from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,
 )
+from krelcode.observability.metrics import (
+    SLOMonitor,
+    SLOThresholds,
+)
+from krelcode.observability.outcomes import (
+    OutcomeEvaluator,
+    OutcomeStore,
+)
+from krelcode.contracts.outcome import BusinessOutcome
 
 _SAFE_ID_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
@@ -29,7 +38,12 @@ def safe_run_id(value: str) -> str:
 
 
 class DashboardStore:
-    def __init__(self, workspace_root: Path) -> None:
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        slo_thresholds: SLOThresholds | None = None,
+    ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.runs_root = (
             self.workspace_root / ".krelcode" / "observability" / "runs")
@@ -38,6 +52,9 @@ class DashboardStore:
             / "active-experiment.json")
         self.channel_bindings_path = (
             self.workspace_root / ".krelcode" / "channel" / "bindings.json")
+        self.outcome_store = OutcomeStore(self.workspace_root)
+        self.outcome_evaluator = OutcomeEvaluator()
+        self.slo_monitor = SLOMonitor(slo_thresholds or SLOThresholds())
 
     def list_runs(self, *, limit: int = 200) -> list[dict[str, object]]:
         if not self.runs_root.is_dir():
@@ -189,6 +206,29 @@ class DashboardStore:
         if not isinstance(release, RuntimeReleaseManifest):
             raise ValueError(f"run 未记录 RuntimeReleaseManifest: {run_id}")
         return release
+
+    def outcomes(self, *, limit: int = 10_000) -> tuple[BusinessOutcome, ...]:
+        return self.outcome_store.list(limit=limit)
+
+    def record_outcome(
+        self,
+        raw: Mapping[str, object],
+    ) -> BusinessOutcome:
+        return self.outcome_store.record(BusinessOutcome.from_mapping(raw))
+
+    def slo(self) -> dict[str, object]:
+        outcomes = self.outcomes()
+        events_by_trace: dict[str, list[EventEnvelope]] = {}
+        for summary in self.list_runs(limit=1_000):
+            run_id = str(summary.get("run_id") or "")
+            if not run_id:
+                continue
+            for event in self.events_after(run_id, 0, limit=50_000):
+                if event.trace_id:
+                    events_by_trace.setdefault(
+                        event.trace_id, []).append(event)
+        report = self.outcome_evaluator.evaluate(outcomes, events_by_trace)
+        return self.slo_monitor.evaluate(report).to_dict()
 
     def diff_runtime_releases(
         self,

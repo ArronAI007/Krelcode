@@ -524,8 +524,22 @@ queue_size = 4096                    # 有界异步队列；满时丢弃并形�
 max_string_chars = 4000              # 单字段正文预览上限，写入前仍统一脱敏
 max_collection_items = 100
 include_text_previews = true         # false 时不记录 prompt/工具正文预览
+sample_rate = 1.0                    # 普通 Trace 确定性采样率
+debug_sample_rate = 0.0              # Thinking/Tool Delta/Context 调试事件采样率
+tail_buffer_events = 128             # 非采样 Trace 的尾部缓冲
+long_tail_sequence_threshold = 200   # 达到该 sequence 的成功长任务强制保留
+keep_high_risk = true                # 高风险、错误、审批、Artifact 触发 Tail Retention
 # experiment_profile = "~/.krelcode/experiments/active.json"
 # false 可禁用默认 active-experiment.json 的自动读取
+
+[observability.slo]                 # Web UI / Production Outcome SLO
+min_samples = 20
+min_success_rate = 0.80
+min_user_acceptance_rate = 0.70
+max_rework_rate = 0.20
+max_error_rate = 0.10
+max_p95_latency_ms = 120000
+max_average_cost_usd = 5.0
 
 [webui]                              # 与当前 CLI 生命周期同步的本地 Web 前端
 enabled = "auto"                     # auto / true / false；auto 仅在交互式 REPL 启动

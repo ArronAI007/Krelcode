@@ -13,6 +13,7 @@ from krelcode.contracts.runtime import (
     RUNTIME_RELEASE_SCHEMA_VERSION,
     RuntimeReleaseManifest,
 )
+from krelcode.contracts.trace import TraceContext
 
 SCHEMA_VERSION = 1
 
@@ -51,10 +52,23 @@ class EventEnvelope:
     step: int = 0
     span_id: str = ""
     parent_span_id: str = ""
+    trace_id: str = ""
+    traceparent: str = ""
+    trace_state: Mapping[str, str] = field(default_factory=dict)
+    parent_event_id: str = ""
+    model_call_id: str = ""
+    context_manifest_id: str = ""
+    action_id: str = ""
+    approval_id: str = ""
+    artifact_id: str = ""
+    verifier_id: str = ""
+    remote_task_id: str = ""
     schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
+        object.__setattr__(
+            self, "trace_state", MappingProxyType(dict(self.trace_state)))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -68,6 +82,17 @@ class EventEnvelope:
             "step": self.step,
             "span_id": self.span_id,
             "parent_span_id": self.parent_span_id,
+            "trace_id": self.trace_id,
+            "traceparent": self.traceparent,
+            "trace_state": dict(self.trace_state),
+            "parent_event_id": self.parent_event_id,
+            "model_call_id": self.model_call_id,
+            "context_manifest_id": self.context_manifest_id,
+            "action_id": self.action_id,
+            "approval_id": self.approval_id,
+            "artifact_id": self.artifact_id,
+            "verifier_id": self.verifier_id,
+            "remote_task_id": self.remote_task_id,
             "kind": self.kind,
             "name": self.name,
             "payload": dict(self.payload),
@@ -76,6 +101,10 @@ class EventEnvelope:
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "EventEnvelope":
         payload = raw.get("payload") or {}
+        trace_state_raw = raw.get("trace_state")
+        trace_state = (
+            dict(trace_state_raw)
+            if isinstance(trace_state_raw, Mapping) else {})
         return cls(
             run_id=str(raw.get("run_id") or ""),
             sequence=int(raw.get("sequence") or 0),
@@ -89,6 +118,20 @@ class EventEnvelope:
             step=int(raw.get("step") or 0),
             span_id=str(raw.get("span_id") or ""),
             parent_span_id=str(raw.get("parent_span_id") or ""),
+            trace_id=str(raw.get("trace_id") or ""),
+            traceparent=str(raw.get("traceparent") or ""),
+            trace_state={
+                str(key): str(value)
+                for key, value in trace_state.items()
+            },
+            parent_event_id=str(raw.get("parent_event_id") or ""),
+            model_call_id=str(raw.get("model_call_id") or ""),
+            context_manifest_id=str(raw.get("context_manifest_id") or ""),
+            action_id=str(raw.get("action_id") or ""),
+            approval_id=str(raw.get("approval_id") or ""),
+            artifact_id=str(raw.get("artifact_id") or ""),
+            verifier_id=str(raw.get("verifier_id") or ""),
+            remote_task_id=str(raw.get("remote_task_id") or ""),
             schema_version=int(raw.get("schema_version") or SCHEMA_VERSION),
         )
 
@@ -114,6 +157,9 @@ class RunManifest:
     experiment_hash: str = ""
     experiment_knobs: Mapping[str, object] = field(default_factory=dict)
     runtime_release: Mapping[str, object] | RuntimeReleaseManifest | None = None
+    trace_id: str = ""
+    traceparent: str = ""
+    trace_state: Mapping[str, str] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
@@ -127,6 +173,22 @@ class RunManifest:
             release = RuntimeReleaseManifest.from_dict(release)
         object.__setattr__(self, "runtime_release", release)
         object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+        if self.traceparent:
+            trace = TraceContext.from_traceparent(
+                self.traceparent, trace_state=self.trace_state)
+            trace_id = trace.trace_id
+            traceparent = trace.traceparent
+        else:
+            trace = TraceContext.new_root(seed=self.run_id)
+            trace_id = trace.trace_id
+            traceparent = trace.traceparent
+        object.__setattr__(
+            self, "trace_id", str(self.trace_id or trace_id))
+        object.__setattr__(self, "traceparent", traceparent)
+        object.__setattr__(
+            self, "trace_state",
+            MappingProxyType(dict(self.trace_state) or dict(trace.trace_state)),
+        )
 
     @property
     def manifest_hash(self) -> str:
@@ -166,6 +228,9 @@ class RunManifest:
                 if isinstance(self.runtime_release, RuntimeReleaseManifest)
                 else ""
             ),
+            "trace_id": self.trace_id,
+            "traceparent": self.traceparent,
+            "trace_state": dict(self.trace_state),
             "metadata": dict(self.metadata),
         }
         if include_hash:
@@ -178,6 +243,7 @@ class RunManifest:
         knobs = raw.get("experiment_knobs") or {}
         metadata = raw.get("metadata") or {}
         release = raw.get("runtime_release")
+        trace_state = raw.get("trace_state")
         return cls(
             run_id=str(raw.get("run_id") or ""),
             started_at=float(raw.get("started_at") or 0.0),
@@ -200,6 +266,11 @@ class RunManifest:
                 RuntimeReleaseManifest.from_dict(release)
                 if isinstance(release, Mapping) else None
             ),
+            trace_id=str(raw.get("trace_id") or ""),
+            traceparent=str(raw.get("traceparent") or ""),
+            trace_state=(
+                dict(trace_state)
+                if isinstance(trace_state, Mapping) else {}),
             metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
             schema_version=int(raw.get("schema_version") or SCHEMA_VERSION),
         )

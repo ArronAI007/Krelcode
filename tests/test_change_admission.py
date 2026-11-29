@@ -211,3 +211,42 @@ def test_benchmark_evaluation_feeds_universal_admission_gate() -> None:
     assert decision.status is AdmissionStatus.ADMITTED
     assert decision.evaluation is not None
     assert len(decision.evaluation.checks) == 2
+
+
+def test_production_outcome_evaluation_feeds_admission_gate() -> None:
+    ports = BenchmarkPorts(
+        harness=Harness(),
+        fixtures=Fixtures(),
+        trace_replay=TraceReplay(),
+        versions=Versions(),
+    )
+    item = candidate()
+    production = EvaluationReport.from_checks(
+        item.candidate_id,
+        [EvaluationCheck(
+            name="production_user_acceptance",
+            passed=True,
+            score=0.9,
+            threshold=0.8,
+        )],
+        metadata={"source": "production_outcomes", "sample_size": 100},
+    )
+    decision = asyncio.run(evaluate_and_admit(
+        ports,
+        DefaultAdmissionGate(),
+        item,
+        approval=ChangeApproval(
+            approved=True, actor="benchmark-operator"),
+        rollback=RollbackManifest(
+            candidate_id=item.candidate_id,
+            snapshot={"model": "old"},
+        ),
+        governance_decision=governance_for_change(item),
+        production_evaluation=production,
+    ))
+
+    assert decision.status is AdmissionStatus.ADMITTED
+    assert decision.evaluation is not None
+    assert len(decision.evaluation.checks) == 3
+    assert decision.evaluation.metadata["production_evaluation"]["source"] == (
+        "production_outcomes")

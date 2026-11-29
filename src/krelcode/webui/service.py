@@ -8,12 +8,13 @@ import secrets
 import sys
 import threading
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 from .server import DashboardHTTPServer
 from .store import DashboardStore
+from ..observability.metrics import SLOThresholds, thresholds_from_mapping
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class WebUIOptions:
     port: int = 8765
     open_browser: bool = False
     port_scan: int = 10
+    slo_thresholds: SLOThresholds = field(default_factory=SLOThresholds)
 
     @classmethod
     def from_args_and_config(
@@ -53,12 +55,18 @@ class WebUIOptions:
         else:
             # Explicit true is a force-enable, even for headless runs.
             enabled = bool(configured)
+        observability = config.get("observability")
+        observability_raw = (
+            observability if isinstance(observability, Mapping) else {})
+        slo = observability_raw.get("slo")
         return cls(
             enabled=enabled,
             host=str(raw.get("host") or "127.0.0.1"),
             port=_bounded_int(raw.get("port"), 8765, 0, 65_535),
             open_browser=bool(raw.get("open_browser", False)),
             port_scan=_bounded_int(raw.get("port_scan"), 10, 1, 100),
+            slo_thresholds=thresholds_from_mapping(
+                slo if isinstance(slo, Mapping) else {}),
         )
 
 
@@ -83,7 +91,10 @@ class WebUIService:
         self.options = options
         self.note = note or (lambda message: print(message, file=sys.stderr))
         self.token = token or secrets.token_urlsafe(32)
-        self.store = store or DashboardStore(self.workspace_root)
+        self.store = store or DashboardStore(
+            self.workspace_root,
+            slo_thresholds=self.options.slo_thresholds,
+        )
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._url = ""

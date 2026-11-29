@@ -184,6 +184,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "applies_next_run": True,
                 })
                 return
+            if path == "/api/v1/outcomes":
+                self._send_json({
+                    "outcomes": [
+                        outcome.to_dict()
+                        for outcome in self.dashboard.store.outcomes(
+                            limit=_query_int(
+                                query, "limit", 10_000, 1, 50_000))
+                    ],
+                })
+                return
+            if path == "/api/v1/slo":
+                self._send_json(self.dashboard.store.slo())
+                return
             if path == "/api/v1/experiments/active":
                 profile_path = self.dashboard.store.profile_path
                 profile = (
@@ -219,7 +232,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._same_origin():
             self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
             return
-        if parsed.path != "/api/v1/experiments/active":
+        if parsed.path not in {
+            "/api/v1/experiments/active",
+            "/api/v1/outcomes",
+        }:
             self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
             return
         try:
@@ -238,7 +254,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if not isinstance(raw, Mapping):
             self._send_json(
-                {"error": "profile must be an object"}, HTTPStatus.BAD_REQUEST)
+                {"error": "body must be an object"}, HTTPStatus.BAD_REQUEST)
+            return
+        if parsed.path == "/api/v1/outcomes":
+            try:
+                outcome = self.dashboard.store.record_outcome(raw)
+            except (TypeError, ValueError) as exc:
+                self._send_json(
+                    {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except OSError as exc:
+                self._send_json(
+                    {"error": f"outcome_write_failed: {exc}"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+                return
+            self._send_json({"outcome": outcome.to_dict()})
             return
         try:
             profile = profile_from_mapping(

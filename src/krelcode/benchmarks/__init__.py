@@ -47,6 +47,9 @@ __all__ = [
     "BenchmarkPorts",
     "EvaluationHarnessPort",
     "TraceReplayPort",
+    "ProductionTraceReplayAdapter",
+    "ReplayTrace",
+    "TraceReplayReport",
     "VersionManifestPort",
     "evaluate_and_admit",
     "evaluate_candidate",
@@ -113,6 +116,12 @@ def __getattr__(name: str) -> Any:
         from . import ports
 
         return getattr(ports, name)
+    if name in {
+        "ProductionTraceReplayAdapter", "ReplayTrace", "TraceReplayReport",
+    }:
+        from . import trace_replay
+
+        return getattr(trace_replay, name)
     if name in {
         "BehaviorReportSummary", "DEFAULT_BEHAVIOR_REPORT_PATH",
         "aggregate_behavior_report_files", "load_behavior_report",

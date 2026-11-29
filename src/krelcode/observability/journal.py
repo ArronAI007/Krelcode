@@ -12,9 +12,11 @@ from typing import Any, Callable, Mapping, Optional
 
 from krelcode.core.events import AgentEvent, EventBus
 from krelcode.core.redact import SecretRedactor
+from krelcode.contracts.trace import TraceContext
 
 from .models import EventEnvelope, RunManifest
 from .projection import EventProjector
+from .retention import TraceRetentionPolicy
 
 
 def atomic_write_json(path: Path, value: Mapping[str, Any]) -> None:
@@ -153,6 +155,7 @@ class ObservabilitySink:
         max_string_chars: int = 4_000,
         max_collection_items: int = 100,
         include_text_previews: bool = True,
+        retention_policy: Optional[TraceRetentionPolicy] = None,
         on_drop: Optional[Callable[[str], None]] = None,
     ) -> None:
         safe_run_id = "".join(
@@ -167,12 +170,20 @@ class ObservabilitySink:
         self.projector = EventProjector(
             manifest.run_id,
             redactor,
+            trace_context=(
+                TraceContext.from_traceparent(
+                    manifest.traceparent,
+                    trace_state=manifest.trace_state,
+                )
+                if manifest.traceparent else None
+            ),
             max_string_chars=max_string_chars,
             max_collection_items=max_collection_items,
             include_text_previews=include_text_previews,
         )
         self._writer = _JournalWriter(
             self.run_dir, manifest, queue_size=queue_size)
+        self.retention_policy = retention_policy
         self._unsubscribe: Optional[Callable[[], None]] = None
         self._sequence = 0
         self.dropped_events = 0
@@ -222,16 +233,7 @@ class ObservabilitySink:
             self.last_error = f"projection: {type(exc).__name__}: {exc}"
             self._note_drop("projection_error")
             return
-        if not self._started:
-            try:
-                self._writer.queue.put_nowait(envelope)
-            except asyncio.QueueFull:
-                self._record_drop("queue_full")
-            return
-        try:
-            self._writer.queue.put_nowait(envelope)
-        except asyncio.QueueFull:
-            self._record_drop("queue_full")
+        self._enqueue_envelope(envelope)
 
     async def submit(self, event: AgentEvent) -> bool:
         """Explicit async submission useful for non-EventBus hosts and tests."""
@@ -240,7 +242,10 @@ class ObservabilitySink:
         try:
             self._sequence += 1
             envelope = self.projector.project(event, self._sequence)
-            accepted = await self._writer.submit(envelope)
+            retained = self._retained_envelopes(envelope)
+            accepted = True
+            for item in retained:
+                accepted = await self._writer.submit(item) and accepted
         except Exception as exc:
             self.projection_failures += 1
             self.last_error = f"projection: {type(exc).__name__}: {exc}"
@@ -249,6 +254,24 @@ class ObservabilitySink:
         if not accepted:
             self._record_drop("queue_full")
         return accepted
+
+    def _enqueue_envelope(self, envelope: EventEnvelope) -> None:
+        for item in self._retained_envelopes(envelope):
+            try:
+                self._writer.queue.put_nowait(item)
+            except asyncio.QueueFull:
+                self._record_drop("queue_full")
+
+    def _retained_envelopes(
+        self,
+        envelope: EventEnvelope,
+    ) -> tuple[EventEnvelope, ...]:
+        if self.retention_policy is None:
+            return (envelope,)
+        result = self.retention_policy.process(envelope)
+        for _ in range(result.dropped):
+            self._record_drop("trace_sampling")
+        return result.events
 
     async def flush(self) -> None:
         if self._started:

@@ -303,6 +303,8 @@ class AgentGateway(AgentGatewayPort):
             metadata={
                 "gateway_request_id": request.context.request_id,
                 "gateway_trace_id": request.context.trace_id,
+                "gateway_traceparent": request.context.traceparent,
+                "gateway_trace_state": dict(request.context.trace_state),
                 "session_id": request.session_id,
                 "agent_definition": route.agent_definition,
                 "gateway_route": route.name,

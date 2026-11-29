@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 import uuid
@@ -417,6 +418,8 @@ async def build_core_services(
                 dict(experiment.profile.knobs)
                 if experiment is not None else {}),
             runtime_release=runtime_release,
+            traceparent=os.environ.get("TRACEPARENT", ""),
+            trace_state=_trace_state_env(os.environ.get("TRACESTATE", "")),
             metadata={
                 "experiment_warnings": list(experiment.warnings)
                 if experiment is not None else [],
@@ -430,6 +433,7 @@ async def build_core_services(
             max_string_chars=options.max_string_chars,
             max_collection_items=options.max_collection_items,
             include_text_previews=options.include_text_previews,
+            retention_policy=options.retention_policy(),
             on_drop=context.note,
         )
         await observability.start()
@@ -490,6 +494,15 @@ async def build_core_services(
         agent_gateway=agent_gateway,
         environment_runtime=environment_runtime,
     )
+
+
+def _trace_state_env(value: str) -> dict[str, str]:
+    output: dict[str, str] = {}
+    for item in str(value or "").split(","):
+        key, separator, state = item.partition("=")
+        if separator and key.strip():
+            output[key.strip()] = state.strip()
+    return output
 
 
 __all__ = ["CoreServices", "build_core_services"]

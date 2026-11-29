@@ -62,6 +62,7 @@ async def evaluate_and_admit(
     rollback: RollbackManifest | None = None,
     policy_version: str = "",
     governance_decision: GovernanceDecision,
+    production_evaluation: EvaluationReport | None = None,
 ) -> AdmissionDecision:
     """Run production fixtures, aggregate checks, then request admission."""
     reports = await evaluate_candidate(
@@ -78,10 +79,18 @@ async def evaluate_and_admit(
                 threshold=check.threshold,
                 evidence=check.evidence,
             ))
+    if production_evaluation is not None:
+        checks.extend(production_evaluation.checks)
     evaluation = EvaluationReport.from_checks(
         candidate.candidate_id,
         checks,
-        metadata={"fixture_reports": len(reports)},
+        metadata={
+            "fixture_reports": len(reports),
+            "production_evaluation": (
+                dict(production_evaluation.metadata)
+                if production_evaluation is not None else {}
+            ),
+        },
     )
     return gate.admit(
         candidate,

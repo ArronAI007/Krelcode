@@ -14,6 +14,7 @@ from typing import Mapping, Optional, Protocol, Sequence
 
 from .application import ApplicationRequest
 from .delegation import DelegationContract
+from .trace import TraceContext
 
 
 class RemoteTaskStatus(str, Enum):
@@ -159,6 +160,8 @@ class RemoteTaskRequest:
     principal_id: str = ""
     session_id: str = ""
     trace_id: str = ""
+    traceparent: str = ""
+    trace_state: Mapping[str, str] = field(default_factory=dict)
     input_refs: tuple[str, ...] = ()
     data_scope: tuple[str, ...] = ()
     deadline_at: Optional[float] = None
@@ -188,8 +191,36 @@ class RemoteTaskRequest:
         if self.deadline_at is not None:
             object.__setattr__(
                 self, "deadline_at", float(self.deadline_at))
+        trace_id, traceparent, trace_state = _trace_fields(
+            self.trace_id, self.traceparent, self.trace_state)
+        object.__setattr__(self, "trace_id", trace_id)
+        object.__setattr__(self, "traceparent", traceparent)
+        object.__setattr__(
+            self, "trace_state", MappingProxyType(trace_state))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "local_task_id": self.local_task_id,
+            "agent_id": self.agent_id,
+            "contract": self.contract.to_dict(),
+            "application": (
+                self.application.to_dict()
+                if self.application is not None else None),
+            "tenant_id": self.tenant_id,
+            "principal_id": self.principal_id,
+            "session_id": self.session_id,
+            "trace_id": self.trace_id,
+            "traceparent": self.traceparent,
+            "trace_state": dict(self.trace_state),
+            "input_refs": list(self.input_refs),
+            "data_scope": list(self.data_scope),
+            "deadline_at": self.deadline_at,
+            "idempotency_key": self.idempotency_key,
+            "callback_url": self.callback_url,
+            "metadata": dict(self.metadata),
+        }
 
 
 @dataclass(frozen=True)
@@ -204,6 +235,8 @@ class RemoteTaskBinding:
     principal_id: str = ""
     session_id: str = ""
     trace_id: str = ""
+    traceparent: str = ""
+    trace_state: Mapping[str, str] = field(default_factory=dict)
     idempotency_key: str = ""
     event_cursor: int = 0
     created_at: float = field(default_factory=time.time)
@@ -239,6 +272,12 @@ class RemoteTaskBinding:
             "updated_at",
             max(self.created_at, float(self.updated_at or self.created_at)),
         )
+        trace_id, traceparent, trace_state = _trace_fields(
+            self.trace_id, self.traceparent, self.trace_state)
+        object.__setattr__(self, "trace_id", trace_id)
+        object.__setattr__(self, "traceparent", traceparent)
+        object.__setattr__(
+            self, "trace_state", MappingProxyType(trace_state))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -257,6 +296,8 @@ class RemoteTaskBinding:
             principal_id=self.principal_id,
             session_id=self.session_id,
             trace_id=self.trace_id,
+            traceparent=self.traceparent,
+            trace_state=dict(self.trace_state),
             idempotency_key=self.idempotency_key,
             event_cursor=max(self.event_cursor, int(event_cursor)),
             created_at=self.created_at,
@@ -274,6 +315,8 @@ class RemoteTaskBinding:
             "principal_id": self.principal_id,
             "session_id": self.session_id,
             "trace_id": self.trace_id,
+            "traceparent": self.traceparent,
+            "trace_state": dict(self.trace_state),
             "idempotency_key": self.idempotency_key,
             "event_cursor": self.event_cursor,
             "created_at": self.created_at,
@@ -292,6 +335,12 @@ class RemoteTaskBinding:
             principal_id=str(raw.get("principal_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             trace_id=str(raw.get("trace_id") or ""),
+            traceparent=str(raw.get("traceparent") or ""),
+            trace_state={
+                str(key): str(item)
+                for key, item in _mapping(
+                    raw.get("trace_state")).items()
+            },
             idempotency_key=str(raw.get("idempotency_key") or ""),
             event_cursor=_int(raw.get("event_cursor")),
             created_at=_float(raw.get("created_at"), time.time()),
@@ -570,6 +619,22 @@ def _float(value: object, default: float = 0.0) -> float:
         return float(value) if isinstance(value, (int, float, str)) else default
     except (TypeError, ValueError):
         return default
+
+
+def _trace_fields(
+    trace_id: str,
+    traceparent: str,
+    trace_state: Mapping[str, str],
+) -> tuple[str, str, dict[str, str]]:
+    state = {str(key): str(value) for key, value in trace_state.items()}
+    if traceparent:
+        trace = TraceContext.from_traceparent(
+            traceparent, trace_state=state)
+        return trace_id or trace.trace_id, trace.traceparent, dict(trace.trace_state)
+    if trace_id:
+        trace = TraceContext.new_root(seed=trace_id)
+        return trace_id, trace.traceparent, state or dict(trace.trace_state)
+    return "", "", state
 
 
 __all__ = [

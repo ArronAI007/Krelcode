@@ -63,6 +63,9 @@ class DelegationParentContext:
     workspace_version: WorkspaceVersion = field(
         default_factory=WorkspaceVersion)
     recovery_checkpoint_id: str = ""
+    trace_id: str = ""
+    traceparent: str = ""
+    trace_state: Mapping[str, str] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -70,6 +73,8 @@ class DelegationParentContext:
             "parent_task_id", "parent_turn_id", "parent_session_id",
             "parent_contract_id", "parent_contract_hash", "owner",
             "recovery_checkpoint_id",
+            "trace_id",
+            "traceparent",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -77,6 +82,8 @@ class DelegationParentContext:
             object.__setattr__(self, "owner", "parent")
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self, "trace_state", MappingProxyType(dict(self.trace_state)))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -89,6 +96,9 @@ class DelegationParentContext:
             "budget": self.budget.to_dict(),
             "workspace_version": self.workspace_version.to_dict(),
             "recovery_checkpoint_id": self.recovery_checkpoint_id,
+            "trace_id": self.trace_id,
+            "traceparent": self.traceparent,
+            "trace_state": dict(self.trace_state),
             "metadata": dict(self.metadata),
         }
 
@@ -117,6 +127,13 @@ class DelegationParentContext:
             ),
             recovery_checkpoint_id=str(
                 value.get("recovery_checkpoint_id") or ""),
+            trace_id=str(value.get("trace_id") or ""),
+            traceparent=str(value.get("traceparent") or ""),
+            trace_state={
+                str(key): str(item)
+                for key, item in _mapping(
+                    value.get("trace_state")).items()
+            },
             metadata=_mapping(value.get("metadata")),
         )
 

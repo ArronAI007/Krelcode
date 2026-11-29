@@ -77,6 +77,7 @@ from krelcode.core.messages import (
     ToolCall,
 )
 from krelcode.core.redact import SecretRedactor
+from krelcode.contracts.trace import CausalRefs, TraceContext
 
 from .models import EventEnvelope, stable_hash
 
@@ -146,6 +147,15 @@ def _snake_case(value: str) -> str:
     return _SNAKE_2.sub(r"\1_\2", first).lower()
 
 
+def _trace_span_id(value: str) -> str:
+    text = str(value or "")
+    if len(text) == 16 and all(
+        char in "0123456789abcdef" for char in text.lower()
+    ):
+        return text.lower()
+    return stable_hash(text)[:16]
+
+
 def event_kind(event: AgentEvent) -> str:
     for event_type, kind in _KIND_BY_EVENT:
         if isinstance(event, event_type):
@@ -170,25 +180,36 @@ class EventProjector:
         run_id: str,
         redactor: SecretRedactor,
         *,
+        trace_context: TraceContext | None = None,
         max_string_chars: int = 4_000,
         max_collection_items: int = 100,
         include_text_previews: bool = True,
     ) -> None:
         self.run_id = run_id
         self.redactor = redactor
+        self.trace_context = trace_context or TraceContext.new_root(seed=run_id)
         self.max_string_chars = max(128, min(int(max_string_chars), 100_000))
         self.max_collection_items = max(1, min(int(max_collection_items), 1_000))
         self.include_text_previews = bool(include_text_previews)
         self.session_id = ""
         self.turn_id = ""
         self.step = 0
+        self.last_event_id = ""
+        self.last_model_event_id = ""
+        self.current_model_call_id = ""
+        self.current_context_manifest_id = ""
+        self.tool_started_events: dict[str, str] = {}
+        self.approval_events: dict[str, str] = {}
 
     def project(self, event: AgentEvent, sequence: int) -> EventEnvelope:
         self._track_identity(event)
+        event_id = uuid.uuid4().hex
         payload = self._payload(event)
         span_id, parent_span_id = self._span(event)
-        return EventEnvelope(
-            event_id=uuid.uuid4().hex,
+        causal = self._causal(event, event_id)
+        trace = self._trace_context(span_id, parent_span_id)
+        envelope = EventEnvelope(
+            event_id=event_id,
             run_id=self.run_id,
             sequence=sequence,
             timestamp=time.time(),
@@ -197,10 +218,23 @@ class EventProjector:
             step=self.step,
             span_id=span_id,
             parent_span_id=parent_span_id,
+            trace_id=trace.trace_id,
+            traceparent=trace.traceparent,
+            trace_state=dict(trace.trace_state),
+            parent_event_id=causal.parent_event_id,
+            model_call_id=causal.model_call_id,
+            context_manifest_id=causal.context_manifest_id,
+            action_id=causal.action_id,
+            approval_id=causal.approval_id,
+            artifact_id=causal.artifact_id,
+            verifier_id=causal.verifier_id,
+            remote_task_id=causal.remote_task_id,
             kind=event_kind(event),
             name=_snake_case(type(event).__name__),
             payload=payload,
         )
+        self._advance_causality(event, event_id)
+        return envelope
 
     def _track_identity(self, event: AgentEvent) -> None:
         event_session = getattr(event, "session_id", "")
@@ -224,6 +258,99 @@ class EventProjector:
         if self.step:
             return f"step-{self.step}", self.run_id
         return self.run_id, ""
+
+    def _trace_context(
+        self,
+        span_id: str,
+        parent_span_id: str,
+    ) -> TraceContext:
+        return TraceContext(
+            trace_id=self.trace_context.trace_id,
+            span_id=_trace_span_id(span_id or self.run_id),
+            parent_span_id=(
+                _trace_span_id(parent_span_id)
+                if parent_span_id else ""
+            ),
+            trace_flags=self.trace_context.trace_flags,
+            trace_state=self.trace_context.trace_state,
+        )
+
+    def _causal(self, event: AgentEvent, event_id: str) -> CausalRefs:
+        parent = self.last_event_id
+        action_id = ""
+        approval_id = ""
+        artifact_id = ""
+        remote_task_id = ""
+        model_call_id = self.current_model_call_id
+        context_manifest_id = self.current_context_manifest_id
+        verifier_id = ""
+        if isinstance(event, ContextManifestCreated):
+            manifest = event.manifest
+            model_call_id = str(
+                manifest.get("model_call_id") or model_call_id)
+            context_manifest_id = str(
+                manifest.get("digest") or context_manifest_id)
+        elif isinstance(event, LLMResponseReceived):
+            model_call_id = model_call_id or event_id
+            parent = self.last_event_id
+        elif isinstance(event, ToolCallStarted):
+            action_id = event.tool_call.id
+            parent = self.last_model_event_id or self.last_event_id
+            model_call_id = self.current_model_call_id
+        elif isinstance(event, ToolCallCompleted):
+            action_id = event.tool_call.id
+            parent = self.tool_started_events.get(
+                event.tool_call.id, self.last_event_id)
+        elif isinstance(event, ActionStateChanged):
+            action_id = event.action_id
+            parent = self.tool_started_events.get(
+                event.action_id, self.last_event_id)
+        elif isinstance(event, ApprovalRequested):
+            approval_id = event.request_id or event.tool_call.id
+            action_id = event.tool_call.id
+            parent = self.tool_started_events.get(
+                event.tool_call.id, self.last_event_id)
+        elif isinstance(event, ApprovalResolved):
+            approval_id = event.request_id
+            parent = self.approval_events.get(
+                event.request_id, self.last_event_id)
+        elif isinstance(event, ArtifactLifecycleChanged):
+            artifact_id = event.artifact_id
+            action_id = event.action_id
+        elif isinstance(event, AcceptanceEvaluated):
+            verifier_id = str(
+                event.acceptance.get("verifier_id")
+                or event.acceptance.get("check_id")
+                or event_id
+            )
+        return CausalRefs(
+            parent_event_id=parent,
+            model_call_id=model_call_id,
+            context_manifest_id=context_manifest_id,
+            action_id=action_id,
+            approval_id=approval_id,
+            artifact_id=artifact_id,
+            verifier_id=verifier_id,
+            remote_task_id=remote_task_id,
+        )
+
+    def _advance_causality(self, event: AgentEvent, event_id: str) -> None:
+        if isinstance(event, ContextManifestCreated):
+            manifest = event.manifest
+            self.current_model_call_id = str(
+                manifest.get("model_call_id") or "")
+            self.current_context_manifest_id = str(
+                manifest.get("digest") or "")
+        elif isinstance(event, LLMResponseReceived):
+            self.current_model_call_id = (
+                self.current_model_call_id or event_id)
+            self.last_model_event_id = event_id
+        elif isinstance(event, ToolCallStarted):
+            self.tool_started_events[event.tool_call.id] = event_id
+        elif isinstance(event, ApprovalRequested):
+            request_id = event.request_id or event.tool_call.id
+            self.approval_events[request_id] = event_id
+        self.last_event_id = event_id
 
     def _payload(self, event: AgentEvent) -> dict[str, Any]:
         if isinstance(event, RunStarted):

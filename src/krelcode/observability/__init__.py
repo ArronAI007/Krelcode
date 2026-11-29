@@ -5,11 +5,22 @@ it, and failures in its journal/gateway cannot propagate into an Agent turn.
 """
 
 from .journal import ObservabilitySink
+from .metrics import SLOAlert, SLOMonitor, SLOSnapshot, SLOThresholds
 from .models import EventEnvelope, RunManifest, RuntimeReleaseManifest
+from .outcomes import OutcomeEvaluator, OutcomeStore
+from .retention import RetentionResult, TraceRetentionPolicy
 
 __all__ = [
     "EventEnvelope",
     "ObservabilitySink",
+    "OutcomeEvaluator",
+    "OutcomeStore",
+    "RetentionResult",
     "RunManifest",
     "RuntimeReleaseManifest",
+    "SLOAlert",
+    "SLOMonitor",
+    "SLOSnapshot",
+    "SLOThresholds",
+    "TraceRetentionPolicy",
 ]

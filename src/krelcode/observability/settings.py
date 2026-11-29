@@ -6,6 +6,8 @@ import argparse
 from dataclasses import dataclass
 from typing import Mapping
 
+from .retention import TraceRetentionPolicy
+
 
 @dataclass(frozen=True)
 class ObservabilityOptions:
@@ -14,6 +16,11 @@ class ObservabilityOptions:
     max_string_chars: int = 4_000
     max_collection_items: int = 100
     include_text_previews: bool = True
+    sample_rate: float = 1.0
+    debug_sample_rate: float = 0.0
+    tail_buffer_events: int = 128
+    long_tail_sequence_threshold: int = 200
+    keep_high_risk: bool = True
 
     @classmethod
     def from_args_and_config(
@@ -34,6 +41,28 @@ class ObservabilityOptions:
                 raw.get("max_collection_items"), 100, 1, 1_000),
             include_text_previews=bool(
                 raw.get("include_text_previews", True)),
+            sample_rate=_bounded_float(
+                raw.get("sample_rate"), 1.0, 0.0, 1.0),
+            debug_sample_rate=_bounded_float(
+                raw.get("debug_sample_rate"), 0.0, 0.0, 1.0),
+            tail_buffer_events=_bounded_int(
+                raw.get("tail_buffer_events"), 128, 1, 4_096),
+            long_tail_sequence_threshold=_bounded_int(
+                raw.get("long_tail_sequence_threshold"),
+                200,
+                1,
+                1_000_000,
+            ),
+            keep_high_risk=bool(raw.get("keep_high_risk", True)),
+        )
+
+    def retention_policy(self) -> TraceRetentionPolicy:
+        return TraceRetentionPolicy(
+            sample_rate=self.sample_rate,
+            debug_sample_rate=self.debug_sample_rate,
+            tail_buffer_events=self.tail_buffer_events,
+            long_tail_sequence_threshold=self.long_tail_sequence_threshold,
+            keep_high_risk=self.keep_high_risk,
         )
 
 
@@ -44,6 +73,23 @@ def _bounded_int(value: object, default: int, minimum: int, maximum: int) -> int
         return default
     try:
         parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(minimum, min(parsed, maximum))
+
+
+def _bounded_float(
+    value: object,
+    default: float,
+    minimum: float,
+    maximum: float,
+) -> float:
+    if isinstance(value, bool):
+        return default
+    if not isinstance(value, (int, float, str)):
+        return default
+    try:
+        parsed = float(value)
     except (TypeError, ValueError, OverflowError):
         return default
     return max(minimum, min(parsed, maximum))

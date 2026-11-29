@@ -35,6 +35,11 @@ def build_parent_delegation_context(
         budget = TaskBudget()
     runtime = host._turn_tool_context.runtime
     parent_contract = host.agent_contract
+    governance = host._turn_tool_context.governance_decision
+    trace_id = (
+        governance.audit.trace_id or governance.audit.correlation_id
+        if governance is not None else ""
+    )
     context = DelegationParentContext(
         parent_task_id=host._current_turn_id,
         parent_turn_id=host._current_turn_id,
@@ -50,6 +55,7 @@ def build_parent_delegation_context(
             if parent_contract is not None else "parent"
         ),
         budget=budget,
+        trace_id=trace_id,
     )
     recorder = (
         ledger.record_external_usage if ledger is not None else None

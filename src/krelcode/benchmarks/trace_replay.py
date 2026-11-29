@@ -1,0 +1,314 @@
+"""Production trace replay and differential regression reporting."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping, Optional, Sequence
+
+from ..contracts.change_admission import ChangeCandidate, EvaluationReport
+from ..contracts.evaluation import BehaviorFixture, EvaluationHarnessPort
+@dataclass(frozen=True)
+class ReplayTrace:
+    trace_id: str
+    run_id: str
+    task: str
+    events: tuple[Mapping[str, object], ...]
+    application: Mapping[str, object] = field(default_factory=dict)
+    release_id: str = ""
+    model: str = ""
+    original: Mapping[str, object] = field(default_factory=dict)
+
+    @classmethod
+    def from_events(
+        cls,
+        events: Sequence[object],
+        *,
+        manifest: Optional[Mapping[str, object]] = None,
+    ) -> "ReplayTrace":
+        values = tuple(_event_mapping(event) for event in events)
+        run_started = next((
+            event for event in values if event.get("name") == "run_started"
+        ), None)
+        if run_started is None:
+            raise ValueError("Trace 缺少 run_started")
+        trace_id = next(
+            (str(event.get("trace_id") or "")
+             for event in values if event.get("trace_id")), "")
+        payload = run_started.get("payload")
+        payload_map = payload if isinstance(payload, Mapping) else {}
+        application = payload_map.get("application")
+        task = str(payload_map.get("input") or "")
+        release = (
+            manifest.get("runtime_release")
+            if isinstance(manifest, Mapping) else None
+        )
+        release_id = ""
+        if isinstance(release, Mapping):
+            release_id = str(release.get("release_id") or "")
+        return cls(
+            trace_id=trace_id,
+            run_id=str(run_started.get("run_id") or ""),
+            task=task,
+            events=values,
+            application=(
+                dict(application) if isinstance(application, Mapping) else {}),
+            release_id=release_id,
+            model=str(
+                manifest.get("model") if isinstance(manifest, Mapping) else ""
+            ),
+            original=trace_metrics(values),
+        )
+
+    def fixture(self, *, workspace: str = "") -> BehaviorFixture:
+        return BehaviorFixture(
+            fixture_id=f"trace:{self.trace_id or self.run_id}",
+            task=self.task,
+            workspace=workspace,
+            expected={
+                "source_trace_id": self.trace_id,
+                "source_release_id": self.release_id,
+            },
+            metadata={
+                "application": dict(self.application),
+                "source_model": self.model,
+            },
+        )
+
+
+@dataclass(frozen=True)
+class TraceReplayReport:
+    trace_id: str
+    fixture_id: str
+    evaluated: bool
+    passed: bool
+    original: Mapping[str, object]
+    replayed: Mapping[str, object] = field(default_factory=dict)
+    delta: Mapping[str, object] = field(default_factory=dict)
+    evaluation: Optional[EvaluationReport] = None
+    error: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "trace_id": self.trace_id,
+            "fixture_id": self.fixture_id,
+            "evaluated": self.evaluated,
+            "passed": self.passed,
+            "original": dict(self.original),
+            "replayed": dict(self.replayed),
+            "delta": dict(self.delta),
+            "evaluation": (
+                {
+                    "passed": self.evaluation.passed,
+                    "score": self.evaluation.score,
+                    "checks": [
+                        {
+                            "name": check.name,
+                            "passed": check.passed,
+                            "reason": check.reason,
+                        }
+                        for check in self.evaluation.checks
+                    ],
+                }
+                if self.evaluation is not None else None
+            ),
+            "error": self.error,
+        }
+
+
+class ProductionTraceReplayAdapter:
+    """Replay a captured production trace through the current Harness."""
+
+    def __init__(
+        self,
+        *,
+        harness: Optional[EvaluationHarnessPort] = None,
+        candidate: Optional[ChangeCandidate] = None,
+    ) -> None:
+        self.harness = harness
+        self.candidate = candidate
+
+    async def replay(
+        self,
+        trace: Mapping[str, object],
+        fixture: BehaviorFixture,
+    ) -> Mapping[str, object]:
+        replay_trace = _trace_from_mapping(trace)
+        report = await self.replay_trace(
+            replay_trace,
+            fixture=fixture,
+        )
+        return report.to_dict()
+
+    async def replay_trace(
+        self,
+        trace: ReplayTrace,
+        *,
+        fixture: Optional[BehaviorFixture] = None,
+    ) -> TraceReplayReport:
+        selected = fixture or trace.fixture()
+        if self.harness is None or self.candidate is None:
+            return TraceReplayReport(
+                trace_id=trace.trace_id,
+                fixture_id=selected.fixture_id,
+                evaluated=False,
+                passed=False,
+                original=trace.original,
+                error="replay harness/candidate 未配置",
+            )
+        try:
+            evaluation = await self.harness.evaluate(
+                selected, self.candidate)
+        except Exception as exc:
+            return TraceReplayReport(
+                trace_id=trace.trace_id,
+                fixture_id=selected.fixture_id,
+                evaluated=True,
+                passed=False,
+                original=trace.original,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        replayed = _report_metrics(evaluation)
+        delta = _metrics_delta(trace.original, replayed)
+        return TraceReplayReport(
+            trace_id=trace.trace_id,
+            fixture_id=selected.fixture_id,
+            evaluated=True,
+            passed=evaluation.passed,
+            original=trace.original,
+            replayed=replayed,
+            delta=delta,
+            evaluation=evaluation,
+        )
+
+
+def load_replay_trace(
+    workspace_root: Path,
+    run_id: str,
+) -> ReplayTrace:
+    root = Path(workspace_root).expanduser().resolve()
+    run_dir = root / ".krelcode" / "observability" / "runs" / run_id
+    events = _read_jsonl(run_dir / "events.jsonl")
+    manifest = _read_json(run_dir / "manifest.json")
+    return ReplayTrace.from_events(events, manifest=manifest)
+
+
+def trace_metrics(events: Sequence[object]) -> Mapping[str, object]:
+    tools = 0
+    artifacts: set[str] = set()
+    errors = 0
+    cost = 0.0
+    input_tokens = 0
+    output_tokens = 0
+    for raw_event in events:
+        event = _event_mapping(raw_event)
+        name = str(event.get("name") or "")
+        kind = str(event.get("kind") or "")
+        payload = event.get("payload")
+        payload_map = payload if isinstance(payload, Mapping) else {}
+        if name == "tool_call_started":
+            tools += 1
+        elif name == "artifact_lifecycle_changed":
+            artifact_id = str(payload_map.get("artifact_id") or "")
+            if artifact_id:
+                artifacts.add(artifact_id)
+        elif kind == "error" or name == "run_failed":
+            errors += 1
+        usage = payload_map.get("usage")
+        if isinstance(usage, Mapping):
+            try:
+                input_tokens += int(usage.get("input_tokens") or 0)
+                output_tokens += int(usage.get("output_tokens") or 0)
+                cost += float(usage.get("cost_usd") or 0.0)
+            except (TypeError, ValueError):
+                pass
+    return {
+        "tool_count": tools,
+        "artifact_count": len(artifacts),
+        "error_count": errors,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cost_usd": cost,
+    }
+
+
+def _report_metrics(report: EvaluationReport) -> Mapping[str, object]:
+    facts = report.metadata.get("facts")
+    metadata = dict(facts) if isinstance(facts, Mapping) else {}
+    return {
+        "passed": report.passed,
+        "score": report.score,
+        **metadata,
+    }
+
+
+def _metrics_delta(
+    original: Mapping[str, object],
+    replayed: Mapping[str, object],
+) -> Mapping[str, object]:
+    keys = {
+        *original,
+        *replayed,
+    }
+    output: dict[str, object] = {}
+    for key in keys:
+        before = original.get(key)
+        after = replayed.get(key)
+        if isinstance(before, (int, float)) and isinstance(
+            after, (int, float)
+        ):
+            output[key] = float(after) - float(before)
+    return output
+
+
+def _trace_from_mapping(raw: Mapping[str, object]) -> ReplayTrace:
+    events_raw = raw.get("events")
+    events = tuple(
+        dict(item) for item in events_raw if isinstance(item, Mapping)
+    ) if isinstance(events_raw, (list, tuple)) else ()
+    manifest = raw.get("manifest")
+    return ReplayTrace.from_events(
+        events,
+        manifest=manifest if isinstance(manifest, Mapping) else None,
+    )
+
+
+def _read_jsonl(path: Path) -> tuple[Mapping[str, object], ...]:
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    output = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        raw = json.loads(line)
+        if isinstance(raw, Mapping):
+            output.append(dict(raw))
+    return tuple(output)
+
+
+def _event_mapping(event: object) -> Mapping[str, object]:
+    if isinstance(event, Mapping):
+        return dict(event)
+    to_dict = getattr(event, "to_dict", None)
+    if callable(to_dict):
+        value = to_dict()
+        if isinstance(value, Mapping):
+            return dict(value)
+    raise TypeError("replay event 必须可投影为 object")
+
+
+def _read_json(path: Path) -> Mapping[str, object]:
+    if not path.is_file():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return raw if isinstance(raw, Mapping) else {}
+
+
+__all__ = [
+    "ProductionTraceReplayAdapter",
+    "ReplayTrace",
+    "TraceReplayReport",
+    "load_replay_trace",
+    "trace_metrics",
+]

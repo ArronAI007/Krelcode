@@ -76,6 +76,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         if task.deadline_at is not None and time.time() >= task.deadline_at:
             raise RemoteAgentDispatchError("remote task deadline 已过期")
         contract = self.contract_factory(task, self.agent_id)
+        trace_state = _trace_state(task)
         binding = await self.transport.submit(RemoteTaskRequest(
             local_task_id=local_task_id,
             agent_id=self.agent_id,
@@ -85,6 +86,8 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             principal_id=task.identity.principal_id,
             session_id=task.origin_session_id,
             trace_id=str(task.metadata.get("gateway_trace_id") or ""),
+            traceparent=str(task.metadata.get("gateway_traceparent") or ""),
+            trace_state=trace_state,
             input_refs=tuple(
                 str(item.checkpoint_id) for item in task.input_refs),
             data_scope=contract.scope.systems,
@@ -174,6 +177,13 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         )
 
 
+def _trace_state(task: RuntimeTask) -> dict[str, str]:
+    raw = task.metadata.get("gateway_trace_state")
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): str(value) for key, value in raw.items()}
+
+
 def contract_for_remote_task(
     task: RuntimeTask,
     agent_id: str,
@@ -185,6 +195,7 @@ def contract_for_remote_task(
             raw,
             task_fallback=task.message,
         )
+    trace_state = _trace_state(task)
     acceptance = task.application.acceptance
     return DelegationContract(
         objective=task.message,
@@ -198,6 +209,10 @@ def contract_for_remote_task(
             ),
             owner="parent",
             budget=task.budget,
+            trace_id=str(task.metadata.get("gateway_trace_id") or ""),
+            traceparent=str(
+                task.metadata.get("gateway_traceparent") or ""),
+            trace_state=trace_state,
         ),
         capabilities=DelegationCapabilities(
             definition=agent_id,

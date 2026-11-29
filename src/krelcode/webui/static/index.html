@@ -54,6 +54,7 @@
         <button class="tab active" data-tab="timeline">Live Timeline</button>
         <button class="tab" data-tab="channel">Channel</button>
         <button class="tab" data-tab="context">Context</button>
+        <button class="tab" data-tab="slo">SLO</button>
         <button class="tab" data-tab="experiments">Experiments</button>
       </nav>
 
@@ -105,6 +106,23 @@
         <article class="card">
           <div class="card-title">最近 Compact / Memory</div>
           <div id="context-events" class="mini-events empty">暂无事件</div>
+        </article>
+      </section>
+
+      <section id="panel-slo" class="panel">
+        <div class="two-column">
+          <article class="card">
+            <div class="card-title">Production SLO</div>
+            <div id="slo-summary" class="kv empty">暂无业务 Outcome 样本</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Alerts</div>
+            <div id="slo-alerts" class="mini-events empty">暂无告警</div>
+          </article>
+        </div>
+        <article class="card">
+          <div class="card-title">Cohorts · Release / Model / Tenant</div>
+          <div id="slo-cohorts" class="mini-events empty">暂无 cohort</div>
         </article>
       </section>
 

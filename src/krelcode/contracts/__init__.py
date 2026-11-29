@@ -102,6 +102,16 @@ from .change_admission import (
     EvaluationReport,
     RollbackManifest,
 )
+from .outcome import (
+    BusinessOutcome,
+    FeedbackSentiment,
+    OutcomeCohort,
+    OutcomeEvaluationReport,
+    OutcomeSource,
+    OutcomeStatus,
+    UserFeedback,
+)
+from .trace import CausalRefs, TraceContext
 from .channel import (
     ChannelAttachment,
     ChannelAuditPort,
@@ -680,6 +690,15 @@ __all__ = [
     "RiskLevel",
     "RiskProfile",
     "RollbackManifest",
+    "BusinessOutcome",
+    "CausalRefs",
+    "FeedbackSentiment",
+    "OutcomeCohort",
+    "OutcomeEvaluationReport",
+    "OutcomeSource",
+    "OutcomeStatus",
+    "TraceContext",
+    "UserFeedback",
     "SandboxPort",
     "SandboxProfile",
     "SandboxResourceLimits",
