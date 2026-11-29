@@ -1,0 +1,589 @@
+"""Remote Agent task contracts.
+
+The contracts model a remote agent as a task, not as a synchronous function.
+They are protocol-neutral and can represent A2A or a vendor-specific Agent API.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from types import MappingProxyType
+from typing import Mapping, Optional, Protocol, Sequence
+
+from .application import ApplicationRequest
+from .delegation import DelegationContract
+
+
+class RemoteTaskStatus(str, Enum):
+    SUBMITTED = "submitted"
+    QUEUED = "queued"
+    RUNNING = "running"
+    INPUT_REQUIRED = "input_required"
+    WAITING = "waiting"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+    LOST = "lost"
+    UNKNOWN = "unknown"
+
+    @property
+    def terminal(self) -> bool:
+        return self in {
+            RemoteTaskStatus.COMPLETED,
+            RemoteTaskStatus.FAILED,
+            RemoteTaskStatus.CANCELLED,
+            RemoteTaskStatus.REJECTED,
+            RemoteTaskStatus.LOST,
+        }
+
+
+class RemoteTaskEventKind(str, Enum):
+    STATUS = "status"
+    PROGRESS = "progress"
+    MESSAGE = "message"
+    ARTIFACT = "artifact"
+    ERROR = "error"
+
+
+class RemoteTaskControl(str, Enum):
+    CANCEL = "cancel"
+    PAUSE = "pause"
+    RESUME = "resume"
+    RETRY = "retry"
+
+
+@dataclass(frozen=True)
+class RemoteAgentDescriptor:
+    """Discoverable identity and capability declaration of a remote agent."""
+
+    agent_id: str
+    name: str = ""
+    version: str = "1"
+    protocol: str = "a2a"
+    endpoint: str = ""
+    description: str = ""
+    capabilities: tuple[str, ...] = ()
+    input_modes: tuple[str, ...] = ("text",)
+    output_modes: tuple[str, ...] = ("text", "artifact")
+    auth_schemes: tuple[str, ...] = ()
+    tenant_scope: str = ""
+    healthy: bool = True
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        agent_id = str(self.agent_id or "").strip()
+        if not agent_id:
+            raise ValueError("RemoteAgentDescriptor.agent_id 不能为空")
+        object.__setattr__(self, "agent_id", agent_id)
+        object.__setattr__(self, "name", str(self.name or agent_id).strip())
+        object.__setattr__(self, "version", str(self.version or "1").strip())
+        object.__setattr__(
+            self, "protocol", str(self.protocol or "a2a").strip())
+        object.__setattr__(self, "endpoint", str(self.endpoint or "").strip())
+        object.__setattr__(
+            self, "description", str(self.description or "").strip())
+        for name in (
+            "capabilities",
+            "input_modes",
+            "output_modes",
+            "auth_schemes",
+        ):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip()
+                    for item in getattr(self, name)
+                    if str(item).strip()
+                )),
+            )
+        object.__setattr__(
+            self, "tenant_scope", str(self.tenant_scope or "").strip())
+        object.__setattr__(self, "healthy", bool(self.healthy))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "agent_id": self.agent_id,
+            "name": self.name,
+            "version": self.version,
+            "protocol": self.protocol,
+            "endpoint": self.endpoint,
+            "description": self.description,
+            "capabilities": list(self.capabilities),
+            "input_modes": list(self.input_modes),
+            "output_modes": list(self.output_modes),
+            "auth_schemes": list(self.auth_schemes),
+            "tenant_scope": self.tenant_scope,
+            "healthy": self.healthy,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "RemoteAgentDescriptor":
+        return cls(
+            agent_id=str(raw.get("agent_id") or ""),
+            name=str(raw.get("name") or ""),
+            version=str(raw.get("version") or "1"),
+            protocol=str(raw.get("protocol") or "a2a"),
+            endpoint=str(raw.get("endpoint") or ""),
+            description=str(raw.get("description") or ""),
+            capabilities=_strings(raw.get("capabilities")),
+            input_modes=_strings(raw.get("input_modes")) or ("text",),
+            output_modes=(
+                _strings(raw.get("output_modes")) or ("text", "artifact")),
+            auth_schemes=_strings(raw.get("auth_schemes")),
+            tenant_scope=str(raw.get("tenant_scope") or ""),
+            healthy=bool(raw.get("healthy", True)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class RemoteTaskRequest:
+    """One bounded remote task submission."""
+
+    local_task_id: str
+    agent_id: str
+    contract: DelegationContract
+    application: Optional[ApplicationRequest] = None
+    tenant_id: str = ""
+    principal_id: str = ""
+    session_id: str = ""
+    trace_id: str = ""
+    input_refs: tuple[str, ...] = ()
+    data_scope: tuple[str, ...] = ()
+    deadline_at: Optional[float] = None
+    idempotency_key: str = ""
+    callback_url: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "local_task_id",
+            "agent_id",
+            "tenant_id",
+            "principal_id",
+            "session_id",
+            "trace_id",
+            "idempotency_key",
+            "callback_url",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.local_task_id:
+            raise ValueError("RemoteTaskRequest.local_task_id 不能为空")
+        if not self.agent_id:
+            raise ValueError("RemoteTaskRequest.agent_id 不能为空")
+        object.__setattr__(self, "input_refs", _strings(self.input_refs))
+        object.__setattr__(self, "data_scope", _strings(self.data_scope))
+        if self.deadline_at is not None:
+            object.__setattr__(
+                self, "deadline_at", float(self.deadline_at))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+
+@dataclass(frozen=True)
+class RemoteTaskBinding:
+    """Durable association between the local task and the remote task."""
+
+    local_task_id: str
+    remote_task_id: str
+    agent_id: str
+    protocol: str = "a2a"
+    tenant_id: str = ""
+    principal_id: str = ""
+    session_id: str = ""
+    trace_id: str = ""
+    idempotency_key: str = ""
+    event_cursor: int = 0
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "local_task_id",
+            "remote_task_id",
+            "agent_id",
+            "protocol",
+            "tenant_id",
+            "principal_id",
+            "session_id",
+            "trace_id",
+            "idempotency_key",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.local_task_id:
+            raise ValueError("RemoteTaskBinding.local_task_id 不能为空")
+        if not self.remote_task_id:
+            raise ValueError("RemoteTaskBinding.remote_task_id 不能为空")
+        if not self.agent_id:
+            raise ValueError("RemoteTaskBinding.agent_id 不能为空")
+        object.__setattr__(
+            self, "event_cursor", max(0, int(self.event_cursor)))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self,
+            "updated_at",
+            max(self.created_at, float(self.updated_at or self.created_at)),
+        )
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def advance(
+        self,
+        event_cursor: int,
+        *,
+        updated_at: Optional[float] = None,
+    ) -> "RemoteTaskBinding":
+        return RemoteTaskBinding(
+            local_task_id=self.local_task_id,
+            remote_task_id=self.remote_task_id,
+            agent_id=self.agent_id,
+            protocol=self.protocol,
+            tenant_id=self.tenant_id,
+            principal_id=self.principal_id,
+            session_id=self.session_id,
+            trace_id=self.trace_id,
+            idempotency_key=self.idempotency_key,
+            event_cursor=max(self.event_cursor, int(event_cursor)),
+            created_at=self.created_at,
+            updated_at=updated_at or time.time(),
+            metadata=dict(self.metadata),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "local_task_id": self.local_task_id,
+            "remote_task_id": self.remote_task_id,
+            "agent_id": self.agent_id,
+            "protocol": self.protocol,
+            "tenant_id": self.tenant_id,
+            "principal_id": self.principal_id,
+            "session_id": self.session_id,
+            "trace_id": self.trace_id,
+            "idempotency_key": self.idempotency_key,
+            "event_cursor": self.event_cursor,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "RemoteTaskBinding":
+        return cls(
+            local_task_id=str(raw.get("local_task_id") or ""),
+            remote_task_id=str(raw.get("remote_task_id") or ""),
+            agent_id=str(raw.get("agent_id") or ""),
+            protocol=str(raw.get("protocol") or "a2a"),
+            tenant_id=str(raw.get("tenant_id") or ""),
+            principal_id=str(raw.get("principal_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            trace_id=str(raw.get("trace_id") or ""),
+            idempotency_key=str(raw.get("idempotency_key") or ""),
+            event_cursor=_int(raw.get("event_cursor")),
+            created_at=_float(raw.get("created_at"), time.time()),
+            updated_at=_float(raw.get("updated_at")),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class RemoteTaskEvent:
+    remote_task_id: str
+    sequence: int
+    kind: RemoteTaskEventKind | str
+    status: RemoteTaskStatus | str | None = None
+    message: str = ""
+    artifact_refs: tuple[str, ...] = ()
+    error_code: str = ""
+    data: Mapping[str, object] = field(default_factory=dict)
+    created_at: float = 0.0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "remote_task_id", str(self.remote_task_id or "").strip())
+        if not self.remote_task_id:
+            raise ValueError("RemoteTaskEvent.remote_task_id 不能为空")
+        object.__setattr__(self, "sequence", max(0, int(self.sequence)))
+        object.__setattr__(self, "kind", RemoteTaskEventKind(self.kind))
+        if self.status is not None:
+            object.__setattr__(self, "status", _status(self.status))
+        object.__setattr__(self, "message", str(self.message or ""))
+        object.__setattr__(self, "artifact_refs", _strings(self.artifact_refs))
+        object.__setattr__(
+            self, "error_code", str(self.error_code or "").strip())
+        object.__setattr__(self, "data", MappingProxyType(dict(self.data)))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at or 0.0)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "remote_task_id": self.remote_task_id,
+            "sequence": self.sequence,
+            "kind": RemoteTaskEventKind(self.kind).value,
+            "status": (
+                RemoteTaskStatus(self.status).value
+                if self.status is not None else None
+            ),
+            "message": self.message,
+            "artifact_refs": list(self.artifact_refs),
+            "error_code": self.error_code,
+            "data": dict(self.data),
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class RemoteTaskEventPage:
+    binding: RemoteTaskBinding
+    events: tuple[RemoteTaskEvent, ...] = ()
+    latest_sequence: int = 0
+
+    def __post_init__(self) -> None:
+        events = tuple(self.events)
+        latest = max(
+            [self.binding.event_cursor, int(self.latest_sequence)]
+            + [event.sequence for event in events]
+        )
+        object.__setattr__(self, "events", events)
+        object.__setattr__(self, "latest_sequence", max(0, latest))
+
+    @property
+    def next_sequence(self) -> int:
+        return self.events[-1].sequence if self.events else self.binding.event_cursor
+
+    def advanced_binding(self) -> RemoteTaskBinding:
+        return self.binding.advance(self.next_sequence)
+
+
+@dataclass(frozen=True)
+class RemoteTaskResult:
+    status: RemoteTaskStatus | str
+    summary: str = ""
+    structured_output: Mapping[str, object] = field(default_factory=dict)
+    artifact_refs: tuple[str, ...] = ()
+    evidence: Mapping[str, object] = field(default_factory=dict)
+    budget_usage: Mapping[str, float] = field(default_factory=dict)
+    contract_hash: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", RemoteTaskStatus(self.status))
+        object.__setattr__(self, "summary", str(self.summary or ""))
+        object.__setattr__(
+            self,
+            "structured_output",
+            MappingProxyType(dict(self.structured_output)),
+        )
+        object.__setattr__(self, "artifact_refs", _strings(self.artifact_refs))
+        object.__setattr__(
+            self, "evidence", MappingProxyType(dict(self.evidence)))
+        object.__setattr__(
+            self,
+            "budget_usage",
+            MappingProxyType({
+                str(key): float(value)
+                for key, value in self.budget_usage.items()
+            }),
+        )
+        object.__setattr__(
+            self, "contract_hash", str(self.contract_hash or "").strip())
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "status": RemoteTaskStatus(self.status).value,
+            "summary": self.summary,
+            "structured_output": dict(self.structured_output),
+            "artifact_refs": list(self.artifact_refs),
+            "evidence": dict(self.evidence),
+            "budget_usage": dict(self.budget_usage),
+            "contract_hash": self.contract_hash,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class RemoteTaskError:
+    category: str
+    message: str
+    retryable: bool = False
+    side_effect_observed: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "category", str(self.category or "remote_error").strip())
+        object.__setattr__(self, "message", str(self.message or ""))
+        object.__setattr__(self, "retryable", bool(self.retryable))
+        object.__setattr__(
+            self, "side_effect_observed", bool(self.side_effect_observed))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "category": self.category,
+            "message": self.message,
+            "retryable": self.retryable,
+            "side_effect_observed": self.side_effect_observed,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class RemoteTaskSnapshot:
+    binding: RemoteTaskBinding
+    status: RemoteTaskStatus | str
+    progress: float = 0.0
+    message: str = ""
+    result: Optional[RemoteTaskResult] = None
+    error: Optional[RemoteTaskError] = None
+    updated_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", RemoteTaskStatus(self.status))
+        progress = min(1.0, max(0.0, float(self.progress)))
+        object.__setattr__(self, "progress", progress)
+        object.__setattr__(self, "message", str(self.message or ""))
+        object.__setattr__(
+            self, "updated_at", max(0.0, float(self.updated_at or 0.0)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def terminal(self) -> bool:
+        return RemoteTaskStatus(self.status).terminal
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "binding": self.binding.to_dict(),
+            "status": RemoteTaskStatus(self.status).value,
+            "progress": self.progress,
+            "message": self.message,
+            "result": self.result.to_dict() if self.result is not None else None,
+            "error": self.error.to_dict() if self.error is not None else None,
+            "updated_at": self.updated_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+class RemoteAgentTransportPort(Protocol):
+    """Protocol adapter for discovery, task execution and event streaming."""
+
+    async def describe(self, agent_id: str) -> RemoteAgentDescriptor: ...
+
+    async def submit(self, request: RemoteTaskRequest) -> RemoteTaskBinding: ...
+
+    async def inspect(self, binding: RemoteTaskBinding) -> RemoteTaskSnapshot: ...
+
+    async def events(
+        self,
+        binding: RemoteTaskBinding,
+        *,
+        after_sequence: int = 0,
+        limit: int = 200,
+    ) -> RemoteTaskEventPage: ...
+
+    async def control(
+        self,
+        binding: RemoteTaskBinding,
+        action: RemoteTaskControl | str,
+    ) -> RemoteTaskSnapshot: ...
+
+    async def wait(
+        self,
+        binding: RemoteTaskBinding,
+        *,
+        timeout: Optional[float] = None,
+    ) -> RemoteTaskSnapshot: ...
+
+
+def remote_task_status(value: object) -> RemoteTaskStatus:
+    """Normalize daemon/vendor status names into the protocol-neutral enum."""
+    return _status(value)
+
+
+def _status(value: object) -> RemoteTaskStatus:
+    normalized = str(value or "unknown").strip().lower().replace("-", "_")
+    aliases = {
+        "pending": RemoteTaskStatus.SUBMITTED,
+        "accepted": RemoteTaskStatus.SUBMITTED,
+        "in_progress": RemoteTaskStatus.RUNNING,
+        "waiting_input": RemoteTaskStatus.INPUT_REQUIRED,
+        "input-required": RemoteTaskStatus.INPUT_REQUIRED,
+        "killed": RemoteTaskStatus.CANCELLED,
+        "canceled": RemoteTaskStatus.CANCELLED,
+        "complete": RemoteTaskStatus.COMPLETED,
+        "done": RemoteTaskStatus.COMPLETED,
+        "error": RemoteTaskStatus.FAILED,
+    }
+    if normalized in aliases:
+        return aliases[normalized]
+    try:
+        return RemoteTaskStatus(normalized)
+    except ValueError:
+        return RemoteTaskStatus.UNKNOWN
+
+
+def _strings(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        values: Sequence[object] = (value,)
+    elif isinstance(value, Sequence) and not isinstance(
+        value, (bytes, bytearray, str)
+    ):
+        values = value
+    else:
+        values = ()
+    return tuple(dict.fromkeys(
+        str(item).strip() for item in values if str(item).strip()))
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _int(value: object) -> int:
+    try:
+        return int(value) if isinstance(value, (int, float, str)) else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _float(value: object, default: float = 0.0) -> float:
+    try:
+        return float(value) if isinstance(value, (int, float, str)) else default
+    except (TypeError, ValueError):
+        return default
+
+
+__all__ = [
+    "RemoteAgentDescriptor",
+    "RemoteAgentTransportPort",
+    "RemoteTaskBinding",
+    "RemoteTaskControl",
+    "RemoteTaskError",
+    "RemoteTaskEvent",
+    "RemoteTaskEventKind",
+    "RemoteTaskEventPage",
+    "RemoteTaskRequest",
+    "RemoteTaskResult",
+    "RemoteTaskSnapshot",
+    "RemoteTaskStatus",
+    "remote_task_status",
+]

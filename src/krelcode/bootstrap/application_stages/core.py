@@ -12,6 +12,7 @@ from typing import Optional, Sequence, cast
 from ... import __version__
 from ...agent.turn.runtime import AgentRuntime
 from ...application.acceptance import DefaultAcceptanceEvaluator
+from ...capabilities import CapabilityRegistry
 from ...config import load_config_layers
 from ...contracts.runtime import (
     HarnessReleaseIdentity,
@@ -34,6 +35,7 @@ from ...core.redact import SecretRedactor
 from ...enterprise.audit import AuditError, ComplianceAuditor
 from ...enterprise.auth import AuthError
 from ...enterprise.policy import EnterprisePolicyError, PolicyViolation
+from ...gateway.agent import AgentGateway
 from ...observability import ObservabilitySink, RunManifest
 from ...observability.models import stable_hash
 from ...observability.settings import ObservabilityOptions
@@ -57,6 +59,8 @@ from ..composition import (
     build_mcp_roots,
     build_mcp_sampler,
     build_runtime_release_manifest,
+    install_agent_gateway,
+    install_mcp_gateway,
 )
 from ..composition.model_switcher import SubagentManagerPort
 from ...agent.turn.loop import AgentLoop
@@ -82,6 +86,8 @@ class CoreServices:
     webui: Optional[WebUIService]
     config: RuntimeConfigComposer
     binder: RuntimeServiceBinder
+    capabilities: CapabilityRegistry
+    agent_gateway: AgentGateway
 
 
 async def build_core_services(
@@ -160,6 +166,7 @@ async def build_core_services(
     if not context.args.no_mcp:
         await supervisor.sync(composer.merged_mcp_config())
         loop.sync_context_attachments(include_mcp=True)
+    install_mcp_gateway(loop, supervisor)
 
     async def reload_mcp() -> Sequence[str]:
         """Reload layered MCP config, synchronize servers, then refresh prompts."""
@@ -314,6 +321,16 @@ async def build_core_services(
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
     )
+    if runtime.task_runtime is None:
+        raise BuildStageError("AgentRuntime 未配置 task runtime")
+    agent_gateway = install_agent_gateway(
+        loop,
+        runtime.task_runtime,
+        identity=runtime_identity,
+        harness_release=harness_release,
+        retry_policy=retry_policy,
+        sandbox_binding=sandbox_binding,
+    )
     observability: Optional[ObservabilitySink] = None
     options = ObservabilityOptions.from_args_and_config(
         context.args, context.config)
@@ -377,6 +394,21 @@ async def build_core_services(
         )
         if webui_options.enabled else None
     )
+    skill_manager = cast(SkillManager, loop.skill_manager)
+    definitions = loop.agent_definitions
+
+    def capability_skills() -> Sequence[object]:
+        return tuple(skill_manager.list())
+
+    def capability_agents() -> Sequence[object]:
+        return tuple(definitions.list()) if definitions is not None else ()
+
+    capability_registry = CapabilityRegistry(
+        tools=loop.registry,
+        mcp_servers=supervisor.status,
+        skills=capability_skills,
+        agent_definitions=capability_agents,
+    )
     return CoreServices(
         loop=loop,
         subagents=subagents,
@@ -388,6 +420,8 @@ async def build_core_services(
         webui=webui,
         config=composer,
         binder=binder,
+        capabilities=capability_registry,
+        agent_gateway=agent_gateway,
     )
 
 

@@ -21,6 +21,7 @@ from krelcode.contracts.tool_execution import (
     ToolExecutionResult,
     ToolIntent,
 )
+from krelcode.contracts.gateway import MCPGatewayRequest, MCPGatewayResult
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
@@ -66,6 +67,19 @@ class Resolver:
         return None
 
 
+class StructuredTool:
+    name = "structured"
+    description = "return structured data"
+    parameters = {"type": "object", "properties": {}}
+    read_only = True
+
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+    async def execute(self, args, ctx) -> ToolResult:
+        return ToolResult(content="", data={"value": self.value})
+
+
 class RecordingRuntime:
     def __init__(self) -> None:
         self.intents: list[ToolIntent] = []
@@ -85,12 +99,18 @@ class RecordingRuntime:
 def intent(
     *,
     descriptor: Optional[ToolDescriptor] = None,
+    tool_name: str = "echo",
+    parameters: Optional[dict[str, object]] = None,
 ) -> ToolIntent:
     resolved = descriptor or ToolDescriptor()
     return ToolIntent(
-        call=ToolCall("call-1", "echo", {"text": "hi"}),
+        call=ToolCall(
+            "call-1",
+            tool_name,
+            {"text": "hi"} if tool_name == "echo" else {},
+        ),
         descriptor=resolved,
-        parameters=EchoTool.parameters,
+        parameters=parameters or EchoTool.parameters,
         context=ToolContext(
             workspace_root=Path("."), sandbox_enabled=False),
     )
@@ -188,6 +208,87 @@ def test_local_runtime_normalizes_execution_exceptions() -> None:
     assert "runtime boom" in result.content
     assert result.diagnostics["error_kind"] == "runtime_exception"
     assert result.diagnostics["exception_type"] == "RuntimeError"
+
+
+def test_mcp_runtime_executes_through_gateway() -> None:
+    class FakeMCPTool:
+        name = "echo"
+        description = "search github"
+        parameters = EchoTool.parameters
+        remote_name = "search"
+        schema = type("Schema", (), {"rejected": False})()
+        calls = 0
+
+        async def execute(self, args, ctx):
+            self.calls += 1
+            raise AssertionError("direct MCP execution must be bypassed")
+
+        def adapt_result(self, result):
+            return ToolResult(content=str(result["content"]))
+
+    class FakeGateway:
+        def __init__(self) -> None:
+            self.requests: list[MCPGatewayRequest] = []
+
+        async def execute(
+            self,
+            request: MCPGatewayRequest,
+        ) -> MCPGatewayResult:
+            self.requests.append(request)
+            return MCPGatewayResult(
+                allowed=True,
+                succeeded=True,
+                result={"content": "gateway result"},
+                audit_id="mcp-audit-1",
+            )
+
+    tool = FakeMCPTool()
+    gateway = FakeGateway()
+    runtime = MCPRuntime(Resolver(tool), gateway=gateway)
+    result = asyncio.run(runtime.execute(intent(
+        descriptor=ToolDescriptor(
+            source=ToolSource.MCP,
+            mcp_server="github",
+        ),
+    )))
+
+    assert result.content == "gateway result"
+    assert result.is_error is False
+    assert result.diagnostics["gateway_audit_id"] == "mcp-audit-1"
+    assert tool.calls == 0
+    assert gateway.requests[0].server == "github"
+    assert gateway.requests[0].tool == "echo"
+    assert gateway.requests[0].remote_tool == "search"
+
+
+def test_runtime_enforces_declared_tool_output_schema() -> None:
+    descriptor = ToolDescriptor(output_schema={
+        "type": "object",
+        "properties": {
+            "value": {"type": "integer"},
+        },
+        "required": ["value"],
+        "additionalProperties": False,
+    })
+
+    valid = asyncio.run(LocalToolRuntime(
+        Resolver(StructuredTool(7))).execute(intent(
+            descriptor=descriptor,
+            tool_name="structured",
+            parameters=StructuredTool.parameters,
+        )))
+    invalid = asyncio.run(LocalToolRuntime(
+        Resolver(StructuredTool("seven"))).execute(
+            intent(
+                descriptor=descriptor,
+                tool_name="structured",
+                parameters=StructuredTool.parameters,
+            )))
+
+    assert valid.is_error is False
+    assert invalid.is_error is True
+    assert invalid.diagnostics["error_kind"] == "output_schema_validation"
+    assert "工具输出校验失败" in invalid.content
 
 
 def test_agent_loop_only_consumes_execution_results(tmp_path: Path) -> None:

@@ -10,15 +10,18 @@ from krelcode.core.redact import SecretRedactor
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from ...agent.turn.runtime import AgentRuntime
 from ...agent.turn.runtime_services import MCPServicePort
+from ...capabilities import CapabilityRegistry
 from ...runtime.execution import (
     LocalRuntimeResourceRegistry,
     LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
+from ...skills import SkillManager
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
+from .gateways import install_agent_gateway, install_mcp_gateway
 from .runtime import build_loop
 
 if TYPE_CHECKING:
@@ -78,6 +81,7 @@ async def build_daemon_agent_runtime(
         )
         loop.mcp_supervisor = cast(MCPServicePort, supervisor)
         loop.sync_context_attachments(include_mcp=True)
+        install_mcp_gateway(loop, supervisor)
     resources = LocalRuntimeResourceRegistry()
     resources.register(RuntimeResourceAdapter(
         "subagents",
@@ -113,6 +117,19 @@ async def build_daemon_agent_runtime(
         strict_application_request=False,
         continuation=continuation,
     )
+    agent_gateway = install_agent_gateway(loop, task_runtime)
+    skill_manager = cast(SkillManager, loop.skill_manager)
+    definitions = loop.agent_definitions
+    supervisor_status = getattr(supervisor, "status", None)
+    capabilities = CapabilityRegistry(
+        tools=loop.registry,
+        mcp_servers=(
+            supervisor_status if callable(supervisor_status) else None),
+        skills=lambda: tuple(skill_manager.list()),
+        agent_definitions=lambda: (
+            tuple(definitions.list()) if definitions is not None else ()
+        ),
+    )
     return DaemonAgentRuntime(
         task_runtime=task_runtime,
         resources=resources,
@@ -122,5 +139,7 @@ async def build_daemon_agent_runtime(
         redactor=redactor,
         mcp_supervisor=supervisor,
         agent_runtime=agent_runtime,
+        agent_gateway=agent_gateway,
+        capabilities=capabilities,
         loop=loop,
     )

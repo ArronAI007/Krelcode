@@ -1,0 +1,245 @@
+"""Bridge a protocol-neutral remote Agent task into the local RuntimeTask."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from typing import Optional
+
+from ..contracts.delegation import (
+    DelegationAcceptance,
+    DelegationCapabilities,
+    DelegationContract,
+    DelegationParentContext,
+)
+from ..contracts.remote_task import (
+    RemoteAgentDescriptor,
+    RemoteAgentTransportPort,
+    RemoteTaskControl,
+    RemoteTaskEvent,
+    RemoteTaskRequest,
+    RemoteTaskSnapshot,
+    RemoteTaskStatus,
+)
+from ..contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+
+
+class RemoteAgentDispatchError(RuntimeError):
+    """Remote task ended without an acceptable result."""
+
+    def __init__(
+        self,
+        message: str,
+        snapshot: Optional[RemoteTaskSnapshot] = None,
+    ) -> None:
+        super().__init__(message)
+        self.snapshot = snapshot
+
+
+ContractFactory = Callable[[RuntimeTask, str], DelegationContract]
+EventSink = Callable[[RemoteTaskEvent], None]
+
+
+class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
+    """Runtime executor for one configured remote Agent route."""
+
+    def __init__(
+        self,
+        transport: RemoteAgentTransportPort,
+        agent_id: str,
+        *,
+        contract_factory: Optional[ContractFactory] = None,
+        on_event: Optional[EventSink] = None,
+        poll_interval: float = 0.2,
+    ) -> None:
+        agent_id = str(agent_id or "").strip()
+        if not agent_id:
+            raise ValueError("RemoteAgentTaskExecutor.agent_id 不能为空")
+        self.transport = transport
+        self.agent_id = agent_id
+        self.contract_factory = contract_factory or contract_for_remote_task
+        self.on_event = on_event
+        self.poll_interval = max(0.01, float(poll_interval))
+        self._snapshots: dict[str, RemoteTaskSnapshot] = {}
+        self._bindings: dict[str, str] = {}
+
+    async def describe(self) -> RemoteAgentDescriptor:
+        return await self.transport.describe(self.agent_id)
+
+    async def execute(self, task: RuntimeTask) -> str:
+        local_task_id = str(task.task_id or task.turn_id or "").strip()
+        if not local_task_id:
+            raise RemoteAgentDispatchError("remote task 缺少 local_task_id")
+        if task.deadline_at is not None and time.time() >= task.deadline_at:
+            raise RemoteAgentDispatchError("remote task deadline 已过期")
+        contract = self.contract_factory(task, self.agent_id)
+        binding = await self.transport.submit(RemoteTaskRequest(
+            local_task_id=local_task_id,
+            agent_id=self.agent_id,
+            contract=contract,
+            application=task.application,
+            tenant_id=task.identity.tenant_id,
+            principal_id=task.identity.principal_id,
+            session_id=task.origin_session_id,
+            trace_id=str(task.metadata.get("gateway_trace_id") or ""),
+            input_refs=tuple(
+                str(item.checkpoint_id) for item in task.input_refs),
+            data_scope=contract.scope.systems,
+            deadline_at=task.deadline_at,
+            idempotency_key=task.idempotency_key,
+            metadata={
+                **dict(task.metadata),
+                "delegation_id": contract.delegation_id,
+                "contract_hash": contract.contract_hash,
+            },
+        ))
+        self._bindings[local_task_id] = binding.remote_task_id
+        try:
+            while True:
+                page = await self.transport.events(
+                    binding,
+                    after_sequence=binding.event_cursor,
+                    limit=200,
+                )
+                binding = page.binding
+                for event in page.events:
+                    if self.on_event is not None:
+                        self.on_event(event)
+                snapshot = await self.transport.inspect(binding)
+                self._snapshots[local_task_id] = snapshot
+                binding = snapshot.binding
+                if snapshot.terminal:
+                    return self._terminal_result(snapshot)
+                if (
+                    RemoteTaskStatus(snapshot.status)
+                    is RemoteTaskStatus.INPUT_REQUIRED
+                ):
+                    raise RemoteAgentDispatchError(
+                        "remote agent 需要父任务补充输入或决策",
+                        snapshot,
+                    )
+                if (
+                    task.deadline_at is not None
+                    and time.time() >= task.deadline_at
+                ):
+                    cancelled = await self.transport.control(
+                        binding, RemoteTaskControl.CANCEL)
+                    self._snapshots[local_task_id] = cancelled
+                    raise RemoteAgentDispatchError(
+                        "remote task 超过 deadline，已请求取消",
+                        cancelled,
+                    )
+                await asyncio.sleep(self.poll_interval)
+        except asyncio.CancelledError:
+            try:
+                cancelled = await asyncio.shield(self.transport.control(
+                    binding, RemoteTaskControl.CANCEL))
+            except Exception:
+                pass
+            else:
+                self._snapshots[local_task_id] = cancelled
+            raise
+
+    def snapshot(self, local_task_id: str) -> Optional[RemoteTaskSnapshot]:
+        return self._snapshots.get(str(local_task_id or ""))
+
+    def remote_task_id(self, local_task_id: str) -> str:
+        return self._bindings.get(str(local_task_id or ""), "")
+
+    @staticmethod
+    def _terminal_result(snapshot: RemoteTaskSnapshot) -> str:
+        status = RemoteTaskStatus(snapshot.status)
+        if status is RemoteTaskStatus.COMPLETED:
+            result = snapshot.result
+            if result is None:
+                return snapshot.message
+            if result.structured_output:
+                return json.dumps(
+                    dict(result.structured_output),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+            return result.summary or snapshot.message
+        error = snapshot.error
+        reason = (
+            error.message if error is not None
+            else snapshot.message or status.value
+        )
+        raise RemoteAgentDispatchError(
+            f"remote agent task {status.value}: {reason}",
+            snapshot,
+        )
+
+
+def contract_for_remote_task(
+    task: RuntimeTask,
+    agent_id: str,
+) -> DelegationContract:
+    """Build the minimum machine-readable contract for a remote route."""
+    raw = task.metadata.get("delegation_contract")
+    if isinstance(raw, Mapping):
+        return DelegationContract.from_mapping(
+            raw,
+            task_fallback=task.message,
+        )
+    acceptance = task.application.acceptance
+    return DelegationContract(
+        objective=task.message,
+        parent=DelegationParentContext(
+            parent_task_id=task.parent_task_id or task.task_id,
+            parent_turn_id=task.turn_id,
+            parent_session_id=task.origin_session_id,
+            parent_contract_id=(
+                task.agent_contract.contract_id
+                if task.agent_contract is not None else ""
+            ),
+            owner="parent",
+            budget=task.budget,
+        ),
+        capabilities=DelegationCapabilities(
+            definition=agent_id,
+            allowed_tools=tuple(task.tool_allowlist or ()),
+            permission_mode=str(task.metadata.get("permission_mode") or ""),
+        ),
+        budget=task.budget,
+        acceptance=DelegationAcceptance(
+            criteria=acceptance.criteria,
+            required_evidence=acceptance.required_evidence,
+            require_workspace_match=False,
+        ),
+        task_text=task.message,
+        metadata={
+            "remote_agent_id": agent_id,
+            "application": task.application.to_dict(),
+        },
+    )
+
+
+def remote_task_with_binding(
+    task: RuntimeTask,
+    binding: object,
+) -> RuntimeTask:
+    """Attach a content-light remote binding to task metadata."""
+    return replace(
+        task,
+        metadata={
+            **dict(task.metadata),
+            "remote_task_binding": (
+                binding.to_dict()
+                if hasattr(binding, "to_dict") else str(binding)
+            ),
+        },
+    )
+
+
+__all__ = [
+    "ContractFactory",
+    "EventSink",
+    "RemoteAgentDispatchError",
+    "RemoteAgentTaskExecutor",
+    "contract_for_remote_task",
+    "remote_task_with_binding",
+]

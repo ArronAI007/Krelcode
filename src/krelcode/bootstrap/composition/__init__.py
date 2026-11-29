@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .daemon import build_daemon_agent_runtime, build_parser
 from .graph import CoreRuntime, ExtensionRuntime, RuntimeGraph
+from .gateways import install_agent_gateway, install_mcp_gateway
 from .extensions import (
     build_custom_command_manager,
     build_plugin_manager,
@@ -56,6 +57,8 @@ __all__ = [
     "configured_skill_paths",
     "create_provider",
     "default_tools",
+    "install_mcp_gateway",
+    "install_agent_gateway",
     "resolve_auto_memory_mode",
     "resolve_auto_memory_thresholds",
     "resolve_permission_mode",

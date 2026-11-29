@@ -29,6 +29,7 @@ from ..contracts.delegation import (
     DelegationParentContext,
     DelegationResult,
 )
+from ..contracts.remote_task import RemoteTaskBinding
 from ..jobs import ShellJobManager
 from .protocol import RPCError
 from .server_runtime import (
@@ -260,6 +261,7 @@ class DaemonAgentService:
                 ),
                 contract=contract,
                 parent_context=parent_context,
+                origin_task_id=str(params.get("local_task_id") or ""),
             )
             await asyncio.to_thread(
                 self.agent_store.upsert,
@@ -517,6 +519,13 @@ def _optional_bool(value: Any) -> Optional[bool]:
 def _agent_record(handle: Any, instance_id: str) -> Dict[str, Any]:
     return {
         "agent_id": handle.id,
+        "remote_task_id": handle.id,
+        "local_task_id": getattr(handle, "origin_task_id", ""),
+        "remote_agent_id": (
+            getattr(handle, "definition", "") or handle.id),
+        "remote_agent_version": "1",
+        "remote_protocol": "krelcode-daemon",
+        "remote_task_binding": _remote_task_binding_dict(handle),
         "daemon_instance_id": instance_id,
         "task": handle.task,
         "definition": handle.definition,
@@ -569,6 +578,13 @@ def _agent_record(handle: Any, instance_id: str) -> Dict[str, Any]:
 def _handle_dict(handle: Any) -> Dict[str, Any]:
     return {
         "agent_id": handle.id,
+        "remote_task_id": handle.id,
+        "local_task_id": getattr(handle, "origin_task_id", ""),
+        "remote_agent_id": (
+            getattr(handle, "definition", "") or handle.id),
+        "remote_agent_version": "1",
+        "remote_protocol": "krelcode-daemon",
+        "remote_task_binding": _remote_task_binding_dict(handle),
         "task": handle.task,
         "definition": handle.definition,
         "status": handle.status,
@@ -656,6 +672,22 @@ def _delegation_relation_dict(handle: Any) -> Dict[str, Any]:
 def _handoff_contract_dict(handle: Any) -> Dict[str, Any]:
     handoff = getattr(handle, "handoff_contract", None)
     return cast(Dict[str, Any], handoff.to_dict()) if handoff is not None else {}
+
+
+def _remote_task_binding_dict(handle: Any) -> Dict[str, Any]:
+    local_task_id = str(getattr(handle, "origin_task_id", "") or "").strip()
+    if not local_task_id:
+        return {}
+    agent_id = str(getattr(handle, "definition", "") or handle.id)
+    binding = RemoteTaskBinding(
+        local_task_id=local_task_id,
+        remote_task_id=handle.id,
+        agent_id=agent_id,
+        protocol="krelcode-daemon",
+        event_cursor=(
+            handle.feed.latest_sequence if handle.feed is not None else 0),
+    )
+    return binding.to_dict()
 
 
 def _daemon_application_request(

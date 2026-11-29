@@ -16,7 +16,9 @@ from ...agent.usage import UsageTracker
 from ...core.events import EventBus
 from ...core.hooks import HookPort
 from ...core.redact import SecretRedactor
+from ...capabilities import CapabilityRegistry
 from ...extensions import ExtensionRecord, ExtensionRegistry
+from ...gateway.agent import AgentGateway
 from ...plugins import PluginManager, PluginRecord
 from ...session.commands.custom import CustomCommandManager
 from ...session.commands.ports import (
@@ -81,6 +83,8 @@ class CoreRuntime:
     telemetry_runtime: TelemetryRuntimePort
     auditor: Optional[AuditorPort]
     loop: AgentLoop
+    capabilities: Optional[CapabilityRegistry] = None
+    agent_gateway: Optional[AgentGateway] = None
     observability: Optional[ObservabilityRuntimePort] = None
     webui: Optional[WebUIRuntimePort] = None
 

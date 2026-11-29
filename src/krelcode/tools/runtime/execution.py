@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import Mapping, Optional
 
+from ...contracts.gateway import (
+    GatewayContext,
+    MCPGatewayPort,
+    MCPGatewayRequest,
+)
 from ...contracts.json import JsonValueError
 from ...contracts.tool import (
     Tool,
@@ -16,7 +22,7 @@ from ...contracts.tool_execution import (
     ToolResolverPort,
 )
 from ...core.messages import INVALID_ARGUMENTS_KEY
-from ..schema import validate_tool_arguments
+from ..schema import validate_json_value, validate_tool_arguments
 
 
 class _CallableToolResolver:
@@ -96,10 +102,34 @@ class _BaseToolRuntime:
                 f"工具返回了无效结果类型: {type(raw).__name__}",
                 error_kind="invalid_result",
             )
-        return ToolExecutionResult.from_tool_result(
+        converted = ToolExecutionResult.from_tool_result(
             raw,
             runtime=self.runtime,
             diagnostics=self._diagnostics(intent),
+        )
+        return self._validate_output_schema(intent, converted) or converted
+
+    def _validate_output_schema(
+        self,
+        intent: ToolIntent,
+        result: ToolExecutionResult,
+    ) -> Optional[ToolExecutionResult]:
+        if not intent.descriptor.output_schema or result.is_error:
+            return None
+        output_errors = validate_json_value(
+            dict(intent.descriptor.output_schema),
+            _output_value(result),
+        )
+        if not output_errors:
+            return None
+        return self._error(
+            intent,
+            f"工具输出校验失败: {intent.call.name}\n- "
+            + "\n- ".join(
+                item.render() for item in output_errors[:20]),
+            error_kind="output_schema_validation",
+            output_schema_errors=[
+                item.render() for item in output_errors[:20]],
         )
 
     def _diagnostics(
@@ -144,6 +174,130 @@ class MCPRuntime(_BaseToolRuntime):
 
     runtime = ToolExecutionRuntime.MCP
 
+    def __init__(
+        self,
+        resolver: ToolResolverPort,
+        *,
+        gateway: Optional[MCPGatewayPort] = None,
+    ) -> None:
+        super().__init__(resolver)
+        self.gateway = gateway
+
+    async def execute(self, intent: ToolIntent) -> ToolExecutionResult:
+        if self.gateway is None:
+            return await super().execute(intent)
+        if not self.supports(intent):
+            return self._error(
+                intent,
+                f"工具 {intent.call.name} 被路由到不匹配的执行运行时",
+                error_kind="runtime_mismatch",
+            )
+        if intent.call.has_invalid_arguments:
+            return self._error(
+                intent,
+                "工具参数不是合法 JSON: "
+                f"{intent.call.arguments[INVALID_ARGUMENTS_KEY]!r}",
+                error_kind="invalid_arguments_json",
+            )
+        try:
+            arguments = intent.arguments
+        except JsonValueError as exc:
+            return self._error(
+                intent,
+                f"工具参数不是合法 JSON: {exc}",
+                error_kind="invalid_arguments_json",
+            )
+        tool = self.resolver.get_tool(intent.call.name)
+        if tool is None:
+            return self._error(
+                intent,
+                f"执行运行时未找到工具: {intent.call.name}",
+                error_kind="tool_not_found",
+            )
+        adapter = getattr(tool, "adapt_result", None)
+        remote_name = str(getattr(tool, "remote_name", "") or "")
+        schema = getattr(tool, "schema", None)
+        if not callable(adapter) or not remote_name or schema is None:
+            return await super().execute(intent)
+        if bool(getattr(schema, "rejected", False)):
+            return self._error(
+                intent,
+                "MCP tool inputSchema was rejected by local safety policy",
+                error_kind="schema_rejected",
+            )
+        validation_errors = validate_tool_arguments(
+            intent.parameters, arguments)
+        if validation_errors:
+            return self._error(
+                intent,
+                f"工具参数校验失败: {intent.call.name}\n- "
+                + "\n- ".join(
+                    item.render() for item in validation_errors[:20]),
+                error_kind="schema_validation",
+            )
+        action = intent.action
+        metadata: dict[str, object] = {}
+        if intent.context.runtime.mcp_allowlist is not None:
+            metadata["mcp_servers"] = tuple(
+                sorted(intent.context.runtime.mcp_allowlist))
+        if intent.context.runtime.tool_allowlist is not None:
+            metadata["mcp_tool_allowlist"] = tuple(
+                sorted(intent.context.runtime.tool_allowlist))
+        gateway_result = await self.gateway.execute(MCPGatewayRequest(
+            context=GatewayContext(
+                request_id=(
+                    action.action_id
+                    if action is not None
+                    else f"mcp-{intent.call.id or intent.call.name}"
+                ),
+                tenant_id=action.tenant_id if action is not None else "",
+                principal_id=action.actor_id if action is not None else "",
+                trace_id=str(intent.context.runtime.turn_id or ""),
+                metadata=metadata,
+            ),
+            server=str(intent.descriptor.mcp_server or ""),
+            tool=intent.call.name,
+            arguments=arguments,
+            remote_tool=remote_name,
+        ))
+        if not gateway_result.allowed:
+            return self._error(
+                intent,
+                f"MCP Gateway 拒绝调用: {gateway_result.reason}",
+                error_kind="mcp_gateway_denied",
+                audit_id=gateway_result.audit_id,
+            )
+        if not gateway_result.succeeded:
+            return self._error(
+                intent,
+                f"MCP Gateway 调用失败: {gateway_result.reason}",
+                error_kind="mcp_gateway_error",
+                audit_id=gateway_result.audit_id,
+            )
+        if not isinstance(gateway_result.result, Mapping):
+            return self._error(
+                intent,
+                "MCP Gateway 返回了无效结果类型",
+                error_kind="invalid_result",
+                audit_id=gateway_result.audit_id,
+            )
+        raw = adapter(gateway_result.result)
+        if not isinstance(raw, ToolResult):
+            return self._error(
+                intent,
+                f"工具返回了无效结果类型: {type(raw).__name__}",
+                error_kind="invalid_result",
+            )
+        converted = ToolExecutionResult.from_tool_result(
+            raw,
+            runtime=self.runtime,
+            diagnostics=self._diagnostics(
+                intent,
+                gateway_audit_id=gateway_result.audit_id,
+            ),
+        )
+        return self._validate_output_schema(intent, converted) or converted
+
     def _diagnostics(
         self,
         intent: ToolIntent,
@@ -184,6 +338,18 @@ class RemoteRuntime(_BaseToolRuntime):
 
 def resolver_from_registry(registry: object) -> ToolResolverPort:
     return _CallableToolResolver(registry)
+
+
+def _output_value(result: ToolExecutionResult) -> object:
+    if result.data:
+        return dict(result.data)
+    text = result.content.strip()
+    if not text:
+        return {}
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
 
 
 __all__ = [

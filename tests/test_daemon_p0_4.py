@@ -298,10 +298,17 @@ def test_subagent_daemon_spawn_wait_and_restart_audit(tmp_path, monkeypatch):
         client = DaemonClient(tmp_path)
         manager = DaemonSubagentManager(tmp_path, client=client)
         try:
-            handle = await manager.spawn("say hello", definition="general-purpose")
+            handle = await manager.spawn(
+                "say hello",
+                definition="general-purpose",
+                local_task_id="task-parent-1",
+            )
             finished = await manager.wait(handle.id, timeout=8)
             assert finished.status == "completed"
             assert "mock" in (finished.result or "").lower()
+            assert finished.local_task_id == "task-parent-1"
+            assert finished.remote_task_binding is not None
+            assert finished.remote_task_binding.remote_task_id == handle.id
             collected = await WaitAgentTool(manager).execute(
                 {"agent_id": handle.id, "timeout": 5},
                 ToolContext(
@@ -317,6 +324,8 @@ def test_subagent_daemon_spawn_wait_and_restart_audit(tmp_path, monkeypatch):
             rows = await client.request("agent.list", {})
             assert rows[0]["agent_id"] == handle.id
             assert rows[0]["status"] == "completed"
+            assert rows[0]["local_task_id"] == "task-parent-1"
+            assert rows[0]["remote_task_id"] == handle.id
         finally:
             await server.stop()
 

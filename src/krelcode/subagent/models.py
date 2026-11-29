@@ -58,6 +58,7 @@ class AgentHandle:
     id: str
     task: str
     loop: AgentLoop
+    origin_task_id: str = ""
     started_at: float = field(default_factory=time.time)
     finished_at: float = 0.0
     status: str = STATUS_RUNNING

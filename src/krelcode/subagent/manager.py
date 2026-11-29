@@ -214,6 +214,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         application_request: Optional[ApplicationRequest] = None,
         contract: Optional[DelegationContract] = None,
         parent_context: Optional[DelegationParentContext] = None,
+        origin_task_id: str = "",
     ) -> AgentHandle:
         """创建并启动后台子代理。
 
@@ -232,6 +233,8 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
                 owner="parent",
             )
         )
+        origin_task_id = str(
+            origin_task_id or parent_context.parent_task_id or "").strip()
         if not parent_context.workspace_version.available:
             parent_context = replace(
                 parent_context,
@@ -659,6 +662,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         )
         sidechain = self.sidechains.create(agent_id, {
             "task": task,
+            "origin_task_id": origin_task_id,
             "definition": definition_obj.name if definition_obj else "",
             "definition_source": definition_obj.source if definition_obj else "",
             "definition_path": str(definition_obj.path) if definition_obj and definition_obj.path else "",
@@ -698,6 +702,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
             id=agent_id,
             task=task,
             loop=loop,
+            origin_task_id=origin_task_id,
             started_at=time.time(),
             worktree=worktree_path,
             branch=branch,

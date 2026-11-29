@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, List
+from typing import Any, List, Mapping
 
 from ..core.messages import (
     ImageBlock,
@@ -196,6 +196,9 @@ class MCPTool:
             result = await self.client.call_tool(self.remote_name, args)
         except MCPError as e:
             return _error(e)
+        return self.adapt_result(result)
+
+    def adapt_result(self, result: Mapping[str, object]) -> ToolResult:
         return ToolResult(
             content=_render_content(result.get("content")),
             is_error=bool(result.get("isError", False)),

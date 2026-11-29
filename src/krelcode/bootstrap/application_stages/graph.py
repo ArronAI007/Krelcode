@@ -35,6 +35,8 @@ def build_runtime_graph(
             observability=core.observability,
             webui=core.webui,
             loop=core.loop,
+            capabilities=core.capabilities,
+            agent_gateway=core.agent_gateway,
         ),
         extensions=ExtensionRuntime(
             plugin_manager=extensions.plugin_manager,

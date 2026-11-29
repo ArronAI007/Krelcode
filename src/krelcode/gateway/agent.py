@@ -23,7 +23,9 @@ from krelcode.contracts.gateway import (
     TenantQuotaPort,
 )
 from krelcode.contracts.runtime import (
+    HarnessReleaseIdentity,
     RuntimeIdentity,
+    RuntimeRetryPolicy,
     RuntimeTask,
     RuntimeTaskExecutorPort,
     RuntimeTaskRuntimePort,
@@ -108,6 +110,10 @@ class AgentGateway(AgentGatewayPort):
         allowed_agents: Optional[Sequence[str]] = None,
         quota: Optional[TenantQuotaPort] = None,
         audit: Optional[GatewayAuditPort] = None,
+        identity: Optional[RuntimeIdentity] = None,
+        harness_release: Optional[HarnessReleaseIdentity] = None,
+        retry_policy: Optional[RuntimeRetryPolicy] = None,
+        sandbox_binding: Optional[RuntimeSandboxBinding] = None,
     ) -> None:
         self.runtime = runtime
         self.default_executor = default_executor
@@ -128,6 +134,10 @@ class AgentGateway(AgentGatewayPort):
         )
         self.quota = quota
         self.audit = audit or NullGatewayAudit()
+        self.identity = identity or RuntimeIdentity()
+        self.harness_release = harness_release or HarnessReleaseIdentity()
+        self.retry_policy = retry_policy or RuntimeRetryPolicy()
+        self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
 
     async def submit(
         self,
@@ -185,10 +195,11 @@ class AgentGateway(AgentGatewayPort):
             )
         if contract is not None:
             application = contract.intent
+            request_identity = self._request_identity(request)
             if (
                 contract.principal.principal_id
-                != request.context.principal_id
-                or contract.principal.tenant_id != request.context.tenant_id
+                != request_identity.principal_id
+                or contract.principal.tenant_id != request_identity.tenant_id
             ):
                 decision = GatewayDecision(
                     layer=GatewayLayer.AGENT,
@@ -221,11 +232,9 @@ class AgentGateway(AgentGatewayPort):
             )
         contract = contract or AgentContractFactory.from_application(
             application,
-            principal=RuntimeIdentity(
-                principal_id=request.context.principal_id,
-                tenant_id=request.context.tenant_id,
-            ),
-            sandbox=RuntimeSandboxBinding(),
+            principal=self._request_identity(request),
+            harness_release=self.harness_release,
+            sandbox=self.sandbox_binding,
             tool_allowlist=request.tool_allowlist,
             metadata={
                 "gateway_request_id": request.context.request_id,
@@ -287,6 +296,7 @@ class AgentGateway(AgentGatewayPort):
             reminder_ids=request.reminder_ids,
             identity=contract.principal,
             harness_release=contract.harness_release,
+            retry_policy=self.retry_policy,
             sandbox=contract.sandbox,
             deadline_at=deadline_at,
             agent_contract=contract,
@@ -398,6 +408,20 @@ class AgentGateway(AgentGatewayPort):
         ):
             return "agent 不在 gateway 允许列表"
         return ""
+
+    def _request_identity(self, request: AgentGatewayRequest) -> RuntimeIdentity:
+        principal_id = request.context.principal_id or "local"
+        tenant_id = request.context.tenant_id or "local"
+        if principal_id == "local" and self.identity.principal_id:
+            principal_id = self.identity.principal_id
+        if tenant_id == "local" and self.identity.tenant_id:
+            tenant_id = self.identity.tenant_id
+        return RuntimeIdentity(
+            principal_id=principal_id,
+            tenant_id=tenant_id,
+            organization_id=self.identity.organization_id,
+            auth_method=self.identity.auth_method,
+        )
 
     def _reserve(
         self,

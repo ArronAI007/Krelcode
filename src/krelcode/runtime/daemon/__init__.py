@@ -8,6 +8,7 @@ from krelcode.daemon import (
     DaemonStateError,
     DaemonStatus,
     DaemonSubagentManager,
+    DaemonRemoteAgentTransport,
     DaemonUnavailable,
     RemoteAgentHandle,
 )
@@ -17,6 +18,7 @@ __all__ = [
     "DaemonJobManager",
     "DaemonPaths",
     "DaemonServer",
+    "DaemonRemoteAgentTransport",
     "DaemonStateError",
     "DaemonStatus",
     "DaemonSubagentManager",

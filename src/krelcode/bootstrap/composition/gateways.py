@@ -1,0 +1,99 @@
+"""Install gateway-backed execution runtimes in the production graph."""
+
+from __future__ import annotations
+
+from typing import Mapping, Optional, Sequence
+
+from ...agent.turn.loop import AgentLoop
+from ...agent.turn.query_executor import LoopTurnExecutor
+from ...agent.turn.runtime_adapter import as_turn_control
+from ...contracts.gateway import GatewayAuditPort, TenantQuotaPort
+from ...contracts.runtime import (
+    HarnessReleaseIdentity,
+    RuntimeIdentity,
+    RuntimeRetryPolicy,
+    RuntimeSandboxBinding,
+    RuntimeTaskExecutorPort,
+    RuntimeTaskRuntimePort,
+)
+from ...contracts.tool import ToolExecutionRuntime
+from ...gateway.agent import AgentGateway, AgentRoute
+from ...gateway.mcp import MCPGateway
+from ...mcp.supervisor import MCPSupervisor
+from ...tools.runtime.execution import (
+    LocalToolRuntime,
+    MCPRuntime,
+    RemoteRuntime,
+    SandboxRuntime,
+    resolver_from_registry,
+)
+from ...tools.runtime.router import ExecutionRuntimeRouter
+
+
+def install_mcp_gateway(
+    loop: AgentLoop,
+    supervisor: MCPSupervisor,
+    *,
+    quota: Optional[TenantQuotaPort] = None,
+    audit: Optional[GatewayAuditPort] = None,
+) -> MCPGateway:
+    """Route every MCP tool call through the MCP gateway.
+
+    The concrete adapter still owns transport, OAuth and schema discovery.
+    Gateway admission and audit are therefore a production-path boundary, not
+    an optional parallel API.
+    """
+    gateway = MCPGateway(
+        supervisor,
+        quota=quota,
+        audit=audit,
+    )
+    resolver = resolver_from_registry(loop.registry)
+    router = ExecutionRuntimeRouter(
+        resolver,
+        runtimes={
+            ToolExecutionRuntime.LOCAL: LocalToolRuntime(resolver),
+            ToolExecutionRuntime.MCP: MCPRuntime(
+                resolver,
+                gateway=gateway,
+            ),
+            ToolExecutionRuntime.SANDBOX: SandboxRuntime(resolver),
+            ToolExecutionRuntime.REMOTE: RemoteRuntime(resolver),
+        },
+    )
+    loop.services.core.execution_runtime = router
+    loop.dependencies.execution_runtime = router
+    return gateway
+
+
+def install_agent_gateway(
+    loop: AgentLoop,
+    task_runtime: RuntimeTaskRuntimePort,
+    *,
+    identity: Optional[RuntimeIdentity] = None,
+    harness_release: Optional[HarnessReleaseIdentity] = None,
+    retry_policy: Optional[RuntimeRetryPolicy] = None,
+    sandbox_binding: Optional[RuntimeSandboxBinding] = None,
+    routes: Optional[
+        Mapping[str, RuntimeTaskExecutorPort | AgentRoute]
+    ] = None,
+    allowed_agents: Optional[Sequence[str]] = None,
+    quota: Optional[TenantQuotaPort] = None,
+    audit: Optional[GatewayAuditPort] = None,
+) -> AgentGateway:
+    """Expose the production task-admission gateway in the runtime graph."""
+    return AgentGateway(
+        task_runtime,
+        default_executor=LoopTurnExecutor(as_turn_control(loop)),
+        routes=routes,
+        allowed_agents=allowed_agents,
+        quota=quota,
+        audit=audit,
+        identity=identity,
+        harness_release=harness_release,
+        retry_policy=retry_policy,
+        sandbox_binding=sandbox_binding,
+    )
+
+
+__all__ = ["install_agent_gateway", "install_mcp_gateway"]

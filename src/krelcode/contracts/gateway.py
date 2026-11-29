@@ -151,6 +151,7 @@ class MCPGatewayRequest:
     server: str
     tool: str
     arguments: Mapping[str, object] = field(default_factory=dict)
+    remote_tool: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "server", str(self.server or "").strip())
@@ -159,6 +160,8 @@ class MCPGatewayRequest:
             raise ValueError("MCPGatewayRequest.server 不能为空")
         if not self.tool:
             raise ValueError("MCPGatewayRequest.tool 不能为空")
+        object.__setattr__(
+            self, "remote_tool", str(self.remote_tool or "").strip())
         object.__setattr__(
             self, "arguments", MappingProxyType(dict(self.arguments)))
 

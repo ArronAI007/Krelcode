@@ -218,3 +218,36 @@ ObservabilitySink
 - CLI 与 Web 共享 EventEnvelope schema，后续 SDK/IDE 可复用同一 SSE/JSONL 投影。
 
 这使可观测性和消融实验属于运行时基础设施，而呈现与交互仍保持可替换。
+
+## 18. Capability Registry、Gateway 与远程任务
+
+统一能力视图是只读聚合，不改变各能力的执行所有权：
+
+```text
+ToolRegistry ───────┐
+MCPSupervisor ──────┤
+SkillManager ───────┼─→ CapabilityRegistry.snapshot()
+AgentDefinitions ───┤     kind / version / owner / scope
+Remote Agents ──────┘     health / gateway / provenance
+```
+
+执行仍按协议和能力边界分流：
+
+```text
+ToolIntent
+  ├─ Local / Sandbox → LocalToolRuntime / SandboxRuntime
+  ├─ MCP → MCPRuntime → MCPGateway → MCP Server
+  └─ Remote Agent → RemoteAgentTaskExecutor
+                       → RemoteAgentTransportPort
+                       → A2A / vendor Agent API
+```
+
+远程 Agent 使用任务契约而不是同步函数：`RemoteAgentDescriptor` 声明身份、
+版本和能力；`RemoteTaskBinding` 持久关联 `local_task_id` 与
+`remote_task_id`；状态、事件、Artifact、错误、预算和控制动作通过统一 DTO
+映射。`AgentGateway` 负责任务级准入，`RemoteAgentTaskExecutor` 负责把远程
+结果转换为本地 `RuntimeTask` 结果，父任务始终保留最终验收责任。
+
+Tool 的 `output_schema` 与输入 Schema 一样是执行契约。Runtime 在结果进入历史
+和任务状态前校验结构化输出，失败时产生稳定的 `output_schema_validation`
+错误，而不是让无效结果继续污染后续上下文。

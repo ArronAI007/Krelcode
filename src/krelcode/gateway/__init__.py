@@ -11,6 +11,12 @@ from .audit import (
 from .llm import LLMGateway, LLMGatewayDenied, LLMGatewayError
 from .mcp import MCPGateway, MCPGatewayError, ToolPolicy
 from .quota import InMemoryTenantQuota
+from .remote_agent import (
+    RemoteAgentDispatchError,
+    RemoteAgentTaskExecutor,
+    contract_for_remote_task,
+    remote_task_with_binding,
+)
 
 __all__ = [
     "AgentGateway",
@@ -27,5 +33,9 @@ __all__ = [
     "MCPGateway",
     "MCPGatewayError",
     "NullGatewayAudit",
+    "RemoteAgentDispatchError",
+    "RemoteAgentTaskExecutor",
     "ToolPolicy",
+    "contract_for_remote_task",
+    "remote_task_with_binding",
 ]

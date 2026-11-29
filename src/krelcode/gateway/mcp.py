@@ -141,7 +141,7 @@ class MCPGateway(MCPGatewayPort):
         started_at = time.monotonic()
         try:
             result = await client.call_tool(
-                request.tool,
+                request.remote_tool or request.tool,
                 dict(request.arguments),
             )
             self._audit(
@@ -152,6 +152,7 @@ class MCPGateway(MCPGatewayPort):
                     "audit_id": audit_id,
                     "server": request.server,
                     "tool": request.tool,
+                    "remote_tool": request.remote_tool or request.tool,
                     "duration_ms": int(
                         (time.monotonic() - started_at) * 1000),
                 },
@@ -172,6 +173,7 @@ class MCPGateway(MCPGatewayPort):
                     "audit_id": audit_id,
                     "server": request.server,
                     "tool": request.tool,
+                    "remote_tool": request.remote_tool or request.tool,
                     "error_type": type(exc).__name__,
                 },
             )
@@ -212,6 +214,7 @@ class MCPGateway(MCPGatewayPort):
                 "audit_id": audit_id,
                 "server": request.server,
                 "tool": request.tool,
+                "remote_tool": request.remote_tool or request.tool,
             },
         )
 

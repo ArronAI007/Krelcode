@@ -16,6 +16,7 @@ from ..contracts.delegation import (
     HandoffContract,
     WorkspaceVersion,
 )
+from ..contracts.remote_task import RemoteTaskBinding
 from ..subagent.feed import AgentFeedEntry, AgentFeedPage
 from ..subagent.sidechain import SidechainStore, read_sidechain
 from .client_transport import DaemonClient, DaemonUnavailable
@@ -56,12 +57,21 @@ class RemoteAgentHandle:
     retry_count: int = 0
     context_checkpoint_id: str = ""
     finished_at: float = 0.0
+    local_task_id: str = ""
+    remote_agent_id: str = ""
+    remote_agent_version: str = "1"
+    remote_protocol: str = "krelcode-daemon"
+    remote_task_binding: Optional[RemoteTaskBinding] = None
 
     def preview(self) -> str:
         text = self.result or self.error or ""
         if len(text) > 160:
             text = text[:160] + "…"
         return text.replace("\n", " ")
+
+    @property
+    def remote_task_id(self) -> str:
+        return self.id
 
 
 class DaemonSubagentManager:
@@ -137,6 +147,7 @@ class DaemonSubagentManager:
         application_request: Optional[ApplicationRequest] = None,
         contract: Optional[DelegationContract] = None,
         parent_context: Optional[DelegationParentContext] = None,
+        local_task_id: str = "",
     ) -> RemoteAgentHandle:
         data = await self._request("spawn", {
             "task": task,
@@ -152,6 +163,7 @@ class DaemonSubagentManager:
             "delegation_parent": (
                 parent_context.to_dict()
                 if parent_context is not None else None),
+            "local_task_id": str(local_task_id or ""),
         }, timeout=60.0)
         handle = _remote_handle(data)
         self._cache[handle.id] = handle
@@ -341,9 +353,40 @@ def _remote_handle(raw: Dict[str, Any]) -> RemoteAgentHandle:
     base_workspace = raw.get("base_workspace_version")
     result_workspace = raw.get("result_workspace_version")
     usage_raw = raw.get("budget_usage")
+    local_task_id = str(raw.get("local_task_id") or "").strip()
+    remote_agent_id = str(
+        raw.get("remote_agent_id") or raw.get("definition") or agent_id).strip()
+    remote_agent_version = str(
+        raw.get("remote_agent_version") or "1").strip()
+    remote_protocol = str(
+        raw.get("remote_protocol") or "krelcode-daemon").strip()
+    binding_raw = raw.get("remote_task_binding")
+    remote_binding = (
+        RemoteTaskBinding.from_mapping(binding_raw)
+        if (
+            isinstance(binding_raw, dict)
+            and binding_raw.get("local_task_id")
+            and binding_raw.get("remote_task_id")
+            and binding_raw.get("agent_id")
+        )
+        else None
+    )
+    if remote_binding is None and local_task_id:
+        remote_binding = RemoteTaskBinding(
+            local_task_id=local_task_id,
+            remote_task_id=agent_id,
+            agent_id=remote_agent_id,
+            protocol=remote_protocol,
+            event_cursor=int(raw.get("latest_sequence") or 0),
+        )
     return RemoteAgentHandle(
         id=agent_id,
         task=str(raw.get("task") or ""),
+        local_task_id=local_task_id,
+        remote_agent_id=remote_agent_id,
+        remote_agent_version=remote_agent_version,
+        remote_protocol=remote_protocol,
+        remote_task_binding=remote_binding,
         status=str(raw.get("status") or "running"),
         result=(str(raw["result"]) if raw.get("result") is not None else None),
         error=(str(raw["error"]) if raw.get("error") is not None else None),

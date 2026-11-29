@@ -10,12 +10,14 @@ from .client import (
     RemoteAgentHandle,
 )
 from .paths import DaemonPaths, DaemonStateError
+from .remote_task import DaemonRemoteAgentTransport
 from .server import DaemonServer
 
 __all__ = [
     "DaemonClient",
     "DaemonJobManager",
     "DaemonPaths",
+    "DaemonRemoteAgentTransport",
     "DaemonServer",
     "DaemonStateError",
     "DaemonStatus",

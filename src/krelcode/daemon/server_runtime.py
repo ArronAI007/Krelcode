@@ -42,6 +42,8 @@ class DaemonAgentRuntime:
     redactor: Optional[SecretRedactor] = None
     mcp_supervisor: Any = None
     agent_runtime: Any = None
+    agent_gateway: Any = None
+    capabilities: Any = None
     loop: Optional[object] = None
 
 
