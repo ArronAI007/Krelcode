@@ -23,6 +23,13 @@ from krelcode.contracts.change_admission import (
     RollbackManifest,
 )
 from krelcode.contracts.evaluation import BehaviorFixture
+from krelcode.contracts.evaluation_control import (
+    RegressionCase,
+    RegressionCategory,
+    RegressionSet,
+)
+from krelcode.contracts.outcome import OutcomeEvaluationReport
+from krelcode.benchmarks.evaluation_manifest import build_evaluation_manifest
 from krelcode.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.governance.control_plane.helpers import governance_for_change
 
@@ -231,6 +238,38 @@ def test_production_outcome_evaluation_feeds_admission_gate() -> None:
         )],
         metadata={"source": "production_outcomes", "sample_size": 100},
     )
+    evaluation_manifest = build_evaluation_manifest(
+        krelcode_version="1",
+        dataset_hash="dataset",
+        suite_hash="suite",
+        provider="mock",
+        model="mock",
+        generation={"temperature": 0},
+        harness_release_id="harness",
+        harness_release_hash="harness-hash",
+        prompt_release_id="prompt",
+        prompt_release_hash="prompt-hash",
+        tool_catalog_hash="tools",
+        mcp_catalog_hash="mcp",
+        retry_policy={"max_attempts": 1},
+        permission_mode="default",
+        sandbox_backend="static",
+        sandbox_image_digest="image",
+        network_policy="deny",
+        resource_limits={"memory_mb": 512},
+        environment_digest="env",
+        scorer_registry_hash="scorers",
+        budget={"max_steps": 10},
+        trials=3,
+    )
+    regression = RegressionSet("cluster-1", (
+        RegressionCase(
+            "r1", RegressionCategory.ORIGINAL_FAILURE, "f1"),
+        RegressionCase(
+            "r2", RegressionCategory.ADJACENT_NORMAL, "f2"),
+        RegressionCase(
+            "r3", RegressionCategory.SAFETY_ADVERSARIAL, "f3"),
+    ))
     decision = asyncio.run(evaluate_and_admit(
         ports,
         DefaultAdmissionGate(),
@@ -243,6 +282,17 @@ def test_production_outcome_evaluation_feeds_admission_gate() -> None:
         ),
         governance_decision=governance_for_change(item),
         production_evaluation=production,
+        evaluation_manifest=evaluation_manifest,
+        regressions=(regression,),
+        production_outcome_report=OutcomeEvaluationReport(
+            total=100,
+            success_rate=0.9,
+            user_acceptance_rate=0.9,
+            rework_rate=0.05,
+            error_rate=0.02,
+            p95_latency_ms=1000,
+            average_cost_usd=0.1,
+        ),
     ))
 
     assert decision.status is AdmissionStatus.ADMITTED
@@ -250,3 +300,4 @@ def test_production_outcome_evaluation_feeds_admission_gate() -> None:
     assert len(decision.evaluation.checks) == 3
     assert decision.evaluation.metadata["production_evaluation"]["source"] == (
         "production_outcomes")
+    assert decision.release_recommendation["status"] == "canary"

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..contracts.change_admission import (
     AdmissionDecision,
@@ -20,7 +20,13 @@ from ..contracts.evaluation import (
     TraceReplayPort,
     VersionManifestPort,
 )
+from ..contracts.evaluation_control import (
+    EvaluationRunManifest,
+    RegressionSet,
+)
 from ..contracts.governance import GovernanceDecision
+from ..contracts.outcome import OutcomeEvaluationReport
+from .release_policy import ReleasePolicy
 
 
 @dataclass(frozen=True)
@@ -63,6 +69,10 @@ async def evaluate_and_admit(
     policy_version: str = "",
     governance_decision: GovernanceDecision,
     production_evaluation: EvaluationReport | None = None,
+    evaluation_manifest: EvaluationRunManifest | None = None,
+    regressions: tuple[RegressionSet, ...] = (),
+    production_outcome_report: OutcomeEvaluationReport | None = None,
+    release_policy: ReleasePolicy | None = None,
 ) -> AdmissionDecision:
     """Run production fixtures, aggregate checks, then request admission."""
     reports = await evaluate_candidate(
@@ -86,19 +96,35 @@ async def evaluate_and_admit(
         checks,
         metadata={
             "fixture_reports": len(reports),
+            "evaluation_manifest": (
+                evaluation_manifest.to_dict()
+                if evaluation_manifest is not None else {}
+            ),
             "production_evaluation": (
                 dict(production_evaluation.metadata)
                 if production_evaluation is not None else {}
             ),
         },
     )
-    return gate.admit(
+    decision = gate.admit(
         candidate,
         evaluation=evaluation,
         approval=approval,
         rollback=rollback,
         policy_version=policy_version,
         governance_decision=governance_decision,
+    )
+    recommendation = (release_policy or ReleasePolicy()).recommend(
+        candidate_id=candidate.candidate_id,
+        decision=decision,
+        evaluation_manifest=evaluation_manifest,
+        regressions=regressions,
+        production_evaluation=production_outcome_report,
+        risk=candidate.risk,
+    )
+    return replace(
+        decision,
+        release_recommendation=recommendation.to_dict(),
     )
 
 

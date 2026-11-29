@@ -50,6 +50,27 @@ __all__ = [
     "ProductionTraceReplayAdapter",
     "ReplayTrace",
     "TraceReplayReport",
+    "CanaryDecision",
+    "CanaryEvaluator",
+    "EvaluationRunManifest",
+    "EvaluationImprovementLoop",
+    "FailureClusterer",
+    "FailureSample",
+    "HarnessPatchPlanner",
+    "LayeredEvaluationAggregator",
+    "RegressionCorpusBuilder",
+    "RegressionCorpusError",
+    "RegressionCorpusStore",
+    "ReleasePolicy",
+    "ScorerRegistry",
+    "ScorerSample",
+    "StaleHarnessRuleDetector",
+    "StaleRuleCandidate",
+    "TruthReconciler",
+    "build_evaluation_manifest",
+    "layered_from_evaluation_report",
+    "manifest_compatibility_errors",
+    "manifest_diff",
     "VersionManifestPort",
     "evaluate_and_admit",
     "evaluate_candidate",
@@ -122,6 +143,54 @@ def __getattr__(name: str) -> Any:
         from . import trace_replay
 
         return getattr(trace_replay, name)
+    if name in {
+        "build_evaluation_manifest",
+        "manifest_compatibility_errors",
+        "manifest_diff",
+    }:
+        from . import evaluation_manifest
+
+        return getattr(evaluation_manifest, name)
+    if name in {
+        "LayeredEvaluationAggregator", "layered_from_evaluation_report",
+    }:
+        from . import evaluation_layers
+
+        return getattr(evaluation_layers, name)
+    if name in {
+        "FailureClusterer", "FailureSample", "HarnessPatchPlanner",
+        "StaleHarnessRuleDetector", "StaleRuleCandidate",
+    }:
+        from . import failure_clusters
+
+        return getattr(failure_clusters, name)
+    if name in {
+        "RegressionCorpusBuilder", "RegressionCorpusError",
+        "RegressionCorpusStore",
+    }:
+        from . import regression_corpus
+
+        return getattr(regression_corpus, name)
+    if name in {"ScorerRegistry", "ScorerSample"}:
+        from . import scorers
+
+        return getattr(scorers, name)
+    if name == "TruthReconciler":
+        from . import truth
+
+        return getattr(truth, name)
+    if name in {"CanaryDecision", "CanaryEvaluator", "ReleasePolicy"}:
+        from . import release_policy
+
+        return getattr(release_policy, name)
+    if name == "EvaluationRunManifest":
+        from ..contracts.evaluation_control import EvaluationRunManifest
+
+        return EvaluationRunManifest
+    if name == "EvaluationImprovementLoop":
+        from . import improvement_loop
+
+        return getattr(improvement_loop, name)
     if name in {
         "BehaviorReportSummary", "DEFAULT_BEHAVIOR_REPORT_PATH",
         "aggregate_behavior_report_files", "load_behavior_report",

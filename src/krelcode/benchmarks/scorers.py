@@ -1,0 +1,134 @@
+"""Versioned scorer registry for step, trajectory and outcome evaluation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Mapping
+
+from ..contracts.evaluation_control import (
+    EvaluationLayer,
+    ScoreRecord,
+    ScorerDefinition,
+)
+
+
+@dataclass(frozen=True)
+class ScorerSample:
+    sample_id: str
+    layer: EvaluationLayer | str
+    input: Mapping[str, object]
+    expected: Mapping[str, object] = field(default_factory=dict)
+    trace_id: str = ""
+    span_id: str = ""
+    task_id: str = ""
+    evidence: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "layer", EvaluationLayer(self.layer))
+        object.__setattr__(
+            self, "input", _freeze_mapping(self.input))
+        object.__setattr__(
+            self, "expected", _freeze_mapping(self.expected))
+        object.__setattr__(
+            self, "evidence", tuple(str(item) for item in self.evidence))
+
+
+ScorerCallable = Callable[[ScorerSample], ScoreRecord | Awaitable[ScoreRecord]]
+
+
+@dataclass(frozen=True)
+class RegisteredScorer:
+    definition: ScorerDefinition
+    scorer: ScorerCallable
+
+
+class ScorerRegistry:
+    def __init__(self) -> None:
+        self._scorers: dict[tuple[str, str], RegisteredScorer] = {}
+
+    def register(
+        self,
+        definition: ScorerDefinition,
+        scorer: ScorerCallable,
+    ) -> None:
+        self._scorers[(definition.scorer_id, definition.version)] = (
+            RegisteredScorer(definition, scorer))
+
+    def get(
+        self,
+        scorer_id: str,
+        version: str,
+    ) -> RegisteredScorer:
+        try:
+            return self._scorers[(scorer_id, version)]
+        except KeyError as exc:
+            raise KeyError(f"未知 Scorer: {scorer_id}@{version}") from exc
+
+    def definitions(
+        self,
+        layer: EvaluationLayer | str | None = None,
+    ) -> tuple[ScorerDefinition, ...]:
+        selected_layer = EvaluationLayer(layer) if layer is not None else None
+        return tuple(sorted(
+            (
+                item.definition for item in self._scorers.values()
+                if selected_layer is None
+                or item.definition.layer is selected_layer
+            ),
+            key=lambda item: (item.scorer_id, item.version),
+        ))
+
+    @property
+    def registry_hash(self) -> str:
+        return _hash([
+            {
+                "definition": item.digest,
+                "scorer_id": item.scorer_id,
+                "version": item.version,
+            }
+            for item in self.definitions()
+        ])
+
+    async def evaluate(
+        self,
+        scorer_id: str,
+        version: str,
+        sample: ScorerSample,
+    ) -> ScoreRecord:
+        registered = self.get(scorer_id, version)
+        if registered.definition.layer is not EvaluationLayer(sample.layer):
+            raise ValueError("Scorer layer 与 sample layer 不一致")
+        result = registered.scorer(sample)
+        if hasattr(result, "__await__"):
+            result = await result
+        if not isinstance(result, ScoreRecord):
+            raise TypeError("Scorer 必须返回 ScoreRecord")
+        return result
+
+
+def _freeze_mapping(
+    value: Mapping[str, object],
+) -> Mapping[str, object]:
+    from types import MappingProxyType
+
+    return MappingProxyType(dict(value))
+
+
+def _hash(value: object) -> str:
+    return hashlib.sha256(json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")).hexdigest()
+
+
+__all__ = [
+    "RegisteredScorer",
+    "ScorerCallable",
+    "ScorerRegistry",
+    "ScorerSample",
+]

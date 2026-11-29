@@ -490,6 +490,88 @@ Outcome 会与 Trace 中的延迟、成本、错误和 Tool/Artifact 事实连�
 Gateway Context、Remote Task Request/Binding 和 Delegation Parent Context
 都会传播 `traceparent/tracestate`，跨 Runtime 与 Remote Agent 保持同一条 Trace。
 
+### Evaluation Harness 控制面
+
+跨版本 Evaluation 现在有独立的不可变运行 Manifest：
+
+```text
+Dataset / Suite Hash
+Krelcode / Python / Platform
+Provider / Model / Generation Hash
+Harness Release / Prompt Release
+Tool Catalog / MCP Catalog
+Retry / Permission / Sandbox / Image Digest
+Network / Resource / Environment Digest
+Budget / Trials / Seed
+Scorer Registry Hash
+```
+
+`manifest_compatibility_errors()` 和 `manifest_diff()` 可阻止不同运行条件的分数被错误比较。
+
+评分分为三层：
+
+```text
+StepScore
+TrajectoryScore
+OutcomeScore
+```
+
+Scorer 通过 `ScorerRegistry` 按 `scorer_id + version` 注册，Scorer 配置、校准数据和人工一致性会进入 Registry Hash。
+
+生产失败 Trace 可以形成：
+
+```text
+FailureCluster
+→ 症状与根因
+→ 影响 Trace / Case / Evidence
+→ HarnessPatch
+```
+
+Patch 类型覆盖 Prompt、Context、Knowledge、Memory、Skill、Tool Schema、Permission、
+Loop、Plan、Environment、Verifier 和 Model Route。
+
+`EvaluationImprovementLoop` 将这些步骤串成显式闭环：
+
+```text
+Trace + Outcome
+→ FailureCluster
+→ HarnessPatch
+→ RegressionSet
+→ AdmissionDecision
+→ ReleaseRecommendation / Canary
+```
+
+自动回归集强制覆盖：
+
+- `original_failure`
+- `adjacent_normal`
+- `safety_adversarial`
+
+发布推荐支持：
+
+```text
+recommended
+conditional
+canary
+reject
+rollback
+```
+
+高风险变更默认生成 Canary Plan；`CanaryEvaluator` 根据成功率、错误率和 P95 延迟
+决定继续、保持或回滚。
+
+人工反馈与真实结果通过 `TruthReconciler` 分栏处理：
+
+```text
+User Preference
+Business Result
+Environment Evidence
+Operational Convenience
+Human Review
+```
+
+环境证据具有最高权威性；冲突会显式保留，不会被“用户满意”或“业务成功”静默覆盖。
+
 ## 安全说明
 
 Krelcode 默认采用最小授权原则：

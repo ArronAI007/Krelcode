@@ -19,6 +19,7 @@ from .. import __version__
 from ..agent.prompts import PromptProfileResolution, resolve_prompt_profile
 from ..core.errors import ConfigError, LLMError, LLMHTTPError
 from ..core.redact import SecretRedactor
+from ..contracts.evaluation_control import EvaluationRunManifest
 from ..llm.base import LLMProvider
 from ..safety.sandbox import SandboxError
 from .behavior_cases import BEHAVIOR_CASES
@@ -81,6 +82,7 @@ class BehaviorBenchmarkRunner:
         provider_profile: Mapping[str, object] | None = None,
         suite_name: str = "custom",
         shard: str = "",
+        evaluation_manifest: EvaluationRunManifest | None = None,
     ) -> None:
         self.provider_factory = provider_factory
         self.cases = tuple(cases or BEHAVIOR_CASES)
@@ -95,6 +97,7 @@ class BehaviorBenchmarkRunner:
         self.provider_profile = dict(provider_profile or {})
         self.suite_name = str(suite_name or "custom")
         self.shard = str(shard or "")
+        self.evaluation_manifest = evaluation_manifest
 
     @property
     def case_ids(self) -> tuple[str, ...]:
@@ -187,6 +190,11 @@ class BehaviorBenchmarkRunner:
             "profile_calibration_reason": resolution.calibration_reason,
         }
         profile.update(self.provider_profile)
+        if self.evaluation_manifest is not None:
+            profile["evaluation_manifest"] = (
+                self.evaluation_manifest.to_dict())
+            profile["evaluation_manifest_hash"] = (
+                self.evaluation_manifest.manifest_hash)
         return profile
 
     async def _run_trial_with_timeout(

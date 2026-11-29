@@ -301,6 +301,7 @@ class AdmissionDecision:
     governance_decision: Optional[GovernanceDecision] = None
     security_decision: Optional[SecurityDecision] = None
     audit: Mapping[str, object] = field(default_factory=dict)
+    release_recommendation: Optional[Mapping[str, object]] = None
     decided_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:
@@ -314,6 +315,12 @@ class AdmissionDecision:
             self, "policy_version", str(self.policy_version or "").strip())
         object.__setattr__(
             self, "audit", MappingProxyType(dict(self.audit)))
+        if self.release_recommendation is not None:
+            object.__setattr__(
+                self,
+                "release_recommendation",
+                MappingProxyType(dict(self.release_recommendation)),
+            )
 
     @property
     def admitted(self) -> bool:
