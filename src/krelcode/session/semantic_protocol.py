@@ -26,6 +26,7 @@ from ..core.events import (
     ContextManifestCreated,
     ContextMicrocompacted,
     DirectiveApplied,
+    EnvironmentLifecycleChanged,
     ErrorClassified,
     ErrorOccurred,
     HookTriggered,
@@ -119,6 +120,9 @@ def classify_event(event: AgentEvent) -> SemanticClassification:
     if isinstance(event, TaskStateChanged):
         return SemanticClassification(
             SemanticCategory.STATE, EventVisibility.USER)
+    if isinstance(event, EnvironmentLifecycleChanged):
+        return SemanticClassification(
+            SemanticCategory.STATE, EventVisibility.OPERATOR)
     if isinstance(event, RunStarted):
         return SemanticClassification(
             SemanticCategory.STATE, EventVisibility.USER)

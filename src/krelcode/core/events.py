@@ -333,6 +333,25 @@ class ArtifactLifecycleChanged(AgentEvent):
 
 
 @dataclass(frozen=True)
+class EnvironmentLifecycleChanged(AgentEvent):
+    """One task Environment lifecycle transition.
+
+    The event is content-light: contract hashes and backend identity are
+    sufficient to join lifecycle audit records with an Agent trace without
+    exposing environment secrets or workspace contents.
+    """
+
+    environment_id: str
+    action: str
+    state: str
+    task_id: str = ""
+    session_id: str = ""
+    contract_digest: str = ""
+    backend: str = ""
+    detail: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class AcceptanceEvaluated(AgentEvent):
     """Final acceptance evidence for the current application request."""
 

@@ -6,7 +6,7 @@ version = 1
 # Dynamic loading bypasses static import analysis. Keep it visible and confined
 # to process dispatch, optional adapters and plugin loading.
 allowed_files = [
-  "browser/runtime.py",
+  "browser/runtime_control.py",
   "entrypoints/cli.py",
   "plugins/loader.py",
   "tools/symbols.py",
@@ -24,7 +24,6 @@ max_unlisted_lines = 800
 "agent/prompt/prompt_authoring.py" = 890
 "agent/prompt/prompt_plan.py" = 852
 "agent/context/working_context.py" = 863
-"browser/runtime.py" = 859
 "enterprise/auth.py" = 847
 "llm/base.py" = 816
 "safety/sandbox_audit.py" = 899

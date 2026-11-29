@@ -49,6 +49,12 @@ def sandbox_environment_capabilities(sandbox: object) -> EnvironmentCapabilities
         supports_isolated_workspace=False,
         supports_secret_broker=False,
         supports_gpu=False,
+        supports_mounts=False,
+        supports_packages=backend == "container",
+        supports_browser=False,
+        supports_desktop=False,
+        supports_agent_in_sandbox=False,
+        supports_pooling=True,
         supported_os=(os_name,),
         supported_architectures=(platform.machine().lower(),),
         resource_limits=EnvironmentResourceLimits(

@@ -228,3 +228,25 @@ def test_browser_screenshot_rejects_workspace_escape_and_sensitive_path(tmp_path
     assert "越出工作区" in escaped.content
     assert sensitive.is_error
     assert "敏感路径" in sensitive.content
+
+
+def test_browser_sessions_are_environment_scoped() -> None:
+    runtime = _runtime()
+
+    async def scenario() -> None:
+        first = await runtime.open(
+            "https://example.com/one", environment_id="env-a")
+        second = await runtime.open(
+            "https://example.com/two", environment_id="env-b")
+        assert first.session_id == "b1"
+        assert second.session_id == "b2"
+        with pytest.raises(BrowserSessionError, match="不属于"):
+            await runtime.snapshot(
+                first.session_id, environment_id="env-b")
+        closed = await runtime.close_environment("env-a")
+        assert closed == ("b1",)
+        assert runtime.session_ids == ("b2",)
+        assert await runtime.close_environment("env-b") == ("b2",)
+        assert runtime.session_ids == ()
+
+    asyncio.run(scenario())

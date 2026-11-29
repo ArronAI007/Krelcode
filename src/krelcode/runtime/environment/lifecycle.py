@@ -1,0 +1,295 @@
+"""Task-level Environment lifecycle orchestration."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Optional
+
+from ...contracts.artifact import ArtifactRef, ArtifactStorePort
+from ...contracts.credentials import CredentialBrokerPort
+from ...contracts.environment import (
+    EnvironmentCreateRequest,
+    EnvironmentInstance,
+    EnvironmentRuntimePort,
+    EnvironmentState,
+)
+from ...contracts.environment_models import (
+    CleanupMode,
+    EnvironmentContract,
+)
+from ...contracts.environment_runtime import (
+    ArtifactTransferPolicy,
+    EnvironmentCompletion,
+    EnvironmentDeploymentMode,
+    EnvironmentLease,
+    EnvironmentLoadProfile,
+)
+from .artifacts import EnvironmentArtifactTransfer
+from .conformance import EnvironmentContractConformance
+from .events import EnvironmentEventRecorder
+from .resources import EnvironmentResourceRegistry
+
+
+class EnvironmentLifecycleError(RuntimeError):
+    pass
+
+
+class EnvironmentLifecycleDriver:
+    def __init__(
+        self,
+        provisioner: EnvironmentRuntimePort,
+        *,
+        artifact_store: Optional[ArtifactStorePort] = None,
+        credential_broker: Optional[CredentialBrokerPort] = None,
+        event_recorder: Optional[EnvironmentEventRecorder] = None,
+        artifact_policy: Optional[ArtifactTransferPolicy] = None,
+        strict_contract: bool = True,
+        workspace_root: Optional[Path] = None,
+        resources: Optional[EnvironmentResourceRegistry] = None,
+    ) -> None:
+        self.provisioner = provisioner
+        self.credential_broker = credential_broker
+        self.events = event_recorder or EnvironmentEventRecorder(None)
+        self.artifact_transfer = EnvironmentArtifactTransfer(artifact_store)
+        self.artifact_policy = artifact_policy or ArtifactTransferPolicy()
+        self.strict_contract = bool(strict_contract)
+        self.workspace_root = workspace_root
+        self.resources = resources
+        self.conformance = EnvironmentContractConformance()
+
+    async def start(
+        self,
+        contract: EnvironmentContract,
+        *,
+        task_id: str = "",
+        session_id: str = "",
+        deployment_mode: EnvironmentDeploymentMode | str = (
+            EnvironmentDeploymentMode.USE_SANDBOX),
+        load_profile: EnvironmentLoadProfile | str = (
+            EnvironmentLoadProfile.TOOL_EXECUTION),
+    ) -> EnvironmentLease:
+        strategy = EnvironmentDeploymentMode(deployment_mode)
+        profile = EnvironmentLoadProfile(load_profile)
+        capabilities_getter = getattr(self.provisioner, "capabilities", None)
+        if callable(capabilities_getter):
+            report = self.conformance.check(
+                contract,
+                capabilities_getter(),
+                workspace_root=self.workspace_root,
+                deployment_mode=strategy,
+                load_profile=profile,
+            )
+            if self.strict_contract and not report.allowed:
+                raise EnvironmentLifecycleError(
+                    "Environment Contract 不满足执行后端: "
+                    + "; ".join(report.errors))
+        instance = await self.provisioner.create(EnvironmentCreateRequest(
+            contract=contract,
+            task_id=task_id,
+            session_id=session_id,
+            metadata={"deployment_mode": strategy.value},
+        ))
+        await self.events.emit_async(
+            environment_id=instance.instance_id,
+            action="create",
+            state=instance.state,
+            task_id=task_id,
+            session_id=session_id,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+        )
+        instance = await self.provisioner.prepare(instance.instance_id)
+        await self.events.emit_async(
+            environment_id=instance.instance_id,
+            action="prepare",
+            state=instance.state,
+            task_id=task_id,
+            session_id=session_id,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+        )
+        try:
+            await self.bind_environment(instance)
+        except Exception:
+            try:
+                await self.provisioner.dispose(instance.instance_id)
+            finally:
+                raise
+        return EnvironmentLease(
+            lease_id="",
+            task_id=task_id,
+            session_id=session_id,
+            contract=contract,
+            instance=instance,
+            deployment_mode=profile,
+            deployment_strategy=strategy,
+            expires_at=instance.expires_at,
+        )
+
+    async def bind_environment(self, instance: EnvironmentInstance) -> None:
+        if self.resources is None:
+            return
+        await self.resources.bind_environment(instance)
+        await self.events.emit_async(
+            environment_id=instance.instance_id,
+            action="resource_bind",
+            state=instance.state,
+            task_id=instance.task_id,
+            session_id=instance.session_id,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+            detail={"resources": list(self.resources.active_ids(
+                instance.instance_id))},
+        )
+
+    async def close_environment_resources(
+        self,
+        instance_id: str,
+        *,
+        task_id: str = "",
+        session_id: str = "",
+        contract_digest: str = "",
+        backend: str = "",
+        state: str = "",
+    ) -> tuple[str, ...]:
+        if self.resources is None:
+            return ()
+        closed = await self.resources.close_environment(instance_id)
+        errors = self.resources.last_errors
+        if closed or errors:
+            await self.events.emit_async(
+                environment_id=instance_id,
+                action="resource_cleanup",
+                state=state,
+                task_id=task_id,
+                session_id=session_id,
+                contract_digest=contract_digest,
+                backend=backend,
+                detail={
+                    "closed_resources": list(closed),
+                    "errors": list(errors),
+                },
+            )
+        return closed
+
+    async def finish(
+        self,
+        lease: EnvironmentLease,
+        *,
+        success: bool,
+        actor: str = "",
+    ) -> EnvironmentCompletion:
+        instance = self.provisioner.inspect(lease.instance.instance_id)
+        artifacts: tuple[ArtifactRef, ...] = ()
+        warnings: list[str] = []
+        snapshot_id = ""
+        try:
+            artifacts = await self.artifact_transfer.transfer(
+                instance,
+                task_id=lease.task_id,
+                session_id=lease.session_id,
+                actor=actor,
+                policy=self.artifact_policy,
+            )
+            await self.events.emit_async(
+                environment_id=instance.instance_id,
+                action="artifact_transfer",
+                state=instance.state,
+                task_id=lease.task_id,
+                session_id=lease.session_id,
+                contract_digest=instance.contract_digest,
+                backend=instance.backend,
+                detail={"artifact_count": len(artifacts)},
+            )
+        except Exception as exc:
+            if (
+                lease.contract.cleanup.require_artifact_transfer
+                or self.artifact_policy.required
+            ):
+                await self.events.emit_async(
+                    environment_id=instance.instance_id,
+                    action="cleanup_blocked",
+                    state=instance.state,
+                    task_id=lease.task_id,
+                    session_id=lease.session_id,
+                    contract_digest=instance.contract_digest,
+                    backend=instance.backend,
+                    detail={"error": f"{type(exc).__name__}: {exc}"},
+                )
+                raise
+            warnings.append(str(exc))
+        if lease.contract.persistence.snapshot_on_complete:
+            snapshot = await self.provisioner.snapshot(instance.instance_id)
+            snapshot_id = snapshot.snapshot_id
+            await self.events.emit_async(
+                environment_id=instance.instance_id,
+                action="snapshot",
+                state=instance.state,
+                task_id=lease.task_id,
+                session_id=lease.session_id,
+                contract_digest=instance.contract_digest,
+                backend=instance.backend,
+                detail={"snapshot_id": snapshot_id},
+            )
+        await self.close_environment_resources(
+            instance.instance_id,
+            task_id=lease.task_id,
+            session_id=lease.session_id,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+            state=EnvironmentState(instance.state).value,
+        )
+        cleanup = (
+            lease.contract.cleanup.on_success
+            if success else lease.contract.cleanup.on_failure
+        )
+        should_dispose = CleanupMode(cleanup) in {
+            CleanupMode.IMMEDIATE,
+            CleanupMode.ON_SUCCESS,
+            CleanupMode.ON_TERMINAL,
+        }
+        disposed = False
+        if should_dispose:
+            disposed = await self.provisioner.dispose(instance.instance_id)
+            await self.events.emit_async(
+                environment_id=instance.instance_id,
+                action="dispose",
+                state="disposed",
+                task_id=lease.task_id,
+                session_id=lease.session_id,
+                contract_digest=instance.contract_digest,
+                backend=instance.backend,
+                detail={"success": success},
+            )
+        self._revoke_credentials(instance.instance_id)
+        return EnvironmentCompletion(
+            lease_id=lease.lease_id,
+            environment_id=instance.instance_id,
+            success=success,
+            disposed=disposed,
+            artifacts=artifacts,
+            snapshot_id=snapshot_id,
+            warnings=tuple(warnings),
+        )
+
+    def _revoke_credentials(self, environment_id: str) -> None:
+        revoke_environment = getattr(
+            self.credential_broker, "revoke_environment", None)
+        if callable(revoke_environment):
+            try:
+                revoke_environment(environment_id)
+            except Exception:
+                pass
+        revoke = getattr(self.credential_broker, "revoke_expired", None)
+        if callable(revoke):
+            try:
+                revoke()
+            except Exception:
+                pass
+
+
+__all__ = [
+    "EnvironmentLifecycleDriver",
+    "EnvironmentLifecycleError",
+]

@@ -100,10 +100,16 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
             EnvironmentContract.from_mapping(raw_contract)
             if isinstance(raw_contract, Mapping) else None
         )
+        rebound_sandbox = self._base_tool_context.sandbox
+        rebind = getattr(rebound_sandbox, "rebind", None)
+        if callable(rebind):
+            rebound_sandbox = rebind(Path(environment.workspace_root))
         self._loop.tool_context = replace(
             self._base_tool_context,
             workspace_root=Path(environment.workspace_root),
+            sandbox=rebound_sandbox,
             environment=contract,
+            environment_id=environment.instance_id,
         )
 
     def set_acceptance_evaluator(

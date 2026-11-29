@@ -34,6 +34,10 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - 自动规划多步骤开发任务。
 - 并行执行相邻的只读工具调用，串行执行写入操作。
 - 在运行中接收补充要求，或将下一条任务加入队列。
+- 为任务绑定可快照、可恢复、可回收的 Environment；隔离工作区、Browser、
+  LSP 与凭据按任务生命周期统一清理。
+- 支持 Environment Pool、Reset/Fork、空闲回收，以及在 Cleanup 前转存
+  Artifact/Evidence。
 - 在达到步数、token 或失败阈值时安全停止。
 - 支持 Plan 模式、只读模式、默认审批和自动批准模式。
 
@@ -52,6 +56,10 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - 写入前展示 Diff，敏感路径需要显式审批。
 - 高风险命令默认拒绝，不能通过普通审批绕过。
 - macOS 支持 Seatbelt，Linux 支持 Bubblewrap；不可用平台降级为静态策略并明确告警。
+- Environment Contract 对挂载、网络、Secret、GPU、资源和池化能力做严格预检；
+  不满足时 fail-closed，而不是静默降级。
+- Environment 生命周期写入 `.krelcode/environments/lifecycle.jsonl`，并投影为
+  Agent Trace 中的结构化 Environment 事件。
 - 支持本地审计记录、企业策略和 OIDC 单点登录。
 
 ## 安装

@@ -45,6 +45,9 @@ class DaemonAgentRuntime:
     agent_gateway: Any = None
     capabilities: Any = None
     environment_runtime: Any = None
+    environment_lifecycle: Any = None
+    environment_pool: Any = None
+    environment_reaper: Any = None
     loop: Optional[object] = None
 
 

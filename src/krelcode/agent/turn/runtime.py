@@ -35,6 +35,9 @@ from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
+from krelcode.contracts.environment_runtime import (
+    EnvironmentLifecyclePort,
+)
 from krelcode.contracts.governance import ControlPlanePort
 from krelcode.contracts.runtime import (
     HarnessTurnControlPort,
@@ -73,6 +76,7 @@ from krelcode.agent.turn.steering_control import (
 )
 from krelcode.agent.turn.side_effect_runtime import record_side_effect_event
 from krelcode.agent.turn.environment_runtime import EnvironmentRuntimeMixin
+from krelcode.agent.turn.runtime_environment_query import EnvironmentQueryMixin
 
 
 class _SubagentRuntimePort(Protocol):
@@ -88,7 +92,7 @@ class _ShellJobsRuntimePort(Protocol):
     async def shutdown(self) -> None: ...
 
 
-class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
+class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     """Runtime-facing facade for one semantic Agent session.
 
     Physical task scheduling and leases live in ``RuntimeTaskRuntimePort``
@@ -118,6 +122,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
         continuation: Optional[RuntimeContinuationPort] = None,
         environment_runtime: Optional[EnvironmentRuntimePort] = None,
+        environment_lifecycle: Optional[EnvironmentLifecyclePort] = None,
+        environment_pool: Optional[object] = None,
+        environment_reaper: Optional[object] = None,
         approval_resolver: Optional[
             Callable[[str, str, str], bool]
         ] = None,
@@ -155,6 +162,10 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
             continuation=continuation,
         )
         self.environment_runtime = environment_runtime
+        self.environment_lifecycle = environment_lifecycle
+        self.environment_pool = environment_pool
+        self.environment_reaper = environment_reaper
+        self.sandbox_binding = sandbox_binding
         self.approval_resolver = approval_resolver
         self.user_input_resolver = user_input_resolver
         self._turn.set_acceptance_evaluator(acceptance_evaluator)

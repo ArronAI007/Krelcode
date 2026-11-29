@@ -88,7 +88,11 @@ succeeded when the backend reports that it is unsupported.
         if not raw_url:
             return ToolResult(content="url 不能为空", is_error=True)
         try:
-            page = await self.runtime.open(raw_url, max_chars=args.get("max_chars"))
+            page = await self.runtime.open(
+                raw_url,
+                max_chars=args.get("max_chars"),
+                environment_id=ctx.environment_id,
+            )
             return _page_result(page, args.get("max_chars"), self.runtime)
         except (BrowserBackendError, BrowserSessionError, ValueError) as exc:
             return self._error("浏览器打开失败", exc)
@@ -150,6 +154,7 @@ the requested max_chars.
             page = await self.runtime.snapshot(
                 str(args.get("session_id") or ""),
                 max_chars=args.get("max_chars"),
+                environment_id=ctx.environment_id,
             )
             return _page_result(page, args.get("max_chars"), self.runtime)
         except (BrowserBackendError, BrowserSessionError, ValueError) as exc:
@@ -210,6 +215,7 @@ new snapshot before retrying.
             page = await self.runtime.click(
                 str(args.get("session_id") or ""),
                 str(args.get("element_id") or ""),
+                environment_id=ctx.environment_id,
             )
             return _page_result(page, runtime_max_chars(self.runtime), self.runtime)
         except (BrowserBackendError, BrowserSessionError, ValueError) as exc:
@@ -285,6 +291,7 @@ fill controls and must report that limitation rather than simulate success.
                 str(args.get("session_id") or ""),
                 str(args.get("element_id") or ""),
                 value,
+                environment_id=ctx.environment_id,
             )
             result = _page_result(
                 page, runtime_max_chars(self.runtime), self.runtime)
@@ -362,6 +369,7 @@ its path without embedding image contents in the conversation.
                 str(args.get("session_id") or ""),
                 path,
                 full_page=bool(args.get("full_page", False)),
+                environment_id=ctx.environment_id,
             )
             return ToolResult(
                 content=(
@@ -417,7 +425,10 @@ that was already expired.
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
         session_id = str(args.get("session_id") or "")
         try:
-            closed = await self.runtime.close(session_id)
+            closed = await self.runtime.close(
+                session_id,
+                environment_id=ctx.environment_id,
+            )
             if not closed:
                 return ToolResult(
                     content=f"浏览器会话不存在或已关闭: {session_id}",

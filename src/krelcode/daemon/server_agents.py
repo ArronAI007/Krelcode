@@ -397,12 +397,24 @@ class DaemonAgentService:
                     metadata={"rpc": "task.submit"},
                 )
             )
-            query = agent_runtime.start_query(
-                message,
-                application_request=application,
-                task_id=task_id,
-                parent_task_id=str(params.get("parent_task_id") or ""),
-                idempotency_key=str(params.get("idempotency_key") or ""),
+            starter = getattr(
+                agent_runtime, "start_query_with_environment", None)
+            query = (
+                await starter(
+                    message,
+                    application_request=application,
+                    task_id=task_id,
+                    parent_task_id=str(params.get("parent_task_id") or ""),
+                    idempotency_key=str(params.get("idempotency_key") or ""),
+                )
+                if callable(starter)
+                else agent_runtime.start_query(
+                    message,
+                    application_request=application,
+                    task_id=task_id,
+                    parent_task_id=str(params.get("parent_task_id") or ""),
+                    idempotency_key=str(params.get("idempotency_key") or ""),
+                )
             )
             return query.detach().to_dict()
         if operation == "task.list":

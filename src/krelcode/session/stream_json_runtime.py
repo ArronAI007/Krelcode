@@ -14,6 +14,7 @@ from ..core.events import (
     CompactionValidated,
     ContextManifestCreated,
     DirectiveApplied,
+    EnvironmentLifecycleChanged,
     ErrorClassified,
     InterruptAcknowledged,
     InterruptRequested,
@@ -271,6 +272,18 @@ def extended_runtime_payload(event: AgentEvent) -> Dict[str, Any] | None:
             "action_id": event.action_id,
             "summary": event.summary,
             "metadata": dict(event.metadata),
+        }
+    if isinstance(event, EnvironmentLifecycleChanged):
+        return {
+            "type": "environment",
+            "subtype": "lifecycle_changed",
+            "environment_id": event.environment_id,
+            "action": event.action,
+            "state": event.state,
+            "task_id": event.task_id,
+            "contract_digest": event.contract_digest,
+            "backend": event.backend,
+            "detail": dict(event.detail),
         }
     if isinstance(event, ErrorClassified):
         return {

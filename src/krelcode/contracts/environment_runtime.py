@@ -1,0 +1,201 @@
+"""Task-level Environment lifecycle and pool contracts."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import dataclass, field
+from enum import Enum
+from types import MappingProxyType
+from typing import Mapping, Protocol
+
+from .environment import EnvironmentCompatibility, EnvironmentInstance
+from .environment_models import EnvironmentContract
+from .artifact import ArtifactRef
+
+
+class EnvironmentDeploymentMode(str, Enum):
+    USE_SANDBOX = "agent_use_sandbox"
+    AGENT_IN_SANDBOX = "agent_in_sandbox"
+
+
+class EnvironmentLoadProfile(str, Enum):
+    TOOL_EXECUTION = "tool_execution"
+    LONG_RUNNING = "long_running"
+    RL_EVAL = "rl_eval"
+
+
+@dataclass(frozen=True)
+class EnvironmentLease:
+    lease_id: str
+    task_id: str
+    session_id: str
+    contract: EnvironmentContract
+    instance: EnvironmentInstance
+    deployment_mode: EnvironmentLoadProfile | str = (
+        EnvironmentLoadProfile.TOOL_EXECUTION)
+    deployment_strategy: EnvironmentDeploymentMode | str = (
+        EnvironmentDeploymentMode.USE_SANDBOX)
+    acquired_at: float = field(default_factory=time.time)
+    expires_at: float | None = None
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "lease_id",
+            str(self.lease_id or f"lease-{uuid.uuid4().hex[:16]}"),
+        )
+        for name in ("task_id", "session_id"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "deployment_mode", EnvironmentLoadProfile(self.deployment_mode))
+        object.__setattr__(
+            self,
+            "deployment_strategy",
+            EnvironmentDeploymentMode(self.deployment_strategy),
+        )
+        object.__setattr__(
+            self, "acquired_at", max(0.0, float(self.acquired_at)))
+        if self.expires_at is not None:
+            object.__setattr__(self, "expires_at", float(self.expires_at))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+
+@dataclass(frozen=True)
+class EnvironmentConformanceReport:
+    compatibility: EnvironmentCompatibility
+    errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def allowed(self) -> bool:
+        return self.compatibility.allowed and not self.errors
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "allowed": self.allowed,
+            "compatibility": self.compatibility.to_dict(),
+            "errors": list(self.errors),
+            "warnings": list(self.warnings),
+        }
+
+
+@dataclass(frozen=True)
+class ArtifactTransferPolicy:
+    source_directories: tuple[str, ...] = ("artifacts", "evidence")
+    include_workspace_diff: bool = False
+    max_file_bytes: int = 100 * 1024 * 1024
+    required: bool = True
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "source_directories",
+            tuple(
+                item.strip("/") for item in self.source_directories
+                if item.strip("/")),
+        )
+        object.__setattr__(
+            self, "max_file_bytes", max(1, int(self.max_file_bytes)))
+        object.__setattr__(self, "required", bool(self.required))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+
+@dataclass(frozen=True)
+class EnvironmentLifecycleRecord:
+    environment_id: str
+    action: str
+    state: str
+    task_id: str = ""
+    session_id: str = ""
+    contract_digest: str = ""
+    backend: str = ""
+    detail: Mapping[str, object] = field(default_factory=dict)
+    timestamp: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "environment_id", "action", "state", "task_id", "session_id",
+            "contract_digest", "backend",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, Enum):
+                value = value.value
+            object.__setattr__(
+                self, name, str(value or "").strip())
+        object.__setattr__(
+            self, "detail", MappingProxyType(dict(self.detail)))
+        object.__setattr__(
+            self, "timestamp", max(0.0, float(self.timestamp)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "environment_id": self.environment_id,
+            "action": self.action,
+            "state": self.state,
+            "task_id": self.task_id,
+            "session_id": self.session_id,
+            "contract_digest": self.contract_digest,
+            "backend": self.backend,
+            "detail": dict(self.detail),
+            "timestamp": self.timestamp,
+        }
+
+
+@dataclass(frozen=True)
+class EnvironmentCompletion:
+    lease_id: str
+    environment_id: str
+    success: bool
+    disposed: bool
+    artifacts: tuple[ArtifactRef, ...] = ()
+    snapshot_id: str = ""
+    warnings: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "lease_id": self.lease_id,
+            "environment_id": self.environment_id,
+            "success": self.success,
+            "disposed": self.disposed,
+            "artifacts": [item.as_dict() for item in self.artifacts],
+            "snapshot_id": self.snapshot_id,
+            "warnings": list(self.warnings),
+        }
+
+
+class EnvironmentLifecyclePort(Protocol):
+    async def start(
+        self,
+        contract: EnvironmentContract,
+        *,
+        task_id: str = "",
+        session_id: str = "",
+        deployment_mode: "EnvironmentDeploymentMode | str" = ...,
+        load_profile: "EnvironmentLoadProfile | str" = ...,
+    ) -> EnvironmentLease: ...
+
+    async def finish(
+        self,
+        lease: EnvironmentLease,
+        *,
+        success: bool,
+        actor: str = "",
+    ) -> EnvironmentCompletion: ...
+
+
+__all__ = [
+    "ArtifactTransferPolicy",
+    "EnvironmentCompletion",
+    "EnvironmentConformanceReport",
+    "EnvironmentDeploymentMode",
+    "EnvironmentLease",
+    "EnvironmentLifecycleRecord",
+    "EnvironmentLifecyclePort",
+    "EnvironmentLoadProfile",
+]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from dataclasses import replace
 from typing import TYPE_CHECKING, Callable, Optional, cast
 
@@ -19,13 +20,28 @@ from ...runtime.execution import (
     LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
-from ...runtime.environment import LocalEnvironmentProvisioner
+from ...runtime.environment import (
+    EnvironmentIdleReaper,
+    EnvironmentPool,
+    EnvironmentResourceRegistry,
+    LocalEnvironmentProvisioner,
+    install_runtime_environment_binders,
+)
 from ...safety.sandbox import ExecutionSandbox
 from ...skills import SkillManager
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
 from ...session.recovery_resources import RuntimeResourceInventory
 from ...session.interactions import UserInputBroker
+from ...safety.credentials import LocalCredentialBroker
+from ...storage.artifact_store import LocalArtifactStore
+from ...runtime.environment.events import (
+    EnvironmentAuditLog,
+    EnvironmentBusEventSink,
+    CompositeEnvironmentEventSink,
+    EnvironmentEventRecorder,
+)
+from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from ...ui.approval import ApprovalBroker
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
@@ -212,6 +228,8 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root,
         sandbox=cast(Optional[ExecutionSandbox], sandbox),
         redactor=redactor,
+        supports_secret_broker=True,
+        secret_delivery_modes=("env",),
         state_root=(
             loop.tool_context.workspace_root
             / ".krelcode" / "environments"
@@ -219,6 +237,70 @@ async def build_daemon_agent_runtime(
         log=request.log,
     )
     agent_runtime.environment_runtime = environment_runtime
+    credential_broker = LocalCredentialBroker(
+        lambda reference, _request: os.environ.get(
+            reference.reference, ""))
+    loop.services.core.tool_context.services = replace(
+        loop.services.core.tool_context.services,
+        credentials=credential_broker,
+    )
+    artifact_store = LocalArtifactStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "artifacts")
+    environment_resources = EnvironmentResourceRegistry()
+    install_runtime_environment_binders(
+        environment_resources,
+        browser=loop.browser_runtime,
+        lsp=loop.services.extensions.lsp,
+    )
+    lifecycle_events = CompositeEnvironmentEventSink((
+        EnvironmentAuditLog(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "environments" / "lifecycle.jsonl"),
+        EnvironmentBusEventSink(loop.services.core.bus),
+    ))
+    environment_config = request.config.get("environment")
+    if not isinstance(environment_config, dict):
+        environment_config = {}
+    environment_lifecycle = EnvironmentLifecycleDriver(
+        environment_runtime,
+        artifact_store=artifact_store,
+        credential_broker=credential_broker,
+        event_recorder=EnvironmentEventRecorder(lifecycle_events),
+        workspace_root=loop.tool_context.workspace_root,
+        resources=environment_resources,
+        strict_contract=bool(
+            environment_config.get("strict_contract", True)),
+    )
+    environment_pool = EnvironmentPool(
+        environment_runtime,
+        environment_lifecycle,
+        max_idle_per_contract=max(
+            0, int(environment_config.get("pool_max_idle_per_contract", 2))),
+        idle_ttl_seconds=max(
+            1.0, float(environment_config.get(
+                "pool_idle_ttl_seconds", 300.0))),
+    )
+    environment_reaper = EnvironmentIdleReaper(
+        environment_pool,
+        interval_seconds=max(
+            1.0, float(environment_config.get(
+                "reaper_interval_seconds", 30.0))),
+        log=request.log,
+    )
+    agent_runtime.environment_lifecycle = environment_lifecycle
+    agent_runtime.environment_pool = environment_pool
+    agent_runtime.environment_reaper = environment_reaper
+
+    async def close_environment_runtime() -> None:
+        await environment_reaper.stop()
+        await environment_pool.close()
+
+    resources.register(RuntimeResourceAdapter(
+        "environment_pool",
+        close_environment_runtime,
+    ))
+    await environment_reaper.start()
     return DaemonAgentRuntime(
         task_runtime=task_runtime,
         resources=resources,
@@ -231,5 +313,8 @@ async def build_daemon_agent_runtime(
         agent_gateway=agent_gateway,
         capabilities=capabilities,
         environment_runtime=environment_runtime,
+        environment_lifecycle=environment_lifecycle,
+        environment_pool=environment_pool,
+        environment_reaper=environment_reaper,
         loop=loop,
     )

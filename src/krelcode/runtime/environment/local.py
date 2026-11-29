@@ -57,6 +57,8 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         state_root: Optional[Path] = None,
         redactor: Optional[SecretRedactor] = None,
         log: Optional[Callable[[str], None]] = None,
+        supports_secret_broker: bool = False,
+        secret_delivery_modes: tuple[str, ...] = (),
         copy_ignore_patterns: tuple[str, ...] = (
             ".krelcode", ".venv", "venv", "node_modules", "__pycache__",
             ".pytest_cache", ".mypy_cache", ".ruff_cache", "target",
@@ -70,11 +72,30 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         ).resolve()
         self.redactor = redactor
         self.log = log or (lambda _message: None)
+        self.supports_secret_broker = bool(supports_secret_broker)
+        self.secret_delivery_modes = tuple(
+            dict.fromkeys(
+                str(item).strip()
+                for item in secret_delivery_modes
+                if str(item).strip()
+            )
+        )
         self.copy_ignore_patterns = tuple(copy_ignore_patterns)
 
     def capabilities(self) -> EnvironmentCapabilities:
         if self.sandbox is not None:
             base = self.sandbox.environment_capabilities
+            base_delivery_modes = base.metadata.get(
+                "secret_delivery_modes", ())
+            known_base_modes = (
+                tuple(str(item) for item in base_delivery_modes)
+                if isinstance(base_delivery_modes, (list, tuple, set))
+                else ()
+            )
+            delivery_modes = tuple(dict.fromkeys((
+                *known_base_modes,
+                *self.secret_delivery_modes,
+            )))
             return EnvironmentCapabilities(
                 backend=base.backend,
                 kind=base.kind,
@@ -84,14 +105,24 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 domain_egress_control=base.domain_egress_control,
                 supports_snapshots=True,
                 supports_isolated_workspace=True,
-                supports_secret_broker=base.supports_secret_broker,
+                supports_secret_broker=(
+                    base.supports_secret_broker
+                    or self.supports_secret_broker
+                ),
                 supports_gpu=base.supports_gpu,
+                supports_mounts=base.supports_mounts,
+                supports_packages=base.supports_packages,
+                supports_browser=base.supports_browser,
+                supports_desktop=base.supports_desktop,
+                supports_agent_in_sandbox=base.supports_agent_in_sandbox,
+                supports_pooling=True,
                 supported_os=base.supported_os,
                 supported_architectures=base.supported_architectures,
                 resource_limits=base.resource_limits,
                 metadata={
                     **dict(base.metadata),
                     "supports_artifact_transfer": False,
+                    "secret_delivery_modes": list(delivery_modes),
                 },
             )
         return EnvironmentCapabilities(
@@ -103,14 +134,20 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             domain_egress_control=False,
             supports_snapshots=True,
             supports_isolated_workspace=True,
-            supports_secret_broker=False,
+            supports_secret_broker=self.supports_secret_broker,
             supports_gpu=False,
+            supports_mounts=False,
+            supports_packages=False,
+            supports_browser=False,
+            supports_desktop=False,
+            supports_agent_in_sandbox=False,
+            supports_pooling=True,
             supported_os=(os.name,),
             supported_architectures=(),
             resource_limits=EnvironmentResourceLimits(),
             metadata={
                 "supports_artifact_transfer": False,
-                "secret_delivery_modes": [],
+                "secret_delivery_modes": list(self.secret_delivery_modes),
             },
         )
 
@@ -120,20 +157,6 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
     ) -> EnvironmentCompatibility:
         compatibility = evaluate_environment_contract(
             contract, self.capabilities())
-        if EnvironmentKind(contract.kind) not in {
-            EnvironmentKind.LOCAL_WORKSPACE,
-            EnvironmentKind.ISOLATED_WORKSPACE,
-        }:
-            compatibility = EnvironmentCompatibility(
-                allowed=False,
-                capabilities=compatibility.capabilities,
-                errors=(
-                    *compatibility.errors,
-                    f"LocalEnvironmentProvisioner 不支持 "
-                    f"{EnvironmentKind(contract.kind).value}",
-                ),
-                warnings=compatibility.warnings,
-            )
         return compatibility
 
     async def create(
@@ -148,9 +171,10 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         workspace = self._workspace_path(
             instance_id, EnvironmentKind(request.contract.kind))
         instance_root.mkdir(parents=True, exist_ok=True)
-        if EnvironmentKind(request.contract.kind) is (
-            EnvironmentKind.ISOLATED_WORKSPACE
-        ):
+        if EnvironmentKind(request.contract.kind) in {
+            EnvironmentKind.ISOLATED_WORKSPACE,
+            EnvironmentKind.CONTAINER,
+        }:
             await self._copy_workspace(self.workspace_root, workspace)
         else:
             workspace = self.workspace_root
@@ -217,7 +241,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         digest = await _workspace_digest(workspace)
         snapshot_id = f"snap-{uuid.uuid4().hex[:16]}"
         snapshot_root = (
-            self._instance_root(instance_id) / "snapshots" / snapshot_id)
+            self.state_root / "_snapshots" / instance_id / snapshot_id)
         snapshot_workspace = snapshot_root / "workspace"
         await self._copy_workspace(workspace, snapshot_workspace)
         contract_raw = instance.metadata.get("environment_contract")
@@ -254,9 +278,10 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         snapshot: EnvironmentSnapshotRef,
     ) -> EnvironmentInstance:
         instance = self.inspect(instance_id)
-        if EnvironmentKind(instance.kind) is not (
-            EnvironmentKind.ISOLATED_WORKSPACE
-        ):
+        if EnvironmentKind(instance.kind) not in {
+            EnvironmentKind.ISOLATED_WORKSPACE,
+            EnvironmentKind.CONTAINER,
+        }:
             raise EnvironmentError("只允许恢复隔离工作区，拒绝覆盖用户真实工作区")
         if snapshot.contract_digest != instance.contract_digest:
             raise EnvironmentError("Snapshot 与当前 Environment Contract 不一致")
@@ -291,15 +316,61 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             updated_at=time.time(),
         )
         self._save(disposed)
-        if EnvironmentKind(instance.kind) is (
-            EnvironmentKind.ISOLATED_WORKSPACE
-        ):
+        if EnvironmentKind(instance.kind) in {
+            EnvironmentKind.ISOLATED_WORKSPACE,
+            EnvironmentKind.CONTAINER,
+        }:
             try:
                 shutil.rmtree(instance_root)
             except OSError as exc:
                 raise EnvironmentError(
                     f"清理 Environment 失败: {exc}") from exc
         return True
+
+    async def reset(
+        self,
+        instance_id: str,
+        snapshot: Optional[EnvironmentSnapshotRef] = None,
+    ) -> EnvironmentInstance:
+        instance = self.inspect(instance_id)
+        selected = snapshot or (
+            instance.snapshot_refs[-1] if instance.snapshot_refs else None)
+        if selected is None:
+            raise EnvironmentError("Environment 没有可用于 Reset 的 Snapshot")
+        return await self.restore(instance_id, selected)
+
+    async def fork(
+        self,
+        instance_id: str,
+        *,
+        count: int = 1,
+    ) -> tuple[EnvironmentInstance, ...]:
+        source = self.inspect(instance_id)
+        if EnvironmentKind(source.kind) not in {
+            EnvironmentKind.ISOLATED_WORKSPACE,
+            EnvironmentKind.CONTAINER,
+        }:
+            raise EnvironmentError("只有隔离 Environment 可以 Fork")
+        raw_contract = source.metadata.get("environment_contract")
+        if not isinstance(raw_contract, dict):
+            raise EnvironmentError("Environment 缺少 contract，无法 Fork")
+        contract = EnvironmentContract.from_mapping(raw_contract)
+        snapshot = await self.snapshot(instance_id)
+        output: list[EnvironmentInstance] = []
+        for _ in range(max(1, min(int(count), 100))):
+            forked = await self.create(EnvironmentCreateRequest(
+                contract=contract,
+                task_id=source.task_id,
+                session_id=source.session_id,
+                metadata={
+                    "forked_from": instance_id,
+                    "fork_snapshot_id": snapshot.snapshot_id,
+                },
+            ))
+            workspace = Path(forked.workspace_root)
+            await self._copy_workspace(Path(snapshot.path), workspace)
+            output.append(forked)
+        return tuple(output)
 
     def _instance_root(self, instance_id: str) -> Path:
         safe = "".join(

@@ -114,6 +114,26 @@ class LocalCredentialBroker(CredentialBrokerPort):
                     pass
         return expired
 
+    def revoke_environment(self, environment_id: str) -> tuple[str, ...]:
+        """Revoke all live grants issued for one Environment."""
+
+        expected = str(environment_id or "").strip()
+        if not expected:
+            return ()
+        revoked = tuple(
+            grant_id
+            for grant_id, grant in self._grants.items()
+            if str(grant.metadata.get("environment_id") or "") == expected
+        )
+        for grant_id in revoked:
+            grant = self._grants.pop(grant_id)
+            if self.on_revoke is not None:
+                try:
+                    self.on_revoke(grant)
+                except Exception:
+                    pass
+        return revoked
+
 
 __all__ = [
     "CredentialBrokerError",

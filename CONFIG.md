@@ -386,6 +386,18 @@ retry_backoff_seconds = 0             # 指数退避基数
 retry_on_failure = false
 retry_on_timeout = false
 
+[environment]
+strict_contract = true               # Contract 能力不满足时 fail-closed
+pool_max_idle_per_contract = 2       # 每个 Contract 最多保留的空闲 Environment
+pool_idle_ttl_seconds = 300          # 空闲 Environment 的复用 TTL
+reaper_interval_seconds = 30         # 后台回收空闲 Environment 的检查间隔
+
+`strict_contract=true` 时，Environment 的挂载、网络、Secret、GPU、资源上限和
+池化能力必须由后端明确声明；缺项会在创建前失败。任务结束时先转存
+`artifacts/` 与 `evidence/`，再关闭 Browser/LSP 等环境级资源；只有转存成功
+后才按 Cleanup Policy 销毁环境。生命周期同时写入
+`.krelcode/environments/lifecycle.jsonl` 并投影为 Agent 事件。
+
 [sandbox]
 backend = "auto"                     # auto/static/seatbelt/bubblewrap/container
 network = false                      # 默认禁止子进程联网；CLI --sandbox-network 可开启

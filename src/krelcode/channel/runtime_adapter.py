@@ -52,13 +52,26 @@ class AgentRuntimeChannelTaskPort(ChannelTaskPort):
             for item in event.attachments
             if item.media_type.startswith("image/") and item.content_ref
         ]
-        query = self.runtime.start_query(
-            request.goal,
-            images=images or None,
-            application_request=request,
-            task_id=str(event.metadata.get("task_id") or ""),
-            session_id=binding.session_id,
-            idempotency_key=event.idempotency_key or event.event_id,
+        starter = getattr(
+            self.runtime, "start_query_with_environment", None)
+        query = (
+            await starter(
+                request.goal,
+                images=images or None,
+                application_request=request,
+                task_id=str(event.metadata.get("task_id") or ""),
+                session_id=binding.session_id,
+                idempotency_key=event.idempotency_key or event.event_id,
+            )
+            if callable(starter)
+            else self.runtime.start_query(
+                request.goal,
+                images=images or None,
+                application_request=request,
+                task_id=str(event.metadata.get("task_id") or ""),
+                session_id=binding.session_id,
+                idempotency_key=event.idempotency_key or event.event_id,
+            )
         )
         self._queries[query.task_id] = query
         return query.task_id, binding.session_id

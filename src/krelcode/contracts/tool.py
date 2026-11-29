@@ -250,10 +250,12 @@ class ToolContext:
         Callable[[str], Awaitable[None]]
     ] = field(default=None, repr=False)
     environment: Optional[EnvironmentContract] = None
+    environment_id: str = ""
 
     def __post_init__(self) -> None:
         if not self.sandbox_enabled:
             self.sandbox = None
+        self.environment_id = str(self.environment_id or "").strip()
 
     async def emit_progress(
         self,

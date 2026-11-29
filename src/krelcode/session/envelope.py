@@ -44,6 +44,7 @@ def event_payload(
         "tool_name", "is_error", "job_id", "agent_id", "checkpoint_id",
         "memory_id", "candidate_id", "generation", "tokens", "status",
         "call_id", "task_id", "parent_task_id",
+        "environment_id", "action", "state", "contract_digest", "backend",
     )
     for name in common_fields:
         value = _safe_scalar(getattr(event, name, None))
@@ -83,6 +84,15 @@ def event_payload(
             for key, value in usage.items()
             if isinstance(value, (int, float)) and not isinstance(value, bool)
         }
+    detail = getattr(event, "detail", None)
+    if isinstance(detail, Mapping):
+        clean_detail = {}
+        for key, value in detail.items():
+            safe_value = _safe_scalar(value)
+            if safe_value is not None:
+                clean_detail[str(key)] = safe_value
+        if clean_detail:
+            payload["detail"] = clean_detail
 
     if redactor is not None:
         for key, value in tuple(payload.items()):

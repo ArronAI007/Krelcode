@@ -33,6 +33,7 @@ from .events import (
     ContextDropped,
     ContextMicrocompacted,
     DirectiveApplied,
+    EnvironmentLifecycleChanged,
     ErrorClassified,
     ErrorOccurred,
     HookTriggered,
@@ -99,6 +100,7 @@ class SessionEventKind(str, Enum):
     HOOK = "hook"
     JOB = "job"
     SUBAGENT = "subagent"
+    ENVIRONMENT = "environment"
     USER = "user"
     PLAN = "plan"
     INPUT = "input"
@@ -138,6 +140,7 @@ SessionEventPayload: TypeAlias = (
     | SecurityDecisionRecorded
     | SideEffectConfirmationRequired
     | ArtifactLifecycleChanged
+    | EnvironmentLifecycleChanged
     | ContextMicrocompacted
     | ContextCompressed
     | ContextCheckpointCreated
@@ -203,6 +206,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     SecurityDecisionRecorded: SessionEventKind.PERMISSION,
     SideEffectConfirmationRequired: SessionEventKind.PERMISSION,
     ArtifactLifecycleChanged: SessionEventKind.ARTIFACT,
+    EnvironmentLifecycleChanged: SessionEventKind.ENVIRONMENT,
     ContextMicrocompacted: SessionEventKind.CONTEXT,
     ContextCompressed: SessionEventKind.CONTEXT,
     ContextCheckpointCreated: SessionEventKind.CONTEXT,

@@ -113,3 +113,39 @@ def test_lsp_disabled_does_not_expose_failure_as_crash(tmp_path):
         {"path": "sample.py"}, ctx))
     assert result.is_error
     assert "未启用" in result.content
+
+
+def test_lsp_clients_are_bound_to_environment_workspaces(tmp_path):
+    environment_root = tmp_path / "environment"
+    environment_root.mkdir()
+    (environment_root / "sample.py").write_text("value = 1\n")
+
+    async def go():
+        manager = LSPManager(tmp_path, options=options())
+        ctx = ToolContext(
+            workspace_root=environment_root,
+            sandbox_enabled=False,
+            environment_id="env-test",
+        )
+        try:
+            result = await LSPDiagnosticsTool(manager).execute(
+                {"path": "sample.py"}, ctx)
+            assert not result.is_error
+            client = await manager.client_for(
+                "sample.py",
+                environment_id="env-test",
+                workspace_root=environment_root,
+            )
+            await manager.close_environment("env-test")
+            renewed = await manager.client_for(
+                "sample.py",
+                environment_id="env-test",
+                workspace_root=environment_root,
+            )
+            assert client is not None
+            assert renewed is not None
+            assert renewed is not client
+        finally:
+            await manager.close()
+
+    run(go())

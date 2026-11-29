@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -145,9 +146,10 @@ class LSPManager:
         self.environ = environ or os.environ
         self.issues: list[str] = []
         self._client_factory = client_factory or self._make_client
-        self._clients: dict[str, LSPClient] = {}
-        self._start_locks: dict[str, asyncio.Lock] = {}
-        self._documents: dict[str, dict[str, _OpenDocument]] = {}
+        self._clients: dict[tuple[str, str], LSPClient] = {}
+        self._start_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._documents: dict[
+            tuple[str, str], dict[str, _OpenDocument]] = {}
         self._require_workspace_file = True
         self._extension_map: dict[str, LSPServerConfig] = {}
         for server in self.options.servers:
@@ -175,7 +177,11 @@ class LSPManager:
             return ("  LSP 未启用（[lsp].enabled = true 后生效）",)
         lines = ["  LSP 服务:"]
         for server in self.options.servers:
-            state = "运行中" if server.name in self._clients else "按需启动"
+            state = (
+                "运行中"
+                if any(key[1] == server.name for key in self._clients)
+                else "按需启动"
+            )
             lines.append(
                 f"  - {server.name:<12} {state:<5} {shlex_display(server.argv)}"
                 f"  ({', '.join(server.extensions)})")
@@ -188,39 +194,53 @@ class LSPManager:
         suffix = Path(path).suffix.lower()
         return self._extension_map.get(suffix)
 
-    def resolve_path(self, path: str | Path) -> Path:
+    def resolve_path(
+        self,
+        path: str | Path,
+        *,
+        workspace_root: str | Path | None = None,
+    ) -> Path:
+        root = Path(workspace_root or self.workspace_root).expanduser().resolve()
         candidate = Path(path)
         if not candidate.is_absolute():
-            candidate = self.workspace_root / candidate
+            candidate = root / candidate
         resolved = candidate.expanduser().resolve()
         if self._require_workspace_file:
             try:
-                resolved.relative_to(self.workspace_root)
+                resolved.relative_to(root)
             except ValueError as exc:
                 raise ValueError(f"LSP 只允许访问工作区内文件: {resolved}") from exc
         return resolved
 
     async def client_for(
-        self, path: str | Path, *, start: bool = True,
+        self,
+        path: str | Path,
+        *,
+        start: bool = True,
+        environment_id: str = "",
+        workspace_root: str | Path | None = None,
     ) -> Optional[LSPClient]:
         if not self.enabled:
             return None
-        resolved = self.resolve_path(path)
+        root = Path(workspace_root or self.workspace_root).expanduser().resolve()
+        resolved = self.resolve_path(path, workspace_root=root)
         server = self.server_for_path(resolved)
         if server is None:
             return None
-        client = self._clients.get(server.name)
+        environment_key = str(environment_id or str(root))
+        client_key = (environment_key, server.name)
+        client = self._clients.get(client_key)
         if client is not None:
             return client
         if not start:
             return None
-        lock = self._start_locks.setdefault(server.name, asyncio.Lock())
+        lock = self._start_locks.setdefault(client_key, asyncio.Lock())
         async with lock:
-            client = self._clients.get(server.name)
+            client = self._clients.get(client_key)
             if client is not None:
                 return client
             try:
-                created = self._client_factory(server)
+                created = self._create_client(server, root)
                 if hasattr(created, "__await__"):
                     created = await created
                 client = await created.start()
@@ -228,16 +248,42 @@ class LSPManager:
                 self.issues.append(
                     f"{server.name} 启动失败: {type(exc).__name__}: {exc}")
                 return None
-            self._clients[server.name] = client
-            self._documents[server.name] = {}
+            self._clients[client_key] = client
+            self._documents[client_key] = {}
             return client
 
-    def _make_client(self, server: LSPServerConfig) -> LSPClient:
+    def _create_client(
+        self,
+        server: LSPServerConfig,
+        workspace_root: Path,
+    ) -> Any:
+        factory = self._client_factory
+        try:
+            parameters = inspect.signature(factory).parameters
+        except (TypeError, ValueError):
+            return factory(server)
+        accepts_workspace = (
+            "workspace_root" in parameters
+            or any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters.values()
+            )
+        )
+        if accepts_workspace:
+            return factory(server, workspace_root=workspace_root)
+        return factory(server)
+
+    def _make_client(
+        self,
+        server: LSPServerConfig,
+        *,
+        workspace_root: Path | None = None,
+    ) -> LSPClient:
         env = dict(self.environ)
         env.update(server.env)
         return LSPClient(
             server.argv,
-            cwd=self.workspace_root,
+            cwd=workspace_root or self.workspace_root,
             env=env,
             server_name=server.name,
             startup_timeout=self.options.startup_timeout,
@@ -246,9 +292,15 @@ class LSPManager:
         )
 
     async def sync_document(
-        self, path: str | Path, *, language_id: Optional[str] = None,
+        self,
+        path: str | Path,
+        *,
+        language_id: Optional[str] = None,
+        environment_id: str = "",
+        workspace_root: str | Path | None = None,
     ) -> tuple[LSPClient, str, LSPServerConfig]:
-        resolved = self.resolve_path(path)
+        root = Path(workspace_root or self.workspace_root).expanduser().resolve()
+        resolved = self.resolve_path(path, workspace_root=root)
         if not resolved.is_file():
             raise FileNotFoundError(f"文件不存在: {resolved}")
         if resolved.stat().st_size > self.options.max_file_bytes:
@@ -257,14 +309,19 @@ class LSPManager:
         server = self.server_for_path(resolved)
         if server is None:
             raise ValueError(f"没有为 {resolved.suffix} 配置 LSP server")
-        client = await self.client_for(resolved)
+        client = await self.client_for(
+            resolved,
+            environment_id=environment_id,
+            workspace_root=root,
+        )
         if client is None:
             raise LSPError(f"LSP server {server.name} 不可用")
         text = await asyncio.to_thread(
             resolved.read_text, encoding="utf-8", errors="replace")
         text_hash = hash(text)
         uri = path_to_uri(resolved)
-        docs = self._documents.setdefault(server.name, {})
+        client_key = (str(environment_id or str(root)), server.name)
+        docs = self._documents.setdefault(client_key, {})
         current = docs.get(uri)
         if current is None:
             await client.notify("textDocument/didOpen", {
@@ -290,16 +347,32 @@ class LSPManager:
         path: str | Path,
         method: str,
         params: Mapping[str, Any],
+        *,
+        environment_id: str = "",
+        workspace_root: str | Path | None = None,
     ) -> tuple[Any, LSPClient, str, LSPServerConfig]:
-        client, uri, server = await self.sync_document(path)
+        client, uri, server = await self.sync_document(
+            path,
+            environment_id=environment_id,
+            workspace_root=workspace_root,
+        )
         payload = {"textDocument": {"uri": uri}, **dict(params)}
         result = await client.request(method, payload)
         return result, client, uri, server
 
     async def diagnostics_for(
-        self, path: str | Path, *, pull: bool = True,
+        self,
+        path: str | Path,
+        *,
+        pull: bool = True,
+        environment_id: str = "",
+        workspace_root: str | Path | None = None,
     ) -> tuple[Any, LSPClient, str, LSPServerConfig]:
-        client, uri, server = await self.sync_document(path)
+        client, uri, server = await self.sync_document(
+            path,
+            environment_id=environment_id,
+            workspace_root=workspace_root,
+        )
         if pull:
             try:
                 result = await client.request(
@@ -316,8 +389,24 @@ class LSPManager:
         clients = tuple(self._clients.values())
         self._clients.clear()
         self._documents.clear()
+        self._start_locks.clear()
         await asyncio.gather(
             *(client.close() for client in clients), return_exceptions=True)
+
+    async def close_environment(self, environment_id: str) -> None:
+        environment_key = str(environment_id or "").strip()
+        if not environment_key:
+            return
+        keys = tuple(
+            key for key in self._clients if key[0] == environment_key)
+        clients = tuple(self._clients.pop(key) for key in keys)
+        for key in keys:
+            self._documents.pop(key, None)
+            self._start_locks.pop(key, None)
+        await asyncio.gather(
+            *(client.close() for client in clients),
+            return_exceptions=True,
+        )
 
 
 def _positive_float(value: Any, default: float) -> float:

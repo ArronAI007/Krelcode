@@ -43,6 +43,12 @@ class EnvironmentCapabilities:
     supports_isolated_workspace: bool = False
     supports_secret_broker: bool = False
     supports_gpu: bool = False
+    supports_mounts: bool = False
+    supports_packages: bool = False
+    supports_browser: bool = False
+    supports_desktop: bool = False
+    supports_agent_in_sandbox: bool = False
+    supports_pooling: bool = False
     supported_os: tuple[str, ...] = ()
     supported_architectures: tuple[str, ...] = ()
     resource_limits: EnvironmentResourceLimits = field(
@@ -75,6 +81,12 @@ class EnvironmentCapabilities:
             "supports_isolated_workspace": self.supports_isolated_workspace,
             "supports_secret_broker": self.supports_secret_broker,
             "supports_gpu": self.supports_gpu,
+            "supports_mounts": self.supports_mounts,
+            "supports_packages": self.supports_packages,
+            "supports_browser": self.supports_browser,
+            "supports_desktop": self.supports_desktop,
+            "supports_agent_in_sandbox": self.supports_agent_in_sandbox,
+            "supports_pooling": self.supports_pooling,
             "supported_os": list(self.supported_os),
             "supported_architectures": list(self.supported_architectures),
             "resource_limits": self.resource_limits.to_dict(),
@@ -248,6 +260,18 @@ class EnvironmentInstance:
                 supports_secret_broker=bool(
                     capabilities.get("supports_secret_broker", False)),
                 supports_gpu=bool(capabilities.get("supports_gpu", False)),
+                supports_mounts=bool(
+                    capabilities.get("supports_mounts", False)),
+                supports_packages=bool(
+                    capabilities.get("supports_packages", False)),
+                supports_browser=bool(
+                    capabilities.get("supports_browser", False)),
+                supports_desktop=bool(
+                    capabilities.get("supports_desktop", False)),
+                supports_agent_in_sandbox=bool(
+                    capabilities.get("supports_agent_in_sandbox", False)),
+                supports_pooling=bool(
+                    capabilities.get("supports_pooling", False)),
                 supported_os=_strings(capabilities.get("supported_os")),
                 supported_architectures=_strings(
                     capabilities.get("supported_architectures")),

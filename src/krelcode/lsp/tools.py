@@ -28,7 +28,8 @@ class _LSPTool:
         raw = str(args.get("path") or "").strip()
         if not raw:
             raise ValueError("path 不能为空")
-        path = self.manager.resolve_path(raw)
+        path = self.manager.resolve_path(
+            raw, workspace_root=ctx.workspace_root)
         if path != Path(raw).expanduser() and not path.is_absolute():
             # ``manager.resolve_path`` already anchors relative paths at the
             # configured workspace; this branch is intentionally unreachable.
@@ -117,7 +118,11 @@ diagnostic result does not replace relevant tests for runtime behavior.
             path = self._path(args, ctx)
             if self.manager.server_for_path(path) is None:
                 return self.unavailable()
-            result, client, uri, server = await self.manager.diagnostics_for(path)
+            result, client, uri, server = await self.manager.diagnostics_for(
+                path,
+                environment_id=ctx.environment_id,
+                workspace_root=ctx.workspace_root,
+            )
             diagnostics = _extract_diagnostics(result)
             minimum = _severity_number(str(args.get("severity") or "warning"))
             filtered = [
@@ -215,7 +220,10 @@ do not use hover as a broad repository scan.
             result, client, uri, server = await self.manager.request_for_file(
                 path, "textDocument/hover", {
                     "position": {"line": line, "character": character},
-                })
+                },
+                environment_id=ctx.environment_id,
+                workspace_root=ctx.workspace_root,
+            )
             if not result:
                 return ToolResult(
                     content=f"（{server.name} 在 "
@@ -288,7 +296,10 @@ to understand behavior.
             result, _, _, server = await self.manager.request_for_file(
                 path, "textDocument/definition", {
                     "position": {"line": line, "character": character},
-                })
+                },
+                environment_id=ctx.environment_id,
+                workspace_root=ctx.workspace_root,
+            )
             locations, outside = _locations(result, ctx.workspace_root)
             if not locations:
                 suffix = f"；另有 {outside} 个工作区外位置被省略" if outside else ""
@@ -371,7 +382,10 @@ as proof that every occurrence is equivalent. Do not edit matches mechanically.
                         "includeDeclaration": bool(
                             args.get("include_declaration", True))
                     },
-                })
+                },
+                environment_id=ctx.environment_id,
+                workspace_root=ctx.workspace_root,
+            )
             locations, outside = _locations(result, ctx.workspace_root)
             if not locations:
                 suffix = f"；另有 {outside} 个工作区外位置被省略" if outside else ""

@@ -43,8 +43,25 @@ from ...observability.models import stable_hash
 from ...observability.settings import ObservabilityOptions
 from ...mcp.supervisor import MCPSupervisor
 from ...plugins import PluginManager
-from ...runtime.execution import LocalRuntimeResourceRegistry, LocalTaskRuntime
-from ...runtime.environment import LocalEnvironmentProvisioner
+from ...runtime.execution import (
+    LocalRuntimeResourceRegistry,
+    LocalTaskRuntime,
+    RuntimeResourceAdapter,
+)
+from ...runtime.environment import (
+    EnvironmentIdleReaper,
+    EnvironmentPool,
+    EnvironmentResourceRegistry,
+    LocalEnvironmentProvisioner,
+    install_runtime_environment_binders,
+)
+from ...runtime.environment.events import (
+    EnvironmentAuditLog,
+    EnvironmentBusEventSink,
+    CompositeEnvironmentEventSink,
+    EnvironmentEventRecorder,
+)
+from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from ...session.memory import MemoryStore
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
@@ -52,6 +69,8 @@ from ...session.recovery_resources import RuntimeResourceInventory
 from ...skills import SkillManager
 from ...agent.turn.runtime_services import MCPServicePort, RuntimeServiceBinderPort
 from ...safety.sandbox import ExecutionSandbox, SandboxError
+from ...safety.credentials import LocalCredentialBroker
+from ...storage.artifact_store import LocalArtifactStore
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
@@ -94,6 +113,9 @@ class CoreServices:
     capabilities: CapabilityRegistry
     agent_gateway: AgentGateway
     environment_runtime: LocalEnvironmentProvisioner
+    environment_lifecycle: EnvironmentLifecycleDriver
+    environment_pool: EnvironmentPool
+    environment_reaper: EnvironmentIdleReaper
 
 
 async def build_core_services(
@@ -472,6 +494,8 @@ async def build_core_services(
         loop.tool_context.workspace_root,
         sandbox=cast(Optional[ExecutionSandbox], sandbox),
         redactor=redactor,
+        supports_secret_broker=True,
+        secret_delivery_modes=("env",),
         state_root=(
             loop.tool_context.workspace_root
             / ".krelcode" / "environments"
@@ -479,6 +503,69 @@ async def build_core_services(
         log=context.note,
     )
     runtime.environment_runtime = environment_runtime
+    credential_broker = LocalCredentialBroker(
+        lambda reference, _request: os.environ.get(
+            reference.reference, ""))
+    loop.services.core.tool_context.services = replace(
+        loop.services.core.tool_context.services,
+        credentials=credential_broker,
+    )
+    environment_resources = EnvironmentResourceRegistry()
+    install_runtime_environment_binders(
+        environment_resources,
+        browser=loop.browser_runtime,
+        lsp=loop.services.extensions.lsp,
+    )
+    lifecycle_events = CompositeEnvironmentEventSink((
+        EnvironmentAuditLog(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "environments" / "lifecycle.jsonl"),
+        EnvironmentBusEventSink(loop.services.core.bus),
+    ))
+    environment_config = context.config.get("environment")
+    if not isinstance(environment_config, dict):
+        environment_config = {}
+    environment_lifecycle = EnvironmentLifecycleDriver(
+        environment_runtime,
+        artifact_store=LocalArtifactStore(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "artifacts"),
+        credential_broker=credential_broker,
+        event_recorder=EnvironmentEventRecorder(lifecycle_events),
+        workspace_root=loop.tool_context.workspace_root,
+        resources=environment_resources,
+        strict_contract=bool(
+            environment_config.get("strict_contract", True)),
+    )
+    environment_pool = EnvironmentPool(
+        environment_runtime,
+        environment_lifecycle,
+        max_idle_per_contract=max(
+            0, int(environment_config.get("pool_max_idle_per_contract", 2))),
+        idle_ttl_seconds=max(
+            1.0, float(environment_config.get(
+                "pool_idle_ttl_seconds", 300.0))),
+    )
+    environment_reaper = EnvironmentIdleReaper(
+        environment_pool,
+        interval_seconds=max(
+            1.0, float(environment_config.get(
+                "reaper_interval_seconds", 30.0))),
+        log=context.note,
+    )
+    runtime.environment_lifecycle = environment_lifecycle
+    runtime.environment_pool = environment_pool
+    runtime.environment_reaper = environment_reaper
+
+    async def close_environment_runtime() -> None:
+        await environment_reaper.stop()
+        await environment_pool.close()
+
+    runtime.resource_registry.register(RuntimeResourceAdapter(
+        "environment_pool",
+        close_environment_runtime,
+    ))
+    await environment_reaper.start()
     return CoreServices(
         loop=loop,
         subagents=subagents,
@@ -493,6 +580,9 @@ async def build_core_services(
         capabilities=capability_registry,
         agent_gateway=agent_gateway,
         environment_runtime=environment_runtime,
+        environment_lifecycle=environment_lifecycle,
+        environment_pool=environment_pool,
+        environment_reaper=environment_reaper,
     )
 
 

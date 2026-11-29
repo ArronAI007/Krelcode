@@ -20,7 +20,12 @@ from ...capabilities import CapabilityRegistry
 from ...extensions import ExtensionRecord, ExtensionRegistry
 from ...gateway.agent import AgentGateway
 from ...plugins import PluginManager, PluginRecord
-from ...runtime.environment import LocalEnvironmentProvisioner
+from ...runtime.environment import (
+    EnvironmentIdleReaper,
+    EnvironmentPool,
+    LocalEnvironmentProvisioner,
+)
+from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from ...session.commands.custom import CustomCommandManager
 from ...session.commands.ports import (
     MCPSupervisorPort,
@@ -87,6 +92,9 @@ class CoreRuntime:
     capabilities: Optional[CapabilityRegistry] = None
     agent_gateway: Optional[AgentGateway] = None
     environment_runtime: Optional[LocalEnvironmentProvisioner] = None
+    environment_lifecycle: Optional[EnvironmentLifecycleDriver] = None
+    environment_pool: Optional[EnvironmentPool] = None
+    environment_reaper: Optional[EnvironmentIdleReaper] = None
     observability: Optional[ObservabilityRuntimePort] = None
     webui: Optional[WebUIRuntimePort] = None
 
