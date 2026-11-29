@@ -14,7 +14,9 @@ from krelcode.contracts.loop import (
 from krelcode.core.events import (
     AgentEvent,
     ErrorOccurred,
+    ProgressUpdated,
     QueryPhaseChanged,
+    TaskStateChanged,
 )
 from krelcode.core.messages import Message, ToolCall
 from .loop_state import AgentLoopStateMachine
@@ -37,6 +39,9 @@ class LoopControlHost(Protocol):
     def last_observation(self, value: Optional[Observation]) -> None: ...
 
     _current_turn_id: str
+
+    @property
+    def current_task_id(self) -> str: ...
 
     @property
     def history(self) -> list[Message]: ...
@@ -101,6 +106,24 @@ async def enter_waiting(
         "waiting",
         condition.reason or WaitKind(condition.kind).value,
     ))
+    await host._emit(TaskStateChanged(
+        task_id=host.current_task_id,
+        state="waiting",
+        previous_state="running",
+        reason=condition.reason,
+        wait_kind=WaitKind(condition.kind).value,
+        resume_token=condition.resume_token or condition.request_id,
+        turn_id=host._current_turn_id,
+    ))
+    await host._emit(ProgressUpdated(
+        stage="waiting",
+        milestone=WaitKind(condition.kind).value,
+        message=condition.reason,
+        metadata={
+            "request_id": condition.request_id,
+            "resume_token": condition.resume_token,
+        },
+    ))
 
 
 async def resume_waiting(
@@ -113,6 +136,13 @@ async def resume_waiting(
     await state.resume(f"wait condition resolved: {request_id}")
     await host._emit(QueryPhaseChanged(
         state.phase.value, "wait condition resolved"))
+    await host._emit(TaskStateChanged(
+        task_id=host.current_task_id,
+        state="running",
+        previous_state="waiting",
+        reason="wait condition resolved",
+        turn_id=host._current_turn_id,
+    ))
 
 
 async def record_verification_gaps(

@@ -25,6 +25,8 @@ from ..core.events import (
     BudgetThresholdReached,
     BudgetUpdated,
     AgentEvent,
+    ApprovalResolved,
+    ArtifactLifecycleChanged,
     CompactCheckpointCreated,
     CompactionRehydrated,
     CompactionValidated,
@@ -35,6 +37,7 @@ from ..core.events import (
     ContextDropped,
     ContextMicrocompacted,
     DirectiveApplied,
+    ErrorClassified,
     EventBus,
     HookTriggered,
     InterruptAcknowledged,
@@ -47,6 +50,7 @@ from ..core.events import (
     MemoryWritten,
     ObservationRecorded,
     PlanUpdated,
+    ProgressUpdated,
     PermissionDenied,
     RecoveryDecided,
     RunCancelled,
@@ -61,11 +65,13 @@ from ..core.events import (
     SubagentFinished,
     SubagentSpawned,
     SubagentStateChanged,
+    TaskStateChanged,
     ToolCallCompleted,
     ToolCallStarted,
     UserInputRequested,
     UserInputResolved,
     UserSteered,
+    UsageUpdated,
 )
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
@@ -295,6 +301,79 @@ class SessionRecorder:
                 "status": event.status,
                 "capability_id": event.capability_id,
                 "detail": dict(event.detail),
+            }
+        if isinstance(event, TaskStateChanged):
+            return {
+                "type": "task_state_changed",
+                "ts": ts,
+                "task_id": event.task_id,
+                "state": event.state,
+                "previous_state": event.previous_state,
+                "reason": event.reason[:300],
+                "wait_kind": event.wait_kind,
+                "resume_token": event.resume_token,
+                "checkpoint_id": event.checkpoint_id,
+            }
+        if isinstance(event, ProgressUpdated):
+            return {
+                "type": "progress_updated",
+                "ts": ts,
+                "stage": event.stage,
+                "milestone": event.milestone,
+                "message": event.message[:300],
+                "completed": event.completed,
+                "total": event.total,
+                "percent": event.percent,
+                "step": event.step,
+            }
+        if isinstance(event, ApprovalResolved):
+            return {
+                "type": "approval_resolved",
+                "ts": ts,
+                "request_id": event.request_id,
+                "decision": event.decision,
+                "tool_call_id": event.tool_call_id,
+                "tool_name": event.tool_name,
+                "scope": event.scope,
+                "approver": event.approver,
+                "reason": event.reason[:300],
+                "grant_id": event.grant_id,
+                "revalidation": event.revalidation,
+            }
+        if isinstance(event, ArtifactLifecycleChanged):
+            return {
+                "type": "artifact_changed",
+                "ts": ts,
+                "artifact_id": event.artifact_id,
+                "status": event.status,
+                "kind": event.kind,
+                "uri": event.uri,
+                "media_type": event.media_type,
+                "version": event.version,
+                "digest": event.digest,
+                "size": event.size,
+                "action_id": event.action_id,
+                "summary": event.summary[:300],
+            }
+        if isinstance(event, UsageUpdated):
+            return {
+                "type": "usage_updated",
+                "ts": ts,
+                "usage": dict(event.usage),
+            }
+        if isinstance(event, ErrorClassified):
+            return {
+                "type": "error_classified",
+                "ts": ts,
+                "category": event.category,
+                "code": event.code,
+                "message": event.message[:500],
+                "source": event.source,
+                "retryable": event.retryable,
+                "retry_after": event.retry_after,
+                "side_effect_status": event.side_effect_status,
+                "requires_user": event.requires_user,
+                "recovery_options": list(event.recovery_options),
             }
         if isinstance(event, InterruptRequested):
             return {

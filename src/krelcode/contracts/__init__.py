@@ -315,6 +315,7 @@ from .state import (
     canonical_digest,
     component_digest,
 )
+from .semantic_events import EventVisibility, SemanticCategory
 from .storage import StoragePorts
 from .workspace import (
     WorkspaceArea,
@@ -651,6 +652,8 @@ __all__ = [
     "StateSnapshotStatus",
     "StateSnapshot",
     "StateSnapshotStorePort",
+    "EventVisibility",
+    "SemanticCategory",
     "StateStorePort",
     "StatePatch",
     "SideEffectIdentity",

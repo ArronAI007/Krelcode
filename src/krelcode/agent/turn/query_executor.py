@@ -30,15 +30,15 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
 
     async def execute(self, task: RuntimeTask) -> str:
         self.bind_recovery_context(task)
-        if task.resume_from is not None:
-            if self.continuation is None:
-                raise RuntimeError(
-                    "Runtime task 要求恢复 checkpoint，但 ContinuationPort 未配置")
-            self.continuation.resume(
-                task.resume_from,
-                continuation=task.continuation,
-            )
         try:
+            if task.resume_from is not None:
+                if self.continuation is None:
+                    raise RuntimeError(
+                        "Runtime task 要求恢复 checkpoint，但 ContinuationPort 未配置")
+                self.continuation.resume(
+                    task.resume_from,
+                    continuation=task.continuation,
+                )
             return await self.turn.run_turn(
                 task.message,
                 images=list(task.images) or None,

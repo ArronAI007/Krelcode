@@ -27,6 +27,10 @@ from krelcode.contracts.budget import (
 )
 from krelcode.core.events import (
     QueryPhaseChanged,
+    ArtifactLifecycleChanged,
+    ErrorClassified,
+    ProgressUpdated,
+    TaskStateChanged,
     RunCancelled,
     RunFailed,
     RunFinished,
@@ -167,7 +171,7 @@ class TurnLoopRunner:
                 llm_turn = await host._llm_turn(step)
                 if host.budget_ledger is not None:
                     host.budget_ledger.record_step()
-                record_llm_budget(
+                await record_llm_budget(
                     budget_host,
                     dict(llm_turn.usage),
                     total_tokens=host._token_total,
@@ -277,6 +281,13 @@ class TurnLoopRunner:
                 LoopTerminationReason.CANCELLED,
                 "turn cancelled",
             )
+            await host._emit(TaskStateChanged(
+                task_id=host.current_task_id,
+                state="cancelled",
+                previous_state="running",
+                reason="turn cancelled",
+                turn_id=self.turn_id,
+            ))
             await host._emit(RunCancelled(turn_id=self.turn_id))
             raise
         except Exception as exc:
@@ -323,6 +334,24 @@ class TurnLoopRunner:
             "model requested completion; running acceptance")
         result = await host._evaluate_acceptance(text)
         host.acceptance_result = result
+        if result is not None:
+            for evidence in result.evidence:
+                artifact = evidence.artifact
+                if artifact is None:
+                    continue
+                await host._emit(ArtifactLifecycleChanged(
+                    artifact_id=artifact.id,
+                    status="ready" if evidence.passed else "validating",
+                    kind=evidence.kind or "artifact",
+                    version=artifact.version,
+                    digest=artifact.digest,
+                    summary=evidence.summary,
+                    metadata={
+                        "deliverable_id": evidence.deliverable_id,
+                        "source": evidence.source,
+                        "passed": evidence.passed,
+                    },
+                ))
         terminal = await self._extension(
             ExtensionLifecyclePoint.VERIFY_AFTER,
             metadata={
@@ -342,6 +371,13 @@ class TurnLoopRunner:
             )
             if terminal is not None:
                 return terminal
+            await host._emit(TaskStateChanged(
+                task_id=host.current_task_id,
+                state="completed",
+                previous_state="running",
+                reason="task verification passed",
+                turn_id=self.turn_id,
+            ))
             await state.complete(text)
             await host._emit(RunFinished(text, turn_id=self.turn_id))
             return text
@@ -427,6 +463,22 @@ class TurnLoopRunner:
         await self.host._emit(QueryPhaseChanged(
             phase.value,
             reason,
+        ))
+        plan = self.host._turn_tool_context.plan_control
+        total = len(plan.nodes) if plan is not None else 0
+        completed = (
+            len(plan.completed_ids) if plan is not None else 0)
+        await self.host._emit(ProgressUpdated(
+            stage=phase.value,
+            milestone=phase.value,
+            message=reason,
+            completed=completed,
+            total=total,
+            percent=(
+                round(completed * 100.0 / total, 2)
+                if total else None
+            ),
+            step=self.state.step,
         ))
         _ = transition
 
@@ -515,6 +567,43 @@ class TurnLoopRunner:
             metadata={"source": source},
             unfinished=unfinished,
         )
+        category = (
+            "policy"
+            if reason is LoopTerminationReason.POLICY_DENIED
+            else "budget"
+            if reason in {
+                LoopTerminationReason.BUDGET_EXHAUSTED,
+                LoopTerminationReason.PARTIAL_DELIVERY,
+                LoopTerminationReason.MAX_STEPS,
+            }
+            else "provider"
+            if reason is LoopTerminationReason.PROTOCOL_ERROR
+            else "no_progress"
+            if reason is LoopTerminationReason.NO_PROGRESS
+            else "internal"
+        )
+        await self.host._emit(TaskStateChanged(
+            task_id=self.host.current_task_id,
+            state="failed",
+            previous_state="running",
+            reason=error,
+            turn_id=self.turn_id,
+        ))
+        await self.host._emit(ErrorClassified(
+            category=category,
+            code=reason.value,
+            message=error,
+            source=source,
+            retryable=False,
+            requires_user=category in {"policy", "budget"},
+            recovery_options=(
+                ("adjust_policy", "escalate")
+                if category == "policy"
+                else ("extend_budget", "deliver_partial")
+                if category == "budget"
+                else ("retry", "replan", "escalate")
+            ),
+        ))
         await self.host._emit(RunFailed(
             reason=reason.value,
             termination=reason.value,

@@ -27,6 +27,7 @@ from krelcode.core.events import (
     ContextCheckpointCreated,
     EventBus,
     LoopPhaseChanged,
+    TaskStateChanged,
 )
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.core.messages import ImageRef, SteeringInput
@@ -542,17 +543,41 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
     async def cancel_task(self, task_id: str) -> bool:
         if self.task_runtime is None:
             return False
-        return await self.task_runtime.cancel(task_id)
+        cancelled = await self.task_runtime.cancel(task_id)
+        if cancelled:
+            await self.bus.emit(TaskStateChanged(
+                task_id=task_id,
+                state="cancelled",
+                previous_state="cancelling",
+                reason="task cancel requested",
+            ))
+        return cancelled
 
     async def pause_task(self, task_id: str) -> bool:
         if self.task_runtime is None:
             return False
-        return await self.task_runtime.pause(task_id)
+        paused = await self.task_runtime.pause(task_id)
+        if paused:
+            await self.bus.emit(TaskStateChanged(
+                task_id=task_id,
+                state="paused",
+                previous_state="running",
+                reason="task pause requested",
+            ))
+        return paused
 
     async def resume_task(self, task_id: str) -> bool:
         if self.task_runtime is None:
             return False
-        return await self.task_runtime.resume(task_id)
+        resumed = await self.task_runtime.resume(task_id)
+        if resumed:
+            await self.bus.emit(TaskStateChanged(
+                task_id=task_id,
+                state="queued",
+                previous_state="paused",
+                reason="task resume requested",
+            ))
+        return resumed
 
     async def recover_task(
         self,

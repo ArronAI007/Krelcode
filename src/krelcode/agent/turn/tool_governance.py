@@ -23,7 +23,7 @@ from ...contracts.tool import (
     ToolSource,
 )
 from ...contracts.tool_execution import ActionReversibility, ActionRequest
-from ...core.events import SecurityDecisionRecorded
+from ...core.events import ApprovalResolved, SecurityDecisionRecorded
 from ...core.messages import ToolCall
 from .runtime_ports import ToolTurnHostPort
 
@@ -67,6 +67,17 @@ async def _emit_security_decision(
         tool_call_id=tool_call.id,
         security=decision.to_dict(),
     ))
+    if SecurityDecisionValue(decision.decision) is SecurityDecisionValue.DENY:
+        await host._emit(ApprovalResolved(
+            request_id=decision.approval_id or tool_call.id,
+            decision="denied",
+            tool_call_id=tool_call.id,
+            tool_name=tool_call.name,
+            scope="action",
+            reason=decision.reason,
+            grant_id="",
+            revalidation="denied",
+        ))
 
 
 def _governance_request(

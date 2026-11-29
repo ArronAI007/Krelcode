@@ -24,6 +24,7 @@ from krelcode.core.events import (
     BudgetUpdated,
     UserInputRequested,
     UserInputResolved,
+    UsageUpdated,
 )
 from krelcode.core.interactions import UserInputPort
 from krelcode.core.messages import Message, ToolCall
@@ -62,7 +63,7 @@ def initialize_budget(
     return ledger
 
 
-def record_llm_budget(
+async def record_llm_budget(
     host: BudgetControlHost,
     usage: dict[str, int],
     *,
@@ -73,6 +74,7 @@ def record_llm_budget(
         return
     ledger.set_tokens(total_tokens)
     ledger.record_llm_usage(usage)
+    await emit_budget_snapshot(host, ledger)
 
 
 async def reserve_tool_call(
@@ -205,8 +207,14 @@ async def emit_budget_snapshot(
     *,
     snapshot: Optional[BudgetSnapshot] = None,
 ) -> None:
-    await host._emit(BudgetUpdated(
-        budget=(snapshot or ledger.snapshot()).as_record()))
+    resolved = snapshot or ledger.snapshot()
+    record = resolved.as_record()
+    await host._emit(BudgetUpdated(budget=record))
+    usage_record = ledger.usage_record()
+    await host._emit(UsageUpdated(usage={
+        **usage_record,
+        "budget": record,
+    }))
 
 
 async def inject_convergence_instruction(

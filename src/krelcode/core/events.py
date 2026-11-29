@@ -44,6 +44,35 @@ class StepStarted(AgentEvent):
 
 
 @dataclass(frozen=True)
+class TaskStateChanged(AgentEvent):
+    """One externally meaningful task lifecycle transition."""
+
+    task_id: str
+    state: str
+    previous_state: str = ""
+    reason: str = ""
+    wait_kind: str = ""
+    resume_token: str = ""
+    checkpoint_id: str = ""
+    turn_id: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ProgressUpdated(AgentEvent):
+    """Stable stage and milestone progress for task-oriented consumers."""
+
+    stage: str
+    milestone: str = ""
+    message: str = ""
+    completed: Optional[int] = None
+    total: Optional[int] = None
+    percent: Optional[float] = None
+    step: int = 0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class LLMStreamDelta(AgentEvent):
     text: str
 
@@ -129,6 +158,13 @@ class BudgetThresholdReached(AgentEvent):
     level: str
     dimensions: Tuple[str, ...] = ()
     budget: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class UsageUpdated(AgentEvent):
+    """Content-light token, cost and resource usage snapshot."""
+
+    usage: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -233,6 +269,23 @@ class ApprovalRequested(AgentEvent):
 
 
 @dataclass(frozen=True)
+class ApprovalResolved(AgentEvent):
+    """Terminal HITL approval decision with its effective scope."""
+
+    request_id: str
+    decision: str
+    tool_call_id: str = ""
+    tool_name: str = ""
+    scope: str = "action"
+    approver: str = ""
+    reason: str = ""
+    grant_id: str = ""
+    expires_at: float = 0.0
+    revalidation: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class PermissionDenied(AgentEvent):
     tool_call: ToolCall
     reason: str
@@ -259,6 +312,24 @@ class SideEffectConfirmationRequired(AgentEvent):
     status: str = "unknown"
     reason: str = ""
     evidence: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ArtifactLifecycleChanged(AgentEvent):
+    """One observable artifact lifecycle transition."""
+
+    artifact_id: str
+    status: str
+    kind: str = "artifact"
+    uri: str = ""
+    media_type: str = ""
+    version: str = ""
+    digest: str = ""
+    size: int = 0
+    task_id: str = ""
+    action_id: str = ""
+    summary: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -594,6 +665,22 @@ class RunFailed(AgentEvent):
 class ErrorOccurred(AgentEvent):
     error: str
     context: str = ""
+
+
+@dataclass(frozen=True)
+class ErrorClassified(AgentEvent):
+    """Stable external error contract for recovery and escalation."""
+
+    category: str
+    code: str
+    message: str
+    source: str = ""
+    retryable: bool = False
+    retry_after: float = 0.0
+    side_effect_status: str = ""
+    requires_user: bool = False
+    recovery_options: Tuple[str, ...] = ()
+    details: Mapping[str, object] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

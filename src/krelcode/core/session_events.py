@@ -17,7 +17,9 @@ from .events import (
     AgentEvent,
     ActionInterrupted,
     ActionStateChanged,
+    ApprovalResolved,
     ApprovalRequested,
+    ArtifactLifecycleChanged,
     AcceptanceEvaluated,
     BudgetThresholdReached,
     BudgetUpdated,
@@ -31,6 +33,7 @@ from .events import (
     ContextDropped,
     ContextMicrocompacted,
     DirectiveApplied,
+    ErrorClassified,
     ErrorOccurred,
     HookTriggered,
     InterruptAcknowledged,
@@ -47,6 +50,7 @@ from .events import (
     ObservationRecorded,
     PermissionDenied,
     PlanUpdated,
+    ProgressUpdated,
     QueryPhaseChanged,
     RecoveryDecided,
     RunCancelled,
@@ -59,6 +63,7 @@ from .events import (
     ShellJobOutput,
     ShellJobStarted,
     StepStarted,
+    TaskStateChanged,
     SubagentFeedUpdated,
     SubagentFinished,
     SubagentSpawned,
@@ -70,6 +75,7 @@ from .events import (
     UserInputRequested,
     UserInputResolved,
     UserSteered,
+    UsageUpdated,
 )
 
 
@@ -84,6 +90,7 @@ class SessionEventKind(str, Enum):
     LOOP = "loop"
     OBSERVATION = "observation"
     TOOL = "tool"
+    ARTIFACT = "artifact"
     PERMISSION = "permission"
     CONTEXT = "context"
     MEMORY = "memory"
@@ -102,12 +109,15 @@ class SessionEventKind(str, Enum):
 SessionEventPayload: TypeAlias = (
     RunStarted
     | StepStarted
+    | TaskStateChanged
+    | ProgressUpdated
     | LLMStreamDelta
     | LLMThinkingDelta
     | LLMResponseReceived
     | QueryPhaseChanged
     | BudgetUpdated
     | BudgetThresholdReached
+    | UsageUpdated
     | LoopPhaseChanged
     | MiddlewareEvaluated
     | RecoveryDecided
@@ -122,10 +132,12 @@ SessionEventPayload: TypeAlias = (
     | ActionInterrupted
     | HookTriggered
     | ApprovalRequested
+    | ApprovalResolved
     | AcceptanceEvaluated
     | PermissionDenied
     | SecurityDecisionRecorded
     | SideEffectConfirmationRequired
+    | ArtifactLifecycleChanged
     | ContextMicrocompacted
     | ContextCompressed
     | ContextCheckpointCreated
@@ -154,6 +166,7 @@ SessionEventPayload: TypeAlias = (
     | RunFinished
     | RunCancelled
     | RunFailed
+    | ErrorClassified
     | ErrorOccurred
 )
 
@@ -161,12 +174,15 @@ SessionEventPayload: TypeAlias = (
 SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     RunStarted: SessionEventKind.RUN,
     StepStarted: SessionEventKind.STEP,
+    TaskStateChanged: SessionEventKind.RUN,
+    ProgressUpdated: SessionEventKind.LOOP,
     LLMStreamDelta: SessionEventKind.MODEL,
     LLMThinkingDelta: SessionEventKind.MODEL,
     LLMResponseReceived: SessionEventKind.MODEL,
     QueryPhaseChanged: SessionEventKind.QUERY,
     BudgetUpdated: SessionEventKind.BUDGET,
     BudgetThresholdReached: SessionEventKind.BUDGET,
+    UsageUpdated: SessionEventKind.BUDGET,
     LoopPhaseChanged: SessionEventKind.LOOP,
     MiddlewareEvaluated: SessionEventKind.LOOP,
     RecoveryDecided: SessionEventKind.LOOP,
@@ -181,10 +197,12 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     ActionInterrupted: SessionEventKind.TOOL,
     HookTriggered: SessionEventKind.HOOK,
     ApprovalRequested: SessionEventKind.PERMISSION,
+    ApprovalResolved: SessionEventKind.PERMISSION,
     AcceptanceEvaluated: SessionEventKind.RUN,
     PermissionDenied: SessionEventKind.PERMISSION,
     SecurityDecisionRecorded: SessionEventKind.PERMISSION,
     SideEffectConfirmationRequired: SessionEventKind.PERMISSION,
+    ArtifactLifecycleChanged: SessionEventKind.ARTIFACT,
     ContextMicrocompacted: SessionEventKind.CONTEXT,
     ContextCompressed: SessionEventKind.CONTEXT,
     ContextCheckpointCreated: SessionEventKind.CONTEXT,
@@ -213,6 +231,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     RunFinished: SessionEventKind.RUN,
     RunCancelled: SessionEventKind.RUN,
     RunFailed: SessionEventKind.RUN,
+    ErrorClassified: SessionEventKind.ERROR,
     ErrorOccurred: SessionEventKind.ERROR,
 }
 

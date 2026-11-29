@@ -23,6 +23,7 @@ from krelcode.core.events import (
     HookTriggered,
     QueryPhaseChanged,
     RunStarted,
+    TaskStateChanged,
 )
 from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
@@ -445,6 +446,12 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             agent_contract=(
                 self.agent_contract.to_dict()
                 if self.agent_contract is not None else {}),
+        ))
+        await self._emit(TaskStateChanged(
+            task_id=self.current_task_id,
+            state="running",
+            reason="harness turn started",
+            turn_id=self._current_turn_id,
         ))
         if self.agent_contract is not None:
             await preflight_agent_contract(

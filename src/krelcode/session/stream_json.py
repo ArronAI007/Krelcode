@@ -63,14 +63,20 @@ from ..core.messages import ImageRef, Message, ToolCall
 from ..agent.turn.query import QueryEvent
 from ..contracts.application import ApplicationRequest, ApplicationRequestFactory
 from ..contracts.agent import AgentContract
+from ..contracts.semantic_events import EventVisibility
 from .stream_json_contracts import parse_contracts
-from .stream_json_runtime import compaction_rehydrated_payload, compaction_validated_payload, context_manifest_payload, extended_runtime_payload, middleware_payload, recovery_payload
+from .stream_json_runtime import compaction_rehydrated_payload, compaction_validated_payload, context_manifest_payload, extended_runtime_payload, job_payload, middleware_payload, recovery_payload
 from .stream_json_schema import (
     STREAM_JSON_PROTOCOL_NAME as PROTOCOL_NAME,
     STREAM_JSON_PROTOCOL_VERSION as PROTOCOL_VERSION,
     StreamJsonSchemaError,
     validate_input_message,
     validate_stream_event,
+)
+from .semantic_protocol import (
+    classify_event,
+    semantic_envelope_fields,
+    semantic_result_fields,
 )
 class StreamJsonProtocolError(ValueError):
     """输入消息不符合 stream-json 协议。"""
@@ -100,6 +106,8 @@ class StreamJsonMetadata:
     mcp_servers: tuple[str, ...] = ()
     permission_mode: str = "default"
     run_mode: str = "json"
+    include_debug: bool = False
+    include_semantic_envelope: bool = False
 class StreamJsonEncoder:
     """把内部事件编码为稳定的 JSON-compatible message。"""
 
@@ -195,6 +203,12 @@ class StreamJsonEncoder:
                 "error": event.detail or event.reason,
                 "context": event.termination,
                 "unfinished": dict(event.unfinished),
+                "category": "error",
+                "code": event.termination,
+                "error_message": event.detail or event.reason,
+                "retryable": False,
+                "requires_user": False,
+                "recovery_options": ["retry", "replan", "escalate"],
             }
         elif isinstance(event, StepStarted):
             payload = {"type": "step", "subtype": "started", "step": event.step}
@@ -401,7 +415,7 @@ class StreamJsonEncoder:
                 "system_message": event.system_message,
             }
         elif isinstance(event, (ShellJobStarted, ShellJobOutput, ShellJobFinished)):
-            payload = self._job_payload(event)
+            payload = job_payload(event)
         elif isinstance(event, SubagentSpawned):
             payload = {
                 "type": "subagent",
@@ -486,6 +500,12 @@ class StreamJsonEncoder:
                 "subtype": "occurred",
                 "error": event.error,
                 "context": event.context,
+                "category": "tool" if event.context else "internal",
+                "code": event.context or "error_occurred",
+                "error_message": event.error,
+                "retryable": False,
+                "requires_user": False,
+                "recovery_options": ["retry", "escalate"],
             }
         else:
             payload = {
@@ -511,11 +531,26 @@ class StreamJsonEncoder:
         if query_event.call_id:
             envelope["call_id"] = query_event.call_id
         payload.update(envelope)
+        if self.metadata.include_semantic_envelope:
+            payload.update(semantic_envelope_fields(
+                event,
+                session_id=self.metadata.session_id or "",
+                task_id=query_event.task_id,
+                turn_id=query_event.turn_id,
+                sequence=query_event.sequence,
+                event_type=query_event.event_type,
+            ))
         validate_stream_event(payload)
         return payload
 
+    def is_visible(self, query_event: QueryEvent) -> bool:
+        visibility = classify_event(query_event.event).visibility
+        if visibility in {EventVisibility.USER, EventVisibility.OPERATOR}:
+            return True
+        return bool(self.metadata.include_debug)
+
     def job_event_message(self, event: ShellJobStarted | ShellJobOutput | ShellJobFinished) -> Dict[str, Any]:
-        payload = self._job_payload(event)
+        payload = job_payload(event)
         if isinstance(event, ShellJobOutput):
             # Job 自身 cursor 使用 sequence；QueryEvent envelope 中则保留 job_sequence
             # 以免两者在 encoder.encode() 中互相覆盖。
@@ -523,37 +558,6 @@ class StreamJsonEncoder:
         payload["session_id"] = self.metadata.session_id
         validate_stream_event(payload)
         return payload
-
-    @staticmethod
-    def _job_payload(
-        event: ShellJobStarted | ShellJobOutput | ShellJobFinished,
-    ) -> Dict[str, Any]:
-        if isinstance(event, ShellJobStarted):
-            return {
-                "type": "job",
-                "subtype": "started",
-                "job_id": event.job_id,
-                "command": event.command,
-                "pid": event.pid,
-                "cwd": event.cwd,
-            }
-        if isinstance(event, ShellJobOutput):
-            return {
-                "type": "job",
-                "subtype": "output_delta",
-                "job_id": event.job_id,
-                "job_sequence": event.sequence,
-                "text": event.text,
-            }
-        return {
-            "type": "job",
-            "subtype": "finished",
-            "job_id": event.job_id,
-            "command": event.command,
-            "status": event.status,
-            "exit_code": event.exit_code,
-            "preview": event.preview,
-        }
 
     def result_message(
         self,
@@ -573,6 +577,14 @@ class StreamJsonEncoder:
             "turn_id": turn_id,
             "session_id": self.metadata.session_id,
         }
+        if self.metadata.include_semantic_envelope:
+            payload.update(semantic_result_fields(
+                session_id=self.metadata.session_id or "",
+                turn_id=turn_id,
+                sequence=sequence or 0,
+                subtype=subtype,
+                is_error=is_error,
+            ))
         if sequence is not None:
             payload["sequence"] = sequence
         payload.update(dict(extra or {}))

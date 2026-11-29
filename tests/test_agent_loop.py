@@ -85,11 +85,13 @@ def test_plain_chat_no_tools():
     assert reply == "hello!"
     assert [m.role for m in loop.history] == ["system", "user", "assistant"]
     assert rec.types() == [
-        "RunStarted", "QueryPhaseChanged", "StepStarted",
-        "BudgetUpdated", "LoopPhaseChanged", "QueryPhaseChanged",
+        "RunStarted", "TaskStateChanged", "QueryPhaseChanged", "StepStarted",
+        "BudgetUpdated", "UsageUpdated",
+        "LoopPhaseChanged", "QueryPhaseChanged", "ProgressUpdated",
         "ContextManifestCreated", "ContextAssembled",
-        "LLMStreamDelta", "LLMResponseReceived", "LoopPhaseChanged",
-        "LoopPhaseChanged", "RunFinished",
+        "LLMStreamDelta", "LLMResponseReceived",
+        "BudgetUpdated", "UsageUpdated",
+        "LoopPhaseChanged", "TaskStateChanged", "LoopPhaseChanged", "RunFinished",
     ]
     assert provider.tools_seen == [None]
 
@@ -121,20 +123,25 @@ def test_full_tool_call_cycle():
     # 第一轮 assistant 只有 tool_calls（无文本 delta），第二轮有文本 delta
     assert [
         item for item in rec.types() if item != "ActionStateChanged"
-    ] == [
-            "RunStarted", "QueryPhaseChanged", "StepStarted",
-            "BudgetUpdated", "LoopPhaseChanged", "QueryPhaseChanged",
-            "ContextManifestCreated", "ContextAssembled",
-        "LLMResponseReceived", "LoopPhaseChanged", "QueryPhaseChanged",
-        "ToolCallStarted", "BudgetUpdated", "ToolProgress",
-        "SecurityDecisionRecorded", "ToolProgress",
-        "ToolCallCompleted", "ObservationRecorded", "LoopPhaseChanged",
-        "QueryPhaseChanged", "LoopPhaseChanged", "QueryPhaseChanged",
-        "StepStarted", "BudgetUpdated", "LoopPhaseChanged", "QueryPhaseChanged",
-            "ContextManifestCreated", "ContextAssembled",
-            "LLMStreamDelta", "LLMResponseReceived",
-        "LoopPhaseChanged", "LoopPhaseChanged", "RunFinished",
-    ]
+        ] == [
+                "RunStarted", "TaskStateChanged", "QueryPhaseChanged", "StepStarted",
+                "BudgetUpdated", "UsageUpdated",
+                "LoopPhaseChanged", "QueryPhaseChanged", "ProgressUpdated",
+                "ContextManifestCreated", "ContextAssembled",
+            "LLMResponseReceived", "LoopPhaseChanged", "QueryPhaseChanged",
+            "ToolCallStarted", "BudgetUpdated", "UsageUpdated", "ToolProgress",
+            "SecurityDecisionRecorded", "ToolProgress",
+            "ToolCallCompleted", "ObservationRecorded",
+            "LoopPhaseChanged", "QueryPhaseChanged",
+            "BudgetUpdated", "UsageUpdated",
+            "LoopPhaseChanged", "QueryPhaseChanged", "ProgressUpdated",
+            "StepStarted", "BudgetUpdated", "UsageUpdated",
+            "LoopPhaseChanged", "QueryPhaseChanged", "ProgressUpdated",
+                "ContextManifestCreated", "ContextAssembled",
+                "LLMStreamDelta", "LLMResponseReceived",
+                "BudgetUpdated", "UsageUpdated",
+            "LoopPhaseChanged", "TaskStateChanged", "LoopPhaseChanged", "RunFinished",
+        ]
     assert [
         event.status for event in rec.events
         if isinstance(event, ActionStateChanged)

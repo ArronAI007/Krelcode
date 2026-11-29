@@ -19,13 +19,16 @@ from ..agent.turn.query import QueryEvent
 from ..core.context_usage import ContextUsageSnapshot
 from ..core.events import (
     ActionInterrupted,
+    ApprovalResolved,
     ApprovalRequested,
+    ArtifactLifecycleChanged,
     CompactCheckpointCreated,
     ContextAssembled,
     ContextCompressed,
     ContextDropped,
     ContextMicrocompacted,
     DirectiveApplied,
+    ErrorClassified,
     ErrorOccurred,
     LLMResponseReceived,
     LLMStreamDelta,
@@ -38,12 +41,14 @@ from ..core.events import (
     MemoryWritten,
     PermissionDenied,
     PlanUpdated,
+    ProgressUpdated,
     QueryPhaseChanged,
     RunCancelled,
     RunFinished,
     RunStarted,
     SideEffectConfirmationRequired,
     StepStarted,
+    TaskStateChanged,
     ToolCallCompleted,
     ToolCallStarted,
     ToolOutputDelta,
@@ -51,6 +56,7 @@ from ..core.events import (
     UserInputRequested,
     UserInputResolved,
     UserSteered,
+    UsageUpdated,
 )
 
 
@@ -67,7 +73,11 @@ class SessionViewState:
     phase: SessionPhase = SessionPhase.IDLE
     raw_input: bool = False
     current_turn_id: Optional[str] = None
+    task_state: str = ""
     progress: str = ""
+    progress_completed: Optional[int] = None
+    progress_total: Optional[int] = None
+    progress_percent: Optional[float] = None
     query_phase: str = "idle"
     current_step: int = 0
     active_tool_id: str = ""
@@ -102,6 +112,9 @@ class SessionViewState:
     memory_last_candidate_status: str = ""
     memory_last_action: str = ""
     memory_last_entry_id: str = ""
+    last_usage: Mapping[str, object] = field(default_factory=dict)
+    last_artifact_id: str = ""
+    last_artifact_status: str = ""
     input_request_id: str = ""
     input_prompt: str = ""
     input_options: tuple[str, ...] = ()
@@ -134,8 +147,12 @@ class SessionViewState:
             raise RuntimeError("已有任务正在运行")
         self._turn_sequence += 1
         self.current_turn_id = turn_id or f"turn-{self._turn_sequence}"
+        self.task_state = "running"
         self.phase = SessionPhase.RUNNING
         self.progress = progress
+        self.progress_completed = None
+        self.progress_total = None
+        self.progress_percent = None
         self.query_phase = "awaiting_model"
         self.current_step = 0
         self.active_tool_id = ""
@@ -173,6 +190,7 @@ class SessionViewState:
         if not self.is_running:
             return False
         self.phase = SessionPhase.STOPPING
+        self.task_state = "cancelling"
         self.progress = "正在中止"
         self.query_phase = "stopping"
         self.last_activity = time.monotonic()
@@ -181,6 +199,7 @@ class SessionViewState:
     def finish_turn(self) -> None:
         """清理本轮现场；可重复调用。"""
         self.phase = SessionPhase.IDLE
+        self.task_state = "completed"
         self.current_turn_id = None
         self.progress = ""
         self.query_phase = "idle"
@@ -239,6 +258,16 @@ class SessionEventReducer:
                 state.begin_turn(turn_id=query_event.turn_id)
             state.query_phase = "awaiting_model"
             state.progress = "等待模型响应"
+        elif isinstance(event, TaskStateChanged):
+            state.task_state = event.state
+            state.progress = event.reason or f"任务状态：{event.state}"
+            if event.state in {"completed", "cancelled", "failed"}:
+                state.query_phase = event.state
+        elif isinstance(event, ProgressUpdated):
+            state.progress = event.message or event.milestone or event.stage
+            state.progress_completed = event.completed
+            state.progress_total = event.total
+            state.progress_percent = event.percent
         elif isinstance(event, StepStarted):
             state.current_step = event.step
             state.query_phase = "preparing"
@@ -284,6 +313,11 @@ class SessionEventReducer:
         elif isinstance(event, ApprovalRequested):
             state.query_phase = "approval"
             state.progress = f"等待审批 {event.tool_call.name}"
+        elif isinstance(event, ApprovalResolved):
+            state.query_phase = "approval_resolved"
+            state.progress = (
+                f"审批结果：{event.decision}"
+                + (f" · {event.reason}" if event.reason else ""))
         elif isinstance(event, PermissionDenied):
             state.progress = f"{event.tool_call.name} 权限被拒绝"
         elif isinstance(event, ContextAssembled):
@@ -383,6 +417,18 @@ class SessionEventReducer:
                 "已收到用户输入" if event.answered else "用户输入请求已取消")
         elif isinstance(event, ErrorOccurred):
             state.progress = f"错误：{event.error}"
+        elif isinstance(event, ErrorClassified):
+            state.progress = (
+                f"错误 [{event.category}/{event.code}]: {event.message}")
+            if event.requires_user:
+                state.query_phase = "needs_user"
+        elif isinstance(event, UsageUpdated):
+            state.last_usage = dict(event.usage)
+        elif isinstance(event, ArtifactLifecycleChanged):
+            state.last_artifact_id = event.artifact_id
+            state.last_artifact_status = event.status
+            state.progress = (
+                f"产物 {event.artifact_id} · {event.status}")
         elif isinstance(event, RunCancelled):
             state.query_phase = "cancelled"
             state.progress = event.reason or "已取消"

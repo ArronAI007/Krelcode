@@ -7,9 +7,15 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
 from ..agent.turn.query import QueryEvent
+from ..contracts.semantic_events import EventVisibility, SemanticCategory
 from ..core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEvent, SessionEventKind, session_event_kind
+from .semantic_protocol import (
+    classify_event,
+    event_cursor,
+    stable_event_id,
+)
 
 
 def _safe_scalar(value: Any) -> Any:
@@ -99,6 +105,10 @@ class SessionEnvelope:
     parent_task_id: str = ""
     call_id: str = ""
     timestamp: float = field(default_factory=time.time)
+    event_id: str = ""
+    cursor: str = ""
+    category: SemanticCategory = SemanticCategory.INTERNAL
+    visibility: EventVisibility = EventVisibility.INTERNAL
 
     @classmethod
     def from_session_event(
@@ -109,6 +119,7 @@ class SessionEnvelope:
     ) -> "SessionEnvelope":
         event = session_event.event
         session_id = session_event.session_id
+        classification = classify_event(event)
         return cls(
             session_id=redactor.redact(session_id) if redactor else session_id,
             turn_id=session_event.turn_id,
@@ -120,6 +131,20 @@ class SessionEnvelope:
             parent_task_id=session_event.parent_task_id,
             call_id=session_event.call_id,
             timestamp=session_event.timestamp,
+            event_id=stable_event_id(
+                session_id=session_id,
+                task_id=session_event.task_id,
+                turn_id=session_event.turn_id,
+                sequence=session_event.sequence,
+                event_type=session_event.event_type,
+            ),
+            cursor=event_cursor(
+                task_id=session_event.task_id,
+                turn_id=session_event.turn_id,
+                sequence=session_event.sequence,
+            ),
+            category=classification.category,
+            visibility=classification.visibility,
         )
 
     @classmethod

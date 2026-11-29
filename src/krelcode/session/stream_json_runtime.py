@@ -8,17 +8,26 @@ from ..core.events import (
     ActionInterrupted,
     ActionStateChanged,
     AgentEvent,
+    ApprovalResolved,
+    ArtifactLifecycleChanged,
     CompactionRehydrated,
     CompactionValidated,
     ContextManifestCreated,
     DirectiveApplied,
+    ErrorClassified,
     InterruptAcknowledged,
     InterruptRequested,
     MiddlewareEvaluated,
     PlanUpdated,
+    ProgressUpdated,
     RecoveryDecided,
     SideEffectConfirmationRequired,
+    ShellJobFinished,
+    ShellJobOutput,
+    ShellJobStarted,
+    TaskStateChanged,
     UserSteered,
+    UsageUpdated,
 )
 
 
@@ -92,6 +101,37 @@ def action_state_payload(event: ActionStateChanged) -> Dict[str, Any]:
         "status": event.status,
         "capability_id": event.capability_id,
         "state": dict(event.detail),
+    }
+
+
+def job_payload(
+    event: ShellJobStarted | ShellJobOutput | ShellJobFinished,
+) -> Dict[str, Any]:
+    if isinstance(event, ShellJobStarted):
+        return {
+            "type": "job",
+            "subtype": "started",
+            "job_id": event.job_id,
+            "command": event.command,
+            "pid": event.pid,
+            "cwd": event.cwd,
+        }
+    if isinstance(event, ShellJobOutput):
+        return {
+            "type": "job",
+            "subtype": "output_delta",
+            "job_id": event.job_id,
+            "job_sequence": event.sequence,
+            "text": event.text,
+        }
+    return {
+        "type": "job",
+        "subtype": "finished",
+        "job_id": event.job_id,
+        "command": event.command,
+        "status": event.status,
+        "exit_code": event.exit_code,
+        "preview": event.preview,
     }
 
 
@@ -173,6 +213,86 @@ def extended_runtime_payload(event: AgentEvent) -> Dict[str, Any] | None:
             "reason": event.reason,
             "evidence": dict(event.evidence),
         }
+    if isinstance(event, TaskStateChanged):
+        return {
+            "type": "task",
+            "subtype": "state_changed",
+            "task_id": event.task_id,
+            "task_state": event.state,
+            "previous_state": event.previous_state,
+            "reason": event.reason,
+            "wait_kind": event.wait_kind,
+            "resume_token": event.resume_token,
+            "checkpoint_id": event.checkpoint_id,
+            "metadata": dict(event.metadata),
+        }
+    if isinstance(event, ProgressUpdated):
+        return {
+            "type": "progress",
+            "subtype": "updated",
+            "stage": event.stage,
+            "milestone": event.milestone,
+            "progress_message": event.message,
+            "completed": event.completed,
+            "total": event.total,
+            "percent": event.percent,
+            "step": event.step,
+            "metadata": dict(event.metadata),
+        }
+    if isinstance(event, ApprovalResolved):
+        return {
+            "type": "approval",
+            "subtype": "resolved",
+            "request_id": event.request_id,
+            "decision": event.decision,
+            "tool_call_id": event.tool_call_id,
+            "tool_name": event.tool_name,
+            "scope": event.scope,
+            "approver": event.approver,
+            "reason": event.reason,
+            "grant_id": event.grant_id,
+            "expires_at": event.expires_at,
+            "revalidation": event.revalidation,
+            "metadata": dict(event.metadata),
+        }
+    if isinstance(event, ArtifactLifecycleChanged):
+        return {
+            "type": "artifact",
+            "subtype": "changed",
+            "artifact_id": event.artifact_id,
+            "status": event.status,
+            "kind": event.kind,
+            "uri": event.uri,
+            "media_type": event.media_type,
+            "version": event.version,
+            "digest": event.digest,
+            "size": event.size,
+            "task_id": event.task_id,
+            "action_id": event.action_id,
+            "summary": event.summary,
+            "metadata": dict(event.metadata),
+        }
+    if isinstance(event, ErrorClassified):
+        return {
+            "type": "error",
+            "subtype": "classified",
+            "category": event.category,
+            "code": event.code,
+            "error_message": event.message,
+            "source": event.source,
+            "retryable": event.retryable,
+            "retry_after": event.retry_after,
+            "side_effect_status": event.side_effect_status,
+            "requires_user": event.requires_user,
+            "recovery_options": list(event.recovery_options),
+            "details": dict(event.details),
+        }
+    if isinstance(event, UsageUpdated):
+        return {
+            "type": "usage",
+            "subtype": "updated",
+            "usage": dict(event.usage),
+        }
     return None
 
 
@@ -182,6 +302,7 @@ __all__ = [
     "action_state_payload",
     "context_manifest_payload",
     "extended_runtime_payload",
+    "job_payload",
     "middleware_payload",
     "recovery_payload",
 ]

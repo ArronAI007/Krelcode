@@ -25,7 +25,11 @@ from ...contracts.tool_execution import (
     ToolExecutionResult,
 )
 from ...core.messages import ToolCall
-from ...core.events import ActionStateChanged, AgentEvent
+from ...core.events import (
+    ActionStateChanged,
+    AgentEvent,
+    ArtifactLifecycleChanged,
+)
 from ...contracts.approvals import arguments_digest as approval_arguments_digest
 from ...safety.approval_context import action_id_for, verify_action_effect
 
@@ -177,6 +181,38 @@ async def emit_action_state(
             **dict(detail or {}),
         },
     ))
+    if normalized in {
+        ActionStatus.SUCCEEDED,
+        ActionStatus.PARTIAL,
+    }:
+        raw_artifact_refs = (detail or {}).get("artifact_refs", ())
+        artifact_refs = (
+            raw_artifact_refs
+            if isinstance(raw_artifact_refs, (list, tuple, set))
+            else ()
+        )
+        for artifact_id in artifact_refs:
+            artifact = str(
+                artifact_id.get("artifact_id")
+                if isinstance(artifact_id, Mapping)
+                else artifact_id
+            ) if isinstance(artifact_id, (str, Mapping)) else ""
+            if not artifact:
+                continue
+            await host._emit(ArtifactLifecycleChanged(
+                artifact_id=artifact,
+                status="ready",
+                kind="artifact",
+                task_id=action.task_id,
+                action_id=action.action_id,
+                digest=(
+                    str(artifact_id.get("digest") or "")
+                    if isinstance(artifact_id, Mapping) else ""),
+                version=(
+                    str(artifact_id.get("version") or "")
+                    if isinstance(artifact_id, Mapping) else ""),
+                summary="action produced artifact",
+            ))
 
 
 def finalize_action_result(

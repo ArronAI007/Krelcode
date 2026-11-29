@@ -15,6 +15,7 @@ from ...contracts.tool import ToolDescriptor, ToolExecutionRuntime
 from ...contracts.tool_execution import ActionRequest, ToolExecutionResult
 from ...contracts.tool_execution import ActionResultStatus, ActionStatus
 from ...core.messages import ToolCall
+from ...core.events import ApprovalResolved
 from ...safety.approval_context import validate_approval_grant
 from .tool_governance import _emit_security_decision, _security_decision
 from .action_plane import emit_action_state
@@ -91,6 +92,22 @@ async def emit_authorized_action(
                     ApprovalScope(grant.scope).value
                     if grant is not None else ""),
             })
+        if security_decision.approval_id:
+            await host._emit(ApprovalResolved(
+                request_id=security_decision.approval_id,
+                decision="approved",
+                tool_call_id=str(
+                    action.metadata.get("tool_call_id") or ""),
+                tool_name=action.capability_id,
+                scope=(
+                    ApprovalScope(grant.scope).value
+                    if grant is not None else "action"),
+                approver=grant.approver_id if grant is not None else "",
+                reason=security_decision.reason,
+                grant_id=grant.grant_id if grant is not None else "",
+                expires_at=grant.expires_at if grant is not None else 0.0,
+                revalidation="passed",
+            ))
     return security_decision
 
 

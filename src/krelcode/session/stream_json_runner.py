@@ -103,6 +103,7 @@ async def run_stream_json_session(
         mcp_servers=_mcp_server_names(runtime),
         permission_mode=loop.tool_context.runtime.permission_mode.value,
         run_mode="stream-json",
+        include_semantic_envelope=True,
     ))
     writer = _JsonlWriter(output_stream, redactor)
     writer.emit(encoder.init_message())
@@ -325,6 +326,8 @@ async def _run_turn(
                     ShellJobStarted, ShellJobOutput, ShellJobFinished)):
                 # 已由全局 job 订阅写出；跳过可避免 turn 内重复。
                 continue
+            if not encoder.is_visible(item):
+                continue
             encoded = encoder.encode(
                 item,
                 result_extra=_result_extra(
@@ -338,7 +341,8 @@ async def _run_turn(
             ):
                 approval_broker.expect(str(encoded.get("permission_id", "")))
             writer.emit(encoded)
-            terminal_seen = encoded.get("type") == "result"
+            terminal_seen = (
+                terminal_seen or encoded.get("type") == "result")
         await query.wait()
     except asyncio.CancelledError:
         current = asyncio.current_task()
@@ -572,12 +576,16 @@ async def _run_command_action(
     sequence = 0
     extra = _request_extra(message) or None
     for event in captured:
+        query_event = QueryEvent(
+            turn_id=command_turn_id,
+            sequence=sequence,
+            event=event,
+        )
+        if not encoder.is_visible(query_event):
+            sequence += 1
+            continue
         writer.emit(encoder.encode(
-            QueryEvent(
-                turn_id=command_turn_id,
-                sequence=sequence,
-                event=event,
-            ),
+            query_event,
             extra_fields=extra,
         ))
         sequence += 1

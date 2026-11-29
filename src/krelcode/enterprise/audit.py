@@ -27,8 +27,11 @@ from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 from ..core.events import (
     AgentEvent,
     ActionInterrupted,
+    ApprovalResolved,
     ApprovalRequested,
+    ArtifactLifecycleChanged,
     DirectiveApplied,
+    ErrorClassified,
     ErrorOccurred,
     InterruptAcknowledged,
     InterruptRequested,
@@ -474,6 +477,18 @@ def _event_audit_record(
             "approval_request": _redact_value(
                 dict(event.approval_request), redactor),
         }
+    if isinstance(event, ApprovalResolved):
+        return "approval_resolved", {
+            "request_id": event.request_id,
+            "decision": event.decision,
+            "tool_call_id": event.tool_call_id,
+            "tool_name": event.tool_name,
+            "scope": event.scope,
+            "approver": event.approver,
+            "reason": _safe_text(event.reason, redactor=redactor),
+            "grant_id": event.grant_id,
+            "revalidation": event.revalidation,
+        }
     if isinstance(event, PermissionDenied):
         return "permission_denied", {
             "tool_call_id": event.tool_call.id,
@@ -525,6 +540,28 @@ def _event_audit_record(
             "resource": _safe_text(event.resource, redactor=redactor),
             "status": event.status,
             "reason": _safe_text(event.reason, redactor=redactor),
+        }
+    if isinstance(event, ArtifactLifecycleChanged):
+        return "artifact_changed", {
+            "artifact_id": event.artifact_id,
+            "status": event.status,
+            "kind": event.kind,
+            "uri": _safe_text(event.uri, redactor=redactor),
+            "media_type": event.media_type,
+            "version": event.version,
+            "digest": event.digest,
+            "size": event.size,
+            "action_id": event.action_id,
+        }
+    if isinstance(event, ErrorClassified):
+        return "error_classified", {
+            "category": event.category,
+            "code": event.code,
+            "message": _safe_text(event.message, redactor=redactor),
+            "source": event.source,
+            "retryable": event.retryable,
+            "requires_user": event.requires_user,
+            "recovery_options": list(event.recovery_options),
         }
     if isinstance(event, RunFinished):
         return "run_finished", {
