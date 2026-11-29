@@ -267,7 +267,7 @@ class StreamJsonEncoder:
                 "subtype": "requested",
                 "tool_call": _tool_call_payload(event.tool_call),
                 "reason": event.reason,
-                "permission_id": event.request_id or event.tool_call.id,
+                "permission_id": event.request_id or event.tool_call.id, "approval_request": dict(event.approval_request),
             }
         elif isinstance(event, PermissionDenied):
             payload = {

@@ -281,3 +281,40 @@ Secret 只以 `SecretReference` 出现在 Contract 中。执行侧通过
 `CredentialBrokerPort` 获取短时 Grant，仅向目标子进程注入所需环境变量，并在
 子进程创建后尽快撤销 Broker 侧 Grant。Grant 的持久化表示只记录 secret 名称和
 environment id，不记录明文。
+
+## 20. Action Approval 与 Preview–Commit–Verify
+
+Action 审批不只绑定 Tool 名称，而是绑定具体 Action：
+
+```text
+ActionApprovalRequest
+├── action / task / session / trace identity
+├── actor、agent definition、agent version、runtime actor
+├── purpose、resource、risk、data sensitivity
+├── side effect、reversibility、environment digest
+├── preview digest
+├── target object versions
+├── requested approval scope
+└── failure policy、compensation、alternatives、expiry
+```
+
+审批成功生成 `ApprovalGrant`。Grant 绑定 Action id、参数 digest、Preview
+digest、Environment digest、目标对象版本、审批人、审批范围和有效期。现有
+`yes/no/always` 交互保持兼容：
+
+- `yes` → `ONCE`
+- `always` → `ACTION_CLASS`，并保留原有命令 allow 规则行为
+- auto-approval → 由策略签发短期 `ONCE` Grant
+
+执行前会重新读取目标文件版本并比较 Grant。等待审批期间文件、参数、Environment
+或目标对象发生变化时，Action 以 `approval_stale` fail-closed，并要求重新审批。
+
+Action 完成后产生 postcondition verification：
+
+- 文件变更验证真实文件 digest；
+- 外部系统可通过 Action Result evidence 提供 `external_verification`；
+- 无法查询真实状态时标记为 `unverified`，超时或已知可能产生副作用时标记为
+  `indeterminate`。
+
+人工验收通过时生成 `HumanReviewSignature`，绑定审批人、最终响应 hash、验收
+证据 digest、验收条件和 Task scope，避免只记录一句 `human_review=approved`。

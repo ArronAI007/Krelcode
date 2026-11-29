@@ -466,6 +466,8 @@ def _event_audit_record(
             "tool_call_id": event.tool_call.id,
             "tool": event.tool_call.name,
             "reason": _safe_text(event.reason, redactor=redactor),
+            "approval_request": _redact_value(
+                dict(event.approval_request), redactor),
         }
     if isinstance(event, PermissionDenied):
         return "permission_denied", {

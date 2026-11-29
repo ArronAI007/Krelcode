@@ -186,6 +186,7 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "application": _FIELD_OBJECT,
     "agent_contract": _FIELD_OBJECT,
     "security": _FIELD_OBJECT,
+    "approval_request": _FIELD_OBJECT,
     "plan_control": _FIELD_OBJECT,
     "acceptance": _FIELD_OBJECT,
     "transition": _FIELD_OBJECT,
@@ -253,7 +254,8 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
     ("action", "state"): _event(
         "action", "state", "action_id", "status", "capability_id", "state"),
     ("permission", "requested"): _event(
-        "permission", "requested", "tool_call", "reason", "permission_id"),
+        "permission", "requested", "tool_call", "reason", "permission_id",
+        optional=("approval_request",)),
     ("permission", "denied"): _event(
         "permission", "denied", "tool_call", "reason"),
     ("permission", "security_decision"): _event(

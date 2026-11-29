@@ -35,6 +35,7 @@ from krelcode.core.events import (
     RecoveryDecided,
 )
 from .acceptance import AcceptanceGateError, AcceptanceReviewRequired
+from ...contracts.acceptance import HumanReviewSignature
 from .contract_gate import contract_verification_gaps
 from .loop_state import AgentLoopStateMachine
 from .model_turn import finish_reason_failure
@@ -368,13 +369,27 @@ class TurnLoopRunner:
             if answer is not None and answer.casefold() in {
                 "approve", "approved", "yes", "y", "批准", "通过",
             }:
+                principal = getattr(
+                    getattr(host, "tool_context", None),
+                    "principal",
+                    None,
+                )
+                approver_id = str(
+                    getattr(principal, "subject", "") or "interactive-user")
+                signature = HumanReviewSignature.from_result(
+                    result,
+                    approver_id=approver_id,
+                    metadata={"source": "interactive-review"},
+                )
                 host.acceptance_result = replace(
                     result,
                     status=AcceptanceStatus.PASSED,
                     reason="human review approved",
+                    human_review=signature,
                     metadata={
                         **dict(result.metadata),
                         "human_review": "approved",
+                        "human_review_signature": signature.to_dict(),
                     },
                 )
                 terminal = await self._extension(

@@ -194,6 +194,7 @@ class ApprovalRequested(AgentEvent):
     reason: str
     # Broker/transport 层的一次性关联键；空值时兼容旧订阅者并退回 tool_call.id。
     request_id: str = ""
+    approval_request: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -33,6 +33,7 @@ from ..session.memory_candidates import AutoMemoryCoordinator
 from ..session.memory_models import MemoryStoreSnapshot
 from ..session.repl_session import ReplSessionRunner
 from ..session.state import SessionViewState
+from ..contracts.approvals import ApprovalScope
 from .approval import ApprovalRequest
 from .alt_screen import AltScreenPrompt, AltScreenSurface
 from .diff_review import (
@@ -516,6 +517,25 @@ class TerminalPresenter:
         self.prompt.suspend()
         _stdout_write(f"  [审批] {tool_call.name}: {self.redact(detail)}\n")
         _stdout_write(f"  原因: {self.redact(request.reason)}\n")
+        if request.action_request is not None:
+            approval = request.action_request
+            preview = approval.preview
+            _stdout_write(
+                "  范围: "
+                f"{ApprovalScope(approval.requested_scope).value} · "
+                f"风险: {approval.risk} · "
+                f"副作用: {approval.side_effect} · "
+                f"可逆性: {approval.reversibility}\n")
+            _stdout_write(
+                f"  目标: {self.redact(preview.resource)}\n")
+            if preview.target_versions:
+                versions = ", ".join(
+                    f"{self.redact(key)}={value[:12]}"
+                    for key, value in preview.target_versions.items())
+                _stdout_write(f"  对象版本: {versions}\n")
+            _stdout_write(
+                "  批准仅绑定当前参数、目标版本和 Environment；"
+                "批准后发生变化将重新校验。\n")
 
         review = build_tool_call_review(
             tool_call, self.workspace_root, redactor=self.redactor)

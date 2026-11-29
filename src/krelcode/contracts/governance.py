@@ -260,9 +260,32 @@ class GovernanceRequest:
     authority: Optional[AuthorityEnvelope] = None
     mcp_server: str = ""
     tool_source: str = ""
+    purpose: str = ""
+    task_stage: str = ""
+    risk: str = "low"
+    data_sensitivity: str = "internal"
+    side_effect: str = "none"
+    reversibility: str = "reversible"
+    target_versions: Mapping[str, str] = field(default_factory=dict)
+    budget_state: Mapping[str, object] = field(default_factory=dict)
+    historical_approvals: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "action", str(self.action or "").strip())
+        for name in (
+            "purpose", "task_stage", "risk", "data_sensitivity",
+            "side_effect", "reversibility",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "target_versions",
+            MappingProxyType(dict(self.target_versions)))
+        object.__setattr__(
+            self, "budget_state",
+            MappingProxyType(dict(self.budget_state)))
+        object.__setattr__(
+            self, "historical_approvals", tuple(self.historical_approvals))
         object.__setattr__(self, "resource", str(self.resource or "").strip())
         object.__setattr__(self, "tool_name", str(self.tool_name or "").strip())
         object.__setattr__(

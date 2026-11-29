@@ -26,6 +26,8 @@ from ...contracts.tool_execution import (
 )
 from ...core.messages import ToolCall
 from ...core.events import ActionStateChanged, AgentEvent
+from ...contracts.approvals import arguments_digest as approval_arguments_digest
+from ...safety.approval_context import action_id_for, verify_action_effect
 
 
 class ActionHostPort(Protocol):
@@ -87,7 +89,7 @@ def build_action_request(
     contract_principal = getattr(host.agent_contract, "principal", None)
     tenant_id = str(getattr(contract_principal, "tenant_id", "") or "")
     return ActionRequest(
-        action_id=_action_id(
+        action_id=action_id_for(
             host._current_turn_id, tool_call.id, tool_call.name),
         capability_id=tool_call.name,
         capability_version=descriptor.version,
@@ -120,6 +122,15 @@ def build_action_request(
             and not descriptor.side_effect.idempotent
         ),
         audit_required=True,
+        arguments_digest=approval_arguments_digest(tool_call.arguments),
+        environment_digest=(
+            context.environment.digest
+            if context.environment is not None else
+            context.governance_decision.sandbox_profile.environment.digest
+            if context.governance_decision is not None
+            and context.governance_decision.sandbox_profile.environment is not None
+            else ""
+        ),
         metadata={"tool_call_id": tool_call.id},
     )
 
@@ -221,6 +232,7 @@ def finalize_action_result(
             **dict(result.evidence),
             "action_request": action.to_dict(),
             "result_status": status.value,
+            "verification": verify_action_effect(action, result).to_dict(),
         },
     )
 
@@ -271,12 +283,7 @@ def commit_action_patch(
 
 
 def _action_id(turn_id: str, call_id: str, capability_id: str) -> str:
-    digest = _digest({
-        "turn_id": turn_id,
-        "call_id": call_id,
-        "capability_id": capability_id,
-    })
-    return f"action-{digest[:16]}"
+    return action_id_for(turn_id, call_id, capability_id)
 
 
 def _idempotency_key(tool_call: ToolCall) -> str:

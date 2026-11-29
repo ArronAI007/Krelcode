@@ -83,12 +83,22 @@ class ActionRequest:
     requires_approval: bool = False
     audit_required: bool = True
     metadata: Mapping[str, object] = field(default_factory=dict)
+    preview_id: str = ""
+    preview_digest: str = ""
+    arguments_digest: str = ""
+    environment_digest: str = ""
+    target_versions: Mapping[str, str] = field(default_factory=dict)
+    approval_grant_id: str = ""
+    approval_scope: str = ""
+    approval_expires_at: float = 0.0
 
     def __post_init__(self) -> None:
         for name in (
             "action_id", "capability_id", "task_id", "parent_event_id",
             "capability_version", "actor_id", "tenant_id", "purpose",
-            "task_stage", "idempotency_key",
+            "task_stage", "idempotency_key", "preview_id", "preview_digest",
+            "arguments_digest", "environment_digest", "approval_grant_id",
+            "approval_scope",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -103,9 +113,14 @@ class ActionRequest:
             max(0.0, float(self.timeout_seconds or 0.0)))
         object.__setattr__(self, "requires_approval", bool(self.requires_approval))
         object.__setattr__(self, "audit_required", bool(self.audit_required))
+        object.__setattr__(
+            self,
+            "approval_expires_at",
+            max(0.0, float(self.approval_expires_at or 0.0)),
+        )
         for name in (
             "arguments", "expected_output_schema", "environment",
-            "resource_scope", "metadata",
+            "resource_scope", "metadata", "target_versions",
         ):
             object.__setattr__(
                 self, name, MappingProxyType(dict(getattr(self, name))))
@@ -133,6 +148,14 @@ class ActionRequest:
             "requires_approval": self.requires_approval,
             "audit_required": self.audit_required,
             "metadata": dict(self.metadata),
+            "preview_id": self.preview_id,
+            "preview_digest": self.preview_digest,
+            "arguments_digest": self.arguments_digest,
+            "environment_digest": self.environment_digest,
+            "target_versions": dict(self.target_versions),
+            "approval_grant_id": self.approval_grant_id,
+            "approval_scope": self.approval_scope,
+            "approval_expires_at": self.approval_expires_at,
         }
 
 

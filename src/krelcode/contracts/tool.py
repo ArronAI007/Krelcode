@@ -363,6 +363,7 @@ class ToolDescriptor:
     version: str = "1"
     output_schema: Mapping[str, object] = field(default_factory=dict)
     timeout_seconds: float = 0.0
+    data_sensitivity: str = "internal"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source", ToolSource(self.source))
@@ -405,6 +406,11 @@ class ToolDescriptor:
         object.__setattr__(
             self, "timeout_seconds",
             max(0.0, float(self.timeout_seconds or 0.0)))
+        object.__setattr__(
+            self,
+            "data_sensitivity",
+            str(self.data_sensitivity or "internal").strip().lower(),
+        )
 
     @property
     def resolved_execution_runtime(self) -> ToolExecutionRuntime:
@@ -443,6 +449,8 @@ class ToolDescriptor:
             execution_runtime=getattr(tool, "execution_runtime", None),
             output_schema=getattr(tool, "output_schema", {}),
             timeout_seconds=float(getattr(tool, "timeout_seconds", 0.0) or 0.0),
+            data_sensitivity=str(
+                getattr(tool, "data_sensitivity", "") or "internal"),
             side_effect=side_effect,
         )
 

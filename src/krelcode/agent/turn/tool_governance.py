@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
+from ...contracts.application import RiskLevel
 from ...contracts.governance import (
     AuditCorrelation,
     GovernanceDecision,
@@ -14,10 +17,12 @@ from ...contracts.governance import (
     SecurityDecisionValue,
 )
 from ...contracts.tool import (
+    SideEffectKind,
     ToolContext,
     ToolDescriptor,
     ToolSource,
 )
+from ...contracts.tool_execution import ActionReversibility, ActionRequest
 from ...core.events import SecurityDecisionRecorded
 from ...core.messages import ToolCall
 from .runtime_ports import ToolTurnHostPort
@@ -69,6 +74,7 @@ def _governance_request(
     context: ToolContext,
     descriptor: ToolDescriptor,
     tool_call: ToolCall,
+    action: Optional[ActionRequest] = None,
 ) -> GovernanceRequest:
     runtime = context.runtime
     sandbox = context.sandbox
@@ -81,6 +87,16 @@ def _governance_request(
     permission_profile = str(
         tool_call.arguments.get("sandbox_permission") or "auto")
     sandbox_limits = getattr(sandbox, "resource_limits", None)
+    side_effect = (
+        SideEffectKind(action.side_effect).value
+        if action is not None else
+        SideEffectKind(descriptor.side_effect.kind).value)
+    risk = (
+        RiskLevel(action.risk).value
+        if action is not None else "low")
+    reversibility = (
+        ActionReversibility(action.reversibility).value
+        if action is not None else "reversible")
     return GovernanceRequest(
         identity=context.principal,
         enterprise_policy=context.enterprise_policy,
@@ -124,6 +140,20 @@ def _governance_request(
         authority=contract.authority if contract is not None else None,
         mcp_server=descriptor.mcp_server or "",
         tool_source=descriptor.source.value,
+        purpose=(
+            action.purpose if action is not None else
+            f"execute {tool_call.name}"),
+        task_stage=(
+            action.task_stage if action is not None else ""),
+        risk=risk,
+        data_sensitivity=descriptor.data_sensitivity,
+        side_effect=side_effect,
+        reversibility=reversibility,
+        target_versions=(
+            dict(action.target_versions)
+            if action is not None else {}),
+        budget_state={},
+        historical_approvals=(),
     )
 
 

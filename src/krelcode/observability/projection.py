@@ -249,6 +249,8 @@ class EventProjector:
                 "reason": self._text(event.reason),
                 **({"request_id": self._text(event.request_id)}
                    if isinstance(event, ApprovalRequested) else {}),
+                **({"approval_request": self._value(event.approval_request)}
+                   if isinstance(event, ApprovalRequested) else {}),
             }
         if isinstance(event, ContextAssembled):
             return {

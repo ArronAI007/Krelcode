@@ -86,6 +86,11 @@ from krelcode.agent.turn.tool_governance import (
     _governance_request,
     _security_decision,
 )
+from krelcode.agent.turn.approval_runtime import (
+    action_final_status,
+    apply_action_approval,
+    emit_authorized_action,
+)
 class ToolBatchExecutor:
     """Execute and persist model-requested tools without owning the turn loop."""
 
@@ -272,7 +277,7 @@ class ToolBatchExecutor:
         await emit_action_state(
             host,
             action,
-            _action_final_status(result.status),
+            action_final_status(result.status),
             detail={
                 "retryable": result.retryable,
                 "error_kind": result.diagnostics.get("error_kind", ""),
@@ -284,6 +289,8 @@ class ToolBatchExecutor:
                 "ended_at": result.ended_at,
                 "artifact_refs": list(result.artifact_refs),
                 "raw_result_ref": result.raw_result_ref,
+                "verification": result.evidence.get(
+                    "verification", {}),
             },
         )
         return result
@@ -490,7 +497,7 @@ class ToolBatchExecutor:
                 runtime=runtime,
             )
         governance_request = _governance_request(
-            host, execution_ctx, descriptor, tool_call)
+            host, execution_ctx, descriptor, tool_call, action)
         governance_decision = (
             await deps.control_plane.evaluate(governance_request)
             if deps.control_plane is not None
@@ -557,6 +564,7 @@ class ToolBatchExecutor:
         approval_id = ""
         policy_reason = ""
         high_risk_action = False
+        approval_grant = None
         if deps.policy is not None:
             await execution_ctx.emit_progress("安全策略检查中")
             if (
@@ -595,6 +603,7 @@ class ToolBatchExecutor:
             policy_id = policy_decision.policy_id
             approval_id = policy_decision.approval_id
             policy_reason = policy_decision.reason
+            approval_grant = policy_decision.grant
             requires_contract_approval = (
                 governance_decision.security_decision.decision
                 is SecurityDecisionValue.REQUIRE_APPROVAL
@@ -627,7 +636,7 @@ class ToolBatchExecutor:
                         "security_decision": (
                             security_decision.decision_hash),
                     },
-                )
+                    )
             if not policy_decision.allowed:
                 await host._emit(PermissionDenied(
                     tool_call, policy_decision.reason))
@@ -653,6 +662,18 @@ class ToolBatchExecutor:
                     },
                 )
 
+        if approval_grant is not None and action is not None:
+            action, approval_error = await apply_action_approval(
+                host,
+                action,
+                approval_grant,
+                governance_decision,
+                tool_call,
+                descriptor,
+                runtime,
+            )
+            if approval_error is not None:
+                return approval_error
         if (
             not high_risk_action
             and governance_decision.security_decision.decision
@@ -709,8 +730,8 @@ class ToolBatchExecutor:
             approval_id=approval_id,
             reason=policy_reason or governance_decision.reason,
         )
-        if action is not None:
-            await emit_action_state(host, action, ActionStatus.AUTHORIZED)
+        security_decision = await emit_authorized_action(
+            host, action, security_decision, approval_grant)
         governance_decision = replace(
             governance_decision,
             security_decision=security_decision,
@@ -769,19 +790,4 @@ class ToolBatchExecutor:
                 content=(result.content + "\n\n" + blocks).strip(),
             )
         return result
-
-
-def _action_final_status(status: ActionResultStatus | str) -> ActionStatus:
-    normalized = ActionResultStatus(status)
-    return {
-        ActionResultStatus.SUCCESS: ActionStatus.SUCCEEDED,
-        ActionResultStatus.FAILURE: ActionStatus.FAILED,
-        ActionResultStatus.PARTIAL: ActionStatus.PARTIAL,
-        ActionResultStatus.ACCEPTED: ActionStatus.ACCEPTED,
-        ActionResultStatus.WAITING_RESULT: ActionStatus.WAITING_RESULT,
-        ActionResultStatus.CANCELLED: ActionStatus.CANCELLED,
-        ActionResultStatus.UNKNOWN: ActionStatus.UNKNOWN,
-    }[normalized]
-
-
 __all__ = ["ToolBatchExecutor"]

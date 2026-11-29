@@ -22,12 +22,22 @@ from ..core.events import ApprovalRequested, EventBus
 from ..core.messages import ToolCall
 from ..core.secret_guard import classify_secret_path
 from ..contracts.runtime import PermissionMode
+from ..contracts.approvals import (
+    ActionApprovalRequest,
+    ApprovalGrant,
+    ApprovalScope,
+)
 from ..contracts.governance import SecurityDecisionValue
 from ..contracts.loop import WaitCondition, WaitKind
 from ..contracts.tool import ToolContext
 from .commands import RISK_ALLOW, RISK_DENY, classify_command
 from .contract import local_read_only_tool, restricts_to_local_read_only
 from .rules import AllowRules, RuleDecision, RuleMatch
+from .approval_context import (
+    build_action_approval_request,
+    file_target_versions,
+    grant_approval,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +46,7 @@ class Decision:
     reason: str = ""
     policy_id: str = "runtime-approval"
     approval_id: str = ""
+    grant: Optional[ApprovalGrant] = None
 
 
 ALLOW = Decision(True)
@@ -260,6 +271,10 @@ class ToolPermissionPolicy:
         ignore_rules: bool = False,
         force_approval: bool = False,
     ) -> Decision:
+        action_request = (
+            build_action_approval_request(tool_call, ctx, reason)
+            if ctx is not None else None
+        )
         # 1) 旧版持久化规则仅在没有显式 ask/更高优先级规则时生效。
         if not ignore_rules and command is not None and self.rules.matches(command):
             return Decision(
@@ -276,13 +291,29 @@ class ToolPermissionPolicy:
         if not force_approval and not auto_disabled and (
                 self.auto_approve or runtime_auto):
             source = "运行时权限模式" if runtime_auto else "--auto-approve"
+            grant = (
+                grant_approval(
+                    action_request,
+                    approver_id=f"policy:{source}",
+                    scope=ApprovalScope.ONCE,
+                    metadata={"reason": reason},
+                )
+                if action_request is not None else None
+            )
             return Decision(
-                True, f"{source}自动批准: {reason}", "auto-approval")
+                True, f"{source}自动批准: {reason}", "auto-approval",
+                grant=grant)
         # 3) 交互审批
         approval_id = str(tool_call.id or "").strip()
         if self.bus is not None:
             await self.bus.emit(ApprovalRequested(
-                tool_call, reason, request_id=approval_id))
+                tool_call,
+                reason,
+                request_id=approval_id,
+                approval_request=(
+                    action_request.to_dict()
+                    if action_request is not None else {}),
+            ))
         waiting = False
         if ctx is not None:
             await ctx.emit_waiting(WaitCondition(
@@ -298,19 +329,57 @@ class ToolPermissionPolicy:
                     policy_id="interactive-approval",
                     approval_id=approval_id,
                 )
-            answer = self.approver(tool_call, reason)
+            structured = getattr(
+                getattr(self.approver, "__self__", None),
+                "request_action",
+                None,
+            )
+            if callable(structured) and action_request is not None:
+                answer = structured(tool_call, reason, action_request)
+            else:
+                answer = self.approver(tool_call, reason)
             if inspect.isawaitable(answer):
                 answer = await answer
+            if action_request is not None:
+                expected_versions = dict(action_request.preview.target_versions)
+                actual_versions = file_target_versions(
+                    tuple(expected_versions),
+                    workspace_root=ctx.workspace_root if ctx is not None else None,
+                )
+                if expected_versions != actual_versions:
+                    return deny(
+                        "审批期间目标对象版本发生变化，请重新审批",
+                        policy_id="interactive-approval",
+                        approval_id=approval_id,
+                    )
             if answer == "always":
                 if command is not None:
                     self.rules.add(command)
+                grant = (
+                    grant_approval(
+                        action_request,
+                        approver_id="interactive-user",
+                        scope=ApprovalScope.ACTION_CLASS,
+                        metadata={"reason": reason, "answer": "always"},
+                    )
+                    if action_request is not None else None
+                )
                 return Decision(
                     True, f"用户批准（always）: {reason}",
-                    "interactive-approval", approval_id)
+                    "interactive-approval", approval_id, grant)
             if answer == "yes":
+                grant = (
+                    grant_approval(
+                        action_request,
+                        approver_id="interactive-user",
+                        scope=ApprovalScope.ONCE,
+                        metadata={"reason": reason, "answer": "yes"},
+                    )
+                    if action_request is not None else None
+                )
                 return Decision(
                     True, f"用户批准: {reason}",
-                    "interactive-approval", approval_id)
+                    "interactive-approval", approval_id, grant)
             return deny(
                 f"用户拒绝（{reason}）",
                 policy_id="interactive-approval",

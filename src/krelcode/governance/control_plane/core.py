@@ -49,6 +49,9 @@ class DefaultControlPlane:
             "prompt_release",
             "artifact_version",
             "agent_authority",
+            "risk_context",
+            "budget_context",
+            "approval_history",
         ]
         approval_required = False
 
@@ -141,6 +144,24 @@ class DefaultControlPlane:
         for artifact in request.artifacts:
             _evaluate_artifact(artifact, denials)
 
+        risk = request.risk.lower()
+        data_sensitivity = request.data_sensitivity.lower()
+        side_effect = request.side_effect.lower()
+        reversibility = request.reversibility.lower()
+        if risk in {"high", "critical"}:
+            approval_required = True
+            constraints.append(f"Action 风险等级要求人工审批: {risk}")
+        if data_sensitivity in {"restricted", "secret"} and side_effect != "none":
+            approval_required = True
+            constraints.append(
+                f"敏感数据 Action 要求人工审批: {data_sensitivity}")
+        if reversibility == "irreversible" and side_effect != "none":
+            approval_required = True
+            constraints.append("不可逆 Action 要求人工审批")
+        budget_state = dict(request.budget_state)
+        if bool(budget_state.get("hard_exhausted", False)):
+            denials.append("Action 预算已耗尽")
+
         authority_decision = None
         if request.authority is not None and request.tool_name:
             authority_decision = request.authority.evaluate_tool(
@@ -190,6 +211,12 @@ class DefaultControlPlane:
                 "authority_rule": (
                     authority_decision.rule_id
                     if authority_decision is not None else ""),
+                "risk": risk,
+                "data_sensitivity": data_sensitivity,
+                "side_effect": side_effect,
+                "reversibility": reversibility,
+                "target_versions": dict(request.target_versions),
+                "historical_approvals": list(request.historical_approvals),
             },
         )
         return GovernanceDecision(
@@ -211,6 +238,15 @@ class DefaultControlPlane:
                 "request_id": audit.request_id,
                 "resource": request.resource,
                 "action": request.action,
+                "risk": risk,
+                "data_sensitivity": data_sensitivity,
+                "side_effect": side_effect,
+                "reversibility": reversibility,
+                "purpose": request.purpose,
+                "task_stage": request.task_stage,
+                "target_versions": dict(request.target_versions),
+                "budget_state": budget_state,
+                "historical_approvals": list(request.historical_approvals),
             },
             security_decision=security_decision,
         )

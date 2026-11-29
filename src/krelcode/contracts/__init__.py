@@ -10,6 +10,17 @@ from .application import (
     TaskShape,
     TriggerType,
 )
+from .approvals import (
+    ActionApprovalRequest,
+    ActionPreview,
+    ActionVerification,
+    ApprovalGrant,
+    ApprovalScope,
+    ApprovalValidation,
+    VerificationStatus,
+    arguments_digest,
+    canonical_approval_digest,
+)
 from .asset import (
     AssetDeletionMode,
     AssetDeletionPlan,
@@ -44,6 +55,7 @@ from .acceptance import (
     AcceptanceEvidence,
     AcceptanceResult,
     AcceptanceStatus,
+    HumanReviewSignature,
 )
 from .artifact import ArtifactRef, ArtifactStatus, ArtifactStorePort
 from .budget import (
@@ -378,6 +390,10 @@ __all__ = [
     "AcceptanceEvidence",
     "AcceptanceResult",
     "AcceptanceStatus",
+    "HumanReviewSignature",
+    "ActionApprovalRequest",
+    "ActionPreview",
+    "ActionVerification",
     "AGENT_CONTRACT_SCHEMA_VERSION",
     "AgentContract",
     "AgentContractFactory",
@@ -398,6 +414,9 @@ __all__ = [
     "AssetStatus",
     "AssetTombstone",
     "ApprovalDecision",
+    "ApprovalGrant",
+    "ApprovalScope",
+    "ApprovalValidation",
     "ApprovalRule",
     "ArtifactIdentity",
     "ArtifactRef",
@@ -674,7 +693,10 @@ __all__ = [
     "VerificationPolicy",
     "VerificationRequest",
     "VerificationResult",
+    "VerificationStatus",
     "VerifierPort",
+    "arguments_digest",
+    "canonical_approval_digest",
     "WaitCondition",
     "WaitKind",
     "TaskBudget",

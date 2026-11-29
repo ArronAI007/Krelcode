@@ -16,6 +16,7 @@ from itertools import count
 from typing import Awaitable, Callable, Dict, Optional, Set
 
 from ..core.messages import ToolCall
+from ..contracts.approvals import ActionApprovalRequest
 
 YES, NO, ALWAYS = "yes", "no", "always"
 
@@ -38,6 +39,7 @@ class ApprovalRequest:
     reason: str
     future: asyncio.Future[str]
     request_id: str = ""
+    action_request: Optional[ActionApprovalRequest] = None
 
 
 class ApprovalBroker:
@@ -67,6 +69,25 @@ class ApprovalBroker:
 
     async def request(self, tool_call: ToolCall, reason: str) -> str:
         """SandboxPolicy approver 入口；返回归一化的 yes/no/always。"""
+        return await self._request(tool_call, reason, action_request=None)
+
+    async def request_action(
+        self,
+        tool_call: ToolCall,
+        reason: str,
+        action_request: ActionApprovalRequest,
+    ) -> str:
+        """Structured approval entry used for Action-bound HITL."""
+        return await self._request(
+            tool_call, reason, action_request=action_request)
+
+    async def _request(
+        self,
+        tool_call: ToolCall,
+        reason: str,
+        *,
+        action_request: Optional[ActionApprovalRequest],
+    ) -> str:
         if self._closed:
             return NO
         request_id = str(tool_call.id or "").strip()
@@ -81,7 +102,13 @@ class ApprovalBroker:
         self.expect(request_id)
         future: asyncio.Future[str] = (
             asyncio.get_running_loop().create_future())
-        approval = ApprovalRequest(tool_call, reason, future, request_id)
+        approval = ApprovalRequest(
+            tool_call,
+            reason,
+            future,
+            request_id,
+            action_request=action_request,
+        )
         self._by_id[request_id] = approval
         early = self._early.pop(request_id, None)
         if early is not None:

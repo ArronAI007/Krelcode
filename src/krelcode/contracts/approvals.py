@@ -1,0 +1,451 @@
+"""Action-scoped preview, approval grant and postcondition contracts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from dataclasses import dataclass, field
+from enum import Enum
+from types import MappingProxyType
+from typing import Mapping, Optional
+
+
+class ApprovalScope(str, Enum):
+    ONCE = "once"
+    TASK = "task"
+    ACTION_CLASS = "action_class"
+    RESOURCE_SCOPE = "resource_scope"
+    TIME_BOUNDED = "time_bounded"
+
+
+class VerificationStatus(str, Enum):
+    VERIFIED = "verified"
+    UNVERIFIED = "unverified"
+    FAILED = "failed"
+    INDETERMINATE = "indeterminate"
+    NOT_APPLICABLE = "not_applicable"
+
+
+@dataclass(frozen=True)
+class ActionPreview:
+    """A bounded, content-light preview bound to one concrete action."""
+
+    preview_id: str
+    action_id: str
+    summary: str
+    resource: str = ""
+    arguments_digest: str = ""
+    target_versions: Mapping[str, str] = field(default_factory=dict)
+    environment_digest: str = ""
+    risk: str = "low"
+    data_sensitivity: str = "internal"
+    side_effect: str = "none"
+    reversibility: str = "reversible"
+    details: Mapping[str, object] = field(default_factory=dict)
+    created_at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "preview_id", "action_id", "summary", "resource",
+            "arguments_digest", "environment_digest", "risk",
+            "data_sensitivity", "side_effect", "reversibility",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.preview_id or not self.action_id:
+            raise ValueError("ActionPreview 缺少 preview/action id")
+        object.__setattr__(
+            self,
+            "target_versions",
+            MappingProxyType({
+                str(key): str(value)
+                for key, value in self.target_versions.items()
+            }),
+        )
+        object.__setattr__(
+            self, "details", MappingProxyType(dict(self.details)))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+
+    @property
+    def digest(self) -> str:
+        return canonical_approval_digest(self.to_dict(include_digest=False))
+
+    def to_dict(self, *, include_digest: bool = True) -> dict[str, object]:
+        record: dict[str, object] = {
+            "preview_id": self.preview_id,
+            "action_id": self.action_id,
+            "summary": self.summary,
+            "resource": self.resource,
+            "arguments_digest": self.arguments_digest,
+            "target_versions": dict(self.target_versions),
+            "environment_digest": self.environment_digest,
+            "risk": self.risk,
+            "data_sensitivity": self.data_sensitivity,
+            "side_effect": self.side_effect,
+            "reversibility": self.reversibility,
+            "details": dict(self.details),
+            "created_at": self.created_at,
+        }
+        if include_digest:
+            record["preview_digest"] = self.digest
+        return record
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "ActionPreview":
+        versions = raw.get("target_versions")
+        return cls(
+            preview_id=str(raw.get("preview_id") or ""),
+            action_id=str(raw.get("action_id") or ""),
+            summary=str(raw.get("summary") or ""),
+            resource=str(raw.get("resource") or ""),
+            arguments_digest=str(raw.get("arguments_digest") or ""),
+            target_versions={
+                str(key): str(value)
+                for key, value in (
+                    versions.items() if isinstance(versions, Mapping) else ()
+                )
+            },
+            environment_digest=str(raw.get("environment_digest") or ""),
+            risk=str(raw.get("risk") or "low"),
+            data_sensitivity=str(raw.get("data_sensitivity") or "internal"),
+            side_effect=str(raw.get("side_effect") or "none"),
+            reversibility=str(raw.get("reversibility") or "reversible"),
+            details=_mapping(raw.get("details")),
+            created_at=_float(raw.get("created_at")),
+        )
+
+
+@dataclass(frozen=True)
+class ActionApprovalRequest:
+    """Human/system approval request bound to Action, scope and versions."""
+
+    request_id: str
+    action_id: str
+    tool_name: str
+    purpose: str
+    preview: ActionPreview
+    actor_id: str = ""
+    tenant_id: str = ""
+    task_id: str = ""
+    session_id: str = ""
+    trace_id: str = ""
+    agent_definition: str = ""
+    agent_version: str = ""
+    runtime_actor: str = ""
+    capability_version: str = ""
+    policy_version: str = ""
+    risk: str = "low"
+    data_sensitivity: str = "internal"
+    side_effect: str = "none"
+    reversibility: str = "reversible"
+    requested_scope: ApprovalScope | str = ApprovalScope.ONCE
+    budget: Mapping[str, object] = field(default_factory=dict)
+    failure_policy: str = ""
+    compensation: str = ""
+    alternatives: tuple[str, ...] = ()
+    expires_at: Optional[float] = None
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "request_id", "action_id", "tool_name", "purpose", "actor_id",
+            "tenant_id", "task_id", "session_id", "trace_id",
+            "agent_definition", "agent_version", "runtime_actor",
+            "capability_version", "policy_version", "risk",
+            "data_sensitivity", "side_effect", "reversibility",
+            "failure_policy", "compensation",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.request_id or not self.action_id or not self.tool_name:
+            raise ValueError("ActionApprovalRequest 缺少请求/action/tool id")
+        object.__setattr__(self, "requested_scope", ApprovalScope(self.requested_scope))
+        object.__setattr__(
+            self,
+            "alternatives",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.alternatives
+                if str(item).strip()
+            )),
+        )
+        object.__setattr__(self, "budget", MappingProxyType(dict(self.budget)))
+        if self.expires_at is not None:
+            object.__setattr__(self, "expires_at", float(self.expires_at))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def digest(self) -> str:
+        return canonical_approval_digest(self.to_dict(include_digest=False))
+
+    def to_dict(self, *, include_digest: bool = True) -> dict[str, object]:
+        record: dict[str, object] = {
+            "request_id": self.request_id,
+            "action_id": self.action_id,
+            "tool_name": self.tool_name,
+            "purpose": self.purpose,
+            "preview": self.preview.to_dict(),
+            "actor_id": self.actor_id,
+            "tenant_id": self.tenant_id,
+            "task_id": self.task_id,
+            "session_id": self.session_id,
+            "trace_id": self.trace_id,
+            "agent_definition": self.agent_definition,
+            "agent_version": self.agent_version,
+            "runtime_actor": self.runtime_actor,
+            "capability_version": self.capability_version,
+            "policy_version": self.policy_version,
+            "risk": self.risk,
+            "data_sensitivity": self.data_sensitivity,
+            "side_effect": self.side_effect,
+            "reversibility": self.reversibility,
+            "requested_scope": ApprovalScope(self.requested_scope).value,
+            "budget": dict(self.budget),
+            "failure_policy": self.failure_policy,
+            "compensation": self.compensation,
+            "alternatives": list(self.alternatives),
+            "expires_at": self.expires_at,
+            "metadata": dict(self.metadata),
+        }
+        if include_digest:
+            record["approval_request_digest"] = self.digest
+        return record
+
+    @classmethod
+    def from_mapping(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "ActionApprovalRequest":
+        preview = raw.get("preview")
+        if not isinstance(preview, Mapping):
+            raise ValueError("ActionApprovalRequest.preview 缺失")
+        alternatives = raw.get("alternatives")
+        return cls(
+            request_id=str(raw.get("request_id") or ""),
+            action_id=str(raw.get("action_id") or ""),
+            tool_name=str(raw.get("tool_name") or ""),
+            purpose=str(raw.get("purpose") or ""),
+            preview=ActionPreview.from_mapping(preview),
+            actor_id=str(raw.get("actor_id") or ""),
+            tenant_id=str(raw.get("tenant_id") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            trace_id=str(raw.get("trace_id") or ""),
+            agent_definition=str(raw.get("agent_definition") or ""),
+            agent_version=str(raw.get("agent_version") or ""),
+            runtime_actor=str(raw.get("runtime_actor") or ""),
+            capability_version=str(raw.get("capability_version") or ""),
+            policy_version=str(raw.get("policy_version") or ""),
+            risk=str(raw.get("risk") or "low"),
+            data_sensitivity=str(raw.get("data_sensitivity") or "internal"),
+            side_effect=str(raw.get("side_effect") or "none"),
+            reversibility=str(raw.get("reversibility") or "reversible"),
+            requested_scope=str(raw.get("requested_scope") or "once"),
+            budget=_mapping(raw.get("budget")),
+            failure_policy=str(raw.get("failure_policy") or ""),
+            compensation=str(raw.get("compensation") or ""),
+            alternatives=tuple(
+                str(item) for item in (
+                    alternatives if isinstance(alternatives, list) else ()
+                )
+            ),
+            expires_at=_optional_float(raw.get("expires_at")),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class ApprovalGrant:
+    """A granted approval, bound to the preview and current object versions."""
+
+    grant_id: str
+    request_id: str
+    action_id: str
+    approver_id: str
+    preview_id: str = ""
+    scope: ApprovalScope | str = ApprovalScope.ONCE
+    preview_digest: str = ""
+    arguments_digest: str = ""
+    environment_digest: str = ""
+    target_versions: Mapping[str, str] = field(default_factory=dict)
+    policy_version: str = ""
+    issued_at: float = field(default_factory=time.time)
+    expires_at: float = 0.0
+    single_use: bool = True
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "grant_id", "request_id", "action_id", "approver_id", "preview_id",
+            "preview_digest", "arguments_digest", "environment_digest",
+            "policy_version",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.grant_id:
+            object.__setattr__(
+                self, "grant_id", f"approval-{uuid.uuid4().hex[:16]}")
+        if not self.request_id or not self.action_id or not self.approver_id:
+            raise ValueError("ApprovalGrant 缺少 request/action/approver")
+        object.__setattr__(self, "scope", ApprovalScope(self.scope))
+        object.__setattr__(
+            self,
+            "target_versions",
+            MappingProxyType({
+                str(key): str(value)
+                for key, value in self.target_versions.items()
+            }),
+        )
+        object.__setattr__(
+            self, "issued_at", max(0.0, float(self.issued_at)))
+        object.__setattr__(
+            self, "expires_at", max(0.0, float(self.expires_at)))
+        object.__setattr__(self, "single_use", bool(self.single_use))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def expired(self) -> bool:
+        return self.expires_at > 0 and time.time() >= self.expires_at
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "grant_id": self.grant_id,
+            "request_id": self.request_id,
+            "action_id": self.action_id,
+            "approver_id": self.approver_id,
+            "preview_id": self.preview_id,
+            "scope": ApprovalScope(self.scope).value,
+            "preview_digest": self.preview_digest,
+            "arguments_digest": self.arguments_digest,
+            "environment_digest": self.environment_digest,
+            "target_versions": dict(self.target_versions),
+            "policy_version": self.policy_version,
+            "issued_at": self.issued_at,
+            "expires_at": self.expires_at,
+            "single_use": self.single_use,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "ApprovalGrant":
+        versions = raw.get("target_versions")
+        return cls(
+            grant_id=str(raw.get("grant_id") or ""),
+            request_id=str(raw.get("request_id") or ""),
+            action_id=str(raw.get("action_id") or ""),
+            approver_id=str(raw.get("approver_id") or ""),
+            preview_id=str(raw.get("preview_id") or ""),
+            scope=str(raw.get("scope") or "once"),
+            preview_digest=str(raw.get("preview_digest") or ""),
+            arguments_digest=str(raw.get("arguments_digest") or ""),
+            environment_digest=str(raw.get("environment_digest") or ""),
+            target_versions={
+                str(key): str(value)
+                for key, value in (
+                    versions.items() if isinstance(versions, Mapping) else ()
+                )
+            },
+            policy_version=str(raw.get("policy_version") or ""),
+            issued_at=_float(raw.get("issued_at")),
+            expires_at=_float(raw.get("expires_at")),
+            single_use=bool(raw.get("single_use", True)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class ApprovalValidation:
+    valid: bool
+    errors: tuple[str, ...] = ()
+    reapproval_required: bool = False
+    checked_at: float = field(default_factory=time.time)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "valid": self.valid,
+            "errors": list(self.errors),
+            "reapproval_required": self.reapproval_required,
+            "checked_at": self.checked_at,
+        }
+
+
+@dataclass(frozen=True)
+class ActionVerification:
+    action_id: str
+    status: VerificationStatus | str
+    target_versions_after: Mapping[str, str] = field(default_factory=dict)
+    evidence: Mapping[str, object] = field(default_factory=dict)
+    verified_at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "action_id", str(self.action_id or ""))
+        object.__setattr__(self, "status", VerificationStatus(self.status))
+        object.__setattr__(
+            self,
+            "target_versions_after",
+            MappingProxyType({
+                str(key): str(value)
+                for key, value in self.target_versions_after.items()
+            }),
+        )
+        object.__setattr__(
+            self, "evidence", MappingProxyType(dict(self.evidence)))
+        object.__setattr__(
+            self, "verified_at", max(0.0, float(self.verified_at)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "action_id": self.action_id,
+            "status": VerificationStatus(self.status).value,
+            "target_versions_after": dict(self.target_versions_after),
+            "evidence": dict(self.evidence),
+            "verified_at": self.verified_at,
+        }
+
+
+def canonical_approval_digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")).hexdigest()
+
+
+def arguments_digest(arguments: Mapping[str, object]) -> str:
+    return canonical_approval_digest(dict(arguments))
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _float(value: object) -> float:
+    try:
+        return float(str(value)) if value not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _optional_float(value: object) -> Optional[float]:
+    if value in (None, ""):
+        return None
+    return _float(value)
+
+
+__all__ = [
+    "ActionApprovalRequest",
+    "ActionPreview",
+    "ActionVerification",
+    "ApprovalGrant",
+    "ApprovalScope",
+    "ApprovalValidation",
+    "VerificationStatus",
+    "arguments_digest",
+    "canonical_approval_digest",
+]
