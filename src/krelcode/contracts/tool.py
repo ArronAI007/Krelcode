@@ -345,7 +345,6 @@ class ToolSideEffectContract:
 
 @dataclass(frozen=True)
 class ToolDescriptor:
-    version: str = "1"
     source: ToolSource = ToolSource.BUILTIN
     mcp_server: Optional[str] = None
     read_only: bool = False
@@ -355,10 +354,11 @@ class ToolDescriptor:
     tier: Optional[ToolTier] = None
     search_terms: Tuple[str, ...] = ()
     execution_runtime: Optional[ToolExecutionRuntime] = None
-    output_schema: Mapping[str, object] = field(default_factory=dict)
-    timeout_seconds: float = 0.0
     side_effect: ToolSideEffectContract = field(
         default_factory=ToolSideEffectContract)
+    version: str = "1"
+    output_schema: Mapping[str, object] = field(default_factory=dict)
+    timeout_seconds: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source", ToolSource(self.source))
