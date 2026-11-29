@@ -451,9 +451,10 @@ def test_runtime_state_has_no_reflective_fallback_api():
 # instead of silently growing another cycle.
 PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     "core": frozenset(),
+    "channel": frozenset({"agent", "contracts", "core", "session"}),
     "bootstrap": frozenset({
         "agent", "application", "browser", "capabilities", "config",
-        "contracts", "core", "daemon",
+        "channel", "contracts", "core", "daemon",
         "enterprise", "extensions", "hooks", "jobs", "llm", "lsp", "mcp",
         "gateway", "governance", "observability", "output_styles", "plugins", "review",
         "knowledge", "runtime", "safety", "security_review", "session", "skills",

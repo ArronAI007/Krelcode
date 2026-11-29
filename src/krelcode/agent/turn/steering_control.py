@@ -64,7 +64,7 @@ def submit_task_directive(
 
 async def interrupt_action(
     runtime: Any,
-    reason: str,
+    reason: str = "用户中断当前 Action",
     *,
     operator: str = "",
     task_id: str = "",
