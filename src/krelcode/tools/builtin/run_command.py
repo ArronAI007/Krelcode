@@ -17,6 +17,12 @@ from dataclasses import replace
 from typing import Any, Dict
 
 from ...contracts.tool import ToolContext, ToolExecutionRuntime
+from ...contracts.credentials import (
+    CredentialBrokerPort,
+    CredentialGrant,
+    CredentialUseRequest,
+    credential_references_for_tool,
+)
 from krelcode.contracts.tool import ToolResult
 from ...core.process import (
     process_isolation_kwargs,
@@ -164,6 +170,9 @@ Sandbox and safety:
             permission_profile_arg = permission_profile
 
         sandbox = getattr(ctx, "sandbox", None)
+        credential_broker: CredentialBrokerPort | None = None
+        credential_grant: CredentialGrant | None = None
+        credential_env: Dict[str, str] = {}
         auto_user_install = False
         if sandbox is not None:
             violation = (
@@ -215,25 +224,91 @@ Sandbox and safety:
                         "suggested_sandbox_permission": "user-install",
                     } if "user-install" in violation else {"sandbox_denied": True},
                 )
+            refs = credential_references_for_tool(
+                ctx.environment.secrets if ctx.environment is not None else (),
+                self.name,
+            )
+            if refs:
+                credential_broker = ctx.services.credentials
+                if credential_broker is None:
+                    return ToolResult(
+                        content=(
+                            "Environment 要求 Action 级 Secret Broker，"
+                            "但当前 ToolContext 未配置凭据代理"),
+                        is_error=True,
+                        data={"credential_broker_missing": True},
+                    )
+                try:
+                    credential_grant = await credential_broker.issue(
+                        CredentialUseRequest(
+                            references=refs,
+                            actor_id=str(
+                                getattr(ctx.principal, "subject", "")
+                                or "local"),
+                            tenant_id=str(
+                                getattr(ctx.principal, "tenant_id", "")
+                                or "local"),
+                            task_id=ctx.runtime.turn_id or "",
+                            action_id=(
+                                f"{ctx.runtime.turn_id or 'turn'}:{self.name}"),
+                            tool_name=self.name,
+                            environment_id=(
+                                ctx.environment.environment_id
+                                if ctx.environment is not None else ""),
+                            purpose="run_command execution",
+                            ttl_seconds=min(
+                                (ref.ttl_seconds for ref in refs),
+                                default=300,
+                            ),
+                        ))
+                    credential_env = dict(credential_grant.secret_env)
+                except Exception as e:
+                    return ToolResult(
+                        content=f"凭据签发失败: {type(e).__name__}: {e}",
+                        is_error=True,
+                        data={"credential_broker_error": True},
+                    )
             try:
                 prepared = (
-                    sandbox.prepare_shell(command, cwd)
+                    sandbox.prepare_shell(
+                        command,
+                        cwd,
+                        **((
+                            {"extra_env": credential_env}
+                        ) if credential_env else {}))
                     if permission_profile_arg is None
                     else sandbox.prepare_shell(
                         command,
                         cwd,
                         permission_profile=permission_profile_arg,
+                        **((
+                            {"extra_env": credential_env}
+                        ) if credential_env else {}),
                     )
                 )
             except SandboxError as e:
+                if credential_broker is not None and credential_grant is not None:
+                    await credential_broker.revoke(credential_grant.grant_id)
                 return ToolResult(
                     content=f"Sandbox 准备失败: {e}", is_error=True,
                     data={"sandbox_denied": True},
                 )
+            except BaseException:
+                if credential_broker is not None and credential_grant is not None:
+                    await credential_broker.revoke(credential_grant.grant_id)
+                raise
             argv = prepared.argv
             env = prepared.env
             process_kwargs = prepared.process_kwargs
         else:
+            if ctx.environment is not None and credential_references_for_tool(
+                ctx.environment.secrets, self.name
+            ):
+                return ToolResult(
+                    content="Secret 注入要求启用 Sandbox 执行运行时",
+                    is_error=True,
+                    data={"credential_broker_error": True},
+                )
             argv = shell_argv(command)
             env = scrub_environment(os.environ)
             process_kwargs = process_isolation_kwargs()
@@ -250,7 +325,11 @@ Sandbox and safety:
                 **process_kwargs,
             )
         except OSError as e:
+            if credential_broker is not None and credential_grant is not None:
+                await credential_broker.revoke(credential_grant.grant_id)
             return ToolResult(content=f"无法启动命令: {e}", is_error=True)
+        if credential_broker is not None and credential_grant is not None:
+            await credential_broker.revoke(credential_grant.grant_id)
 
         chunks: list[bytes] = []
         emitted_chars = 0

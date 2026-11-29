@@ -6,12 +6,20 @@ from .execution import (
     LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
+from .environment import (
+    EnvironmentCompatibilityError,
+    EnvironmentError,
+    LocalEnvironmentProvisioner,
+)
 
 __all__ = [
     "LocalRuntimeTaskHandle",
     "LocalRuntimeResourceRegistry",
     "LocalTaskRuntime",
     "RuntimeResourceAdapter",
+    "EnvironmentCompatibilityError",
+    "EnvironmentError",
+    "LocalEnvironmentProvisioner",
     "daemon",
     "execution",
     "jobs",

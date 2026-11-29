@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from typing import TYPE_CHECKING, cast
+from dataclasses import replace
+from typing import TYPE_CHECKING, Optional, cast
 
 from krelcode.core.redact import SecretRedactor
 
@@ -11,11 +12,14 @@ from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from ...agent.turn.runtime import AgentRuntime
 from ...agent.turn.runtime_services import MCPServicePort
 from ...capabilities import CapabilityRegistry
+from ...contracts.runtime import RuntimeSandboxBinding
 from ...runtime.execution import (
     LocalRuntimeResourceRegistry,
     LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
+from ...runtime.environment import LocalEnvironmentProvisioner
+from ...safety.sandbox import ExecutionSandbox
 from ...skills import SkillManager
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
@@ -110,14 +114,45 @@ async def build_daemon_agent_runtime(
         loop,
         task_runtime=task_runtime,
     )
+    sandbox = loop.services.core.tool_context.sandbox
+    sandbox_binding = RuntimeSandboxBinding()
+    if sandbox is not None:
+        limits = getattr(sandbox, "resource_limits", None)
+        capabilities = getattr(sandbox, "environment_capabilities", None)
+        isolation = getattr(capabilities, "isolation", "static")
+        isolation_value = getattr(isolation, "value", str(isolation))
+        contract_builder = getattr(sandbox, "environment_contract", None)
+        sandbox_binding = replace(
+            sandbox_binding,
+            profile="daemon-workspace",
+            backend=str(getattr(sandbox, "backend", "static")),
+            enabled=True,
+            network=bool(getattr(sandbox, "network", False)),
+            permission_profile="workspace",
+            write_scope="workspace",
+            isolation_level=str(isolation_value),
+            cpu_seconds=getattr(limits, "cpu_seconds", None),
+            memory_mb=getattr(limits, "memory_mb", None),
+            storage_mb=getattr(limits, "storage_mb", None),
+            process_limit=getattr(limits, "process_limit", None),
+            environment=(
+                contract_builder(loop.services.core.tool_context.workspace_root)
+                if callable(contract_builder) else None
+            ),
+        )
     agent_runtime = AgentRuntime(
         loop,
         subagents=agents,
         task_runtime=task_runtime,
         strict_application_request=False,
         continuation=continuation,
+        sandbox_binding=sandbox_binding,
     )
-    agent_gateway = install_agent_gateway(loop, task_runtime)
+    agent_gateway = install_agent_gateway(
+        loop,
+        task_runtime,
+        sandbox_binding=sandbox_binding,
+    )
     skill_manager = cast(SkillManager, loop.skill_manager)
     definitions = loop.agent_definitions
     supervisor_status = getattr(supervisor, "status", None)
@@ -130,6 +165,17 @@ async def build_daemon_agent_runtime(
             tuple(definitions.list()) if definitions is not None else ()
         ),
     )
+    environment_runtime = LocalEnvironmentProvisioner(
+        loop.tool_context.workspace_root,
+        sandbox=cast(Optional[ExecutionSandbox], sandbox),
+        redactor=redactor,
+        state_root=(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "environments"
+        ),
+        log=request.log,
+    )
+    agent_runtime.environment_runtime = environment_runtime
     return DaemonAgentRuntime(
         task_runtime=task_runtime,
         resources=resources,
@@ -141,5 +187,6 @@ async def build_daemon_agent_runtime(
         agent_runtime=agent_runtime,
         agent_gateway=agent_gateway,
         capabilities=capabilities,
+        environment_runtime=environment_runtime,
         loop=loop,
     )

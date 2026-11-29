@@ -251,3 +251,33 @@ ToolIntent
 Tool 的 `output_schema` 与输入 Schema 一样是执行契约。Runtime 在结果进入历史
 和任务状态前校验结构化输出，失败时产生稳定的 `output_schema_validation`
 错误，而不是让无效结果继续污染后续上下文。
+
+## 19. Environment Contract 与 Action 级 Secret
+
+Sandbox 后端不等于完整 Environment。Krelcode 现在分别描述：
+
+```text
+EnvironmentContract
+  image / OS / architecture
+  filesystem mounts
+  network policy
+  secret references
+  package and tool requirements
+  CPU / memory / storage / process / GPU limits
+  timeout / idle / concurrency
+  persistence / snapshot / cleanup / audit policy
+```
+
+`RuntimeSandboxBinding.environment` 把该契约绑定到一个 Task。Runtime 验收时比较
+Environment 与后端能力；隔离级别、网络、镜像、Secret 投递、Snapshot 或资源
+能力不足时，在真正的 Agent Turn 之前 fail-closed。Checkpoint 会记录环境
+Contract digest，便于恢复时判断环境是否仍一致。
+
+`LocalEnvironmentProvisioner` 提供本地与隔离工作区的 create / prepare /
+snapshot / restore / dispose 生命周期。隔离工作区不直接修改用户真实目录；
+本地工作区仍保留给需要真实 IDE 文件状态的 CLI 场景。
+
+Secret 只以 `SecretReference` 出现在 Contract 中。执行侧通过
+`CredentialBrokerPort` 获取短时 Grant，仅向目标子进程注入所需环境变量，并在
+子进程创建后尽快撤销 Broker 侧 Grant。Grant 的持久化表示只记录 secret 名称和
+environment id，不记录明文。

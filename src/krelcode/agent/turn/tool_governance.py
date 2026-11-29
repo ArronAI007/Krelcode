@@ -102,6 +102,7 @@ def _governance_request(
                 storage_mb=getattr(sandbox_limits, "storage_mb", None),
                 process_limit=getattr(sandbox_limits, "process_limit", None),
             ),
+            environment=context.environment,
         ),
         plugin_trust=PluginTrustContext(
             name=plugin_name,

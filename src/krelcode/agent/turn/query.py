@@ -27,6 +27,7 @@ from krelcode.contracts.application import (
     ApplicationRequestFactory,
 )
 from krelcode.contracts.agent import AgentContract, AgentContractFactory
+from krelcode.contracts.environment import EnvironmentInstance
 from krelcode.contracts.runtime import (
     HarnessReleaseIdentity,
     RuntimeCheckpointRef,
@@ -461,6 +462,7 @@ class QueryEngine:
         call_id: str = "",
         continuation: Optional[TaskContinuation] = None,
         cancel_mode: TaskCancelMode | str = TaskCancelMode.COOPERATIVE,
+        environment: Optional[EnvironmentInstance] = None,
     ) -> QuerySession:
         turn_id = f"turn-{next(self._counter)}"
         if (
@@ -538,6 +540,7 @@ class QueryEngine:
             creator=resolved_contract.principal.principal_id,
             continuation=continuation,
             cancel_mode=cancel_mode,
+            environment=environment,
         )
         queue: asyncio.Queue[QueryEvent | _QueryEnd] = asyncio.Queue(
             maxsize=self.queue_size)

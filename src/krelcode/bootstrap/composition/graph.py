@@ -20,6 +20,7 @@ from ...capabilities import CapabilityRegistry
 from ...extensions import ExtensionRecord, ExtensionRegistry
 from ...gateway.agent import AgentGateway
 from ...plugins import PluginManager, PluginRecord
+from ...runtime.environment import LocalEnvironmentProvisioner
 from ...session.commands.custom import CustomCommandManager
 from ...session.commands.ports import (
     MCPSupervisorPort,
@@ -85,6 +86,7 @@ class CoreRuntime:
     loop: AgentLoop
     capabilities: Optional[CapabilityRegistry] = None
     agent_gateway: Optional[AgentGateway] = None
+    environment_runtime: Optional[LocalEnvironmentProvisioner] = None
     observability: Optional[ObservabilityRuntimePort] = None
     webui: Optional[WebUIRuntimePort] = None
 

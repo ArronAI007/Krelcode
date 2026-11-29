@@ -20,6 +20,13 @@ from krelcode.contracts.runtime import (
     RuntimeSandboxBinding,
     RuntimeSnapshot,
 )
+from krelcode.contracts.environment import (
+    EnvironmentCapabilities,
+    EnvironmentContract,
+    EnvironmentInstance,
+    EnvironmentKind,
+    evaluate_environment_contract,
+)
 from krelcode.core.events import EventBus
 from krelcode.core.messages import ImageRef, SteeringInput
 from krelcode.agent.turn.loop import AgentLoop
@@ -30,6 +37,7 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
 
     def __init__(self, loop: AgentLoop) -> None:
         self._loop = loop
+        self._base_tool_context = loop.services.core.tool_context
 
     @property
     def loop(self) -> AgentLoop:
@@ -75,6 +83,24 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
     def bind_runtime_identity(self, identity: RuntimeIdentity) -> None:
         principal = _RuntimePrincipal(identity)
         self._loop.services.core.tool_context.principal = principal
+
+    def bind_environment(
+        self,
+        environment: Optional[EnvironmentInstance],
+    ) -> None:
+        if environment is None:
+            self._loop.tool_context = self._base_tool_context
+            return
+        raw_contract = environment.metadata.get("environment_contract")
+        contract = (
+            EnvironmentContract.from_mapping(raw_contract)
+            if isinstance(raw_contract, Mapping) else None
+        )
+        self._loop.tool_context = replace(
+            self._base_tool_context,
+            workspace_root=Path(environment.workspace_root),
+            environment=contract,
+        )
 
     def set_acceptance_evaluator(
         self,
@@ -123,7 +149,11 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
     ) -> None:
         self._loop.runtime_snapshot_provider = provider
 
-    def validate_sandbox_binding(self, binding: RuntimeSandboxBinding) -> None:
+    def validate_sandbox_binding(
+        self,
+        binding: RuntimeSandboxBinding,
+        environment: Optional[EnvironmentInstance] = None,
+    ) -> None:
         sandbox = self._loop.services.core.tool_context.sandbox
         enabled = self._loop.services.core.tool_context.sandbox_enabled
         if binding.enabled and sandbox is None and enabled:
@@ -145,6 +175,30 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
                 raise RuntimeError(
                     f"Runtime Sandbox {name} 与执行环境不一致: "
                     f"{expected} != {actual}")
+        if binding.environment is not None:
+            contract = binding.environment_contract(
+                self._loop.services.core.tool_context.workspace_root)
+            capabilities = (
+                environment.capabilities
+                if environment is not None else
+                getattr(sandbox, "environment_capabilities", None)
+                if sandbox is not None else
+                EnvironmentCapabilities(
+                    backend="none",
+                    kind=EnvironmentKind.LOCAL_WORKSPACE,
+                )
+            )
+            if capabilities is None:
+                capabilities = EnvironmentCapabilities(
+                    backend=str(getattr(sandbox, "backend", "static")),
+                    kind=EnvironmentKind.LOCAL_WORKSPACE,
+                )
+            compatibility = evaluate_environment_contract(
+                contract, capabilities)
+            if not compatibility.allowed:
+                raise RuntimeError(
+                    "Runtime Environment Contract 不兼容: "
+                    + "; ".join(compatibility.errors))
 
     async def run_turn(
         self,

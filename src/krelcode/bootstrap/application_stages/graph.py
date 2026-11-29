@@ -37,6 +37,7 @@ def build_runtime_graph(
             loop=core.loop,
             capabilities=core.capabilities,
             agent_gateway=core.agent_gateway,
+            environment_runtime=core.environment_runtime,
         ),
         extensions=ExtensionRuntime(
             plugin_manager=extensions.plugin_manager,

@@ -10,6 +10,10 @@ from typing import Mapping, Optional
 
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
+from krelcode.contracts.environment import (
+    EnvironmentContract,
+    EnvironmentInstance,
+)
 from krelcode.contracts.runtime import (
     HarnessReleaseIdentity,
     RuntimeCheckpointRef,
@@ -34,9 +38,10 @@ from krelcode.contracts.task_lifecycle import (
 from krelcode.core.messages import ImageRef
 from krelcode.core.redact import SecretRedactor
 
-RUNTIME_TASK_STATE_VERSION = 3
+RUNTIME_TASK_STATE_VERSION = 4
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
-PREVIOUS_RUNTIME_TASK_STATE_VERSION = 2
+OLDER_RUNTIME_TASK_STATE_VERSION = 2
+PREVIOUS_RUNTIME_TASK_STATE_VERSION = 3
 
 
 def build_runtime_task_payload(
@@ -93,6 +98,7 @@ def load_runtime_task_records(
         return {}, {}, 1
     if not isinstance(raw, Mapping) or raw.get("version") not in {
         LEGACY_RUNTIME_TASK_STATE_VERSION,
+        OLDER_RUNTIME_TASK_STATE_VERSION,
         PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         RUNTIME_TASK_STATE_VERSION,
     }:
@@ -168,6 +174,9 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
         "continuation": (
             task.continuation.to_dict()
             if task.continuation is not None else None),
+        "environment": (
+            task.environment.to_dict()
+            if task.environment is not None else None),
         "cancel_mode": TaskCancelMode(task.cancel_mode).value,
     }
 
@@ -193,6 +202,7 @@ def task_from_mapping(raw: object) -> RuntimeTask:
     allowlist_raw = raw.get("tool_allowlist")
     metadata_raw = raw.get("metadata")
     input_refs_raw = raw.get("input_refs")
+    environment_raw = raw.get("environment")
     return RuntimeTask(
         turn_id=str(raw.get("turn_id") or ""),
         message=str(raw.get("message") or ""),
@@ -238,6 +248,10 @@ def task_from_mapping(raw: object) -> RuntimeTask:
         continuation=(
             TaskContinuation.from_mapping(raw.get("continuation"))
             if isinstance(raw.get("continuation"), Mapping) else None
+        ),
+        environment=(
+            EnvironmentInstance.from_mapping(environment_raw)
+            if isinstance(environment_raw, Mapping) else None
         ),
         cancel_mode=str(raw.get("cancel_mode") or "cooperative"),
     )
@@ -294,6 +308,7 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
         "recovery_decision": (
             state.recovery_decision.to_dict()
             if state.recovery_decision is not None else None),
+        "environment_digest": state.environment_digest,
     }
 
 
@@ -360,6 +375,7 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
         cancel_requested=bool(raw.get("cancel_requested", False)),
         recovery_decision=_recovery_decision_from_mapping(
             raw.get("recovery_decision")),
+        environment_digest=str(raw.get("environment_digest") or ""),
     )
 
 
@@ -452,6 +468,9 @@ def sandbox_to_mapping(sandbox: RuntimeSandboxBinding) -> dict[str, object]:
         "storage_mb": sandbox.storage_mb,
         "process_limit": sandbox.process_limit,
         "metadata": dict(sandbox.metadata),
+        "environment": (
+            sandbox.environment.to_dict()
+            if sandbox.environment is not None else None),
     }
 
 
@@ -471,6 +490,12 @@ def sandbox_from_mapping(raw: object) -> RuntimeSandboxBinding:
         storage_mb=_optional_int(record.get("storage_mb")),
         process_limit=_optional_int(record.get("process_limit")),
         metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
+        environment=(
+            EnvironmentContract.from_mapping(environment_raw)
+            if isinstance(
+                (environment_raw := record.get("environment")), Mapping)
+            else None
+        ),
     )
 
 
@@ -582,6 +607,7 @@ def _optional_float(value: object) -> Optional[float]:
 
 __all__ = [
     "LEGACY_RUNTIME_TASK_STATE_VERSION",
+    "OLDER_RUNTIME_TASK_STATE_VERSION",
     "PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "RUNTIME_TASK_STATE_VERSION",
     "build_runtime_task_payload",

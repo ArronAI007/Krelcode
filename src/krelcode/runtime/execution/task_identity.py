@@ -16,6 +16,24 @@ def task_request_digest(task: RuntimeTask) -> str:
         "tool_allowlist": list(task.tool_allowlist or ()),
         "reminder_ids": list(task.reminder_ids),
         "images": [image.data_b64 for image in task.images],
+        "sandbox": {
+            "profile": task.sandbox.profile,
+            "backend": task.sandbox.backend,
+            "network": task.sandbox.network,
+            "permission_profile": task.sandbox.permission_profile,
+            "write_scope": task.sandbox.write_scope,
+            "isolation_level": task.sandbox.isolation_level,
+            "cpu_seconds": task.sandbox.cpu_seconds,
+            "memory_mb": task.sandbox.memory_mb,
+            "storage_mb": task.sandbox.storage_mb,
+            "process_limit": task.sandbox.process_limit,
+            "environment": (
+                task.sandbox.environment.to_dict()
+                if task.sandbox.environment is not None else None),
+        },
+        "environment": (
+            task.environment.to_dict()
+            if task.environment is not None else None),
         "continuation": (
             task.continuation.to_dict()
             if task.continuation is not None else None),

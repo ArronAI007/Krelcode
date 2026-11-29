@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Tuple
 
 from .runtime import ArtifactIdentity, PermissionMode, RuntimeSnapshot
+from .environment import EnvironmentContract
 from .service_ports import EnterprisePolicyPort, PrincipalPort
 from .agent_authority import AuthorityEnvelope
 
@@ -107,6 +108,7 @@ class SandboxProfile:
     write_scope: str = "workspace"
     resource_limits: SandboxResourceLimits = field(
         default_factory=SandboxResourceLimits)
+    environment: Optional[EnvironmentContract] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", str(self.name or "workspace").strip())
@@ -222,6 +224,9 @@ class SecurityDecision:
                 "permission_profile": self.sandbox_profile.permission_profile,
                 "write_scope": self.sandbox_profile.write_scope,
                 "resource_limits": self.sandbox_profile.resource_limits.as_dict(),
+                "environment": (
+                    self.sandbox_profile.environment.to_dict()
+                    if self.sandbox_profile.environment is not None else None),
             },
             "trace_id": self.trace_id,
             "evidence": dict(self.evidence),
@@ -372,6 +377,9 @@ class GovernanceDecision:
                 "permission_profile": self.sandbox_profile.permission_profile,
                 "write_scope": self.sandbox_profile.write_scope,
                 "resource_limits": self.sandbox_profile.resource_limits.as_dict(),
+                "environment": (
+                    self.sandbox_profile.environment.to_dict()
+                    if self.sandbox_profile.environment is not None else None),
             },
             "plugin": {
                 "name": self.plugin_trust.name,

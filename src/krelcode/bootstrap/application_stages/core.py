@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Sequence, cast
 
@@ -42,11 +42,12 @@ from ...observability.settings import ObservabilityOptions
 from ...mcp.supervisor import MCPSupervisor
 from ...plugins import PluginManager
 from ...runtime.execution import LocalRuntimeResourceRegistry, LocalTaskRuntime
+from ...runtime.environment import LocalEnvironmentProvisioner
 from ...session.memory import MemoryStore
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...skills import SkillManager
 from ...agent.turn.runtime_services import MCPServicePort, RuntimeServiceBinderPort
-from ...safety.sandbox import SandboxError
+from ...safety.sandbox import ExecutionSandbox, SandboxError
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
@@ -88,6 +89,7 @@ class CoreServices:
     binder: RuntimeServiceBinder
     capabilities: CapabilityRegistry
     agent_gateway: AgentGateway
+    environment_runtime: LocalEnvironmentProvisioner
 
 
 async def build_core_services(
@@ -282,6 +284,16 @@ async def build_core_services(
         storage_mb=getattr(limits, "storage_mb", None),
         process_limit=getattr(limits, "process_limit", None),
     )
+    if sandbox is not None:
+        contract_builder = getattr(sandbox, "environment_contract", None)
+        environment_contract = (
+            contract_builder(loop.tool_context.workspace_root)
+            if callable(contract_builder) else None
+        )
+        sandbox_binding = replace(
+            sandbox_binding,
+            environment=environment_contract,
+        )
     runtime_config = context.config.get("runtime") or {}
     if not isinstance(runtime_config, dict):
         runtime_config = {}
@@ -409,6 +421,17 @@ async def build_core_services(
         skills=capability_skills,
         agent_definitions=capability_agents,
     )
+    environment_runtime = LocalEnvironmentProvisioner(
+        loop.tool_context.workspace_root,
+        sandbox=cast(Optional[ExecutionSandbox], sandbox),
+        redactor=redactor,
+        state_root=(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "environments"
+        ),
+        log=context.note,
+    )
+    runtime.environment_runtime = environment_runtime
     return CoreServices(
         loop=loop,
         subagents=subagents,
@@ -422,6 +445,7 @@ async def build_core_services(
         binder=binder,
         capabilities=capability_registry,
         agent_gateway=agent_gateway,
+        environment_runtime=environment_runtime,
     )
 
 

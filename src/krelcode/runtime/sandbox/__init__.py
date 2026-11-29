@@ -7,9 +7,17 @@ from krelcode.safety.sandbox import (
     SandboxPermissionProfile,
     SandboxedCommand,
 )
+from krelcode.runtime.environment import (
+    EnvironmentCompatibilityError,
+    EnvironmentError,
+    LocalEnvironmentProvisioner,
+)
 
 __all__ = [
     "ExecutionSandbox",
+    "EnvironmentCompatibilityError",
+    "EnvironmentError",
+    "LocalEnvironmentProvisioner",
     "SandboxCapabilities",
     "SandboxError",
     "SandboxPermissionProfile",

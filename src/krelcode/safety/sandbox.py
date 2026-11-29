@@ -14,10 +14,15 @@ import sys
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, cast
+from typing import Iterable, List, Mapping, Optional, Sequence, cast
 
 from ..contracts.governance import SandboxResourceLimits
+from ..contracts.environment import EnvironmentCapabilities, EnvironmentContract
 from .environment import scrub_environment
+from .sandbox_environment import (
+    sandbox_environment_capabilities,
+    sandbox_environment_contract,
+)
 from .sandbox_install import inferred_user_install_roots
 from .sandbox_runtime import SandboxRuntimePolicy
 from .sandbox_audit import (
@@ -181,6 +186,16 @@ class ExecutionSandbox:
             process_limit=self.resource_limits.process_limit is not None,
         )
 
+    @property
+    def environment_capabilities(self) -> EnvironmentCapabilities:
+        return sandbox_environment_capabilities(self)
+
+    def environment_contract(
+        self,
+        workspace_root: Optional[Path] = None,
+    ) -> EnvironmentContract:
+        return sandbox_environment_contract(self, workspace_root)
+
     def resolve_permission_profile(
         self,
         command: str,
@@ -280,6 +295,7 @@ class ExecutionSandbox:
         cwd: Path,
         *,
         permission_profile: SandboxPermissionProfile | str | None = None,
+        extra_env: Optional[Mapping[str, str]] = None,
     ) -> SandboxedCommand:
         profile = self.resolve_permission_profile(command, permission_profile)
         egress_violation = self.runtime_policy.egress_violation(command)
@@ -302,6 +318,7 @@ class ExecutionSandbox:
             permission_profile=profile,
             install_roots=install_roots,
             network_allowed=network_allowed,
+            extra_env=extra_env,
         )
 
     def prepare_exec(
@@ -319,6 +336,7 @@ class ExecutionSandbox:
             permission_profile=SandboxPermissionProfile.WORKSPACE,
             install_roots=(),
             network_allowed=self.network,
+            extra_env=None,
         )
 
     def _prepare(
@@ -330,6 +348,7 @@ class ExecutionSandbox:
         permission_profile: SandboxPermissionProfile,
         install_roots: Sequence[Path],
         network_allowed: bool,
+        extra_env: Optional[Mapping[str, str]],
     ) -> SandboxedCommand:
         cwd = cwd.resolve()
         allowed_roots = [self.workspace_root, *extra_read_roots]
@@ -341,7 +360,8 @@ class ExecutionSandbox:
             self.runtime_policy.ensure_storage(self.workspace_root)
         except ValueError as exc:
             raise SandboxError(str(exc)) from exc
-        env = self._sandbox_env(cwd, permission_profile, install_roots)
+        env = self._sandbox_env(
+            cwd, permission_profile, install_roots, extra_env=extra_env)
         process_kwargs = self.runtime_policy.process_kwargs(self.process_platform)
         if self.backend == "seatbelt":
             profile = self._seatbelt_profile(
@@ -451,6 +471,8 @@ class ExecutionSandbox:
         permission_profile: SandboxPermissionProfile = (
             SandboxPermissionProfile.WORKSPACE),
         install_roots: Sequence[Path] = (),
+        *,
+        extra_env: Optional[Mapping[str, str]] = None,
     ) -> dict[str, str]:
         base = scrub_environment(os.environ)
         runtime = self.workspace_root / ".krelcode" / "sandbox"
@@ -515,6 +537,11 @@ class ExecutionSandbox:
                 "COMSPEC": self.process_platform.shell,
             })
         env.update(updates)
+        if extra_env:
+            env.update({
+                str(name): str(value)
+                for name, value in extra_env.items()
+            })
         return env
 
     def _link_user_install_roots(

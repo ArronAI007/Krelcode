@@ -36,6 +36,7 @@ from krelcode.core.messages import ImageRef, SteeringInput
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
+from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
 from krelcode.contracts.governance import ControlPlanePort
 from krelcode.contracts.runtime import (
     HarnessTurnControlPort,
@@ -69,6 +70,7 @@ from krelcode.agent.turn.runtime_adapter import (
     InlineRuntimeResourceRegistry,
     as_turn_control,
 )
+from krelcode.agent.turn.environment_runtime import EnvironmentRuntimeMixin
 
 
 class _SubagentRuntimePort(Protocol):
@@ -84,7 +86,7 @@ class _ShellJobsRuntimePort(Protocol):
     async def shutdown(self) -> None: ...
 
 
-class HarnessRuntimeFacade:
+class HarnessRuntimeFacade(EnvironmentRuntimeMixin):
     """Runtime-facing facade for one semantic Agent session.
 
     Physical task scheduling and leases live in ``RuntimeTaskRuntimePort``
@@ -113,6 +115,7 @@ class HarnessRuntimeFacade:
         retry_policy: Optional[RuntimeRetryPolicy] = None,
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
         continuation: Optional[RuntimeContinuationPort] = None,
+        environment_runtime: Optional[EnvironmentRuntimePort] = None,
     ) -> None:
         self._turn = as_turn_control(loop)
         self.subagents = subagents
@@ -141,6 +144,7 @@ class HarnessRuntimeFacade:
             sandbox_binding=sandbox_binding,
             continuation=continuation,
         )
+        self.environment_runtime = environment_runtime
         self._turn.set_acceptance_evaluator(acceptance_evaluator)
         self._turn.set_verification_ports(verification_ports)
         self._turn.set_control_plane(control_plane)
@@ -230,6 +234,7 @@ class HarnessRuntimeFacade:
         call_id: str = "",
         continuation: Optional[TaskContinuation] = None,
         cancel_mode: TaskCancelMode | str = TaskCancelMode.COOPERATIVE,
+        environment: Optional[EnvironmentInstance] = None,
     ) -> str:
         """执行一次完整 turn；供 headless/API 复用。"""
         query = self.start_query(
@@ -245,6 +250,7 @@ class HarnessRuntimeFacade:
             call_id=call_id,
             continuation=continuation,
             cancel_mode=cancel_mode,
+            environment=environment,
         )
         async for _ in query.events:
             pass
@@ -292,8 +298,8 @@ class HarnessRuntimeFacade:
                 self.task_runtime.record_resumed(self._query.task_id)
             return
         if isinstance(event, ContextCheckpointCreated):
-            pending = _pending_side_effect_ids(
-                self.task_runtime.inspect(self._query.task_id))
+            task_state = self.task_runtime.inspect(self._query.task_id)
+            pending = _pending_side_effect_ids(task_state)
             checkpoint = RuntimeCheckpointRef(
                 checkpoint_id=event.checkpoint_id,
                 kind="context",
@@ -304,12 +310,13 @@ class HarnessRuntimeFacade:
                 safe_to_resume=not pending,
                 state_snapshot_id=self.task_runtime.state_ref(
                     self._query.task_id).state_id,
+                environment_digest=task_state.environment_digest,
                 pending_side_effects=pending,
                 created_at=time.time(),
             )
         elif isinstance(event, CompactCheckpointCreated):
-            pending = _pending_side_effect_ids(
-                self.task_runtime.inspect(self._query.task_id))
+            task_state = self.task_runtime.inspect(self._query.task_id)
+            pending = _pending_side_effect_ids(task_state)
             checkpoint = RuntimeCheckpointRef(
                 checkpoint_id=event.checkpoint_id,
                 kind="compact",
@@ -320,6 +327,7 @@ class HarnessRuntimeFacade:
                 safe_to_resume=not pending,
                 state_snapshot_id=self.task_runtime.state_ref(
                     self._query.task_id).state_id,
+                environment_digest=task_state.environment_digest,
                 pending_side_effects=pending,
                 created_at=time.time(),
             )
@@ -514,6 +522,7 @@ class HarnessRuntimeFacade:
         call_id: str = "",
         continuation: Optional[TaskContinuation] = None,
         cancel_mode: TaskCancelMode | str = TaskCancelMode.COOPERATIVE,
+        environment: Optional[EnvironmentInstance] = None,
     ) -> QuerySession:
         """启动一条可消费 QueryEvent 流；同一 Runtime 不允许并发两轮。"""
         if self.is_running:
@@ -532,6 +541,7 @@ class HarnessRuntimeFacade:
             call_id=call_id,
             continuation=continuation,
             cancel_mode=cancel_mode,
+            environment=environment,
         )
         self._task = self._query.task
         return self._query

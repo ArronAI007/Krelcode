@@ -41,6 +41,8 @@ from .loop import WaitCondition
 from .external_event import ExternalEventPort
 from .plan import PlanControl, PlanControlMode
 from .delegation import DelegationParentContext
+from .credentials import CredentialBrokerPort
+from .environment import EnvironmentContract
 
 @dataclass
 class ToolResult:
@@ -127,6 +129,7 @@ class ToolServices:
     commands: Tuple[CommandDescriptor, ...] = ()
     mcp_servers: Tuple[str, ...] = ()
     external_events: Optional[ExternalEventPort] = None
+    credentials: Optional[CredentialBrokerPort] = None
 
     def has_command(self, name: str) -> bool:
         normalized = name if name.startswith("/") else f"/{name}"
@@ -222,6 +225,7 @@ class ToolContext:
     resume_emitter: Optional[
         Callable[[str], Awaitable[None]]
     ] = field(default=None, repr=False)
+    environment: Optional[EnvironmentContract] = None
 
     def __post_init__(self) -> None:
         if not self.sandbox_enabled:

@@ -1,0 +1,432 @@
+"""Local and isolated-workspace Environment provisioner."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import time
+import uuid
+from pathlib import Path
+from typing import Callable, Optional
+
+from ...contracts.environment import (
+    EnvironmentCapabilities,
+    EnvironmentCompatibility,
+    EnvironmentContract,
+    EnvironmentCreateRequest,
+    EnvironmentInstance,
+    EnvironmentIsolation,
+    EnvironmentKind,
+    EnvironmentRuntimePort,
+    EnvironmentSnapshotRef,
+    EnvironmentState,
+    evaluate_environment_contract,
+)
+from ...contracts.environment_models import (
+    EnvironmentResourceLimits,
+    PersistenceMode,
+)
+from ...core.redact import SecretRedactor
+from ...core.secret_guard import classify_secret_path
+from ...safety.sandbox import ExecutionSandbox
+
+
+class EnvironmentError(RuntimeError):
+    """Environment could not be prepared or restored safely."""
+
+
+class EnvironmentCompatibilityError(EnvironmentError):
+    """Requested Environment exceeds available capabilities."""
+
+    def __init__(self, compatibility: EnvironmentCompatibility) -> None:
+        self.compatibility = compatibility
+        super().__init__(
+            "Environment 不兼容: " + "; ".join(compatibility.errors))
+
+
+class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
+    """Provision local or copy-on-write-style task workspaces durably."""
+
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        sandbox: Optional[ExecutionSandbox] = None,
+        state_root: Optional[Path] = None,
+        redactor: Optional[SecretRedactor] = None,
+        log: Optional[Callable[[str], None]] = None,
+        copy_ignore_patterns: tuple[str, ...] = (
+            ".krelcode", ".venv", "venv", "node_modules", "__pycache__",
+            ".pytest_cache", ".mypy_cache", ".ruff_cache", "target",
+        ),
+    ) -> None:
+        self.workspace_root = Path(workspace_root).resolve()
+        self.sandbox = sandbox
+        self.state_root = Path(
+            state_root
+            or self.workspace_root / ".krelcode" / "environments"
+        ).resolve()
+        self.redactor = redactor
+        self.log = log or (lambda _message: None)
+        self.copy_ignore_patterns = tuple(copy_ignore_patterns)
+
+    def capabilities(self) -> EnvironmentCapabilities:
+        if self.sandbox is not None:
+            base = self.sandbox.environment_capabilities
+            return EnvironmentCapabilities(
+                backend=base.backend,
+                kind=base.kind,
+                isolation=base.isolation,
+                filesystem_isolation=base.filesystem_isolation,
+                network_isolation=base.network_isolation,
+                domain_egress_control=base.domain_egress_control,
+                supports_snapshots=True,
+                supports_isolated_workspace=True,
+                supports_secret_broker=base.supports_secret_broker,
+                supports_gpu=base.supports_gpu,
+                supported_os=base.supported_os,
+                supported_architectures=base.supported_architectures,
+                resource_limits=base.resource_limits,
+                metadata={
+                    **dict(base.metadata),
+                    "supports_artifact_transfer": False,
+                },
+            )
+        return EnvironmentCapabilities(
+            backend="static",
+            kind=EnvironmentKind.LOCAL_WORKSPACE,
+            isolation=EnvironmentIsolation.STATIC,
+            filesystem_isolation=False,
+            network_isolation=False,
+            domain_egress_control=False,
+            supports_snapshots=True,
+            supports_isolated_workspace=True,
+            supports_secret_broker=False,
+            supports_gpu=False,
+            supported_os=(os.name,),
+            supported_architectures=(),
+            resource_limits=EnvironmentResourceLimits(),
+            metadata={
+                "supports_artifact_transfer": False,
+                "secret_delivery_modes": [],
+            },
+        )
+
+    def preflight(
+        self,
+        contract: EnvironmentContract,
+    ) -> EnvironmentCompatibility:
+        compatibility = evaluate_environment_contract(
+            contract, self.capabilities())
+        if EnvironmentKind(contract.kind) not in {
+            EnvironmentKind.LOCAL_WORKSPACE,
+            EnvironmentKind.ISOLATED_WORKSPACE,
+        }:
+            compatibility = EnvironmentCompatibility(
+                allowed=False,
+                capabilities=compatibility.capabilities,
+                errors=(
+                    *compatibility.errors,
+                    f"LocalEnvironmentProvisioner 不支持 "
+                    f"{EnvironmentKind(contract.kind).value}",
+                ),
+                warnings=compatibility.warnings,
+            )
+        return compatibility
+
+    async def create(
+        self,
+        request: EnvironmentCreateRequest,
+    ) -> EnvironmentInstance:
+        compatibility = self.preflight(request.contract)
+        if not compatibility.allowed:
+            raise EnvironmentCompatibilityError(compatibility)
+        instance_id = f"env-{uuid.uuid4().hex[:16]}"
+        instance_root = self._instance_root(instance_id)
+        workspace = self._workspace_path(
+            instance_id, EnvironmentKind(request.contract.kind))
+        instance_root.mkdir(parents=True, exist_ok=True)
+        if EnvironmentKind(request.contract.kind) is (
+            EnvironmentKind.ISOLATED_WORKSPACE
+        ):
+            await self._copy_workspace(self.workspace_root, workspace)
+        else:
+            workspace = self.workspace_root
+        now = time.time()
+        timeout = request.contract.timeout_seconds
+        instance = EnvironmentInstance(
+            instance_id=instance_id,
+            contract_digest=request.contract.digest,
+            kind=request.contract.kind,
+            state=EnvironmentState.READY,
+            workspace_root=str(workspace),
+            backend=compatibility.capabilities.backend,
+            capabilities=compatibility.capabilities,
+            task_id=request.task_id,
+            session_id=request.session_id,
+            created_at=now,
+            updated_at=now,
+            expires_at=(
+                now + timeout if timeout is not None else None),
+            metadata={
+                **dict(request.metadata),
+                "environment_contract": request.contract.to_dict(),
+                "compatibility_warnings": list(compatibility.warnings),
+            },
+        )
+        self._save(instance)
+        if request.contract.persistence.snapshot_on_start:
+            await self.snapshot(instance_id)
+            instance = self.inspect(instance_id)
+        return instance
+
+    async def prepare(self, instance_id: str) -> EnvironmentInstance:
+        instance = self.inspect(instance_id)
+        workspace = Path(instance.workspace_root)
+        try:
+            workspace.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise EnvironmentError(
+                f"无法准备 Environment workspace: {exc}") from exc
+        instance = self._replace_instance(
+            instance,
+            state=EnvironmentState.READY,
+            updated_at=time.time(),
+        )
+        self._save(instance)
+        return instance
+
+    def inspect(self, instance_id: str) -> EnvironmentInstance:
+        path = self._instance_root(instance_id) / "instance.json"
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise KeyError(f"未知 Environment: {instance_id}") from exc
+        except (OSError, json.JSONDecodeError) as exc:
+            raise EnvironmentError(
+                f"读取 Environment 失败: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise EnvironmentError("Environment 元数据必须是 object")
+        return EnvironmentInstance.from_mapping(raw)
+
+    async def snapshot(self, instance_id: str) -> EnvironmentSnapshotRef:
+        instance = self.inspect(instance_id)
+        workspace = Path(instance.workspace_root)
+        digest = await _workspace_digest(workspace)
+        snapshot_id = f"snap-{uuid.uuid4().hex[:16]}"
+        snapshot_root = (
+            self._instance_root(instance_id) / "snapshots" / snapshot_id)
+        snapshot_workspace = snapshot_root / "workspace"
+        await self._copy_workspace(workspace, snapshot_workspace)
+        contract_raw = instance.metadata.get("environment_contract")
+        contract = (
+            EnvironmentContract.from_mapping(contract_raw)
+            if isinstance(contract_raw, dict) else None
+        )
+        snapshot = EnvironmentSnapshotRef(
+            snapshot_id=snapshot_id,
+            environment_id=instance_id,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+            workspace_digest=digest,
+            image_digest=(
+                contract.image.digest if contract is not None else ""),
+            path=str(snapshot_workspace),
+            metadata={
+                "workspace_root": str(workspace),
+                "source_state": EnvironmentState(instance.state).value,
+            },
+        )
+        self._write_json(snapshot_root / "snapshot.json", snapshot.to_dict())
+        instance = self._replace_instance(
+            instance,
+            snapshot_refs=(*instance.snapshot_refs, snapshot),
+            updated_at=time.time(),
+        )
+        self._save(instance)
+        return snapshot
+
+    async def restore(
+        self,
+        instance_id: str,
+        snapshot: EnvironmentSnapshotRef,
+    ) -> EnvironmentInstance:
+        instance = self.inspect(instance_id)
+        if EnvironmentKind(instance.kind) is not (
+            EnvironmentKind.ISOLATED_WORKSPACE
+        ):
+            raise EnvironmentError("只允许恢复隔离工作区，拒绝覆盖用户真实工作区")
+        if snapshot.contract_digest != instance.contract_digest:
+            raise EnvironmentError("Snapshot 与当前 Environment Contract 不一致")
+        snapshot_workspace = Path(snapshot.path)
+        if not snapshot_workspace.is_dir():
+            raise EnvironmentError("Snapshot workspace 不存在")
+        workspace = Path(instance.workspace_root)
+        if workspace.exists():
+            shutil.rmtree(workspace)
+        await self._copy_workspace(snapshot_workspace, workspace)
+        restored = self._replace_instance(
+            instance,
+            state=EnvironmentState.READY,
+            updated_at=time.time(),
+            metadata={
+                **dict(instance.metadata),
+                "restored_snapshot_id": snapshot.snapshot_id,
+            },
+        )
+        self._save(restored)
+        return restored
+
+    async def dispose(self, instance_id: str) -> bool:
+        try:
+            instance = self.inspect(instance_id)
+        except KeyError:
+            return False
+        instance_root = self._instance_root(instance_id)
+        disposed = self._replace_instance(
+            instance,
+            state=EnvironmentState.DISPOSED,
+            updated_at=time.time(),
+        )
+        self._save(disposed)
+        if EnvironmentKind(instance.kind) is (
+            EnvironmentKind.ISOLATED_WORKSPACE
+        ):
+            try:
+                shutil.rmtree(instance_root)
+            except OSError as exc:
+                raise EnvironmentError(
+                    f"清理 Environment 失败: {exc}") from exc
+        return True
+
+    def _instance_root(self, instance_id: str) -> Path:
+        safe = "".join(
+            char if char.isalnum() or char in "-_" else "_"
+            for char in str(instance_id)
+        )
+        if not safe:
+            raise KeyError("非法 Environment id")
+        return self.state_root / safe
+
+    def _workspace_path(
+        self,
+        instance_id: str,
+        kind: EnvironmentKind | str,
+    ) -> Path:
+        if EnvironmentKind(kind) is EnvironmentKind.LOCAL_WORKSPACE:
+            return self.workspace_root
+        return self._instance_root(instance_id) / "workspace"
+
+    async def _copy_workspace(self, source: Path, target: Path) -> None:
+        if target.exists():
+            shutil.rmtree(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(
+            source,
+            target,
+            symlinks=True,
+            ignore=self._ignore_workspace_entries,
+        )
+
+    def _ignore_workspace_entries(
+        self,
+        directory: str,
+        names: list[str],
+    ) -> set[str]:
+        ignored = {
+            name for name in names
+            if name in self.copy_ignore_patterns
+        }
+        base = Path(directory)
+        for name in names:
+            if name in ignored:
+                continue
+            candidate = base / name
+            try:
+                if (
+                    self.state_root not in (
+                        candidate,
+                        *candidate.parents,
+                    )
+                    and classify_secret_path(candidate, self.workspace_root)
+                ):
+                    ignored.add(name)
+            except (OSError, ValueError):
+                continue
+        return ignored
+
+    def _replace_instance(
+        self,
+        instance: EnvironmentInstance,
+        *,
+        state: EnvironmentState | str | None = None,
+        snapshot_refs: Optional[tuple[EnvironmentSnapshotRef, ...]] = None,
+        updated_at: Optional[float] = None,
+        metadata: Optional[dict[str, object]] = None,
+    ) -> EnvironmentInstance:
+        return EnvironmentInstance(
+            instance_id=instance.instance_id,
+            contract_digest=instance.contract_digest,
+            kind=instance.kind,
+            state=state or instance.state,
+            workspace_root=instance.workspace_root,
+            backend=instance.backend,
+            capabilities=instance.capabilities,
+            task_id=instance.task_id,
+            session_id=instance.session_id,
+            created_at=instance.created_at,
+            updated_at=updated_at or time.time(),
+            expires_at=instance.expires_at,
+            snapshot_refs=(
+                snapshot_refs
+                if snapshot_refs is not None else instance.snapshot_refs),
+            metadata=(
+                metadata if metadata is not None else dict(instance.metadata)),
+        )
+
+    def _save(self, instance: EnvironmentInstance) -> None:
+        root = self._instance_root(instance.instance_id)
+        root.mkdir(parents=True, exist_ok=True)
+        self._write_json(root / "instance.json", instance.to_dict())
+
+    def _write_json(self, path: Path, value: object) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        line = json.dumps(
+            value, ensure_ascii=False, sort_keys=True, default=str)
+        if self.redactor is not None:
+            line = self.redactor.redact(line)
+        temporary.write_text(line + "\n", encoding="utf-8")
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        temporary.replace(path)
+
+
+async def _workspace_digest(root: Path) -> str:
+    digest = hashlib.sha256()
+    if not root.is_dir():
+        return digest.hexdigest()
+    for path in sorted(root.rglob("*")):
+        if path.is_dir() or path.is_symlink():
+            if path.is_symlink():
+                digest.update(f"L:{path.relative_to(root)}\n".encode())
+                digest.update(os.readlink(path).encode())
+            continue
+        if not path.is_file():
+            continue
+        digest.update(f"F:{path.relative_to(root)}\n".encode())
+        with path.open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+__all__ = [
+    "EnvironmentCompatibilityError",
+    "EnvironmentError",
+    "LocalEnvironmentProvisioner",
+]

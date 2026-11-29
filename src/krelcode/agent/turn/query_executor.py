@@ -38,12 +38,13 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
         )
         self.turn.bind_runtime_identity(task.identity)
         self.turn.validate_harness_release(task.harness_release)
-        self.turn.validate_sandbox_binding(task.sandbox)
+        self.turn.validate_sandbox_binding(task.sandbox, task.environment)
         if task.resume_from is not None:
             if self.continuation is None:
                 raise RuntimeError(
                     "Runtime task 要求恢复 checkpoint，但 ContinuationPort 未配置")
             self.continuation.resume(task.resume_from)
+        self.turn.bind_environment(task.environment)
         try:
             return await self.turn.run_turn(
                 task.message,
@@ -59,6 +60,7 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
             )
         finally:
             self.turn.bind_call_context("")
+            self.turn.bind_environment(None)
 
 
 __all__ = ["LoopTurnExecutor"]

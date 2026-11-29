@@ -607,25 +607,23 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
 
     def _new_queued_state(self, task_id: str, task: RuntimeTask) -> RuntimeTaskState:
         now = time.time()
+        environment_digest = task.sandbox.environment.digest if task.sandbox.environment is not None else ""
         deadline_at = task.deadline_at
         budget_timeout = task.budget.timeout_seconds
-        if deadline_at is None and budget_timeout is not None:
-            deadline_at = now + budget_timeout
-        if deadline_at is None and self.default_timeout_seconds is not None:
-            deadline_at = now + self.default_timeout_seconds
+        if deadline_at is None and budget_timeout is not None: deadline_at = now + budget_timeout
+        if deadline_at is None and self.default_timeout_seconds is not None: deadline_at = now + self.default_timeout_seconds
         return RuntimeTaskState(
-            task_id=task_id,
-            turn_id=task.turn_id,
+            task_id=task_id, turn_id=task.turn_id,
             status=RuntimeTaskStatus.QUEUED,
             lease=self._new_lease(task_id),
             sequence=1,
             deadline_at=deadline_at,
-            parent_task_id=task.parent_task_id,
-            root_task_id=task.root_task_id,
+            parent_task_id=task.parent_task_id, root_task_id=task.root_task_id,
             creator=task.creator,
             executor=task.executor,
             continuation=task.continuation,
             cancel_mode=task.cancel_mode,
+            environment_digest=environment_digest,
             updated_at=now,
         )
 
