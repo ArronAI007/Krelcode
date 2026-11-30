@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Mapping
 
 from ..contracts.workspace_runtime import (
+    DependencySnapshot,
     ProjectWorkspace,
     ProjectWorkspaceStatus,
+    WorkspaceAccessDecision,
     WorkspaceContinuation,
     WorkspaceLease,
 )
@@ -40,6 +42,7 @@ class LocalProjectWorkspaceStore:
         self,
         workspace_id: str,
         *,
+        principal_id: str = "",
         tenant_id: str = "",
         project_id: str = "",
         session_id: str = "",
@@ -48,10 +51,19 @@ class LocalProjectWorkspaceStore:
         with self._lock:
             existing = self._records.get(workspace_id)
             if existing is not None:
+                decision = self.authorize(
+                    workspace_id,
+                    principal_id=principal_id,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                )
+                if not decision.allowed:
+                    raise ProjectWorkspaceStoreError(decision.reason)
                 return existing
             now = time.time()
             created = ProjectWorkspace(
                 workspace_id=workspace_id,
+                owner_principal_id=principal_id,
                 tenant_id=tenant_id,
                 project_id=project_id,
                 session_id=session_id,
@@ -63,19 +75,108 @@ class LocalProjectWorkspaceStore:
             self._save()
             return created
 
+    def authorize(
+        self,
+        workspace_id: str,
+        *,
+        principal_id: str,
+        tenant_id: str,
+        project_id: str = "",
+    ) -> WorkspaceAccessDecision:
+        with self._lock:
+            current = self._records.get(workspace_id)
+            if current is None:
+                return WorkspaceAccessDecision(
+                    allowed=False,
+                    workspace_id=workspace_id,
+                    principal_id=principal_id,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    reason="Workspace 不存在",
+                )
+            if tenant_id and current.tenant_id and tenant_id != current.tenant_id:
+                return WorkspaceAccessDecision(
+                    allowed=False,
+                    workspace_id=workspace_id,
+                    principal_id=principal_id,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    reason="Workspace tenant 不匹配",
+                )
+            if project_id:
+                allowed = (
+                    bool(current.project_id)
+                    and project_id == current.project_id
+                    and (
+                        not tenant_id
+                        or not current.tenant_id
+                        or tenant_id == current.tenant_id
+                    )
+                )
+                return WorkspaceAccessDecision(
+                    allowed=allowed,
+                    workspace_id=workspace_id,
+                    principal_id=principal_id,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    basis="tenant_project_scope" if allowed else "",
+                    reason="" if allowed else "Principal 不属于该 Project Workspace",
+                )
+            allowed = (
+                (not principal_id and not current.owner_principal_id)
+                or (
+                    bool(principal_id)
+                    and
+                    not current.owner_principal_id
+                    or principal_id == current.owner_principal_id
+                )
+            )
+            return WorkspaceAccessDecision(
+                allowed=allowed,
+                workspace_id=workspace_id,
+                principal_id=principal_id,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                basis="owner_principal" if allowed else "",
+                reason="" if allowed else "Workspace 不属于当前 Principal",
+            )
+
     def record_lease(self, lease: WorkspaceLease) -> ProjectWorkspace:
         with self._lock:
             current = self._require(lease.workspace_id)
+            decision = self.authorize(
+                lease.workspace_id,
+                principal_id=lease.principal_id,
+                tenant_id=current.tenant_id,
+                project_id=current.project_id,
+            )
+            if not decision.allowed:
+                raise ProjectWorkspaceStoreError(decision.reason)
             if (
                 current.lease_id
                 and current.lease_id != lease.lease_id
                 and current.status is ProjectWorkspaceStatus.ACTIVE
             ):
-                raise ProjectWorkspaceStoreError(
-                    "ProjectWorkspace 已被其他 Lease 独占: "
-                    f"{current.lease_id}")
+                same_session = (
+                    bool(lease.session_id)
+                    and lease.session_id == current.session_id
+                )
+                same_principal = (
+                    not lease.principal_id
+                    or not current.owner_principal_id
+                    or lease.principal_id == current.owner_principal_id
+                )
+                same_user_scope = (
+                    same_principal
+                    and not current.project_id
+                )
+                if not (same_session and same_principal or same_user_scope):
+                    raise ProjectWorkspaceStoreError(
+                        "ProjectWorkspace 已被其他 Lease 独占: "
+                        f"{current.lease_id}")
             updated = ProjectWorkspace(
                 workspace_id=current.workspace_id,
+                owner_principal_id=current.owner_principal_id,
                 tenant_id=current.tenant_id,
                 project_id=current.project_id,
                 session_id=current.session_id,
@@ -100,6 +201,7 @@ class LocalProjectWorkspaceStore:
         environment_id: str,
         snapshot: Mapping[str, object] | None = None,
         dependency_layer_id: str = "",
+        dependency_snapshot: DependencySnapshot | None = None,
         image_digest: str = "",
         service_refs: tuple[str, ...] = (),
         browser_state_ref: str = "",
@@ -119,11 +221,13 @@ class LocalProjectWorkspaceStore:
                     (snapshot or {}).get("backend") or ""),
                 image_digest=image_digest,
                 dependency_layer_id=dependency_layer_id,
+                dependency_snapshot=dependency_snapshot,
                 service_refs=service_refs,
                 browser_state_ref=browser_state_ref,
             )
             updated = ProjectWorkspace(
                 workspace_id=current.workspace_id,
+                owner_principal_id=current.owner_principal_id,
                 tenant_id=current.tenant_id,
                 project_id=current.project_id,
                 session_id=current.session_id,
@@ -148,11 +252,46 @@ class LocalProjectWorkspaceStore:
                 return None
             updated = ProjectWorkspace(
                 workspace_id=current.workspace_id,
+                owner_principal_id=current.owner_principal_id,
                 tenant_id=current.tenant_id,
                 project_id=current.project_id,
                 session_id=current.session_id,
                 generation=current.generation,
                 status=ProjectWorkspaceStatus.IDLE,
+                latest_environment_id=current.latest_environment_id,
+                latest_continuation=current.latest_continuation,
+                retention=current.retention,
+                lease_id="",
+                created_at=current.created_at,
+                updated_at=time.time(),
+                metadata=dict(current.metadata),
+            )
+            self._records[workspace_id] = updated
+            self._save()
+            return updated
+
+    def list_records(self) -> tuple[ProjectWorkspace, ...]:
+        with self._lock:
+            return tuple(
+                sorted(self._records.values(), key=lambda item: item.workspace_id)
+            )
+
+    def archive(self, workspace_id: str) -> ProjectWorkspace | None:
+        with self._lock:
+            current = self._records.get(workspace_id)
+            if current is None:
+                return None
+            if current.lease_id:
+                raise ProjectWorkspaceStoreError(
+                    "不能归档仍有 Lease 的 ProjectWorkspace")
+            updated = ProjectWorkspace(
+                workspace_id=current.workspace_id,
+                owner_principal_id=current.owner_principal_id,
+                tenant_id=current.tenant_id,
+                project_id=current.project_id,
+                session_id=current.session_id,
+                generation=current.generation,
+                status=ProjectWorkspaceStatus.ARCHIVED,
                 latest_environment_id=current.latest_environment_id,
                 latest_continuation=current.latest_continuation,
                 retention=current.retention,

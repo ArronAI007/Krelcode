@@ -13,6 +13,14 @@ from .project_workspace_store import (
     LocalProjectWorkspaceStore,
     ProjectWorkspaceStoreError,
 )
+from .session_affinity_store import (
+    LocalSessionAffinityStore,
+    SessionAffinityStoreError,
+)
+from .workspace_retention import (
+    WorkspaceRetentionPolicy,
+    WorkspaceRetentionReaper,
+)
 from .state_store import (
     LocalTransactionalStateStore,
     LocalStateStore,
@@ -41,6 +49,10 @@ __all__ = [
     "LocalStateStore",
     "LocalProjectWorkspaceStore",
     "ProjectWorkspaceStoreError",
+    "LocalSessionAffinityStore",
+    "SessionAffinityStoreError",
+    "WorkspaceRetentionPolicy",
+    "WorkspaceRetentionReaper",
     "StateCommitError",
     "StateIntegrityError",
     "StateStoreError",

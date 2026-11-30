@@ -6,7 +6,15 @@ import asyncio
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from krelcode.agent.turn.runtime_environment_query import EnvironmentQueryMixin
+from krelcode.agent.turn.runtime_environment_query import _restore_expectation
+from krelcode.contracts.environment import (
+    EnvironmentCapabilities,
+    EnvironmentInstance,
+    EnvironmentState,
+)
 from krelcode.contracts.environment_models import (
     CleanupMode,
     CleanupPolicy,
@@ -22,10 +30,28 @@ from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from krelcode.runtime.environment.pool import EnvironmentPool
 from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
+from krelcode.runtime.environment.mounts import (
+    WorkspaceMountError,
+    apply_workspace_mounts,
+)
+from krelcode.storage.workspace_retention import (
+    WorkspaceRetentionPolicy,
+    WorkspaceRetentionReaper,
+)
 from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
+from krelcode.storage.session_affinity_store import LocalSessionAffinityStore
 from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.contracts.workspace_runtime import WorkspaceLease
+from krelcode.contracts.workspace_runtime import (
+    ProjectWorkspace,
+    SessionAffinity,
+    WorkspaceLease,
+    WorkspaceMountMode,
+    WorkspaceMountPolicy,
+    WorkspaceMountStrategy,
+    WorkspaceContinuation,
+    workspace_id_for_scope,
+)
 
 
 def _contract() -> EnvironmentContract:
@@ -231,3 +257,141 @@ def test_waiting_suspends_and_resumes_project_workspace(
         return value
 
     assert asyncio.run(scenario()) == "waiting"
+
+
+def test_session_affinity_persists_active_mapping(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.json"
+    store = LocalSessionAffinityStore(path)
+    store.put(SessionAffinity(
+        session_id="session-affinity",
+        workspace_id="workspace-affinity",
+        principal_id="principal-1",
+        tenant_id="tenant-1",
+        project_id="project-1",
+        active_environment_id="env-1",
+        active_environment_lease_id="lease-env",
+        active_workspace_lease_id="lease-ws",
+        current_generation=3,
+        current_snapshot_id="snap-3",
+    ))
+    reloaded = LocalSessionAffinityStore(path).get("session-affinity")
+
+    assert reloaded is not None
+    assert reloaded.workspace_id == "workspace-affinity"
+    assert reloaded.current_generation == 3
+    assert reloaded.active_environment_id == "env-1"
+
+
+def test_workspace_mount_policy_copies_with_principal_authorization(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "external-data"
+    source.mkdir()
+    (source / "data.csv").write_text("value\n1\n")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    instance = EnvironmentInstance(
+        instance_id="env-mount",
+        contract_digest="digest",
+        kind=EnvironmentKind.ISOLATED_WORKSPACE,
+        state=EnvironmentState.READY,
+        workspace_root=str(workspace),
+        backend="static",
+        capabilities=EnvironmentCapabilities(
+            backend="static",
+            kind=EnvironmentKind.ISOLATED_WORKSPACE,
+        ),
+    )
+    policy = WorkspaceMountPolicy(
+        mount_id="mount-data",
+        source=str(source),
+        target="inputs/data",
+        mode=WorkspaceMountMode.READ_ONLY,
+        strategy=WorkspaceMountStrategy.COPY,
+        owner_principal_id="principal-1",
+    )
+    results = apply_workspace_mounts(
+        instance,
+        (policy,),
+        principal_id="principal-1",
+        tenant_id="",
+        project_id="",
+    )
+
+    assert results[0].mounted
+    assert (workspace / "inputs/data/data.csv").read_text() == "value\n1\n"
+    try:
+        apply_workspace_mounts(
+            instance,
+            (policy,),
+            principal_id="principal-2",
+            tenant_id="",
+            project_id="",
+        )
+    except WorkspaceMountError as exc:
+        assert "不属于" in str(exc)
+    else:
+        raise AssertionError("未授权 Principal 不应挂载 Workspace")
+
+
+def test_workspace_id_is_stable_across_environment_revisions() -> None:
+    first = workspace_id_for_scope(
+        tenant_id="tenant-1",
+        project_id="project-1",
+        session_id="session-1",
+        principal_id="principal-1",
+        contract_digest="revision-1",
+    )
+    second = workspace_id_for_scope(
+        tenant_id="tenant-1",
+        project_id="project-1",
+        session_id="session-2",
+        principal_id="principal-1",
+        contract_digest="revision-2",
+    )
+
+    assert first == second
+
+
+def test_restore_expectation_rejects_missing_snapshot() -> None:
+    workspace = ProjectWorkspace(
+        workspace_id="workspace-restore",
+        generation=2,
+        latest_continuation=WorkspaceContinuation(
+            workspace_id="workspace-restore",
+            generation=2,
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="Snapshot"):
+        _restore_expectation(
+            workspace,
+            workspace.latest_continuation,
+            {},
+        )
+
+
+def test_workspace_retention_archives_idle_task_workspace(
+    tmp_path: Path,
+) -> None:
+    store = LocalProjectWorkspaceStore(tmp_path / "workspaces.json")
+    store.get_or_create(
+        "workspace-retention",
+        principal_id="principal-1",
+        retention="task",
+    )
+    store.record_completion(
+        "workspace-retention",
+        environment_id="env-1",
+    )
+    reaper = WorkspaceRetentionReaper(
+        store,
+        policy=WorkspaceRetentionPolicy(task_ttl_seconds=1),
+    )
+
+    archived = reaper.reap(now=10**12)
+
+    assert archived == ("workspace-retention",)
+    workspace = store.get("workspace-retention")
+    assert workspace is not None
+    assert workspace.status.value == "archived"

@@ -64,6 +64,7 @@ from ...runtime.environment.events import (
     EnvironmentEventRecorder,
 )
 from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from ...runtime.environment.mounts import LocalWorkspaceMountAdapter
 from ...session.memory import MemoryStore
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
@@ -74,6 +75,8 @@ from ...safety.sandbox import ExecutionSandbox, SandboxError
 from ...safety.credentials import LocalCredentialBroker
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
+from ...storage.session_affinity_store import LocalSessionAffinityStore
+from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
@@ -339,6 +342,18 @@ async def build_core_services(
                         )
                         if environment_config.get(key) not in (None, "")
                     },
+                    **{
+                        key: environment_config[key]
+                        for key in (
+                            "workspace_mounts",
+                            "restore_required_files",
+                            "dependency_snapshot",
+                            "dependency_layer_id",
+                            "image_digest",
+                            "available_dependencies",
+                        )
+                        if key in environment_config
+                    },
                 },
             )
         sandbox_binding = replace(
@@ -596,8 +611,20 @@ async def build_core_services(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "index.json"
     )
+    runtime.affinity_store = LocalSessionAffinityStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "workspaces" / "sessions.json"
+    )
+    workspace_retention_reaper = WorkspaceRetentionReaper(
+        runtime.workspace_store,
+        interval_seconds=3600.0,
+        log=context.note,
+    )
+    runtime.workspace_retention_reaper = workspace_retention_reaper
+    runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
 
     async def close_environment_runtime() -> None:
+        await workspace_retention_reaper.stop()
         await environment_reaper.stop()
         await environment_pool.close()
 
@@ -606,6 +633,7 @@ async def build_core_services(
         close_environment_runtime,
     ))
     await environment_reaper.start()
+    await workspace_retention_reaper.start()
     return CoreServices(
         loop=loop,
         subagents=subagents,

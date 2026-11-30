@@ -37,6 +37,8 @@ from ...session.interactions import UserInputBroker
 from ...safety.credentials import LocalCredentialBroker
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
+from ...storage.session_affinity_store import LocalSessionAffinityStore
+from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...runtime.environment.events import (
     EnvironmentAuditLog,
     EnvironmentBusEventSink,
@@ -44,6 +46,7 @@ from ...runtime.environment.events import (
     EnvironmentEventRecorder,
 )
 from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
+from ...runtime.environment.mounts import LocalWorkspaceMountAdapter
 from ...ui.approval import ApprovalBroker
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
@@ -203,6 +206,18 @@ async def build_daemon_agent_runtime(
                         )
                         if environment_config.get(key) not in (None, "")
                     },
+                    **{
+                        key: environment_config[key]
+                        for key in (
+                            "workspace_mounts",
+                            "restore_required_files",
+                            "dependency_snapshot",
+                            "dependency_layer_id",
+                            "image_digest",
+                            "available_dependencies",
+                        )
+                        if key in environment_config
+                    },
                 },
             )
         sandbox_binding = replace(
@@ -336,8 +351,20 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "index.json"
     )
+    agent_runtime.affinity_store = LocalSessionAffinityStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "workspaces" / "sessions.json"
+    )
+    workspace_retention_reaper = WorkspaceRetentionReaper(
+        agent_runtime.workspace_store,
+        interval_seconds=3600.0,
+        log=request.log,
+    )
+    agent_runtime.workspace_retention_reaper = workspace_retention_reaper
+    agent_runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
 
     async def close_environment_runtime() -> None:
+        await workspace_retention_reaper.stop()
         await environment_reaper.stop()
         await environment_pool.close()
 
@@ -346,6 +373,7 @@ async def build_daemon_agent_runtime(
         close_environment_runtime,
     ))
     await environment_reaper.start()
+    await workspace_retention_reaper.start()
     return DaemonAgentRuntime(
         task_runtime=task_runtime,
         resources=resources,

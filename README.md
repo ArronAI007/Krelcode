@@ -73,6 +73,9 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - Project Workspace 索引将工作区与具体 Environment 实例分离；Code/AIO 任务
   可在 Waiting 时 Snapshot 并释放计算资源，恢复时重新创建 Environment 并接回
   同一工作区。
+- SessionAffinity 索引记录 Session 到 Workspace/Environment 的当前映射；
+  WorkspaceMountPolicy 对租户、项目、Principal、来源 Digest 和只读模式做校验，
+  恢复缺少 Snapshot、Manifest、挂载或依赖层时 fail-closed。
 - 支持本地审计记录、企业策略和 OIDC 单点登录。
 
 ## 安装

@@ -393,9 +393,25 @@ template = "local"                   # local | shell | code | aio
 # workspace_id = "workspace-..."     # 显式复用同一持久 Workspace
 # tenant_id = "tenant-..."            # 多租户隔离
 # retention = "project"               # project | session | task
+# restore_required_files = ["inputs/requirements.csv"]
 pool_max_idle_per_contract = 2       # 每个 Contract 最多保留的空闲 Environment
 pool_idle_ttl_seconds = 300          # 空闲 Environment 的复用 TTL
 reaper_interval_seconds = 30         # 后台回收空闲 Environment 的检查间隔
+#
+# [[environment.workspace_mounts]]
+# mount_id = "project-data"
+# source = "/srv/project-data"
+# target = "inputs/project"
+# mode = "ro"
+# strategy = "copy"
+# owner_principal_id = "user-1"
+#
+# [environment.dependency_snapshot]
+# snapshot_id = "deps-v1"
+# image_digest = "sha256:..."
+# package_manager = "uv"
+# lockfile_refs = ["uv.lock"]
+# validation_commands = ["uv run pytest -q"]
 
 `strict_contract=true` 时，Environment 的挂载、网络、Secret、GPU、资源上限和
 池化能力必须由后端明确声明；缺项会在创建前失败。任务结束时先转存

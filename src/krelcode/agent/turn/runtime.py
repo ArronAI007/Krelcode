@@ -128,6 +128,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         environment_pool: Optional[object] = None,
         environment_reaper: Optional[object] = None,
         workspace_store: Optional[ProjectWorkspaceStorePort] = None,
+        affinity_store: Optional[object] = None,
+        workspace_retention_reaper: Optional[object] = None,
+        workspace_mount_port: Optional[object] = None,
         approval_resolver: Optional[
             Callable[[str, str, str], bool]
         ] = None,
@@ -167,11 +170,15 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             sandbox_binding=sandbox_binding,
             continuation=continuation,
         )
+        self.runtime_identity = runtime_identity or RuntimeIdentity()
         self.environment_runtime = environment_runtime
         self.environment_lifecycle = environment_lifecycle
         self.environment_pool = environment_pool
         self.environment_reaper = environment_reaper
         self.workspace_store = workspace_store
+        self.affinity_store = affinity_store
+        self.workspace_retention_reaper = workspace_retention_reaper
+        self.workspace_mount_port = workspace_mount_port
         self.sandbox_binding = sandbox_binding
         self.approval_resolver = approval_resolver
         self.user_input_resolver = user_input_resolver
