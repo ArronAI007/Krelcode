@@ -29,6 +29,7 @@ from ..core.events import EventBus
 from ..core.messages import ImageRef, SteeringInput
 from .application import ApplicationRequest, TaskBudget
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
+from .isolation import TaskCapabilityGrant
 from .environment import EnvironmentInstance
 from .runtime_release import (
     RUNTIME_RELEASE_SCHEMA_VERSION,
@@ -253,6 +254,7 @@ class RuntimeTaskState:
     reset_generation: int = 0
     responsibility_manifest: Optional[RuntimeResponsibilityManifest] = None
     execution_topology: Optional[ExecutionTopology] = None
+    capability_grant: Optional[TaskCapabilityGrant] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RuntimeTaskStatus(self.status))
@@ -344,6 +346,7 @@ class RuntimeTask:
     reset_generation: int = 0
     responsibility_manifest: Optional[RuntimeResponsibilityManifest] = None
     execution_topology: Optional[ExecutionTopology] = None
+    capability_grant: Optional[TaskCapabilityGrant] = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -788,6 +791,7 @@ class RuntimeSnapshot:
     dependency_lock_digest: str = ""
     base_snapshot_id: str = ""
     reset_generation: int = 0
+    capability_grant: Optional[TaskCapabilityGrant] = None
     execution_fence_validator: Optional[
         Callable[[str, int, str, str], bool]
     ] = dataclass_field(default=None, repr=False, compare=False)

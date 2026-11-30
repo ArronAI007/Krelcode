@@ -25,6 +25,7 @@ from .runtime import (
     RuntimeTaskStatus,
 )
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
+from .isolation import TaskCapabilityGrant
 from .task_lifecycle import (
     TaskCancelMode,
     TaskContinuation,
@@ -431,6 +432,9 @@ def _task_state_to_dict(state: RuntimeTaskState) -> dict[str, object]:
         "execution_topology": (
             state.execution_topology.to_dict()
             if state.execution_topology is not None else None),
+        "capability_grant": (
+            state.capability_grant.to_dict()
+            if state.capability_grant is not None else None),
     }
 
 
@@ -573,6 +577,8 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
             raw.get("responsibility_manifest")),
         execution_topology=_topology_from_mapping(
             raw.get("execution_topology")),
+        capability_grant=_grant_from_mapping(
+            raw.get("capability_grant")),
     )
 
 
@@ -684,6 +690,15 @@ def _topology_from_mapping(raw: object) -> Optional[ExecutionTopology]:
         return None
     try:
         return ExecutionTopology.from_mapping(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _grant_from_mapping(raw: object) -> Optional[TaskCapabilityGrant]:
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return TaskCapabilityGrant.from_mapping(raw)
     except (TypeError, ValueError):
         return None
 

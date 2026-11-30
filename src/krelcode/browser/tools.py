@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict
+from urllib.parse import urlparse
 
 from ..core.redact import redact_obvious_secrets
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
@@ -29,6 +30,38 @@ class _BrowserTool:
             content=f"{prefix}: {redact_obvious_secrets(str(exc))}",
             is_error=True,
         )
+
+    def _grant_error(
+        self,
+        ctx: ToolContext,
+        url: str = "",
+    ) -> ToolResult | None:
+        grant = ctx.runtime.capability_grant
+        if grant is None:
+            return None
+        if not grant.browser:
+            return ToolResult(
+                content="Task Capability Grant 未允许 Browser",
+                is_error=True,
+                data={"capability_grant_denied": True},
+            )
+        domain = (urlparse(url).hostname or "").lower().rstrip(".")
+        if url and (
+            not grant.network_domains
+            or not any(
+                _domain_matches(domain, item)
+                for item in grant.network_domains
+            )
+        ):
+            return ToolResult(
+                content=(
+                    "Task Capability Grant 未允许浏览器访问域名: "
+                    + domain
+                ),
+                is_error=True,
+                data={"capability_grant_denied": True},
+            )
+        return None
 
 
 class BrowserOpenTool(_BrowserTool):
@@ -87,6 +120,9 @@ succeeded when the backend reports that it is unsupported.
         raw_url = str(args.get("url") or "").strip()
         if not raw_url:
             return ToolResult(content="url 不能为空", is_error=True)
+        denied = self._grant_error(ctx, raw_url)
+        if denied is not None:
+            return denied
         try:
             page = await self.runtime.open(
                 raw_url,
@@ -626,6 +662,14 @@ def _page_result(
             ],
         },
     )
+
+
+def _domain_matches(domain: str, allowed: str) -> bool:
+    pattern = str(allowed or "").lower().rstrip(".")
+    if pattern.startswith("*."):
+        suffix = pattern[2:]
+        return domain == suffix or domain.endswith("." + suffix)
+    return domain == pattern
 
 
 def _snapshot_limit(value: Any, default: int) -> int:

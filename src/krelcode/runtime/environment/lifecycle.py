@@ -27,6 +27,8 @@ from ...contracts.environment_runtime import (
     EnvironmentLease,
     EnvironmentLoadProfile,
 )
+from ...contracts.isolation import TaskCapabilityGrant
+from ...contracts.egress import EgressProxyPort
 from .artifacts import EnvironmentArtifactTransfer
 from .conformance import EnvironmentContractConformance
 from .events import EnvironmentEventRecorder
@@ -42,6 +44,22 @@ class EnvironmentLifecycleError(RuntimeError):
     pass
 
 
+def _capability_grant(
+    contract: EnvironmentContract,
+    metadata: Optional[Mapping[str, object]] = None,
+) -> TaskCapabilityGrant | None:
+    raw = (
+        (metadata or {}).get("capability_grant")
+        or contract.metadata.get("capability_grant")
+    )
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return TaskCapabilityGrant.from_mapping(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 class EnvironmentLifecycleDriver:
     def __init__(
         self,
@@ -49,6 +67,7 @@ class EnvironmentLifecycleDriver:
         *,
         artifact_store: Optional[ArtifactStorePort] = None,
         credential_broker: Optional[CredentialBrokerPort] = None,
+        egress_proxy: Optional[EgressProxyPort] = None,
         event_recorder: Optional[EnvironmentEventRecorder] = None,
         artifact_policy: Optional[ArtifactTransferPolicy] = None,
         strict_contract: bool = True,
@@ -57,6 +76,7 @@ class EnvironmentLifecycleDriver:
     ) -> None:
         self.provisioner = provisioner
         self.credential_broker = credential_broker
+        self.egress_proxy = egress_proxy
         self.events = event_recorder or EnvironmentEventRecorder(None)
         self.artifact_transfer = EnvironmentArtifactTransfer(artifact_store)
         self.artifact_policy = artifact_policy or ArtifactTransferPolicy()
@@ -88,11 +108,17 @@ class EnvironmentLifecycleDriver:
                 workspace_root=self.workspace_root,
                 deployment_mode=strategy,
                 load_profile=profile,
+                fail_closed=self.strict_contract,
+                capability_grant=_capability_grant(contract, metadata),
             )
             if self.strict_contract and not report.allowed:
                 raise EnvironmentLifecycleError(
                     "Environment Contract 不满足执行后端: "
                     + "; ".join(report.errors))
+            metadata = {
+                **dict(metadata or {}),
+                "isolation_conformance": report.to_dict(),
+            }
         instance = await self.provisioner.create(EnvironmentCreateRequest(
             contract=contract,
             task_id=task_id,
@@ -103,13 +129,37 @@ class EnvironmentLifecycleDriver:
                 **dict(metadata or {}),
             },
         ))
+        egress_grant = None
+        if (
+            self.egress_proxy is not None
+            and contract.network.allowed_domains
+        ):
+            egress_grant = self.egress_proxy.issue(
+                task_id=task_id,
+                tenant_id=str((metadata or {}).get("tenant_id") or ""),
+                environment_id=instance.instance_id,
+                allowed_domains=contract.network.allowed_domains,
+                ttl_seconds=int(
+                    contract.timeout_seconds or 300),
+            )
+            update = getattr(self.provisioner, "update_metadata", None)
+            if callable(update):
+                instance = await update(
+                    instance.instance_id,
+                    {"egress_proxy_grant": egress_grant.to_dict()},
+                )
+            metadata = {
+                **dict(metadata or {}),
+                "egress_proxy_grant": egress_grant.to_dict(),
+            }
         trace_detail = {
             key: (metadata or {}).get(key)
             for key in (
                 "template_id", "template_version", "template_digest",
                 "dependency_lock_digest", "base_snapshot_id",
                 "base_snapshot_digest", "reset_generation",
-                "reuse_ticket",
+                "reuse_ticket", "isolation_conformance",
+                "egress_proxy_grant",
             )
             if (metadata or {}).get(key) not in (None, "")
         }
@@ -173,6 +223,7 @@ class EnvironmentLifecycleDriver:
             deployment_mode=profile,
             deployment_strategy=strategy,
             expires_at=instance.expires_at,
+            metadata=metadata or {},
         )
 
     async def bind_environment(self, instance: EnvironmentInstance) -> None:
@@ -381,7 +432,24 @@ class EnvironmentLifecycleDriver:
                 detail={"success": success},
             )
         secrets_revoked = self._revoke_credentials(instance.instance_id)
+        network_rules_cleared = True
+        if self.egress_proxy is not None:
+            self.egress_proxy.revoke_environment(instance.instance_id)
+            network_rules_cleared = True
         evidence = dict(cleanup_evidence or {})
+        conformance = lease.metadata.get("isolation_conformance")
+        isolation_attestation_digest = ""
+        runtime_profile_digest = ""
+        if isinstance(conformance, Mapping):
+            attestation = conformance.get("isolation_attestation")
+            isolation_manifest_value = conformance.get(
+                "isolation_manifest")
+            if isinstance(attestation, Mapping):
+                isolation_attestation_digest = str(
+                    attestation.get("digest") or "")
+            if isinstance(isolation_manifest_value, Mapping):
+                runtime_profile_digest = str(
+                    isolation_manifest_value.get("digest") or "")
         workspace_manifest_valid = (
             bool(workspace_verification.get("allowed"))
             if lease.contract.workspace.enabled else True
@@ -409,6 +477,22 @@ class EnvironmentLifecycleDriver:
                 "workspace_manifest_valid": workspace_manifest_valid,
                 "readiness_passed": bool(
                     evidence.get("readiness_passed", False)),
+                "mounts_unmounted": bool(
+                    evidence.get("mounts_unmounted", True)),
+                "network_rules_cleared": bool(
+                    evidence.get(
+                        "network_rules_cleared", network_rules_cleared)),
+                "browser_state_cleared": bool(
+                    evidence.get("browser_state_cleared", True)),
+                "credentials_rebound": bool(
+                    evidence.get("credentials_rebound", secrets_revoked)),
+                "user_data_absent": bool(
+                    evidence.get("user_data_absent", False)),
+                "shared_cache_sanitized": bool(
+                    evidence.get("shared_cache_sanitized", True)),
+                "isolation_attestation_digest": (
+                    isolation_attestation_digest),
+                "runtime_profile_digest": runtime_profile_digest,
                 "workspace_reset_digest": str(
                     evidence.get("workspace_reset_digest") or ""),
                 "cleanup_errors": cleanup_errors,

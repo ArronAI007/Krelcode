@@ -213,6 +213,11 @@ def test_prewarm_pool_replenishes_and_serves_unbound_environment(
     async def scenario() -> tuple[str, bool, dict[str, object]]:
         created = await pool.replenish_prewarm()
         assert len(created) == 1
+        prewarm_instance = provisioner.inspect(created[0])
+        assert not prewarm_instance.metadata.get("tenant_id")
+        assert not prewarm_instance.metadata.get("workspace_id")
+        assert not prewarm_instance.metadata.get("capability_grant")
+        assert not prewarm_instance.metadata.get("egress_proxy_grant")
         workspace_store = LocalProjectWorkspaceStore(
             tmp_path / "workspaces.json")
         workspace_store.get_or_create(

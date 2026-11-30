@@ -134,6 +134,14 @@ class LocalCredentialBroker(CredentialBrokerPort):
                     pass
         return revoked
 
+    def rebind_environment(
+        self,
+        previous_environment_id: str,
+        next_environment_id: str,
+    ) -> tuple[str, ...]:
+        del next_environment_id
+        return self.revoke_environment(previous_environment_id)
+
 
 __all__ = [
     "CredentialBrokerError",

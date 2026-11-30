@@ -23,6 +23,17 @@ from .templates import (
     build_task_environment_contract,
 )
 from .lifecycle import EnvironmentLifecycleDriver, EnvironmentLifecycleError
+from .isolation import (
+    attest_isolation,
+    isolation_manifest_for_capabilities,
+    isolation_required_errors,
+    validate_capability_grant,
+)
+from .isolation_conformance import (
+    DEFAULT_ISOLATION_CASES,
+    IsolationConformanceSuite,
+)
+from .microvm import RemoteMicroVMEnvironmentProvisioner
 from .pool import EnvironmentPool
 from .resources import (
     EnvironmentResourceRegistry,
@@ -45,6 +56,8 @@ __all__ = [
     "EnvironmentEventRecorder",
     "EnvironmentLifecycleDriver",
     "EnvironmentLifecycleError",
+    "DEFAULT_ISOLATION_CASES",
+    "IsolationConformanceSuite",
     "EnvironmentIdleReaper",
     "EnvironmentPool",
     "EnvironmentPoolMetrics",
@@ -53,6 +66,11 @@ __all__ = [
     "EnvironmentResourceRegistry",
     "EnvironmentTemplateName",
     "LocalEnvironmentProvisioner",
+    "RemoteMicroVMEnvironmentProvisioner",
+    "attest_isolation",
+    "isolation_manifest_for_capabilities",
+    "isolation_required_errors",
+    "validate_capability_grant",
     "TaskWorkspaceVerification",
     "build_task_environment_contract",
     "build_task_workspace_manifest",

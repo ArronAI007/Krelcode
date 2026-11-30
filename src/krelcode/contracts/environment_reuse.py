@@ -172,6 +172,14 @@ class EnvironmentCleanupCertificate:
     external_state_reset: bool = False
     workspace_manifest_valid: bool = False
     readiness_passed: bool = False
+    mounts_unmounted: bool = False
+    network_rules_cleared: bool = False
+    browser_state_cleared: bool = False
+    credentials_rebound: bool = False
+    user_data_absent: bool = False
+    shared_cache_sanitized: bool = False
+    isolation_attestation_digest: str = ""
+    runtime_profile_digest: str = ""
     unconfirmed_side_effects: tuple[str, ...] = ()
     cleanup_errors: tuple[str, ...] = ()
     issued_at: float = field(default_factory=time.time)
@@ -192,7 +200,8 @@ class EnvironmentCleanupCertificate:
             "template_version", "template_digest", "workspace_id",
             "task_id", "dependency_lock_digest",
             "workspace_reset_digest", "base_snapshot_id",
-            "base_snapshot_digest",
+            "base_snapshot_digest", "isolation_attestation_digest",
+            "runtime_profile_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -206,6 +215,9 @@ class EnvironmentCleanupCertificate:
             "processes_closed", "secrets_revoked",
             "artifacts_transferred", "external_state_reset",
             "workspace_manifest_valid", "readiness_passed",
+            "mounts_unmounted", "network_rules_cleared",
+            "browser_state_cleared", "credentials_rebound",
+            "user_data_absent", "shared_cache_sanitized",
         ):
             object.__setattr__(
                 self, name, bool(getattr(self, name)))
@@ -256,6 +268,12 @@ class EnvironmentCleanupCertificate:
             and self.external_state_reset
             and self.workspace_manifest_valid
             and self.readiness_passed
+            and self.mounts_unmounted
+            and self.network_rules_cleared
+            and self.browser_state_cleared
+            and self.credentials_rebound
+            and self.user_data_absent
+            and self.shared_cache_sanitized
             and bool(self.workspace_reset_digest)
         )
 
@@ -279,6 +297,15 @@ class EnvironmentCleanupCertificate:
             "external_state_reset": self.external_state_reset,
             "workspace_manifest_valid": self.workspace_manifest_valid,
             "readiness_passed": self.readiness_passed,
+            "mounts_unmounted": self.mounts_unmounted,
+            "network_rules_cleared": self.network_rules_cleared,
+            "browser_state_cleared": self.browser_state_cleared,
+            "credentials_rebound": self.credentials_rebound,
+            "user_data_absent": self.user_data_absent,
+            "shared_cache_sanitized": self.shared_cache_sanitized,
+            "isolation_attestation_digest": (
+                self.isolation_attestation_digest),
+            "runtime_profile_digest": self.runtime_profile_digest,
             "unconfirmed_side_effects": list(
                 self.unconfirmed_side_effects),
             "reusable": self.reusable,

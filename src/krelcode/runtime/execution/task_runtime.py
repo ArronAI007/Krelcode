@@ -37,8 +37,10 @@ from krelcode.contracts.capacity import (
     TaskReadyTimeline,
 )
 from krelcode.contracts.architecture import ExecutionLocation
+from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.execution_fence import ExecutionFencePort
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
+from krelcode.contracts.environment_models import MountMode, NetworkMode
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.task_lifecycle import (
     SideEffectStatus,
@@ -764,6 +766,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     dependency_lock_digest=state.dependency_lock_digest,
                     base_snapshot_id=state.base_snapshot_id,
                     reset_generation=state.reset_generation,
+                    capability_grant=state.capability_grant,
                 )
                 try:
                     if effective_task.sandbox.environment is None:
@@ -958,6 +961,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             reset_generation=task.reset_generation,
             responsibility_manifest=task.responsibility_manifest,
             execution_topology=task.execution_topology,
+            capability_grant=(
+                task.capability_grant
+                or _capability_grant_for_task(task_id, task)
+            ),
             updated_at=now,
         )
 
@@ -1309,6 +1316,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             "execution_topology_digest": (
                 state.execution_topology.digest
                 if state.execution_topology is not None else ""),
+            "capability_grant_digest": (
+                state.capability_grant.digest
+                if state.capability_grant is not None else ""),
             "harness_location": (
                 ExecutionLocation(
                     state.execution_topology.harness_location).value
@@ -1356,6 +1366,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     "execution_topology_digest": (
                         state.execution_topology.digest
                         if state.execution_topology is not None else ""),
+                    "capability_grant_digest": (
+                        state.capability_grant.digest
+                        if state.capability_grant is not None else ""),
                     "execution_epoch": state.execution_epoch,
                     "fence_token": state.fence_token,
                     **dict(payload),
@@ -1582,6 +1595,66 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 },
             )
         return True
+
+
+def _capability_grant_for_task(
+    task_id: str,
+    task: RuntimeTask,
+) -> TaskCapabilityGrant | None:
+    contract = task.sandbox.environment
+    if contract is None:
+        return None
+    required_features = contract.metadata.get("required_features", ())
+    features = {
+        str(item) for item in required_features
+        if str(item).strip()
+    } if isinstance(
+        required_features, (list, tuple, set, frozenset)
+    ) else set()
+    devices = contract.metadata.get("required_devices", ())
+    return TaskCapabilityGrant(
+        grant_id="",
+        task_id=task_id,
+        tenant_id=task.identity.tenant_id,
+        network_domains=contract.network.allowed_domains,
+        mount_ids=tuple(
+            str(item.metadata.get("mount_id") or item.target)
+            for item in contract.mounts
+        ),
+        secret_names=tuple(item.name for item in contract.secrets),
+        package_install=bool(contract.packages),
+        browser="browser" in features,
+        devices=(
+            tuple(str(item) for item in devices)
+            if isinstance(devices, (list, tuple, set, frozenset))
+            else ()
+        ),
+        read_roots=(
+            str(task.sandbox.metadata.get("workspace_root") or ""),
+        ),
+        write_roots=tuple(
+            item.target for item in contract.mounts
+            if MountMode(item.mode) is MountMode.READ_WRITE
+        ),
+        require_network_enforcement=bool(
+            contract.network.require_enforcement
+            or contract.metadata.get("require_network_enforcement")
+            or NetworkMode(contract.network.mode) is NetworkMode.DENY
+        ),
+        require_domain_acl_enforcement=bool(
+            contract.metadata.get("require_domain_acl_enforcement")
+            or (
+                NetworkMode(contract.network.mode) is NetworkMode.ALLOWLIST
+                and contract.network.require_enforcement
+            )
+        ),
+        require_secret_isolation=bool(
+            contract.secrets
+            or contract.metadata.get("require_secret_isolation")
+        ),
+        require_minimum_isolation=str(
+            contract.metadata.get("minimum_isolation") or ""),
+    )
 
 
 __all__ = ["LocalRuntimeTaskHandle", "LocalTaskRuntime", "RUNTIME_TASK_STATE_VERSION", "RuntimeTaskTimeout"]

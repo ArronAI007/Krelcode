@@ -18,6 +18,7 @@ from typing import Iterable, List, Mapping, Optional, Sequence, cast
 
 from ..contracts.governance import SandboxResourceLimits
 from ..contracts.environment import EnvironmentCapabilities, EnvironmentContract
+from ..contracts.isolation import TaskCapabilityGrant
 from .environment import scrub_environment
 from .sandbox_environment import (
     sandbox_environment_capabilities,
@@ -234,6 +235,7 @@ class ExecutionSandbox:
         cwd: Path,
         *,
         permission_profile: SandboxPermissionProfile | str | None = None,
+        capability_grant: TaskCapabilityGrant | None = None,
     ) -> Optional[str]:
         """返回硬性违规原因；None 表示可交给隔离后端执行。"""
         try:
@@ -241,6 +243,10 @@ class ExecutionSandbox:
                 command, permission_profile)
         except SandboxError as exc:
             return str(exc)
+        grant_violation = _capability_grant_violation(
+            command, Path(cwd), capability_grant)
+        if grant_violation:
+            return grant_violation
         extra_roots = (
             self._install_roots_for_command(command)
             if profile is SandboxPermissionProfile.USER_INSTALL
@@ -296,8 +302,13 @@ class ExecutionSandbox:
         *,
         permission_profile: SandboxPermissionProfile | str | None = None,
         extra_env: Optional[Mapping[str, str]] = None,
+        capability_grant: TaskCapabilityGrant | None = None,
     ) -> SandboxedCommand:
         profile = self.resolve_permission_profile(command, permission_profile)
+        grant_violation = _capability_grant_violation(
+            command, Path(cwd), capability_grant)
+        if grant_violation:
+            raise SandboxError(grant_violation)
         egress_violation = self.runtime_policy.egress_violation(command)
         network_allowed = self._network_allowed(
             command,
@@ -769,6 +780,47 @@ def _probe_bubblewrap(executable: str) -> bool:
 
 def _seatbelt_quote(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _capability_grant_violation(
+    command: str,
+    cwd: Path,
+    grant: TaskCapabilityGrant | None,
+) -> str:
+    if grant is None:
+        return ""
+    if grant.expired:
+        return "Task Capability Grant 已过期"
+    lowered = str(command or "").lower()
+    install_markers = (
+        "pip install", "pip3 install", "npm install", "npm i ",
+        "pnpm add", "yarn add", "apt-get install", "apk add",
+        "brew install", "cargo install", "go install",
+    )
+    if any(marker in lowered for marker in install_markers) and (
+        not grant.package_install
+    ):
+        return "Task Capability Grant 未允许 Package Install"
+    network_markers = (
+        "curl ", "wget ", "http://", "https://", "git clone ",
+        "npm install", "pip install", "cargo install",
+    )
+    if any(marker in lowered for marker in network_markers) and (
+        not grant.network_domains
+    ):
+        return "Task Capability Grant 未允许网络访问"
+    if grant.write_roots:
+        cwd_resolved = Path(cwd).resolve()
+        roots = [
+            Path(item).expanduser().resolve()
+            for item in grant.write_roots
+        ]
+        if not any(
+            cwd_resolved == root or cwd_resolved.is_relative_to(root)
+            for root in roots
+        ):
+            return "cwd 超出 Task Capability Grant 可写范围"
+    return ""
 
 
 __all__ = [

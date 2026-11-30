@@ -627,6 +627,14 @@ class EnvironmentPool:
                             evidence.get("readiness_passed", False)),
                         "external_state_reset": bool(
                             evidence.get("external_state_reset", False)),
+                        "mounts_unmounted": bool(
+                            evidence.get("mounts_unmounted", True)),
+                        "user_data_absent": bool(
+                            evidence.get("user_data_absent", True)),
+                        "browser_state_cleared": bool(
+                            evidence.get("browser_state_cleared", True)),
+                        "shared_cache_sanitized": bool(
+                            evidence.get("shared_cache_sanitized", True)),
                         **reset_metadata,
                     },
                 )
@@ -674,6 +682,23 @@ class EnvironmentPool:
                         evidence.get("workspace_manifest_valid", False)),
                     readiness_passed=bool(
                         evidence.get("readiness_passed", False)),
+                    mounts_unmounted=bool(
+                        evidence.get("mounts_unmounted", False)),
+                    network_rules_cleared=bool(
+                        evidence.get("network_rules_cleared", False)),
+                    browser_state_cleared=bool(
+                        evidence.get("browser_state_cleared", False)),
+                    credentials_rebound=bool(
+                        evidence.get("credentials_rebound", False)),
+                    user_data_absent=bool(
+                        evidence.get("user_data_absent", False)),
+                    shared_cache_sanitized=bool(
+                        evidence.get("shared_cache_sanitized", False)),
+                    isolation_attestation_digest=str(
+                        evidence.get(
+                            "isolation_attestation_digest") or ""),
+                    runtime_profile_digest=str(
+                        evidence.get("runtime_profile_digest") or ""),
                     unconfirmed_side_effects=tuple(
                         _string_tuple(
                             evidence.get("unconfirmed_side_effects"))),
@@ -791,6 +816,7 @@ class EnvironmentPool:
         resolved = ResetMode(mode)
         if resolved is ResetMode.RECREATE:
             await self._dispose(lease.instance)
+            previous_environment_id = lease.instance.instance_id
             replacement = await self.lifecycle.start(
                 lease.contract,
                 task_id=lease.task_id,
@@ -800,6 +826,11 @@ class EnvironmentPool:
                 metadata=lease.metadata,
             )
             instance = replacement.instance
+            credential_broker = self.lifecycle.credential_broker
+            rebind = getattr(
+                credential_broker, "rebind_environment", None)
+            if callable(rebind):
+                rebind(previous_environment_id, instance.instance_id)
         elif resolved is ResetMode.SCRIPTED:
             resetter = getattr(self.provisioner, "scripted_reset", None)
             if not callable(resetter):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Protocol
+from .isolation import TaskCapabilityGrant
 
 
 class SandboxPort(Protocol):
@@ -26,6 +27,7 @@ class SandboxPort(Protocol):
         cwd: Path,
         *,
         permission_profile: str | None = None,
+        capability_grant: TaskCapabilityGrant | None = None,
     ) -> str | None:
         ...
 
@@ -35,6 +37,7 @@ class SandboxPort(Protocol):
         cwd: Path,
         *,
         permission_profile: str | None = None,
+        capability_grant: TaskCapabilityGrant | None = None,
     ) -> object:
         ...
 

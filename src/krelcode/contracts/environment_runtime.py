@@ -82,6 +82,8 @@ class EnvironmentConformanceReport:
     compatibility: EnvironmentCompatibility
     errors: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    isolation_manifest: Mapping[str, object] = field(default_factory=dict)
+    isolation_attestation: Mapping[str, object] = field(default_factory=dict)
 
     @property
     def allowed(self) -> bool:
@@ -93,6 +95,8 @@ class EnvironmentConformanceReport:
             "compatibility": self.compatibility.to_dict(),
             "errors": list(self.errors),
             "warnings": list(self.warnings),
+            "isolation_manifest": dict(self.isolation_manifest),
+            "isolation_attestation": dict(self.isolation_attestation),
         }
 
 

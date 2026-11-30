@@ -209,6 +209,17 @@ class EnvironmentQueryMixin:
             DependencySnapshot.from_mapping(raw_dependency_snapshot)
             if isinstance(raw_dependency_snapshot, Mapping) else None
         )
+        capability_grant = None
+        inspect_task = getattr(self.task_runtime, "inspect", None)
+        if callable(inspect_task):
+            try:
+                capability_grant = getattr(
+                    inspect_task(resolved_task_id),
+                    "capability_grant",
+                    None,
+                )
+            except (KeyError, RuntimeError):
+                capability_grant = None
         affinity = None
         affinity_get = getattr(self.affinity_store, "get", None)
         if callable(affinity_get):
@@ -262,6 +273,10 @@ class EnvironmentQueryMixin:
                     "tenant_id": tenant_id,
                     "principal_id": principal_id,
                     "project_id": project_id,
+                    "capability_grant": (
+                        capability_grant.to_dict()
+                        if capability_grant is not None else {}
+                    ),
                 },
             )
         else:
@@ -271,6 +286,16 @@ class EnvironmentQueryMixin:
                 session_id=resolved_session_id,
                 load_profile=EnvironmentLoadProfile.LONG_RUNNING,
                 restore_snapshot=restore_snapshot,
+                metadata={
+                    "workspace_id": workspace_id,
+                    "tenant_id": tenant_id,
+                    "principal_id": principal_id,
+                    "project_id": project_id,
+                    "capability_grant": (
+                        capability_grant.to_dict()
+                        if capability_grant is not None else {}
+                    ),
+                },
             )
         self._record_ready_stage(
             resolved_task_id,

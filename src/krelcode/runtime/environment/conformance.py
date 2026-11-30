@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional, Sequence, cast
+from typing import Callable, Mapping, Optional, Sequence, cast
 
 from ...contracts.environment import (
     EnvironmentCapabilities,
@@ -22,6 +22,13 @@ from ...contracts.environment_runtime import (
     EnvironmentDeploymentMode,
     EnvironmentLoadProfile,
 )
+from ...contracts.isolation import TaskCapabilityGrant
+from .isolation import (
+    attest_isolation,
+    isolation_manifest_for_capabilities,
+    isolation_required_errors,
+    validate_capability_grant,
+)
 
 
 class EnvironmentContractConformance:
@@ -35,10 +42,36 @@ class EnvironmentContractConformance:
             EnvironmentDeploymentMode.USE_SANDBOX),
         load_profile: EnvironmentLoadProfile | str = (
             EnvironmentLoadProfile.TOOL_EXECUTION),
+        fail_closed: bool = False,
+        capability_grant: TaskCapabilityGrant | None = None,
+        attestation_probes: Mapping[str, Callable[[], object]] | None = None,
     ) -> EnvironmentConformanceReport:
         compatibility = evaluate_environment_contract(contract, capabilities)
         errors = list(compatibility.errors)
         warnings = list(compatibility.warnings)
+        isolation_manifest = isolation_manifest_for_capabilities(
+            capabilities,
+            image_digest=contract.image.digest,
+        )
+        attestation = attest_isolation(
+            isolation_manifest,
+            probes=attestation_probes,
+        )
+        if fail_closed:
+            errors.extend(isolation_required_errors(
+                contract,
+                capabilities,
+                isolation_manifest,
+            ))
+            if not attestation.passed:
+                errors.append("Fail-closed: Isolation Attestation 未通过")
+        if capability_grant is not None:
+            errors.extend(validate_capability_grant(
+                capability_grant,
+                contract,
+                capabilities,
+                isolation_manifest,
+            ))
         workspace = str(Path(workspace_root).resolve()) if workspace_root else ""
         unsupported_mounts = [
             mount for mount in contract.mounts
@@ -163,6 +196,8 @@ class EnvironmentContractConformance:
             ),
             errors=tuple(errors),
             warnings=tuple(warnings),
+            isolation_manifest=isolation_manifest.to_dict(),
+            isolation_attestation=attestation.to_dict(),
         )
 
 

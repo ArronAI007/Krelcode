@@ -236,6 +236,14 @@ def test_cleanup_certificate_allows_pinned_snapshot_reuse(
     assert isinstance(certificate, dict)
     assert certificate["reusable"] is True
     assert certificate["template_digest"] == template.digest
+    assert certificate["mounts_unmounted"] is True
+    assert certificate["network_rules_cleared"] is True
+    assert certificate["browser_state_cleared"] is True
+    assert certificate["credentials_rebound"] is True
+    assert certificate["user_data_absent"] is True
+    assert certificate["shared_cache_sanitized"] is True
+    assert certificate["isolation_attestation_digest"]
+    assert certificate["runtime_profile_digest"]
     assert second.metadata["pool_reuse"] is True
     assert second.metadata["template_version"] == "1.2.0"
     assert second.metadata["reset_generation"] >= 2

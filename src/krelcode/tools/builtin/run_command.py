@@ -175,13 +175,23 @@ Sandbox and safety:
         credential_env: Dict[str, str] = {}
         auto_user_install = False
         if sandbox is not None:
+            capability_grant = ctx.runtime.capability_grant
+            grant_kwargs = (
+                {"capability_grant": capability_grant}
+                if capability_grant is not None else {}
+            )
             violation = (
-                sandbox.audit_command(command, cwd)
+                sandbox.audit_command(
+                    command,
+                    cwd,
+                    **grant_kwargs,
+                )
                 if permission_profile_arg is None
                 else sandbox.audit_command(
                     command,
                     cwd,
                     permission_profile=permission_profile_arg,
+                    **grant_kwargs,
                 )
             )
             if (
@@ -195,6 +205,7 @@ Sandbox and safety:
                     command,
                     cwd,
                     permission_profile="user-install",
+                    **grant_kwargs,
                 )
                 if retry_violation is None:
                     permission_profile = "user-install"
@@ -229,6 +240,21 @@ Sandbox and safety:
                 self.name,
             )
             if refs:
+                if capability_grant is not None:
+                    allowed_secrets = set(capability_grant.secret_names)
+                    denied_secrets = {
+                        item.name for item in refs
+                        if item.name not in allowed_secrets
+                    }
+                    if denied_secrets:
+                        return ToolResult(
+                            content=(
+                                "Task Capability Grant 未允许 Secret: "
+                                + ", ".join(sorted(denied_secrets))
+                            ),
+                            is_error=True,
+                            data={"capability_grant_denied": True},
+                        )
                 credential_broker = ctx.services.credentials
                 if credential_broker is None:
                     return ToolResult(
@@ -273,6 +299,7 @@ Sandbox and safety:
                     sandbox.prepare_shell(
                         command,
                         cwd,
+                        **grant_kwargs,
                         **((
                             {"extra_env": credential_env}
                         ) if credential_env else {}))
@@ -281,6 +308,7 @@ Sandbox and safety:
                         command,
                         cwd,
                         permission_profile=permission_profile_arg,
+                        **grant_kwargs,
                         **((
                             {"extra_env": credential_env}
                         ) if credential_env else {}),

@@ -28,6 +28,20 @@ from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, E
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
 from .environment_reuse import EnvironmentCleanupCertificate, EnvironmentOwnershipPort, EnvironmentReuseTicket
 from .environment_dependency import DependencyDelta, DependencyPromotionCandidate, DependencyPromotionStatus
+from .egress import EgressProxyDecision, EgressProxyGrant, EgressProxyPort
+from .isolation import (
+    IsolationAttestation,
+    IsolationAttestationCheck,
+    IsolationAttestationPort,
+    IsolationBackendKind,
+    IsolationBackendManifest,
+    IsolationConformanceResult,
+    IsolationEnforcement,
+    IsolationRuntimeProfile,
+    RemoteMicroVMInstance,
+    RemoteMicroVMPort,
+    TaskCapabilityGrant,
+)
 from .waiting import (
     SuspendDecision,
     WaitExecutionDecision,
@@ -694,6 +708,20 @@ __all__ = [
     "DependencyDelta",
     "DependencyPromotionCandidate",
     "DependencyPromotionStatus",
+    "EgressProxyDecision",
+    "EgressProxyGrant",
+    "EgressProxyPort",
+    "IsolationAttestation",
+    "IsolationAttestationCheck",
+    "IsolationAttestationPort",
+    "IsolationBackendKind",
+    "IsolationBackendManifest",
+    "IsolationConformanceResult",
+    "IsolationEnforcement",
+    "IsolationRuntimeProfile",
+    "RemoteMicroVMInstance",
+    "RemoteMicroVMPort",
+    "TaskCapabilityGrant",
     "SuspendDecision",
     "WaitExecutionDecision",
     "WaitExecutionHandlerPort",

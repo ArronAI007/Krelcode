@@ -93,6 +93,14 @@ class CredentialBrokerPort(Protocol):
 
     async def revoke(self, grant_id: str) -> bool: ...
 
+    def revoke_environment(self, environment_id: str) -> tuple[str, ...]: ...
+
+    def rebind_environment(
+        self,
+        previous_environment_id: str,
+        next_environment_id: str,
+    ) -> tuple[str, ...]: ...
+
 
 def credential_references_for_tool(
     references: Sequence[SecretReference],

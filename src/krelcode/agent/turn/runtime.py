@@ -284,6 +284,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             workspace_id=state.workspace_id,
             execution_epoch=state.execution_epoch,
             fence_token=state.fence_token,
+            capability_grant=state.capability_grant,
             execution_fence_validator=(
                 cast(Callable[[str, int, str, str], bool], validator)
                 if callable(validator) else None

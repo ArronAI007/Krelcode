@@ -40,6 +40,7 @@ from ...session.continuation import SessionContinuationAdapter
 from ...session.recovery_resources import RuntimeResourceInventory
 from ...session.interactions import UserInputBroker
 from ...safety.credentials import LocalCredentialBroker
+from ...safety.egress import LocalEgressProxyBroker
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.environment_template_store import (
@@ -312,6 +313,10 @@ async def build_daemon_agent_runtime(
     credential_broker = LocalCredentialBroker(
         lambda reference, _request: os.environ.get(
             reference.reference, ""))
+    egress_proxy = (
+        LocalEgressProxyBroker(str(environment_config["egress_proxy_url"]))
+        if environment_config.get("egress_proxy_url") else None
+    )
     loop.services.core.tool_context.services = replace(
         loop.services.core.tool_context.services,
         credentials=credential_broker,
@@ -348,6 +353,7 @@ async def build_daemon_agent_runtime(
         environment_runtime,
         artifact_store=artifact_store,
         credential_broker=credential_broker,
+        egress_proxy=egress_proxy,
         event_recorder=EnvironmentEventRecorder(lifecycle_events),
         workspace_root=loop.tool_context.workspace_root,
         resources=environment_resources,
