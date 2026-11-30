@@ -200,6 +200,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         self.worktrees = SubagentWorktreeManager(tool_context.workspace_root)
         self.get_parent_history: Optional[Callable[[], List[Message]]] = None
         self.cache_ledger_provider = cache_ledger_provider
+        self.checkpoint_request: Optional[Callable[..., object]] = None
         self._closed = False
 
     # -- 生命周期 -----------------------------------------------------------------
@@ -528,6 +529,22 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
                     or effective_contract.known_context.to_dict()
                 ),
             )
+            checkpoint_request = getattr(
+                self, "checkpoint_request", None)
+            if callable(checkpoint_request):
+                try:
+                    checkpoint_request(
+                        parent_context.parent_task_id,
+                        "handoff",
+                        reason="subagent handoff prepared",
+                        metadata={
+                            "delegation_id": effective_contract.delegation_id,
+                            "agent_id": agent_id,
+                            "relation_kind": relation_kind.value,
+                        },
+                    )
+                except Exception:
+                    pass
 
         control = AgentControl()
         child_bus = EventBus()

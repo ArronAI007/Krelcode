@@ -29,6 +29,13 @@ from krelcode.contracts.capacity import (
     CapacitySnapshot,
     TaskReadyTimeline,
 )
+from krelcode.contracts.checkpoint import (
+    CheckpointMetricsSummary,
+    CheckpointPruneResult,
+    CheckpointRetentionPolicy,
+    CheckpointTrigger,
+    IncrementalCheckpointDecision,
+)
 from krelcode.contracts.architecture import ResourceKind, ResourceRef
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
@@ -201,6 +208,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.workspace_retention_reaper = workspace_retention_reaper
         self.workspace_mount_port = workspace_mount_port
         self.wait_store = wait_store
+        if self.task_runtime is not None and wait_store is not None:
+            setattr(self.task_runtime, "wait_store", wait_store)
         self.wait_policy = wait_policy or WaitExecutionPolicy()
         self.wake_inbox = wake_inbox
         self.wait_resume_verifier: Optional[WaitResumeVerifier] = None
@@ -670,7 +679,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                         )
                     except (KeyError, RuntimeError):
                         pass
-                record_wait_record(
+                wait_record = record_wait_record(
                     self.wait_store,
                     task_id=self._query.task_id,
                     session_id=self._session_id,
@@ -679,6 +688,27 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                     decision=suspend_result.decision,
                     suspend_result=suspend_result,
                 )
+                request_checkpoint = getattr(
+                    self.task_runtime, "request_checkpoint", None)
+                if callable(request_checkpoint):
+                    kind = str(wait.get("kind") or "external_event")
+                    request_checkpoint(
+                        self._query.task_id,
+                        (
+                            CheckpointTrigger.APPROVAL
+                            if kind == "approval"
+                            else CheckpointTrigger.WAITING
+                        ),
+                        reason=f"task entered {kind} wait",
+                        metadata={
+                            "wait_id": (
+                                wait_record.wait_id
+                                if wait_record is not None else ""),
+                            "resume_token": str(
+                                wait.get("resume_token")
+                                or wait.get("request_id") or ""),
+                        },
+                    )
             elif event.previous_phase == "waiting":
                 wait_pending: tuple[WaitRecord, ...] = ()
                 find_pending = getattr(
@@ -710,6 +740,14 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                 environment_digest=task_state.environment_digest,
                 pending_side_effects=pending,
                 created_at=time.time(),
+                metadata={
+                    "checkpoint_trigger": (
+                        CheckpointTrigger.TURN_START.value
+                        if event.phase == "start"
+                        else CheckpointTrigger.TURN_END.value
+                    ),
+                    "checkpoint_phase": event.phase,
+                },
             )
         elif isinstance(event, CompactCheckpointCreated):
             task_state = self.task_runtime.inspect(self._query.task_id)
@@ -727,6 +765,11 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                 environment_digest=task_state.environment_digest,
                 pending_side_effects=pending,
                 created_at=time.time(),
+                metadata={
+                    "checkpoint_trigger": (
+                        CheckpointTrigger.COMPACTION.value),
+                    "compact_trigger": event.trigger,
+                },
             )
         else:
             return
@@ -769,6 +812,18 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         """启动一条可消费 QueryEvent 流；同一 Runtime 不允许并发两轮。"""
         if self.is_running:
             raise RuntimeError("已有任务正在运行")
+        if self.subagents is not None and self.task_runtime is not None:
+            request_checkpoint = getattr(
+                self.task_runtime, "request_checkpoint", None)
+            if callable(request_checkpoint):
+                try:
+                    setattr(
+                        self.subagents,
+                        "checkpoint_request",
+                        request_checkpoint,
+                    )
+                except Exception:
+                    pass
         self._query = self.query_engine.start(
             message,
             images=images,
@@ -985,6 +1040,31 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         if self.task_runtime is None:
             raise RuntimeError("task runtime unavailable")
         return self.task_runtime.compact_events(task_id, policy)
+
+    def checkpoint_metrics_summary(
+        self,
+        task_id: str,
+    ) -> CheckpointMetricsSummary:
+        if self.task_runtime is None:
+            raise RuntimeError("task runtime unavailable")
+        return self.task_runtime.checkpoint_metrics_summary(task_id)
+
+    def incremental_checkpoint_decision(
+        self,
+        task_id: str,
+    ) -> IncrementalCheckpointDecision:
+        if self.task_runtime is None:
+            raise RuntimeError("task runtime unavailable")
+        return self.task_runtime.incremental_checkpoint_decision(task_id)
+
+    def prune_recovery_bundles(
+        self,
+        task_id: str,
+        policy: CheckpointRetentionPolicy | None = None,
+    ) -> CheckpointPruneResult:
+        if self.task_runtime is None:
+            raise RuntimeError("task runtime unavailable")
+        return self.task_runtime.prune_recovery_bundles(task_id, policy)
 
     def attach_task(self, task_id: str) -> Optional[TaskAttachment]:
         if self.task_runtime is None:

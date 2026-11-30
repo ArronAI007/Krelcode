@@ -23,6 +23,20 @@ from .capacity import (
     TaskReadyStage,
     TaskReadyTimeline,
 )
+from .checkpoint import (
+    CheckpointDecision,
+    CheckpointMetrics,
+    CheckpointMetricsSummary,
+    CheckpointPolicy,
+    CheckpointPruneResult,
+    CheckpointRetentionPolicy,
+    CheckpointRiskClass,
+    CheckpointTrigger,
+    IncrementalCheckpointDecision,
+    RecoveryObjective,
+    RecoveryObjectiveEvaluation,
+    decide_incremental_checkpoint,
+)
 from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
 from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, ExternalStateResetPort, ExternalStateResetResult
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
@@ -553,6 +567,18 @@ __all__ = [
     "ContextOmissionManifest",
     "ContextPolicyIdentity",
     "ContextSourceManifest",
+    "CheckpointDecision",
+    "CheckpointMetrics",
+    "CheckpointMetricsSummary",
+    "CheckpointPolicy",
+    "CheckpointPruneResult",
+    "CheckpointRetentionPolicy",
+    "CheckpointRiskClass",
+    "CheckpointTrigger",
+    "IncrementalCheckpointDecision",
+    "RecoveryObjective",
+    "RecoveryObjectiveEvaluation",
+    "decide_incremental_checkpoint",
     "CredentialBrokerPort",
     "CredentialGrant",
     "CredentialUseRequest",

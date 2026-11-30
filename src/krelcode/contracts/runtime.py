@@ -29,6 +29,13 @@ from ..core.events import EventBus
 from ..core.messages import ImageRef, SteeringInput
 from .application import ApplicationRequest, TaskBudget
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
+from .checkpoint import (
+    CheckpointMetricsSummary,
+    CheckpointPruneResult,
+    CheckpointRetentionPolicy,
+    CheckpointTrigger,
+    IncrementalCheckpointDecision,
+)
 from .isolation import TaskCapabilityGrant
 from .environment import EnvironmentInstance
 from .runtime_release import (
@@ -420,13 +427,18 @@ class TaskRecoveryBundle:
     recovery_policy_version: str = "1"
     state_payload: Mapping[str, object] = dataclass_field(
         default_factory=dict)
+    task_spec_payload: Mapping[str, object] = dataclass_field(
+        default_factory=dict)
+    child_tasks: tuple[Mapping[str, object], ...] = ()
+    wait_records: tuple[Mapping[str, object], ...] = ()
+    event_snapshot_id: str = ""
     created_at: float = 0.0
 
     def __post_init__(self) -> None:
         for name in (
             "bundle_id", "task_id", "checkpoint_id",
             "workspace_snapshot_id", "environment_digest",
-            "recovery_policy_version",
+            "recovery_policy_version", "event_snapshot_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -455,6 +467,29 @@ class TaskRecoveryBundle:
             self,
             "state_payload",
             MappingProxyType(dict(self.state_payload)),
+        )
+        object.__setattr__(
+            self,
+            "task_spec_payload",
+            MappingProxyType(dict(self.task_spec_payload)),
+        )
+        object.__setattr__(
+            self,
+            "child_tasks",
+            tuple(
+                MappingProxyType(dict(item))
+                for item in self.child_tasks
+                if isinstance(item, Mapping)
+            ),
+        )
+        object.__setattr__(
+            self,
+            "wait_records",
+            tuple(
+                MappingProxyType(dict(item))
+                for item in self.wait_records
+                if isinstance(item, Mapping)
+            ),
         )
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
@@ -487,6 +522,10 @@ class TaskRecoveryBundle:
             "environment_digest": self.environment_digest,
             "recovery_policy_version": self.recovery_policy_version,
             "state_payload": dict(self.state_payload),
+            "task_spec_payload": dict(self.task_spec_payload),
+            "child_tasks": [dict(item) for item in self.child_tasks],
+            "wait_records": [dict(item) for item in self.wait_records],
+            "event_snapshot_id": self.event_snapshot_id,
             "created_at": self.created_at,
         }
         if include_digest:
@@ -732,6 +771,18 @@ class RuntimeTaskRuntimePort(Protocol):
         executor: RuntimeTaskExecutorPort,
     ) -> RuntimeTaskHandle: ...
 
+    async def recover_from_bundle(
+        self,
+        bundle_id: str,
+        executor: RuntimeTaskExecutorPort,
+    ) -> RuntimeTaskHandle: ...
+
+    async def recover_latest_from_bundle(
+        self,
+        task_id: str,
+        executor: RuntimeTaskExecutorPort,
+    ) -> RuntimeTaskHandle: ...
+
     def inspect(self, task_id: str) -> RuntimeTaskState: ...
 
     def state_ref(self, task_id: str) -> RuntimeStateRef: ...
@@ -743,6 +794,31 @@ class RuntimeTaskRuntimePort(Protocol):
         task_id: str,
         checkpoint: RuntimeCheckpointRef,
     ) -> RuntimeTaskState: ...
+
+    def request_checkpoint(
+        self,
+        task_id: str,
+        trigger: CheckpointTrigger | str,
+        *,
+        reason: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> RuntimeCheckpointRef | None: ...
+
+    def checkpoint_metrics_summary(
+        self,
+        task_id: str,
+    ) -> CheckpointMetricsSummary: ...
+
+    def incremental_checkpoint_decision(
+        self,
+        task_id: str,
+    ) -> IncrementalCheckpointDecision: ...
+
+    def prune_recovery_bundles(
+        self,
+        task_id: str,
+        policy: CheckpointRetentionPolicy | None = None,
+    ) -> CheckpointPruneResult: ...
 
     def record_waiting(
         self,

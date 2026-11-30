@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 from typing import Mapping
 
+from ..contracts.checkpoint import (
+    CheckpointPruneResult,
+    CheckpointRetentionPolicy,
+)
 from ..contracts.runtime import TaskRecoveryBundle
-from ..contracts.task_lifecycle import TaskContinuation, TaskEventCursor
+from ..contracts.task_lifecycle import (
+    SideEffectStatus,
+    TaskContinuation,
+    TaskEventCursor,
+)
 from ..core.durable_files import atomic_write_text
 
 
@@ -61,6 +70,9 @@ class LocalTaskRecoveryBundleStore:
             raise RecoveryBundleStoreError("Recovery Bundle 格式非法")
         side_effect_statuses = raw.get("side_effect_statuses")
         state_payload = raw.get("state_payload")
+        task_spec_payload = raw.get("task_spec_payload")
+        child_tasks = raw.get("child_tasks")
+        wait_records = raw.get("wait_records")
         try:
             continuation_raw = raw.get("continuation")
             bundle = TaskRecoveryBundle(
@@ -96,6 +108,26 @@ class LocalTaskRecoveryBundleStore:
                     dict(state_payload)
                     if isinstance(state_payload, Mapping) else {}
                 ),
+                task_spec_payload=(
+                    dict(task_spec_payload)
+                    if isinstance(task_spec_payload, Mapping) else {}
+                ),
+                child_tasks=tuple(
+                    item for item in (
+                        child_tasks
+                        if isinstance(child_tasks, list) else ()
+                    )
+                    if isinstance(item, Mapping)
+                ),
+                wait_records=tuple(
+                    item for item in (
+                        wait_records
+                        if isinstance(wait_records, list) else ()
+                    )
+                    if isinstance(item, Mapping)
+                ),
+                event_snapshot_id=str(
+                    raw.get("event_snapshot_id") or ""),
                 created_at=float(str(raw.get("created_at") or 0.0)),
             )
         except (TypeError, ValueError) as exc:
@@ -131,6 +163,105 @@ class LocalTaskRecoveryBundleStore:
             candidates,
             key=lambda item: (item.state_sequence, item.created_at),
         ) if candidates else None
+
+    def list_for_task(
+        self,
+        task_id: str,
+        *,
+        limit: int = 10_000,
+    ) -> tuple[TaskRecoveryBundle, ...]:
+        if not self.directory.is_dir():
+            return ()
+        values: list[TaskRecoveryBundle] = []
+        for path in self.directory.glob("*.json"):
+            try:
+                bundle = self.load(path.stem)
+            except RecoveryBundleStoreError:
+                continue
+            if bundle is not None and bundle.task_id == str(task_id or ""):
+                values.append(bundle)
+        values.sort(
+            key=lambda item: (item.created_at, item.state_sequence),
+            reverse=True,
+        )
+        return tuple(values[:max(1, int(limit))])
+
+    def latest_for_task(self, task_id: str) -> TaskRecoveryBundle | None:
+        values = self.list_for_task(task_id, limit=1)
+        return values[0] if values else None
+
+    def delete(self, bundle_id: str) -> bool:
+        with self._lock:
+            safe = _safe_id(bundle_id)
+            if not safe:
+                return False
+            path = self.directory / f"{safe}.json"
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                raise RecoveryBundleStoreError(
+                    f"Recovery Bundle 删除失败: {exc}") from exc
+            return True
+
+    def prune(
+        self,
+        task_id: str,
+        policy: CheckpointRetentionPolicy | None = None,
+        *,
+        protected_ids: tuple[str, ...] = (),
+    ) -> CheckpointPruneResult:
+        retention = policy or CheckpointRetentionPolicy()
+        bundles = self.list_for_task(task_id)
+        protected = set(protected_ids)
+        protected.update(
+            item.bundle_id for item in bundles[:retention.retain_last])
+        safe = [
+            item for item in bundles if _bundle_safe(item)
+        ][:retention.retain_safe_checkpoints]
+        protected.update(item.bundle_id for item in safe)
+        if retention.retain_unknown_side_effects:
+            protected.update(
+                item.bundle_id for item in bundles
+                if not _bundle_safe(item)
+            )
+        now = time.time()
+        candidate_ids = tuple(
+            item.bundle_id for item in bundles
+            if item.bundle_id not in protected
+            and now - item.created_at > retention.retain_seconds
+        )
+        deleted: list[str] = []
+        errors: list[str] = []
+        for bundle_id in candidate_ids:
+            try:
+                if self.delete(bundle_id):
+                    deleted.append(bundle_id)
+            except RecoveryBundleStoreError as exc:
+                errors.append(str(exc))
+        return CheckpointPruneResult(
+            task_id=str(task_id or ""),
+            candidate_ids=candidate_ids,
+            deleted_ids=tuple(deleted),
+            protected_ids=tuple(sorted(
+                item.bundle_id for item in bundles
+                if item.bundle_id in protected
+            )),
+            errors=tuple(errors),
+        )
+
+
+def _bundle_safe(bundle: TaskRecoveryBundle) -> bool:
+    uncertain = {
+        SideEffectStatus.PENDING.value,
+        SideEffectStatus.UNKNOWN.value,
+        SideEffectStatus.COMPENSATION_FAILED.value,
+    }
+    return not any(
+        str(item.get("status") or "") in uncertain
+        for item in bundle.side_effect_statuses
+    )
 
 
 def _safe_id(value: str) -> str:

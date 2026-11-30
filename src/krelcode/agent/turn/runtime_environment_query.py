@@ -12,6 +12,7 @@ from typing import Any, Mapping, Optional, Protocol
 from ...contracts.agent import AgentContract
 from ...contracts.architecture import ResourceKind, ResourceRef
 from ...contracts.state_objects import ObjectReference
+from ...contracts.checkpoint import CheckpointTrigger
 from ...contracts.capacity import TaskReadyStage
 from ...contracts.application import ApplicationRequest
 from ...contracts.environment import EnvironmentInstance, EnvironmentSnapshotRef
@@ -1033,31 +1034,48 @@ class EnvironmentQueryMixin:
             active_environment_lease_id="",
             active_workspace_lease_id="",
         )
-        if workspace.latest_continuation is None:
-            return
         record_continuation = (
             getattr(self.task_runtime, "record_continuation", None)
             if self.task_runtime is not None else None
         )
-        if not callable(record_continuation) or not lease.task_id:
-            return
-        try:
-            inspect = getattr(self.task_runtime, "inspect", None)
-            if not callable(inspect):
-                return
-            state = inspect(lease.task_id)
-            continuation = getattr(state, "continuation", None)
-            if continuation is None:
-                return
-            record_continuation(
+        if (
+            workspace.latest_continuation is not None
+            and callable(record_continuation)
+            and lease.task_id
+        ):
+            try:
+                inspect = getattr(self.task_runtime, "inspect", None)
+                if callable(inspect):
+                    state = inspect(lease.task_id)
+                    continuation = getattr(state, "continuation", None)
+                    if continuation is not None:
+                        record_continuation(
+                            lease.task_id,
+                            replace(
+                                continuation,
+                                workspace_continuation=(
+                                    workspace.latest_continuation),
+                            ),
+                        )
+            except (KeyError, RuntimeError, TypeError, ValueError):
+                pass
+        checkpoint = getattr(
+            self.task_runtime, "request_checkpoint", None)
+        if callable(checkpoint) and lease.task_id:
+            checkpoint(
                 lease.task_id,
-                replace(
-                    continuation,
-                    workspace_continuation=workspace.latest_continuation,
-                ),
+                CheckpointTrigger.WORKSPACE_CHANGE,
+                reason="workspace completion recorded",
+                metadata={
+                    "workspace_id": workspace.workspace_id,
+                    "workspace_generation": workspace.generation,
+                    "workspace_snapshot_id": (
+                        workspace.latest_continuation.snapshot_id
+                        if workspace.latest_continuation is not None else ""),
+                    "artifact_count": len(artifact_ref_ids),
+                    "evidence_count": len(evidence_ref_ids),
+                },
             )
-        except (KeyError, RuntimeError, TypeError, ValueError):
-            return
 
     def _upsert_affinity(
         self: EnvironmentQueryHost,

@@ -33,6 +33,10 @@ from .recovery_bundle_store import (
     LocalTaskRecoveryBundleStore,
     RecoveryBundleStoreError,
 )
+from .checkpoint_metrics_store import (
+    CheckpointMetricsStoreError,
+    LocalCheckpointMetricsStore,
+)
 from ..core.durable_files import atomic_write_text, fsync_directory
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
@@ -91,6 +95,8 @@ __all__ = [
     "LocalObjectReferenceRegistry",
     "LocalTaskRecoveryBundleStore",
     "RecoveryBundleStoreError",
+    "LocalCheckpointMetricsStore",
+    "CheckpointMetricsStoreError",
     "atomic_write_text",
     "fsync_directory",
     "LocalStoragePorts",

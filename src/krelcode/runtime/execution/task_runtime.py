@@ -41,6 +41,17 @@ from krelcode.contracts.capacity import (
     TaskReadyStage,
     TaskReadyTimeline,
 )
+from krelcode.contracts.checkpoint import (
+    CheckpointDecision,
+    CheckpointMetrics,
+    CheckpointMetricsSummary,
+    CheckpointPolicy,
+    CheckpointPruneResult,
+    CheckpointRetentionPolicy,
+    CheckpointTrigger,
+    IncrementalCheckpointDecision,
+    decide_incremental_checkpoint,
+)
 from krelcode.contracts.architecture import (
     ExecutionLocation,
     ResourceKind,
@@ -74,12 +85,16 @@ from krelcode.contracts.task_lifecycle import (
     TaskStatusTransition,
     classify_task_error,
 )
+from krelcode.contracts.waiting import WaitRecord
 from .task_state_store import (
     RUNTIME_TASK_STATE_VERSION,
     RuntimeStateStoreCorrupted,
     commit_runtime_task_payload,
     load_runtime_task_records,
+    state_from_mapping,
     state_to_mapping,
+    task_from_mapping,
+    task_to_mapping,
 )
 from .task_events import LocalTaskEventJournal
 from .task_errors import (
@@ -124,6 +139,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         state_pointer_store: object | None = None,
         commit_coordinator: LocalCrossStoreCommitCoordinator | None = None,
         recovery_bundle_store: object | None = None,
+        checkpoint_policy: CheckpointPolicy | None = None,
+        checkpoint_metrics_store: object | None = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -163,6 +180,12 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.state_pointer_store = state_pointer_store
         self.commit_coordinator = commit_coordinator
         self.recovery_bundle_store = recovery_bundle_store
+        self.checkpoint_policy = checkpoint_policy or CheckpointPolicy()
+        self.checkpoint_metrics_store = checkpoint_metrics_store
+        self.wait_store: object | None = None
+        self.object_reference_registry: object | None = None
+        self.last_checkpoint_decision: CheckpointDecision | None = None
+        self.last_checkpoint_error = ""
         self.last_load_error = ""
         self.heartbeat_interval_seconds = (
             max(0.01, float(heartbeat_interval_seconds))
@@ -434,6 +457,141 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             return None
         latest = max(interrupted, key=lambda item: item.updated_at)
         return await self.recover(latest.task_id, executor)
+
+    async def recover_from_bundle(
+        self,
+        bundle_id: str,
+        executor: RuntimeTaskExecutorPort,
+    ) -> RuntimeTaskHandle:
+        """Rebuild missing task state from a bundle, then run normal recovery."""
+        started = time.perf_counter()
+        store = self.recovery_bundle_store
+        load = getattr(store, "load", None)
+        if not callable(load):
+            raise RuntimeError("Recovery Bundle Store 不可用")
+        bundle = cast(TaskRecoveryBundle | None, load(bundle_id))
+        if bundle is None:
+            raise KeyError(f"未知 Recovery Bundle: {bundle_id}")
+        if bundle.task_id in self._task_specs:
+            raise RuntimeError(
+                f"Task State 已存在，不应覆盖: {bundle.task_id}")
+        if not bundle.task_spec_payload:
+            raise RuntimeError("Recovery Bundle 缺少 Task Spec")
+        task = task_from_mapping(bundle.task_spec_payload)
+        if task.task_id != bundle.task_id:
+            raise RuntimeError("Recovery Bundle Task Spec ID 不匹配")
+        state = state_from_mapping(bundle.state_payload)
+        if state.task_id != bundle.task_id:
+            raise RuntimeError("Recovery Bundle State ID 不匹配")
+        state = self._reconcile_loaded_event_state(bundle.task_id, state)
+        if state.status is RuntimeTaskStatus.WAITING_STORAGE:
+            raise RuntimeError(
+                f"Recovery Bundle 后续事件不一致: {state.error}")
+        if state.status.terminal and (
+            state.status is not RuntimeTaskStatus.INTERRUPTED
+        ):
+            raise RuntimeError(
+                "Recovery Bundle 对应任务已终态: "
+                f"{state.status.value}")
+        if state.status is not RuntimeTaskStatus.INTERRUPTED:
+            previous = state
+            state = replace(
+                state,
+                status=RuntimeTaskStatus.INTERRUPTED,
+                lease=None,
+                sequence=state.sequence + 1,
+                error="recovered from immutable recovery bundle",
+                updated_at=time.time(),
+            )
+        else:
+            previous = None
+        self._task_specs[task.task_id] = task
+        self._states[task.task_id] = state
+        if task.idempotency_key:
+            self._idempotency[task.idempotency_key] = task.task_id
+        self._handles[task.task_id] = LocalRuntimeTaskHandle(
+            self, task.task_id, state.turn_id)
+        if previous is not None:
+            self._record_direct_transition(
+                previous,
+                state,
+                reason="recovered from immutable recovery bundle",
+            )
+        self._restore_bundle_children(bundle)
+        self._restore_bundle_waits(bundle)
+        if not self._persist():
+            if self.last_persist_error.startswith("state_store_corrupt:"):
+                self._backup_corrupt_state_store()
+                self._persisted_sequences = {}
+                if not self._persist():
+                    raise RuntimeError(self.last_persist_error)
+            else:
+                raise RuntimeError(self.last_persist_error)
+        self.update_state_pointer(task.task_id)
+        recovered_handle = await self.recover(task.task_id, executor)
+        restore_ms = (time.perf_counter() - started) * 1000.0
+        record_restore = getattr(
+            self.checkpoint_metrics_store, "record_restore", None)
+        if callable(record_restore):
+            record_restore(bundle.bundle_id, restore_ms)
+        return recovered_handle
+
+    async def recover_latest_from_bundle(
+        self,
+        task_id: str,
+        executor: RuntimeTaskExecutorPort,
+    ) -> RuntimeTaskHandle:
+        latest_for_task = getattr(
+            self.recovery_bundle_store, "latest_for_task", None)
+        if not callable(latest_for_task):
+            raise RuntimeError("Recovery Bundle Store 不支持最近 Bundle 查询")
+        bundle = latest_for_task(task_id)
+        if bundle is None:
+            raise KeyError(f"任务没有可用 Recovery Bundle: {task_id}")
+        return await self.recover_from_bundle(bundle.bundle_id, executor)
+
+    def _restore_bundle_children(self, bundle: TaskRecoveryBundle) -> None:
+        for item in bundle.child_tasks:
+            raw_task = item.get("task")
+            raw_state = item.get("state")
+            if not isinstance(raw_task, Mapping) or not isinstance(
+                raw_state, Mapping
+            ):
+                continue
+            try:
+                task = task_from_mapping(raw_task)
+                state = state_from_mapping(raw_state)
+            except (TypeError, ValueError, KeyError):
+                continue
+            if state.task_id in self._task_specs:
+                continue
+            self._task_specs[task.task_id] = task
+            self._states[state.task_id] = state
+            self._handles[state.task_id] = LocalRuntimeTaskHandle(
+                self, state.task_id, state.turn_id)
+
+    def _restore_bundle_waits(self, bundle: TaskRecoveryBundle) -> None:
+        store = self.wait_store
+        create = getattr(store, "create", None)
+        if not callable(create):
+            return
+        for item in bundle.wait_records:
+            try:
+                record = WaitRecord.from_mapping(item)
+                create(record)
+            except (TypeError, ValueError, KeyError):
+                continue
+
+    def _backup_corrupt_state_store(self) -> None:
+        if self.state_path is None or not self.state_path.is_file():
+            return
+        backup = self.state_path.with_suffix(
+            self.state_path.suffix
+            + f".corrupt-{int(time.time())}")
+        try:
+            self.state_path.replace(backup)
+        except OSError:
+            pass
 
     async def pause(self, task_id: str) -> bool:
         state = self.inspect(task_id)
@@ -1119,6 +1277,36 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         record = getattr(store, "record", None)
         if not callable(record):
             return checkpoint
+        started = time.perf_counter()
+        task = self._task_specs.get(state.task_id)
+        child_tasks = tuple(
+            {
+                "task": task_to_mapping(self._task_specs[item.task_id]),
+                "state": state_to_mapping(item),
+            }
+            for item in self._states.values()
+            if (
+                item.parent_task_id == state.task_id
+                and item.task_id in self._task_specs
+            )
+        )
+        wait_records: tuple[Mapping[str, object], ...] = ()
+        find_pending = getattr(self.wait_store, "find_pending", None)
+        if callable(find_pending):
+            try:
+                wait_records = tuple(
+                    item.to_dict()
+                    for item in find_pending(task_id=state.task_id)
+                )
+            except Exception:
+                wait_records = ()
+        previous_bundle = None
+        latest_for_task = getattr(store, "latest_for_task", None)
+        if callable(latest_for_task):
+            try:
+                previous_bundle = latest_for_task(state.task_id)
+            except Exception:
+                previous_bundle = None
         bundle = TaskRecoveryBundle(
             bundle_id=f"bundle-{uuid.uuid4().hex[:16]}",
             task_id=state.task_id,
@@ -1145,8 +1333,90 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             recovery_policy_version=str(
                 checkpoint.metadata.get("recovery_policy_version") or "1"),
             state_payload=state_to_mapping(state),
+            task_spec_payload=(
+                task_to_mapping(task) if task is not None else {}),
+            child_tasks=child_tasks,
+            wait_records=wait_records,
         )
         stored = cast(TaskRecoveryBundle, record(bundle))
+        duration_ms = (time.perf_counter() - started) * 1000.0
+        metrics_store = self.checkpoint_metrics_store
+        record_metrics = getattr(metrics_store, "record", None)
+        if callable(record_metrics):
+            lag_events = max(
+                0,
+                state.event_cursor.sequence - (
+                    previous_bundle.event_cursor.sequence
+                    if previous_bundle is not None else 0),
+            )
+            lag_seconds = max(
+                0.0,
+                time.time() - (
+                    previous_bundle.created_at
+                    if previous_bundle is not None else 0.0),
+            )
+            unknown_side_effects = sum(
+                1 for item in state.side_effects
+                if SideEffectStatus(item.status) in {
+                    SideEffectStatus.PENDING,
+                    SideEffectStatus.UNKNOWN,
+                    SideEffectStatus.COMPENSATION_FAILED,
+                }
+            )
+            objective = self.checkpoint_policy.objective.evaluate(
+                state_lag_seconds=0.0,
+                context_lag_seconds=lag_seconds,
+                workspace_lag_seconds=(
+                    0.0
+                    if str(checkpoint.metadata.get(
+                        "checkpoint_trigger") or "")
+                    == CheckpointTrigger.WORKSPACE_CHANGE.value
+                    else lag_seconds
+                ),
+                checkpoint_lag_events=lag_events,
+                unknown_side_effects=unknown_side_effects,
+            )
+            size_bytes = len(json.dumps(
+                stored.to_dict(),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ).encode("utf-8"))
+            record_metrics(CheckpointMetrics(
+                task_id=state.task_id,
+                checkpoint_id=checkpoint.checkpoint_id,
+                bundle_id=stored.bundle_id,
+                trigger=str(
+                    checkpoint.metadata.get("checkpoint_trigger") or "manual"),
+                size_bytes=size_bytes,
+                write_duration_ms=duration_ms,
+                lag_events=lag_events,
+                lag_seconds=lag_seconds,
+                state_sequence=state.sequence,
+                context_rpo_seconds=lag_seconds,
+                workspace_rpo_seconds=objective.workspace_lag_seconds,
+                objective_passed=objective.passed,
+                metadata={
+                    "objective": objective.to_dict(),
+                    "child_task_count": len(child_tasks),
+                    "wait_record_count": len(wait_records),
+                },
+            ))
+        add_reference = getattr(
+            self.object_reference_registry, "add", None)
+        if callable(add_reference):
+            try:
+                from krelcode.contracts.state_objects import ObjectReference
+                add_reference(ObjectReference(
+                    reference_id="",
+                    source_object_id=state.task_id,
+                    target_object_id=stored.bundle_id,
+                    reference_type="task_recovery_bundle",
+                    strong=False,
+                    created_by_task=state.task_id,
+                ))
+            except Exception:
+                pass
         return replace(
             checkpoint,
             metadata={
@@ -1154,6 +1424,134 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 "recovery_bundle_id": stored.bundle_id,
                 "recovery_bundle_digest": stored.digest,
             },
+        )
+
+    def request_checkpoint(
+        self,
+        task_id: str,
+        trigger: CheckpointTrigger | str,
+        *,
+        reason: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> RuntimeCheckpointRef | None:
+        state = self.inspect(task_id)
+        store = self.recovery_bundle_store
+        latest = None
+        latest_for_task = getattr(store, "latest_for_task", None)
+        if callable(latest_for_task):
+            try:
+                latest = latest_for_task(task_id)
+            except Exception:
+                latest = None
+        decision = self.checkpoint_policy.decide(
+            trigger=trigger,
+            now=time.time(),
+            last_checkpoint_at=(
+                latest.created_at if latest is not None else 0.0),
+            last_checkpoint_event_sequence=(
+                latest.event_cursor.sequence if latest is not None else 0),
+            current_event_sequence=state.event_cursor.sequence,
+        )
+        self.last_checkpoint_decision = decision
+        if not decision.should_checkpoint:
+            return None
+        pending = tuple(
+            item.effect_id for item in state.side_effects
+            if SideEffectStatus(item.status) in {
+                SideEffectStatus.PENDING,
+                SideEffectStatus.UNKNOWN,
+                SideEffectStatus.COMPENSATION_FAILED,
+            }
+        )
+        checkpoint = RuntimeCheckpointRef(
+            checkpoint_id=f"runtime-{uuid.uuid4().hex[:16]}",
+            kind="runtime",
+            session_id="",
+            turn_id=state.turn_id,
+            task_id=task_id,
+            digest="",
+            safe_to_resume=not pending,
+            state_snapshot_id=self.state_ref(task_id).state_id,
+            environment_digest=state.environment_digest,
+            pending_side_effects=pending,
+            created_at=time.time(),
+            metadata={
+                "checkpoint_trigger": CheckpointTrigger(trigger).value,
+                "checkpoint_reason": decision.reason,
+                "checkpoint_decision": decision.to_dict(),
+                **dict(metadata or {}),
+            },
+        )
+        try:
+            updated = self.record_checkpoint(task_id, checkpoint)
+        except Exception as exc:
+            self.last_checkpoint_error = (
+                f"{type(exc).__name__}: {exc}")
+            self._append_trace(
+                task_id,
+                "checkpoint_failed",
+                {
+                    "trigger": CheckpointTrigger(trigger).value,
+                    "reason": self.last_checkpoint_error,
+                },
+            )
+            return None
+        self.last_checkpoint_error = ""
+        return updated.checkpoint
+
+    def checkpoint_metrics_summary(
+        self,
+        task_id: str,
+    ) -> CheckpointMetricsSummary:
+        summary = getattr(
+            self.checkpoint_metrics_store, "summary", None)
+        if callable(summary):
+            return cast(
+                CheckpointMetricsSummary,
+                summary(task_id),
+            )
+        return CheckpointMetricsSummary(task_id=task_id)
+
+    def incremental_checkpoint_decision(
+        self,
+        task_id: str,
+    ) -> IncrementalCheckpointDecision:
+        return decide_incremental_checkpoint(
+            self.checkpoint_metrics_summary(task_id),
+            self.checkpoint_policy,
+        )
+
+    def prune_recovery_bundles(
+        self,
+        task_id: str,
+        policy: CheckpointRetentionPolicy | None = None,
+    ) -> CheckpointPruneResult:
+        store = self.recovery_bundle_store
+        prune = getattr(store, "prune", None)
+        if not callable(prune):
+            return CheckpointPruneResult(task_id=task_id)
+        protected: list[str] = []
+        list_for_task = getattr(store, "list_for_task", None)
+        references_to = getattr(
+            self.object_reference_registry, "references_to", None)
+        if callable(list_for_task) and callable(references_to):
+            for bundle in list_for_task(task_id):
+                bundle_id = getattr(bundle, "bundle_id", "")
+                if not bundle_id:
+                    continue
+                try:
+                    refs = references_to(bundle_id, strong_only=True)
+                except Exception:
+                    refs = ()
+                if refs:
+                    protected.append(str(bundle_id))
+        return cast(
+            CheckpointPruneResult,
+            prune(
+                task_id,
+                policy or self.checkpoint_policy.retention,
+                protected_ids=tuple(protected),
+            ),
         )
 
     def update_state_pointer(

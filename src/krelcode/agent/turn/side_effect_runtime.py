@@ -7,6 +7,7 @@ from typing import Any, Mapping, cast
 
 from ...contracts.task_lifecycle import SideEffectIdentity, TaskSideEffectRecord
 from ...contracts.task_lifecycle import SideEffectStatus
+from ...contracts.checkpoint import CheckpointTrigger
 from ...contracts.tool import SideEffectKind, ToolDescriptor
 from ...core.events import (
     AgentEvent,
@@ -74,6 +75,19 @@ def _begin_side_effect_attempt(
             },
         ),
     )
+    request_checkpoint = getattr(
+        runtime.task_runtime, "request_checkpoint", None)
+    if callable(request_checkpoint):
+        request_checkpoint(
+            runtime._query.task_id,
+            CheckpointTrigger.SIDE_EFFECT_BEFORE,
+            reason="side effect intent recorded",
+            metadata={
+                "effect_id": identity.effect_id,
+                "idempotency_key": identity.idempotency_key,
+                "side_effect_kind": SideEffectKind(contract.kind).value,
+            },
+        )
 
 
 async def _complete_side_effect_attempt(
@@ -173,6 +187,19 @@ async def _complete_side_effect_attempt(
             resource=_record_effect_resource(tool_call),
             error_kind=error_kind,
             action_id=str(event.diagnostics.get("action_id") or ""),
+        )
+    request_checkpoint = getattr(
+        runtime.task_runtime, "request_checkpoint", None)
+    if callable(request_checkpoint):
+        request_checkpoint(
+            runtime._query.task_id,
+            CheckpointTrigger.SIDE_EFFECT_AFTER,
+            reason="side effect result recorded",
+            metadata={
+                "effect_id": identity.effect_id,
+                "status": status.value,
+                "external_object_id": str(external["object_id"]),
+            },
         )
 
 
