@@ -53,6 +53,27 @@ class LocalSessionAffinityStore:
                 sorted(self._records.values(), key=lambda item: item.session_id)
             )
 
+    def clear_all_active(self) -> tuple[str, ...]:
+        with self._lock:
+            cleared: list[str] = []
+            for session_id, current in tuple(self._records.items()):
+                if not any((
+                    current.active_environment_id,
+                    current.active_environment_lease_id,
+                    current.active_workspace_lease_id,
+                )):
+                    continue
+                self._records[session_id] = SessionAffinity.from_mapping({
+                    **current.to_dict(),
+                    "active_environment_id": "",
+                    "active_environment_lease_id": "",
+                    "active_workspace_lease_id": "",
+                })
+                cleared.append(session_id)
+            if cleared:
+                self._save()
+            return tuple(cleared)
+
     def _load(self) -> None:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))

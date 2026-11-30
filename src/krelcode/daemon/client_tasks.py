@@ -107,6 +107,19 @@ class DaemonTaskClient:
         data = await self._request("task.list", {})
         return [dict(item) for item in data] if isinstance(data, list) else []
 
+    async def capacity_snapshot(self) -> Dict[str, Any]:
+        return cast(
+            Dict[str, Any],
+            await self._request("capacity.snapshot", {}),
+        )
+
+    async def drain(self, timeout_seconds: float = 30.0) -> List[str]:
+        data = await self._request("runtime.drain", {
+            "timeout_seconds": max(0.0, float(timeout_seconds)),
+        })
+        rows = data.get("interrupted")
+        return [str(item) for item in rows] if isinstance(rows, list) else []
+
     async def cancel(self, task_id: str) -> bool:
         data = await self._request("task.cancel", {"task_id": task_id})
         return bool(data.get("cancelled"))

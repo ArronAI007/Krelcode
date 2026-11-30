@@ -11,6 +11,7 @@ from .environment import (
     EnvironmentError,
     LocalEnvironmentProvisioner,
 )
+from .capacity import CapacityLimits, LocalCapacityController
 
 __all__ = [
     "LocalRuntimeTaskHandle",
@@ -20,6 +21,8 @@ __all__ = [
     "EnvironmentCompatibilityError",
     "EnvironmentError",
     "LocalEnvironmentProvisioner",
+    "CapacityLimits",
+    "LocalCapacityController",
     "daemon",
     "execution",
     "jobs",

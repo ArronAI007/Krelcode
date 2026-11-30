@@ -1,0 +1,385 @@
+"""Unified capacity admission, readiness metrics and drain state."""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass
+from typing import Mapping, Sequence
+
+from ..contracts.capacity import (
+    CapacityDecision,
+    CapacityReasonCode,
+    CapacityResourceSnapshot,
+    CapacitySnapshot,
+    PrewarmPoolSpec,
+    TaskReadyStage,
+    TaskReadyTimeline,
+)
+
+
+@dataclass(frozen=True)
+class CapacityLimits:
+    max_active_tasks: int = 2
+    max_queued_tasks: int = 100
+    max_ready_environments: int = 4
+    max_subagents: int = 8
+    max_mcp_connections: int = 32
+    max_browser_sessions: int = 4
+    max_shell_jobs: int = 16
+    storage_pressure: float = 0.0
+    control_plane_pressure: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in (
+            "max_active_tasks", "max_queued_tasks",
+            "max_ready_environments", "max_subagents",
+            "max_mcp_connections", "max_browser_sessions",
+            "max_shell_jobs",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        for name in ("storage_pressure", "control_plane_pressure"):
+            object.__setattr__(
+                self,
+                name,
+                min(1.0, max(0.0, float(getattr(self, name)))),
+            )
+
+
+class LocalCapacityController:
+    def __init__(
+        self,
+        limits: CapacityLimits | None = None,
+    ) -> None:
+        self.limits = limits or CapacityLimits()
+        self._lock = threading.RLock()
+        self._drain_state = "serving"
+        self._timelines: dict[str, TaskReadyTimeline] = {}
+        self._tenant_active: dict[str, int] = {}
+        self._admitted = 0
+        self._rejected = 0
+        self._completed = 0
+        self._ttfu_samples: list[int] = []
+        self._queue_samples: list[int] = []
+        self._cold_start_samples: list[int] = []
+        self._last_rejection: CapacityDecision | None = None
+
+    @property
+    def drain_state(self) -> str:
+        with self._lock:
+            return self._drain_state
+
+    def begin_drain(self) -> None:
+        with self._lock:
+            if self._drain_state != "closed":
+                self._drain_state = "draining"
+
+    def mark_closed(self) -> None:
+        with self._lock:
+            self._drain_state = "closed"
+
+    def admit(
+        self,
+        *,
+        task_id: str,
+        tenant_id: str,
+        active: int,
+        queued: int,
+        ready: int,
+        tenant_quota_remaining: int | None = None,
+        submitted_at: float | None = None,
+    ) -> CapacityDecision:
+        with self._lock:
+            if self._drain_state == "draining":
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.DRAINING,
+                    "drain",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
+            if self._drain_state == "closed":
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.CLOSED,
+                    "runtime",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
+            if self.limits.storage_pressure >= 0.95:
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.STORAGE_PRESSURE,
+                    "storage",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
+            if self.limits.control_plane_pressure >= 0.95:
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.CONTROL_PLANE_PRESSURE,
+                    "control_plane",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
+            if tenant_quota_remaining is not None and tenant_quota_remaining <= 0:
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.TENANT_QUOTA_EXHAUSTED,
+                    "tenant_quota",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
+            capacity = (
+                self.limits.max_active_tasks
+                + self.limits.max_queued_tasks
+            )
+            if active + queued >= capacity:
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.ADMISSION_QUEUE_FULL,
+                    "task_queue",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
+            self._admitted += 1
+            self._tenant_active[tenant_id] = (
+                self._tenant_active.get(tenant_id, 0) + 1)
+            self._timelines[task_id] = TaskReadyTimeline(
+                task_id=task_id,
+                stages={
+                    TaskReadyStage.SUBMITTED.value: (
+                        time.time()
+                        if submitted_at is None else float(submitted_at)
+                    ),
+                },
+            ).mark(
+                TaskReadyStage.ADMITTED,
+                at=time.time(),
+            ).mark(
+                TaskReadyStage.QUEUED)
+            return CapacityDecision(
+                decision_id="",
+                allowed=True,
+                reason_code=CapacityReasonCode.ALLOWED,
+                task_id=task_id,
+                tenant_id=tenant_id,
+                queue_position=max(0, queued),
+                active=active,
+                queued=queued,
+                ready=ready,
+                tenant_quota_remaining=tenant_quota_remaining,
+                limiting_resource="",
+            )
+
+    def record_stage(
+        self,
+        task_id: str,
+        stage: TaskReadyStage | str,
+        *,
+        metadata: Mapping[str, object] | None = None,
+    ) -> TaskReadyTimeline | None:
+        with self._lock:
+            current = self._timelines.get(task_id)
+            if current is None:
+                return None
+            resolved = TaskReadyStage(stage).value
+            updated = TaskReadyTimeline(
+                task_id=current.task_id,
+                stages={
+                    **dict(current.stages),
+                    resolved: time.time(),
+                },
+                metadata={
+                    **dict(current.metadata),
+                    **dict(metadata or {}),
+                },
+            )
+            self._timelines[task_id] = updated
+            return updated
+
+    def timeline(self, task_id: str) -> TaskReadyTimeline | None:
+        with self._lock:
+            return self._timelines.get(task_id)
+
+    def task_terminal(self, task_id: str, tenant_id: str = "") -> None:
+        with self._lock:
+            timeline = self._timelines.get(task_id)
+            if timeline is not None:
+                if timeline.ttfu_ms:
+                    self._ttfu_samples.append(timeline.ttfu_ms)
+                if timeline.queue_wait_ms:
+                    self._queue_samples.append(timeline.queue_wait_ms)
+                if timeline.cold_start_ms:
+                    self._cold_start_samples.append(timeline.cold_start_ms)
+            self._completed += 1
+            if tenant_id:
+                active = self._tenant_active.get(tenant_id, 0)
+                if active <= 1:
+                    self._tenant_active.pop(tenant_id, None)
+                else:
+                    self._tenant_active[tenant_id] = active - 1
+
+    def recommend_target(
+        self,
+        spec: PrewarmPoolSpec,
+        *,
+        queue_depth: int,
+        warm_hit_rate: float,
+        creation_failure_rate: float,
+        storage_pressure: float = 0.0,
+        image_pull_ms: float = 0.0,
+    ) -> int:
+        return spec.target_ready(
+            queue_depth=queue_depth,
+            p95_wait_ms=self.p95(self._queue_samples),
+            warm_hit_rate=warm_hit_rate,
+            creation_failure_rate=creation_failure_rate,
+            storage_pressure=storage_pressure,
+            image_pull_ms=image_pull_ms,
+        )
+
+    def snapshot(
+        self,
+        *,
+        task_active: int,
+        task_queued: int,
+        environment_ready: int,
+        oldest_queue_wait_ms: int = 0,
+        per_template_ready: Mapping[str, int] | None = None,
+        extra_resources: Sequence[CapacityResourceSnapshot] = (),
+        env_metrics: Mapping[str, float] | None = None,
+    ) -> CapacitySnapshot:
+        with self._lock:
+            metrics = {
+                "queue_rejection_rate": (
+                    self._rejected / (self._admitted + self._rejected)
+                    if self._admitted + self._rejected else 0.0
+                ),
+                "ttfu_p50_ms": float(self.p50(self._ttfu_samples)),
+                "ttfu_p95_ms": float(self.p95(self._ttfu_samples)),
+                "queue_wait_p50_ms": float(self.p50(self._queue_samples)),
+                "queue_wait_p95_ms": float(self.p95(self._queue_samples)),
+                "cold_start_p95_ms": float(
+                    self.p95(self._cold_start_samples)),
+                **dict(env_metrics or {}),
+            }
+            resources = [
+                CapacityResourceSnapshot(
+                    name="tasks",
+                    active=task_active,
+                    queued=task_queued,
+                    ready=0,
+                    limit=(
+                        self.limits.max_active_tasks
+                        + self.limits.max_queued_tasks
+                    ),
+                    saturation=_ratio(
+                        task_active + task_queued,
+                        self.limits.max_active_tasks
+                        + self.limits.max_queued_tasks,
+                    ),
+                ),
+                CapacityResourceSnapshot(
+                    name="environments",
+                    ready=environment_ready,
+                    limit=self.limits.max_ready_environments,
+                    saturation=_ratio(
+                        environment_ready,
+                        self.limits.max_ready_environments,
+                    ),
+                ),
+                *extra_resources,
+            ]
+            metrics["capacity_saturation_ratio"] = max(
+                (item.saturation for item in resources), default=0.0)
+            bottlenecks = tuple(
+                item.name for item in resources
+                if item.saturation >= 0.9
+            )
+            return CapacitySnapshot(
+                snapshot_id="",
+                resources=tuple(resources),
+                drain_state=self._drain_state,
+                oldest_queue_wait_ms=max(
+                    int(oldest_queue_wait_ms),
+                    self.p95(self._queue_samples),
+                ),
+                metrics=metrics,
+                per_template_ready=dict(per_template_ready or {}),
+                tenant_reservations=dict(self._tenant_active),
+                bottlenecks=bottlenecks,
+            )
+
+    def _reject(
+        self,
+        task_id: str,
+        tenant_id: str,
+        reason: CapacityReasonCode,
+        limiting_resource: str,
+        active: int,
+        queued: int,
+        ready: int,
+        tenant_quota_remaining: int | None,
+    ) -> CapacityDecision:
+        self._rejected += 1
+        decision = CapacityDecision(
+            decision_id="",
+            allowed=False,
+            reason_code=reason,
+            task_id=task_id,
+            tenant_id=tenant_id,
+            queue_position=queued,
+            retry_after_seconds=1.0,
+            active=active,
+            queued=queued,
+            ready=ready,
+            tenant_quota_remaining=tenant_quota_remaining,
+            limiting_resource=limiting_resource,
+        )
+        self._last_rejection = decision
+        return decision
+
+    @staticmethod
+    def p50(values: Sequence[int]) -> int:
+        if not values:
+            return 0
+        ordered = sorted(values)
+        return ordered[(len(ordered) - 1) // 2]
+
+    @staticmethod
+    def p95(values: Sequence[int]) -> int:
+        if not values:
+            return 0
+        ordered = sorted(values)
+        index = min(
+            len(ordered) - 1,
+            max(0, int(round((len(ordered) - 1) * 0.95))),
+        )
+        return ordered[index]
+
+
+def _ratio(value: int, limit: int) -> float:
+    return min(1.0, max(0.0, value / limit)) if limit else 0.0
+
+
+__all__ = ["CapacityLimits", "LocalCapacityController"]

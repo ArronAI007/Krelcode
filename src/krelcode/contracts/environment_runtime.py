@@ -251,6 +251,10 @@ class EnvironmentPoolMetrics:
     dependency_install_time_saved_ms: int = 0
     cleanup_cost_ms_total: int = 0
     contamination_cost_ms_total: int = 0
+    prewarm_created: int = 0
+    prewarm_hits: int = 0
+    prewarm_failures: int = 0
+    prewarm_expired: int = 0
 
     def __post_init__(self) -> None:
         for name in (
@@ -268,6 +272,8 @@ class EnvironmentPoolMetrics:
             "snapshot_restore_ms_total",
             "dependency_install_time_saved_ms",
             "cleanup_cost_ms_total", "contamination_cost_ms_total",
+            "prewarm_created", "prewarm_hits", "prewarm_failures",
+            "prewarm_expired",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -281,6 +287,27 @@ class EnvironmentPoolMetrics:
 
     @property
     def cold_start_rate(self) -> float:
+        return (
+            self.cold_starts / self.acquire_count
+            if self.acquire_count else 0.0
+        )
+
+    @property
+    def warm_hit_rate(self) -> float:
+        return (
+            self.prewarm_hits / self.acquire_count
+            if self.acquire_count else 0.0
+        )
+
+    @property
+    def environment_ready_ratio(self) -> float:
+        return (
+            self.reuse_hits / self.acquire_count
+            if self.acquire_count else 0.0
+        )
+
+    @property
+    def capacity_saturation_ratio(self) -> float:
         return (
             self.cold_starts / self.acquire_count
             if self.acquire_count else 0.0
@@ -341,12 +368,25 @@ class EnvironmentPoolMetrics:
             "cleanup_cost_ms_total": self.cleanup_cost_ms_total,
             "contamination_cost_ms_total": (
                 self.contamination_cost_ms_total),
+            "prewarm_created": self.prewarm_created,
+            "prewarm_hits": self.prewarm_hits,
+            "prewarm_failures": self.prewarm_failures,
+            "prewarm_expired": self.prewarm_expired,
             "net_reuse_benefit_ms": (
                 self.preparation_saved_ms_total
                 + self.dependency_install_time_saved_ms
                 - self.snapshot_restore_ms_total
                 - self.cleanup_cost_ms_total
                 - self.contamination_cost_ms_total
+            ),
+            "warm_hit_rate": (
+                self.warm_hit_rate
+            ),
+            "environment_ready_ratio": (
+                self.environment_ready_ratio
+            ),
+            "capacity_saturation_ratio": (
+                self.capacity_saturation_ratio
             ),
             "reuse_hit_rate": self.reuse_hit_rate,
             "cold_start_rate": self.cold_start_rate,

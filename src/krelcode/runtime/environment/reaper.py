@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional
 
 from .pool import EnvironmentPool
 
@@ -17,6 +17,7 @@ class EnvironmentIdleReaper:
         log: Optional[Callable[[str], None]] = None,
         snapshot_max_age_seconds: Optional[float] = None,
         keep_latest_snapshots: int = 1,
+        prewarm_metrics_provider: Optional[Callable[[], Mapping[str, object]]] = None,
     ) -> None:
         self.pool = pool
         self.interval_seconds = max(1.0, float(interval_seconds))
@@ -26,6 +27,7 @@ class EnvironmentIdleReaper:
             if snapshot_max_age_seconds is not None else None
         )
         self.keep_latest_snapshots = max(0, int(keep_latest_snapshots))
+        self.prewarm_metrics_provider = prewarm_metrics_provider
         self._task: Optional[asyncio.Task[None]] = None
 
     async def start(self) -> None:
@@ -42,6 +44,17 @@ class EnvironmentIdleReaper:
             await asyncio.gather(task, return_exceptions=True)
 
     async def run_once(self) -> tuple[str, ...]:
+        if self.prewarm_metrics_provider is not None:
+            metrics = self.prewarm_metrics_provider()
+            await self.pool.replenish_prewarm(
+                queue_depth=_int_value(metrics.get("queued"), 0),
+                p95_wait_ms=_float_value(
+                    metrics.get("queue_wait_p95_ms"), 0.0),
+                storage_pressure=_float_value(
+                    metrics.get("storage_pressure"), 0.0),
+                image_pull_ms=_float_value(
+                    metrics.get("image_pull_ms"), 0.0),
+            )
         disposed = await self.pool.reap_idle()
         for environment_id in disposed:
             self.log(
@@ -68,6 +81,20 @@ class EnvironmentIdleReaper:
                     f"[environment] idle reaper failed: "
                     f"{type(exc).__name__}: {exc}")
             await asyncio.sleep(self.interval_seconds)
+
+
+def _int_value(value: object, default: int) -> int:
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_value(value: object, default: float) -> float:
+    try:
+        return float(str(value))
+    except (TypeError, ValueError):
+        return default
 
 
 __all__ = ["EnvironmentIdleReaper"]

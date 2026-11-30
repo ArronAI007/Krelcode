@@ -24,6 +24,11 @@ from krelcode.core.events import (
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.core.messages import ImageRef, SteeringInput
 from krelcode.contracts.application import ApplicationRequest
+from krelcode.contracts.capacity import (
+    CapacityResourceSnapshot,
+    CapacitySnapshot,
+    TaskReadyTimeline,
+)
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
@@ -295,6 +300,154 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     @property
     def active_task(self) -> Optional[asyncio.Task[str]]:
         return self._task
+
+    def task_ready_timeline(
+        self,
+        task_id: str,
+    ) -> TaskReadyTimeline | None:
+        if self.task_runtime is None:
+            return None
+        getter = getattr(self.task_runtime, "task_ready_timeline", None)
+        return getter(task_id) if callable(getter) else None
+
+    def capacity_snapshot(self) -> CapacitySnapshot:
+        environment: dict[str, object] = {}
+        counts = getattr(self.environment_pool, "capacity_counts", None)
+        if callable(counts):
+            raw = counts()
+            if isinstance(raw, Mapping):
+                environment = dict(raw)
+        environment["suspended"] = len(self._suspended_environments)
+        ready = _int_value(environment.get("ready"), 0)
+        per_template = environment.get("per_template_ready")
+        env_metrics = {
+            "warm_hit_rate": float(
+                _float_value(environment.get("warm_hit_rate"), 0.0)),
+            "environment_ready_ratio": _float_value(
+                environment.get("environment_ready_ratio"), 0.0),
+            "capacity_saturation_ratio": _float_value(
+                environment.get("capacity_saturation_ratio"), 0.0),
+            "environment_warm": float(
+                _int_value(environment.get("warm"), 0)),
+            "environment_idle": float(
+                _int_value(environment.get("idle"), 0)),
+            "environment_leased": float(
+                _int_value(environment.get("leased"), 0)),
+            "environment_creating": float(
+                _int_value(environment.get("creating"), 0)),
+            "environment_suspended": float(
+                _int_value(environment.get("suspended"), 0)),
+        }
+        controller = getattr(self.task_runtime, "capacity", None)
+        limits = getattr(controller, "limits", None)
+        extra = [
+            CapacityResourceSnapshot(
+                name="subagents",
+                active=_active_count(self.subagents),
+                limit=int(getattr(limits, "max_subagents", 0) or 0),
+                saturation=_ratio(
+                    _active_count(self.subagents),
+                    int(getattr(limits, "max_subagents", 0) or 0),
+                ),
+            ),
+            CapacityResourceSnapshot(
+                name="mcp",
+                active=sum(
+                    1 for item in self.mcp_supervisor.status()
+                    if item.get("alive")
+                ) if self.mcp_supervisor is not None else 0,
+                limit=int(
+                    getattr(limits, "max_mcp_connections", 0) or 0),
+                saturation=_ratio(
+                    sum(
+                        1 for item in self.mcp_supervisor.status()
+                        if item.get("alive")
+                    ) if self.mcp_supervisor is not None else 0,
+                    int(getattr(limits, "max_mcp_connections", 0) or 0),
+                ),
+            ),
+            CapacityResourceSnapshot(
+                name="shell_jobs",
+                active=_active_count(self.shell_jobs),
+                limit=int(getattr(limits, "max_shell_jobs", 0) or 0),
+                saturation=_ratio(
+                    _active_count(self.shell_jobs),
+                    int(getattr(limits, "max_shell_jobs", 0) or 0),
+                ),
+            ),
+            CapacityResourceSnapshot(
+                name="browser_sessions",
+                active=0,
+                limit=int(
+                    getattr(limits, "max_browser_sessions", 0) or 0),
+                saturation=0.0,
+            ),
+            CapacityResourceSnapshot(
+                name="storage",
+                limit=1,
+                saturation=float(
+                    getattr(limits, "storage_pressure", 0.0) or 0.0),
+            ),
+            CapacityResourceSnapshot(
+                name="control_plane",
+                limit=1,
+                saturation=float(
+                    getattr(
+                        limits, "control_plane_pressure", 0.0) or 0.0),
+            ),
+        ]
+        builder = getattr(
+            self.task_runtime, "capacity_snapshot", None)
+        if not callable(builder):
+            return CapacitySnapshot(
+                snapshot_id="",
+                resources=tuple(extra),
+                metrics=env_metrics,
+                per_template_ready=(
+                    {
+                        str(key): int(value)
+                        for key, value in per_template.items()
+                    }
+                    if isinstance(per_template, Mapping) else {}
+                ),
+            )
+        return cast(CapacitySnapshot, builder(
+            environment_ready=ready,
+            per_template_ready=(
+                {
+                    str(key): int(value)
+                    for key, value in per_template.items()
+                }
+                if isinstance(per_template, Mapping) else {}
+            ),
+            extra_resources=tuple(extra),
+            env_metrics=env_metrics,
+        ))
+
+    def begin_drain(self) -> None:
+        begin = getattr(self.task_runtime, "begin_drain", None)
+        if callable(begin):
+            begin()
+
+    async def drain(self, timeout_seconds: float = 30.0) -> tuple[str, ...]:
+        drain = getattr(self.task_runtime, "drain", None)
+        interrupted = (
+            tuple(await drain(timeout_seconds))
+            if callable(drain) else ()
+        )
+        close = getattr(self.environment_pool, "close", None)
+        if callable(close):
+            await close()
+        clear_all = getattr(
+            self.affinity_store, "clear_all_active", None)
+        if callable(clear_all):
+            clear_all()
+        else:
+            clear_active = getattr(
+                self.affinity_store, "clear_active", None)
+            if callable(clear_active) and self._session_id:
+                clear_active(self._session_id)
+        return interrupted
 
     @property
     def is_running(self) -> bool:
@@ -928,6 +1081,46 @@ def _pending_side_effect_ids(state: RuntimeTaskState) -> tuple[str, ...]:
             SideEffectStatus.UNKNOWN,
         }
     )
+
+
+def _active_count(manager: object | None) -> int:
+    if manager is None:
+        return 0
+    list_jobs = getattr(manager, "list_jobs", None)
+    if callable(list_jobs):
+        try:
+            return sum(
+                1 for item in list_jobs()
+                if str(getattr(item, "status", ""))
+                in {"running", "queued", "pending"}
+            )
+        except Exception:
+            return 0
+    status_lines = getattr(manager, "status_lines", None)
+    if callable(status_lines):
+        try:
+            return len(status_lines())
+        except Exception:
+            return 0
+    return 0
+
+
+def _int_value(value: object, default: int) -> int:
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_value(value: object, default: float) -> float:
+    try:
+        return float(str(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _ratio(value: int, limit: int) -> float:
+    return min(1.0, max(0.0, value / limit)) if limit else 0.0
 
 
 # Public compatibility name retained while callers migrate to the explicit

@@ -28,6 +28,14 @@ from krelcode.contracts.runtime import (
     RuntimeTaskState,
     RuntimeTaskStatus,
 )
+from krelcode.contracts.capacity import (
+    CapacityDecision,
+    CapacityReasonCode,
+    CapacityResourceSnapshot,
+    CapacitySnapshot,
+    TaskReadyStage,
+    TaskReadyTimeline,
+)
 from krelcode.contracts.execution_fence import ExecutionFencePort
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.core.redact import SecretRedactor
@@ -47,7 +55,13 @@ from .task_state_store import (
     load_runtime_task_records,
 )
 from .task_events import LocalTaskEventJournal
-from .task_errors import RuntimeSideEffectRecoveryRequired, RuntimeTaskConflict, RuntimeTaskRecoveryBlocked, RuntimeTaskTimeout
+from .task_errors import (
+    RuntimeCapacityExceeded,
+    RuntimeSideEffectRecoveryRequired,
+    RuntimeTaskConflict,
+    RuntimeTaskRecoveryBlocked,
+    RuntimeTaskTimeout,
+)
 from .task_handle import LocalRuntimeTaskHandle
 from .task_state_control import TaskStateControlMixin
 from .recovery_control import (
@@ -55,6 +69,7 @@ from .recovery_control import (
     prepare_and_verify_recovery,
 )
 from .task_identity import task_request_digest
+from ..capacity import CapacityLimits, LocalCapacityController
 
 class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
     """Durable, bounded-concurrency in-process runtime."""
@@ -76,6 +91,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         authoritative_query: Optional[AuthoritativeObjectQueryPort] = None,
         recovery_probe: Optional[RuntimeRecoveryProbePort] = None,
         heartbeat_interval_seconds: Optional[float] = None,
+        capacity_controller: Optional[LocalCapacityController] = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -105,6 +121,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.fence_store = fence_store
         self.authoritative_query = authoritative_query
         self.recovery_probe = recovery_probe
+        self.capacity = capacity_controller or LocalCapacityController(
+            CapacityLimits(
+                max_active_tasks=self.max_concurrency,
+                max_queued_tasks=self.max_queue_size,
+            ))
         self.heartbeat_interval_seconds = (
             max(0.01, float(heartbeat_interval_seconds))
             if heartbeat_interval_seconds is not None
@@ -123,6 +144,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             journal_path, redactor=redactor)
         self._counter = count(1)
         self._persisted_sequences: dict[str, int] = {}
+        self._capacity_finalized: set[str] = set()
         self._heartbeat_task: Optional[asyncio.Task[None]] = None
         if autoload:
             self._load()
@@ -147,8 +169,16 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         task: RuntimeTask,
         executor: RuntimeTaskExecutorPort,
     ) -> RuntimeTaskHandle:
+        submitted_at = time.time()
         if self._closed:
-            raise RuntimeError("LocalTaskRuntime 已关闭")
+            raise RuntimeCapacityExceeded(CapacityDecision(
+                decision_id="",
+                allowed=False,
+                reason_code=CapacityReasonCode.CLOSED,
+                task_id=task.task_id,
+                tenant_id=task.identity.tenant_id,
+                limiting_resource="runtime",
+            ))
         queued = sum(
             1 for state in self._states.values()
             if state.status in {
@@ -157,8 +187,6 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 RuntimeTaskStatus.RUNNING,
             }
         )
-        if queued >= self.max_concurrency + self.max_queue_size:
-            raise RuntimeError("Runtime task queue 已满")
         if task.idempotency_key:
             existing_id = self._idempotency.get(task.idempotency_key)
             if existing_id is not None:
@@ -193,6 +221,23 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     return handle
             raise RuntimeTaskConflict(
                 f"task_id 已存在且 idempotency_key 不一致: {task_id}")
+        active = sum(
+            1 for state in self._states.values()
+            if state.status in {
+                RuntimeTaskStatus.RUNNING,
+                RuntimeTaskStatus.RETRYING,
+            }
+        )
+        decision = self.capacity.admit(
+            task_id=task_id,
+            tenant_id=task.identity.tenant_id,
+            active=active,
+            queued=queued,
+            ready=0,
+            submitted_at=submitted_at,
+        )
+        if not decision.allowed:
+            raise RuntimeCapacityExceeded(decision)
         root_task_id = (
             task.root_task_id
             or (
@@ -213,6 +258,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._completions[task_id] = (
             asyncio.get_running_loop().create_future())
         self._states[task_id] = self._new_queued_state(task_id, task)
+        self.capacity.record_stage(task_id, TaskReadyStage.SUBMITTED)
+        self.capacity.record_stage(task_id, TaskReadyStage.QUEUED)
         if task.idempotency_key:
             self._idempotency[task.idempotency_key] = task_id
         handle = LocalRuntimeTaskHandle(self, task_id, task.turn_id)
@@ -512,6 +559,91 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             reverse=True,
         ))
 
+    def record_ready_stage(
+        self,
+        task_id: str,
+        stage: TaskReadyStage | str,
+        *,
+        metadata: Mapping[str, object] | None = None,
+    ) -> TaskReadyTimeline | None:
+        timeline = self.capacity.record_stage(
+            task_id, stage, metadata=metadata)
+        if timeline is not None:
+            cursor = self._append_trace(
+                task_id,
+                "task_ready_stage",
+                {
+                    "stage": TaskReadyStage(stage).value,
+                    **dict(metadata or {}),
+                },
+            )
+            if cursor is not None:
+                self._persist()
+        return timeline
+
+    def task_ready_timeline(self, task_id: str) -> TaskReadyTimeline | None:
+        return self.capacity.timeline(task_id)
+
+    def capacity_snapshot(
+        self,
+        *,
+        environment_ready: int = 0,
+        per_template_ready: Mapping[str, int] | None = None,
+        extra_resources: tuple[CapacityResourceSnapshot, ...] = (),
+        env_metrics: Mapping[str, float] | None = None,
+    ) -> CapacitySnapshot:
+        task_active = sum(
+            1 for item in self._states.values()
+            if item.status is RuntimeTaskStatus.RUNNING
+        )
+        task_queued = sum(
+            1 for item in self._states.values()
+            if item.status in {
+                RuntimeTaskStatus.QUEUED,
+                RuntimeTaskStatus.RETRYING,
+            }
+        )
+        queued_times = [
+            item.updated_at for item in self._states.values()
+            if item.status in {
+                RuntimeTaskStatus.QUEUED,
+                RuntimeTaskStatus.RETRYING,
+            }
+        ]
+        return self.capacity.snapshot(
+            task_active=task_active,
+            task_queued=task_queued,
+            environment_ready=environment_ready,
+            oldest_queue_wait_ms=(
+                max(0, int((time.time() - min(queued_times)) * 1000))
+                if queued_times else 0
+            ),
+            per_template_ready=per_template_ready,
+            extra_resources=extra_resources,
+            env_metrics=env_metrics,
+        )
+
+    def begin_drain(self) -> None:
+        self.capacity.begin_drain()
+
+    async def drain(self, timeout_seconds: float = 30.0) -> tuple[str, ...]:
+        self.capacity.begin_drain()
+        tasks = [
+            task for task in self._tasks.values()
+            if not task.done()
+        ]
+        if tasks:
+            done, pending = await asyncio.wait(
+                tasks, timeout=max(0.0, float(timeout_seconds)))
+            del done
+            if pending:
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        interrupted = await self.preserve_for_restart()
+        self.capacity.mark_closed()
+        return interrupted
+
     async def wait(self, task_id: str) -> str:
         completion = self._completions.get(task_id)
         if completion is None:
@@ -541,6 +673,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         for task_id, state in list(self._states.items()):
             if not state.status.terminal:
                 await self.cancel(task_id)
+        self.capacity.mark_closed()
         self._persist()
 
     async def preserve_for_restart(self) -> tuple[str, ...]:
@@ -594,6 +727,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         try:
             await self._semaphore.acquire()
             acquired = True
+            self.capacity.record_stage(
+                task_id, TaskReadyStage.DEQUEUED)
             state = self.inspect(task_id)
             if state.status is RuntimeTaskStatus.PAUSED:
                 return ""
@@ -630,6 +765,15 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     reset_generation=state.reset_generation,
                 )
                 try:
+                    if effective_task.sandbox.environment is None:
+                        self.record_ready_stage(
+                            task_id,
+                            TaskReadyStage.COMMAND_CHANNEL_READY,
+                        )
+                        self.record_ready_stage(
+                            task_id,
+                            TaskReadyStage.FIRST_TOOL_EXECUTABLE,
+                        )
                     timeout = self._remaining_timeout(state)
                     result = await asyncio.wait_for(
                         executor.execute(effective_task),
@@ -1257,6 +1401,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         state = self._states.get(task_id)
         if state is None or not state.status.terminal:
             return
+        if task_id not in self._capacity_finalized:
+            self._capacity_finalized.add(task_id)
+            task = self._task_specs.get(task_id)
+            self.capacity.task_terminal(
+                task_id,
+                task.identity.tenant_id if task is not None else "",
+            )
         self._revoke_fence(task_id, state)
 
     def _set_error_info(

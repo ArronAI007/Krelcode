@@ -1,6 +1,15 @@
 """Shared, dependency-light contracts between runtime layers."""
 
 from .application import AcceptanceContract, ApplicationRequest, ApplicationRequestFactory, RiskLevel, RiskProfile, TaskBudget, TaskShape, TriggerType
+from .capacity import (
+    CapacityDecision,
+    CapacityReasonCode,
+    CapacityResourceSnapshot,
+    CapacitySnapshot,
+    PrewarmPoolSpec,
+    TaskReadyStage,
+    TaskReadyTimeline,
+)
 from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
 from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, ExternalStateResetPort, ExternalStateResetResult
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
@@ -814,6 +823,13 @@ __all__ = [
     "TaskBudget",
     "TaskShape",
     "TriggerType",
+    "CapacityDecision",
+    "CapacityReasonCode",
+    "CapacityResourceSnapshot",
+    "CapacitySnapshot",
+    "PrewarmPoolSpec",
+    "TaskReadyStage",
+    "TaskReadyTimeline",
     "PromptReleaseIdentity",
     "AgentGatewayPort",
     "AgentGatewayRequest",

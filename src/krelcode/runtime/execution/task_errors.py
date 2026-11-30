@@ -6,6 +6,7 @@ from ...contracts.task_lifecycle import (
     SideEffectReplayDecision,
     TaskRecoveryDecision,
 )
+from ...contracts.capacity import CapacityDecision
 
 
 class RuntimeTaskTimeout(TimeoutError):
@@ -35,9 +36,24 @@ class RuntimeSideEffectRecoveryRequired(RuntimeError):
             decision.reason or "side-effect replay recovery required")
 
 
+class RuntimeCapacityExceeded(RuntimeError):
+    """Structured capacity admission rejection."""
+
+    def __init__(self, decision: CapacityDecision) -> None:
+        self.decision = decision
+        super().__init__(
+            f"capacity rejected: {str_value(decision.reason_code)}"
+            f" ({decision.limiting_resource or 'unknown'})")
+
+
+def str_value(value: object) -> str:
+    return str(getattr(value, "value", value))
+
+
 __all__ = [
     "RuntimeTaskConflict",
     "RuntimeTaskRecoveryBlocked",
     "RuntimeSideEffectRecoveryRequired",
     "RuntimeTaskTimeout",
+    "RuntimeCapacityExceeded",
 ]

@@ -34,6 +34,7 @@ from ...contracts.environment_template import (
     EnvironmentTemplateManifest,
     EnvironmentTemplateStatus,
 )
+from ...contracts.capacity import PrewarmPoolSpec
 from ...contracts.workspace_runtime import ProjectWorkspaceStorePort
 from .lifecycle import EnvironmentLifecycleDriver
 
@@ -68,6 +69,17 @@ class _IdleEnvironment:
     cleanup_certificate: EnvironmentCleanupCertificate | None = None
 
 
+@dataclass
+class _WarmEnvironment:
+    instance: EnvironmentInstance
+    contract: EnvironmentContract
+    expires_at: float
+    template_id: str
+    template_version: str
+    template_digest: str
+    contract_digest: str
+
+
 class EnvironmentPool:
     def __init__(
         self,
@@ -88,9 +100,13 @@ class EnvironmentPool:
         self.require_workspace_ownership = bool(require_workspace_ownership)
         self.dependency_delta_store = dependency_delta_store
         self._idle: dict[str, list[_IdleEnvironment]] = {}
+        self._warm: dict[str, list[_WarmEnvironment]] = {}
+        self._prewarm_specs: dict[str, PrewarmPoolSpec] = {}
+        self._prewarm_templates: dict[str, EnvironmentTemplateManifest] = {}
         self._leases: dict[str, EnvironmentLease] = {}
         self._branches: dict[str, SandboxBranch] = {}
         self._cold_start_ms: dict[str, int] = {}
+        self._creating = 0
         self._metrics = {
             "acquire_count": 0,
             "reuse_hits": 0,
@@ -120,6 +136,10 @@ class EnvironmentPool:
             "dependency_install_time_saved_ms": 0,
             "cleanup_cost_ms_total": 0,
             "contamination_cost_ms_total": 0,
+            "prewarm_created": 0,
+            "prewarm_hits": 0,
+            "prewarm_failures": 0,
+            "prewarm_expired": 0,
         }
 
     async def acquire(
@@ -152,22 +172,43 @@ class EnvironmentPool:
             if not allowed:
                 self._metrics["reuse_rejected_ownership"] += 1
                 raise PermissionError(reason)
-        idle = await self._pop_idle(
-            contract.digest,
-            workspace_id=workspace_id,
-            template_id=str(lease_metadata.get("template_id") or ""),
-            template_version=str(
-                lease_metadata.get("template_version") or ""),
-            template_digest=str(
-                lease_metadata.get("template_digest") or ""),
-            base_snapshot_id=str(
-                lease_metadata.get("base_snapshot_id") or ""),
-            base_snapshot_digest=str(
-                lease_metadata.get("base_snapshot_digest") or ""),
-            external_state_policy_digest=str(
-                lease_metadata.get("external_state_policy_digest") or ""),
-            readiness_probe_version=str(
-                lease_metadata.get("readiness_probe_version") or ""),
+        template_id = str(lease_metadata.get("template_id") or "")
+        template_version = str(
+            lease_metadata.get("template_version") or "")
+        template_digest = str(
+            lease_metadata.get("template_digest") or "")
+        warm = await self._pop_warm(
+            template_id=template_id,
+            template_version=template_version,
+            template_digest=template_digest,
+        )
+        idle = (
+            _IdleEnvironment(
+                instance=warm.instance,
+                contract=warm.contract,
+                expires_at=warm.expires_at,
+                workspace_id=workspace_id,
+                template_id=warm.template_id,
+                template_version=warm.template_version,
+                template_digest=warm.template_digest,
+            )
+            if warm is not None
+            else await self._pop_idle(
+                contract.digest,
+                workspace_id=workspace_id,
+                template_id=template_id,
+                template_version=template_version,
+                template_digest=template_digest,
+                base_snapshot_id=str(
+                    lease_metadata.get("base_snapshot_id") or ""),
+                base_snapshot_digest=str(
+                    lease_metadata.get("base_snapshot_digest") or ""),
+                external_state_policy_digest=str(
+                    lease_metadata.get(
+                        "external_state_policy_digest") or ""),
+                readiness_probe_version=str(
+                    lease_metadata.get("readiness_probe_version") or ""),
+            )
         )
         if idle is not None:
             reusable = idle.instance
@@ -210,6 +251,7 @@ class EnvironmentPool:
                 "cleanup_certificate": (
                     idle.cleanup_certificate.to_dict()
                     if idle.cleanup_certificate is not None else {}),
+                "prewarmed": warm is not None,
             }
             try:
                 if profile is EnvironmentLoadProfile.EVALUATION_TRIAL and (
@@ -217,14 +259,18 @@ class EnvironmentPool:
                 ):
                     await self._dispose(reusable)
                     reusable = None
-                    lease = await self.lifecycle.start(
-                        contract,
-                        task_id=task_id,
-                        session_id=session_id,
-                        load_profile=profile,
-                        restore_snapshot=None,
-                        metadata=lease_metadata,
-                    )
+                    self._creating += 1
+                    try:
+                        lease = await self.lifecycle.start(
+                            contract,
+                            task_id=task_id,
+                            session_id=session_id,
+                            load_profile=profile,
+                            restore_snapshot=None,
+                            metadata=lease_metadata,
+                        )
+                    finally:
+                        self._creating = max(0, self._creating - 1)
                     lease = replace(
                         lease,
                         metadata={
@@ -292,6 +338,8 @@ class EnvironmentPool:
                     else:
                         await self.lifecycle.bind_environment(reusable)
                     self._metrics["reuse_hits"] += 1
+                    if warm is not None:
+                        self._metrics["prewarm_hits"] += 1
                     self._metrics["preparation_saved_ms_total"] += (
                         self._cold_start_ms.get(contract.digest, 0))
             except Exception:
@@ -299,14 +347,18 @@ class EnvironmentPool:
                     await self._dispose(reusable)
                 raise
         else:
-            lease = await self.lifecycle.start(
-                contract,
-                task_id=task_id,
-                session_id=session_id,
-                load_profile=load_profile,
-                restore_snapshot=restore_snapshot,
-                metadata=lease_metadata,
-            )
+            self._creating += 1
+            try:
+                lease = await self.lifecycle.start(
+                    contract,
+                    task_id=task_id,
+                    session_id=session_id,
+                    load_profile=load_profile,
+                    restore_snapshot=restore_snapshot,
+                    metadata=lease_metadata,
+                )
+            finally:
+                self._creating = max(0, self._creating - 1)
             lease = replace(
                 lease,
                 metadata={
@@ -1069,7 +1121,148 @@ class EnvironmentPool:
                 if await self._dispose(item.instance):
                     disposed.append(item.instance.instance_id)
             self._idle[digest] = []
+        for key, warm_values in tuple(self._warm.items()):
+            for warm_item in warm_values:
+                if await self._dispose(warm_item.instance):
+                    disposed.append(warm_item.instance.instance_id)
+            self._warm[key] = []
         return tuple(disposed)
+
+    def configure_prewarm(
+        self,
+        template: EnvironmentTemplateManifest,
+        spec: PrewarmPoolSpec,
+    ) -> None:
+        if (
+            template.template_id != spec.template_id
+            or template.version != spec.version
+            or template.digest != spec.digest
+            or template.contract.digest != spec.contract_digest
+        ):
+            raise ValueError("PrewarmPoolSpec 与 Template 不一致")
+        self._prewarm_specs[spec.key] = spec
+        self._prewarm_templates[spec.key] = template
+
+    async def replenish_prewarm(
+        self,
+        *,
+        queue_depth: int = 0,
+        p95_wait_ms: float = 0.0,
+        storage_pressure: float = 0.0,
+        image_pull_ms: float = 0.0,
+    ) -> tuple[str, ...]:
+        created: list[str] = []
+        for key, spec in tuple(self._prewarm_specs.items()):
+            template = self._prewarm_templates.get(key)
+            if template is None:
+                continue
+            current = len(self._warm.get(key, ()))
+            attempts = self._metrics["prewarm_created"] + (
+                self._metrics["prewarm_failures"])
+            failure_rate = (
+                self._metrics["prewarm_failures"] / attempts
+                if attempts else 0.0
+            )
+            target = spec.target_ready(
+                queue_depth=queue_depth,
+                p95_wait_ms=p95_wait_ms,
+                warm_hit_rate=self.metrics_snapshot().warm_hit_rate,
+                creation_failure_rate=failure_rate,
+                storage_pressure=storage_pressure,
+                image_pull_ms=image_pull_ms,
+            )
+            for _index in range(max(0, target - current)):
+                try:
+                    self._creating += 1
+                    try:
+                        lease = await self.lifecycle.start(
+                            template.contract,
+                            task_id="",
+                            session_id=f"prewarm:{spec.key}",
+                            load_profile=EnvironmentLoadProfile.TOOL_EXECUTION,
+                            metadata={
+                                "template_id": template.template_id,
+                                "template_version": template.version,
+                                "template_digest": template.digest,
+                                "dependency_lock_digest": (
+                                    template.dependency_lock_digest),
+                                "prewarmed": True,
+                            },
+                        )
+                    finally:
+                        self._creating = max(0, self._creating - 1)
+                except Exception:
+                    self._metrics["prewarm_failures"] += 1
+                    continue
+                self._warm.setdefault(key, []).append(_WarmEnvironment(
+                    instance=lease.instance,
+                    contract=template.contract,
+                    expires_at=time.time() + spec.idle_ttl,
+                    template_id=template.template_id,
+                    template_version=template.version,
+                    template_digest=template.digest,
+                    contract_digest=template.contract.digest,
+                ))
+                self._metrics["prewarm_created"] += 1
+                created.append(lease.instance.instance_id)
+        return tuple(created)
+
+    async def _pop_warm(
+        self,
+        *,
+        template_id: str,
+        template_version: str,
+        template_digest: str,
+    ) -> _WarmEnvironment | None:
+        if not template_id:
+            return None
+        key = next((
+            key for key in self._warm
+            if (
+                key.startswith(
+                    f"{template_id}@{template_version}:{template_digest}:")
+            )
+        ), "")
+        values = self._warm.get(key) or []
+        current = time.time()
+        while values:
+            item = values.pop(0)
+            if item.expires_at <= current:
+                self._metrics["prewarm_expired"] += 1
+                await self._dispose(item.instance)
+                continue
+            return item
+        return None
+
+    def capacity_counts(self) -> dict[str, object]:
+        warm = sum(len(values) for values in self._warm.values())
+        idle = sum(len(values) for values in self._idle.values())
+        leased = len(self._leases)
+        per_template = {
+            key.split(":", 1)[0]: len(values)
+            for key, values in self._warm.items()
+        }
+        for values in self._idle.values():
+            for item in values:
+                if not item.template_id:
+                    continue
+                key = f"{item.template_id}@{item.template_version}"
+                per_template[key] = per_template.get(key, 0) + 1
+        metrics = self.metrics_snapshot()
+        return {
+            "ready": warm + idle,
+            "warm": warm,
+            "idle": idle,
+            "leased": leased,
+            "creating": self._creating,
+            "suspended": 0,
+            "per_template_ready": per_template,
+            "warm_hit_rate": metrics.warm_hit_rate,
+            "environment_ready_ratio": metrics.environment_ready_ratio,
+            "capacity_saturation_ratio": metrics.capacity_saturation_ratio,
+            "prewarm_created": metrics.prewarm_created,
+            "prewarm_failures": metrics.prewarm_failures,
+        }
 
     async def dispose_workspace(self, workspace_id: str) -> tuple[str, ...]:
         target = str(workspace_id or "").strip()

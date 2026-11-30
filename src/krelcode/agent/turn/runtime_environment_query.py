@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Protocol
 
 from ...contracts.agent import AgentContract
+from ...contracts.capacity import TaskReadyStage
 from ...contracts.application import ApplicationRequest
 from ...contracts.environment import EnvironmentInstance, EnvironmentSnapshotRef
 from ...contracts.environment_runtime import (
@@ -132,6 +133,13 @@ class EnvironmentQueryHost(Protocol):
         record: WaitRecord | None = None,
     ) -> None: ...
 
+    def _record_ready_stage(
+        self,
+        task_id: str,
+        stage: str,
+        **metadata: object,
+    ) -> None: ...
+
 
 class EnvironmentQueryMixin:
     async def start_query_with_environment(
@@ -173,6 +181,8 @@ class EnvironmentQueryMixin:
             )
         resolved_task_id = task_id or f"task-{uuid.uuid4().hex[:16]}"
         resolved_session_id = session_id or self._session_id
+        self._record_ready_stage(
+            resolved_task_id, TaskReadyStage.ENVIRONMENT_REQUESTED)
         previous_query = self._query
         previous_task = getattr(previous_query, "task", None)
         if previous_task is not None and not previous_task.done():
@@ -259,6 +269,17 @@ class EnvironmentQueryMixin:
                 session_id=resolved_session_id,
                 load_profile=EnvironmentLoadProfile.LONG_RUNNING,
                 restore_snapshot=restore_snapshot,
+            )
+        self._record_ready_stage(
+            resolved_task_id,
+            TaskReadyStage.ENVIRONMENT_ALLOCATED,
+            pool_reuse=bool(lease.metadata.get("pool_reuse")),
+            prewarmed=bool(lease.metadata.get("prewarmed")),
+        )
+        if not lease.metadata.get("pool_reuse"):
+            self._record_ready_stage(
+                resolved_task_id,
+                TaskReadyStage.COLD_START_COMPLETED,
             )
         workspace_lease = None
         if self.workspace_store is not None and workspace is not None:
@@ -357,6 +378,15 @@ class EnvironmentQueryMixin:
                 },
             ),
         )
+        for stage in (
+            TaskReadyStage.WORKSPACE_READY,
+            TaskReadyStage.DEPENDENCIES_READY,
+            TaskReadyStage.SERVICES_READY,
+            TaskReadyStage.CREDENTIALS_READY,
+            TaskReadyStage.COMMAND_CHANNEL_READY,
+            TaskReadyStage.FIRST_TOOL_EXECUTABLE,
+        ):
+            self._record_ready_stage(resolved_task_id, stage)
         self._environment_leases[resolved_task_id] = lease
         try:
             query = self.start_query(
@@ -392,6 +422,17 @@ class EnvironmentQueryMixin:
 
         query.task.add_done_callback(finish_environment)
         return query
+
+    def _record_ready_stage(
+        self: Any,
+        task_id: str,
+        stage: TaskReadyStage | str,
+        **metadata: object,
+    ) -> None:
+        recorder = getattr(
+            self.task_runtime, "record_ready_stage", None)
+        if callable(recorder):
+            recorder(task_id, stage, metadata=metadata)
 
     async def _finish_environment_for_task(
         self: EnvironmentQueryHost,

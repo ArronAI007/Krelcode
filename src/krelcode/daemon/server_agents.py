@@ -399,23 +399,35 @@ class DaemonAgentService:
             )
             starter = getattr(
                 agent_runtime, "start_query_with_environment", None)
-            query = (
-                await starter(
-                    message,
-                    application_request=application,
-                    task_id=task_id,
-                    parent_task_id=str(params.get("parent_task_id") or ""),
-                    idempotency_key=str(params.get("idempotency_key") or ""),
+            try:
+                query = (
+                    await starter(
+                        message,
+                        application_request=application,
+                        task_id=task_id,
+                        parent_task_id=str(
+                            params.get("parent_task_id") or ""),
+                        idempotency_key=str(
+                            params.get("idempotency_key") or ""),
+                    )
+                    if callable(starter)
+                    else agent_runtime.start_query(
+                        message,
+                        application_request=application,
+                        task_id=task_id,
+                        parent_task_id=str(
+                            params.get("parent_task_id") or ""),
+                        idempotency_key=str(
+                            params.get("idempotency_key") or ""),
+                    )
                 )
-                if callable(starter)
-                else agent_runtime.start_query(
-                    message,
-                    application_request=application,
-                    task_id=task_id,
-                    parent_task_id=str(params.get("parent_task_id") or ""),
-                    idempotency_key=str(params.get("idempotency_key") or ""),
-                )
-            )
+            except RuntimeError as exc:
+                if getattr(exc, "decision", None) is None:
+                    raise
+                raise RPCError(
+                    str(exc),
+                    code="capacity_rejected",
+                ) from exc
             return query.detach().to_dict()
         if operation == "task.list":
             list_tasks = getattr(task_runtime, "list_tasks", None)
@@ -423,6 +435,16 @@ class DaemonAgentService:
                 _task_state_dict(item)
                 for item in (list_tasks() if callable(list_tasks) else ())
             ]
+        if operation == "capacity.snapshot":
+            snapshot = agent_runtime.capacity_snapshot()
+            return snapshot.to_dict()
+        if operation == "runtime.drain":
+            timeout = max(0.0, float(params.get("timeout_seconds", 30.0)))
+            interrupted = await agent_runtime.drain(timeout)
+            return {
+                "drained": True,
+                "interrupted": list(interrupted),
+            }
         if not task_id:
             raise RPCError("缺少 task_id", code="invalid_request")
         if operation == "task.attach":

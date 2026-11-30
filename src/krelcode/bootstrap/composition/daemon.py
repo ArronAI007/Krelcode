@@ -59,6 +59,7 @@ from ...runtime.environment.events import (
 )
 from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from ...runtime.environment.mounts import LocalWorkspaceMountAdapter
+from ...runtime.environment.prewarm import configure_prewarm_pools
 from ...ui.approval import ApprovalBroker
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
@@ -361,6 +362,18 @@ async def build_daemon_agent_runtime(
             1.0, float(environment_config.get(
                 "pool_idle_ttl_seconds", 300.0))),
     )
+    def prewarm_metrics() -> Mapping[str, object]:
+        snapshot = task_runtime.capacity_snapshot()
+        tasks = next(
+            (item for item in snapshot.resources if item.name == "tasks"),
+            None,
+        )
+        return {
+            "queued": tasks.queued if tasks is not None else 0,
+            "queue_wait_p95_ms": snapshot.metrics.get(
+                "queue_wait_p95_ms", 0.0),
+        }
+
     environment_reaper = EnvironmentIdleReaper(
         environment_pool,
         interval_seconds=max(
@@ -375,15 +388,24 @@ async def build_daemon_agent_runtime(
         keep_latest_snapshots=max(
             0, int(environment_config.get(
                 "keep_latest_snapshots", 1))),
+        prewarm_metrics_provider=prewarm_metrics,
     )
     agent_runtime.environment_lifecycle = environment_lifecycle
     agent_runtime.environment_pool = environment_pool
     agent_runtime.environment_reaper = environment_reaper
-    agent_runtime.environment_template_registry = (
-        LocalEnvironmentTemplateRegistry(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "environments" / "templates.json"
-        )
+    environment_template_registry = LocalEnvironmentTemplateRegistry(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "environments" / "templates.json"
+    )
+    agent_runtime.environment_template_registry = environment_template_registry
+    configure_prewarm_pools(
+        environment_pool,
+        environment_template_registry,
+        (
+            environment_config.get("prewarm_pools", [])
+            if isinstance(environment_config.get("prewarm_pools"), list)
+            else []
+        ),
     )
     agent_runtime.workspace_store = LocalProjectWorkspaceStore(
         loop.tool_context.workspace_root

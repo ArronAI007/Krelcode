@@ -9,6 +9,7 @@ from krelcode.tools.runtime import (
 from krelcode.tools.runtime.router import ExecutionRuntimeRouter
 from .resources import LocalRuntimeResourceRegistry, RuntimeResourceAdapter
 from .task_runtime import LocalRuntimeTaskHandle, LocalTaskRuntime
+from .task_errors import RuntimeCapacityExceeded
 
 __all__ = [
     "ExecutionRuntimeRouter",
@@ -19,5 +20,6 @@ __all__ = [
     "MCPRuntime",
     "RemoteRuntime",
     "RuntimeResourceAdapter",
+    "RuntimeCapacityExceeded",
     "SandboxRuntime",
 ]
