@@ -15,11 +15,13 @@ import tempfile
 import time
 import uuid
 from dataclasses import replace
+from functools import partial
 from itertools import count
 from pathlib import Path
 from typing import Any, Mapping, Optional, cast
 
 from krelcode.contracts.runtime import (
+    DurabilityProfile,
     TASK_STATUS_TRANSITIONS,
     RuntimeCheckpointRef,
     RuntimeRecoveryProbePort,
@@ -40,6 +42,7 @@ from krelcode.contracts.capacity import (
     CapacitySnapshot,
     TaskReadyStage,
     TaskReadyTimeline,
+    TaskSchedulingClass,
 )
 from krelcode.contracts.checkpoint import (
     CheckpointDecision,
@@ -102,6 +105,14 @@ from .task_state_store import (
     task_from_mapping,
     task_to_mapping,
 )
+from .partitioned_task_store import LocalPartitionedTaskStateStore
+from .task_commit_queue import (
+    LocalTaskCommitQueue,
+    TaskCommitOperation,
+    TaskCommitQueueFull,
+)
+from .fair_scheduler import LocalFairTaskScheduler
+from .state_tiering import LocalStateTierManager
 from .task_events import LocalTaskEventJournal
 from .task_errors import (
     RuntimeCapacityExceeded,
@@ -129,6 +140,12 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         lease_seconds: float = 3600.0,
         owner: Optional[str] = None,
         state_path: Optional[Path] = None,
+        state_directory: Optional[Path] = None,
+        partition_store: object | None = None,
+        durability_profile: DurabilityProfile | str = (
+            DurabilityProfile.BALANCED),
+        commit_queue_capacity: int = 128,
+        commit_workers: int = 4,
         redactor: Optional[SecretRedactor] = None,
         autoload: bool = True,
         max_concurrency: int = 2,
@@ -147,12 +164,27 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         recovery_bundle_store: object | None = None,
         checkpoint_policy: CheckpointPolicy | None = None,
         checkpoint_metrics_store: object | None = None,
+        state_tier_manager: object | None = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
         self.lease_seconds = float(lease_seconds)
         self.owner = owner or f"local:{os.getpid()}:{id(self):x}"
         self.state_path = Path(state_path) if state_path is not None else None
+        self.partition_store = (
+            partition_store
+            if partition_store is not None
+            else LocalPartitionedTaskStateStore(state_directory)
+            if state_directory is not None else None
+        )
+        self.durability_profile = DurabilityProfile(durability_profile)
+        self.commit_queue = (
+            LocalTaskCommitQueue(
+                max_pending=commit_queue_capacity,
+                max_workers=commit_workers,
+            )
+            if self.partition_store is not None else None
+        )
         self.redactor = redactor
         self.max_concurrency = max(1, int(max_concurrency))
         self.max_queue_size = max(0, int(max_queue_size))
@@ -160,7 +192,6 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             max(0.001, float(default_timeout_seconds))
             if default_timeout_seconds is not None else None
         )
-        self._semaphore = asyncio.Semaphore(self.max_concurrency)
         self._states: dict[str, RuntimeTaskState] = {}
         self._task_specs: dict[str, RuntimeTask] = {}
         self._executors: dict[str, RuntimeTaskExecutorPort] = {}
@@ -171,6 +202,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._event_commits: dict[str, RuntimeStateCommit] = {}
         self._closed = False
         self.last_persist_error = ""
+        self.last_persist_durable = True
         self.recovered_task_ids: tuple[str, ...] = ()
         self._preserve_on_cancel = False
         self.recovery_verifier = recovery_verifier
@@ -182,12 +214,26 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 max_active_tasks=self.max_concurrency,
                 max_queued_tasks=self.max_queue_size,
             ))
+        self._fair_scheduler = LocalFairTaskScheduler(
+            max_active=self.max_concurrency,
+            max_active_per_tenant=(
+                self.capacity.limits.max_active_per_tenant),
+            background_reserved_slots=(
+                1 if self.max_concurrency > 1 else 0),
+        )
         self.state_object_catalog = state_object_catalog
         self.state_pointer_store = state_pointer_store
         self.commit_coordinator = commit_coordinator
         self.recovery_bundle_store = recovery_bundle_store
         self.checkpoint_policy = checkpoint_policy or CheckpointPolicy()
         self.checkpoint_metrics_store = checkpoint_metrics_store
+        self.state_tier_manager = (
+            state_tier_manager
+            if state_tier_manager is not None
+            else LocalStateTierManager(
+                Path(state_directory).parent / "state-tiers")
+            if state_directory is not None else None
+        )
         self.wait_store: object | None = None
         self.object_reference_registry: object | None = None
         self.last_checkpoint_decision: CheckpointDecision | None = None
@@ -204,7 +250,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             else (
                 self.state_path.with_name(
                     self.state_path.name + ".events.jsonl")
-                if self.state_path is not None else None
+                if self.state_path is not None
+                else (
+                    Path(state_directory).parent / "task-events.jsonl"
+                    if state_directory is not None else None
+                )
             )
         )
         self.events = LocalTaskEventJournal(
@@ -295,6 +345,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 RuntimeTaskStatus.RETRYING,
             }
         )
+        scheduling_class = self._scheduling_class(task)
         decision = self.capacity.admit(
             task_id=task_id,
             tenant_id=task.identity.tenant_id,
@@ -302,6 +353,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             queued=queued,
             ready=0,
             submitted_at=submitted_at,
+            scheduling_class=scheduling_class,
         )
         if not decision.allowed:
             raise RuntimeCapacityExceeded(decision)
@@ -372,7 +424,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             else self._acquire_recovery_fence(task_id, task, state)
         )
         self._states[task_id] = state
-        if not self._persist():
+        if not self._persist(force=True):
             self._mark_waiting_storage(task_id, self.last_persist_error)
             raise RuntimeTaskRecoveryBlocked(TaskRecoveryDecision(
                 allowed=False,
@@ -402,7 +454,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 sequence=state.sequence + 1,
                 updated_at=time.time(),
             )
-            self._persist()
+            self._persist(force=True)
             raise RuntimeTaskRecoveryBlocked(decision)
         state = commit_recovery_continuation(
             self,
@@ -433,7 +485,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if handle is None:
             handle = LocalRuntimeTaskHandle(self, task_id, task.turn_id)
             self._handles[task_id] = handle
-        if not self._persist():
+        if not self._persist(force=True):
             self._mark_waiting_storage(task_id, self.last_persist_error)
             raise RuntimeTaskRecoveryBlocked(TaskRecoveryDecision(
                 allowed=False,
@@ -535,11 +587,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             )
         self._restore_bundle_children(bundle)
         self._restore_bundle_waits(bundle)
-        if not self._persist():
+        if not self._persist(force=True):
             if self.last_persist_error.startswith("state_store_corrupt:"):
-                self._backup_corrupt_state_store()
+                self._backup_corrupt_state_store(task.task_id)
                 self._persisted_sequences = {}
-                if not self._persist():
+                if not self._persist(force=True):
                     raise RuntimeError(self.last_persist_error)
             else:
                 raise RuntimeError(self.last_persist_error)
@@ -602,7 +654,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             except (TypeError, ValueError, KeyError):
                 continue
 
-    def _backup_corrupt_state_store(self) -> None:
+    def _backup_corrupt_state_store(self, task_id: str = "") -> None:
+        quarantine = getattr(self.partition_store, "quarantine", None)
+        if callable(quarantine) and task_id:
+            quarantine(task_id)
+            return
         if self.state_path is None or not self.state_path.is_file():
             return
         backup = self.state_path.with_suffix(
@@ -655,7 +711,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 return False
         state = self._acquire_recovery_fence(task_id, task_spec, state)
         self._states[task_id] = state
-        if not self._persist():
+        if not self._persist(force=True):
             self._mark_waiting_storage(task_id, self.last_persist_error)
             return False
         self._trace_runtime_event(
@@ -676,7 +732,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 sequence=state.sequence + 1,
                 updated_at=time.time(),
             )
-            self._persist()
+            self._persist(force=True)
             return False
         state = commit_recovery_continuation(
             self,
@@ -705,7 +761,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             reason="resume preflight passed",
         )
         self._states[task_id] = resumed_state
-        if not self._persist():
+        if not self._persist(force=True):
             self._mark_waiting_storage(task_id, self.last_persist_error)
             return False
         self._trace_runtime_event(
@@ -765,7 +821,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             sequence=cancelled.sequence + 1,
             updated_at=time.time(),
         )
-        self._persist()
+        self._persist(force=True)
         self._cancel_completion(task_id)
         self._finalize_execution(task_id)
         return True
@@ -841,6 +897,21 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 RuntimeTaskStatus.RETRYING,
             }
         ]
+        storage_metrics: dict[str, float] = {}
+        if self.commit_queue is not None:
+            storage_metrics.update(self.commit_queue.stats())
+        event_stats = getattr(self.events, "stats", None)
+        if callable(event_stats):
+            storage_metrics.update({
+                f"event_{key}": float(value)
+                for key, value in event_stats().items()
+            })
+        storage_metrics["storage_pressure"] = (
+            self.capacity.storage_pressure)
+        storage_metrics.update({
+            f"scheduler_{key}": float(value)
+            for key, value in self._fair_scheduler.snapshot().items()
+        })
         return self.capacity.snapshot(
             task_active=task_active,
             task_queued=task_queued,
@@ -851,7 +922,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             ),
             per_template_ready=per_template_ready,
             extra_resources=extra_resources,
-            env_metrics=env_metrics,
+            env_metrics={**storage_metrics, **dict(env_metrics or {})},
         )
 
     def begin_drain(self) -> None:
@@ -905,7 +976,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             if not state.status.terminal:
                 await self.cancel(task_id)
         self.capacity.mark_closed()
-        self._persist()
+        self._persist(force=True)
+        if self.commit_queue is not None:
+            self.commit_queue.flush()
 
     async def preserve_for_restart(self) -> tuple[str, ...]:
         """Interrupt active tasks without treating process shutdown as user cancel."""
@@ -927,7 +1000,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 )
         finally:
             self._preserve_on_cancel = False
-            self._persist()
+            self._persist(force=True)
             for task_id in interrupted:
                 state = self._states.get(task_id)
                 if state is not None:
@@ -949,6 +1022,19 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._tasks[handle.task_id] = asyncio_task
         handle.set_task(asyncio_task)
 
+    def _scheduling_class(self, task: RuntimeTask) -> TaskSchedulingClass:
+        raw = str(task.metadata.get("scheduling_class") or "").strip()
+        if raw:
+            try:
+                return TaskSchedulingClass(raw)
+            except ValueError:
+                pass
+        if bool(task.metadata.get("interactive", False)):
+            return TaskSchedulingClass.INTERACTIVE
+        if task.parent_task_id:
+            return TaskSchedulingClass.BACKGROUND
+        return TaskSchedulingClass.NORMAL
+
     async def _run_task(self, task_id: str, task: RuntimeTask) -> str:
         acquired = False
         executor = self._executors.get(task_id)
@@ -956,7 +1042,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             self._fail_task(task_id, RuntimeError("Executor 未注册"))
             return ""
         try:
-            await self._semaphore.acquire()
+            await self._fair_scheduler.acquire(
+                task_id,
+                tenant_id=task.identity.tenant_id,
+                scheduling_class=self._scheduling_class(task),
+            )
             acquired = True
             self.capacity.record_stage(
                 task_id, TaskReadyStage.DEQUEUED)
@@ -1124,7 +1214,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             raise
         finally:
             if acquired:
-                self._semaphore.release()
+                await self._fair_scheduler.release(
+                    task_id,
+                    tenant_id=task.identity.tenant_id,
+                    scheduling_class=self._scheduling_class(task),
+                )
             if self.is_done(task_id):
                 self._tasks.pop(task_id, None)
 
@@ -1465,7 +1559,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 latest = latest_for_task(task_id)
             except Exception:
                 latest = None
-        decision = self.checkpoint_policy.decide(
+        policy = self.adaptive_checkpoint_policy(task_id)
+        decision = policy.decide(
             trigger=trigger,
             now=time.time(),
             last_checkpoint_at=(
@@ -1534,6 +1629,40 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             )
         return CheckpointMetricsSummary(task_id=task_id)
 
+    def adaptive_checkpoint_policy(
+        self,
+        task_id: str,
+    ) -> CheckpointPolicy:
+        summary = self.checkpoint_metrics_summary(task_id)
+        if summary.sample_count < self.checkpoint_policy.incremental_min_samples:
+            return self.checkpoint_policy
+        pressure = max(
+            summary.average_size_bytes / max(
+                1, self.checkpoint_policy.incremental_size_threshold_bytes),
+            summary.average_write_duration_ms / max(
+                1.0, self.checkpoint_policy.incremental_write_threshold_ms),
+            summary.average_restore_duration_ms / max(
+                1.0,
+                self.checkpoint_policy.incremental_restore_threshold_ms,
+            ),
+        )
+        if pressure <= 1.0:
+            return self.checkpoint_policy
+        return replace(
+            self.checkpoint_policy,
+            minimum_interval_seconds=(
+                self.checkpoint_policy.minimum_interval_seconds
+                * min(8.0, pressure)
+            ),
+            maximum_event_interval=max(
+                1,
+                int(
+                    self.checkpoint_policy.maximum_event_interval
+                    * min(4.0, pressure)
+                ),
+            ),
+        )
+
     def incremental_checkpoint_decision(
         self,
         task_id: str,
@@ -1575,6 +1704,37 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 protected_ids=tuple(protected),
             ),
         )
+
+    def archive_task_state(self, task_id: str) -> object | None:
+        manager = self.state_tier_manager
+        archive = getattr(manager, "archive", None)
+        load = getattr(self.partition_store, "load", None)
+        if not callable(archive) or not callable(load):
+            return None
+        current = load(task_id)
+        if current is None:
+            return None
+        task, state = current
+        pointer = self._state_pointer(task_id)
+        return cast(object | None, archive(
+            task_id,
+            terminal=state.status.terminal,
+            updated_at=state.updated_at,
+            state_payload={
+                "task": task_to_mapping(task),
+                "state": state_to_mapping(state),
+            },
+            pointer_payload=(
+                pointer.to_dict()
+                if hasattr(pointer, "to_dict") else {}),
+        ))
+
+    def load_archived_task_state(
+        self,
+        task_id: str,
+    ) -> Mapping[str, object] | None:
+        load = getattr(self.state_tier_manager, "load", None)
+        return load(task_id) if callable(load) else None
 
     def update_state_pointer(
         self,
@@ -2071,7 +2231,14 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         cursor = self._append_trace(task_id, event_type, payload)
         if cursor is None:
             return False
-        if not self._persist():
+        if not self._persist(force=event_type.startswith((
+            "checkpoint",
+            "side_effect",
+            "recovery",
+            "workspace_state",
+            "task_state_transition",
+            "task_result",
+        ))):
             return False
         self._sync_state_pointer(task_id, cursor)
         return True
@@ -2286,7 +2453,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 "execution_fence_revoked",
                 self._fence_trace_payload(state),
             )
-            if cursor is not None and self._persist():
+            if cursor is not None and self._persist(force=True):
                 self._sync_state_pointer(task_id, cursor)
         except Exception:
             return
@@ -2340,7 +2507,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             self._states[task_id] = current
             raise RuntimeStateCommitError(
                 "task transition event append failed")
-        if not self._persist():
+        if not self._persist(force=target.terminal):
             return
         self._sync_state_pointer(task_id, cursor)
 
@@ -2470,7 +2637,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
-        self._persist()
+        self._persist(force=True)
 
     def _reset_completion(self, task_id: str) -> None:
         self._completions[task_id] = asyncio.get_running_loop().create_future()
@@ -2499,11 +2666,25 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             completion.cancel()
 
     def _load(self) -> None:
-        if self.state_path is None:
+        if self.partition_store is None and self.state_path is None:
             return
         try:
-            tasks, loaded_states, next_id = load_runtime_task_records(
-                self.state_path)
+            if self.partition_store is not None:
+                load_all = getattr(self.partition_store, "load_all", None)
+                if not callable(load_all):
+                    raise RuntimeStateStoreCorrupted(
+                        "partition store lacks load_all")
+                tasks, loaded_states, next_id = load_all()
+                if not tasks and self.state_path is not None:
+                    import_legacy = getattr(
+                        self.partition_store, "import_legacy", None)
+                    if callable(import_legacy):
+                        imported = int(import_legacy(self.state_path) or 0)
+                        if imported:
+                            tasks, loaded_states, next_id = load_all()
+            else:
+                tasks, loaded_states, next_id = load_runtime_task_records(
+                    cast(Path, self.state_path))
         except RuntimeStateStoreCorrupted as exc:
             self.last_load_error = str(exc)
             raise
@@ -2584,7 +2765,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._counter = count(next_id)
         self.recovered_task_ids = tuple(sorted(recovered))
         if needs_persist:
-            self._persist()
+            self._persist(force=True)
 
     def _reconcile_loaded_event_state(
         self,
@@ -2866,7 +3047,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             updated_at=time.time(),
         )
 
-    def _persist(self) -> bool:
+    def _persist(self, *, force: bool = False) -> bool:
+        self.last_persist_durable = True
+        if self.partition_store is not None:
+            return self._persist_partitioned(force=force)
         if self.state_path is None:
             self._persisted_sequences = {
                 task_id: state.sequence
@@ -2920,6 +3104,144 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             for task_id, state in self._states.items()
         }
         return True
+
+    def _persist_partitioned(self, *, force: bool = False) -> bool:
+        store = self.partition_store
+        commit = getattr(store, "commit", None)
+        if not callable(commit):
+            self.last_persist_error = (
+                "partition store lacks commit operation")
+            return False
+        changed = [
+            task_id for task_id, state in self._states.items()
+            if self._persisted_sequences.get(task_id, 0) != state.sequence
+            or task_id not in self._persisted_sequences
+        ]
+        operations: list[TaskCommitOperation] = []
+        error = ""
+        for task_id in changed:
+            task = self._task_specs.get(task_id)
+            state = self._states[task_id]
+            if task is None:
+                error = f"runtime task spec 缺失: {task_id}"
+                break
+            operations.append(TaskCommitOperation(
+                task_id=task_id,
+                expected_sequence=self._persisted_sequences.get(
+                    task_id, 0),
+                operation=partial(
+                    self._commit_partition_task,
+                    task_id,
+                    task,
+                    state,
+                    commit,
+                ),
+            ))
+        if self.commit_queue is None:
+            error = "partition commit queue unavailable"
+        else:
+            try:
+                result = self.commit_queue.submit(
+                    operations,
+                    profile=self.durability_profile,
+                    force=force,
+                )
+                if result.skipped:
+                    self.last_persist_durable = False
+                    self.last_persist_error = ""
+                    self._refresh_storage_pressure()
+                    return True
+                if result.errors:
+                    error = result.errors[0]
+                committed = list(result.committed_tasks)
+            except TaskCommitQueueFull as exc:
+                error = f"state_commit_queue_full: {exc}"
+                committed = []
+        self.last_persist_error = error
+        self._refresh_storage_pressure()
+        if not error:
+            for task_id in committed:
+                self._persisted_sequences[task_id] = (
+                    self._states[task_id].sequence)
+            return True
+        self._handle_persist_failure(error)
+        return False
+
+    def _commit_partition_task(
+        self,
+        task_id: str,
+        task: RuntimeTask,
+        state: RuntimeTaskState,
+        commit: object,
+    ) -> str:
+        operation = cast(Any, commit)
+        return str(operation(
+            task_id=task_id,
+            expected_sequence=self._persisted_sequences.get(task_id, 0),
+            task=task,
+            state=state,
+            execution_epoch=state.execution_epoch,
+            fence_token=state.fence_token,
+            owner=self.owner,
+            fence_validator=self._validate_state_commit,
+        ) or "")
+
+    def _refresh_storage_pressure(self) -> None:
+        queue_stats = (
+            self.commit_queue.stats()
+            if self.commit_queue is not None else {})
+        event_stats: dict[str, float] = {}
+        stats = getattr(self.events, "stats", None)
+        if callable(stats):
+            event_stats = {
+                str(key): float(value)
+                for key, value in stats().items()
+            }
+        pressure = max(
+            float(queue_stats.get("saturation", 0.0)),
+            min(
+                1.0,
+                float(queue_stats.get("commit_p95_ms", 0.0)) / 250.0,
+            ),
+            min(
+                1.0,
+                float(event_stats.get("append_p95_ms", 0.0)) / 100.0,
+            ),
+            1.0 if queue_stats.get("queue_rejections", 0) else 0.0,
+        )
+        self.capacity.update_storage_pressure(pressure)
+
+    def _handle_persist_failure(self, error: str) -> None:
+        self._append_trace(
+            next(iter(self._states), ""),
+            (
+                "state_commit_fence_rejected"
+                if (
+                    error.startswith("execution_fence_violation:")
+                    or error.startswith("state_cas_conflict:")
+                )
+                else "state_commit_failed"
+            ),
+            {"error": error},
+        )
+        if (
+            error.startswith("execution_fence_violation:")
+            or error.startswith("state_cas_conflict:")
+        ):
+            for task_id, state in list(self._states.items()):
+                if (
+                    state.sequence
+                    > self._persisted_sequences.get(task_id, 0)
+                ):
+                    self._mark_fence_lost(task_id, error)
+        else:
+            for task_id, state in list(self._states.items()):
+                if (
+                    not state.status.terminal
+                    and state.sequence
+                    > self._persisted_sequences.get(task_id, 0)
+                ):
+                    self._mark_waiting_storage(task_id, error)
 
 
 def _capability_grant_for_task(

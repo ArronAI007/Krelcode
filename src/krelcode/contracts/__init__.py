@@ -22,6 +22,7 @@ from .capacity import (
     PrewarmPoolSpec,
     TaskReadyStage,
     TaskReadyTimeline,
+    TaskSchedulingClass,
 )
 from .checkpoint import (
     CheckpointDecision,
@@ -40,6 +41,9 @@ from .checkpoint import (
 from .durable_execution import (
     DurableExecutionMetrics,
     DurableTaskLocation,
+    StateTemperature,
+    StateTierMigrationResult,
+    StateTierPolicy,
     TakeoverMode,
     TakeoverOutcome,
     TakeoverResult,
@@ -367,6 +371,7 @@ from .knowledge import (
 )
 from .runtime import (
     ArtifactIdentity,
+    DurabilityProfile,
     HarnessTurnControlPort,
     HarnessReleaseIdentity,
     PermissionMode,
@@ -593,7 +598,11 @@ __all__ = [
     "RecoveryObjective",
     "RecoveryObjectiveEvaluation",
     "DurableExecutionMetrics",
+    "DurabilityProfile",
     "DurableTaskLocation",
+    "StateTemperature",
+    "StateTierMigrationResult",
+    "StateTierPolicy",
     "TakeoverMode",
     "TakeoverOutcome",
     "TakeoverResult",
@@ -1041,6 +1050,7 @@ __all__ = [
     "PrewarmPoolSpec",
     "TaskReadyStage",
     "TaskReadyTimeline",
+    "TaskSchedulingClass",
     "PromptReleaseIdentity",
     "AgentGatewayPort",
     "AgentGatewayRequest",

@@ -46,6 +46,7 @@ class LocalTaskEventJournal(TaskEventJournalPort):
         self._latest: dict[str, TaskEventCursor] = {}
         self._event_ids: dict[tuple[str, str], TaskEventCursor] = {}
         self._snapshots: dict[str, TaskEventSnapshot] = {}
+        self._write_latencies_ms: list[float] = []
         self.snapshot_dir = (
             Path(str(self.path) + ".snapshots")
             if self.path is not None else None
@@ -114,7 +115,14 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 "digest": digest,
                 "payload": resolved,
             }
-            self._write(record)
+            started = time.perf_counter()
+            try:
+                self._write(record)
+            finally:
+                self._write_latencies_ms.append(
+                    (time.perf_counter() - started) * 1000.0)
+                if len(self._write_latencies_ms) > 2_000:
+                    del self._write_latencies_ms[:-2_000]
             cursor = TaskEventCursor(
                 sequence=sequence,
                 event_id=resolved_event_id,
@@ -475,6 +483,18 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 str(task_id or ""),
                 str(event_id or ""),
             ))
+
+    def stats(self) -> dict[str, float]:
+        with self._lock:
+            values = sorted(self._write_latencies_ms[-1_000:])
+            p95 = (
+                values[min(len(values) - 1, int((len(values) - 1) * .95))]
+                if values else 0.0
+            )
+            return {
+                "append_p95_ms": p95,
+                "append_samples": float(len(values)),
+            }
 
     def _write(self, record: Mapping[str, object]) -> None:
         if self.path is None:

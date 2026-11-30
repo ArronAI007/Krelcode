@@ -33,6 +33,12 @@ class TaskReadyStage(str, Enum):
     FIRST_TOOL_EXECUTABLE = "first_tool_executable"
 
 
+class TaskSchedulingClass(str, Enum):
+    INTERACTIVE = "interactive"
+    NORMAL = "normal"
+    BACKGROUND = "background"
+
+
 @dataclass(frozen=True)
 class TaskReadyTimeline:
     task_id: str
@@ -460,5 +466,6 @@ __all__ = [
     "CapacitySnapshot",
     "PrewarmPoolSpec",
     "TaskReadyStage",
+    "TaskSchedulingClass",
     "TaskReadyTimeline",
 ]

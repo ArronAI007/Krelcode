@@ -52,6 +52,7 @@ class LocalTaskRecoveryBundleStore:
                     default=str,
                 ) + "\n",
             )
+            self._update_index(bundle)
             return bundle
 
     def load(self, bundle_id: str) -> TaskRecoveryBundle | None:
@@ -172,6 +173,24 @@ class LocalTaskRecoveryBundleStore:
     ) -> tuple[TaskRecoveryBundle, ...]:
         if not self.directory.is_dir():
             return ()
+        index = self._load_index(task_id)
+        if index is not None:
+            raw_bundle_ids = index.get("bundle_ids")
+            bundle_ids = [
+                str(item) for item in (
+                    raw_bundle_ids
+                    if isinstance(raw_bundle_ids, list) else ()
+                )
+            ]
+            indexed_values = [
+                bundle for bundle_id in bundle_ids
+                if (bundle := self.load(bundle_id)) is not None
+            ]
+            indexed_values.sort(
+                key=lambda item: (item.created_at, item.state_sequence),
+                reverse=True,
+            )
+            return tuple(indexed_values[:max(1, int(limit))])
         values: list[TaskRecoveryBundle] = []
         for path in self.directory.glob("*.json"):
             try:
@@ -187,6 +206,13 @@ class LocalTaskRecoveryBundleStore:
         return tuple(values[:max(1, int(limit))])
 
     def latest_for_task(self, task_id: str) -> TaskRecoveryBundle | None:
+        index = self._load_index(task_id)
+        if index is not None:
+            latest_id = str(index.get("latest_bundle_id") or "")
+            if latest_id:
+                bundle = self.load(latest_id)
+                if bundle is not None:
+                    return bundle
         values = self.list_for_task(task_id, limit=1)
         return values[0] if values else None
 
@@ -196,6 +222,7 @@ class LocalTaskRecoveryBundleStore:
             if not safe:
                 return False
             path = self.directory / f"{safe}.json"
+            existing = self.load(bundle_id)
             try:
                 path.unlink()
             except FileNotFoundError:
@@ -203,6 +230,8 @@ class LocalTaskRecoveryBundleStore:
             except OSError as exc:
                 raise RecoveryBundleStoreError(
                     f"Recovery Bundle 删除失败: {exc}") from exc
+            if existing is not None:
+                self._remove_from_index(existing)
             return True
 
     def prune(
@@ -249,6 +278,113 @@ class LocalTaskRecoveryBundleStore:
                 if item.bundle_id in protected
             )),
             errors=tuple(errors),
+        )
+
+    def _index_path(self, task_id: str) -> Path:
+        safe = _safe_id(task_id)
+        return self.directory / "_index" / f"{safe}.json"
+
+    def _load_index(self, task_id: str) -> Mapping[str, object] | None:
+        safe = _safe_id(task_id)
+        if not safe:
+            return None
+        path = self.directory / "_index" / f"{safe}.json"
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return None
+        return raw if isinstance(raw, Mapping) else None
+
+    def _update_index(self, bundle: TaskRecoveryBundle) -> None:
+        current = self._load_index(bundle.task_id) or {}
+        raw_bundle_ids = current.get("bundle_ids")
+        bundle_ids = [
+            str(item) for item in (
+                raw_bundle_ids
+                if isinstance(raw_bundle_ids, list) else ()
+            )
+        ]
+        bundle_ids = [
+            bundle_id for bundle_id in bundle_ids
+            if bundle_id != bundle.bundle_id
+        ]
+        bundle_ids.append(bundle.bundle_id)
+        latest_id = str(
+            current.get("latest_bundle_id") or bundle.bundle_id)
+        latest_bundle = self.load(latest_id)
+        if (
+            latest_bundle is None
+            or (bundle.created_at, bundle.state_sequence)
+            >= (latest_bundle.created_at, latest_bundle.state_sequence)
+        ):
+            latest_id = bundle.bundle_id
+        safe_id = (
+            bundle.bundle_id
+            if _bundle_safe(bundle)
+            else str(current.get("latest_safe_bundle_id") or ""))
+        unsafe_id = (
+            bundle.bundle_id
+            if not _bundle_safe(bundle)
+            else str(current.get(
+                "latest_unknown_side_effect_bundle_id") or ""))
+        atomic_write_text(
+            self._index_path(bundle.task_id),
+            json.dumps({
+                "version": 1,
+                "task_id": bundle.task_id,
+                "latest_bundle_id": latest_id,
+                "latest_safe_bundle_id": safe_id,
+                "latest_unknown_side_effect_bundle_id": unsafe_id,
+                "bundle_ids": bundle_ids,
+                "updated_at": time.time(),
+            }, ensure_ascii=False, sort_keys=True, default=str) + "\n",
+        )
+
+    def _remove_from_index(self, bundle: TaskRecoveryBundle) -> None:
+        bundle_id = bundle.bundle_id
+        index = self._load_index(bundle.task_id)
+        if index is None:
+            return
+        raw_bundle_ids = index.get("bundle_ids")
+        bundle_ids = [
+            str(item) for item in (
+                raw_bundle_ids
+                if isinstance(raw_bundle_ids, list) else ()
+            )
+            if str(item) != bundle_id
+        ]
+        remaining = [
+            item for item in (
+                self.load(item) for item in bundle_ids
+            ) if item is not None
+        ]
+        latest = max(
+            remaining,
+            key=lambda item: (item.created_at, item.state_sequence),
+            default=None,
+        )
+        safe = max(
+            (item for item in remaining if _bundle_safe(item)),
+            key=lambda item: (item.created_at, item.state_sequence),
+            default=None,
+        )
+        unsafe = max(
+            (item for item in remaining if not _bundle_safe(item)),
+            key=lambda item: (item.created_at, item.state_sequence),
+            default=None,
+        )
+        atomic_write_text(
+            self._index_path(bundle.task_id),
+            json.dumps({
+                "version": 1,
+                "task_id": bundle.task_id,
+                "latest_bundle_id": latest.bundle_id if latest else "",
+                "latest_safe_bundle_id": safe.bundle_id if safe else "",
+                "latest_unknown_side_effect_bundle_id": (
+                    unsafe.bundle_id if unsafe else ""),
+                "bundle_ids": bundle_ids,
+                "updated_at": time.time(),
+            }, ensure_ascii=False, sort_keys=True, default=str) + "\n",
         )
 
 

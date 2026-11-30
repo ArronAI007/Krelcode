@@ -15,6 +15,7 @@ from ..contracts.capacity import (
     PrewarmPoolSpec,
     TaskReadyStage,
     TaskReadyTimeline,
+    TaskSchedulingClass,
 )
 
 
@@ -27,6 +28,8 @@ class CapacityLimits:
     max_mcp_connections: int = 32
     max_browser_sessions: int = 4
     max_shell_jobs: int = 16
+    max_active_per_tenant: int = 8
+    max_queued_per_tenant: int = 32
     storage_pressure: float = 0.0
     control_plane_pressure: float = 0.0
 
@@ -36,6 +39,7 @@ class CapacityLimits:
             "max_ready_environments", "max_subagents",
             "max_mcp_connections", "max_browser_sessions",
             "max_shell_jobs",
+            "max_active_per_tenant", "max_queued_per_tenant",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -64,11 +68,17 @@ class LocalCapacityController:
         self._queue_samples: list[int] = []
         self._cold_start_samples: list[int] = []
         self._last_rejection: CapacityDecision | None = None
+        self._storage_pressure = self.limits.storage_pressure
 
     @property
     def drain_state(self) -> str:
         with self._lock:
             return self._drain_state
+
+    @property
+    def storage_pressure(self) -> float:
+        with self._lock:
+            return self._storage_pressure
 
     def begin_drain(self) -> None:
         with self._lock:
@@ -78,6 +88,11 @@ class LocalCapacityController:
     def mark_closed(self) -> None:
         with self._lock:
             self._drain_state = "closed"
+
+    def update_storage_pressure(self, pressure: float) -> None:
+        with self._lock:
+            self._storage_pressure = min(
+                1.0, max(0.0, float(pressure)))
 
     def admit(
         self,
@@ -89,6 +104,8 @@ class LocalCapacityController:
         ready: int,
         tenant_quota_remaining: int | None = None,
         submitted_at: float | None = None,
+        scheduling_class: TaskSchedulingClass | str = (
+            TaskSchedulingClass.NORMAL),
     ) -> CapacityDecision:
         with self._lock:
             if self._drain_state == "draining":
@@ -113,7 +130,7 @@ class LocalCapacityController:
                     ready,
                     tenant_quota_remaining,
                 )
-            if self.limits.storage_pressure >= 0.95:
+            if self._storage_pressure >= 0.95:
                 return self._reject(
                     task_id,
                     tenant_id,
@@ -141,6 +158,23 @@ class LocalCapacityController:
                     tenant_id,
                     CapacityReasonCode.TENANT_QUOTA_EXHAUSTED,
                     "tenant_quota",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
+            resolved_class = TaskSchedulingClass(scheduling_class)
+            tenant_load = self._tenant_active.get(tenant_id, 0)
+            tenant_limit = (
+                self.limits.max_active_per_tenant
+                + self.limits.max_queued_per_tenant
+            )
+            if tenant_load >= tenant_limit:
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.TENANT_QUOTA_EXHAUSTED,
+                    "tenant_task_queue",
                     active,
                     queued,
                     ready,
@@ -189,6 +223,7 @@ class LocalCapacityController:
                 ready=ready,
                 tenant_quota_remaining=tenant_quota_remaining,
                 limiting_resource="",
+                metadata={"scheduling_class": resolved_class.value},
             )
 
     def record_stage(
@@ -307,6 +342,12 @@ class LocalCapacityController:
                         environment_ready,
                         self.limits.max_ready_environments,
                     ),
+                ),
+                CapacityResourceSnapshot(
+                    name="storage",
+                    ready=0,
+                    limit=100,
+                    saturation=self._storage_pressure,
                 ),
                 *extra_resources,
             ]

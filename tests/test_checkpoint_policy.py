@@ -331,11 +331,11 @@ def test_incremental_checkpoint_decision_requires_real_pressure(
         incremental_restore_threshold_ms=20.0,
     )
     metrics = LocalCheckpointMetricsStore(tmp_path / "metrics.json")
-    for _ in range(5):
+    for index in range(5):
         metrics.record(CheckpointMetrics(
             task_id="task-1",
-            checkpoint_id="checkpoint",
-            bundle_id="bundle",
+            checkpoint_id=f"checkpoint-{index}",
+            bundle_id=f"bundle-{index}",
             trigger="manual",
             size_bytes=2_000,
             write_duration_ms=15.0,

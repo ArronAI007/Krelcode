@@ -26,6 +26,69 @@ class TakeoverOutcome(str, Enum):
     FAILED = "failed"
 
 
+class StateTemperature(str, Enum):
+    HOT = "hot"
+    WARM = "warm"
+    COLD = "cold"
+
+
+@dataclass(frozen=True)
+class StateTierPolicy:
+    warm_after_seconds: float = 86_400.0
+    cold_after_seconds: float = 7 * 86_400.0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "warm_after_seconds",
+            max(0.0, float(self.warm_after_seconds)))
+        object.__setattr__(
+            self, "cold_after_seconds",
+            max(self.warm_after_seconds, float(self.cold_after_seconds)))
+
+    def classify(
+        self,
+        *,
+        terminal: bool,
+        updated_at: float,
+        now: float | None = None,
+    ) -> StateTemperature:
+        if not terminal:
+            return StateTemperature.HOT
+        age = max(0.0, float(now or time.time()) - float(updated_at))
+        if age >= self.cold_after_seconds:
+            return StateTemperature.COLD
+        if age >= self.warm_after_seconds:
+            return StateTemperature.WARM
+        return StateTemperature.HOT
+
+
+@dataclass(frozen=True)
+class StateTierMigrationResult:
+    task_id: str
+    temperature: StateTemperature | str
+    archive_path: str = ""
+    digest: str = ""
+    archived_at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "temperature", StateTemperature(self.temperature))
+        for name in ("task_id", "archive_path", "digest"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "archived_at", max(0.0, float(self.archived_at)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_id": self.task_id,
+            "temperature": StateTemperature(self.temperature).value,
+            "archive_path": self.archive_path,
+            "digest": self.digest,
+            "archived_at": self.archived_at,
+        }
+
+
 @dataclass(frozen=True)
 class DurableTaskLocation:
     task_id: str
@@ -229,6 +292,9 @@ class DurableExecutionMetrics:
 __all__ = [
     "DurableExecutionMetrics",
     "DurableTaskLocation",
+    "StateTemperature",
+    "StateTierMigrationResult",
+    "StateTierPolicy",
     "TakeoverMode",
     "TakeoverOutcome",
     "TakeoverResult",

@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import Mapping, cast
 
 from ...contracts.runtime import (
+    DurabilityProfile,
     RuntimeCheckpointRef,
     RuntimeStateRef,
     RuntimeTask,
@@ -46,12 +47,17 @@ class TaskStateControlMixin:
     def inspect(self, task_id: str) -> RuntimeTaskState:
         raise NotImplementedError
 
-    def _persist(self) -> bool:
+    def _persist(self, *, force: bool = False) -> bool:
         raise NotImplementedError
 
-    def _persist_with_pointer(self, task_id: str) -> bool:
-        persisted = self._persist()
-        if persisted:
+    def _persist_with_pointer(
+        self,
+        task_id: str,
+        *,
+        force: bool = False,
+    ) -> bool:
+        persisted = self._persist(force=force)
+        if persisted and bool(getattr(self, "last_persist_durable", True)):
             update = getattr(self, "update_state_pointer", None)
             if callable(update):
                 update(task_id)
@@ -80,7 +86,25 @@ class TaskStateControlMixin:
                 self._states[task_id] = previous
                 raise RuntimeStateCommitError(
                     f"{event_type} event append failed")
-            if self._persist_with_pointer(task_id):
+            critical = event_type.startswith((
+                "checkpoint",
+                "side_effect",
+                "recovery",
+                "workspace_state",
+                "task_result",
+                "task_state_transition",
+            ))
+            profile = str(getattr(
+                self,
+                "durability_profile",
+                DurabilityProfile.BALANCED,
+            ))
+            force = event_type.startswith("checkpoint") or (
+                critical and profile != DurabilityProfile.EPHEMERAL.value)
+            if self._persist_with_pointer(
+                task_id,
+                force=force,
+            ):
                 sync = getattr(self, "_sync_state_pointer", None)
                 if callable(sync):
                     sync(task_id, cursor)

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Mapping
 
 from ..contracts.durable_execution import DurableExecutionMetrics
-from ..core.durable_files import atomic_write_text
+from ..core.durable_files import fsync_directory
 
 
 class DurableExecutionMetricsStoreError(RuntimeError):
@@ -28,7 +29,7 @@ class LocalDurableExecutionMetricsStore:
     ) -> DurableExecutionMetrics:
         with self._lock:
             self._metrics.append(metrics)
-            self._save()
+            self._append(metrics)
             return metrics
 
     def list_for_task(
@@ -73,15 +74,27 @@ class LocalDurableExecutionMetricsStore:
 
     def _load(self) -> None:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return
-        except (OSError, json.JSONDecodeError) as exc:
+        except OSError as exc:
             raise DurableExecutionMetricsStoreError(
                 f"Durable Execution Metrics 读取失败: {exc}") from exc
-        items = raw.get("metrics") if isinstance(raw, Mapping) else None
-        if not isinstance(items, list):
-            return
+        items: list[object] = []
+        try:
+            raw = json.loads(text)
+            if isinstance(raw, Mapping) and isinstance(
+                raw.get("metrics"), list
+            ):
+                items = list(raw["metrics"])
+        except json.JSONDecodeError:
+            for line in text.splitlines():
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(item, Mapping):
+                    items.append(item)
         for item in items:
             if not isinstance(item, Mapping):
                 continue
@@ -119,13 +132,18 @@ class LocalDurableExecutionMetricsStore:
             except (TypeError, ValueError):
                 continue
 
-    def _save(self) -> None:
-        atomic_write_text(self.path, json.dumps({
-            "version": 1,
-            "metrics": [
-                item.to_dict() for item in self._metrics[-10_000:]
-            ],
-        }, ensure_ascii=False, sort_keys=True, default=str) + "\n")
+    def _append(self, metrics: DurableExecutionMetrics) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(
+                metrics.to_dict(),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        fsync_directory(self.path.parent)
 
 
 __all__ = [

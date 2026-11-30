@@ -114,6 +114,12 @@ class RuntimeTaskStatus(str, Enum):
         }
 
 
+class DurabilityProfile(str, Enum):
+    STRICT = "strict"
+    BALANCED = "balanced"
+    EPHEMERAL = "ephemeral"
+
+
 TASK_STATUS_TRANSITIONS: Mapping[
     RuntimeTaskStatus,
     FrozenSet[RuntimeTaskStatus],
@@ -1232,6 +1238,7 @@ __all__ = [
     "RuntimeReleaseManifest",
     "RuntimeSnapshot",
     "RuntimeStateRef",
+    "DurabilityProfile",
     "RuntimeTask",
     "RuntimeTaskExecutorPort",
     "RuntimeTaskRecoveryContextPort",

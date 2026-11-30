@@ -49,7 +49,7 @@ from ...storage.environment_template_store import (
 from ...storage.dependency_delta_store import LocalDependencyDeltaStore
 from ...storage.data_plane import LocalDataPlaneCatalog
 from ...storage.state_objects import LocalStateObjectCatalog
-from ...storage.state_pointer_store import LocalStatePointerStore
+from ...storage.state_pointer_store import LocalPartitionedStatePointerStore
 from ...storage.derived_index_store import LocalDerivedIndexStore
 from ...storage.object_references import LocalObjectReferenceRegistry
 from ...storage.recovery_bundle_store import LocalTaskRecoveryBundleStore
@@ -206,6 +206,7 @@ async def build_daemon_agent_runtime(
     )
     task_runtime = LocalTaskRuntime(
         state_path=runtime_state_path,
+        state_directory=runtime_state_path.with_suffix(""),
         fence_store=LocalExecutionFenceStore(
             runtime_state_path.with_name("daemon-execution-fences.json")),
         authoritative_query=authoritative_query,
@@ -497,9 +498,8 @@ async def build_daemon_agent_runtime(
     ):
         state_object_catalog.register_capabilities(capability)
     agent_runtime.state_object_catalog = state_object_catalog
-    state_pointer_store = LocalStatePointerStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "pointers.json"
+    state_pointer_store = LocalPartitionedStatePointerStore(
+        runtime_state_path.with_suffix("")
     )
     agent_runtime.derived_index_store = LocalDerivedIndexStore(
         loop.tool_context.workspace_root
@@ -516,13 +516,14 @@ async def build_daemon_agent_runtime(
     )
     task_runtime.checkpoint_metrics_store = LocalCheckpointMetricsStore(
         loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "checkpoint-metrics.json"
+        / ".krelcode" / "state-objects"
+        / "checkpoint-metrics.jsonl"
     )
     agent_runtime.durable_execution_metrics_store = (
         LocalDurableExecutionMetricsStore(
             loop.tool_context.workspace_root
             / ".krelcode" / "state-objects"
-            / "durable-execution-metrics.json"
+            / "durable-execution-metrics.jsonl"
         )
     )
     task_runtime.object_reference_registry = (
