@@ -196,6 +196,7 @@ class LocalWorkspaceMaterializer:
                 key,
                 layer.digest,
                 cache,
+                layer=layer,
                 reader=self.object_store,
                 backend_name="Object storage adapter",
             )
@@ -207,6 +208,7 @@ class LocalWorkspaceMaterializer:
                 key,
                 layer.digest,
                 cache,
+                layer=layer,
                 reader=self.shared_filesystem,
                 backend_name="Shared filesystem adapter",
             )
@@ -246,6 +248,7 @@ class LocalWorkspaceMaterializer:
         digest: str,
         cache: object | None,
         *,
+        layer: WorkspaceLayerRef,
         reader: object | None,
         backend_name: str,
     ) -> tuple[bytes, bool]:
@@ -279,7 +282,18 @@ class LocalWorkspaceMaterializer:
                         platform="",
                         architecture="",
                         data=data,
-                        metadata={"digest": digest, "object_key": key},
+                        tenant_id=str(
+                            layer.metadata.get("tenant_id") or ""),
+                        project_id=str(
+                            layer.metadata.get("project_id") or ""),
+                        metadata={
+                            "digest": digest,
+                            "object_key": key,
+                            "tenant_id": str(
+                                layer.metadata.get("tenant_id") or ""),
+                            "project_id": str(
+                                layer.metadata.get("project_id") or ""),
+                        },
                     )
                 except Exception:
                     pass

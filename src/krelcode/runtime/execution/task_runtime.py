@@ -1757,6 +1757,42 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             return None
         task, state = current
         pointer = self._state_pointer(task_id)
+
+        def switch_pointer(result: object) -> object | None:
+            temperature = getattr(result, "temperature", "")
+            temperature_value = getattr(
+                temperature, "value", str(temperature))
+            return self.update_state_pointer(
+                task_id,
+                metadata={
+                    **(
+                        dict(getattr(pointer, "metadata", {}) or {})
+                        if pointer is not None else {}
+                    ),
+                    "storage_temperature": str(temperature_value),
+                    "archive_path": str(
+                        getattr(result, "archive_path", "") or ""),
+                    "archive_digest": str(
+                        getattr(result, "digest", "") or ""),
+                },
+            )
+
+        def delete_hot() -> bool:
+            if not state.status.terminal:
+                return False
+            delete = getattr(self.partition_store, "delete", None)
+            if not callable(delete):
+                return False
+            deleted = bool(delete(
+                task_id,
+                expected_sequence=state.sequence,
+            ))
+            if deleted:
+                self._states.pop(task_id, None)
+                self._task_specs.pop(task_id, None)
+                self._handles.pop(task_id, None)
+            return deleted
+
         return cast(object | None, archive(
             task_id,
             terminal=state.status.terminal,
@@ -1768,6 +1804,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             pointer_payload=(
                 pointer.to_dict()
                 if hasattr(pointer, "to_dict") else {}),
+            pointer_switch=switch_pointer,
+            hot_delete=delete_hot,
         ))
 
     def load_archived_task_state(

@@ -44,6 +44,7 @@ from ...contracts.workspace_layers import (
     WorkspaceCopyStrategy,
     WorkspaceSnapshotManifest,
 )
+from ...contracts.storage_lifecycle import StorageRetentionClass
 
 
 class EnvironmentError(RuntimeError):
@@ -98,6 +99,8 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         )
         self.copy_ignore_patterns = tuple(copy_ignore_patterns)
         self.object_reference_registry = object_reference_registry
+        self.storage_lifecycle_registry: object | None = None
+        self.storage_lifecycle_metrics_store: object | None = None
         self.shared_cache: object | None = None
         self._workspace_metrics = {
             "snapshot_prepare_ms": 0.0,
@@ -434,6 +437,13 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 dependency_lock_digest
                 or instance.metadata.get("dependency_lock_digest", "")
                 or ""),
+            tenant_id=str(instance.metadata.get("tenant_id") or ""),
+            principal_id=str(
+                instance.metadata.get("principal_id") or ""),
+            project_id=str(instance.metadata.get("project_id") or ""),
+            task_id=str(instance.task_id or ""),
+            retention_class=StorageRetentionClass(
+                str(instance.metadata.get("retention") or "task")),
             external_state=dict(external_state or {}),
             metadata={
                 "workspace_root": str(workspace),
@@ -448,6 +458,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         layer_manifest_path = snapshot_root / "workspace-layers.json"
         self._write_json(layer_manifest_path, layer_manifest.to_dict())
         self._write_json(snapshot_root / "snapshot.json", snapshot.to_dict())
+        self._record_snapshot_lifecycle(snapshot)
         instance = self._replace_instance(
             instance,
             snapshot_refs=(*instance.snapshot_refs, snapshot),
@@ -462,6 +473,64 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             self._workspace_metrics["snapshot_write_amplification"] += (
                 copied / size_bytes)
         return snapshot
+
+    def _record_snapshot_lifecycle(
+        self,
+        snapshot: EnvironmentSnapshotRef,
+    ) -> None:
+        register = getattr(self.storage_lifecycle_registry, "put", None)
+        if not callable(register):
+            return
+        try:
+            from ...contracts.storage_lifecycle import (
+                StorageLifecycleRecord,
+                StorageLifecycleStatus,
+                StorageObjectKind,
+                StorageScope,
+                StorageTemperature,
+            )
+
+            register(StorageLifecycleRecord(
+                object_id=snapshot.snapshot_id,
+                object_kind=StorageObjectKind.SNAPSHOT,
+                scope=StorageScope(
+                    tenant_id=snapshot.tenant_id,
+                    principal_id=snapshot.principal_id,
+                    project_id=snapshot.project_id,
+                    task_id=snapshot.task_id,
+                ),
+                digest=snapshot.workspace_digest,
+                physical_backend=snapshot.backend,
+                location=snapshot.path,
+                size_bytes=snapshot.size_bytes,
+                created_at=snapshot.created_at,
+                updated_at=snapshot.created_at,
+                last_accessed_at=snapshot.created_at,
+                retention_class=snapshot.retention_class,
+                temperature=StorageTemperature.HOT,
+                status=StorageLifecycleStatus.ACTIVE,
+                terminal=True,
+                metadata={
+                    "environment_id": snapshot.environment_id,
+                    "purpose": snapshot.purpose,
+                },
+            ))
+            recorder = getattr(
+                self.storage_lifecycle_metrics_store, "record", None)
+            if callable(recorder):
+                from ...contracts.storage_lifecycle import (
+                    StorageLifecycleEvent,
+                )
+
+                recorder(StorageLifecycleEvent(
+                    event_type="recorded",
+                    object_kind=StorageObjectKind.SNAPSHOT,
+                    object_id=snapshot.snapshot_id,
+                    tenant_id=snapshot.tenant_id,
+                    size_bytes=snapshot.size_bytes,
+                ))
+        except Exception:
+            pass
 
     async def restore(
         self,
@@ -774,6 +843,8 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                     snapshot_root = environment_root / item.snapshot_id
                     if snapshot_root.is_dir():
                         shutil.rmtree(snapshot_root)
+                    self._mark_snapshot_lifecycle_deleted(
+                        item.snapshot_id)
             if environment_removed and not dry_run:
                 try:
                     instance = self.inspect(environment_root.name)
@@ -810,12 +881,45 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             if self._snapshot_has_strong_reference(path.name):
                 continue
             shutil.rmtree(path)
+            self._mark_snapshot_lifecycle_deleted(path.name)
             removed.append(path.name)
         try:
             snapshot_root.rmdir()
         except OSError:
             pass
         return tuple(removed)
+
+    def delete_snapshot(
+        self,
+        snapshot_id: str,
+        path: str,
+    ) -> bool:
+        snapshot_id = str(snapshot_id or "").strip()
+        if not snapshot_id or self._snapshot_has_strong_reference(snapshot_id):
+            return False
+        snapshot_root = Path(path).parent
+        if snapshot_root.name != snapshot_id or not snapshot_root.is_dir():
+            return False
+        environment_id = snapshot_root.parent.name
+        try:
+            shutil.rmtree(snapshot_root)
+        except OSError:
+            return False
+        self._mark_snapshot_lifecycle_deleted(snapshot_id)
+        try:
+            instance = self.inspect(environment_id)
+        except (KeyError, EnvironmentError):
+            return True
+        retained = tuple(
+            item for item in instance.snapshot_refs
+            if item.snapshot_id != snapshot_id
+        )
+        self._save(self._replace_instance(
+            instance,
+            snapshot_refs=retained,
+            updated_at=time.time(),
+        ))
+        return True
 
     def _snapshot_has_strong_reference(self, snapshot_id: str) -> bool:
         references_to = getattr(
@@ -829,6 +933,28 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             return bool(references_to(snapshot_id, strong_only=True))
         except Exception:
             return True
+
+    def _mark_snapshot_lifecycle_deleted(self, snapshot_id: str) -> None:
+        get = getattr(self.storage_lifecycle_registry, "get", None)
+        register = getattr(self.storage_lifecycle_registry, "put", None)
+        if not callable(get) or not callable(register):
+            return
+        try:
+            from dataclasses import replace
+            from ...contracts.storage_lifecycle import (
+                StorageLifecycleStatus,
+                StorageTemperature,
+            )
+
+            current = get(snapshot_id)
+            if current is not None:
+                register(replace(
+                    current,
+                    status=StorageLifecycleStatus.DELETED,
+                    temperature=StorageTemperature.ARCHIVED,
+                ))
+        except Exception:
+            pass
 
     def _instance_root(self, instance_id: str) -> Path:
         safe = "".join(

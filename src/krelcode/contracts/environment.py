@@ -30,6 +30,7 @@ from .environment_models import (
     SecretDelivery,
     SecretReference,
 )
+from .storage_lifecycle import StorageRetentionClass
 
 
 @dataclass(frozen=True)
@@ -159,6 +160,12 @@ class EnvironmentSnapshotRef:
     object_count: int = 0
     snapshot_manifest_digest: str = ""
     dependency_lock_digest: str = ""
+    tenant_id: str = ""
+    principal_id: str = ""
+    project_id: str = ""
+    task_id: str = ""
+    retention_class: StorageRetentionClass | str = (
+        StorageRetentionClass.TASK)
     external_state: Mapping[str, object] = field(default_factory=dict)
     workspace_layers: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -169,7 +176,8 @@ class EnvironmentSnapshotRef:
             "snapshot_id", "environment_id", "contract_digest", "backend",
             "workspace_digest", "image_digest", "path", "purpose",
             "created_by", "parent_snapshot_id", "snapshot_manifest_digest",
-            "dependency_lock_digest",
+            "dependency_lock_digest", "tenant_id", "principal_id",
+            "project_id", "task_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -179,6 +187,11 @@ class EnvironmentSnapshotRef:
             self, "size_bytes", max(0, int(self.size_bytes)))
         object.__setattr__(
             self, "object_count", max(0, int(self.object_count)))
+        object.__setattr__(
+            self,
+            "retention_class",
+            StorageRetentionClass(self.retention_class),
+        )
         object.__setattr__(
             self, "external_state",
             MappingProxyType(dict(self.external_state)))
@@ -206,6 +219,12 @@ class EnvironmentSnapshotRef:
             "object_count": self.object_count,
             "snapshot_manifest_digest": self.snapshot_manifest_digest,
             "dependency_lock_digest": self.dependency_lock_digest,
+            "tenant_id": self.tenant_id,
+            "principal_id": self.principal_id,
+            "project_id": self.project_id,
+            "task_id": self.task_id,
+            "retention_class": StorageRetentionClass(
+                self.retention_class).value,
             "external_state": dict(self.external_state),
             "workspace_layers": dict(self.workspace_layers),
             "created_at": self.created_at,
@@ -233,6 +252,13 @@ class EnvironmentSnapshotRef:
                 raw.get("snapshot_manifest_digest") or ""),
             dependency_lock_digest=str(
                 raw.get("dependency_lock_digest") or ""),
+            tenant_id=str(raw.get("tenant_id") or ""),
+            principal_id=str(raw.get("principal_id") or ""),
+            project_id=str(raw.get("project_id") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            retention_class=str(
+                raw.get("retention_class")
+                or StorageRetentionClass.TASK.value),
             external_state=_mapping(raw.get("external_state")),
             workspace_layers=_mapping(raw.get("workspace_layers")),
             created_at=_optional_float(raw.get("created_at")) or 0.0,

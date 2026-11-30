@@ -466,6 +466,17 @@ class DataPlanePort(Protocol):
 
     def list_for_task(self, task_id: str) -> tuple[ResourceRef, ...]: ...
 
+    def list_scoped(
+        self,
+        *,
+        tenant_id: str = "",
+        principal_id: str = "",
+        project_id: str = "",
+        task_id: str = "",
+        ref_id: str = "",
+        limit: int = 1000,
+    ) -> tuple[ResourceRef, ...]: ...
+
     def verify(self, ref_id: str) -> bool: ...
 
     def retain(self, ref_id: str, retention: str) -> ResourceRef | None: ...

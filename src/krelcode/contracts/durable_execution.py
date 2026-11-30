@@ -68,6 +68,9 @@ class StateTierMigrationResult:
     temperature: StateTemperature | str
     archive_path: str = ""
     digest: str = ""
+    verified: bool = False
+    pointer_switched: bool = False
+    hot_deleted: bool = False
     archived_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:
@@ -85,6 +88,9 @@ class StateTierMigrationResult:
             "temperature": StateTemperature(self.temperature).value,
             "archive_path": self.archive_path,
             "digest": self.digest,
+            "verified": self.verified,
+            "pointer_switched": self.pointer_switched,
+            "hot_deleted": self.hot_deleted,
             "archived_at": self.archived_at,
         }
 

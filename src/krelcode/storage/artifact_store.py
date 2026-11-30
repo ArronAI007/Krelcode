@@ -23,10 +23,19 @@ from krelcode.contracts.artifact import (
     ArtifactStorePort,
 )
 from krelcode.contracts.state_objects import GarbageCollectionResult
+from krelcode.contracts.storage_lifecycle import StorageRetentionClass
+from krelcode.contracts.storage_lifecycle import (
+    StorageLifecycleRecord,
+    StorageLifecycleStatus,
+    StorageObjectKind,
+    StorageScope,
+    StorageTemperature,
+)
 from krelcode.contracts.workspace_control import (
     WorkspaceFencingEvent,
     WorkspaceFencingEventType,
 )
+from .artifact_metadata_index import LocalArtifactMetadataIndex
 
 
 class ArtifactStoreError(RuntimeError):
@@ -63,14 +72,23 @@ class LocalArtifactStore(ArtifactStorePort):
         blobs_directory: str = "blobs",
         metadata_directory: str = "metadata",
         metrics_store: object | None = None,
+        lifecycle_metrics_store: object | None = None,
+        metadata_index: LocalArtifactMetadataIndex | None = None,
+        lifecycle_registry: object | None = None,
     ) -> None:
         self.root = Path(root)
         self.blobs = self.root / blobs_directory
         self.metadata = self.root / metadata_directory
         self._lock = threading.RLock()
         self.metrics_store = metrics_store
+        self.lifecycle_metrics_store = lifecycle_metrics_store
+        self.lifecycle_registry = lifecycle_registry
+        self.metadata_index = metadata_index or LocalArtifactMetadataIndex(
+            self.root / "metadata-index.sqlite3")
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.metadata.mkdir(parents=True, exist_ok=True)
+        if self.metadata_index.counts().get("total", 0) == 0:
+            self.metadata_index.rebuild_from_metadata_directory(self.metadata)
 
     def put(
         self,
@@ -85,6 +103,11 @@ class LocalArtifactStore(ArtifactStorePort):
         task_id: str = "",
         permission_scope: str = "task",
         expires_at: float | None = None,
+        tenant_id: str = "",
+        principal_id: str = "",
+        project_id: str = "",
+        retention_class: StorageRetentionClass | str = (
+            StorageRetentionClass.TASK),
         provenance: ArtifactProvenance | Mapping[str, object] | None = None,
         version_group_id: str = "",
         previous_artifact_id: str = "",
@@ -153,6 +176,10 @@ class LocalArtifactStore(ArtifactStorePort):
                         task_id=task_id,
                         permission_scope=permission_scope,
                         expires_at=expires_at,
+                        tenant_id=tenant_id,
+                        principal_id=principal_id,
+                        project_id=project_id,
+                        retention_class=retention_class,
                         provenance=resolved_provenance,
                         version_group_id=resolved_version_group,
                         previous_artifact_id=resolved_previous,
@@ -187,6 +214,10 @@ class LocalArtifactStore(ArtifactStorePort):
                 task_id=task_id,
                 permission_scope=permission_scope,
                 expires_at=expires_at,
+                tenant_id=tenant_id,
+                principal_id=principal_id,
+                project_id=project_id,
+                retention_class=retention_class,
                 provenance=resolved_provenance,
                 version_group_id=resolved_version_group,
                 previous_artifact_id=resolved_previous,
@@ -195,6 +226,8 @@ class LocalArtifactStore(ArtifactStorePort):
                 ),
             )
             _atomic_write_json(metadata_path, ref.as_dict())
+            self.metadata_index.upsert(ref)
+            self._record_lifecycle("recorded", ref)
             return ref
 
     def get(self, artifact_id: str) -> bytes:
@@ -208,6 +241,8 @@ class LocalArtifactStore(ArtifactStorePort):
             if hashlib.sha256(payload).hexdigest() != digest:
                 raise ArtifactIntegrityError(
                     f"artifact integrity check failed: {artifact_id}")
+            self.metadata_index.touch(artifact_id)
+            self._touch_lifecycle(artifact_id)
             return payload
 
     def stat(self, artifact_id: str) -> ArtifactRef:
@@ -226,21 +261,26 @@ class LocalArtifactStore(ArtifactStorePort):
                 )
             return metadata
 
-    def list(self, *, limit: int = 100) -> Sequence[ArtifactRef]:
+    def list(
+        self,
+        *,
+        limit: int = 100,
+        tenant_id: str = "",
+        principal_id: str = "",
+        project_id: str = "",
+        task_id: str = "",
+        status: ArtifactStatus | str | None = None,
+    ) -> Sequence[ArtifactRef]:
         if limit < 1:
             return ()
-        refs: list[ArtifactRef] = []
-        with self._lock:
-            paths = sorted(
-                self.metadata.glob("*.json"),
-                key=lambda path: path.stat().st_mtime,
-                reverse=True,
-            )
-            for path in paths[:int(limit)]:
-                ref = _read_ref(path)
-                if ref is not None:
-                    refs.append(ref)
-        return tuple(refs)
+        return self.metadata_index.list(
+            limit=limit,
+            tenant_id=tenant_id,
+            principal_id=principal_id,
+            project_id=project_id,
+            task_id=task_id,
+            status=status,
+        )
 
     def transition(
         self,
@@ -284,6 +324,8 @@ class LocalArtifactStore(ArtifactStorePort):
             },
         )
         self._write_metadata(updated)
+        self.metadata_index.upsert(updated)
+        self._record_lifecycle("recorded", updated)
         return updated
 
     def delete(self, artifact_id: str) -> bool:
@@ -308,6 +350,9 @@ class LocalArtifactStore(ArtifactStorePort):
                     deleted = True
                 except FileNotFoundError:
                     continue
+            if deleted:
+                self.metadata_index.delete(artifact_id)
+                self._record_lifecycle("deleted", current)
             return deleted
 
     def lineage(self, artifact_id: str) -> tuple[ArtifactRef, ...]:
@@ -412,6 +457,113 @@ class LocalArtifactStore(ArtifactStorePort):
         except Exception:
             pass
 
+    def _record_lifecycle(
+        self,
+        event_type: str,
+        ref: ArtifactRef,
+    ) -> None:
+        recorder = getattr(self.lifecycle_metrics_store, "record", None)
+        register = getattr(self.lifecycle_registry, "put", None)
+        if callable(register):
+            try:
+                status = ArtifactStatus(ref.status)
+                lifecycle_status = (
+                    StorageLifecycleStatus.DELETED
+                    if event_type == "deleted"
+                    else StorageLifecycleStatus.ARCHIVED
+                    if status is ArtifactStatus.ARCHIVED
+                    else StorageLifecycleStatus.ACTIVE
+                )
+                temperature = (
+                    StorageTemperature.ARCHIVED
+                    if lifecycle_status in {
+                        StorageLifecycleStatus.ARCHIVED,
+                        StorageLifecycleStatus.DELETED,
+                    }
+                    else StorageTemperature.HOT
+                )
+                register(StorageLifecycleRecord(
+                    object_id=ref.artifact_id,
+                    object_kind=(
+                        StorageObjectKind.EVIDENCE
+                        if ref.metadata.get("evidence_type")
+                        else StorageObjectKind.ARTIFACT
+                    ),
+                    scope=StorageScope(
+                        tenant_id=ref.tenant_id,
+                        principal_id=ref.principal_id,
+                        project_id=ref.project_id,
+                        session_id=ref.session_id,
+                        task_id=ref.task_id,
+                    ),
+                    digest=ref.digest,
+                    physical_backend="local-filesystem",
+                    location=str(self._blob_path(ref.digest)),
+                    size_bytes=ref.size,
+                    created_at=ref.created_at,
+                    updated_at=ref.last_accessed_at or ref.created_at,
+                    last_accessed_at=ref.last_accessed_at,
+                    expires_at=ref.expires_at,
+                    retention_class=ref.retention_class,
+                    temperature=temperature,
+                    status=lifecycle_status,
+                    terminal=status in {
+                        ArtifactStatus.PUBLISHED,
+                        ArtifactStatus.REJECTED,
+                        ArtifactStatus.ARCHIVED,
+                    },
+                    metadata={
+                        "artifact_status": status.value,
+                        "evidence": bool(
+                            ref.metadata.get("evidence_type")),
+                    },
+                ))
+            except Exception:
+                pass
+        if not callable(recorder):
+            return
+        try:
+            from krelcode.contracts.storage_lifecycle import (
+                StorageLifecycleEvent,
+            )
+
+            recorder(StorageLifecycleEvent(
+                event_type=event_type,
+                object_kind=(
+                    StorageObjectKind.EVIDENCE
+                    if ref.metadata.get("evidence_type")
+                    else StorageObjectKind.ARTIFACT
+                ),
+                object_id=ref.artifact_id,
+                tenant_id=ref.tenant_id,
+                size_bytes=ref.size,
+                metadata={
+                    "project_id": ref.project_id,
+                    "principal_id": ref.principal_id,
+                    "task_id": ref.task_id,
+                    "retention_class": StorageRetentionClass(
+                        ref.retention_class).value,
+                },
+            ))
+        except Exception:
+            pass
+
+    def _touch_lifecycle(self, artifact_id: str) -> None:
+        get = getattr(self.lifecycle_registry, "get", None)
+        register = getattr(self.lifecycle_registry, "put", None)
+        if not callable(get) or not callable(register):
+            return
+        try:
+            current = get(artifact_id)
+            if current is not None:
+                register(replace(
+                    current,
+                    last_accessed_at=_now(),
+                    updated_at=_now(),
+                ))
+        except Exception:
+            pass
+
 
 def _resolve_provenance(
     value: ArtifactProvenance | Mapping[str, object] | None,
@@ -456,6 +608,10 @@ def _validate_repeated_put(
     task_id: str,
     permission_scope: str,
     expires_at: float | None,
+    tenant_id: str,
+    principal_id: str,
+    project_id: str,
+    retention_class: StorageRetentionClass | str,
     provenance: ArtifactProvenance,
     version_group_id: str,
     previous_artifact_id: str,
@@ -468,6 +624,9 @@ def _validate_repeated_put(
         ("session_id", session_id, current.session_id),
         ("task_id", task_id, current.task_id),
         ("permission_scope", permission_scope, current.permission_scope),
+        ("tenant_id", tenant_id, current.tenant_id),
+        ("principal_id", principal_id, current.principal_id),
+        ("project_id", project_id, current.project_id),
         ("version_group_id", version_group_id, current.version_group_id),
         ("previous_artifact_id", previous_artifact_id,
          current.previous_artifact_id),
@@ -476,6 +635,10 @@ def _validate_repeated_put(
             conflicts.append(field_name)
     if expires_at is not None and current.expires_at != expires_at:
         conflicts.append("expires_at")
+    if retention_class and StorageRetentionClass(retention_class) is not (
+        StorageRetentionClass(current.retention_class)
+    ):
+        conflicts.append("retention_class")
     existing_provenance = (
         current.provenance
         if isinstance(current.provenance, ArtifactProvenance)

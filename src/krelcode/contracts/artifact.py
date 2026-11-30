@@ -7,6 +7,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
+from .storage_lifecycle import StorageRetentionClass
+
 
 @dataclass(frozen=True)
 class ArtifactProvenance:
@@ -101,6 +103,12 @@ class ArtifactRef:
     task_id: str = ""
     permission_scope: str = "task"
     expires_at: float | None = None
+    tenant_id: str = ""
+    principal_id: str = ""
+    project_id: str = ""
+    retention_class: StorageRetentionClass | str = (
+        StorageRetentionClass.TASK)
+    last_accessed_at: float = 0.0
     provenance: ArtifactProvenance | Mapping[str, object] = field(
         default_factory=ArtifactProvenance)
     version_group_id: str = ""
@@ -128,6 +136,7 @@ class ArtifactRef:
         for name in (
             "creator", "source", "session_id", "task_id",
             "permission_scope", "version_group_id", "previous_artifact_id",
+            "tenant_id", "principal_id", "project_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -135,6 +144,16 @@ class ArtifactRef:
             self,
             "expires_at",
             float(self.expires_at) if self.expires_at is not None else None,
+        )
+        object.__setattr__(
+            self,
+            "retention_class",
+            StorageRetentionClass(self.retention_class),
+        )
+        object.__setattr__(
+            self,
+            "last_accessed_at",
+            max(0.0, float(self.last_accessed_at)),
         )
         provenance = self.provenance
         object.__setattr__(
@@ -169,6 +188,12 @@ class ArtifactRef:
             "task_id": self.task_id,
             "permission_scope": self.permission_scope,
             "expires_at": self.expires_at,
+            "tenant_id": self.tenant_id,
+            "principal_id": self.principal_id,
+            "project_id": self.project_id,
+            "retention_class": StorageRetentionClass(
+                self.retention_class).value,
+            "last_accessed_at": self.last_accessed_at,
             "provenance": (
                 self.provenance.as_dict()
                 if isinstance(self.provenance, ArtifactProvenance)
@@ -199,6 +224,14 @@ class ArtifactRef:
             task_id=str(raw.get("task_id") or ""),
             permission_scope=str(raw.get("permission_scope") or "task"),
             expires_at=_optional_float(raw.get("expires_at")),
+            tenant_id=str(raw.get("tenant_id") or ""),
+            principal_id=str(raw.get("principal_id") or ""),
+            project_id=str(raw.get("project_id") or ""),
+            retention_class=str(
+                raw.get("retention_class")
+                or StorageRetentionClass.TASK.value),
+            last_accessed_at=_float_value(
+                raw.get("last_accessed_at"), 0.0),
             provenance=(
                 ArtifactProvenance.from_dict(provenance)
                 if isinstance(provenance, Mapping)
@@ -258,6 +291,11 @@ class ArtifactStorePort(Protocol):
         task_id: str = "",
         permission_scope: str = "task",
         expires_at: float | None = None,
+        tenant_id: str = "",
+        principal_id: str = "",
+        project_id: str = "",
+        retention_class: StorageRetentionClass | str = (
+            StorageRetentionClass.TASK),
         provenance: ArtifactProvenance | Mapping[str, object] | None = None,
         version_group_id: str = "",
         previous_artifact_id: str = "",
@@ -268,7 +306,16 @@ class ArtifactStorePort(Protocol):
 
     def stat(self, artifact_id: str) -> ArtifactRef: ...
 
-    def list(self, *, limit: int = 100) -> Sequence[ArtifactRef]: ...
+    def list(
+        self,
+        *,
+        limit: int = 100,
+        tenant_id: str = "",
+        principal_id: str = "",
+        project_id: str = "",
+        task_id: str = "",
+        status: ArtifactStatus | str | None = None,
+    ) -> Sequence[ArtifactRef]: ...
 
     def transition(
         self,

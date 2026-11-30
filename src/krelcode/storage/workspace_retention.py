@@ -48,6 +48,7 @@ class WorkspaceRetentionReaper:
         wait_store: object | None = None,
         wake_inbox: object | None = None,
         environment_pool: object | None = None,
+        storage_lifecycle_reaper: object | None = None,
         derived_cleaner: Optional[
             Callable[[ProjectWorkspace], object]
         ] = None,
@@ -59,6 +60,7 @@ class WorkspaceRetentionReaper:
         self.wait_store = wait_store
         self.wake_inbox = wake_inbox
         self.environment_pool = environment_pool
+        self.storage_lifecycle_reaper = storage_lifecycle_reaper
         self.derived_cleaner = derived_cleaner
         self._task: Optional[asyncio.Task[None]] = None
         self.last_cleanup_errors: tuple[str, ...] = ()
@@ -88,8 +90,11 @@ class WorkspaceRetentionReaper:
             ttl = self._ttl(workspace)
             if ttl is None or current - workspace.updated_at < ttl:
                 continue
-            if self.store.archive(workspace.workspace_id) is not None:
+            archived_workspace = self.store.archive(
+                workspace.workspace_id)
+            if archived_workspace is not None:
                 archived.append(workspace.workspace_id)
+                self._record_workspace_lifecycle(archived_workspace)
         return tuple(archived)
 
     async def reap_async(
@@ -158,6 +163,22 @@ class WorkspaceRetentionReaper:
         for error in errors:
             self.log(f"[workspace] cleanup failed: {error}")
         return archived
+
+    def _record_workspace_lifecycle(self, workspace: object) -> None:
+        record_lifecycle = getattr(
+            self.storage_lifecycle_reaper,
+            "record_workspace_archived",
+            None,
+        )
+        if not callable(record_lifecycle):
+            return
+        try:
+            record_lifecycle(workspace)
+        except Exception as exc:
+            self.last_cleanup_errors = (
+                *self.last_cleanup_errors,
+                f"lifecycle record: {type(exc).__name__}: {exc}",
+            )
 
     async def _run(self) -> None:
         while True:

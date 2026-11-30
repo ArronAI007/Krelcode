@@ -95,6 +95,17 @@ from ...storage.workspace_publication_store import (
     LocalWorkspaceBranchPublishStore,
     LocalWorkspacePublicationService,
 )
+from ...storage.storage_lifecycle import (
+    LocalStorageLifecycleReaper,
+    LocalStorageLifecycleRegistry,
+)
+from ...storage.storage_lifecycle_metrics_store import (
+    LocalStorageLifecycleMetricsStore,
+)
+from ...contracts.storage_lifecycle import (
+    StorageLifecycleAction,
+    StorageObjectKind,
+)
 from ...storage.wake_store import LocalWakeInbox
 from ...runtime.environment.events import (
     EnvironmentAuditLog,
@@ -338,6 +349,14 @@ async def build_daemon_agent_runtime(
             tuple(definitions.list()) if definitions is not None else ()
         ),
     )
+    storage_lifecycle_metrics_store = LocalStorageLifecycleMetricsStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "storage" / "storage-metrics.jsonl"
+    )
+    storage_lifecycle_registry = LocalStorageLifecycleRegistry(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "storage" / "lifecycle.sqlite3"
+    )
     environment_runtime = LocalEnvironmentProvisioner(
         loop.tool_context.workspace_root,
         sandbox=cast(Optional[ExecutionSandbox], sandbox),
@@ -355,6 +374,10 @@ async def build_daemon_agent_runtime(
         ),
         log=request.log,
     )
+    environment_runtime.storage_lifecycle_registry = (
+        storage_lifecycle_registry)
+    environment_runtime.storage_lifecycle_metrics_store = (
+        storage_lifecycle_metrics_store)
     agent_runtime.environment_runtime = environment_runtime
     credential_broker = LocalCredentialBroker(
         lambda reference, _request: os.environ.get(
@@ -375,7 +398,12 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "artifacts",
         metrics_store=workspace_fencing_metrics_store,
+        lifecycle_metrics_store=storage_lifecycle_metrics_store,
+        lifecycle_registry=storage_lifecycle_registry,
     )
+    tier_manager = getattr(task_runtime, "state_tier_manager", None)
+    if tier_manager is not None:
+        setattr(tier_manager, "metrics_store", storage_lifecycle_metrics_store)
     environment_resources = EnvironmentResourceRegistry()
     if supervisor is not None:
         task_mcp_runtime = TaskMCPRuntime(
@@ -406,7 +434,10 @@ async def build_daemon_agent_runtime(
         artifact_store=artifact_store,
         evidence_store=LocalEvidenceStore(
             loop.tool_context.workspace_root
-            / ".krelcode" / "evidence"),
+            / ".krelcode" / "evidence",
+            lifecycle_registry=storage_lifecycle_registry,
+            lifecycle_metrics_store=storage_lifecycle_metrics_store,
+        ),
         credential_broker=credential_broker,
         egress_proxy=egress_proxy,
         event_recorder=EnvironmentEventRecorder(lifecycle_events),
@@ -497,7 +528,9 @@ async def build_daemon_agent_runtime(
     )
     agent_runtime.data_plane_port = LocalDataPlaneCatalog(
         loop.tool_context.workspace_root
-        / ".krelcode" / "data-plane" / "resources.json"
+        / ".krelcode" / "data-plane" / "resources.json",
+        lifecycle_registry=storage_lifecycle_registry,
+        metrics_store=storage_lifecycle_metrics_store,
     )
     state_object_catalog = LocalStateObjectCatalog(
         loop.tool_context.workspace_root
@@ -617,9 +650,17 @@ async def build_daemon_agent_runtime(
         / ".krelcode" / "semantics" / "project-graph.json",
         state_object_catalog=state_object_catalog,
     )
+    shared_cache_config = request.config.get("shared_cache") or {}
+    if not isinstance(shared_cache_config, dict):
+        shared_cache_config = {}
     agent_runtime.shared_workspace_cache = LocalWorkspaceSharedCache(
         loop.tool_context.workspace_root
-        / ".krelcode" / "shared-cache"
+        / ".krelcode" / "shared-cache",
+        max_bytes=int(shared_cache_config.get("max_bytes", 0) or 0),
+        tenant_quota_bytes=int(
+            shared_cache_config.get("tenant_quota_bytes", 0) or 0),
+        metrics_store=storage_lifecycle_metrics_store,
+        lifecycle_registry=storage_lifecycle_registry,
     )
     if workspace_provisioner is not None:
         workspace_provisioner.shared_cache = (
@@ -721,6 +762,74 @@ async def build_daemon_agent_runtime(
         wake_inbox=wake_inbox,
         policy=wait_policy,
     )
+    def artifact_lifecycle_handler(
+        record: object,
+        action: StorageLifecycleAction,
+    ) -> bool:
+        object_id = str(getattr(record, "object_id", "") or "")
+        if not object_id:
+            return False
+        if action is StorageLifecycleAction.DELETE:
+            return artifact_store.delete(object_id)
+        if action is StorageLifecycleAction.ARCHIVE_COLD:
+            artifact_store.transition(object_id, "archived")
+            return True
+        return True
+
+    def snapshot_lifecycle_handler(
+        record: object,
+        action: StorageLifecycleAction,
+    ) -> bool:
+        if action is StorageLifecycleAction.DELETE:
+            return environment_runtime.delete_snapshot(
+                str(getattr(record, "object_id", "") or ""),
+                str(getattr(record, "location", "") or ""),
+            )
+        return True
+
+    def cache_lifecycle_handler(
+        record: object,
+        action: StorageLifecycleAction,
+    ) -> bool:
+        if action is StorageLifecycleAction.DELETE:
+            delete = getattr(
+                agent_runtime.shared_workspace_cache, "delete_entry", None)
+            return bool(delete(
+                str(getattr(record, "object_id", "") or ""))
+                if callable(delete) else False)
+        return True
+
+    def resource_lifecycle_handler(
+        record: object,
+        action: StorageLifecycleAction,
+    ) -> bool:
+        if action is StorageLifecycleAction.DELETE:
+            delete = getattr(agent_runtime.data_plane_port, "delete", None)
+            return bool(delete(
+                str(getattr(record, "object_id", "") or ""))
+                if callable(delete) else False)
+        return True
+
+    storage_lifecycle_reaper = LocalStorageLifecycleReaper(
+        storage_lifecycle_registry,
+        handlers={
+            StorageObjectKind.ARTIFACT: artifact_lifecycle_handler,
+            StorageObjectKind.EVIDENCE: artifact_lifecycle_handler,
+            StorageObjectKind.SNAPSHOT: snapshot_lifecycle_handler,
+            StorageObjectKind.CACHE: cache_lifecycle_handler,
+            StorageObjectKind.RESOURCE: resource_lifecycle_handler,
+        },
+        metrics_store=storage_lifecycle_metrics_store,
+        reference_count_provider=getattr(
+            agent_runtime.object_reference_registry,
+            "strong_reference_count",
+            None,
+        ),
+    )
+    agent_runtime.storage_lifecycle_registry = storage_lifecycle_registry
+    agent_runtime.storage_lifecycle_reaper = storage_lifecycle_reaper
+    agent_runtime.storage_lifecycle_metrics_store = (
+        storage_lifecycle_metrics_store)
     workspace_retention_reaper = WorkspaceRetentionReaper(
         agent_runtime.workspace_store,
         interval_seconds=3600.0,
@@ -728,6 +837,7 @@ async def build_daemon_agent_runtime(
         wait_store=wait_store,
         wake_inbox=wake_inbox,
         environment_pool=environment_pool,
+        storage_lifecycle_reaper=storage_lifecycle_reaper,
     )
     agent_runtime.workspace_retention_reaper = workspace_retention_reaper
     agent_runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
@@ -736,6 +846,7 @@ async def build_daemon_agent_runtime(
         if http_gateway is not None:
             http_gateway.stop()
         await wait_executor.stop()
+        await storage_lifecycle_reaper.stop()
         await workspace_retention_reaper.stop()
         await environment_reaper.stop()
         await environment_pool.close()
@@ -745,6 +856,7 @@ async def build_daemon_agent_runtime(
         close_environment_runtime,
     ))
     await environment_reaper.start()
+    await storage_lifecycle_reaper.start()
     await workspace_retention_reaper.start()
     await wait_executor.start()
     return DaemonAgentRuntime(

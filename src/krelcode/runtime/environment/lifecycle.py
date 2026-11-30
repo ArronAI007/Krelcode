@@ -354,6 +354,14 @@ class EnvironmentLifecycleDriver:
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 actor=actor,
+                tenant_id=str(
+                    lease.metadata.get("tenant_id") or ""),
+                principal_id=str(
+                    lease.metadata.get("principal_id") or ""),
+                project_id=str(
+                    lease.metadata.get("project_id") or ""),
+                retention_class=str(
+                    lease.metadata.get("retention") or "task"),
                 workspace_id=str(
                     lease.metadata.get("workspace_id") or ""),
                 workspace_generation=int(str(

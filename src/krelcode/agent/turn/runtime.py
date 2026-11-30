@@ -138,6 +138,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     workspace_materializer: Optional[object] = None
     workspace_fencing_metrics_store: Optional[object] = None
     workspace_publication_service: Optional[object] = None
+    storage_lifecycle_registry: Optional[object] = None
+    storage_lifecycle_reaper: Optional[object] = None
+    storage_lifecycle_metrics_store: Optional[object] = None
 
     def __init__(
         self,
@@ -1216,6 +1219,19 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         return cast(Mapping[str, object], summary(
             task_id=task_id,
             workspace_id=workspace_id,
+        ).to_dict())
+
+    def storage_lifecycle_metrics(
+        self,
+        *,
+        tenant_id: str = "",
+    ) -> Mapping[str, object]:
+        store = self.storage_lifecycle_metrics_store
+        summary = getattr(store, "summary", None)
+        if not callable(summary):
+            return {}
+        return cast(Mapping[str, object], summary(
+            tenant_id=tenant_id,
         ).to_dict())
 
     def attach_task(self, task_id: str) -> Optional[TaskAttachment]:

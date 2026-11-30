@@ -7,7 +7,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 from ...contracts.durable_execution import (
     StateTemperature,
@@ -23,9 +23,13 @@ class LocalStateTierManager:
         directory: Path,
         *,
         policy: StateTierPolicy | None = None,
+        metrics_store: object | None = None,
+        cost_model: object | None = None,
     ) -> None:
         self.directory = Path(directory)
         self.policy = policy or StateTierPolicy()
+        self.metrics_store = metrics_store
+        self.cost_model = cost_model
 
     def classify(
         self,
@@ -47,6 +51,9 @@ class LocalStateTierManager:
         state_payload: Mapping[str, object],
         pointer_payload: Mapping[str, object] | None = None,
         metadata: Mapping[str, object] | None = None,
+        pointer_switch: Callable[
+            [StateTierMigrationResult], object] | None = None,
+        hot_delete: Callable[[], bool] | None = None,
     ) -> StateTierMigrationResult:
         temperature = self.classify(
             terminal=terminal,
@@ -80,6 +87,46 @@ class LocalStateTierManager:
             / "tasks" / safe_task / "archive.json"
         )
         atomic_write_text(path, encoded + "\n")
+        verified = self._verify_archive(path, digest)
+        if not verified:
+            self._event(
+                "migration_failed",
+                task_id,
+                size_bytes=len(encoded.encode("utf-8")),
+                metadata={"archive_path": str(path)},
+            )
+            raise RuntimeError("State Tier Archive Digest 校验失败")
+        provisional = StateTierMigrationResult(
+            task_id=task_id,
+            temperature=temperature,
+            archive_path=str(path),
+            digest=digest,
+            verified=True,
+            archived_at=float(str(record["archived_at"])),
+        )
+        pointer_switched = False
+        if callable(pointer_switch):
+            pointer_switch(provisional)
+            pointer_switched = True
+        hot_deleted = False
+        if callable(hot_delete):
+            hot_deleted = bool(hot_delete())
+        self._event(
+            "migration_verified",
+            task_id,
+            size_bytes=len(encoded.encode("utf-8")),
+            metadata={
+                "archive_path": str(path),
+                "pointer_switched": pointer_switched,
+                "hot_deleted": hot_deleted,
+            },
+        )
+        self._event(
+            "archived",
+            task_id,
+            size_bytes=len(encoded.encode("utf-8")),
+            metadata={"archive_path": str(path)},
+        )
         self._append_catalog({
             "task_id": task_id,
             "temperature": temperature.value,
@@ -92,6 +139,9 @@ class LocalStateTierManager:
             temperature=temperature,
             archive_path=str(path),
             digest=digest,
+            verified=True,
+            pointer_switched=pointer_switched,
+            hot_deleted=hot_deleted,
             archived_at=float(str(record["archived_at"])),
         )
 
@@ -99,6 +149,7 @@ class LocalStateTierManager:
         self,
         task_id: str,
     ) -> Mapping[str, object] | None:
+        started = time.perf_counter()
         safe_task = _safe_id(task_id)
         for temperature in (
             StateTemperature.WARM,
@@ -113,8 +164,95 @@ class LocalStateTierManager:
             except (FileNotFoundError, OSError, json.JSONDecodeError):
                 continue
             if isinstance(raw, Mapping):
+                expected = str(raw.get("digest") or "")
+                actual = hashlib.sha256(json.dumps(
+                    {key: value for key, value in raw.items()
+                     if key != "digest"},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                ).encode("utf-8")).hexdigest()
+                if expected and actual != expected:
+                    self._event(
+                        "contamination",
+                        task_id,
+                        metadata={"archive_path": str(path)},
+                    )
+                    continue
+                self._event(
+                    "archive_hit",
+                    task_id,
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                    metadata={"archive_path": str(path)},
+                )
+                self._event(
+                    "restored",
+                    task_id,
+                    size_bytes=path.stat().st_size,
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                    metadata={"archive_path": str(path)},
+                )
                 return raw
+        self._event("archive_miss", task_id)
         return None
+
+    def _verify_archive(self, path: Path, digest: str) -> bool:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        if not isinstance(raw, Mapping):
+            return False
+        encoded = json.dumps(
+            raw,
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest() == digest
+
+    def _event(
+        self,
+        event_type: str,
+        task_id: str,
+        *,
+        size_bytes: int = 0,
+        duration_ms: float = 0.0,
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
+        recorder = getattr(self.metrics_store, "record", None)
+        if not callable(recorder):
+            return
+        try:
+            from ...contracts.storage_lifecycle import (
+                StorageCostModel,
+                StorageLifecycleEvent,
+                StorageObjectKind,
+            )
+
+            cost_model = (
+                self.cost_model
+                if isinstance(self.cost_model, StorageCostModel)
+                else StorageCostModel()
+            )
+            estimate = cost_model.estimate(
+                size_bytes=size_bytes,
+                restore_required=event_type == "restored",
+            )
+            recorder(StorageLifecycleEvent(
+                event_type=event_type,
+                object_kind=StorageObjectKind.STATE_TIER,
+                object_id=task_id,
+                size_bytes=size_bytes,
+                duration_ms=duration_ms,
+                cost=estimate.total,
+                metadata={
+                    "task_id": task_id,
+                    **dict(metadata or {}),
+                },
+            ))
+        except Exception:
+            pass
 
     def _append_catalog(self, record: Mapping[str, object]) -> None:
         path = self.directory / "catalog.jsonl"

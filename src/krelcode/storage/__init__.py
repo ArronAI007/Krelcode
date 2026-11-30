@@ -26,7 +26,7 @@ from .environment_template_store import (
     LocalEnvironmentTemplateRegistry,
 )
 from .dependency_delta_store import LocalDependencyDeltaStore
-from .data_plane import LocalDataPlaneCatalog
+from .data_plane import DataPlaneCatalogError, LocalDataPlaneCatalog
 from .state_objects import LocalStateObjectCatalog
 from .project_semantics import LocalProjectSemanticGraph
 from .state_pointer_store import (
@@ -94,6 +94,19 @@ from .workspace_publication_store import (
     LocalWorkspaceBranchPublishStore,
     LocalWorkspacePublicationService,
 )
+from .artifact_metadata_index import (
+    ArtifactMetadataIndexError,
+    LocalArtifactMetadataIndex,
+)
+from .storage_lifecycle import (
+    LocalStorageLifecycleReaper,
+    LocalStorageLifecycleRegistry,
+    StorageLifecycleRegistryError,
+)
+from .storage_lifecycle_metrics_store import (
+    LocalStorageLifecycleMetricsStore,
+    StorageLifecycleMetricsStoreError,
+)
 
 __all__ = [
     "ArtifactIntegrityError",
@@ -117,6 +130,7 @@ __all__ = [
     "LocalEnvironmentTemplateRegistry",
     "LocalDependencyDeltaStore",
     "LocalDataPlaneCatalog",
+    "DataPlaneCatalogError",
     "LocalStateObjectCatalog",
     "LocalProjectSemanticGraph",
     "LocalStatePointerStore",
@@ -162,4 +176,11 @@ __all__ = [
     "WorkspaceFencingMetricsStoreError",
     "LocalWorkspaceBranchPublishStore",
     "LocalWorkspacePublicationService",
+    "LocalArtifactMetadataIndex",
+    "ArtifactMetadataIndexError",
+    "LocalStorageLifecycleRegistry",
+    "LocalStorageLifecycleReaper",
+    "StorageLifecycleRegistryError",
+    "LocalStorageLifecycleMetricsStore",
+    "StorageLifecycleMetricsStoreError",
 ]

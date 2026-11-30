@@ -20,13 +20,28 @@ class SharedWorkspaceCacheError(RuntimeError):
 
 
 class LocalWorkspaceSharedCache:
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        max_bytes: int = 0,
+        tenant_quota_bytes: int = 0,
+        metrics_store: object | None = None,
+        lifecycle_registry: object | None = None,
+    ) -> None:
         self.root = Path(root)
         self.blobs = self.root / "blobs"
         self.entries = self.root / "entries"
         self._lock = threading.RLock()
         self._hits = 0
         self._misses = 0
+        self._evictions = 0
+        self._contaminations = 0
+        self._pollution_rejections = 0
+        self.max_bytes = max(0, int(max_bytes))
+        self.tenant_quota_bytes = max(0, int(tenant_quota_bytes))
+        self.metrics_store = metrics_store
+        self.lifecycle_registry = lifecycle_registry
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.entries.mkdir(parents=True, exist_ok=True)
 
@@ -38,9 +53,19 @@ class LocalWorkspaceSharedCache:
         platform: str,
         architecture: str,
         data: bytes,
+        tenant_id: str = "",
+        project_id: str = "",
         metadata: Mapping[str, object] | None = None,
     ) -> SharedCacheEntry:
         if bool((metadata or {}).get("contains_secret", False)):
+            with self._lock:
+                self._contaminations += 1
+            self._event(
+                "contamination",
+                tenant_id=str(tenant_id or ""),
+                size_bytes=len(bytes(data)),
+                metadata={"reason": "contains_secret"},
+            )
             raise SharedWorkspaceCacheError(
                 "Shared Cache 不允许保存 Secret")
         payload = bytes(data)
@@ -51,8 +76,23 @@ class LocalWorkspaceSharedCache:
             platform=platform,
             architecture=architecture,
             digest=digest,
+            tenant_id=tenant_id,
+            project_id=project_id,
         )
         with self._lock:
+            if not self._make_room(
+                incoming_bytes=len(payload),
+                tenant_id=str(tenant_id or ""),
+            ):
+                self._pollution_rejections += 1
+                self._event(
+                    "contamination",
+                    tenant_id=str(tenant_id or ""),
+                    size_bytes=len(payload),
+                    metadata={"reason": "quota_exceeded"},
+                )
+                raise SharedWorkspaceCacheError(
+                    "Shared Cache 容量或租户配额不足")
             blob = self.blobs / digest
             if not blob.is_file():
                 self.blobs.mkdir(parents=True, exist_ok=True)
@@ -70,7 +110,10 @@ class LocalWorkspaceSharedCache:
                 version=str(version or ""),
                 platform=str(platform or ""),
                 architecture=str(architecture or ""),
+                tenant_id=str(tenant_id or ""),
+                project_id=str(project_id or ""),
                 created_at=time.time(),
+                last_accessed_at=time.time(),
                 metadata={
                     **dict(metadata or {}),
                     "tool": str(tool or ""),
@@ -86,6 +129,13 @@ class LocalWorkspaceSharedCache:
                     default=str,
                 ) + "\n",
             )
+            self._event(
+                "recorded",
+                tenant_id=str(tenant_id or ""),
+                size_bytes=len(payload),
+                metadata={"cache_key": cache_key},
+            )
+            self._register_lifecycle(entry)
             return entry
 
     def get(
@@ -111,8 +161,31 @@ class LocalWorkspaceSharedCache:
         actual = hashlib.sha256(blob.read_bytes()).hexdigest()
         expected = str(raw.get("digest") or "")
         if expected and actual != expected:
+            with self._lock:
+                self._contaminations += 1
+            self._event(
+                "contamination",
+                tenant_id=str(raw.get("tenant_id") or ""),
+                size_bytes=int(str(raw.get("size_bytes") or 0)),
+                metadata={"cache_key": cache_key, "reason": "digest_mismatch"},
+            )
             raise SharedWorkspaceCacheError(
                 f"Shared Cache Digest 不匹配: {cache_key}")
+        now = time.time()
+        accessed_at = float(str(raw.get("last_accessed_at") or 0.0))
+        updated_raw = {
+            **dict(raw),
+            "last_accessed_at": max(accessed_at, now),
+        }
+        atomic_write_text(
+            path,
+            json.dumps(
+                updated_raw,
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ) + "\n",
+        )
         with self._lock:
             self._hits += 1
         return SharedCacheEntry(
@@ -123,7 +196,10 @@ class LocalWorkspaceSharedCache:
             version=str(raw.get("version") or ""),
             platform=str(raw.get("platform") or ""),
             architecture=str(raw.get("architecture") or ""),
+            tenant_id=str(raw.get("tenant_id") or ""),
+            project_id=str(raw.get("project_id") or ""),
             created_at=float(str(raw.get("created_at") or 0.0)),
+            last_accessed_at=max(accessed_at, now),
             metadata=(
                 dict(metadata)
                 if isinstance(metadata, Mapping) else {}
@@ -174,6 +250,8 @@ class LocalWorkspaceSharedCache:
             platform=str((metadata or {}).get("platform") or ""),
             architecture=str((metadata or {}).get("architecture") or ""),
             data=data,
+            tenant_id=str((metadata or {}).get("tenant_id") or ""),
+            project_id=str((metadata or {}).get("project_id") or ""),
             metadata=metadata,
         )
 
@@ -196,12 +274,253 @@ class LocalWorkspaceSharedCache:
     def metrics(self) -> dict[str, float]:
         with self._lock:
             total = self._hits + self._misses
+            entries = self._entry_values()
+            usage = sum(item.size_bytes for item in entries)
+            tenant_usage: dict[str, int] = {}
+            for item in entries:
+                tenant_usage[item.tenant_id] = (
+                    tenant_usage.get(item.tenant_id, 0)
+                    + item.size_bytes
+                )
             return {
                 "shared_cache_hits": float(self._hits),
                 "shared_cache_misses": float(self._misses),
                 "shared_layer_hit_rate": (
                     self._hits / total if total else 0.0),
+                "shared_cache_entries": float(len(entries)),
+                "shared_cache_usage_bytes": float(usage),
+                "shared_cache_max_bytes": float(self.max_bytes),
+                "shared_cache_evictions": float(self._evictions),
+                "shared_cache_contaminations": float(self._contaminations),
+                "shared_cache_pollution_rejections": float(
+                    self._pollution_rejections),
+                "shared_cache_tenant_usage_bytes": float(
+                    max(tenant_usage.values(), default=0)),
             }
+
+    def evict(
+        self,
+        *,
+        tenant_id: str = "",
+        target_bytes: int = 0,
+    ) -> tuple[str, ...]:
+        with self._lock:
+            entries = self._entry_values()
+            if tenant_id:
+                entries = [
+                    item for item in entries if item.tenant_id == tenant_id]
+            entries.sort(key=lambda item: (
+                item.last_accessed_at or item.created_at, item.cache_key))
+            usage = sum(item.size_bytes for item in entries)
+            evicted: list[str] = []
+            for entry in entries:
+                if usage <= max(0, int(target_bytes)):
+                    break
+                if self._evict_entry(entry):
+                    evicted.append(entry.cache_key)
+                    usage -= entry.size_bytes
+            return tuple(evicted)
+
+    def delete_entry(self, cache_key: str) -> bool:
+        with self._lock:
+            for item in self._entry_values():
+                if item.cache_key == str(cache_key or ""):
+                    return self._evict_entry(item)
+        return False
+
+    def _make_room(self, *, incoming_bytes: int, tenant_id: str) -> bool:
+        if self.max_bytes and incoming_bytes > self.max_bytes:
+            return False
+        if (
+            self.tenant_quota_bytes
+            and incoming_bytes > self.tenant_quota_bytes
+        ):
+            return False
+        entries = self._entry_values()
+        usage = sum(item.size_bytes for item in entries)
+        tenant_usage = sum(
+            item.size_bytes for item in entries
+            if item.tenant_id == tenant_id
+        )
+        if self.max_bytes and usage + incoming_bytes > self.max_bytes:
+            entries.sort(key=lambda item: (
+                item.last_accessed_at or item.created_at, item.cache_key))
+            for entry in entries:
+                if usage + incoming_bytes <= self.max_bytes:
+                    break
+                if self._evict_entry(entry):
+                    usage -= entry.size_bytes
+                    if entry.tenant_id == tenant_id:
+                        tenant_usage -= entry.size_bytes
+        if (
+            self.tenant_quota_bytes
+            and tenant_usage + incoming_bytes > self.tenant_quota_bytes
+        ):
+            tenant_entries = sorted(
+                (
+                    item for item in entries
+                    if item.tenant_id == tenant_id
+                ),
+                key=lambda item: (
+                    item.last_accessed_at or item.created_at,
+                    item.cache_key,
+                ),
+            )
+            for entry in tenant_entries:
+                if (
+                    tenant_usage + incoming_bytes
+                    <= self.tenant_quota_bytes
+                ):
+                    break
+                if self._evict_entry(entry):
+                    tenant_usage -= entry.size_bytes
+        if self.max_bytes and usage + incoming_bytes > self.max_bytes:
+            return False
+        if (
+            self.tenant_quota_bytes
+            and tenant_usage + incoming_bytes > self.tenant_quota_bytes
+        ):
+            return False
+        return True
+
+    def _entry_values(self) -> list[SharedCacheEntry]:
+        entries: list[SharedCacheEntry] = []
+        for path in self.entries.glob("*.json"):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(raw, Mapping):
+                continue
+            entries.append(SharedCacheEntry(
+                cache_key=str(raw.get("cache_key") or path.stem),
+                digest=str(raw.get("digest") or ""),
+                path=str(raw.get("path") or ""),
+                size_bytes=int(str(raw.get("size_bytes") or 0)),
+                version=str(raw.get("version") or ""),
+                platform=str(raw.get("platform") or ""),
+                architecture=str(raw.get("architecture") or ""),
+                tenant_id=str(raw.get("tenant_id") or ""),
+                project_id=str(raw.get("project_id") or ""),
+                created_at=float(str(raw.get("created_at") or 0.0)),
+                last_accessed_at=float(str(
+                    raw.get("last_accessed_at") or 0.0)),
+                metadata=(
+                    dict(raw["metadata"])
+                    if isinstance(raw.get("metadata"), Mapping) else {}
+                ),
+            ))
+        return entries
+
+    def _evict_entry(self, entry: SharedCacheEntry) -> bool:
+        try:
+            (self.entries / f"{_safe_key(entry.cache_key)}.json").unlink()
+        except FileNotFoundError:
+            return False
+        if entry.digest and not any(
+            item.digest == entry.digest
+            for item in self._entry_values()
+        ):
+            try:
+                (self.blobs / entry.digest).unlink()
+            except FileNotFoundError:
+                pass
+        self._evictions += 1
+        self._mark_lifecycle_deleted(entry.cache_key)
+        self._event(
+            "cache_eviction",
+            tenant_id=entry.tenant_id,
+            size_bytes=entry.size_bytes,
+            metadata={
+                "cache_key": entry.cache_key,
+                "tenant_id": entry.tenant_id,
+            },
+        )
+        return True
+
+    def _event(
+        self,
+        event_type: str,
+        *,
+        tenant_id: str = "",
+        size_bytes: int = 0,
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
+        recorder = getattr(self.metrics_store, "record", None)
+        if not callable(recorder):
+            return
+        try:
+            from ...contracts.storage_lifecycle import (
+                StorageLifecycleEvent,
+                StorageObjectKind,
+            )
+
+            recorder(StorageLifecycleEvent(
+                event_type=event_type,
+                object_kind=StorageObjectKind.CACHE,
+                tenant_id=tenant_id,
+                size_bytes=size_bytes,
+                metadata=dict(metadata or {}),
+            ))
+        except Exception:
+            pass
+
+    def _register_lifecycle(self, entry: SharedCacheEntry) -> None:
+        register = getattr(self.lifecycle_registry, "put", None)
+        if not callable(register):
+            return
+        try:
+            from ...contracts.storage_lifecycle import (
+                StorageLifecycleRecord,
+                StorageLifecycleStatus,
+                StorageObjectKind,
+                StorageRetentionClass,
+                StorageScope,
+                StorageTemperature,
+            )
+
+            register(StorageLifecycleRecord(
+                object_id=entry.cache_key,
+                object_kind=StorageObjectKind.CACHE,
+                scope=StorageScope(
+                    tenant_id=entry.tenant_id,
+                    project_id=entry.project_id,
+                ),
+                digest=entry.digest,
+                physical_backend="shared-cache",
+                location=entry.path,
+                size_bytes=entry.size_bytes,
+                created_at=entry.created_at,
+                updated_at=entry.last_accessed_at or entry.created_at,
+                last_accessed_at=entry.last_accessed_at,
+                retention_class=StorageRetentionClass.TASK,
+                temperature=StorageTemperature.HOT,
+                status=StorageLifecycleStatus.ACTIVE,
+            ))
+        except Exception:
+            pass
+
+    def _mark_lifecycle_deleted(self, cache_key: str) -> None:
+        get = getattr(self.lifecycle_registry, "get", None)
+        register = getattr(self.lifecycle_registry, "put", None)
+        if not callable(get) or not callable(register):
+            return
+        try:
+            from dataclasses import replace
+            from ...contracts.storage_lifecycle import (
+                StorageLifecycleStatus,
+                StorageTemperature,
+            )
+
+            current = get(cache_key)
+            if current is not None:
+                register(replace(
+                    current,
+                    status=StorageLifecycleStatus.DELETED,
+                    temperature=StorageTemperature.ARCHIVED,
+                ))
+        except Exception:
+            pass
 
 
 def build_shared_cache_key(
@@ -211,6 +530,8 @@ def build_shared_cache_key(
     platform: str,
     architecture: str,
     digest: str,
+    tenant_id: str = "",
+    project_id: str = "",
 ) -> str:
     raw = "\0".join((
         str(tool or "").strip().lower(),
@@ -218,6 +539,8 @@ def build_shared_cache_key(
         str(platform or "").strip().lower(),
         str(architecture or "").strip().lower(),
         str(digest or "").strip().lower(),
+        str(tenant_id or "").strip(),
+        str(project_id or "").strip(),
     ))
     return "cache-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
