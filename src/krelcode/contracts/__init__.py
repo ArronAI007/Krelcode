@@ -117,7 +117,12 @@ from .asset import AssetDeletionMode, AssetDeletionPlan, AssetDeletionResult, As
 from .agent import AGENT_CONTRACT_SCHEMA_VERSION, AgentContract, AgentContractFactory, DeliverableContract, DeliverableKind, DeliverableRequirement, InputContract, InputKind, InputRequirement
 from .agent_authority import ApprovalDecision, ApprovalRule, AuthorityDecision, AuthorityEnvelope
 from .acceptance import AcceptanceCheck, AcceptanceEvaluatorPort, AcceptanceEvidence, AcceptanceResult, AcceptanceStatus, HumanReviewSignature
-from .artifact import ArtifactRef, ArtifactStatus, ArtifactStorePort
+from .artifact import (
+    ArtifactProvenance,
+    ArtifactRef,
+    ArtifactStatus,
+    ArtifactStorePort,
+)
 from .budget import (
     BudgetAction,
     BudgetDimension,
@@ -480,6 +485,26 @@ from .workspace_storage import (
     WorkspaceView,
     workspace_view_digest,
 )
+from .workspace_runtime import (
+    WorkspaceLease,
+    WorkspaceLeaseAcquireMode,
+    WorkspaceLeaseAcquisition,
+    WorkspaceLeaseConflict,
+    WorkspaceLeaseMode,
+    WorkspacePublishConflict,
+)
+from .workspace_control import (
+    WorkspaceApprovalDecision,
+    WorkspaceApprovalError,
+    WorkspaceBranchPublishApproval,
+    WorkspaceBranchPublishProposal,
+    WorkspaceFencingEvent,
+    WorkspaceFencingEventType,
+    WorkspaceFencingMetrics,
+    WorkspacePublicationError,
+    WorkspacePublishResult,
+    WorkspacePublishStatus,
+)
 from .task_lifecycle import (
     EventLogIntegrityResult,
     RuntimeStateCommit,
@@ -593,6 +618,7 @@ __all__ = [
     "ApprovalValidation",
     "ApprovalRule",
     "ArtifactIdentity",
+    "ArtifactProvenance",
     "ArtifactRef",
     "ArtifactStatus",
     "ArtifactStorePort",
@@ -1066,6 +1092,22 @@ __all__ = [
     "WorkspaceStoragePolicy",
     "WorkspaceStorageRequirement",
     "WorkspaceView",
+    "WorkspaceApprovalDecision",
+    "WorkspaceApprovalError",
+    "WorkspaceBranchPublishApproval",
+    "WorkspaceBranchPublishProposal",
+    "WorkspaceFencingEvent",
+    "WorkspaceFencingEventType",
+    "WorkspaceFencingMetrics",
+    "WorkspaceLease",
+    "WorkspaceLeaseAcquireMode",
+    "WorkspaceLeaseAcquisition",
+    "WorkspaceLeaseConflict",
+    "WorkspaceLeaseMode",
+    "WorkspacePublicationError",
+    "WorkspacePublishConflict",
+    "WorkspacePublishResult",
+    "WorkspacePublishStatus",
     "workspace_view_digest",
     "WorkspaceVersion",
     "VerificationGap",

@@ -1,7 +1,9 @@
 """Durable storage adapters for events, state snapshots and artifacts."""
 
 from .artifact_store import (
+    ArtifactDeleteDenied,
     ArtifactIntegrityError,
+    ArtifactMetadataConflict,
     ArtifactNotFound,
     ArtifactStoreError,
     ArtifactTransitionError,
@@ -84,9 +86,19 @@ from .workspace_store import (
     WorkspacePathError,
     WorkspaceStoreError,
 )
+from .workspace_fencing_metrics_store import (
+    LocalWorkspaceFencingMetricsStore,
+    WorkspaceFencingMetricsStoreError,
+)
+from .workspace_publication_store import (
+    LocalWorkspaceBranchPublishStore,
+    LocalWorkspacePublicationService,
+)
 
 __all__ = [
     "ArtifactIntegrityError",
+    "ArtifactMetadataConflict",
+    "ArtifactDeleteDenied",
     "ArtifactNotFound",
     "ArtifactStoreError",
     "ArtifactTransitionError",
@@ -146,4 +158,8 @@ __all__ = [
     "WorkspaceObjectNotFound",
     "WorkspacePathError",
     "WorkspaceStoreError",
+    "LocalWorkspaceFencingMetricsStore",
+    "WorkspaceFencingMetricsStoreError",
+    "LocalWorkspaceBranchPublishStore",
+    "LocalWorkspacePublicationService",
 ]

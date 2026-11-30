@@ -18,7 +18,7 @@ from dataclasses import replace
 from functools import partial
 from itertools import count
 from pathlib import Path
-from typing import Any, Mapping, Optional, cast
+from typing import Any, Callable, Mapping, Optional, cast
 
 from krelcode.contracts.runtime import (
     DurabilityProfile,
@@ -77,6 +77,10 @@ from krelcode.contracts.execution_fence import (
     ExecutionFencePort,
 )
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
+from krelcode.contracts.workspace_control import (
+    WorkspaceFencingEvent,
+    WorkspaceFencingEventType,
+)
 from krelcode.contracts.environment_models import MountMode, NetworkMode
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.task_lifecycle import (
@@ -236,6 +240,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         )
         self.wait_store: object | None = None
         self.object_reference_registry: object | None = None
+        self.fence_acquired_callback: (
+            Callable[[RuntimeTaskState], None] | None) = None
+        self.fence_heartbeat_callback: (
+            Callable[[RuntimeTaskState], None] | None) = None
         self.last_checkpoint_decision: CheckpointDecision | None = None
         self.last_checkpoint_error = ""
         self.last_load_error = ""
@@ -385,6 +393,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._handles[task_id] = handle
         persisted = self._persist()
         queued_state = self._states[task_id]
+        self._notify_fence_acquired(queued_state)
         if self._states[task_id].fence_token:
             self._trace_runtime_event(
                 task_id,
@@ -441,6 +450,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             "recovery_fence_acquired",
             self._fence_trace_payload(state),
         )
+        self._notify_fence_acquired(state)
         decision = await prepare_and_verify_recovery(
             self,
             task_id, task, state, executor)
@@ -719,6 +729,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             "recovery_fence_acquired",
             self._fence_trace_payload(state),
         )
+        self._notify_fence_acquired(state)
         decision = await prepare_and_verify_recovery(
             self,
             task_id, task_spec, state, executor)
@@ -1291,6 +1302,27 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         )
         self.register_task_state_object(state)
         return state
+
+    def _notify_fence_acquired(self, state: RuntimeTaskState) -> None:
+        callback = self.fence_acquired_callback
+        if not callable(callback):
+            return
+        try:
+            callback(state)
+        except Exception as exc:
+            updated = replace(
+                state,
+                status=RuntimeTaskStatus.INTERRUPTED,
+                lease=None,
+                error=(
+                    "workspace fence binding failed: "
+                    f"{type(exc).__name__}: {exc}"),
+                sequence=state.sequence + 1,
+                updated_at=time.time(),
+            )
+            self._states[state.task_id] = updated
+            self._persist(force=True)
+            raise RuntimeTaskConflict(updated.error) from exc
 
     def register_task_state_object(
         self,
@@ -1961,7 +1993,39 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     "fence_token": fence_token,
                 },
             )
+        else:
+            self._record_workspace_fence_metric(
+                WorkspaceFencingEventType.FENCE_REJECTED,
+                task_id,
+                workspace_id=workspace_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
+            )
         return allowed
+
+    def _record_workspace_fence_metric(
+        self,
+        event_type: WorkspaceFencingEventType,
+        task_id: str,
+        *,
+        workspace_id: str = "",
+        execution_epoch: int = 0,
+        fence_token: str = "",
+    ) -> None:
+        store = getattr(self, "workspace_metrics_store", None)
+        recorder = getattr(store, "record", None)
+        if not callable(recorder):
+            return
+        try:
+            recorder(WorkspaceFencingEvent(
+                event_type=event_type,
+                task_id=task_id,
+                workspace_id=workspace_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
+            ))
+        except Exception:
+            pass
 
     async def heartbeat(self, task_id: str) -> RuntimeTaskState:
         state = self.inspect(task_id)
@@ -2052,7 +2116,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             heartbeat_at=heartbeat_at,
             expires_at=expires_at,
         )
-        return replace(
+        renewed = replace(
             state,
             lease=renewed_lease,
             heartbeat_at=heartbeat_at,
@@ -2060,6 +2124,14 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             sequence=state.sequence + 1,
             updated_at=now,
         )
+        callback = self.fence_heartbeat_callback
+        if callable(callback):
+            try:
+                callback(renewed)
+            except Exception as exc:
+                self._mark_fence_lost(state.task_id, str(exc))
+                return None
+        return renewed
 
     def _mark_waiting_storage(self, task_id: str, error: str) -> None:
         state = self._states.get(task_id)

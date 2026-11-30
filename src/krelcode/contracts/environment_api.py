@@ -37,6 +37,7 @@ class EnvironmentErrorCode(str, Enum):
     ENVIRONMENT_NOT_FOUND = "environment_not_found"
     CAPACITY_REJECTED = "capacity_rejected"
     GRANT_DENIED = "grant_denied"
+    WORKSPACE_FENCE_REJECTED = "workspace_fence_rejected"
     ISOLATION_ATTESTATION_FAILED = "isolation_attestation_failed"
     SNAPSHOT_UNSUPPORTED = "snapshot_unsupported"
     OPERATION_UNSUPPORTED = "operation_unsupported"
@@ -192,6 +193,8 @@ class EnvironmentApiCreateRequest:
     principal_id: str = ""
     project_id: str = ""
     idempotency_key: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
     capability_grant: TaskCapabilityGrant | None = None
     ttl_seconds: float = 0.0
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -201,6 +204,7 @@ class EnvironmentApiCreateRequest:
             "template_id", "version", "workspace_id", "task_id",
             "tenant_id", "principal_id", "project_id",
             "idempotency_key",
+            "fence_token",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -208,6 +212,9 @@ class EnvironmentApiCreateRequest:
             raise ValueError("EnvironmentApiCreateRequest.template_id 不能为空")
         object.__setattr__(
             self, "ttl_seconds", max(0.0, float(self.ttl_seconds)))
+        object.__setattr__(
+            self, "execution_epoch",
+            max(0, int(self.execution_epoch)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 

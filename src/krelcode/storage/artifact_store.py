@@ -17,11 +17,16 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from krelcode.contracts.artifact import (
+    ArtifactProvenance,
     ArtifactRef,
     ArtifactStatus,
     ArtifactStorePort,
 )
 from krelcode.contracts.state_objects import GarbageCollectionResult
+from krelcode.contracts.workspace_control import (
+    WorkspaceFencingEvent,
+    WorkspaceFencingEventType,
+)
 
 
 class ArtifactStoreError(RuntimeError):
@@ -40,6 +45,14 @@ class ArtifactTransitionError(ArtifactStoreError, ValueError):
     """An artifact lifecycle transition is not allowed."""
 
 
+class ArtifactMetadataConflict(ArtifactStoreError):
+    """A repeated put attempted to change immutable Artifact metadata."""
+
+
+class ArtifactDeleteDenied(ArtifactStoreError):
+    """An Artifact cannot be deleted in its current lifecycle state."""
+
+
 class LocalArtifactStore(ArtifactStorePort):
     """Content-addressed local artifact store with atomic metadata writes."""
 
@@ -49,11 +62,13 @@ class LocalArtifactStore(ArtifactStorePort):
         *,
         blobs_directory: str = "blobs",
         metadata_directory: str = "metadata",
+        metrics_store: object | None = None,
     ) -> None:
         self.root = Path(root)
         self.blobs = self.root / blobs_directory
         self.metadata = self.root / metadata_directory
         self._lock = threading.RLock()
+        self.metrics_store = metrics_store
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.metadata.mkdir(parents=True, exist_ok=True)
 
@@ -70,6 +85,9 @@ class LocalArtifactStore(ArtifactStorePort):
         task_id: str = "",
         permission_scope: str = "task",
         expires_at: float | None = None,
+        provenance: ArtifactProvenance | Mapping[str, object] | None = None,
+        version_group_id: str = "",
+        previous_artifact_id: str = "",
         metadata: Optional[Mapping[str, object]] = None,
     ) -> ArtifactRef:
         payload = bytes(data)
@@ -88,6 +106,66 @@ class LocalArtifactStore(ArtifactStorePort):
                 self._read_metadata(digest)
                 if metadata_path.exists() else None
             )
+            resolved_provenance = _resolve_provenance(
+                provenance,
+                creator=creator,
+                source=source,
+                session_id=session_id,
+                task_id=task_id,
+            )
+            resolved_version_group = str(version_group_id or "")
+            resolved_previous = str(previous_artifact_id or "").strip()
+            if resolved_previous:
+                if resolved_previous == artifact_id:
+                    raise ArtifactMetadataConflict(
+                        "Artifact 不能引用自身作为上一版本")
+                previous = self.stat(resolved_previous)
+                if (
+                    resolved_version_group
+                    and previous.version_group_id
+                    and resolved_version_group != previous.version_group_id
+                ):
+                    raise ArtifactMetadataConflict(
+                        "Artifact Version Group 与上一版本不一致")
+                resolved_version_group = (
+                    resolved_version_group
+                    or previous.version_group_id
+                    or previous.artifact_id
+                )
+                self._record_metric(
+                    WorkspaceFencingEventType.ARTIFACT_LINEAGE_CREATED,
+                    task_id=task_id,
+                    metadata={
+                        "artifact_id": artifact_id,
+                        "previous_artifact_id": resolved_previous,
+                        "version_group_id": resolved_version_group,
+                    },
+            )
+            if existing_ref is not None:
+                try:
+                    _validate_repeated_put(
+                        existing_ref,
+                        media_type=media_type,
+                        name=name,
+                        creator=creator,
+                        source=source,
+                        session_id=session_id,
+                        task_id=task_id,
+                        permission_scope=permission_scope,
+                        expires_at=expires_at,
+                        provenance=resolved_provenance,
+                        version_group_id=resolved_version_group,
+                        previous_artifact_id=resolved_previous,
+                        metadata=metadata,
+                    )
+                except ArtifactMetadataConflict:
+                    self._record_metric(
+                        WorkspaceFencingEventType.ARTIFACT_METADATA_CONFLICT,
+                        task_id=task_id,
+                        metadata={"artifact_id": artifact_id},
+                    )
+                    raise
+                return existing_ref
             ref = ArtifactRef(
                 artifact_id=artifact_id,
                 digest=digest,
@@ -101,8 +179,6 @@ class LocalArtifactStore(ArtifactStorePort):
                 status=(
                     status
                     if status is not None
-                    else existing_ref.status
-                    if existing_ref is not None
                     else ArtifactStatus.DRAFT
                 ),
                 creator=creator,
@@ -111,10 +187,11 @@ class LocalArtifactStore(ArtifactStorePort):
                 task_id=task_id,
                 permission_scope=permission_scope,
                 expires_at=expires_at,
+                provenance=resolved_provenance,
+                version_group_id=resolved_version_group,
+                previous_artifact_id=resolved_previous,
                 metadata=(
-                    dict(existing_ref.metadata)
-                    if existing_ref is not None and metadata is None
-                    else dict(metadata or {})
+                    dict(metadata or {})
                 ),
             )
             _atomic_write_json(metadata_path, ref.as_dict())
@@ -212,6 +289,15 @@ class LocalArtifactStore(ArtifactStorePort):
     def delete(self, artifact_id: str) -> bool:
         digest = _digest_from_id(artifact_id)
         with self._lock:
+            current = self.stat(artifact_id)
+            if ArtifactStatus(current.status) is ArtifactStatus.PUBLISHED:
+                self._record_metric(
+                    WorkspaceFencingEventType.PUBLISHED_ARTIFACT_DELETE_REJECTED,
+                    task_id=current.task_id,
+                    metadata={"artifact_id": artifact_id},
+                )
+                raise ArtifactDeleteDenied(
+                    "Published Artifact 不允许直接删除")
             deleted = False
             for path in (
                 self._metadata_path(digest),
@@ -223,6 +309,17 @@ class LocalArtifactStore(ArtifactStorePort):
                 except FileNotFoundError:
                     continue
             return deleted
+
+    def lineage(self, artifact_id: str) -> tuple[ArtifactRef, ...]:
+        values: list[ArtifactRef] = []
+        seen: set[str] = set()
+        current_id = str(artifact_id or "")
+        while current_id and current_id not in seen:
+            seen.add(current_id)
+            current = self.stat(current_id)
+            values.append(current)
+            current_id = current.previous_artifact_id
+        return tuple(values)
 
     def garbage_collect(
         self,
@@ -295,6 +392,130 @@ class LocalArtifactStore(ArtifactStorePort):
 
     def _metadata_path(self, digest: str) -> Path:
         return self.metadata / f"{digest}.json"
+
+    def _record_metric(
+        self,
+        event_type: WorkspaceFencingEventType,
+        *,
+        task_id: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
+        recorder = getattr(self.metrics_store, "record", None)
+        if not callable(recorder):
+            return
+        try:
+            recorder(WorkspaceFencingEvent(
+                event_type=event_type,
+                task_id=task_id,
+                metadata=dict(metadata or {}),
+            ))
+        except Exception:
+            pass
+
+
+def _resolve_provenance(
+    value: ArtifactProvenance | Mapping[str, object] | None,
+    *,
+    creator: str,
+    source: str,
+    session_id: str,
+    task_id: str,
+) -> ArtifactProvenance:
+    if isinstance(value, ArtifactProvenance):
+        provenance = value
+    elif isinstance(value, Mapping):
+        provenance = ArtifactProvenance.from_dict(value)
+    else:
+        provenance = ArtifactProvenance()
+    return ArtifactProvenance(
+        source_task_id=provenance.source_task_id or task_id,
+        source_workspace_id=provenance.source_workspace_id,
+        workspace_generation=provenance.workspace_generation,
+        snapshot_id=provenance.snapshot_id,
+        checkpoint_id=provenance.checkpoint_id,
+        execution_epoch=provenance.execution_epoch,
+        fence_token=provenance.fence_token,
+        agent_id=provenance.agent_id or creator,
+        input_refs=provenance.input_refs,
+        metadata={
+            **dict(provenance.metadata),
+            "source": str(source or ""),
+            "session_id": str(session_id or ""),
+        },
+    )
+
+
+def _validate_repeated_put(
+    current: ArtifactRef,
+    *,
+    media_type: str,
+    name: str,
+    creator: str,
+    source: str,
+    session_id: str,
+    task_id: str,
+    permission_scope: str,
+    expires_at: float | None,
+    provenance: ArtifactProvenance,
+    version_group_id: str,
+    previous_artifact_id: str,
+    metadata: Mapping[str, object] | None,
+) -> None:
+    conflicts: list[str] = []
+    for field_name, supplied, existing in (
+        ("creator", creator, current.creator),
+        ("source", source, current.source),
+        ("session_id", session_id, current.session_id),
+        ("task_id", task_id, current.task_id),
+        ("permission_scope", permission_scope, current.permission_scope),
+        ("version_group_id", version_group_id, current.version_group_id),
+        ("previous_artifact_id", previous_artifact_id,
+         current.previous_artifact_id),
+    ):
+        if supplied not in ("", None) and str(supplied) != str(existing):
+            conflicts.append(field_name)
+    if expires_at is not None and current.expires_at != expires_at:
+        conflicts.append("expires_at")
+    existing_provenance = (
+        current.provenance
+        if isinstance(current.provenance, ArtifactProvenance)
+        else ArtifactProvenance()
+    )
+    for field_name in (
+        "source_task_id", "source_workspace_id", "snapshot_id",
+        "checkpoint_id", "fence_token", "agent_id",
+    ):
+        supplied = str(getattr(provenance, field_name) or "")
+        existing = str(getattr(existing_provenance, field_name) or "")
+        if supplied and supplied != existing:
+            conflicts.append(f"provenance.{field_name}")
+    if (
+        provenance.workspace_generation
+        and provenance.workspace_generation
+        != existing_provenance.workspace_generation
+    ):
+        conflicts.append("provenance.workspace_generation")
+    if (
+        provenance.execution_epoch
+        and provenance.execution_epoch
+        != existing_provenance.execution_epoch
+    ):
+        conflicts.append("provenance.execution_epoch")
+    if provenance.input_refs and tuple(provenance.input_refs) != tuple(
+        existing_provenance.input_refs
+    ):
+        conflicts.append("provenance.input_refs")
+    if metadata is not None:
+        existing_metadata = dict(current.metadata)
+        for key, value in metadata.items():
+            if key not in existing_metadata:
+                conflicts.append(f"metadata.{key}")
+            elif existing_metadata[key] != value:
+                conflicts.append(f"metadata.{key}")
+    if conflicts:
+        raise ArtifactMetadataConflict(
+            "Artifact 元数据不可变，冲突字段: "
+            + ", ".join(sorted(set(conflicts))))
 
 
 def _digest_from_id(artifact_id: str) -> str:

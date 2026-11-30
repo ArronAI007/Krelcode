@@ -155,7 +155,7 @@ class LocalPartitionedTaskStateStore:
                     f"actual={current_sequence}"
                 )
                 return self.last_error
-            if fence_validator is not None:
+            if fence_validator is not None and not state.status.terminal:
                 allowed, reason = fence_validator(
                     task_id, execution_epoch, fence_token)
                 if not allowed:

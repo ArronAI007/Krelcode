@@ -63,6 +63,7 @@ from .workspace_storage import (
     LocalWorkspaceViewResolver,
     WorkspaceMaterializationError,
 )
+from .fencing import LocalWorkspaceFenceValidator
 
 __all__ = [
     "EnvironmentCompatibilityError",
@@ -104,6 +105,7 @@ __all__ = [
     "LocalWorkspaceMaterializer",
     "LocalWorkspaceViewResolver",
     "WorkspaceMaterializationError",
+    "LocalWorkspaceFenceValidator",
     "install_runtime_environment_binders",
     "prepare_task_workspace",
     "verify_task_workspace",

@@ -18,6 +18,15 @@ from ..contracts.workspace_runtime import (
     WorkspaceAccessDecision,
     WorkspaceContinuation,
     WorkspaceLease,
+    WorkspaceLeaseAcquireMode,
+    WorkspaceLeaseAcquisition,
+    WorkspaceLeaseConflict,
+    WorkspaceLeaseMode,
+    WorkspacePublishConflict,
+)
+from ..contracts.workspace_control import (
+    WorkspaceFencingEvent,
+    WorkspaceFencingEventType,
 )
 from ..core.durable_files import atomic_write_text
 
@@ -27,12 +36,21 @@ class ProjectWorkspaceStoreError(RuntimeError):
 
 
 class LocalProjectWorkspaceStore:
-    def __init__(self, path: Path | None = None, *, root: Path | None = None) -> None:
+    def __init__(
+        self,
+        path: Path | None = None,
+        *,
+        root: Path | None = None,
+        metrics_store: object | None = None,
+        require_fence: bool = False,
+    ) -> None:
         if path is None:
             if root is None:
                 raise ValueError("ProjectWorkspaceStore 需要 path 或 root")
             path = Path(root) / ".krelcode" / "workspaces" / "index.json"
         self.path = Path(path)
+        self.metrics_store = metrics_store
+        self.require_fence = bool(require_fence)
         self._lock = threading.RLock()
         self._records: dict[str, ProjectWorkspace] = {}
         self._load()
@@ -145,6 +163,14 @@ class LocalProjectWorkspaceStore:
             )
 
     def record_lease(self, lease: WorkspaceLease) -> ProjectWorkspace:
+        return self.acquire_lease(lease).workspace
+
+    def acquire_lease(
+        self,
+        lease: WorkspaceLease,
+        *,
+        now: float | None = None,
+    ) -> WorkspaceLeaseAcquisition:
         with self._lock:
             current = self._require(lease.workspace_id)
             decision = self.authorize(
@@ -155,53 +181,40 @@ class LocalProjectWorkspaceStore:
             )
             if not decision.allowed:
                 raise ProjectWorkspaceStoreError(decision.reason)
-            if (
-                current.lease_id
-                and current.lease_id != lease.lease_id
-                and current.status is ProjectWorkspaceStatus.ACTIVE
-            ):
-                same_session = (
-                    bool(lease.session_id)
-                    and lease.session_id == current.session_id
-                )
-                same_principal = (
-                    not lease.principal_id
-                    or not current.owner_principal_id
-                    or lease.principal_id == current.owner_principal_id
-                )
-                same_user_scope = (
-                    same_principal
-                    and not current.project_id
-                )
-                if not (same_session and same_principal or same_user_scope):
-                    raise ProjectWorkspaceStoreError(
-                        "ProjectWorkspace 已被其他 Lease 独占: "
-                        f"{current.lease_id}")
-            updated = ProjectWorkspace(
-                workspace_id=current.workspace_id,
-                owner_principal_id=current.owner_principal_id,
-                tenant_id=current.tenant_id,
-                project_id=current.project_id,
-                session_id=current.session_id,
-                generation=current.generation,
-                status=ProjectWorkspaceStatus.ACTIVE,
-                latest_environment_id=lease.environment_id,
-                latest_continuation=current.latest_continuation,
-                retention=current.retention,
-                lease_id=lease.lease_id,
-                created_at=current.created_at,
-                updated_at=time.time(),
-                metadata=dict(current.metadata),
+            acquisition = _acquire_workspace_lease(
+                current,
+                lease,
+                now=time.time() if now is None else float(now),
+                require_fence=self.require_fence,
             )
-            self._records[updated.workspace_id] = updated
+            self._records[acquisition.workspace.workspace_id] = (
+                acquisition.workspace)
             self._save()
-            return updated
+            if acquisition.takeover_expired:
+                self._record_metric(
+                    WorkspaceFencingEventType.LEASE_EXPIRED,
+                    current,
+                    current.lease_id,
+                )
+            if acquisition.takeover:
+                self._record_metric(
+                    WorkspaceFencingEventType.LEASE_TAKEOVER,
+                    acquisition.workspace,
+                    acquisition.lease.lease_id,
+                )
+            return acquisition
 
     def record_completion(
         self,
         workspace_id: str,
         *,
         environment_id: str,
+        expected_lease_id: str = "",
+        expected_generation: int | None = None,
+        execution_epoch: int = 0,
+        fence_token: str = "",
+        allow_expired_lease: bool = False,
+        now: float | None = None,
         snapshot: Mapping[str, object] | None = None,
         dependency_layer_id: str = "",
         dependency_snapshot: DependencySnapshot | None = None,
@@ -211,6 +224,28 @@ class LocalProjectWorkspaceStore:
     ) -> ProjectWorkspace:
         with self._lock:
             current = self._require(workspace_id)
+            try:
+                _validate_publish_lease(
+                    current,
+                    expected_lease_id=expected_lease_id,
+                    expected_generation=expected_generation,
+                    execution_epoch=execution_epoch,
+                    fence_token=fence_token,
+                    require_fence=self.require_fence,
+                    allow_expired_lease=allow_expired_lease,
+                    now=time.time() if now is None else float(now),
+                )
+            except WorkspacePublishConflict as exc:
+                self._record_metric(
+                    (
+                        WorkspaceFencingEventType.GENERATION_CONFLICT
+                        if "Generation" in str(exc)
+                        else WorkspaceFencingEventType.PUBLISH_CONFLICT
+                    ),
+                    current,
+                    expected_lease_id,
+                )
+                raise
             generation = current.generation + 1
             raw_workspace_layers = (
                 snapshot.get("workspace_layers")
@@ -239,50 +274,161 @@ class LocalProjectWorkspaceStore:
                     else {}
                 ),
             )
-            updated = ProjectWorkspace(
-                workspace_id=current.workspace_id,
-                owner_principal_id=current.owner_principal_id,
-                tenant_id=current.tenant_id,
-                project_id=current.project_id,
-                session_id=current.session_id,
+            updated = replace(
+                current,
                 generation=generation,
                 status=ProjectWorkspaceStatus.IDLE,
                 latest_environment_id=environment_id,
                 latest_continuation=continuation,
-                retention=current.retention,
                 lease_id="",
-                created_at=current.created_at,
+                lease_task_id="",
+                lease_execution_epoch=0,
+                lease_fence_token="",
+                lease_expires_at=None,
                 updated_at=time.time(),
-                metadata=dict(current.metadata),
             )
             self._records[workspace_id] = updated
             self._save()
             return updated
 
-    def clear_lease(self, workspace_id: str) -> ProjectWorkspace | None:
+    def clear_lease(
+        self,
+        workspace_id: str,
+        *,
+        expected_lease_id: str = "",
+        expected_generation: int | None = None,
+        execution_epoch: int = 0,
+        fence_token: str = "",
+    ) -> ProjectWorkspace | None:
         with self._lock:
             current = self._records.get(workspace_id)
             if current is None:
                 return None
-            updated = ProjectWorkspace(
-                workspace_id=current.workspace_id,
-                owner_principal_id=current.owner_principal_id,
-                tenant_id=current.tenant_id,
-                project_id=current.project_id,
-                session_id=current.session_id,
-                generation=current.generation,
+            if self.require_fence and current.lease_id and not expected_lease_id:
+                raise WorkspaceLeaseConflict(
+                    "Workspace Lease 清理缺少 Lease 证据")
+            if expected_lease_id and current.lease_id != expected_lease_id:
+                self._record_metric(
+                    WorkspaceFencingEventType.STALE_WRITE_REJECTED,
+                    current,
+                    expected_lease_id,
+                )
+                raise WorkspaceLeaseConflict(
+                    "Workspace Lease 已变化，拒绝旧副本清理")
+            if expected_generation and (
+                current.generation != expected_generation
+            ):
+                self._record_metric(
+                    WorkspaceFencingEventType.GENERATION_CONFLICT,
+                    current,
+                    expected_lease_id,
+                )
+                raise WorkspacePublishConflict(
+                    f"Workspace Generation 冲突: "
+                    f"{current.generation} != {expected_generation}")
+            if current.lease_fence_token and fence_token and (
+                current.lease_fence_token != fence_token
+            ):
+                raise WorkspaceLeaseConflict(
+                    "Workspace Fence Token 不匹配")
+            updated = replace(
+                current,
                 status=ProjectWorkspaceStatus.IDLE,
-                latest_environment_id=current.latest_environment_id,
-                latest_continuation=current.latest_continuation,
-                retention=current.retention,
                 lease_id="",
-                created_at=current.created_at,
+                lease_task_id="",
+                lease_execution_epoch=0,
+                lease_fence_token="",
+                lease_expires_at=None,
                 updated_at=time.time(),
-                metadata=dict(current.metadata),
             )
             self._records[workspace_id] = updated
             self._save()
             return updated
+
+    def bind_lease_fence(
+        self,
+        workspace_id: str,
+        *,
+        lease_id: str,
+        execution_epoch: int,
+        fence_token: str,
+        expires_at: float | None = None,
+    ) -> ProjectWorkspace:
+        with self._lock:
+            current = self._require(workspace_id)
+            updated = _bind_workspace_fence(
+                current,
+                lease_id=lease_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
+                expires_at=expires_at,
+            )
+            self._records[workspace_id] = updated
+            self._save()
+            return updated
+
+    def validate_lease(
+        self,
+        workspace_id: str,
+        *,
+        task_id: str,
+        lease_id: str,
+        execution_epoch: int,
+        fence_token: str,
+        now: float | None = None,
+    ) -> bool:
+        with self._lock:
+            current = self._records.get(str(workspace_id or ""))
+            allowed, reason = _validate_workspace_fence(
+                current,
+                task_id=task_id,
+                lease_id=lease_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
+                now=time.time() if now is None else float(now),
+                require_fence=self.require_fence,
+            )
+            event = (
+                WorkspaceFencingEventType.FENCE_VALIDATED
+                if allowed else WorkspaceFencingEventType.STALE_WRITE_REJECTED
+            )
+            self._record_metric(
+                event,
+                current,
+                lease_id,
+                detail={"reason": reason} if reason else None,
+            )
+            return allowed
+
+    def _record_metric(
+        self,
+        event_type: WorkspaceFencingEventType,
+        workspace: ProjectWorkspace | None,
+        lease_id: str = "",
+        *,
+        detail: Mapping[str, object] | None = None,
+    ) -> None:
+        recorder = getattr(self.metrics_store, "record", None)
+        if not callable(recorder):
+            return
+        try:
+            recorder(WorkspaceFencingEvent(
+                event_type=event_type,
+                task_id=(
+                    workspace.lease_task_id if workspace is not None else ""),
+                workspace_id=(
+                    workspace.workspace_id if workspace is not None else ""),
+                lease_id=lease_id,
+                execution_epoch=(
+                    workspace.lease_execution_epoch
+                    if workspace is not None else 0),
+                fence_token=(
+                    workspace.lease_fence_token
+                    if workspace is not None else ""),
+                metadata=dict(detail or {}),
+            ))
+        except Exception:
+            pass
 
     def list_records(self) -> tuple[ProjectWorkspace, ...]:
         with self._lock:
@@ -377,8 +523,16 @@ class LocalProjectWorkspaceStore:
 class LocalPartitionedProjectWorkspaceStore:
     """Per-workspace metadata files without a global rewrite hotspot."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        metrics_store: object | None = None,
+        require_fence: bool = False,
+    ) -> None:
         self.directory = Path(directory)
+        self.metrics_store = metrics_store
+        self.require_fence = bool(require_fence)
         self._lock = threading.RLock()
 
     def get(self, workspace_id: str) -> ProjectWorkspace | None:
@@ -499,6 +653,14 @@ class LocalPartitionedProjectWorkspaceStore:
         )
 
     def record_lease(self, lease: WorkspaceLease) -> ProjectWorkspace:
+        return self.acquire_lease(lease).workspace
+
+    def acquire_lease(
+        self,
+        lease: WorkspaceLease,
+        *,
+        now: float | None = None,
+    ) -> WorkspaceLeaseAcquisition:
         with self._lock:
             current = self._require(lease.workspace_id)
             decision = self.authorize(
@@ -509,37 +671,38 @@ class LocalPartitionedProjectWorkspaceStore:
             )
             if not decision.allowed:
                 raise ProjectWorkspaceStoreError(decision.reason)
-            if (
-                current.lease_id
-                and current.lease_id != lease.lease_id
-                and current.status is ProjectWorkspaceStatus.ACTIVE
-            ):
-                same_scope = (
-                    lease.session_id == current.session_id
-                    and (
-                        not lease.principal_id
-                        or lease.principal_id == current.owner_principal_id
-                    )
-                )
-                if not same_scope:
-                    raise ProjectWorkspaceStoreError(
-                        f"ProjectWorkspace 已被其他 Lease 独占: "
-                        f"{current.lease_id}")
-            updated = replace(
+            acquisition = _acquire_workspace_lease(
                 current,
-                status=ProjectWorkspaceStatus.ACTIVE,
-                latest_environment_id=lease.environment_id,
-                lease_id=lease.lease_id,
-                updated_at=time.time(),
+                lease,
+                now=time.time() if now is None else float(now),
+                require_fence=self.require_fence,
             )
-            self._save(updated)
-            return updated
+            self._save(acquisition.workspace)
+            if acquisition.takeover_expired:
+                self._record_metric(
+                    WorkspaceFencingEventType.LEASE_EXPIRED,
+                    current,
+                    current.lease_id,
+                )
+            if acquisition.takeover:
+                self._record_metric(
+                    WorkspaceFencingEventType.LEASE_TAKEOVER,
+                    acquisition.workspace,
+                    acquisition.lease.lease_id,
+                )
+            return acquisition
 
     def record_completion(
         self,
         workspace_id: str,
         *,
         environment_id: str,
+        expected_lease_id: str = "",
+        expected_generation: int | None = None,
+        execution_epoch: int = 0,
+        fence_token: str = "",
+        allow_expired_lease: bool = False,
+        now: float | None = None,
         snapshot: Mapping[str, object] | None = None,
         dependency_layer_id: str = "",
         dependency_snapshot: DependencySnapshot | None = None,
@@ -549,6 +712,28 @@ class LocalPartitionedProjectWorkspaceStore:
     ) -> ProjectWorkspace:
         with self._lock:
             current = self._require(workspace_id)
+            try:
+                _validate_publish_lease(
+                    current,
+                    expected_lease_id=expected_lease_id,
+                    expected_generation=expected_generation,
+                    execution_epoch=execution_epoch,
+                    fence_token=fence_token,
+                    require_fence=self.require_fence,
+                    allow_expired_lease=allow_expired_lease,
+                    now=time.time() if now is None else float(now),
+                )
+            except WorkspacePublishConflict as exc:
+                self._record_metric(
+                    (
+                        WorkspaceFencingEventType.GENERATION_CONFLICT
+                        if "Generation" in str(exc)
+                        else WorkspaceFencingEventType.PUBLISH_CONFLICT
+                    ),
+                    current,
+                    expected_lease_id,
+                )
+                raise
             raw_workspace_layers = (
                 snapshot.get("workspace_layers")
                 if isinstance(snapshot, Mapping) else None
@@ -583,24 +768,151 @@ class LocalPartitionedProjectWorkspaceStore:
                 latest_environment_id=environment_id,
                 latest_continuation=continuation,
                 lease_id="",
+                lease_task_id="",
+                lease_execution_epoch=0,
+                lease_fence_token="",
+                lease_expires_at=None,
                 updated_at=time.time(),
             )
             self._save(updated)
             return updated
 
-    def clear_lease(self, workspace_id: str) -> ProjectWorkspace | None:
+    def clear_lease(
+        self,
+        workspace_id: str,
+        *,
+        expected_lease_id: str = "",
+        expected_generation: int = 0,
+        execution_epoch: int = 0,
+        fence_token: str = "",
+    ) -> ProjectWorkspace | None:
         with self._lock:
             current = self.get(workspace_id)
             if current is None:
                 return None
+            if self.require_fence and current.lease_id and not expected_lease_id:
+                raise WorkspaceLeaseConflict(
+                    "Workspace Lease 清理缺少 Lease 证据")
+            if expected_lease_id and current.lease_id != expected_lease_id:
+                self._record_metric(
+                    WorkspaceFencingEventType.STALE_WRITE_REJECTED,
+                    current,
+                    expected_lease_id,
+                )
+                raise WorkspaceLeaseConflict(
+                    "Workspace Lease 已变化，拒绝旧副本清理")
+            if expected_generation and (
+                current.generation != expected_generation
+            ):
+                self._record_metric(
+                    WorkspaceFencingEventType.GENERATION_CONFLICT,
+                    current,
+                    expected_lease_id,
+                )
+                raise WorkspacePublishConflict(
+                    f"Workspace Generation 冲突: "
+                    f"{current.generation} != {expected_generation}")
+            if current.lease_fence_token and fence_token and (
+                current.lease_fence_token != fence_token
+            ):
+                raise WorkspaceLeaseConflict(
+                    "Workspace Fence Token 不匹配")
             updated = replace(
                 current,
                 status=ProjectWorkspaceStatus.IDLE,
                 lease_id="",
+                lease_task_id="",
+                lease_execution_epoch=0,
+                lease_fence_token="",
+                lease_expires_at=None,
                 updated_at=time.time(),
             )
             self._save(updated)
             return updated
+
+    def bind_lease_fence(
+        self,
+        workspace_id: str,
+        *,
+        lease_id: str,
+        execution_epoch: int,
+        fence_token: str,
+        expires_at: float | None = None,
+    ) -> ProjectWorkspace:
+        with self._lock:
+            current = self._require(workspace_id)
+            updated = _bind_workspace_fence(
+                current,
+                lease_id=lease_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
+                expires_at=expires_at,
+            )
+            self._save(updated)
+            return updated
+
+    def validate_lease(
+        self,
+        workspace_id: str,
+        *,
+        task_id: str,
+        lease_id: str,
+        execution_epoch: int,
+        fence_token: str,
+        now: float | None = None,
+    ) -> bool:
+        with self._lock:
+            current = self.get(workspace_id)
+            allowed, reason = _validate_workspace_fence(
+                current,
+                task_id=task_id,
+                lease_id=lease_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
+                now=time.time() if now is None else float(now),
+                require_fence=self.require_fence,
+            )
+            event = (
+                WorkspaceFencingEventType.FENCE_VALIDATED
+                if allowed else WorkspaceFencingEventType.STALE_WRITE_REJECTED
+            )
+            self._record_metric(
+                event,
+                current,
+                lease_id,
+                detail={"reason": reason} if reason else None,
+            )
+            return allowed
+
+    def _record_metric(
+        self,
+        event_type: WorkspaceFencingEventType,
+        workspace: ProjectWorkspace | None,
+        lease_id: str = "",
+        *,
+        detail: Mapping[str, object] | None = None,
+    ) -> None:
+        recorder = getattr(self.metrics_store, "record", None)
+        if not callable(recorder):
+            return
+        try:
+            recorder(WorkspaceFencingEvent(
+                event_type=event_type,
+                task_id=(
+                    workspace.lease_task_id if workspace is not None else ""),
+                workspace_id=(
+                    workspace.workspace_id if workspace is not None else ""),
+                lease_id=lease_id,
+                execution_epoch=(
+                    workspace.lease_execution_epoch
+                    if workspace is not None else 0),
+                fence_token=(
+                    workspace.lease_fence_token
+                    if workspace is not None else ""),
+                metadata=dict(detail or {}),
+            ))
+        except Exception:
+            pass
 
     def list_records(self) -> tuple[ProjectWorkspace, ...]:
         values: list[ProjectWorkspace] = []
@@ -677,6 +989,231 @@ def _safe_workspace_id(workspace_id: str) -> str:
     )[:80]
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     return f"{readable or 'workspace'}-{digest}"
+
+
+def _acquire_workspace_lease(
+    current: ProjectWorkspace,
+    lease: WorkspaceLease,
+    *,
+    now: float,
+    require_fence: bool,
+) -> WorkspaceLeaseAcquisition:
+    mode = WorkspaceLeaseAcquireMode(lease.acquire_mode)
+    previous_lease_id = current.lease_id
+    previous_environment_id = (
+        current.latest_environment_id if previous_lease_id else "")
+    expired = _workspace_lease_expired(current, now)
+    takeover = bool(
+        previous_lease_id and previous_lease_id != lease.lease_id)
+    if previous_lease_id and previous_lease_id != lease.lease_id:
+        if expired:
+            if mode not in {
+                WorkspaceLeaseAcquireMode.TAKEOVER_EXPIRED,
+                WorkspaceLeaseAcquireMode.FORCE_PREEMPT,
+            }:
+                raise WorkspaceLeaseConflict(
+                    "Workspace Lease 已过期，必须显式过期接管")
+            if require_fence and lease.execution_epoch and (
+                lease.execution_epoch <= current.lease_execution_epoch
+            ):
+                raise WorkspaceLeaseConflict(
+                    "Workspace 过期接管必须提升 Execution Epoch")
+        else:
+            if mode not in {
+                WorkspaceLeaseAcquireMode.HANDOFF,
+                WorkspaceLeaseAcquireMode.FORCE_PREEMPT,
+            }:
+                raise WorkspaceLeaseConflict(
+                    "Workspace Lease 仍有效，必须显式 Handoff")
+            same_scope = (
+                lease.session_id == current.session_id
+                and (
+                    not lease.principal_id
+                    or not current.owner_principal_id
+                    or lease.principal_id == current.owner_principal_id
+                )
+            )
+            if mode is WorkspaceLeaseAcquireMode.HANDOFF and not same_scope:
+                raise WorkspaceLeaseConflict(
+                    "Workspace Handoff 超出当前 Session/Principal")
+    elif previous_lease_id:
+        if current.lease_fence_token:
+            if lease.fence_token and (
+                lease.fence_token != current.lease_fence_token
+            ):
+                raise WorkspaceLeaseConflict(
+                    "Workspace Lease 续约 Fence Token 不匹配")
+
+    execution_epoch = lease.execution_epoch
+    fence_token = lease.fence_token
+    if (
+        previous_lease_id == lease.lease_id
+        and current.lease_fence_token
+    ):
+        execution_epoch = execution_epoch or current.lease_execution_epoch
+        fence_token = fence_token or current.lease_fence_token
+    updated = replace(
+        current,
+        status=ProjectWorkspaceStatus.ACTIVE,
+        latest_environment_id=lease.environment_id,
+        lease_id=lease.lease_id,
+        lease_task_id=lease.task_id,
+        lease_execution_epoch=max(0, int(execution_epoch)),
+        lease_fence_token=str(fence_token or ""),
+        lease_expires_at=lease.expires_at,
+        updated_at=now,
+        metadata={
+            **dict(current.metadata),
+            "lease_mode": str(WorkspaceLeaseMode(lease.mode).value),
+            "lease_acquire_mode": mode.value,
+        },
+    )
+    return WorkspaceLeaseAcquisition(
+        workspace=updated,
+        lease=replace(
+            lease,
+            execution_epoch=updated.lease_execution_epoch,
+            fence_token=updated.lease_fence_token,
+        ),
+        previous_lease_id=previous_lease_id,
+        previous_environment_id=previous_environment_id,
+        takeover=takeover,
+        takeover_expired=bool(takeover and expired),
+    )
+
+
+def _bind_workspace_fence(
+    current: ProjectWorkspace,
+    *,
+    lease_id: str,
+    execution_epoch: int,
+    fence_token: str,
+    expires_at: float | None,
+) -> ProjectWorkspace:
+    lease_id = str(lease_id or "").strip()
+    token = str(fence_token or "").strip()
+    epoch = max(0, int(execution_epoch))
+    if current.lease_id != lease_id:
+        raise WorkspaceLeaseConflict(
+            "Workspace Lease 已变化，拒绝绑定旧 Fence")
+    if current.lease_fence_token:
+        if epoch < current.lease_execution_epoch:
+            raise WorkspaceLeaseConflict(
+                "Workspace Execution Epoch 不能回退")
+        if (
+            epoch == current.lease_execution_epoch
+            and token != current.lease_fence_token
+        ):
+            raise WorkspaceLeaseConflict(
+                "同一 Execution Epoch 不允许替换 Fence Token")
+    if not token:
+        raise WorkspaceLeaseConflict("Workspace Fence Token 不能为空")
+    return replace(
+        current,
+        lease_execution_epoch=epoch,
+        lease_fence_token=token,
+        lease_expires_at=(
+            float(expires_at)
+            if expires_at is not None else current.lease_expires_at
+        ),
+        updated_at=time.time(),
+    )
+
+
+def _validate_workspace_fence(
+    current: ProjectWorkspace | None,
+    *,
+    task_id: str,
+    lease_id: str,
+    execution_epoch: int,
+    fence_token: str,
+    now: float,
+    require_fence: bool,
+) -> tuple[bool, str]:
+    if current is None:
+        return False, "Workspace 不存在"
+    if current.status is not ProjectWorkspaceStatus.ACTIVE:
+        return False, "Workspace 不再处于 Active Lease"
+    if not current.lease_id or current.lease_id != str(lease_id or ""):
+        return False, "Workspace Lease 不匹配"
+    if current.lease_task_id and task_id and (
+        current.lease_task_id != str(task_id or "")
+    ):
+        return False, "Workspace Lease Task 不匹配"
+    if _workspace_lease_expired(current, now):
+        return False, "Workspace Lease 已过期"
+    token = str(fence_token or "").strip()
+    if require_fence and (
+        not current.lease_fence_token or not token
+    ):
+        return False, "Workspace 尚未绑定 Execution Fence"
+    if current.lease_fence_token and token != current.lease_fence_token:
+        return False, "Workspace Fence Token 不匹配"
+    if current.lease_execution_epoch and (
+        int(execution_epoch) != current.lease_execution_epoch
+    ):
+        return False, "Workspace Execution Epoch 不匹配"
+    return True, ""
+
+
+def _validate_publish_lease(
+    current: ProjectWorkspace,
+    *,
+    expected_lease_id: str,
+    expected_generation: int | None,
+    execution_epoch: int,
+    fence_token: str,
+    require_fence: bool,
+    allow_expired_lease: bool,
+    now: float,
+) -> None:
+    if require_fence and expected_generation is None:
+        raise WorkspacePublishConflict(
+            "Workspace 发布缺少 Generation CAS 证据")
+    if expected_generation is not None and (
+        current.generation != int(expected_generation)
+    ):
+        raise WorkspacePublishConflict(
+            f"Workspace Generation 冲突: "
+            f"{current.generation} != {expected_generation}")
+    if current.lease_id:
+        if (
+            not allow_expired_lease
+            and _workspace_lease_expired(current, now)
+        ):
+            raise WorkspacePublishConflict(
+                "Workspace Lease 已过期，拒绝发布")
+        if not expected_lease_id:
+            if require_fence:
+                raise WorkspacePublishConflict(
+                    "Workspace 发布缺少 Lease CAS 证据")
+        elif str(expected_lease_id) != current.lease_id:
+            raise WorkspacePublishConflict(
+                "Workspace 发布 Lease 已失效")
+        if current.lease_fence_token and (
+            str(fence_token or "") != current.lease_fence_token
+        ):
+            raise WorkspacePublishConflict(
+                "Workspace 发布 Fence Token 不匹配")
+        if current.lease_execution_epoch and (
+            int(execution_epoch) != current.lease_execution_epoch
+        ):
+            raise WorkspacePublishConflict(
+                "Workspace 发布 Execution Epoch 不匹配")
+        if require_fence and not current.lease_fence_token:
+            raise WorkspacePublishConflict(
+                "Workspace 发布缺少 Execution Fence")
+
+
+def _workspace_lease_expired(
+    workspace: ProjectWorkspace,
+    now: float,
+) -> bool:
+    return bool(
+        workspace.lease_id
+        and workspace.lease_expires_at is not None
+        and workspace.lease_expires_at <= now
+    )
 
 
 __all__ = [

@@ -24,6 +24,22 @@ class WorkspaceLeaseMode(str, Enum):
     BRANCH = "branch"
 
 
+class WorkspaceLeaseAcquireMode(str, Enum):
+    INITIAL = "initial"
+    RENEW = "renew"
+    TAKEOVER_EXPIRED = "takeover_expired"
+    HANDOFF = "handoff"
+    FORCE_PREEMPT = "force_preempt"
+
+
+class WorkspaceLeaseConflict(RuntimeError):
+    """The requested Workspace ownership transition is not allowed."""
+
+
+class WorkspacePublishConflict(RuntimeError):
+    """A stale lease or generation attempted to publish a Workspace."""
+
+
 class WorkspaceMountStrategy(str, Enum):
     COPY = "copy"
     BIND = "bind"
@@ -504,6 +520,10 @@ class ProjectWorkspace:
     latest_continuation: WorkspaceContinuation | None = None
     retention: str = "project"
     lease_id: str = ""
+    lease_task_id: str = ""
+    lease_execution_epoch: int = 0
+    lease_fence_token: str = ""
+    lease_expires_at: float | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -513,6 +533,7 @@ class ProjectWorkspace:
             "workspace_id", "owner_principal_id", "tenant_id", "project_id",
             "session_id",
             "latest_environment_id", "retention", "lease_id",
+            "lease_task_id", "lease_fence_token",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -520,6 +541,14 @@ class ProjectWorkspace:
             raise ValueError("ProjectWorkspace.workspace_id 不能为空")
         object.__setattr__(
             self, "generation", max(0, int(self.generation)))
+        object.__setattr__(
+            self,
+            "lease_execution_epoch",
+            max(0, int(self.lease_execution_epoch)),
+        )
+        if self.lease_expires_at is not None:
+            object.__setattr__(
+                self, "lease_expires_at", float(self.lease_expires_at))
         object.__setattr__(self, "status", ProjectWorkspaceStatus(self.status))
         object.__setattr__(
             self,
@@ -550,6 +579,10 @@ class ProjectWorkspace:
             ),
             "retention": self.retention,
             "lease_id": self.lease_id,
+            "lease_task_id": self.lease_task_id,
+            "lease_execution_epoch": self.lease_execution_epoch,
+            "lease_fence_token": self.lease_fence_token,
+            "lease_expires_at": self.lease_expires_at,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "metadata": dict(self.metadata),
@@ -575,6 +608,14 @@ class ProjectWorkspace:
             ),
             retention=str(raw.get("retention") or "project"),
             lease_id=str(raw.get("lease_id") or ""),
+            lease_task_id=str(raw.get("lease_task_id") or ""),
+            lease_execution_epoch=_int(
+                raw.get("lease_execution_epoch"), 0),
+            lease_fence_token=str(raw.get("lease_fence_token") or ""),
+            lease_expires_at=(
+                _float(raw.get("lease_expires_at"), 0.0)
+                if raw.get("lease_expires_at") is not None else None
+            ),
             created_at=_float(raw.get("created_at"), time.time()),
             updated_at=_float(raw.get("updated_at"), time.time()),
             metadata=_mapping(raw.get("metadata")),
@@ -589,8 +630,12 @@ class WorkspaceLease:
     session_id: str = ""
     principal_id: str = ""
     mode: WorkspaceLeaseMode | str = WorkspaceLeaseMode.EXCLUSIVE
+    acquire_mode: WorkspaceLeaseAcquireMode | str = (
+        WorkspaceLeaseAcquireMode.INITIAL)
     base_generation: int = 0
     environment_id: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
     acquired_at: float = field(default_factory=time.time)
     expires_at: float | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -611,7 +656,13 @@ class WorkspaceLease:
             raise ValueError("WorkspaceLease.workspace_id 不能为空")
         object.__setattr__(self, "mode", WorkspaceLeaseMode(self.mode))
         object.__setattr__(
+            self, "acquire_mode", WorkspaceLeaseAcquireMode(self.acquire_mode))
+        object.__setattr__(
             self, "base_generation", max(0, int(self.base_generation)))
+        object.__setattr__(
+            self, "execution_epoch", max(0, int(self.execution_epoch)))
+        object.__setattr__(
+            self, "fence_token", str(self.fence_token or "").strip())
         object.__setattr__(
             self, "acquired_at", max(0.0, float(self.acquired_at)))
         if self.expires_at is not None:
@@ -627,12 +678,50 @@ class WorkspaceLease:
             "session_id": self.session_id,
             "principal_id": self.principal_id,
             "mode": WorkspaceLeaseMode(self.mode).value,
+            "acquire_mode": WorkspaceLeaseAcquireMode(
+                self.acquire_mode).value,
             "base_generation": self.base_generation,
             "environment_id": self.environment_id,
+            "execution_epoch": self.execution_epoch,
+            "fence_token": self.fence_token,
             "acquired_at": self.acquired_at,
             "expires_at": self.expires_at,
             "metadata": dict(self.metadata),
         }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "WorkspaceLease":
+        return cls(
+            lease_id=str(raw.get("lease_id") or ""),
+            workspace_id=str(raw.get("workspace_id") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            principal_id=str(raw.get("principal_id") or ""),
+            mode=str(raw.get("mode") or WorkspaceLeaseMode.EXCLUSIVE.value),
+            acquire_mode=str(
+                raw.get("acquire_mode")
+                or WorkspaceLeaseAcquireMode.INITIAL.value),
+            base_generation=_int(raw.get("base_generation"), 0),
+            environment_id=str(raw.get("environment_id") or ""),
+            execution_epoch=_int(raw.get("execution_epoch"), 0),
+            fence_token=str(raw.get("fence_token") or ""),
+            acquired_at=_float(raw.get("acquired_at"), time.time()),
+            expires_at=(
+                _float(raw.get("expires_at"), 0.0)
+                if raw.get("expires_at") is not None else None
+            ),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class WorkspaceLeaseAcquisition:
+    workspace: ProjectWorkspace
+    lease: WorkspaceLease
+    previous_lease_id: str = ""
+    previous_environment_id: str = ""
+    takeover: bool = False
+    takeover_expired: bool = False
 
 
 class ProjectWorkspaceStorePort(Protocol):
@@ -651,11 +740,45 @@ class ProjectWorkspaceStorePort(Protocol):
 
     def record_lease(self, lease: WorkspaceLease) -> ProjectWorkspace: ...
 
+    def acquire_lease(
+        self,
+        lease: WorkspaceLease,
+        *,
+        now: float | None = None,
+    ) -> WorkspaceLeaseAcquisition: ...
+
+    def bind_lease_fence(
+        self,
+        workspace_id: str,
+        *,
+        lease_id: str,
+        execution_epoch: int,
+        fence_token: str,
+        expires_at: float | None = None,
+    ) -> ProjectWorkspace: ...
+
+    def validate_lease(
+        self,
+        workspace_id: str,
+        *,
+        task_id: str,
+        lease_id: str,
+        execution_epoch: int,
+        fence_token: str,
+        now: float | None = None,
+    ) -> bool: ...
+
     def record_completion(
         self,
         workspace_id: str,
         *,
         environment_id: str,
+        expected_lease_id: str = "",
+        expected_generation: int | None = None,
+        execution_epoch: int = 0,
+        fence_token: str = "",
+        allow_expired_lease: bool = False,
+        now: float | None = None,
         snapshot: Mapping[str, object] | None = None,
         dependency_layer_id: str = "",
         dependency_snapshot: DependencySnapshot | None = None,
@@ -664,7 +787,15 @@ class ProjectWorkspaceStorePort(Protocol):
         browser_state_ref: str = "",
     ) -> ProjectWorkspace: ...
 
-    def clear_lease(self, workspace_id: str) -> ProjectWorkspace | None: ...
+    def clear_lease(
+        self,
+        workspace_id: str,
+        *,
+        expected_lease_id: str = "",
+        expected_generation: int = 0,
+        execution_epoch: int = 0,
+        fence_token: str = "",
+    ) -> ProjectWorkspace | None: ...
 
 
 class WorkspaceMountPort(Protocol):
@@ -744,11 +875,15 @@ __all__ = [
     "WorkspaceAccessDecision",
     "WorkspaceContinuation",
     "WorkspaceLease",
+    "WorkspaceLeaseAcquireMode",
+    "WorkspaceLeaseAcquisition",
+    "WorkspaceLeaseConflict",
     "WorkspaceLeaseMode",
     "WorkspaceMountMode",
     "WorkspaceMountPort",
     "WorkspaceMountPolicy",
     "WorkspaceMountResult",
     "WorkspaceMountStrategy",
+    "WorkspacePublishConflict",
     "workspace_id_for_scope",
 ]

@@ -91,6 +91,7 @@ class EnvironmentPool:
         workspace_store: ProjectWorkspaceStorePort | None = None,
         require_workspace_ownership: bool = False,
         dependency_delta_store: object | None = None,
+        workspace_metrics_store: object | None = None,
     ) -> None:
         self.provisioner = provisioner
         self.lifecycle = lifecycle
@@ -99,6 +100,7 @@ class EnvironmentPool:
         self.workspace_store = workspace_store
         self.require_workspace_ownership = bool(require_workspace_ownership)
         self.dependency_delta_store = dependency_delta_store
+        self.workspace_metrics_store = workspace_metrics_store
         self._idle: dict[str, list[_IdleEnvironment]] = {}
         self._warm: dict[str, list[_WarmEnvironment]] = {}
         self._prewarm_specs: dict[str, PrewarmPoolSpec] = {}
@@ -1312,6 +1314,42 @@ class EnvironmentPool:
             self._idle[digest] = remaining
         return tuple(disposed)
 
+    async def revoke_environment(
+        self,
+        environment_id: str,
+        *,
+        reason: str = "",
+    ) -> bool:
+        target = str(environment_id or "").strip()
+        if not target:
+            return False
+        lease = self._leases.pop(target, None)
+        if lease is None:
+            self._record_workspace_metric(
+                "old_environment_revoke_failed",
+                lease=None,
+                environment_id=target,
+                reason=reason or "environment lease not found",
+            )
+            return False
+        try:
+            disposed = await self._dispose(lease.instance)
+        except Exception as exc:
+            self._record_workspace_metric(
+                "old_environment_revoke_failed",
+                lease=lease,
+                environment_id=target,
+                reason=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+        self._record_workspace_metric(
+            "old_environment_revoked",
+            lease=lease,
+            environment_id=target,
+            reason=reason,
+        )
+        return disposed
+
     async def purge_environment_snapshots(
         self,
         environment_id: str,
@@ -1439,6 +1477,38 @@ class EnvironmentPool:
         if disposed:
             self._metrics["disposed"] += 1
         return disposed
+
+    def _record_workspace_metric(
+        self,
+        event_type: str,
+        *,
+        lease: EnvironmentLease | None,
+        environment_id: str,
+        reason: str,
+    ) -> None:
+        recorder = getattr(self.workspace_metrics_store, "record", None)
+        if not callable(recorder):
+            return
+        try:
+            from ...contracts.workspace_control import (
+                WorkspaceFencingEvent,
+                WorkspaceFencingEventType,
+            )
+
+            workspace_id = (
+                str(lease.metadata.get("workspace_id") or "")
+                if lease is not None else ""
+            )
+            recorder(WorkspaceFencingEvent(
+                event_type=WorkspaceFencingEventType(event_type),
+                task_id=lease.task_id if lease is not None else "",
+                workspace_id=workspace_id,
+                lease_id=lease.lease_id if lease is not None else "",
+                environment_id=environment_id,
+                metadata={"reason": reason},
+            ))
+        except Exception:
+            pass
 
 
 def _elapsed_ms(started: float) -> int:

@@ -124,7 +124,7 @@ def commit_runtime_task_payload(
                     f"{task_id} expected={expected} actual={actual}"
                 )
             state = states[task_id]
-            if fence_validator is not None:
+            if fence_validator is not None and not state.status.terminal:
                 allowed, reason = fence_validator(
                     task_id, state.execution_epoch, state.fence_token)
                 if not allowed:

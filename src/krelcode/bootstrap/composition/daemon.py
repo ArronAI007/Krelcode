@@ -79,6 +79,7 @@ from ...runtime.environment.workspace_storage import (
     LocalWorkspaceMaterializer,
     LocalWorkspaceViewResolver,
 )
+from ...runtime.environment.fencing import LocalWorkspaceFenceValidator
 from ...contracts.workspace_storage import (
     WorkspaceDeploymentProfile,
     WorkspaceStoragePolicy,
@@ -86,6 +87,13 @@ from ...contracts.workspace_storage import (
 from ...storage.object_storage_adapter import (
     LocalObjectStorageAdapter,
     LocalSharedFilesystemAdapter,
+)
+from ...storage.workspace_fencing_metrics_store import (
+    LocalWorkspaceFencingMetricsStore,
+)
+from ...storage.workspace_publication_store import (
+    LocalWorkspaceBranchPublishStore,
+    LocalWorkspacePublicationService,
 )
 from ...storage.wake_store import LocalWakeInbox
 from ...runtime.environment.events import (
@@ -359,9 +367,15 @@ async def build_daemon_agent_runtime(
         loop.services.core.tool_context.services,
         credentials=credential_broker,
     )
+    workspace_fencing_metrics_store = LocalWorkspaceFencingMetricsStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "workspaces" / "fencing-metrics.jsonl"
+    )
     artifact_store = LocalArtifactStore(
         loop.tool_context.workspace_root
-        / ".krelcode" / "artifacts")
+        / ".krelcode" / "artifacts",
+        metrics_store=workspace_fencing_metrics_store,
+    )
     environment_resources = EnvironmentResourceRegistry()
     if supervisor is not None:
         task_mcp_runtime = TaskMCPRuntime(
@@ -409,6 +423,7 @@ async def build_daemon_agent_runtime(
         idle_ttl_seconds=max(
             1.0, float(environment_config.get(
                 "pool_idle_ttl_seconds", 300.0))),
+        workspace_metrics_store=workspace_fencing_metrics_store,
     )
     def prewarm_metrics() -> Mapping[str, object]:
         snapshot = task_runtime.capacity_snapshot()
@@ -460,9 +475,26 @@ async def build_daemon_agent_runtime(
         / ".krelcode" / "workspaces" / "index.json"
     )
     agent_runtime.workspace_store = LocalPartitionedProjectWorkspaceStore(
-        workspace_index.parent
+        workspace_index.parent,
+        metrics_store=workspace_fencing_metrics_store,
+        require_fence=True,
     )
     agent_runtime.workspace_store.import_legacy_index(workspace_index)
+    agent_runtime.workspace_fencing_metrics_store = (
+        workspace_fencing_metrics_store)
+    setattr(
+        task_runtime,
+        "workspace_metrics_store",
+        workspace_fencing_metrics_store,
+    )
+    agent_runtime.workspace_publication_service = (
+        LocalWorkspacePublicationService(
+            LocalWorkspaceBranchPublishStore(
+                workspace_index.parent / "publications"),
+            agent_runtime.workspace_store,
+            metrics_store=workspace_fencing_metrics_store,
+        )
+    )
     agent_runtime.data_plane_port = LocalDataPlaneCatalog(
         loop.tool_context.workspace_root
         / ".krelcode" / "data-plane" / "resources.json"
@@ -649,6 +681,13 @@ async def build_daemon_agent_runtime(
         pool=environment_pool,
         template_registry=environment_template_registry,
         workspace_store=agent_runtime.workspace_store,
+        workspace_fence_validator=LocalWorkspaceFenceValidator(
+            agent_runtime.workspace_store,
+            execution_fence_validator=getattr(
+                task_runtime, "validate_execution_fence", None),
+            task_state_lookup=getattr(task_runtime, "inspect", None),
+            metrics_store=workspace_fencing_metrics_store,
+        ),
     )
     http_gateway = None
     if bool(environment_config.get("http_gateway_enabled", False)):

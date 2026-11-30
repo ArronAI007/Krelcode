@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
+from typing import Callable
 
 import pytest
 
 from krelcode.contracts.environment_api import (
     EnvironmentApiCreateRequest,
+    EnvironmentApiException,
+    EnvironmentErrorCode,
 )
 from krelcode.contracts.environment_models import (
     CleanupMode,
@@ -65,7 +69,12 @@ def _contract() -> EnvironmentContract:
     )
 
 
-def _setup(tmp_path: Path) -> tuple[LocalEnvironmentApi, EnvironmentTemplateManifest]:
+def _setup(
+    tmp_path: Path,
+    *,
+    workspace_fence_validator: Callable[
+        [str, str, str, int, str], bool] | None = None,
+) -> tuple[LocalEnvironmentApi, EnvironmentTemplateManifest]:
     source = tmp_path / "source"
     source.mkdir()
     (source / "README.md").write_text("base", encoding="utf-8")
@@ -120,6 +129,7 @@ def _setup(tmp_path: Path) -> tuple[LocalEnvironmentApi, EnvironmentTemplateMani
             pool=pool,
             template_registry=registry,
             workspace_store=workspace_store,
+            workspace_fence_validator=workspace_fence_validator,
         ),
         registry.get(template.template_id, template.version),
     )
@@ -187,6 +197,53 @@ def test_local_environment_api_exec_files_events_and_matrix(
             "environment.file_written",
             "environment.executed",
         }
+        await client.release(session.environment_id)
+
+    asyncio.run(scenario())
+
+
+def test_environment_api_rejects_stale_workspace_writes(
+    tmp_path: Path,
+) -> None:
+    allowed = False
+
+    def validator(
+        _task_id: str,
+        _workspace_id: str,
+        _lease_id: str,
+        _execution_epoch: int,
+        _fence_token: str,
+    ) -> bool:
+        return allowed
+
+    api, _template = _setup(
+        tmp_path,
+        workspace_fence_validator=validator,
+    )
+    client = EnvironmentClient(api)
+
+    async def scenario() -> None:
+        nonlocal allowed
+        session = await client.create(replace(
+            _request("fence-api"),
+            execution_epoch=1,
+            fence_token="fence-api",
+        ))
+        with pytest.raises(EnvironmentApiException) as rejected:
+            await client.write_file(
+                session.environment_id,
+                "blocked.txt",
+                "stale",
+            )
+        assert rejected.value.error.code is (
+            EnvironmentErrorCode.WORKSPACE_FENCE_REJECTED)
+        allowed = True
+        written = await client.write_file(
+            session.environment_id,
+            "allowed.txt",
+            "current",
+        )
+        assert written.content == "current"
         await client.release(session.environment_id)
 
     asyncio.run(scenario())

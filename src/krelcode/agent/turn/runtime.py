@@ -136,6 +136,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     workspace_deployment_profile: Optional[object] = None
     workspace_view_resolver: Optional[object] = None
     workspace_materializer: Optional[object] = None
+    workspace_fencing_metrics_store: Optional[object] = None
+    workspace_publication_service: Optional[object] = None
 
     def __init__(
         self,
@@ -223,6 +225,23 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.wait_store = wait_store
         if self.task_runtime is not None and wait_store is not None:
             setattr(self.task_runtime, "wait_store", wait_store)
+        if self.task_runtime is not None:
+            setattr(
+                self.task_runtime,
+                "fence_acquired_callback",
+                cast(
+                    Callable[[object], None],
+                    self._bind_workspace_fence_after_task_acquire,
+                ),
+            )
+            setattr(
+                self.task_runtime,
+                "fence_heartbeat_callback",
+                cast(
+                    Callable[[object], None],
+                    self._bind_workspace_fence_after_task_acquire,
+                ),
+            )
         self.wait_policy = wait_policy or WaitExecutionPolicy()
         self.wake_inbox = wake_inbox
         self.wait_resume_verifier: Optional[WaitResumeVerifier] = None
@@ -964,10 +983,15 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self._closed = True
         control_tasks = tuple(self._control_tasks)
         self._control_tasks.clear()
-        for control_task in control_tasks:
-            if not control_task.done():
-                control_task.cancel()
         if control_tasks:
+            _done, pending = await asyncio.wait(
+                control_tasks,
+                timeout=30.0,
+            )
+            for control_task in pending:
+                control_task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
             await asyncio.gather(*control_tasks, return_exceptions=True)
         await self.stop()
         self._unsubscribe_checkpoints()
@@ -1144,6 +1168,55 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                     profile, "shared_filesystem_enabled", False)),
             ),
         )
+
+    def request_branch_publication(
+        self,
+        proposal: object,
+    ) -> object:
+        service = self.workspace_publication_service
+        request = getattr(service, "request", None)
+        if not callable(request):
+            raise RuntimeError("Workspace Publication Service unavailable")
+        return request(proposal)
+
+    def approve_branch_publication(
+        self,
+        proposal_id: str,
+        *,
+        approved_by: str,
+        reason: str = "",
+    ) -> object:
+        service = self.workspace_publication_service
+        approve = getattr(service, "approve", None)
+        if not callable(approve):
+            raise RuntimeError("Workspace Publication Service unavailable")
+        return approve(
+            proposal_id,
+            approved_by=approved_by,
+            reason=reason,
+        )
+
+    def publish_branch_publication(self, proposal_id: str) -> object:
+        service = self.workspace_publication_service
+        publish = getattr(service, "publish", None)
+        if not callable(publish):
+            raise RuntimeError("Workspace Publication Service unavailable")
+        return publish(proposal_id)
+
+    def workspace_fencing_metrics(
+        self,
+        *,
+        task_id: str = "",
+        workspace_id: str = "",
+    ) -> Mapping[str, object]:
+        store = self.workspace_fencing_metrics_store
+        summary = getattr(store, "summary", None)
+        if not callable(summary):
+            return {}
+        return cast(Mapping[str, object], summary(
+            task_id=task_id,
+            workspace_id=workspace_id,
+        ).to_dict())
 
     def attach_task(self, task_id: str) -> Optional[TaskAttachment]:
         if self.task_runtime is None:

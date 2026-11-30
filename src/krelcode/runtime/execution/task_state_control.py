@@ -347,6 +347,22 @@ class TaskStateControlMixin:
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
+        if state.status.terminal:
+            self._states[task_id] = updated
+            if not self._persist(force=True):
+                raise RuntimeError(
+                    str(getattr(self, "last_persist_error", ""))
+                    or "terminal workspace state persist failed")
+            update_pointer = getattr(self, "update_state_pointer", None)
+            if callable(update_pointer):
+                update_pointer(
+                    task_id,
+                    workspace_generation=updated.workspace_generation,
+                    workspace_snapshot_id=updated.workspace_snapshot_id,
+                    artifact_refs=updated.artifact_refs,
+                    evidence_refs=updated.evidence_refs,
+                )
+            return updated
         return self._commit_mutation(
             task_id,
             state,

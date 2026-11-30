@@ -354,6 +354,18 @@ class EnvironmentLifecycleDriver:
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 actor=actor,
+                workspace_id=str(
+                    lease.metadata.get("workspace_id") or ""),
+                workspace_generation=int(str(
+                    lease.metadata.get("workspace_generation") or 0)),
+                snapshot_id=str(
+                    lease.metadata.get("base_snapshot_id") or ""),
+                checkpoint_id=str(
+                    lease.metadata.get("checkpoint_id") or ""),
+                execution_epoch=int(str(
+                    lease.metadata.get("execution_epoch") or 0)),
+                fence_token=str(
+                    lease.metadata.get("fence_token") or ""),
                 policy=transfer_policy,
             )
             await self.events.emit_async(

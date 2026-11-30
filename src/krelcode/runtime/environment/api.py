@@ -8,7 +8,7 @@ import os
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 from ...contracts.environment_api import (
     EnvironmentApiCreateRequest,
@@ -30,7 +30,13 @@ from ...contracts.environment_reuse import EnvironmentReuseTicket
 from ...contracts.environment_template import EnvironmentTemplateRegistryPort
 from ...contracts.environment_runtime import EnvironmentLease
 from ...contracts.isolation import IsolationAttestation, IsolationBackendManifest
-from ...contracts.workspace_runtime import ProjectWorkspaceStorePort
+from ...contracts.workspace_runtime import (
+    ProjectWorkspaceStorePort,
+    WorkspaceLease,
+    WorkspaceLeaseAcquireMode,
+    WorkspaceLeaseConflict,
+    WorkspaceLeaseMode,
+)
 from .pool import EnvironmentPool
 from ...contracts.isolation import TaskCapabilityGrant
 
@@ -42,10 +48,13 @@ class LocalEnvironmentApi:
         pool: EnvironmentPool,
         template_registry: EnvironmentTemplateRegistryPort,
         workspace_store: ProjectWorkspaceStorePort | None = None,
+        workspace_fence_validator: Callable[
+            [str, str, str, int, str], bool] | None = None,
     ) -> None:
         self.pool = pool
         self.template_registry = template_registry
         self.workspace_store = workspace_store
+        self.workspace_fence_validator = workspace_fence_validator
         self._leases: dict[str, EnvironmentLease] = {}
         self._sessions: dict[str, EnvironmentSession] = {}
         self._events: dict[str, list[EnvironmentApiEvent]] = {}
@@ -143,6 +152,115 @@ class LocalEnvironmentApi:
                 retryable=True,
                 retry_after_seconds=1.0,
             ) from exc
+        if request.workspace_id and self.workspace_store is not None:
+            workspace = self.workspace_store.get(request.workspace_id)
+            if workspace is None:
+                await self.pool.release(
+                    lease,
+                    success=False,
+                    actor="environment-api",
+                    keep_for_reuse=False,
+                )
+                raise self._error(
+                    EnvironmentErrorCode.INVALID_REQUEST,
+                    "Workspace 不存在",
+                    operation="create",
+                )
+            workspace_lease = WorkspaceLease(
+                lease_id="",
+                workspace_id=workspace.workspace_id,
+                task_id=task_id,
+                session_id=str(
+                    request.metadata.get("session_id") or ""),
+                principal_id=request.principal_id,
+                mode=WorkspaceLeaseMode.EXCLUSIVE,
+                acquire_mode=(
+                    WorkspaceLeaseAcquireMode.TAKEOVER_EXPIRED
+                    if (
+                        workspace.lease_id
+                        and workspace.lease_expires_at is not None
+                        and workspace.lease_expires_at <= now
+                    )
+                    else WorkspaceLeaseAcquireMode.HANDOFF
+                    if workspace.lease_id
+                    else WorkspaceLeaseAcquireMode.INITIAL
+                ),
+                base_generation=workspace.generation,
+                environment_id=lease.instance.instance_id,
+                execution_epoch=int(str(
+                    request.execution_epoch
+                    or request.metadata.get("execution_epoch") or 0)),
+                fence_token=(
+                    request.fence_token
+                    or str(request.metadata.get("fence_token") or "")),
+                expires_at=lease.expires_at,
+            )
+            acquire_lease = getattr(
+                self.workspace_store, "acquire_lease", None)
+            try:
+                if callable(acquire_lease):
+                    acquisition = acquire_lease(workspace_lease)
+                    workspace_lease = acquisition.lease
+                else:
+                    acquisition = None
+                    self.workspace_store.record_lease(workspace_lease)
+            except WorkspaceLeaseConflict as exc:
+                try:
+                    await self.pool.release(
+                        lease,
+                        success=False,
+                        actor="environment-api",
+                        keep_for_reuse=False,
+                    )
+                except Exception:
+                    pass
+                raise self._error(
+                    EnvironmentErrorCode.OPERATION_CONFLICT,
+                    str(exc),
+                    operation="create",
+                ) from exc
+            lease = replace(
+                lease,
+                metadata={
+                    **dict(lease.metadata),
+                    "workspace_id": workspace.workspace_id,
+                    "workspace_lease_id": workspace_lease.lease_id,
+                    "workspace_generation": workspace.generation,
+                    "execution_epoch": workspace_lease.execution_epoch,
+                    "fence_token": workspace_lease.fence_token,
+                },
+            )
+            previous_environment_id = str(
+                getattr(
+                    acquisition, "previous_environment_id", "") or "")
+            if (
+                previous_environment_id
+                and previous_environment_id
+                != lease.instance.instance_id
+            ):
+                revoke = getattr(self.pool, "revoke_environment", None)
+                if callable(revoke):
+                    try:
+                        await revoke(
+                            previous_environment_id,
+                            reason="workspace lease handoff",
+                        )
+                    except Exception as exc:
+                        self._release_workspace_lease(lease)
+                        try:
+                            await self.pool.release(
+                                lease,
+                                success=False,
+                                actor="environment-api",
+                                keep_for_reuse=False,
+                            )
+                        except Exception:
+                            pass
+                        raise self._error(
+                            EnvironmentErrorCode.OPERATION_CONFLICT,
+                            f"旧 Environment 撤销失败: {exc}",
+                            operation="create",
+                        ) from exc
         session = self._session_from_lease(
             lease,
             template.to_dict(),
@@ -175,6 +293,11 @@ class LocalEnvironmentApi:
         request: EnvironmentExecRequest,
     ) -> EnvironmentExecResult:
         lease = self._lease(environment_id)
+        self._ensure_workspace_write_fence(
+            environment_id,
+            lease,
+            operation="execute",
+        )
         session = await self.inspect(environment_id)
         workspace = Path(lease.instance.workspace_root).resolve()
         cwd = (workspace / request.cwd).resolve()
@@ -324,6 +447,11 @@ class LocalEnvironmentApi:
         encoding: str = "utf-8",
     ) -> EnvironmentFileReadResult:
         lease = self._lease(environment_id)
+        self._ensure_workspace_write_fence(
+            environment_id,
+            lease,
+            operation="write_file",
+        )
         session = await self.inspect(environment_id)
         grant = self._grant(session)
         root = Path(lease.instance.workspace_root).resolve()
@@ -477,6 +605,7 @@ class LocalEnvironmentApi:
                 keep_for_reuse=keep_for_reuse,
             )
         finally:
+            self._release_workspace_lease(lease)
             self._leases.pop(environment_id, None)
             self._record_event(
                 environment_id,
@@ -484,6 +613,30 @@ class LocalEnvironmentApi:
                 {"keep_for_reuse": keep_for_reuse},
             )
         return completion.to_dict()
+
+    def _release_workspace_lease(self, lease: EnvironmentLease) -> None:
+        if self.workspace_store is None:
+            return
+        metadata = dict(lease.metadata)
+        workspace_id = str(metadata.get("workspace_id") or "")
+        lease_id = str(metadata.get("workspace_lease_id") or "")
+        if not workspace_id or not lease_id:
+            return
+        clear = getattr(self.workspace_store, "clear_lease", None)
+        if not callable(clear):
+            return
+        try:
+            clear(
+                workspace_id,
+                expected_lease_id=lease_id,
+                expected_generation=int(str(
+                    metadata.get("workspace_generation") or 0)),
+                execution_epoch=int(str(
+                    metadata.get("execution_epoch") or 0)),
+                fence_token=str(metadata.get("fence_token") or ""),
+            )
+        except Exception:
+            return
 
     def events(
         self,
@@ -673,6 +826,52 @@ class LocalEnvironmentApi:
             except (TypeError, ValueError):
                 return None
         return None
+
+    def _ensure_workspace_write_fence(
+        self,
+        environment_id: str,
+        lease: EnvironmentLease,
+        *,
+        operation: str,
+    ) -> None:
+        metadata = dict(lease.metadata)
+        workspace_id = str(metadata.get("workspace_id") or "")
+        if not workspace_id:
+            return
+        lease_id = str(metadata.get("workspace_lease_id") or "")
+        execution_epoch = int(str(
+            metadata.get("execution_epoch") or 0))
+        fence_token = str(metadata.get("fence_token") or "")
+        allowed = False
+        validator = self.workspace_fence_validator
+        if callable(validator):
+            try:
+                allowed = bool(validator(
+                    lease.task_id,
+                    workspace_id,
+                    lease_id,
+                    execution_epoch,
+                    fence_token,
+                ))
+            except Exception:
+                allowed = False
+        elif self.workspace_store is not None:
+            validate = getattr(self.workspace_store, "validate_lease", None)
+            if callable(validate):
+                allowed = bool(validate(
+                    workspace_id,
+                    task_id=lease.task_id,
+                    lease_id=lease_id,
+                    execution_epoch=execution_epoch,
+                    fence_token=fence_token,
+                ))
+        if not allowed:
+            raise self._error(
+                EnvironmentErrorCode.WORKSPACE_FENCE_REJECTED,
+                "Workspace Write Fence 已失效，拒绝旧副本写入",
+                environment_id=environment_id,
+                operation=operation,
+            )
 
     @staticmethod
     def _safe_path(root: Path, path: str) -> Path:

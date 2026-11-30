@@ -7,7 +7,7 @@ import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping, Optional, Protocol
+from typing import Any, Mapping, Optional, Protocol, cast
 
 from ...contracts.agent import AgentContract
 from ...contracts.architecture import ResourceKind, ResourceRef
@@ -36,6 +36,8 @@ from ...contracts.workspace_runtime import (
     WorkspaceMountPolicy,
     WorkspaceMountPort,
     WorkspaceLease,
+    WorkspaceLeaseAcquireMode,
+    WorkspaceLeaseAcquisition,
     WorkspaceLeaseMode,
     workspace_id_for_scope,
 )
@@ -142,6 +144,21 @@ class EnvironmentQueryHost(Protocol):
         task_id: str,
         stage: str,
         **metadata: object,
+    ) -> None: ...
+
+    async def _acquire_workspace_lease(
+        self,
+        workspace: object,
+        *,
+        task_id: str,
+        session_id: str,
+        principal_id: str,
+        environment_lease: EnvironmentLease,
+    ) -> WorkspaceLeaseAcquisition: ...
+
+    def _bind_workspace_fence_after_task_acquire(
+        self,
+        state: object,
     ) -> None: ...
 
 
@@ -312,17 +329,15 @@ class EnvironmentQueryMixin:
             )
         workspace_lease = None
         if self.workspace_store is not None and workspace is not None:
-            workspace_lease = WorkspaceLease(
-                lease_id="",
-                workspace_id=workspace.workspace_id,
+            acquisition = await self._acquire_workspace_lease(
+                workspace,
                 task_id=resolved_task_id,
                 session_id=resolved_session_id,
-                mode=WorkspaceLeaseMode.EXCLUSIVE,
-                base_generation=workspace.generation,
                 principal_id=principal_id,
-                environment_id=lease.instance.instance_id,
+                environment_lease=lease,
             )
-            workspace = self.workspace_store.record_lease(workspace_lease)
+            workspace = acquisition.workspace
+            workspace_lease = acquisition.lease
             lease = replace(
                 lease,
                 metadata={
@@ -330,6 +345,8 @@ class EnvironmentQueryMixin:
                     "workspace_id": workspace.workspace_id,
                     "workspace_lease_id": workspace_lease.lease_id,
                     "workspace_generation": workspace.generation,
+                    "execution_epoch": workspace_lease.execution_epoch,
+                    "fence_token": workspace_lease.fence_token,
                     "principal_id": principal_id,
                     "tenant_id": tenant_id,
                     "project_id": project_id,
@@ -463,6 +480,180 @@ class EnvironmentQueryMixin:
         if callable(recorder):
             recorder(task_id, stage, metadata=metadata)
 
+    async def _acquire_workspace_lease(
+        self: EnvironmentQueryHost,
+        workspace: object,
+        *,
+        task_id: str,
+        session_id: str,
+        principal_id: str,
+        environment_lease: EnvironmentLease,
+    ) -> WorkspaceLeaseAcquisition:
+        if self.workspace_store is None:
+            raise RuntimeError("WorkspaceStore 未配置")
+        state = None
+        inspect = getattr(self.task_runtime, "inspect", None)
+        if callable(inspect):
+            try:
+                state = inspect(task_id)
+            except (KeyError, RuntimeError):
+                state = None
+        current_lease_id = str(
+            getattr(workspace, "lease_id", "") or "")
+        lease_expires_at = getattr(workspace, "lease_expires_at", None)
+        now = time.time()
+        mode = (
+            WorkspaceLeaseAcquireMode.TAKEOVER_EXPIRED
+            if (
+                current_lease_id
+                and lease_expires_at is not None
+                and float(lease_expires_at) <= now
+            )
+            else WorkspaceLeaseAcquireMode.HANDOFF
+            if current_lease_id
+            else WorkspaceLeaseAcquireMode.INITIAL
+        )
+        state_lease = getattr(state, "lease", None)
+        state_expires_at = float(
+            getattr(state_lease, "expires_at", 0.0) or 0.0
+        ) if state_lease is not None else 0.0
+        workspace_lease = WorkspaceLease(
+            lease_id="",
+            workspace_id=str(
+                getattr(workspace, "workspace_id", "") or ""),
+            task_id=task_id,
+            session_id=session_id,
+            principal_id=principal_id,
+            mode=WorkspaceLeaseMode.EXCLUSIVE,
+            acquire_mode=mode,
+            base_generation=int(
+                getattr(workspace, "generation", 0) or 0),
+            environment_id=environment_lease.instance.instance_id,
+            execution_epoch=int(
+                getattr(state, "execution_epoch", 0) or 0),
+            fence_token=str(getattr(state, "fence_token", "") or ""),
+            expires_at=(
+                state_expires_at if state_expires_at > 0
+                else environment_lease.expires_at
+            ),
+        )
+        acquisition: WorkspaceLeaseAcquisition | None = None
+        try:
+            acquire = getattr(self.workspace_store, "acquire_lease", None)
+            if callable(acquire):
+                acquisition = cast(
+                    WorkspaceLeaseAcquisition,
+                    acquire(workspace_lease),
+                )
+            else:
+                previous_environment_id = str(
+                    getattr(workspace, "latest_environment_id", "") or "")
+                updated = self.workspace_store.record_lease(workspace_lease)
+                acquisition = WorkspaceLeaseAcquisition(
+                    workspace=updated,
+                    lease=workspace_lease,
+                    previous_lease_id=current_lease_id,
+                    previous_environment_id=(
+                        previous_environment_id if current_lease_id else ""),
+                    takeover=bool(
+                        current_lease_id
+                        and current_lease_id != workspace_lease.lease_id),
+                    takeover_expired=(
+                        mode is WorkspaceLeaseAcquireMode.TAKEOVER_EXPIRED),
+                )
+            previous_environment_id = (
+                acquisition.previous_environment_id)
+            if (
+                previous_environment_id
+                and previous_environment_id
+                != environment_lease.instance.instance_id
+            ):
+                revoke = getattr(
+                    self.environment_pool, "revoke_environment", None)
+                if callable(revoke):
+                    await revoke(
+                        previous_environment_id,
+                        reason="workspace lease takeover",
+                    )
+            return acquisition
+        except Exception:
+            if acquisition is not None:
+                clear = getattr(self.workspace_store, "clear_lease", None)
+                if callable(clear):
+                    try:
+                        clear(
+                            acquisition.workspace.workspace_id,
+                            expected_lease_id=acquisition.lease.lease_id,
+                            expected_generation=(
+                                acquisition.workspace.generation),
+                            execution_epoch=(
+                                acquisition.lease.execution_epoch),
+                            fence_token=acquisition.lease.fence_token,
+                        )
+                    except Exception:
+                        pass
+            releaser = getattr(self.environment_pool, "release", None)
+            if callable(releaser):
+                try:
+                    await releaser(
+                        environment_lease,
+                        success=False,
+                        actor="runtime",
+                        keep_for_reuse=False,
+                    )
+                except Exception:
+                    pass
+            raise
+
+    def _bind_workspace_fence_after_task_acquire(
+        self: Any,
+        state: object,
+    ) -> None:
+        if self.workspace_store is None:
+            return
+        task_id = str(getattr(state, "task_id", "") or "")
+        execution_epoch = int(
+            getattr(state, "execution_epoch", 0) or 0)
+        fence_token = str(getattr(state, "fence_token", "") or "")
+        if not task_id or not fence_token:
+            return
+        lease = self._environment_leases.get(task_id)
+        if lease is None:
+            return
+        metadata = dict(lease.metadata)
+        workspace_id = str(metadata.get("workspace_id") or "")
+        workspace_lease_id = str(
+            metadata.get("workspace_lease_id") or "")
+        if not workspace_id or not workspace_lease_id:
+            return
+        bind = getattr(self.workspace_store, "bind_lease_fence", None)
+        if not callable(bind):
+            return
+        state_lease = getattr(state, "lease", None)
+        state_expires_at = float(
+            getattr(state_lease, "expires_at", 0.0) or 0.0
+        ) if state_lease is not None else 0.0
+        workspace = bind(
+            workspace_id,
+            lease_id=workspace_lease_id,
+            execution_epoch=execution_epoch,
+            fence_token=fence_token,
+            expires_at=(
+                state_expires_at if state_expires_at > 0
+                else lease.expires_at
+            ),
+        )
+        updated_lease = replace(
+            lease,
+            metadata={
+                **metadata,
+                "workspace_generation": workspace.generation,
+                "execution_epoch": execution_epoch,
+                "fence_token": fence_token,
+            },
+        )
+        self._environment_leases[task_id] = updated_lease
+
     async def _finish_environment_for_task(
         self: EnvironmentQueryHost,
         task_id: str,
@@ -475,7 +666,20 @@ class EnvironmentQueryMixin:
                 workspace_id = str(
                     suspended.metadata.get("workspace_id") or "")
                 if workspace_id:
-                    self.workspace_store.clear_lease(workspace_id)
+                    self.workspace_store.clear_lease(
+                        workspace_id,
+                        expected_lease_id=str(
+                            suspended.metadata.get(
+                                "workspace_lease_id") or ""),
+                        expected_generation=int(str(
+                            suspended.metadata.get(
+                                "workspace_generation") or 0)),
+                        execution_epoch=int(str(
+                            suspended.metadata.get(
+                                "execution_epoch") or 0)),
+                        fence_token=str(
+                            suspended.metadata.get("fence_token") or ""),
+                    )
             return
         await self._finish_environment_lease(lease, success=success)
 
@@ -804,16 +1008,27 @@ class EnvironmentQueryMixin:
                 )
             if self.workspace_store is not None and workspace_id:
                 workspace = self.workspace_store.get_or_create(workspace_id)
-                self.workspace_store.record_lease(WorkspaceLease(
-                    lease_id="",
-                    workspace_id=workspace_id,
+                acquisition = await self._acquire_workspace_lease(
+                    workspace,
                     task_id=task_id,
                     session_id=previous.session_id,
-                    base_generation=workspace.generation,
                     principal_id=str(
                         previous.metadata.get("principal_id") or ""),
-                    environment_id=lease.instance.instance_id,
-                ))
+                    environment_lease=lease,
+                )
+                lease = replace(
+                    lease,
+                    metadata={
+                        **dict(lease.metadata),
+                        "workspace_id": acquisition.workspace.workspace_id,
+                        "workspace_lease_id": acquisition.lease.lease_id,
+                        "workspace_generation": (
+                            acquisition.workspace.generation),
+                        "execution_epoch": (
+                            acquisition.lease.execution_epoch),
+                        "fence_token": acquisition.lease.fence_token,
+                    },
+                )
             self._environment_leases[task_id] = lease
             bind = getattr(self._turn, "bind_environment", None)
             if callable(bind):
@@ -889,11 +1104,21 @@ class EnvironmentQueryMixin:
         dependency_snapshot_raw = lease.metadata.get("dependency_snapshot")
         dependency_snapshot = (
             DependencySnapshot.from_mapping(dependency_snapshot_raw)
-            if isinstance(dependency_snapshot_raw, Mapping) else None
+            if (
+                isinstance(dependency_snapshot_raw, Mapping)
+                and dependency_snapshot_raw.get("snapshot_id")
+            ) else None
         )
         workspace = self.workspace_store.record_completion(
             workspace_id,
             environment_id=str(getattr(completion, "environment_id", "")),
+            expected_lease_id=str(
+                lease.metadata.get("workspace_lease_id") or ""),
+            expected_generation=int(str(
+                lease.metadata.get("workspace_generation") or 0)),
+            execution_epoch=int(str(
+                lease.metadata.get("execution_epoch") or 0)),
+            fence_token=str(lease.metadata.get("fence_token") or ""),
             snapshot=(
                 snapshot.to_dict()
                 if isinstance(snapshot, EnvironmentSnapshotRef) else None
@@ -1074,16 +1299,27 @@ class EnvironmentQueryMixin:
             getattr(self.task_runtime, "record_continuation", None)
             if self.task_runtime is not None else None
         )
+        terminal_task = False
+        terminal_state = None
+        inspect_terminal = getattr(self.task_runtime, "inspect", None)
+        if callable(inspect_terminal):
+            try:
+                terminal_state = inspect_terminal(lease.task_id)
+                terminal_task = bool(
+                    getattr(terminal_state.status, "terminal", False))
+            except (KeyError, RuntimeError):
+                terminal_task = False
         if (
+            not terminal_task
+            and
             workspace.latest_continuation is not None
             and callable(record_continuation)
             and lease.task_id
         ):
             try:
-                inspect = getattr(self.task_runtime, "inspect", None)
-                if callable(inspect):
-                    state = inspect(lease.task_id)
-                    continuation = getattr(state, "continuation", None)
+                if terminal_state is not None:
+                    continuation = getattr(
+                        terminal_state, "continuation", None)
                     if continuation is not None:
                         record_continuation(
                             lease.task_id,
@@ -1097,7 +1333,7 @@ class EnvironmentQueryMixin:
                 pass
         checkpoint = getattr(
             self.task_runtime, "request_checkpoint", None)
-        if callable(checkpoint) and lease.task_id:
+        if callable(checkpoint) and lease.task_id and not terminal_task:
             checkpoint(
                 lease.task_id,
                 CheckpointTrigger.WORKSPACE_CHANGE,
