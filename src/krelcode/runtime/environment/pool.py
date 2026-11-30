@@ -18,6 +18,7 @@ from ...contracts.environment_runtime import (
     EnvironmentLease,
     EnvironmentCompletion,
     EnvironmentLoadProfile,
+    EnvironmentPoolMetrics,
 )
 from .lifecycle import EnvironmentLifecycleDriver
 
@@ -57,6 +58,18 @@ class EnvironmentPool:
         self.idle_ttl_seconds = max(1.0, float(idle_ttl_seconds))
         self._idle: dict[str, list[_IdleEnvironment]] = {}
         self._leases: dict[str, EnvironmentLease] = {}
+        self._metrics = {
+            "acquire_count": 0,
+            "reuse_hits": 0,
+            "cold_starts": 0,
+            "resets": 0,
+            "forks": 0,
+            "released": 0,
+            "disposed": 0,
+            "acquire_ms_total": 0,
+            "reset_ms_total": 0,
+            "release_ms_total": 0,
+        }
 
     async def acquire(
         self,
@@ -66,9 +79,11 @@ class EnvironmentPool:
         session_id: str = "",
         restore_snapshot: EnvironmentSnapshotRef | None = None,
         load_profile: EnvironmentLoadProfile | str = (
-            EnvironmentLoadProfile.RL_EVAL),
+            EnvironmentLoadProfile.TOOL_EXECUTION),
         workspace_id: str = "",
     ) -> EnvironmentLease:
+        started = time.monotonic()
+        profile = EnvironmentLoadProfile(load_profile)
         reusable = await self._pop_idle(
             contract.digest,
             workspace_id=workspace_id,
@@ -80,18 +95,49 @@ class EnvironmentPool:
                 session_id=session_id,
             )
             try:
-                await self.lifecycle.bind_environment(reusable)
+                if profile is EnvironmentLoadProfile.EVALUATION_TRIAL and (
+                    restore_snapshot is None
+                ):
+                    await self._dispose(reusable)
+                    reusable = None
+                    lease = await self.lifecycle.start(
+                        contract,
+                        task_id=task_id,
+                        session_id=session_id,
+                        load_profile=profile,
+                        restore_snapshot=None,
+                    )
+                    lease = replace(
+                        lease,
+                        metadata={
+                            **dict(lease.metadata),
+                            "pool_reuse": False,
+                        },
+                    )
+                    self._metrics["cold_starts"] += 1
+                else:
+                    lease = EnvironmentLease(
+                        lease_id="",
+                        task_id=task_id,
+                        session_id=session_id,
+                        contract=contract,
+                        instance=reusable,
+                        deployment_mode=profile,
+                        metadata={"pool_reuse": True},
+                    )
+                    if restore_snapshot is not None:
+                        lease = replace(
+                            lease,
+                            instance=await self.reset(
+                                lease, snapshot=restore_snapshot),
+                        )
+                    else:
+                        await self.lifecycle.bind_environment(reusable)
+                    self._metrics["reuse_hits"] += 1
             except Exception:
-                await self._dispose(reusable)
+                if reusable is not None:
+                    await self._dispose(reusable)
                 raise
-            lease = EnvironmentLease(
-                lease_id="",
-                task_id=task_id,
-                session_id=session_id,
-                contract=contract,
-                instance=reusable,
-                deployment_mode=EnvironmentLoadProfile.RL_EVAL,
-            )
         else:
             lease = await self.lifecycle.start(
                 contract,
@@ -100,6 +146,13 @@ class EnvironmentPool:
                 load_profile=load_profile,
                 restore_snapshot=restore_snapshot,
             )
+            lease = replace(
+                lease,
+                metadata={**dict(lease.metadata), "pool_reuse": False},
+            )
+            self._metrics["cold_starts"] += 1
+        self._metrics["acquire_count"] += 1
+        self._metrics["acquire_ms_total"] += _elapsed_ms(started)
         self._leases[lease.lease_id] = lease
         return lease
 
@@ -111,9 +164,12 @@ class EnvironmentPool:
         actor: str = "",
         keep_for_reuse: bool = False,
     ) -> EnvironmentCompletion:
+        started = time.monotonic()
         self._leases.pop(lease.lease_id, None)
         completion = await self.lifecycle.finish(
             lease, success=success, actor=actor)
+        self._metrics["released"] += 1
+        self._metrics["release_ms_total"] += _elapsed_ms(started)
         if completion.disposed:
             return completion
         instance = self.provisioner.inspect(lease.instance.instance_id)
@@ -132,14 +188,21 @@ class EnvironmentPool:
             await self._dispose(instance)
         return completion
 
-    async def reset(self, lease: EnvironmentLease) -> EnvironmentInstance:
+    async def reset(
+        self,
+        lease: EnvironmentLease,
+        *,
+        snapshot: object | None = None,
+    ) -> EnvironmentInstance:
+        started = time.monotonic()
         resetter = getattr(self.provisioner, "reset", None)
         if not callable(resetter):
             raise RuntimeError("当前 Environment 后端不支持 Reset")
         instance = cast(
             EnvironmentInstance,
-            await resetter(lease.instance.instance_id),
+            await resetter(lease.instance.instance_id, snapshot),
         )
+        await self.lifecycle.bind_environment(instance)
         self._leases[lease.lease_id] = EnvironmentLease(
             lease_id=lease.lease_id,
             task_id=lease.task_id,
@@ -152,6 +215,8 @@ class EnvironmentPool:
             expires_at=lease.expires_at,
             metadata=lease.metadata,
         )
+        self._metrics["resets"] += 1
+        self._metrics["reset_ms_total"] += _elapsed_ms(started)
         return instance
 
     async def fork(
@@ -164,6 +229,7 @@ class EnvironmentPool:
         if not callable(forker):
             raise RuntimeError("当前 Environment 后端不支持 Fork")
         instances = await forker(lease.instance.instance_id, count=count)
+        self._metrics["forks"] += len(instances)
         output: list[EnvironmentLease] = []
         for instance in instances:
             try:
@@ -177,12 +243,15 @@ class EnvironmentPool:
                 session_id=lease.session_id,
                 contract=lease.contract,
                 instance=instance,
-                deployment_mode=EnvironmentLoadProfile.RL_EVAL,
+                deployment_mode=lease.deployment_mode,
                 deployment_strategy=lease.deployment_strategy,
             )
             self._leases[child.lease_id] = child
             output.append(child)
         return tuple(output)
+
+    def metrics_snapshot(self) -> EnvironmentPoolMetrics:
+        return EnvironmentPoolMetrics(**self._metrics)
 
     async def reap_idle(self, *, now: Optional[float] = None) -> tuple[str, ...]:
         current = time.time() if now is None else float(now)
@@ -238,7 +307,14 @@ class EnvironmentPool:
             backend=instance.backend,
             state=EnvironmentState(instance.state).value,
         )
-        return await self.provisioner.dispose(instance.instance_id)
+        disposed = await self.provisioner.dispose(instance.instance_id)
+        if disposed:
+            self._metrics["disposed"] += 1
+        return disposed
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, int((time.monotonic() - started) * 1000))
 
 
 __all__ = ["EnvironmentPool", "ForkingEnvironmentPort"]

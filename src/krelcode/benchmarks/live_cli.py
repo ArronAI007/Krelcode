@@ -19,6 +19,7 @@ from ..agent.prompts import (
 from ..config import load_config_layers
 from ..core.errors import ConfigError, LLMHTTPError
 from ..core.redact import SecretRedactor
+from ..contracts.rollout import RolloutStatus
 from ..llm.base import LLMProvider
 from ..llm.registry import (
     API_KEY_ENV,
@@ -133,6 +134,7 @@ def _text_report(
         tokens = result.usage.get("total_tokens", 0)
         lines.append(
             f"[{status}] {result.case_id} trial {result.trial} · "
+            f"rollout={RolloutStatus(result.status).value} · "
             f"{result.duration_ms}ms · {len(result.tools)} tools · "
             f"{tokens} tokens"
         )
@@ -147,8 +149,10 @@ def _text_report(
     lines.append("case summary:")
     for case_id, summary in report.case_summary().items():
         lines.append(
-            f"  {case_id}: {summary['passed']}/{summary['trials']} passed · "
+            f"  {case_id}: {summary['passed']}/{summary['valid_trials']} valid "
+            f"(of {summary['trials']}) passed · "
             f"pass@k={summary['pass_at_k']} · stable={summary['stable']} · "
+            f"env_failures={summary['environment_failures']} · "
             f"tools={summary['tools']} · input={summary['input_tokens']} · "
             f"output={summary['output_tokens']} · cost={summary['cost_usd']}"
         )
@@ -216,6 +220,9 @@ def add_cli_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--trial-timeout", type=float, default=300.0,
         help="单个 live trial 的总超时秒数（默认 300）")
+    parser.add_argument(
+        "--max-concurrency", type=int, default=4,
+        help="并行 live trial 上限（1-64，默认 4）")
     parser.add_argument(
         "--sandbox-backend", default="auto",
         choices=("auto", "static", "seatbelt", "bubblewrap"),
@@ -549,6 +556,7 @@ def run_live_command(args: argparse.Namespace) -> int:
         provider_profile=_provider_execution_profile(settings),
         suite_name=suite.name,
         shard=str(getattr(args, "shard", "") or ""),
+        max_concurrency=getattr(args, "max_concurrency", 4),
     )
     # Preserve the historical full-run call shape for the complete standard
     # suite (and its nightly/extended trial variants). Runner case filtering is

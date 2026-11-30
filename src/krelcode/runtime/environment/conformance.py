@@ -140,9 +140,10 @@ class EnvironmentContractConformance:
             EnvironmentDeploymentMode.AGENT_IN_SANDBOX
         ) and not capabilities.supports_agent_in_sandbox:
             errors.append("后端不支持 Agent-in-Sandbox 部署模式")
-        if EnvironmentLoadProfile(load_profile) is (
-            EnvironmentLoadProfile.RL_EVAL
-        ) and not capabilities.supports_pooling:
+        if EnvironmentLoadProfile(load_profile) in {
+            EnvironmentLoadProfile.EVALUATION_TRIAL,
+            EnvironmentLoadProfile.RL_EVAL,
+        } and not capabilities.supports_pooling:
             errors.append("后端不支持 RL/Eval Environment Pool")
         if contract.cleanup.require_artifact_transfer and not (
             capabilities.metadata.get("supports_artifact_transfer", False)

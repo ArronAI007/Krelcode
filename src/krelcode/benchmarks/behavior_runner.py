@@ -4,23 +4,35 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import platform
 import sys
 import tempfile
 import time
+import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
-from unittest.mock import patch
+from typing import Awaitable, Callable, Mapping, Sequence
 
 from .. import __version__
 from ..agent.prompts import PromptProfileResolution, resolve_prompt_profile
 from ..core.errors import ConfigError, LLMError, LLMHTTPError
 from ..core.redact import SecretRedactor
 from ..contracts.evaluation_control import EvaluationRunManifest
+from ..contracts.environment import EnvironmentSnapshotRef
+from ..contracts.environment_models import EnvironmentContract
+from ..contracts.environment_runtime import EnvironmentLoadProfile
 from ..llm.base import LLMProvider
+from ..contracts.rollout import (
+    EvaluationEnvironmentPoolPort,
+    FailureAttribution,
+    RolloutEnvironmentInfo,
+    RolloutStatus,
+    RolloutTimings,
+)
 from ..safety.sandbox import SandboxError
 from .behavior_cases import BEHAVIOR_CASES
 from .behavior_helpers import _check, _elapsed_ms
@@ -35,6 +47,11 @@ from .behavior_models import (
 from .behavior_session import BehaviorSession
 from ..agent.prompt.prompt_parity import PROMPT_PARITY_CONTRACT
 from .suite import BENCHMARK_SUITES
+
+ReadinessProbe = Callable[
+    [Path],
+    Mapping[str, object] | bool | Awaitable[Mapping[str, object] | bool],
+]
 
 
 def _safe_error(
@@ -52,14 +69,19 @@ def _safe_error(
 
 
 def _error_kind(error: BaseException) -> str:
+    error_name = type(error).__name__.lower()
     if isinstance(error, (asyncio.TimeoutError, TimeoutError)):
         return BehaviorErrorKind.TIMEOUT.value
     if isinstance(error, LLMError):
         return BehaviorErrorKind.PROVIDER.value
+    if "environment" in error_name:
+        return BehaviorErrorKind.ENVIRONMENT.value
     if isinstance(error, SandboxError):
-        return BehaviorErrorKind.SANDBOX.value
+        return BehaviorErrorKind.ENVIRONMENT.value
     if isinstance(error, ConfigError):
         return BehaviorErrorKind.CONFIGURATION.value
+    if isinstance(error, RuntimeError) and "readiness" in str(error).lower():
+        return BehaviorErrorKind.READINESS.value
     return BehaviorErrorKind.INTERNAL.value
 
 
@@ -83,6 +105,14 @@ class BehaviorBenchmarkRunner:
         suite_name: str = "custom",
         shard: str = "",
         evaluation_manifest: EvaluationRunManifest | None = None,
+        max_concurrency: int = 4,
+        environment_pool: EvaluationEnvironmentPoolPort | None = None,
+        environment_contract: EnvironmentContract | None = None,
+        evaluation_snapshot: EnvironmentSnapshotRef | None = None,
+        environment_template_id: str = "",
+        environment_workspace_id: str = "",
+        keep_environment_for_reuse: bool = False,
+        readiness_probe: ReadinessProbe | None = None,
     ) -> None:
         self.provider_factory = provider_factory
         self.cases = tuple(cases or BEHAVIOR_CASES)
@@ -98,6 +128,19 @@ class BehaviorBenchmarkRunner:
         self.suite_name = str(suite_name or "custom")
         self.shard = str(shard or "")
         self.evaluation_manifest = evaluation_manifest
+        self.max_concurrency = max(1, min(int(max_concurrency), 64))
+        self.environment_pool = environment_pool
+        self.environment_contract = environment_contract
+        self.evaluation_snapshot = evaluation_snapshot
+        self.environment_template_id = str(
+            environment_template_id or "").strip()
+        self.environment_workspace_id = str(
+            environment_workspace_id or "").strip()
+        self.keep_environment_for_reuse = bool(keep_environment_for_reuse)
+        self.readiness_probe = readiness_probe
+        if (environment_pool is None) != (environment_contract is None):
+            raise ValueError(
+                "environment_pool 与 environment_contract 必须同时配置")
 
     @property
     def case_ids(self) -> tuple[str, ...]:
@@ -118,10 +161,23 @@ class BehaviorBenchmarkRunner:
         if unknown:
             raise ValueError("未知 live benchmark case: " + ", ".join(unknown))
         started = time.monotonic()
-        results: list[BehaviorTrialResult] = []
-        for case in selected:
-            for trial in range(1, self.trials + 1):
-                results.append(await self._run_trial_with_timeout(case, trial))
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+
+        async def run_bounded(
+            case: BehaviorCase,
+            trial: int,
+        ) -> BehaviorTrialResult:
+            queued_at = time.monotonic()
+            async with semaphore:
+                queue_wait_ms = _elapsed_ms(queued_at)
+                return await self._run_trial_with_timeout(
+                    case, trial, queue_wait_ms)
+
+        results = list(await asyncio.gather(*(
+            run_bounded(case, trial)
+            for case in selected
+            for trial in range(1, self.trials + 1)
+        )))
         case_summary = BehaviorReport(
             schema_version=BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
             generated_at="",
@@ -131,8 +187,11 @@ class BehaviorBenchmarkRunner:
             results=tuple(results),
             duration_ms=0,
         ).case_summary()
-        passed = bool(results) and all(
-            bool(item.get("stable")) for item in case_summary.values())
+        passed = (
+            bool(results)
+            and all(result.valid_for_evaluation for result in results)
+            and all(bool(item.get("stable")) for item in case_summary.values())
+        )
         return BehaviorReport(
             schema_version=BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
             generated_at=datetime.now(timezone.utc).isoformat(),
@@ -176,6 +235,7 @@ class BehaviorBenchmarkRunner:
             "selected_cases": len(selected),
             "shard": self.shard,
             "trials": self.trials,
+            "max_concurrency": self.max_concurrency,
             "max_steps": self.max_steps,
             "context_max_tokens": self.context_max_tokens,
             "sandbox_backend": self.sandbox_backend,
@@ -188,6 +248,19 @@ class BehaviorBenchmarkRunner:
             "profile_calibration_hash": resolution.calibration_hash,
             "profile_calibration_status": resolution.calibration_status,
             "profile_calibration_reason": resolution.calibration_reason,
+            "environment_template_id": self.environment_template_id,
+            "environment_contract_digest": (
+                self.environment_contract.digest
+                if self.environment_contract is not None else ""),
+            "environment_workspace_id": self.environment_workspace_id,
+            "evaluation_snapshot_id": (
+                self.evaluation_snapshot.snapshot_id
+                if self.evaluation_snapshot is not None else ""),
+            "keep_environment_for_reuse": self.keep_environment_for_reuse,
+            "environment_pool_metrics": (
+                self.environment_pool.metrics_snapshot().to_dict()
+                if self.environment_pool is not None else {}
+            ),
         }
         profile.update(self.provider_profile)
         if self.evaluation_manifest is not None:
@@ -198,132 +271,425 @@ class BehaviorBenchmarkRunner:
         return profile
 
     async def _run_trial_with_timeout(
-        self, case: BehaviorCase, trial: int,
+        self,
+        case: BehaviorCase,
+        trial: int,
+        queue_wait_ms: int = 0,
     ) -> BehaviorTrialResult:
         started = time.monotonic()
+        rollout_id = (
+            f"rollout-{case.id}-{trial}-{uuid.uuid4().hex[:12]}")
         try:
             return await asyncio.wait_for(
-                self._run_trial(case, trial),
+                self._run_trial(
+                    case,
+                    trial,
+                    rollout_id=rollout_id,
+                    queue_wait_ms=queue_wait_ms,
+                ),
                 timeout=self.trial_timeout_seconds,
             )
         except asyncio.TimeoutError:
+            total_ms = _elapsed_ms(started)
             return BehaviorTrialResult(
                 case_id=case.id,
                 trial=trial,
                 passed=False,
                 checks=(),
-                duration_ms=_elapsed_ms(started),
+                duration_ms=total_ms,
                 error=(
                     "TimeoutError: trial exceeded "
                     f"{self.trial_timeout_seconds:g}s"),
                 error_kind=BehaviorErrorKind.TIMEOUT.value,
+                status=RolloutStatus.TIMED_OUT,
+                failure_attribution=FailureAttribution.UNKNOWN,
+                rollout_id=rollout_id,
+                trace_id=rollout_id,
+                timings=RolloutTimings(
+                    queue_wait_ms=queue_wait_ms,
+                    total_ms=total_ms,
+                ),
             )
 
     async def _run_trial(
-        self, case: BehaviorCase, trial: int,
+        self,
+        case: BehaviorCase,
+        trial: int,
+        *,
+        rollout_id: str,
+        queue_wait_ms: int,
     ) -> BehaviorTrialResult:
         started = time.monotonic()
         with tempfile.TemporaryDirectory(
             prefix=f"krelcode-live-{case.id}-{trial}-"
         ) as raw_root:
             root = Path(raw_root)
-            workspace = root / "workspace"
             home = root / "home"
-            workspace.mkdir(parents=True)
             home.mkdir(parents=True)
-            managed = home / ".krelcode" / "managed" / "AGENTS.md"
-            session: BehaviorSession | None = None
-            try:
-                memory_entries = case.seed(workspace, home)
-                with patch.dict(
-                    os.environ,
-                    {
-                        "HOME": str(home),
-                        "KRELCODE_MANAGED_INSTRUCTIONS": str(managed),
-                    },
-                    clear=False,
-                ):
-                    provider = self.provider_factory()
-                    session = BehaviorSession(
-                        workspace,
-                        home,
-                        provider,
-                        max_steps=self.max_steps,
-                        context_max_tokens=self.context_max_tokens,
-                        keep_recent=(
-                            2 if case.id == "compact-continuation" else 10),
-                        sandbox_backend=self.sandbox_backend,
+            if self.environment_pool is not None:
+                return await self._run_pooled_trial(
+                    case,
+                    trial,
+                    home=home,
+                    rollout_id=rollout_id,
+                    queue_wait_ms=queue_wait_ms,
+                    started=started,
+                )
+            workspace = root / "workspace"
+            workspace.mkdir(parents=True)
+            environment = RolloutEnvironmentInfo(
+                template_id=self.environment_template_id or "temporary",
+                backend="local-temp",
+                readiness_passed=True,
+                metadata={"managed_instructions": ".krelcode/managed/AGENTS.md"},
+            )
+            result = await self._run_agent_trial(
+                case,
+                trial,
+                workspace=workspace,
+                home=home,
+                rollout_id=rollout_id,
+                queue_wait_ms=queue_wait_ms,
+                environment=environment,
+            )
+            total_ms = _elapsed_ms(started)
+            return replace(
+                result,
+                duration_ms=total_ms,
+                timings=replace(result.timings, total_ms=total_ms),
+            )
+
+    async def _run_pooled_trial(
+        self,
+        case: BehaviorCase,
+        trial: int,
+        *,
+        home: Path,
+        rollout_id: str,
+        queue_wait_ms: int,
+        started: float,
+    ) -> BehaviorTrialResult:
+        assert self.environment_pool is not None
+        assert self.environment_contract is not None
+        lease = None
+        result: BehaviorTrialResult | None = None
+        acquire_started = time.monotonic()
+        try:
+            lease = await self.environment_pool.acquire(
+                self.environment_contract,
+                task_id=rollout_id,
+                session_id=f"behavior:{self.suite_name}",
+                restore_snapshot=self.evaluation_snapshot,
+                load_profile=EnvironmentLoadProfile.EVALUATION_TRIAL,
+                workspace_id=(
+                    self.environment_workspace_id
+                    or f"evaluation:{self.suite_name}:{case.id}"
+                ),
+            )
+            acquire_ms = _elapsed_ms(acquire_started)
+            environment = RolloutEnvironmentInfo(
+                template_id=(
+                    self.environment_template_id
+                    or str(self.environment_contract.metadata.get(
+                        "template", ""))),
+                backend=lease.instance.backend,
+                contract_digest=lease.instance.contract_digest,
+                environment_id=lease.instance.instance_id,
+                lease_id=lease.lease_id,
+                workspace_id=str(
+                    lease.metadata.get("workspace_id") or ""),
+                snapshot_id=(
+                    self.evaluation_snapshot.snapshot_id
+                    if self.evaluation_snapshot is not None else ""),
+                reset_snapshot_id=(
+                    self.evaluation_snapshot.snapshot_id
+                    if self.evaluation_snapshot is not None else ""),
+                reused=bool(lease.metadata.get("pool_reuse")),
+                resource_limits=(
+                    self.environment_contract.resources.to_dict()),
+            )
+            result = await self._run_agent_trial(
+                case,
+                trial,
+                workspace=Path(lease.instance.workspace_root),
+                home=home,
+                rollout_id=rollout_id,
+                queue_wait_ms=queue_wait_ms,
+                environment=environment,
+                acquire_ms=acquire_ms,
+            )
+        except Exception as exc:
+            result = _failure_result(
+                case_id=case.id,
+                trial=trial,
+                rollout_id=rollout_id,
+                error=exc,
+                error_kind=_error_kind(exc),
+                queue_wait_ms=queue_wait_ms,
+                acquire_ms=_elapsed_ms(acquire_started),
+            )
+        finally:
+            if lease is not None:
+                release_started = time.monotonic()
+                try:
+                    await self.environment_pool.release(
+                        lease,
+                        success=bool(result and result.passed),
+                        actor="behavior-benchmark",
+                        keep_for_reuse=(
+                            self.keep_environment_for_reuse
+                            and self.evaluation_snapshot is not None
+                        ),
                     )
-                    await session.build(memory_entries)
-                    outcome = await case.execute(session)
-                    usage = session.usage.session
-                    facts = dict(outcome.facts)
-                    facts.update(session.context_facts())
-                    checks = list(outcome.checks)
-                    if case.expected_workflow:
-                        workflow = (
-                            session.loop.current_task_workflow()
-                            if session.loop is not None else None)
-                        actual_workflow = (
-                            workflow.task_type.value if workflow is not None else "")
-                        confidence = (
-                            workflow.classification.confidence
-                            if workflow is not None else "")
-                        checks.append(_check(
-                            BehaviorMetric.WORKFLOW_FOLLOWED,
-                            actual_workflow == case.expected_workflow,
-                            (
-                                f"selected workflow {actual_workflow or 'none'} "
-                                f"(expected {case.expected_workflow}, "
-                                f"confidence {confidence or 'none'})"
-                            ),
-                        ))
-                        facts["task_workflow"] = actual_workflow
-                        facts["task_workflow_confidence"] = confidence
-                    extra_usage = dict(outcome.extra_usage)
-                    cost_usd = session.usage.cost_usd
-                    if outcome.extra_cost_usd is not None:
-                        cost_usd = (
-                            (cost_usd or 0.0)
-                            + float(outcome.extra_cost_usd))
-                    return BehaviorTrialResult(
+                except Exception as exc:
+                    result = _failure_result(
                         case_id=case.id,
                         trial=trial,
-                        passed=bool(checks) and all(
-                            check.passed for check in checks),
-                        checks=tuple(checks),
-                        answer=session.redactor.redact(outcome.answer),
-                        tools=(
-                            *session.observer.tools,
-                            *outcome.extra_tools,
-                        ),
-                        usage={
-                            "calls": usage.calls
-                            + int(extra_usage.get("calls", 0) or 0),
-                            "input_tokens": usage.input
-                            + int(extra_usage.get("input_tokens", 0) or 0),
-                            "output_tokens": usage.output
-                            + int(extra_usage.get("output_tokens", 0) or 0),
-                            "total_tokens": usage.total
-                            + int(extra_usage.get("total_tokens", 0) or 0),
-                            "cache_read": usage.cache_read
-                            + int(extra_usage.get("cache_read", 0) or 0),
-                            "cache_creation": usage.cache_creation
-                            + int(extra_usage.get("cache_creation", 0) or 0),
-                        },
-                        cost_usd=cost_usd,
-                        duration_ms=_elapsed_ms(started),
-                        workspace_diff=session.workspace_diff(),
-                        facts=facts,
+                        rollout_id=rollout_id,
+                        error=exc,
+                        error_kind=BehaviorErrorKind.ENVIRONMENT.value,
+                        queue_wait_ms=queue_wait_ms,
+                        total_ms=_elapsed_ms(started),
                     )
-            except Exception as exc:
-                return BehaviorTrialResult(
-                    case_id=case.id,
-                    trial=trial,
-                    passed=False,
-                    checks=(),
-                    duration_ms=_elapsed_ms(started),
-                    error=_safe_error(
-                        exc, session.redactor if session is not None else None),
-                    error_kind=_error_kind(exc),
-                )
+                if result is not None:
+                    result = replace(
+                        result,
+                        timings=replace(
+                            result.timings,
+                            release_ms=_elapsed_ms(release_started),
+                            total_ms=_elapsed_ms(started),
+                        ),
+                    )
+        assert result is not None
+        return replace(result, duration_ms=_elapsed_ms(started))
+
+    async def _run_agent_trial(
+        self,
+        case: BehaviorCase,
+        trial: int,
+        *,
+        workspace: Path,
+        home: Path,
+        rollout_id: str,
+        queue_wait_ms: int,
+        environment: RolloutEnvironmentInfo,
+        acquire_ms: int = 0,
+    ) -> BehaviorTrialResult:
+        started = time.monotonic()
+        session: BehaviorSession | None = None
+        readiness_started = time.monotonic()
+        try:
+            memory_entries = case.seed(workspace, home)
+            readiness = await self._readiness(
+                workspace, case_id=case.id, trial=trial)
+            readiness_ms = _elapsed_ms(readiness_started)
+            environment = replace(
+                environment,
+                readiness_passed=True,
+                metadata={
+                    **dict(environment.metadata),
+                    "readiness": readiness,
+                },
+            )
+            provider = self.provider_factory()
+            session = BehaviorSession(
+                workspace,
+                home,
+                provider,
+                max_steps=self.max_steps,
+                context_max_tokens=self.context_max_tokens,
+                keep_recent=(
+                    2 if case.id == "compact-continuation" else 10),
+                sandbox_backend=self.sandbox_backend,
+            )
+            await session.build(memory_entries)
+            outcome = await case.execute(session)
+            usage = session.usage.session
+            facts = dict(outcome.facts)
+            facts.update(session.context_facts())
+            facts["rollout_id"] = rollout_id
+            facts["environment_id"] = environment.environment_id
+            checks = list(outcome.checks)
+            if case.expected_workflow:
+                workflow = (
+                    session.loop.current_task_workflow()
+                    if session.loop is not None else None)
+                actual_workflow = (
+                    workflow.task_type.value if workflow is not None else "")
+                confidence = (
+                    workflow.classification.confidence
+                    if workflow is not None else "")
+                checks.append(_check(
+                    BehaviorMetric.WORKFLOW_FOLLOWED,
+                    actual_workflow == case.expected_workflow,
+                    (
+                        f"selected workflow {actual_workflow or 'none'} "
+                        f"(expected {case.expected_workflow}, "
+                        f"confidence {confidence or 'none'})"
+                    ),
+                ))
+                facts["task_workflow"] = actual_workflow
+                facts["task_workflow_confidence"] = confidence
+            extra_usage = dict(outcome.extra_usage)
+            cost_usd = session.usage.cost_usd
+            if outcome.extra_cost_usd is not None:
+                cost_usd = (
+                    (cost_usd or 0.0)
+                    + float(outcome.extra_cost_usd))
+            passed = bool(checks) and all(
+                check.passed for check in checks)
+            agent_ms = _elapsed_ms(started)
+            return BehaviorTrialResult(
+                case_id=case.id,
+                trial=trial,
+                passed=passed,
+                checks=tuple(checks),
+                answer=session.redactor.redact(outcome.answer),
+                tools=(
+                    *session.observer.tools,
+                    *outcome.extra_tools,
+                ),
+                usage={
+                    "calls": usage.calls
+                    + int(extra_usage.get("calls", 0) or 0),
+                    "input_tokens": usage.input
+                    + int(extra_usage.get("input_tokens", 0) or 0),
+                    "output_tokens": usage.output
+                    + int(extra_usage.get("output_tokens", 0) or 0),
+                    "total_tokens": usage.total
+                    + int(extra_usage.get("total_tokens", 0) or 0),
+                    "cache_read": usage.cache_read
+                    + int(extra_usage.get("cache_read", 0) or 0),
+                    "cache_creation": usage.cache_creation
+                    + int(extra_usage.get("cache_creation", 0) or 0),
+                },
+                cost_usd=cost_usd,
+                duration_ms=agent_ms,
+                workspace_diff=session.workspace_diff(),
+                facts=facts,
+                status=(
+                    RolloutStatus.PASSED
+                    if passed else RolloutStatus.AGENT_FAILED),
+                failure_attribution=(
+                    FailureAttribution.NONE
+                    if passed else FailureAttribution.AGENT),
+                rollout_id=rollout_id,
+                trace_id=rollout_id,
+                environment=environment,
+                timings=RolloutTimings(
+                    queue_wait_ms=queue_wait_ms,
+                    acquire_ms=acquire_ms,
+                    readiness_ms=readiness_ms,
+                    agent_ms=agent_ms,
+                    total_ms=agent_ms,
+                ),
+            )
+        except Exception as exc:
+            return _failure_result(
+                case_id=case.id,
+                trial=trial,
+                rollout_id=rollout_id,
+                error=exc,
+                error_kind=_error_kind(exc),
+                queue_wait_ms=queue_wait_ms,
+                acquire_ms=acquire_ms,
+                readiness_ms=_elapsed_ms(readiness_started),
+                total_ms=_elapsed_ms(started),
+                environment=environment,
+                redactor=session.redactor if session is not None else None,
+            )
+
+    async def _readiness(
+        self,
+        workspace: Path,
+        *,
+        case_id: str,
+        trial: int,
+    ) -> Mapping[str, object]:
+        if self.readiness_probe is None:
+            passed = workspace.is_dir() and os.access(
+                workspace, os.R_OK | os.W_OK | os.X_OK)
+            return {
+                "passed": passed,
+                "reason": "" if passed else "workspace is not executable",
+                "case_id": case_id,
+                "trial": trial,
+            }
+        result = self.readiness_probe(workspace)
+        if inspect.isawaitable(result):
+            result = await result
+        if isinstance(result, Mapping):
+            normalized = dict(result)
+            normalized.setdefault(
+                "passed", bool(normalized.get("allowed", False)))
+        else:
+            normalized = {"passed": bool(result)}
+        if normalized.get("passed") is not True:
+            raise RuntimeError(
+                "environment readiness failed: "
+                + str(normalized.get("reason") or "probe returned false"))
+        return normalized
+
+
+def _failure_result(
+    *,
+    case_id: str,
+    trial: int,
+    rollout_id: str,
+    error: BaseException,
+    error_kind: str,
+    queue_wait_ms: int = 0,
+    acquire_ms: int = 0,
+    readiness_ms: int = 0,
+    total_ms: int = 0,
+    environment: RolloutEnvironmentInfo | None = None,
+    redactor: SecretRedactor | None = None,
+) -> BehaviorTrialResult:
+    status, attribution = _status_for_error(error_kind)
+    return BehaviorTrialResult(
+        case_id=case_id,
+        trial=trial,
+        passed=False,
+        checks=(),
+        duration_ms=total_ms,
+        error=_safe_error(error, redactor),
+        error_kind=error_kind,
+        status=status,
+        failure_attribution=attribution,
+        rollout_id=rollout_id,
+        trace_id=rollout_id,
+        environment=environment,
+        timings=RolloutTimings(
+            queue_wait_ms=queue_wait_ms,
+            acquire_ms=acquire_ms,
+            readiness_ms=readiness_ms,
+            total_ms=total_ms,
+        ),
+    )
+
+
+def _status_for_error(
+    error_kind: str,
+) -> tuple[RolloutStatus, FailureAttribution]:
+    if error_kind == BehaviorErrorKind.PROVIDER.value:
+        return RolloutStatus.PROVIDER_FAILED, FailureAttribution.PROVIDER
+    if error_kind in {
+        BehaviorErrorKind.ENVIRONMENT.value,
+        BehaviorErrorKind.READINESS.value,
+        BehaviorErrorKind.SANDBOX.value,
+    }:
+        return (
+            RolloutStatus.ENVIRONMENT_FAILED,
+            FailureAttribution.ENVIRONMENT,
+        )
+    if error_kind in {
+        BehaviorErrorKind.CONFIGURATION.value,
+        BehaviorErrorKind.EVALUATOR.value,
+    }:
+        return (
+            RolloutStatus.EVALUATOR_FAILED,
+            FailureAttribution.EVALUATOR,
+        )
+    if error_kind == BehaviorErrorKind.TIMEOUT.value:
+        return RolloutStatus.TIMED_OUT, FailureAttribution.UNKNOWN
+    return RolloutStatus.AGENT_FAILED, FailureAttribution.AGENT

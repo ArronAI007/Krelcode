@@ -3,6 +3,7 @@
 from .application import AcceptanceContract, ApplicationRequest, ApplicationRequestFactory, RiskLevel, RiskProfile, TaskBudget, TaskShape, TriggerType
 from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
 from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
+from .rollout import FailureAttribution, RolloutEnvironmentInfo, RolloutStatus, RolloutTimings
 from .approvals import ActionApprovalRequest, ActionPreview, ActionVerification, ApprovalGrant, ApprovalScope, ApprovalValidation, VerificationStatus, arguments_digest, canonical_approval_digest
 from .asset import (
     AssetDeletionMode,
@@ -664,6 +665,10 @@ __all__ = [
     "ExternalObjectObservation",
     "ExternalObjectRef",
     "ExternalObjectState",
+    "FailureAttribution",
+    "RolloutEnvironmentInfo",
+    "RolloutStatus",
+    "RolloutTimings",
     "RecoveryDecision",
     "RecoveryStrategy",
     "Repairability",

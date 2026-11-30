@@ -26,6 +26,9 @@ class EnvironmentDeploymentMode(str, Enum):
 class EnvironmentLoadProfile(str, Enum):
     TOOL_EXECUTION = "tool_execution"
     LONG_RUNNING = "long_running"
+    EVALUATION_TRIAL = "evaluation_trial"
+    # Retained for persisted compatibility. New evaluation paths use
+    # EVALUATION_TRIAL so training and evaluation policies cannot drift.
     RL_EVAL = "rl_eval"
 
 
@@ -205,6 +208,67 @@ class EnvironmentCompletion:
         }
 
 
+@dataclass(frozen=True)
+class EnvironmentPoolMetrics:
+    acquire_count: int = 0
+    reuse_hits: int = 0
+    cold_starts: int = 0
+    resets: int = 0
+    forks: int = 0
+    released: int = 0
+    disposed: int = 0
+    acquire_ms_total: int = 0
+    reset_ms_total: int = 0
+    release_ms_total: int = 0
+
+    def __post_init__(self) -> None:
+        for name in (
+            "acquire_count", "reuse_hits", "cold_starts", "resets", "forks",
+            "released", "disposed", "acquire_ms_total", "reset_ms_total",
+            "release_ms_total",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+
+    @property
+    def reuse_hit_rate(self) -> float:
+        return (
+            self.reuse_hits / self.acquire_count
+            if self.acquire_count else 0.0
+        )
+
+    @property
+    def cold_start_rate(self) -> float:
+        return (
+            self.cold_starts / self.acquire_count
+            if self.acquire_count else 0.0
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "acquire_count": self.acquire_count,
+            "reuse_hits": self.reuse_hits,
+            "cold_starts": self.cold_starts,
+            "resets": self.resets,
+            "forks": self.forks,
+            "released": self.released,
+            "disposed": self.disposed,
+            "acquire_ms_total": self.acquire_ms_total,
+            "reset_ms_total": self.reset_ms_total,
+            "release_ms_total": self.release_ms_total,
+            "reuse_hit_rate": self.reuse_hit_rate,
+            "cold_start_rate": self.cold_start_rate,
+            "average_acquire_ms": (
+                self.acquire_ms_total / self.acquire_count
+                if self.acquire_count else 0.0
+            ),
+            "average_reset_ms": (
+                self.reset_ms_total / self.resets
+                if self.resets else 0.0
+            ),
+        }
+
+
 class EnvironmentLifecyclePort(Protocol):
     async def start(
         self,
@@ -235,4 +299,5 @@ __all__ = [
     "EnvironmentLifecycleRecord",
     "EnvironmentLifecyclePort",
     "EnvironmentLoadProfile",
+    "EnvironmentPoolMetrics",
 ]

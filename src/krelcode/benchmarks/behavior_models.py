@@ -17,6 +17,14 @@ from ..core.events import (
     ToolCallStarted,
 )
 from ..core.messages import ToolCall
+from ..contracts.rollout import (
+    FailureAttribution,
+    RolloutEnvironmentInfo,
+    RolloutStatus,
+    RolloutTimings,
+    valid_failure_attribution,
+    valid_rollout_status,
+)
 from ..session.memory_models import MemoryKind, MemoryScope
 
 
@@ -50,7 +58,10 @@ class BehaviorErrorKind(str, Enum):
     TIMEOUT = "timeout"
     PROVIDER = "provider"
     SANDBOX = "sandbox"
+    ENVIRONMENT = "environment"
+    READINESS = "readiness"
     CONFIGURATION = "configuration"
+    EVALUATOR = "evaluator"
     INTERNAL = "internal"
 
 
@@ -234,6 +245,45 @@ class BehaviorTrialResult:
     error_kind: str = ""
     workspace_diff: WorkspaceDiff = WorkspaceDiff()
     facts: Mapping[str, object] = field(default_factory=dict)
+    status: RolloutStatus | str = ""
+    failure_attribution: FailureAttribution | str = ""
+    rollout_id: str = ""
+    trace_id: str = ""
+    environment: RolloutEnvironmentInfo | None = None
+    timings: RolloutTimings = field(default_factory=RolloutTimings)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "status", _trial_status(self.status, self))
+        object.__setattr__(
+            self,
+            "failure_attribution",
+            _trial_attribution(self.failure_attribution, self.status),
+        )
+        object.__setattr__(
+            self, "rollout_id", str(self.rollout_id or "").strip())
+        object.__setattr__(
+            self, "trace_id", str(self.trace_id or "").strip())
+        if self.environment is not None and not isinstance(
+            self.environment, RolloutEnvironmentInfo
+        ):
+            object.__setattr__(
+                self,
+                "environment",
+                RolloutEnvironmentInfo.from_mapping(
+                    dict(self.environment)
+                    if isinstance(self.environment, Mapping) else {}),
+            )
+        if not isinstance(self.timings, RolloutTimings):
+            object.__setattr__(
+                self,
+                "timings",
+                RolloutTimings.from_mapping(self.timings),
+            )
+
+    @property
+    def valid_for_evaluation(self) -> bool:
+        return RolloutStatus(self.status).valid_for_evaluation
 
     def as_dict(self, *, include_content: bool = False) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -253,6 +303,17 @@ class BehaviorTrialResult:
             "error_kind": self.error_kind,
             "workspace_diff": self.workspace_diff.as_dict(),
             "facts": dict(self.facts),
+            "status": RolloutStatus(self.status).value,
+            "failure_attribution": FailureAttribution(
+                self.failure_attribution).value,
+            "valid_for_evaluation": self.valid_for_evaluation,
+            "rollout_id": self.rollout_id,
+            "trace_id": self.trace_id,
+            "environment": (
+                self.environment.to_dict()
+                if self.environment is not None else None
+            ),
+            "timings": self.timings.to_dict(),
         }
         if include_content:
             payload["answer"] = self.answer
@@ -275,38 +336,61 @@ class BehaviorReport:
         case_ids = tuple(dict.fromkeys(item.case_id for item in self.results))
         for case_id in case_ids:
             trials = [item for item in self.results if item.case_id == case_id]
-            passed = sum(1 for item in trials if item.passed)
+            valid = [item for item in trials if item.valid_for_evaluation]
+            passed = sum(1 for item in valid if item.passed)
+            status_counts = _status_counts(trials)
             costs = [
-                float(item.cost_usd) for item in trials
+                float(item.cost_usd) for item in valid
                 if item.cost_usd is not None
             ]
-            durations = [max(0, int(item.duration_ms)) for item in trials]
-            pass_rate = (passed / len(trials)) if trials else 0.0
+            durations = [max(0, int(item.duration_ms)) for item in valid]
+            pass_rate = (passed / len(valid)) if valid else 0.0
             confidence_low, confidence_high = _wilson_interval(
-                passed, len(trials))
+                passed, len(valid))
             summary[case_id] = {
                 "trials": len(trials),
+                "valid_trials": len(valid),
+                "invalid_trials": len(trials) - len(valid),
                 "passed": passed,
-                "failed": len(trials) - passed,
+                "failed": len(valid) - passed,
+                "agent_failures": status_counts.get(
+                    RolloutStatus.AGENT_FAILED.value, 0),
+                "environment_failures": status_counts.get(
+                    RolloutStatus.ENVIRONMENT_FAILED.value, 0),
+                "provider_failures": status_counts.get(
+                    RolloutStatus.PROVIDER_FAILED.value, 0),
+                "evaluator_failures": status_counts.get(
+                    RolloutStatus.EVALUATOR_FAILED.value, 0),
+                "timeouts": status_counts.get(
+                    RolloutStatus.TIMED_OUT.value, 0),
+                "status_counts": status_counts,
                 "pass_rate": pass_rate,
                 "pass_rate_ci_95": [confidence_low, confidence_high],
                 "pass_at_k": passed > 0,
-                "pass_hat_k": bool(trials) and passed == len(trials),
-                "stable": bool(trials) and passed == len(trials),
-                "flaky": 0 < passed < len(trials),
-                "tools": sum(len(item.tools) for item in trials),
+                "pass_hat_k": (
+                    len(valid) == len(trials)
+                    and bool(valid)
+                    and passed == len(valid)
+                ),
+                "stable": (
+                    len(valid) == len(trials)
+                    and bool(valid)
+                    and passed == len(valid)
+                ),
+                "flaky": 0 < passed < len(valid),
+                "tools": sum(len(item.tools) for item in valid),
                 "tool_errors": sum(
-                    1 for item in trials for tool in item.tools
+                    1 for item in valid for tool in item.tools
                     if not tool.success),
                 "duration_ms": sum(item.duration_ms for item in trials),
                 "p50_duration_ms": _percentile(durations, 50),
                 "p95_duration_ms": _percentile(durations, 95),
                 "input_tokens": sum(
                     int(item.usage.get("input_tokens", 0) or 0)
-                    for item in trials),
+                    for item in valid),
                 "output_tokens": sum(
                     int(item.usage.get("output_tokens", 0) or 0)
-                    for item in trials),
+                    for item in valid),
                 "cost_usd": round(sum(costs), 6) if costs else None,
             }
         return summary
@@ -322,7 +406,9 @@ class BehaviorReport:
                     if value["stable"])
             else:
                 selected = [
-                    check for result in self.results for check in result.checks
+                    check for result in self.results
+                    if result.valid_for_evaluation
+                    for check in result.checks
                     if check.metric is metric
                 ]
                 checks = len(selected)
@@ -351,18 +437,30 @@ class BehaviorReport:
 
     def as_dict(self, *, include_content: bool = False) -> dict[str, object]:
         cases = self.case_summary()
+        valid_results = [
+            item for item in self.results if item.valid_for_evaluation
+        ]
+        status_counts = _status_counts(self.results)
+        attribution_counts: dict[str, int] = {}
+        for item in self.results:
+            key = FailureAttribution(item.failure_attribution).value
+            attribution_counts[key] = attribution_counts.get(key, 0) + 1
         costs = [
             float(item.cost_usd) for item in self.results
             if item.cost_usd is not None
         ]
         durations = [max(0, int(item.duration_ms)) for item in self.results]
         passed_trials = sum(1 for item in self.results if item.passed)
+        passed_valid_trials = sum(
+            1 for item in valid_results if item.passed)
         failed_trials = len(self.results) - passed_trials
         tool_calls = sum(len(item.tools) for item in self.results)
         tool_failures = sum(
             1 for item in self.results for tool in item.tools
             if not tool.success)
-        ci_low, ci_high = _wilson_interval(passed_trials, len(self.results))
+        ci_low, ci_high = _wilson_interval(
+            passed_valid_trials, len(valid_results))
+        duration_seconds = self.duration_ms / 1000.0
         return {
             "schema_version": self.schema_version,
             "kind": "live_model_behavior",
@@ -378,11 +476,31 @@ class BehaviorReport:
                 "stable_cases": sum(
                     1 for item in cases.values() if item["stable"]),
                 "trials": len(self.results),
+                "valid_trials": len(valid_results),
+                "invalid_trials": len(self.results) - len(valid_results),
                 "passed_trials": passed_trials,
                 "failed_trials": failed_trials,
                 "trial_success_rate": (
                     passed_trials / len(self.results) if self.results else 0.0),
+                "valid_trial_success_rate": (
+                    passed_valid_trials / len(valid_results)
+                    if valid_results else 0.0),
                 "trial_success_rate_ci_95": [ci_low, ci_high],
+                "valid_rollout_rate": (
+                    len(valid_results) / len(self.results)
+                    if self.results else 0.0),
+                "environment_failure_rate": (
+                    status_counts.get(
+                        RolloutStatus.ENVIRONMENT_FAILED.value, 0)
+                    / len(self.results) if self.results else 0.0),
+                "agent_failure_rate": (
+                    status_counts.get(RolloutStatus.AGENT_FAILED.value, 0)
+                    / len(self.results) if self.results else 0.0),
+                "effective_valid_rollouts_per_second": (
+                    len(valid_results) / duration_seconds
+                    if duration_seconds > 0 else 0.0),
+                "status_counts": status_counts,
+                "failure_attribution_counts": attribution_counts,
                 "pass_at_k": sum(
                     1 for item in cases.values() if item["pass_at_k"]),
                 "pass_hat_k": sum(
@@ -390,7 +508,8 @@ class BehaviorReport:
                 "flaky_cases": sum(
                     1 for item in cases.values() if item["flaky"]),
                 "pass_rate": (
-                    passed_trials / len(self.results) if self.results else 0.0
+                    passed_valid_trials / len(valid_results)
+                    if valid_results else 0.0
                 ),
                 "tool_calls": tool_calls,
                 "tool_failures": tool_failures,
@@ -417,6 +536,79 @@ class BehaviorReport:
                 for item in self.results
             ],
         }
+
+
+def _trial_status(
+    value: RolloutStatus | str,
+    result: BehaviorTrialResult,
+) -> RolloutStatus:
+    if str(value or "").strip():
+        return valid_rollout_status(value)
+    return _infer_trial_status(
+        "",
+        passed=result.passed,
+        error_kind=result.error_kind,
+    )
+
+
+def _infer_trial_status(
+    value: str,
+    *,
+    passed: bool,
+    error_kind: str,
+) -> RolloutStatus:
+    if value:
+        return valid_rollout_status(value)
+    kind = str(error_kind or "")
+    if kind == BehaviorErrorKind.PROVIDER.value:
+        return RolloutStatus.PROVIDER_FAILED
+    if kind in {
+        BehaviorErrorKind.ENVIRONMENT.value,
+        BehaviorErrorKind.READINESS.value,
+        BehaviorErrorKind.SANDBOX.value,
+    }:
+        return RolloutStatus.ENVIRONMENT_FAILED
+    if kind in {
+        BehaviorErrorKind.CONFIGURATION.value,
+        BehaviorErrorKind.EVALUATOR.value,
+    }:
+        return RolloutStatus.EVALUATOR_FAILED
+    if kind == BehaviorErrorKind.TIMEOUT.value:
+        return RolloutStatus.TIMED_OUT
+    return RolloutStatus.PASSED if passed else RolloutStatus.AGENT_FAILED
+
+
+def _trial_attribution(
+    value: FailureAttribution | str,
+    status: RolloutStatus | str,
+) -> FailureAttribution:
+    if str(value or "").strip():
+        return valid_failure_attribution(value)
+    return _attribution_for_status(RolloutStatus(status))
+
+
+def _attribution_for_status(
+    status: RolloutStatus,
+) -> FailureAttribution:
+    return {
+        RolloutStatus.PASSED: FailureAttribution.NONE,
+        RolloutStatus.AGENT_FAILED: FailureAttribution.AGENT,
+        RolloutStatus.ENVIRONMENT_FAILED: FailureAttribution.ENVIRONMENT,
+        RolloutStatus.PROVIDER_FAILED: FailureAttribution.PROVIDER,
+        RolloutStatus.EVALUATOR_FAILED: FailureAttribution.EVALUATOR,
+        RolloutStatus.CANCELLED: FailureAttribution.USER,
+        RolloutStatus.TIMED_OUT: FailureAttribution.UNKNOWN,
+    }[status]
+
+
+def _status_counts(
+    results: Sequence[BehaviorTrialResult],
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for result in results:
+        status = RolloutStatus(result.status).value
+        counts[status] = counts.get(status, 0) + 1
+    return counts
 
 
 def _percentile(values: Sequence[int], percentile: int) -> int:
@@ -536,10 +728,23 @@ def _behavior_report_from_mapping(payload: Mapping[str, object]) -> BehaviorRepo
         usage_raw = _report_mapping(item.get("usage", {}), "usage")
         facts = dict(_report_mapping(item.get("facts", {}), "facts"))
         cost = item.get("cost_usd")
+        error_kind = str(item.get("error_kind", "") or "")
+        passed = bool(item.get("passed", False))
+        raw_status = str(item.get("status", "") or "")
+        status = _infer_trial_status(
+            raw_status,
+            passed=passed,
+            error_kind=error_kind,
+        )
+        attribution = valid_failure_attribution(
+            item.get("failure_attribution")
+            or _attribution_for_status(status).value
+        )
+        raw_environment = item.get("environment")
         results.append(BehaviorTrialResult(
             case_id=str(item.get("case_id", "") or ""),
             trial=max(1, _report_int(item.get("trial"), "trial")),
-            passed=bool(item.get("passed", False)),
+            passed=passed,
             checks=tuple(checks),
             tools=tuple(tools),
             usage={
@@ -551,7 +756,7 @@ def _behavior_report_from_mapping(payload: Mapping[str, object]) -> BehaviorRepo
             duration_ms=max(0, _report_int(
                 item.get("duration_ms"), "duration_ms")),
             error=str(item.get("error", "") or ""),
-            error_kind=str(item.get("error_kind", "") or ""),
+            error_kind=error_kind,
             workspace_diff=WorkspaceDiff(
                 created=tuple(str(value) for value in _report_sequence(
                     diff.get("created"), "workspace_diff.created")),
@@ -561,6 +766,16 @@ def _behavior_report_from_mapping(payload: Mapping[str, object]) -> BehaviorRepo
                     diff.get("deleted"), "workspace_diff.deleted")),
             ),
             facts=facts,
+            status=status,
+            failure_attribution=attribution,
+            rollout_id=str(item.get("rollout_id", "") or ""),
+            trace_id=str(item.get("trace_id", "") or ""),
+            environment=(
+                RolloutEnvironmentInfo.from_mapping(raw_environment)
+                if isinstance(raw_environment, Mapping) else None
+            ),
+            timings=RolloutTimings.from_mapping(
+                _report_mapping(item.get("timings", {}), "timings")),
         ))
     if any(not result.case_id for result in results):
         raise ValueError("benchmark result 缺少 case_id")

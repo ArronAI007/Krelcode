@@ -89,6 +89,17 @@ class EvaluationRunManifest:
     network_policy: str = ""
     resource_limits: Mapping[str, object] = field(default_factory=dict)
     environment_digest: str = ""
+    environment_template_id: str = ""
+    environment_backend_version: str = ""
+    environment_pool_policy: Mapping[str, object] = field(
+        default_factory=dict)
+    reset_snapshot_id: str = ""
+    reset_snapshot_digest: str = ""
+    fork_parent_snapshot_id: str = ""
+    dependency_lock_digest: str = ""
+    service_versions: Mapping[str, object] = field(default_factory=dict)
+    readiness_probe_version: str = ""
+    max_concurrency: int = 1
     scorer_registry_hash: str = ""
     budget: Mapping[str, object] = field(default_factory=dict)
     trials: int = 1
@@ -122,6 +133,13 @@ class EvaluationRunManifest:
             "sandbox_image_digest",
             "network_policy",
             "environment_digest",
+            "environment_template_id",
+            "environment_backend_version",
+            "reset_snapshot_id",
+            "reset_snapshot_digest",
+            "fork_parent_snapshot_id",
+            "dependency_lock_digest",
+            "readiness_probe_version",
             "scorer_registry_hash",
         ):
             object.__setattr__(
@@ -135,6 +153,18 @@ class EvaluationRunManifest:
             MappingProxyType(dict(self.resource_limits)))
         object.__setattr__(
             self, "budget", MappingProxyType(dict(self.budget)))
+        object.__setattr__(
+            self,
+            "environment_pool_policy",
+            MappingProxyType(dict(self.environment_pool_policy)),
+        )
+        object.__setattr__(
+            self,
+            "service_versions",
+            MappingProxyType(dict(self.service_versions)),
+        )
+        object.__setattr__(
+            self, "max_concurrency", max(1, int(self.max_concurrency)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
         object.__setattr__(
@@ -168,6 +198,16 @@ class EvaluationRunManifest:
             "network_policy": self.network_policy,
             "resource_limits": dict(self.resource_limits),
             "environment_digest": self.environment_digest,
+            "environment_template_id": self.environment_template_id,
+            "environment_backend_version": self.environment_backend_version,
+            "environment_pool_policy": dict(self.environment_pool_policy),
+            "reset_snapshot_id": self.reset_snapshot_id,
+            "reset_snapshot_digest": self.reset_snapshot_digest,
+            "fork_parent_snapshot_id": self.fork_parent_snapshot_id,
+            "dependency_lock_digest": self.dependency_lock_digest,
+            "service_versions": dict(self.service_versions),
+            "readiness_probe_version": self.readiness_probe_version,
+            "max_concurrency": self.max_concurrency,
             "scorer_registry_hash": self.scorer_registry_hash,
             "budget": dict(self.budget),
             "trials": self.trials,

@@ -48,8 +48,13 @@ class BehaviorReportSummary:
     cases: int
     stable_cases: int
     trials: int
+    valid_trials: int
+    invalid_trials: int
     passed_trials: int
     failed_trials: int
+    environment_failures: int
+    provider_failures: int
+    effective_valid_rollouts_per_second: float
     pass_at_k: int
     tool_calls: int
     input_tokens: int
@@ -61,7 +66,10 @@ class BehaviorReportSummary:
 
     @property
     def pass_rate(self) -> float:
-        return self.passed_trials / self.trials if self.trials else 0.0
+        return (
+            self.passed_trials / self.valid_trials
+            if self.valid_trials else 0.0
+        )
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -75,8 +83,14 @@ class BehaviorReportSummary:
             "cases": self.cases,
             "stable_cases": self.stable_cases,
             "trials": self.trials,
+            "valid_trials": self.valid_trials,
+            "invalid_trials": self.invalid_trials,
             "passed_trials": self.passed_trials,
             "failed_trials": self.failed_trials,
+            "environment_failures": self.environment_failures,
+            "provider_failures": self.provider_failures,
+            "effective_valid_rollouts_per_second": (
+                self.effective_valid_rollouts_per_second),
             "pass_at_k": self.pass_at_k,
             "pass_rate": self.pass_rate,
             "tool_calls": self.tool_calls,
@@ -105,7 +119,17 @@ def load_behavior_report_summary(path: Path | str) -> BehaviorReportSummary:
         raise ValueError("不是 live_model_behavior 报告")
     summary = _mapping(raw.get("summary"))
     errors = _mapping(summary.get("errors"))
+    status_counts = _mapping(summary.get("status_counts"))
     profile = _mapping(raw.get("profile"))
+    trials = _integer(summary.get("trials"))
+    valid_trials = (
+        _integer(summary.get("valid_trials"))
+        if "valid_trials" in summary else trials
+    )
+    invalid_trials = (
+        _integer(summary.get("invalid_trials"))
+        if "invalid_trials" in summary else max(0, trials - valid_trials)
+    )
     return BehaviorReportSummary(
         path=str(source),
         schema_version=_integer(raw.get("schema_version")),
@@ -116,9 +140,19 @@ def load_behavior_report_summary(path: Path | str) -> BehaviorReportSummary:
         duration_ms=_integer(raw.get("duration_ms")),
         cases=_integer(summary.get("cases")),
         stable_cases=_integer(summary.get("stable_cases")),
-        trials=_integer(summary.get("trials")),
+        trials=trials,
+        valid_trials=valid_trials,
+        invalid_trials=invalid_trials,
         passed_trials=_integer(summary.get("passed_trials")),
         failed_trials=_integer(summary.get("failed_trials")),
+        environment_failures=_integer(
+            status_counts.get("environment_failed", 0)),
+        provider_failures=_integer(
+            status_counts.get("provider_failed", 0)),
+        effective_valid_rollouts_per_second=(
+            _float(summary.get("effective_valid_rollouts_per_second"))
+            or 0.0
+        ),
         pass_at_k=_integer(summary.get("pass_at_k")),
         tool_calls=_integer(summary.get("tool_calls")),
         input_tokens=_integer(summary.get("input_tokens")),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, replace
 
 from ..contracts.change_admission import (
@@ -42,19 +43,25 @@ async def evaluate_candidate(
     candidate: ChangeCandidate,
     *,
     fixture_ids: tuple[str, ...] = (),
+    max_concurrency: int = 1,
 ) -> tuple[EvaluationReport, ...]:
     """Run the requested behavior fixtures through the production Harness."""
     fixtures = (
         tuple(ports.fixtures.get_fixture(item) for item in fixture_ids)
         if fixture_ids else tuple(ports.fixtures.list_fixtures())
     )
-    reports = []
-    for fixture in fixtures:
-        report = await ports.harness.evaluate(fixture, candidate)
+    semaphore = asyncio.Semaphore(max(1, min(int(max_concurrency), 64)))
+
+    async def evaluate_one(fixture: BehaviorFixture) -> EvaluationReport:
+        async with semaphore:
+            report = await ports.harness.evaluate(fixture, candidate)
         if report.candidate_id != candidate.candidate_id:
             raise ValueError(
                 "EvaluationHarnessPort 返回了其他候选变更的报告")
-        reports.append(report)
+        return report
+
+    reports = list(await asyncio.gather(
+        *(evaluate_one(fixture) for fixture in fixtures)))
     return tuple(reports)
 
 
@@ -73,10 +80,15 @@ async def evaluate_and_admit(
     regressions: tuple[RegressionSet, ...] = (),
     production_outcome_report: OutcomeEvaluationReport | None = None,
     release_policy: ReleasePolicy | None = None,
+    max_concurrency: int = 1,
 ) -> AdmissionDecision:
     """Run production fixtures, aggregate checks, then request admission."""
     reports = await evaluate_candidate(
-        ports, candidate, fixture_ids=fixture_ids)
+        ports,
+        candidate,
+        fixture_ids=fixture_ids,
+        max_concurrency=max_concurrency,
+    )
     checks: list[EvaluationCheck] = []
     for report in reports:
         for check in report.checks:

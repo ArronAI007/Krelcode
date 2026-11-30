@@ -42,6 +42,9 @@ __all__ = [
     "BehaviorReport",
     "BehaviorReportSummary",
     "BehaviorTrialResult",
+    "RolloutEnvironmentInfo",
+    "RolloutStatus",
+    "RolloutTimings",
     "BehaviorFixture",
     "BehaviorFixturePort",
     "BenchmarkPorts",
@@ -187,6 +190,12 @@ def __getattr__(name: str) -> Any:
         from ..contracts.evaluation_control import EvaluationRunManifest
 
         return EvaluationRunManifest
+    if name in {
+        "RolloutEnvironmentInfo", "RolloutStatus", "RolloutTimings",
+    }:
+        from ..contracts import rollout
+
+        return getattr(rollout, name)
     if name == "EvaluationImprovementLoop":
         from . import improvement_loop
 
