@@ -47,11 +47,14 @@ from .memory_models import (
     MemoryIndexSnapshot,
     MemoryClass,
     MemoryDeletionReport,
+    MemoryBoundaryPolicy,
     MemoryKind,
+    MemoryOrigin,
     MemoryMigrationReport,
     MemoryRevisionConflict,
     MemoryReviewState,
     MemoryScope,
+    MemoryStabilityLayer,
     MemoryStoreSnapshot,
     MemoryTopic,
     MemoryType,
@@ -63,6 +66,7 @@ from .memory_models import (
     validate_memory_structure,
 )
 from .memory_storage import MemoryStoreStorageMixin
+from .memory_retrieval import MemoryScoreBreakdown, MemorySearchHit
 from .memory_utils import (
     _ASSERTION_MARKERS,
     _NEGATION_MARKERS,
@@ -152,7 +156,12 @@ __all__ = [
     "MemoryRevisionConflict",
     "MemoryClass",
     "MemoryDeletionReport",
+    "MemoryBoundaryPolicy",
+    "MemoryOrigin",
     "MemoryReviewState",
+    "MemoryScoreBreakdown",
+    "MemorySearchHit",
+    "MemoryStabilityLayer",
     "MemoryStore",
     "memory_lines",
     "sync_memory_fragment",

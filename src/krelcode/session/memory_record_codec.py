@@ -104,6 +104,14 @@ class MemoryStoreRecordMixin(MemoryStoreBase):
                     metadata=metadata,
                     pinned=bool(payload.get("pinned", False)),
                     memory_type=memory_type,
+                    origin=str(
+                        payload.get("origin")
+                        or metadata.get("origin")
+                        or "unspecified"),
+                    stability_layer=str(
+                        payload.get("stability_layer")
+                        or metadata.get("stability_layer")
+                        or "unspecified"),
                     topic=str(payload.get("topic") or "")[:MAX_TOPIC_CHARS],
                     why=why,
                     how_to_apply=how_to_apply,

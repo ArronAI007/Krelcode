@@ -22,7 +22,13 @@ from ..core.events import (
     RunStarted,
 )
 from .memory import MemoryStore
-from .memory_models import MemoryEntry, MemoryKind, MemoryScope
+from .memory_models import (
+    MemoryEntry,
+    MemoryKind,
+    MemoryOrigin,
+    MemoryScope,
+    MemoryStabilityLayer,
+)
 from .memory_utils import memory_digest, memory_texts_conflict
 from ..core.file_lock import InterProcessFileLock
 
@@ -78,6 +84,19 @@ class MemoryDreamProposal:
             "proposed_text": self.proposed_text,
         }, ensure_ascii=False, sort_keys=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def promotion_candidate(self) -> dict[str, object]:
+        return {
+            "candidate_id": self.id,
+            "origin": MemoryOrigin.AGENT_INFERRED.value,
+            "stability_layer": MemoryStabilityLayer.PROJECT_POLICY.value,
+            "target_scope": MemoryScope.PROJECT.value,
+            "requires_human_approval": True,
+            "may_modify_persona": False,
+            "may_modify_user_profile": False,
+            "memory_ids": list(self.memory_ids),
+            "proposed_text": self.proposed_text,
+        }
 
     def as_record(self) -> dict[str, object]:
         return {
@@ -338,6 +357,8 @@ class MemoryDreamCoordinator:
                     scope=MemoryScope.PROJECT,
                     kind=MemoryKind.KNOWLEDGE,
                     memory_type=representative.memory_type,
+                    origin=MemoryOrigin.AGENT_INFERRED,
+                    stability_layer=MemoryStabilityLayer.PROJECT_POLICY,
                     topic=representative.topic,
                     why=representative.why,
                     how_to_apply=representative.how_to_apply,

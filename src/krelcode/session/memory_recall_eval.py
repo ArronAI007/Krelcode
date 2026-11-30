@@ -1,0 +1,251 @@
+"""Deterministic recall evaluation for long-term memory."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Iterable, Mapping, Sequence
+
+from .memory_models import (
+    MemoryOrigin,
+    MemoryScope,
+    MemoryStabilityLayer,
+    MemoryType,
+)
+
+
+@dataclass(frozen=True)
+class MemoryRecallCase:
+    case_id: str
+    query: str
+    expected_ids: tuple[str, ...]
+    forbidden_ids: tuple[str, ...] = ()
+    stale_ids: tuple[str, ...] = ()
+    scopes: tuple[MemoryScope | str, ...] = ()
+    origins: tuple[MemoryOrigin | str, ...] = ()
+    stability_layers: tuple[MemoryStabilityLayer | str, ...] = ()
+    memory_types: tuple[MemoryType | str, ...] = ()
+    limit: int = 8
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "case_id", str(self.case_id or "").strip())
+        object.__setattr__(
+            self, "query", str(self.query or "").strip())
+        if not self.case_id or not self.query:
+            raise ValueError("MemoryRecallCase 缺少 case_id/query")
+        for name in ("expected_ids", "forbidden_ids", "stale_ids"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip() for item in getattr(self, name)
+                    if str(item).strip())),
+            )
+        object.__setattr__(self, "limit", max(1, int(self.limit)))
+
+
+@dataclass(frozen=True)
+class MemoryRecallCaseResult:
+    case_id: str
+    returned_ids: tuple[str, ...]
+    expected_hits: tuple[str, ...]
+    forbidden_hits: tuple[str, ...]
+    stale_hits: tuple[str, ...]
+    recall: float
+    precision: float
+    reciprocal_rank: float
+    latency_ms: float
+    token_estimate: int
+    score_details: tuple[Mapping[str, object], ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "case_id": self.case_id,
+            "returned_ids": list(self.returned_ids),
+            "expected_hits": list(self.expected_hits),
+            "forbidden_hits": list(self.forbidden_hits),
+            "stale_hits": list(self.stale_hits),
+            "recall": self.recall,
+            "precision": self.precision,
+            "reciprocal_rank": self.reciprocal_rank,
+            "latency_ms": self.latency_ms,
+            "token_estimate": self.token_estimate,
+            "score_details": [dict(item) for item in self.score_details],
+        }
+
+
+@dataclass(frozen=True)
+class MemoryRecallEvaluationReport:
+    suite_version: str
+    cases: tuple[MemoryRecallCaseResult, ...]
+    recall: float
+    precision: float
+    contamination_rate: float
+    stale_hit_rate: float
+    mean_reciprocal_rank: float
+    average_latency_ms: float
+    average_token_estimate: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "suite_version": self.suite_version,
+            "cases": [item.to_dict() for item in self.cases],
+            "recall": self.recall,
+            "precision": self.precision,
+            "contamination_rate": self.contamination_rate,
+            "stale_hit_rate": self.stale_hit_rate,
+            "mean_reciprocal_rank": self.mean_reciprocal_rank,
+            "average_latency_ms": self.average_latency_ms,
+            "average_token_estimate": self.average_token_estimate,
+        }
+
+
+@dataclass(frozen=True)
+class MemoryRecallEvaluationSuite:
+    cases: tuple[MemoryRecallCase, ...] = ()
+    version: str = "1"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "cases", tuple(self.cases))
+        object.__setattr__(
+            self, "version", str(self.version or "1").strip())
+        if not self.cases:
+            raise ValueError("MemoryRecallEvaluationSuite 至少需要一个 case")
+
+    @classmethod
+    def from_mapping(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "MemoryRecallEvaluationSuite":
+        cases = raw.get("cases")
+        if not isinstance(cases, list):
+            raise ValueError("Recall Suite 缺少 cases")
+        output: list[MemoryRecallCase] = []
+        for item in cases:
+            if not isinstance(item, Mapping):
+                continue
+            output.append(MemoryRecallCase(
+                case_id=str(item.get("case_id") or ""),
+                query=str(item.get("query") or ""),
+                expected_ids=_strings(item.get("expected_ids")),
+                forbidden_ids=_strings(item.get("forbidden_ids")),
+                stale_ids=_strings(item.get("stale_ids")),
+                scopes=tuple(MemoryScope(str(value)) for value in _strings(
+                    item.get("scopes"))),
+                origins=tuple(MemoryOrigin(str(value)) for value in _strings(
+                    item.get("origins"))),
+                stability_layers=tuple(
+                    MemoryStabilityLayer(str(value))
+                    for value in _strings(item.get("stability_layers"))
+                ),
+                memory_types=tuple(MemoryType(str(value)) for value in _strings(
+                    item.get("memory_types"))),
+                limit=int(str(item.get("limit") or 8)),
+            ))
+        return cls(cases=tuple(output), version=str(raw.get("version") or "1"))
+
+
+def evaluate_memory_recall(
+    store: object,
+    suite: MemoryRecallEvaluationSuite | Iterable[MemoryRecallCase],
+) -> MemoryRecallEvaluationReport:
+    cases = (
+        suite.cases
+        if isinstance(suite, MemoryRecallEvaluationSuite)
+        else tuple(suite)
+    )
+    version = (
+        suite.version
+        if isinstance(suite, MemoryRecallEvaluationSuite) else "inline")
+    search = getattr(store, "search_explained", None)
+    if not callable(search):
+        raise TypeError("Memory Store 不支持 search_explained")
+    results: list[MemoryRecallCaseResult] = []
+    for case in cases:
+        started = time.perf_counter()
+        hits = tuple(search(
+            case.query,
+            limit=case.limit,
+            scopes=case.scopes or None,
+            origins=case.origins,
+            stability_layers=case.stability_layers,
+            memory_types=case.memory_types,
+        ))
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        ids = tuple(hit.entry.id for hit in hits)
+        expected = tuple(item for item in case.expected_ids if item in ids)
+        forbidden = tuple(item for item in case.forbidden_ids if item in ids)
+        stale = tuple(item for item in case.stale_ids if item in ids)
+        reciprocal_rank = 0.0
+        for rank, item in enumerate(ids, 1):
+            if item in case.expected_ids:
+                reciprocal_rank = 1.0 / rank
+                break
+        token_estimate = sum(
+            _token_estimate(hit.entry.text) for hit in hits)
+        results.append(MemoryRecallCaseResult(
+            case_id=case.case_id,
+            returned_ids=ids,
+            expected_hits=expected,
+            forbidden_hits=forbidden,
+            stale_hits=stale,
+            recall=(
+                len(expected) / len(case.expected_ids)
+                if case.expected_ids else 1.0),
+            precision=(len(expected) / len(ids) if ids else 0.0),
+            reciprocal_rank=reciprocal_rank,
+            latency_ms=latency_ms,
+            token_estimate=token_estimate,
+            score_details=tuple(hit.score.to_dict() for hit in hits),
+        ))
+    count = len(results)
+    returned_total = sum(len(item.returned_ids) for item in results)
+    return MemoryRecallEvaluationReport(
+        suite_version=version,
+        cases=tuple(results),
+        recall=sum(item.recall for item in results) / count if count else 0.0,
+        precision=(
+            sum(item.precision for item in results) / count
+            if count else 0.0),
+        contamination_rate=(
+            sum(len(item.forbidden_hits) for item in results)
+            / returned_total if returned_total else 0.0),
+        stale_hit_rate=(
+            sum(len(item.stale_hits) for item in results)
+            / returned_total if returned_total else 0.0),
+        mean_reciprocal_rank=(
+            sum(item.reciprocal_rank for item in results) / count
+            if count else 0.0),
+        average_latency_ms=(
+            sum(item.latency_ms for item in results) / count
+            if count else 0.0),
+        average_token_estimate=(
+            sum(item.token_estimate for item in results) / count
+            if count else 0.0),
+    )
+
+
+def _strings(value: object) -> tuple[str, ...]:
+    values: tuple[object, ...]
+    if isinstance(value, str):
+        values = (value,)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        values = tuple(value)
+    else:
+        values = ()
+    return tuple(dict.fromkeys(
+        text for item in values if (text := str(item).strip())))
+
+
+def _token_estimate(text: str) -> int:
+    return max(1, (len(str(text or "")) + 3) // 4)
+
+
+__all__ = [
+    "MemoryRecallCase",
+    "MemoryRecallCaseResult",
+    "MemoryRecallEvaluationReport",
+    "MemoryRecallEvaluationSuite",
+    "evaluate_memory_recall",
+]

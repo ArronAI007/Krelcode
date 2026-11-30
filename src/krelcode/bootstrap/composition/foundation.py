@@ -40,6 +40,12 @@ from krelcode.safety.policy import ApprovalPolicy, Approver
 from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.session.commands.custom import CustomCommandManager
 from krelcode.session.memory import MemoryStore
+from krelcode.session.memory_retrieval import (
+    LocalBm25MemoryAdapter,
+    LocalEntityRelationMemoryAdapter,
+    LocalTokenVectorMemoryAdapter,
+    MemoryRetrievalAdapters,
+)
 from krelcode.skills import build_skill_tools
 from krelcode.tools.builtin.database_migration import MigrationOptions
 from krelcode.tools.builtin.notebook import NotebookOptions
@@ -155,7 +161,30 @@ async def build_runtime_foundation(
         release_id=prompt_release_setting,
         calibrations=prompt_calibrations,
     )
-    memory_store = MemoryStore(workspace_root, redactor=redactor)
+    memory_config = config.get("memory") or {}
+    if not isinstance(memory_config, dict):
+        memory_config = {}
+    memory_store = MemoryStore(
+        workspace_root,
+        redactor=redactor,
+        retrieval_adapters=MemoryRetrievalAdapters(
+            bm25=(
+                LocalBm25MemoryAdapter()
+                if bool(memory_config.get("bm25_enabled", True))
+                else None
+            ),
+            vector=(
+                LocalTokenVectorMemoryAdapter()
+                if bool(memory_config.get("vector_enabled", False))
+                else None
+            ),
+            relation=(
+                LocalEntityRelationMemoryAdapter()
+                if bool(memory_config.get("relation_enabled", True))
+                else None
+            ),
+        ),
+    )
     base_skill_paths = configured_skill_paths(args, config)
     custom_commands = build_custom_command_manager(config, workspace_root)
     plugin_manager = await _build_plugin_plane(

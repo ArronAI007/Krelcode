@@ -203,6 +203,13 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                 else:
                     self._write_scope(path, (
                         entry for entry in entries if entry.id != target))
+                index = getattr(self, "metadata_index", None)
+                delete_index = getattr(index, "delete", None)
+                if callable(delete_index):
+                    try:
+                        delete_index(target)
+                    except Exception:
+                        pass
                 self._set_revision(
                     current_scope, self.revision(current_scope) + 1)
                 try:

@@ -114,6 +114,12 @@ class MemoryStoreMigrationMixin(MemoryStoreBase):
                 try:
                     shutil.copy2(path, backup_path)
                     self._write_scope(path, ordered)
+                    metadata_index = getattr(
+                        self, "metadata_index", None)
+                    upsert_file = getattr(
+                        metadata_index, "upsert_file", None)
+                    if callable(upsert_file):
+                        upsert_file(path)
                     self._set_revision(
                         normalized_scope, current_revision + 1)
                     if normalized_scope is MemoryScope.PROJECT:

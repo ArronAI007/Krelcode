@@ -48,6 +48,8 @@ max_unlisted_lines = 800
 "storage/project_workspace_store.py" = 1223
 "runtime/execution/task_state_store.py" = 853
 "runtime/environment/pool.py" = 1556
+"session/memory_models.py" = 938
+"session/memory_storage.py" = 895
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 919
 

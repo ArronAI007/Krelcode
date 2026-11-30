@@ -151,7 +151,7 @@ def test_memory_scopes_use_separate_files_and_structured_records(tmp_path):
 
 def test_legacy_project_entries_migrate_on_read(tmp_path):
     store = make_store(tmp_path)
-    store.project_path.parent.mkdir(parents=True)
+    store.project_path.parent.mkdir(parents=True, exist_ok=True)
     store.project_path.write_text(json.dumps({
         "id": "legacy-1",
         "text": "旧格式记忆",

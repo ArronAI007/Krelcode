@@ -31,7 +31,9 @@ from .memory_models import (
     MemoryEntry,
     MemoryClass,
     MemoryKind,
+    MemoryOrigin,
     MemoryScope,
+    MemoryStabilityLayer,
     validate_memory_structure,
 )
 from .memory_utils import memory_texts_conflict
@@ -198,12 +200,22 @@ class AutoMemoryCoordinator:
             candidate.id, conflicts) or candidate
         validate_memory_structure(
             candidate.memory_type, candidate.why, candidate.how_to_apply)
+        origin = (
+            MemoryOrigin.USER_EXPLICIT
+            if candidate.trigger in {
+                "explicit_remember",
+                "user_correction",
+            }
+            else MemoryOrigin.AGENT_INFERRED
+        )
         entry = self.store.add(
             candidate.text,
             scope=MemoryScope.PROJECT,
             kind=MemoryKind.KNOWLEDGE,
             memory_class=candidate.memory_class,
             memory_type=candidate.memory_type,
+            origin=origin,
+            stability_layer=MemoryStabilityLayer.PROJECT_POLICY,
             topic=candidate.topic,
             why=candidate.why,
             how_to_apply=candidate.how_to_apply,

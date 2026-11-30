@@ -16,6 +16,15 @@ from typing import ContextManager, Iterable, List, Mapping, Optional
 from ..core.redact import MASK, SecretRedactor
 from ..core.file_lock import InterProcessFileLock
 from .memory_record_codec import MemoryStoreRecordMixin
+from .memory_metadata_index import LocalMemoryMetadataIndex
+from .memory_retrieval import (
+    LocalBm25MemoryAdapter,
+    LocalEntityRelationMemoryAdapter,
+    MemoryRetrievalAdapters,
+    MemoryScoreBreakdown,
+    MemorySearchHit,
+    score_memory_entry,
+)
 from .memory_models import (
     INJECT_ENTRIES,
     MAX_ENTRIES,
@@ -29,14 +38,20 @@ from .memory_models import (
     MemoryClass,
     MemoryEntry,
     MemoryKind,
+    MemoryBoundaryPolicy,
+    MemoryOrigin,
     MemoryClass,
     MemoryReviewState,
     MemoryReviewState,
     MemoryRevisionConflict,
     MemoryScope,
+    MemoryStabilityLayer,
+    MemoryType,
     MemoryType,
     coerce_memory_kind,
     coerce_memory_class,
+    coerce_memory_origin,
+    coerce_memory_stability_layer,
     coerce_memory_scope,
     coerce_memory_type,
     default_user_memory_path,
@@ -51,6 +66,27 @@ from .memory_utils import (
     sanitize_memory_text,
 )
 
+
+def _adapter_scores(
+    adapter: object | None,
+    query: str,
+    entries: tuple[MemoryEntry, ...],
+) -> Mapping[str, float]:
+    score = getattr(adapter, "score", None)
+    if not callable(score):
+        return {}
+    try:
+        result = score(query, entries)
+    except Exception:
+        return {}
+    if not isinstance(result, Mapping):
+        return {}
+    return {
+        str(key): max(0.0, min(1.0, float(value)))
+        for key, value in result.items()
+    }
+
+
 class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
     """Manage user/project/session memory with common bounds and redaction."""
 
@@ -62,6 +98,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         path: Optional[Path] = None,
         user_path: Optional[Path] = None,
         session_id: Optional[str] = None,
+        metadata_index: LocalMemoryMetadataIndex | None = None,
+        retrieval_adapters: MemoryRetrievalAdapters | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root)
         self.project_path = Path(path) if path is not None else (
@@ -71,6 +109,13 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         self.user_path = (
             Path(user_path).expanduser()
             if user_path is not None else default_user_memory_path())
+        self.metadata_index = metadata_index or LocalMemoryMetadataIndex(
+            self.project_path.parent / "memory-index.sqlite3")
+        self.retrieval_adapters = retrieval_adapters or MemoryRetrievalAdapters(
+            bm25=LocalBm25MemoryAdapter(),
+            vector=None,
+            relation=LocalEntityRelationMemoryAdapter(),
+        )
         self.redactor = redactor
         self.writer_id = f"memory-{uuid.uuid4().hex[:12]}"
         self._session_id: Optional[str] = None
@@ -79,6 +124,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         self._lock = threading.RLock()
         if session_id is not None:
             self.bind_session(session_id)
+        self._ensure_metadata_index()
 
     @property
     def session_id(self) -> Optional[str]:
@@ -113,6 +159,38 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         if self._session_id is None:
             return None
         return self.project_path.parent / "sessions" / f"{self._session_id}.jsonl"
+
+    def _ensure_metadata_index(self) -> None:
+        counts = getattr(self.metadata_index, "counts", None)
+        rebuild = getattr(self.metadata_index, "rebuild_from_files", None)
+        if not callable(counts) or not callable(rebuild):
+            return
+        try:
+            if int(counts().get("total", 0)) > 0:
+                return
+            paths = [self.project_path, self.user_path]
+            sessions = self.project_path.parent / "sessions"
+            if sessions.is_dir():
+                paths.extend(sorted(sessions.glob("*.jsonl")))
+            rebuild(tuple(paths))
+        except Exception:
+            pass
+
+    def _index_entry(self, entry: MemoryEntry) -> None:
+        upsert = getattr(self.metadata_index, "upsert", None)
+        if callable(upsert):
+            try:
+                upsert(entry)
+            except Exception:
+                pass
+
+    def _delete_index_entry(self, entry_id: str) -> None:
+        delete = getattr(self.metadata_index, "delete", None)
+        if callable(delete):
+            try:
+                delete(entry_id)
+            except Exception:
+                pass
 
     def revision(self, scope: MemoryScope | str = MemoryScope.PROJECT) -> int:
         normalized = coerce_memory_scope(scope)
@@ -211,6 +289,12 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             shutil.copyfile(source_path, target_path)
         except OSError:
             return False
+        upsert_file = getattr(self.metadata_index, "upsert_file", None)
+        if callable(upsert_file):
+            try:
+                upsert_file(target_path)
+            except Exception:
+                pass
         return True
 
     def scope_path(self, scope: MemoryScope | str) -> Optional[Path]:
@@ -327,6 +411,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             if len(self._session_entries) > MAX_ENTRIES:
                 self._session_entries = self._bounded_entries(
                     self._session_entries)
+            self._index_entry(entry)
             return
         if not self._safe_scope_path(scope, path):
             raise ValueError("记忆文件路径不安全或为符号链接")
@@ -334,6 +419,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(
                 entry.as_record(), ensure_ascii=False, sort_keys=True) + "\n")
+        self._index_entry(entry)
 
     def add(
         self,
@@ -342,6 +428,9 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         scope: MemoryScope | str = MemoryScope.PROJECT,
         kind: MemoryKind | str = MemoryKind.NOTE,
         memory_type: MemoryType | str = MemoryType.REFERENCE,
+        origin: MemoryOrigin | str = MemoryOrigin.UNSPECIFIED,
+        stability_layer: MemoryStabilityLayer | str = (
+            MemoryStabilityLayer.UNSPECIFIED),
         topic: str = "",
         why: str = "",
         how_to_apply: str = "",
@@ -401,6 +490,16 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 **(safe_metadata if isinstance(safe_metadata, dict) else {}),
                 "promotion_target": "skill",
             }
+        resolved_origin = coerce_memory_origin(origin)
+        resolved_stability = coerce_memory_stability_layer(stability_layer)
+        MemoryBoundaryPolicy.validate(
+            scope=normalized_scope,
+            origin=resolved_origin,
+            stability_layer=resolved_stability,
+            metadata=(
+                safe_metadata
+                if isinstance(safe_metadata, Mapping) else {}),
+        )
         entry = MemoryEntry(
             id=f"{normalized_scope.value}-{uuid.uuid4().hex[:12]}",
             text=safe_text,
@@ -408,6 +507,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             scope=normalized_scope,
             kind=coerce_memory_kind(kind),
             memory_type=normalized_type,
+            origin=resolved_origin,
+            stability_layer=resolved_stability,
             topic=topic,
             why=safe_why,
             how_to_apply=safe_how,
@@ -486,6 +587,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 self._session_entries = updated
             else:
                 self._write_scope(path, updated)
+            self._index_entry(entry)
             self._set_revision(scope, current_revision + 1)
             try:
                 self.refresh_index_views()
@@ -580,28 +682,83 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         *,
         limit: int = 8,
         scopes: Optional[Iterable[MemoryScope | str]] = None,
+        origins: Iterable[MemoryOrigin | str] = (),
+        stability_layers: Iterable[MemoryStabilityLayer | str] = (),
+        memory_types: Iterable[MemoryType | str] = (),
         principal_id: str = "",
         tenant_id: str = "",
         organization_id: str = "",
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        now: float | None = None,
     ) -> tuple[MemoryEntry, ...]:
-        """Rank bounded memory retrieval by query relevance and pin state."""
-        normalized_query = normalize_memory_text(query)
-        terms = [
-            term for term in re.findall(
-                r"[a-z0-9_.:/-]{2,}|[\u4e00-\u9fff]{2,}",
-                normalized_query,
+        return tuple(
+            hit.entry for hit in self.search_explained(
+                query,
+                limit=limit,
+                scopes=scopes,
+                origins=origins,
+                stability_layers=stability_layers,
+                memory_types=memory_types,
+                principal_id=principal_id,
+                tenant_id=tenant_id,
+                organization_id=organization_id,
+                project_id=project_id,
+                session_id=session_id,
+                task_id=task_id,
+                now=now,
             )
-        ]
+        )
+
+    def search_explained(
+        self,
+        query: str,
+        *,
+        limit: int = 8,
+        scopes: Optional[Iterable[MemoryScope | str]] = None,
+        origins: Iterable[MemoryOrigin | str] = (),
+        stability_layers: Iterable[MemoryStabilityLayer | str] = (),
+        memory_types: Iterable[MemoryType | str] = (),
+        principal_id: str = "",
+        tenant_id: str = "",
+        organization_id: str = "",
+        project_id: str = "",
+        session_id: str = "",
+        task_id: str = "",
+        now: float | None = None,
+    ) -> tuple[MemorySearchHit, ...]:
+        """Return ranked memory with an explicit score breakdown."""
+        selected_scopes = self._coerce_scopes(scopes)
+        raw_origins = tuple(
+            coerce_memory_origin(item) for item in origins)
+        raw_layers = tuple(
+            coerce_memory_stability_layer(item) for item in stability_layers)
+        raw_types = tuple(coerce_memory_type(item) for item in memory_types)
         identity_filter = any((
             principal_id, tenant_id, organization_id, project_id,
             session_id, task_id,
         ))
+        index_list = getattr(self.metadata_index, "list", None)
+        if callable(index_list):
+            try:
+                entries = tuple(index_list(
+                    scopes=selected_scopes,
+                    origins=raw_origins,
+                    stability_layers=raw_layers,
+                    limit=1_000_000,
+                ))
+            except Exception:
+                entries = self.list(limit=0, scopes=selected_scopes)
+        else:
+            entries = self.list(limit=0, scopes=selected_scopes)
         entries = tuple(
-            entry for entry in self.list(limit=0, scopes=scopes)
+            entry for entry in entries
             if entry.review_state is not MemoryReviewState.QUARANTINED
+            and (
+                not raw_types
+                or coerce_memory_type(entry.memory_type) in raw_types
+            )
             and (
                 memory_asset_allowed(
                     entry,
@@ -614,41 +771,39 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 ) if identity_filter else memory_asset_active(entry)
             )
         )
-        ranked: list[tuple[bool, float, str, int, MemoryEntry]] = []
-        for index, entry in enumerate(entries):
-            haystack = normalize_memory_text(
-                " ".join((
-                    entry.text,
-                    *entry.tags,
-                    entry.kind_value,
-                    entry.memory_type_value,
-                    MemoryClass(entry.memory_class).value,
-                    entry.topic,
-                    entry.why,
-                    entry.how_to_apply,
-                    entry.applicability,
-                )))
-            score = 0.0
-            if not normalized_query:
-                score = 1.0
-            else:
-                if normalized_query in haystack:
-                    score += 6.0
-                score += sum(2.0 for term in terms if term in haystack)
-            if score <= 0:
-                continue
-            if coerce_memory_kind(entry.kind) is MemoryKind.KNOWLEDGE:
-                score += 0.5
-            if coerce_memory_type(entry.memory_type) in STRUCTURED_MEMORY_TYPES:
-                score += 0.25
-            score += memory_lifecycle_score(entry) * 2.0
-            ranked.append((
-                entry.pinned, score, entry.updated_at, index, entry))
+        adapters = self.retrieval_adapters
+        bm25_scores = _adapter_scores(adapters.bm25, query, entries)
+        vector_scores = _adapter_scores(adapters.vector, query, entries)
+        relation_scores = _adapter_scores(
+            adapters.relation, query, entries)
+        ranked: list[MemorySearchHit] = []
+        for entry in entries:
+            score = score_memory_entry(
+                entry,
+                query=query,
+                bm25_score=bm25_scores.get(entry.id, 0.0),
+                vector_score=vector_scores.get(entry.id, 0.0),
+                relation_score=relation_scores.get(entry.id, 0.0),
+                now=now,
+            )
+            if query:
+                relevance = (
+                    score.lexical_score
+                    + score.bm25_score
+                    + score.vector_score
+                    + score.relation_score
+                )
+                if relevance <= 0:
+                    continue
+            ranked.append(MemorySearchHit(entry=entry, score=score))
         ranked.sort(
-            key=lambda item: (item[0], item[1], item[2], item[3]),
+            key=lambda hit: (
+                hit.score.final_score,
+                hit.entry.updated_at,
+            ),
             reverse=True,
         )
-        limited = [item[4] for item in ranked]
+        limited = ranked
         if limit > 0:
             limited = limited[:limit]
         return tuple(limited)
@@ -686,9 +841,13 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             return
         if count <= MAX_ENTRIES:
             return
-        entries = self._bounded_entries(
-            self.list(limit=0, scopes=(scope,)))
+        original = self.list(limit=0, scopes=(scope,))
+        entries = self._bounded_entries(original)
         self._write_scope(path, entries)
+        retained = {entry.id for entry in entries}
+        for entry in original:
+            if entry.id not in retained:
+                self._delete_index_entry(entry.id)
 
     @staticmethod
     def _bounded_entries(entries: Iterable[MemoryEntry]) -> List[MemoryEntry]:

@@ -288,7 +288,7 @@ def test_rule_files_reject_oversized_corrupt_and_permission_errors(
 
 def test_memory_corruption_is_skipped_and_symlink_scope_is_rejected(tmp_path):
     store = make_memory(tmp_path)
-    store.project_path.parent.mkdir(parents=True)
+    store.project_path.parent.mkdir(parents=True, exist_ok=True)
     valid = {
         "id": "valid",
         "text": "stable project fact",

@@ -60,6 +60,25 @@ class MemoryScope(str, Enum):
     SESSION = "session"
 
 
+class MemoryOrigin(str, Enum):
+    UNSPECIFIED = "unspecified"
+    USER_EXPLICIT = "user_explicit"
+    AGENT_INFERRED = "agent_inferred"
+    BUSINESS_FACT = "business_fact"
+    SYSTEM_IMPORT = "system_import"
+
+
+class MemoryStabilityLayer(str, Enum):
+    UNSPECIFIED = "unspecified"
+    PROFILE = "profile"
+    PROJECT_POLICY = "project_policy"
+    EVENT_PREFERENCE = "event_preference"
+
+
+class MemoryBoundaryViolation(ValueError):
+    pass
+
+
 class MemoryKind(str, Enum):
     """Stable semantic class used by later retrieval/ranking stages."""
 
@@ -118,6 +137,142 @@ MEMORY_SCOPE_ORDER = (
     MemoryScope.PROJECT,
     MemoryScope.SESSION,
 )
+
+
+def coerce_memory_origin(value: MemoryOrigin | str | None) -> MemoryOrigin:
+    if isinstance(value, MemoryOrigin):
+        return value
+    normalized = str(
+        value or MemoryOrigin.UNSPECIFIED.value).strip().lower()
+    aliases = {
+        "explicit": MemoryOrigin.USER_EXPLICIT,
+        "user": MemoryOrigin.USER_EXPLICIT,
+        "inferred": MemoryOrigin.AGENT_INFERRED,
+        "business": MemoryOrigin.BUSINESS_FACT,
+        "import": MemoryOrigin.SYSTEM_IMPORT,
+    }
+    try:
+        return MemoryOrigin(aliases.get(normalized, normalized))
+    except ValueError as exc:
+        raise ValueError(f"未知 MemoryOrigin {value!r}") from exc
+
+
+def coerce_memory_stability_layer(
+    value: MemoryStabilityLayer | str | None,
+) -> MemoryStabilityLayer:
+    if isinstance(value, MemoryStabilityLayer):
+        return value
+    normalized = str(
+        value or MemoryStabilityLayer.UNSPECIFIED.value).strip().lower()
+    aliases = {
+        "user_profile": MemoryStabilityLayer.PROFILE,
+        "policy": MemoryStabilityLayer.PROJECT_POLICY,
+        "project": MemoryStabilityLayer.PROJECT_POLICY,
+        "event": MemoryStabilityLayer.EVENT_PREFERENCE,
+        "preference": MemoryStabilityLayer.EVENT_PREFERENCE,
+    }
+    try:
+        return MemoryStabilityLayer(
+            aliases.get(normalized, normalized))
+    except ValueError as exc:
+        raise ValueError(f"未知 MemoryStabilityLayer {value!r}") from exc
+
+
+def infer_memory_origin(
+    *,
+    source: str,
+    metadata: Mapping[str, object] | None = None,
+    explicit: MemoryOrigin | str | None = None,
+) -> MemoryOrigin:
+    if explicit is not None:
+        return coerce_memory_origin(explicit)
+    configured = (metadata or {}).get("origin")
+    if configured:
+        return coerce_memory_origin(str(configured))
+    normalized = str(source or "").strip().lower()
+    if normalized.startswith("auto-memory") or normalized in {
+        "auto-dream", "agent-inference",
+    }:
+        return MemoryOrigin.AGENT_INFERRED
+    if normalized.startswith(("business", "external")):
+        return MemoryOrigin.BUSINESS_FACT
+    if normalized.startswith(("import", "migration")):
+        return MemoryOrigin.SYSTEM_IMPORT
+    if normalized in {"manual", "user", "explicit"}:
+        return MemoryOrigin.USER_EXPLICIT
+    return MemoryOrigin.UNSPECIFIED
+
+
+def infer_memory_stability_layer(
+    *,
+    scope: MemoryScope | str,
+    memory_type: MemoryType | str,
+    memory_class: MemoryClass | str,
+    metadata: Mapping[str, object] | None = None,
+    explicit: MemoryStabilityLayer | str | None = None,
+) -> MemoryStabilityLayer:
+    if explicit is not None:
+        return coerce_memory_stability_layer(explicit)
+    configured = (metadata or {}).get("stability_layer")
+    if configured:
+        return coerce_memory_stability_layer(str(configured))
+    normalized_scope = coerce_memory_scope(scope)
+    normalized_type = coerce_memory_type(memory_type)
+    normalized_class = coerce_memory_class(memory_class)
+    if normalized_class is MemoryClass.PROCEDURAL:
+        return MemoryStabilityLayer.PROJECT_POLICY
+    if (
+        normalized_scope is MemoryScope.USER
+        and normalized_type is MemoryType.USER
+    ):
+        return MemoryStabilityLayer.PROFILE
+    if (
+        normalized_scope is MemoryScope.PROJECT
+    ):
+        return MemoryStabilityLayer.PROJECT_POLICY
+    return MemoryStabilityLayer.EVENT_PREFERENCE
+
+
+class MemoryBoundaryPolicy:
+    """Keep Persona configuration outside empirical memory."""
+
+    @staticmethod
+    def validate(
+        *,
+        scope: MemoryScope | str,
+        origin: MemoryOrigin | str,
+        stability_layer: MemoryStabilityLayer | str,
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
+        normalized_scope = coerce_memory_scope(scope)
+        normalized_origin = coerce_memory_origin(origin)
+        layer = coerce_memory_stability_layer(stability_layer)
+        raw_metadata = dict(metadata or {})
+        forbidden = {
+            str(raw_metadata.get("memory_stability_layer") or "").lower(),
+            str(raw_metadata.get("stability_layer") or "").lower(),
+            str(raw_metadata.get("memory_origin") or "").lower(),
+            str(raw_metadata.get("origin") or "").lower(),
+        }
+        if "persona" in forbidden:
+            raise MemoryBoundaryViolation(
+                "Persona 必须由 Prompt/Agent 配置治理，不能写入 Memory")
+        if layer is MemoryStabilityLayer.PROFILE and (
+            normalized_scope is not MemoryScope.USER
+        ):
+            raise MemoryBoundaryViolation(
+                "Profile Memory 必须使用 user scope")
+        if layer is MemoryStabilityLayer.PROJECT_POLICY and (
+            normalized_scope is not MemoryScope.PROJECT
+        ):
+            raise MemoryBoundaryViolation(
+                "Project Policy Memory 必须使用 project scope")
+        if (
+            normalized_origin is MemoryOrigin.BUSINESS_FACT
+            and layer is MemoryStabilityLayer.PROFILE
+        ):
+            raise MemoryBoundaryViolation(
+                "Business Fact 不能直接写入用户 Profile")
 SCOPE_LABELS = {
     MemoryScope.USER: "用户",
     MemoryScope.PROJECT: "项目",
@@ -257,6 +412,9 @@ class MemoryEntry:
     metadata: Mapping[str, object] = field(default_factory=dict)
     pinned: bool = False
     memory_type: MemoryType | str = MemoryType.REFERENCE
+    origin: MemoryOrigin | str = MemoryOrigin.UNSPECIFIED
+    stability_layer: MemoryStabilityLayer | str = (
+        MemoryStabilityLayer.UNSPECIFIED)
     topic: str = ""
     why: str = ""
     how_to_apply: str = ""
@@ -311,6 +469,42 @@ class MemoryEntry:
         object.__setattr__(self, "metadata", metadata)
         object.__setattr__(self, "pinned", bool(self.pinned))
         object.__setattr__(self, "memory_type", memory_type)
+        object.__setattr__(
+            self,
+            "origin",
+            infer_memory_origin(
+                source=self.source,
+                metadata=metadata,
+                explicit=(
+                    self.origin
+                    if coerce_memory_origin(self.origin)
+                    is not MemoryOrigin.UNSPECIFIED
+                    else None
+                ),
+            ),
+        )
+        object.__setattr__(
+            self,
+            "stability_layer",
+            infer_memory_stability_layer(
+                scope=scope,
+                memory_type=memory_type,
+                memory_class=self.memory_class,
+                metadata=metadata,
+                explicit=(
+                    self.stability_layer
+                    if coerce_memory_stability_layer(self.stability_layer)
+                    is not MemoryStabilityLayer.UNSPECIFIED
+                    else None
+                ),
+            ),
+        )
+        MemoryBoundaryPolicy.validate(
+            scope=scope,
+            origin=self.origin,
+            stability_layer=self.stability_layer,
+            metadata=metadata,
+        )
         object.__setattr__(
             self, "topic", " ".join(str(self.topic or "").split())[:MAX_TOPIC_CHARS])
         object.__setattr__(self, "why", why)
@@ -443,6 +637,9 @@ class MemoryEntry:
             "metadata": dict(self.metadata),
             "pinned": self.pinned,
             "memory_type": self.memory_type_value,
+            "origin": MemoryOrigin(self.origin).value,
+            "stability_layer": MemoryStabilityLayer(
+                self.stability_layer).value,
             "topic": self.topic,
             "why": self.why,
             "how_to_apply": self.how_to_apply,
@@ -711,6 +908,9 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
                 if hasattr(entry.memory_class, "value")
                 else str(entry.memory_class)
             ),
+            "memory_origin": MemoryOrigin(entry.origin).value,
+            "memory_stability_layer": MemoryStabilityLayer(
+                entry.stability_layer).value,
             "confidence": entry.confidence,
         },
     )
