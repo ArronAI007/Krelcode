@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, Optional
 
 from ...contracts.artifact import ArtifactRef, ArtifactStorePort
 from ...contracts.credentials import CredentialBrokerPort
@@ -76,6 +76,7 @@ class EnvironmentLifecycleDriver:
         load_profile: EnvironmentLoadProfile | str = (
             EnvironmentLoadProfile.TOOL_EXECUTION),
         restore_snapshot: Optional[EnvironmentSnapshotRef] = None,
+        metadata: Optional[Mapping[str, object]] = None,
     ) -> EnvironmentLease:
         strategy = EnvironmentDeploymentMode(deployment_mode)
         profile = EnvironmentLoadProfile(load_profile)
@@ -99,8 +100,19 @@ class EnvironmentLifecycleDriver:
             metadata={
                 "deployment_mode": strategy.value,
                 "skip_snapshot_on_start": restore_snapshot is not None,
+                **dict(metadata or {}),
             },
         ))
+        trace_detail = {
+            key: (metadata or {}).get(key)
+            for key in (
+                "template_id", "template_version", "template_digest",
+                "dependency_lock_digest", "base_snapshot_id",
+                "base_snapshot_digest", "reset_generation",
+                "reuse_ticket",
+            )
+            if (metadata or {}).get(key) not in (None, "")
+        }
         await self.events.emit_async(
             environment_id=instance.instance_id,
             action="create",
@@ -109,6 +121,7 @@ class EnvironmentLifecycleDriver:
             session_id=session_id,
             contract_digest=instance.contract_digest,
             backend=instance.backend,
+            detail=trace_detail,
         )
         if restore_snapshot is not None:
             if restore_snapshot.contract_digest != instance.contract_digest:
@@ -130,6 +143,7 @@ class EnvironmentLifecycleDriver:
                 detail={
                     "snapshot_id": restore_snapshot.snapshot_id,
                     "workspace_digest": restore_snapshot.workspace_digest,
+                    **trace_detail,
                 },
             )
         instance = await self.provisioner.prepare(instance.instance_id)
@@ -141,6 +155,7 @@ class EnvironmentLifecycleDriver:
             session_id=session_id,
             contract_digest=instance.contract_digest,
             backend=instance.backend,
+            detail=trace_detail,
         )
         try:
             await self.bind_environment(instance)
@@ -212,6 +227,7 @@ class EnvironmentLifecycleDriver:
         *,
         success: bool,
         actor: str = "",
+        cleanup_evidence: Optional[Mapping[str, object]] = None,
     ) -> EnvironmentCompletion:
         instance = self.provisioner.inspect(lease.instance.instance_id)
         artifacts: tuple[ArtifactRef, ...] = ()
@@ -325,13 +341,17 @@ class EnvironmentLifecycleDriver:
                 backend=instance.backend,
                 detail={"snapshot_id": snapshot_id},
             )
-        await self.close_environment_resources(
+        closed_resources = await self.close_environment_resources(
             instance.instance_id,
             task_id=lease.task_id,
             session_id=lease.session_id,
             contract_digest=instance.contract_digest,
             backend=instance.backend,
             state=EnvironmentState(instance.state).value,
+        )
+        cleanup_errors = (
+            list(self.resources.last_errors)
+            if self.resources is not None else []
         )
         cleanup = (
             lease.contract.cleanup.on_success
@@ -355,7 +375,12 @@ class EnvironmentLifecycleDriver:
                 backend=instance.backend,
                 detail={"success": success},
             )
-        self._revoke_credentials(instance.instance_id)
+        secrets_revoked = self._revoke_credentials(instance.instance_id)
+        evidence = dict(cleanup_evidence or {})
+        workspace_manifest_valid = (
+            bool(workspace_verification.get("allowed"))
+            if lease.contract.workspace.enabled else True
+        )
         return EnvironmentCompletion(
             lease_id=lease.lease_id,
             environment_id=instance.instance_id,
@@ -368,22 +393,39 @@ class EnvironmentLifecycleDriver:
             workspace_manifest_id=workspace_manifest_id,
             workspace_manifest_path=workspace_manifest_path,
             workspace_verification=workspace_verification,
+            cleanup_evidence={
+                **evidence,
+                "processes_closed": not cleanup_errors,
+                "closed_resources": list(closed_resources),
+                "secrets_revoked": secrets_revoked,
+                "artifacts_transferred": True,
+                "external_state_reset": bool(
+                    evidence.get("external_state_reset", False)),
+                "workspace_manifest_valid": workspace_manifest_valid,
+                "readiness_passed": bool(
+                    evidence.get("readiness_passed", False)),
+                "workspace_reset_digest": str(
+                    evidence.get("workspace_reset_digest") or ""),
+                "cleanup_errors": cleanup_errors,
+            },
         )
 
-    def _revoke_credentials(self, environment_id: str) -> None:
+    def _revoke_credentials(self, environment_id: str) -> bool:
+        success = True
         revoke_environment = getattr(
             self.credential_broker, "revoke_environment", None)
         if callable(revoke_environment):
             try:
                 revoke_environment(environment_id)
             except Exception:
-                pass
+                success = False
         revoke = getattr(self.credential_broker, "revoke_expired", None)
         if callable(revoke):
             try:
                 revoke()
             except Exception:
-                pass
+                success = False
+        return success
 
 
 __all__ = [

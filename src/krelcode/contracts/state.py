@@ -418,6 +418,12 @@ def _task_state_to_dict(state: RuntimeTaskState) -> dict[str, object]:
         "fence_token": state.fence_token,
         "worker_id": state.worker_id,
         "heartbeat_at": state.heartbeat_at,
+        "environment_template_id": state.environment_template_id,
+        "environment_template_version": state.environment_template_version,
+        "environment_template_digest": state.environment_template_digest,
+        "dependency_lock_digest": state.dependency_lock_digest,
+        "base_snapshot_id": state.base_snapshot_id,
+        "reset_generation": state.reset_generation,
     }
 
 
@@ -431,6 +437,12 @@ def _state_ref_to_dict(state_ref: RuntimeStateRef) -> dict[str, object]:
         "workspace_id": state_ref.workspace_id,
         "execution_epoch": state_ref.execution_epoch,
         "fence_token": state_ref.fence_token,
+        "environment_template_id": state_ref.environment_template_id,
+        "environment_template_version": state_ref.environment_template_version,
+        "environment_template_digest": state_ref.environment_template_digest,
+        "dependency_lock_digest": state_ref.dependency_lock_digest,
+        "base_snapshot_id": state_ref.base_snapshot_id,
+        "reset_generation": state_ref.reset_generation,
         "checkpoint": (
             _checkpoint_to_dict(state_ref.checkpoint)
             if state_ref.checkpoint is not None else None
@@ -540,6 +552,16 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
         fence_token=str(raw.get("fence_token") or ""),
         worker_id=str(raw.get("worker_id") or ""),
         heartbeat_at=_float_value(raw.get("heartbeat_at"), 0.0),
+        environment_template_id=str(
+            raw.get("environment_template_id") or ""),
+        environment_template_version=str(
+            raw.get("environment_template_version") or ""),
+        environment_template_digest=str(
+            raw.get("environment_template_digest") or ""),
+        dependency_lock_digest=str(
+            raw.get("dependency_lock_digest") or ""),
+        base_snapshot_id=str(raw.get("base_snapshot_id") or ""),
+        reset_generation=_int_value(raw.get("reset_generation"), 0),
     )
 
 
@@ -556,6 +578,16 @@ def _state_ref_from_mapping(raw: object) -> Optional[RuntimeStateRef]:
         workspace_id=str(raw.get("workspace_id") or ""),
         execution_epoch=_int_value(raw.get("execution_epoch"), 0),
         fence_token=str(raw.get("fence_token") or ""),
+        environment_template_id=str(
+            raw.get("environment_template_id") or ""),
+        environment_template_version=str(
+            raw.get("environment_template_version") or ""),
+        environment_template_digest=str(
+            raw.get("environment_template_digest") or ""),
+        dependency_lock_digest=str(
+            raw.get("dependency_lock_digest") or ""),
+        base_snapshot_id=str(raw.get("base_snapshot_id") or ""),
+        reset_generation=_int_value(raw.get("reset_generation"), 0),
     )
 
 

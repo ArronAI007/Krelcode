@@ -30,6 +30,7 @@ from ..contracts.environment_reset import (
     ExternalStateResetPort,
     ExternalStateResetResult,
 )
+from ..contracts.environment_reuse import EnvironmentReuseTicket
 from ..contracts.environment_template import EnvironmentTemplateManifest
 from ..contracts.evaluation_bundle import (
     EvaluationEvidenceBundle,
@@ -227,6 +228,9 @@ class BehaviorBenchmarkRunner:
         experiment_arm: str = "",
         ablation_dimension: str = "",
         paired_case_id: str = "",
+        reuse_ticket_provider: Callable[
+            [str, str], EnvironmentReuseTicket
+        ] | None = None,
     ) -> None:
         self.provider_factory = provider_factory
         self.cases = tuple(cases or BEHAVIOR_CASES)
@@ -282,6 +286,11 @@ class BehaviorBenchmarkRunner:
         if environment_pool is not None and environment_contract is None:
             raise ValueError(
                 "配置 environment_pool 时必须提供 environment_contract")
+        if reuse_ticket_provider is not None and (
+            environment_pool is None or environment_template is None
+        ):
+            raise ValueError(
+                "复用 Ticket 需要 environment_pool 与 environment_template")
         self.evaluation_bundle = evaluation_bundle
         self.evaluation_bundle_root = (
             Path(evaluation_bundle_root).resolve()
@@ -295,6 +304,7 @@ class BehaviorBenchmarkRunner:
         self.experiment_arm = str(experiment_arm or "").strip()
         self.ablation_dimension = str(ablation_dimension or "").strip()
         self.paired_case_id = str(paired_case_id or "").strip()
+        self.reuse_ticket_provider = reuse_ticket_provider
         if evaluation_bundle is not None and self.evaluation_bundle_root is None:
             raise ValueError(
                 "配置 evaluation_bundle 时必须提供 evaluation_bundle_root")
@@ -580,8 +590,16 @@ class BehaviorBenchmarkRunner:
             workspace.mkdir(parents=True)
             environment = RolloutEnvironmentInfo(
                 template_id=self.environment_template_id or "temporary",
+                template_version=self.environment_template_version,
+                template_digest=self.environment_template_digest,
                 backend="local-temp",
                 readiness_passed=True,
+                base_snapshot_id=(
+                    self.evaluation_snapshot.snapshot_id
+                    if self.evaluation_snapshot is not None else ""),
+                base_snapshot_digest=(
+                    self.evaluation_snapshot.workspace_digest
+                    if self.evaluation_snapshot is not None else ""),
                 metadata={"managed_instructions": ".krelcode/managed/AGENTS.md"},
             )
             result = await self._run_agent_trial(
@@ -616,23 +634,41 @@ class BehaviorBenchmarkRunner:
         result: BehaviorTrialResult | None = None
         acquire_started = time.monotonic()
         try:
-            lease = await self.environment_pool.acquire(
-                self.environment_contract,
-                task_id=rollout_id,
-                session_id=f"behavior:{self.suite_name}",
-                restore_snapshot=self.evaluation_snapshot,
-                load_profile=EnvironmentLoadProfile.EVALUATION_TRIAL,
-                workspace_id=(
-                    self.environment_workspace_id
-                    or f"evaluation:{self.suite_name}:{case.id}"
-                ),
-            )
+            if (
+                self.reuse_ticket_provider is not None
+                and self.environment_template is not None
+            ):
+                ticket = self.reuse_ticket_provider(rollout_id, case.id)
+                lease = await self.environment_pool.acquire_template(
+                    self.environment_template,
+                    ticket,
+                    restore_snapshot=self.evaluation_snapshot,
+                    load_profile=EnvironmentLoadProfile.EVALUATION_TRIAL,
+                )
+            else:
+                lease = await self.environment_pool.acquire(
+                    self.environment_contract,
+                    task_id=rollout_id,
+                    session_id=f"behavior:{self.suite_name}",
+                    restore_snapshot=self.evaluation_snapshot,
+                    load_profile=EnvironmentLoadProfile.EVALUATION_TRIAL,
+                    workspace_id=(
+                        self.environment_workspace_id
+                        or f"evaluation:{self.suite_name}:{case.id}"
+                    ),
+                )
             acquire_ms = _elapsed_ms(acquire_started)
             environment = RolloutEnvironmentInfo(
                 template_id=(
                     self.environment_template_id
                     or str(self.environment_contract.metadata.get(
                         "template", ""))),
+                template_version=str(
+                    lease.metadata.get("template_version") or ""),
+                template_digest=str(
+                    lease.metadata.get("template_digest") or ""),
+                dependency_lock_digest=str(
+                    lease.metadata.get("dependency_lock_digest") or ""),
                 backend=lease.instance.backend,
                 contract_digest=lease.instance.contract_digest,
                 environment_id=lease.instance.instance_id,
@@ -645,6 +681,12 @@ class BehaviorBenchmarkRunner:
                 reset_snapshot_id=(
                     self.evaluation_snapshot.snapshot_id
                     if self.evaluation_snapshot is not None else ""),
+                base_snapshot_id=str(
+                    lease.metadata.get("base_snapshot_id") or ""),
+                base_snapshot_digest=str(
+                    lease.metadata.get("base_snapshot_digest") or ""),
+                reset_generation=int(str(
+                    lease.metadata.get("reset_generation") or 0)),
                 reused=bool(lease.metadata.get("pool_reuse")),
                 resource_limits=(
                     self.environment_contract.resources.to_dict()),
@@ -681,6 +723,16 @@ class BehaviorBenchmarkRunner:
                             self.keep_environment_for_reuse
                             and self.evaluation_snapshot is not None
                         ),
+                        reset_snapshot=(
+                            self.evaluation_snapshot
+                            if self.keep_environment_for_reuse else None
+                        ),
+                        cleanup_evidence={
+                            "external_state_reset": True,
+                            "readiness_passed": bool(
+                                result and result.environment
+                                and result.environment.readiness_passed),
+                        },
                     )
                 except Exception as exc:
                     result = _failure_result(

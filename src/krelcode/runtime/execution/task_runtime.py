@@ -223,15 +223,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             self._trace_runtime_event(
                 task_id,
                 "execution_fence_acquired",
-                {
-                    "workspace_id": self._states[task_id].workspace_id,
-                    "execution_epoch": self._states[task_id].execution_epoch,
-                    "fence_token": self._states[task_id].fence_token,
-                    "lease_id": (
-                        queued_state.lease.lease_id
-                        if queued_state.lease is not None else ""),
-                    "worker_id": self.owner,
-                },
+                self._fence_trace_payload(queued_state),
             )
         self._ensure_heartbeat()
         if persisted:
@@ -628,6 +620,14 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     workspace_id=state.workspace_id,
                     execution_epoch=state.execution_epoch,
                     fence_token=state.fence_token,
+                    environment_template_id=state.environment_template_id,
+                    environment_template_version=(
+                        state.environment_template_version),
+                    environment_template_digest=(
+                        state.environment_template_digest),
+                    dependency_lock_digest=state.dependency_lock_digest,
+                    base_snapshot_id=state.base_snapshot_id,
+                    reset_generation=state.reset_generation,
                 )
                 try:
                     timeout = self._remaining_timeout(state)
@@ -805,6 +805,12 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             fence_token=lease.fence_token,
             worker_id=self.owner,
             heartbeat_at=lease.heartbeat_at,
+            environment_template_id=task.environment_template_id,
+            environment_template_version=task.environment_template_version,
+            environment_template_digest=task.environment_template_digest,
+            dependency_lock_digest=task.dependency_lock_digest,
+            base_snapshot_id=task.base_snapshot_id,
+            reset_generation=task.reset_generation,
             updated_at=now,
         )
 
@@ -1142,6 +1148,14 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             "heartbeat_at": state.heartbeat_at,
             "lease_expires_at": (
                 state.lease.expires_at if state.lease else 0.0),
+            "environment_template_id": state.environment_template_id,
+            "environment_template_version": (
+                state.environment_template_version),
+            "environment_template_digest": (
+                state.environment_template_digest),
+            "dependency_lock_digest": state.dependency_lock_digest,
+            "base_snapshot_id": state.base_snapshot_id,
+            "reset_generation": state.reset_generation,
         }
 
     def _trace_runtime_event(

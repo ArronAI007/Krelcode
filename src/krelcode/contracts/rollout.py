@@ -8,12 +8,16 @@ from types import MappingProxyType
 from typing import Mapping, Protocol
 
 from .environment import EnvironmentSnapshotRef
+from .environment_dependency import DependencyDelta
 from .environment_models import EnvironmentContract
+from .environment_reuse import EnvironmentReuseTicket
 from .environment_runtime import (
     EnvironmentLease,
     EnvironmentLoadProfile,
     EnvironmentPoolMetrics,
+    ResetMode,
 )
+from .environment_template import EnvironmentTemplateManifest
 
 
 class RolloutStatus(str, Enum):
@@ -217,6 +221,9 @@ class RolloutFailureInfo:
 @dataclass(frozen=True)
 class RolloutEnvironmentInfo:
     template_id: str = ""
+    template_version: str = ""
+    template_digest: str = ""
+    dependency_lock_digest: str = ""
     backend: str = ""
     contract_digest: str = ""
     environment_id: str = ""
@@ -224,6 +231,9 @@ class RolloutEnvironmentInfo:
     workspace_id: str = ""
     snapshot_id: str = ""
     reset_snapshot_id: str = ""
+    base_snapshot_id: str = ""
+    base_snapshot_digest: str = ""
+    reset_generation: int = 0
     reused: bool = False
     readiness_passed: bool = False
     resource_limits: Mapping[str, object] = field(default_factory=dict)
@@ -233,12 +243,16 @@ class RolloutEnvironmentInfo:
         for name in (
             "template_id", "backend", "contract_digest", "environment_id",
             "lease_id", "workspace_id", "snapshot_id", "reset_snapshot_id",
+            "template_version", "template_digest", "base_snapshot_id",
+            "base_snapshot_digest", "dependency_lock_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(self, "reused", bool(self.reused))
         object.__setattr__(
             self, "readiness_passed", bool(self.readiness_passed))
+        object.__setattr__(
+            self, "reset_generation", max(0, int(self.reset_generation)))
         object.__setattr__(
             self, "resource_limits",
             MappingProxyType(dict(self.resource_limits)),
@@ -249,6 +263,9 @@ class RolloutEnvironmentInfo:
     def to_dict(self) -> dict[str, object]:
         return {
             "template_id": self.template_id,
+            "template_version": self.template_version,
+            "template_digest": self.template_digest,
+            "dependency_lock_digest": self.dependency_lock_digest,
             "backend": self.backend,
             "contract_digest": self.contract_digest,
             "environment_id": self.environment_id,
@@ -256,6 +273,9 @@ class RolloutEnvironmentInfo:
             "workspace_id": self.workspace_id,
             "snapshot_id": self.snapshot_id,
             "reset_snapshot_id": self.reset_snapshot_id,
+            "base_snapshot_id": self.base_snapshot_id,
+            "base_snapshot_digest": self.base_snapshot_digest,
+            "reset_generation": self.reset_generation,
             "reused": self.reused,
             "readiness_passed": self.readiness_passed,
             "resource_limits": dict(self.resource_limits),
@@ -267,6 +287,10 @@ class RolloutEnvironmentInfo:
         value = raw if isinstance(raw, Mapping) else {}
         return cls(
             template_id=str(value.get("template_id") or ""),
+            template_version=str(value.get("template_version") or ""),
+            template_digest=str(value.get("template_digest") or ""),
+            dependency_lock_digest=str(
+                value.get("dependency_lock_digest") or ""),
             backend=str(value.get("backend") or ""),
             contract_digest=str(value.get("contract_digest") or ""),
             environment_id=str(value.get("environment_id") or ""),
@@ -274,6 +298,10 @@ class RolloutEnvironmentInfo:
             workspace_id=str(value.get("workspace_id") or ""),
             snapshot_id=str(value.get("snapshot_id") or ""),
             reset_snapshot_id=str(value.get("reset_snapshot_id") or ""),
+            base_snapshot_id=str(value.get("base_snapshot_id") or ""),
+            base_snapshot_digest=str(
+                value.get("base_snapshot_digest") or ""),
+            reset_generation=int(str(value.get("reset_generation") or 0)),
             reused=bool(value.get("reused", False)),
             readiness_passed=bool(value.get("readiness_passed", False)),
             resource_limits=_mapping(value.get("resource_limits")),
@@ -291,6 +319,16 @@ class EvaluationEnvironmentPoolPort(Protocol):
         restore_snapshot: EnvironmentSnapshotRef | None = None,
         load_profile: EnvironmentLoadProfile | str = ...,
         workspace_id: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> EnvironmentLease: ...
+
+    async def acquire_template(
+        self,
+        template: EnvironmentTemplateManifest,
+        ticket: EnvironmentReuseTicket,
+        *,
+        restore_snapshot: EnvironmentSnapshotRef | None = None,
+        load_profile: EnvironmentLoadProfile | str = ...,
     ) -> EnvironmentLease: ...
 
     async def release(
@@ -300,6 +338,10 @@ class EvaluationEnvironmentPoolPort(Protocol):
         success: bool,
         actor: str = "",
         keep_for_reuse: bool = False,
+        cleanup_evidence: Mapping[str, object] | None = None,
+        dependency_delta: DependencyDelta | None = None,
+        reset_snapshot: EnvironmentSnapshotRef | None = None,
+        reset_mode: ResetMode | str = ResetMode.SNAPSHOT_RESTORE,
     ) -> object: ...
 
     def metrics_snapshot(self) -> EnvironmentPoolMetrics: ...

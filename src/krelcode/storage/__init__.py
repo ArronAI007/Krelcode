@@ -22,6 +22,7 @@ from .environment_template_store import (
     EnvironmentTemplateRegistryError,
     LocalEnvironmentTemplateRegistry,
 )
+from .dependency_delta_store import LocalDependencyDeltaStore
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
     LocalProjectWorkspaceStore,
@@ -67,6 +68,7 @@ __all__ = [
     "EnvironmentTemplateNotFound",
     "EnvironmentTemplateRegistryError",
     "LocalEnvironmentTemplateRegistry",
+    "LocalDependencyDeltaStore",
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",

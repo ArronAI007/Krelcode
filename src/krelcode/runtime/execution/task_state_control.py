@@ -65,6 +65,12 @@ class TaskStateControlMixin:
             workspace_id=state.workspace_id,
             execution_epoch=state.execution_epoch,
             fence_token=state.fence_token,
+            environment_template_id=state.environment_template_id,
+            environment_template_version=state.environment_template_version,
+            environment_template_digest=state.environment_template_digest,
+            dependency_lock_digest=state.dependency_lock_digest,
+            base_snapshot_id=state.base_snapshot_id,
+            reset_generation=state.reset_generation,
         )
 
     def checkpoint(self, task_id: str) -> RuntimeCheckpointRef | None:

@@ -187,12 +187,18 @@ class EnvironmentCompletion:
     workspace_manifest_path: str = ""
     workspace_verification: Mapping[str, object] = field(
         default_factory=dict)
+    cleanup_evidence: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
             "workspace_verification",
             MappingProxyType(dict(self.workspace_verification)),
+        )
+        object.__setattr__(
+            self,
+            "cleanup_evidence",
+            MappingProxyType(dict(self.cleanup_evidence)),
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -211,6 +217,7 @@ class EnvironmentCompletion:
             "workspace_manifest_id": self.workspace_manifest_id,
             "workspace_manifest_path": self.workspace_manifest_path,
             "workspace_verification": dict(self.workspace_verification),
+            "cleanup_evidence": dict(self.cleanup_evidence),
         }
 
 
@@ -231,6 +238,19 @@ class EnvironmentPoolMetrics:
     snapshot_bytes_created: int = 0
     fork_validation_failures: int = 0
     fork_ms_total: int = 0
+    reuse_attempts: int = 0
+    reuse_rejected_ownership: int = 0
+    reuse_rejected_cleanup: int = 0
+    reuse_rejected_snapshot_mismatch: int = 0
+    reuse_rejected_template_mismatch: int = 0
+    contaminated_reuse_incidents: int = 0
+    cleanup_failures: int = 0
+    reset_failures: int = 0
+    preparation_saved_ms_total: int = 0
+    snapshot_restore_ms_total: int = 0
+    dependency_install_time_saved_ms: int = 0
+    cleanup_cost_ms_total: int = 0
+    contamination_cost_ms_total: int = 0
 
     def __post_init__(self) -> None:
         for name in (
@@ -239,6 +259,15 @@ class EnvironmentPoolMetrics:
             "release_ms_total", "snapshots_created", "snapshots_deleted",
             "snapshot_bytes_created", "fork_validation_failures",
             "fork_ms_total",
+            "reuse_attempts", "reuse_rejected_ownership",
+            "reuse_rejected_cleanup",
+            "reuse_rejected_snapshot_mismatch",
+            "reuse_rejected_template_mismatch",
+            "contaminated_reuse_incidents", "cleanup_failures",
+            "reset_failures", "preparation_saved_ms_total",
+            "snapshot_restore_ms_total",
+            "dependency_install_time_saved_ms",
+            "cleanup_cost_ms_total", "contamination_cost_ms_total",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -274,6 +303,51 @@ class EnvironmentPoolMetrics:
             "snapshot_bytes_created": self.snapshot_bytes_created,
             "fork_validation_failures": self.fork_validation_failures,
             "fork_ms_total": self.fork_ms_total,
+            "reuse_attempts": self.reuse_attempts,
+            "reuse_rejected_ownership": (
+                self.reuse_rejected_ownership),
+            "reuse_rejected_cleanup": self.reuse_rejected_cleanup,
+            "reuse_rejected_snapshot_mismatch": (
+                self.reuse_rejected_snapshot_mismatch),
+            "reuse_rejected_template_mismatch": (
+                self.reuse_rejected_template_mismatch),
+            "contaminated_reuse_incidents": (
+                self.contaminated_reuse_incidents),
+            "cleanup_failures": self.cleanup_failures,
+            "reset_failures": self.reset_failures,
+            "reuse_rejected_rate": (
+                (
+                    self.reuse_rejected_ownership
+                    + self.reuse_rejected_cleanup
+                    + self.reuse_rejected_snapshot_mismatch
+                    + self.reuse_rejected_template_mismatch
+                ) / self.reuse_attempts
+                if self.reuse_attempts else 0.0
+            ),
+            "cleanup_failure_rate": (
+                self.cleanup_failures / self.released
+                if self.released else 0.0
+            ),
+            "reset_failure_rate": (
+                self.reset_failures / (self.resets + self.reset_failures)
+                if self.resets + self.reset_failures else 0.0
+            ),
+            "preparation_saved_ms_total": (
+                self.preparation_saved_ms_total),
+            "snapshot_restore_ms_total": (
+                self.snapshot_restore_ms_total),
+            "dependency_install_time_saved_ms": (
+                self.dependency_install_time_saved_ms),
+            "cleanup_cost_ms_total": self.cleanup_cost_ms_total,
+            "contamination_cost_ms_total": (
+                self.contamination_cost_ms_total),
+            "net_reuse_benefit_ms": (
+                self.preparation_saved_ms_total
+                + self.dependency_install_time_saved_ms
+                - self.snapshot_restore_ms_total
+                - self.cleanup_cost_ms_total
+                - self.contamination_cost_ms_total
+            ),
             "reuse_hit_rate": self.reuse_hit_rate,
             "cold_start_rate": self.cold_start_rate,
             "average_acquire_ms": (
@@ -356,6 +430,7 @@ class EnvironmentLifecyclePort(Protocol):
         deployment_mode: "EnvironmentDeploymentMode | str" = ...,
         load_profile: "EnvironmentLoadProfile | str" = ...,
         restore_snapshot: "EnvironmentSnapshotRef | None" = ...,
+        metadata: "Mapping[str, object] | None" = ...,
     ) -> EnvironmentLease: ...
 
     async def finish(
@@ -364,6 +439,7 @@ class EnvironmentLifecyclePort(Protocol):
         *,
         success: bool,
         actor: str = "",
+        cleanup_evidence: Mapping[str, object] | None = None,
     ) -> EnvironmentCompletion: ...
 
 

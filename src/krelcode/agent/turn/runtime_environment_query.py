@@ -220,6 +220,12 @@ class EnvironmentQueryMixin:
                 restore_snapshot=restore_snapshot,
                 load_profile=EnvironmentLoadProfile.LONG_RUNNING,
                 workspace_id=workspace_id,
+                metadata={
+                    "workspace_id": workspace_id,
+                    "tenant_id": tenant_id,
+                    "principal_id": principal_id,
+                    "project_id": project_id,
+                },
             )
         else:
             lease = await self.environment_lifecycle.start(

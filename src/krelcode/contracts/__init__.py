@@ -4,6 +4,8 @@ from .application import AcceptanceContract, ApplicationRequest, ApplicationRequ
 from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
 from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, ExternalStateResetPort, ExternalStateResetResult
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
+from .environment_reuse import EnvironmentCleanupCertificate, EnvironmentOwnershipPort, EnvironmentReuseTicket
+from .environment_dependency import DependencyDelta, DependencyPromotionCandidate, DependencyPromotionStatus
 from .evaluation_bundle import EvaluationEvidenceBundle, EvaluationSignal, EvaluationSignalBundle, EvaluationValidityGateResult, EvaluationValidityStatus, ProtectedEvaluationAsset, ProtectedEvaluationBundle
 from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
 from .rollout import FailureAttribution, ModelExecutionMetrics, RolloutEnvironmentInfo, RolloutFailureInfo, RolloutFailureStage, RolloutStatus, RolloutTimings
@@ -646,6 +648,12 @@ __all__ = [
     "EnvironmentTemplateManifest",
     "EnvironmentTemplateRegistryPort",
     "EnvironmentTemplateStatus",
+    "EnvironmentCleanupCertificate",
+    "EnvironmentOwnershipPort",
+    "EnvironmentReuseTicket",
+    "DependencyDelta",
+    "DependencyPromotionCandidate",
+    "DependencyPromotionStatus",
     "ExternalResourceKind",
     "ExternalStateResetPolicy",
     "ExternalStateResetPort",

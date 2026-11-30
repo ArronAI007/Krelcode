@@ -189,6 +189,15 @@ class _InlineTaskRuntime:
             sequence=state.sequence,
             updated_at=state.updated_at,
             checkpoint=state.checkpoint,
+            workspace_id=state.workspace_id,
+            execution_epoch=state.execution_epoch,
+            fence_token=state.fence_token,
+            environment_template_id=state.environment_template_id,
+            environment_template_version=state.environment_template_version,
+            environment_template_digest=state.environment_template_digest,
+            dependency_lock_digest=state.dependency_lock_digest,
+            base_snapshot_id=state.base_snapshot_id,
+            reset_generation=state.reset_generation,
         )
 
     def checkpoint(self, task_id: str) -> Optional[RuntimeCheckpointRef]:
@@ -541,6 +550,24 @@ class QueryEngine:
             continuation=continuation,
             cancel_mode=cancel_mode,
             environment=environment,
+            environment_template_id=str(
+                environment.metadata.get("template_id")
+                if environment is not None else ""),
+            environment_template_version=str(
+                environment.metadata.get("template_version")
+                if environment is not None else ""),
+            environment_template_digest=str(
+                environment.metadata.get("template_digest")
+                if environment is not None else ""),
+            dependency_lock_digest=str(
+                environment.metadata.get("dependency_lock_digest")
+                if environment is not None else ""),
+            base_snapshot_id=str(
+                environment.metadata.get("base_snapshot_id")
+                if environment is not None else ""),
+            reset_generation=int(str(
+                environment.metadata.get("reset_generation", 0)
+                if environment is not None else 0)),
         )
         queue: asyncio.Queue[QueryEvent | _QueryEnd] = asyncio.Queue(
             maxsize=self.queue_size)

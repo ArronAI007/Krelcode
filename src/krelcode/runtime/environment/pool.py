@@ -25,6 +25,16 @@ from ...contracts.environment_runtime import (
     ResetMode,
     SandboxBranch,
 )
+from ...contracts.environment_dependency import DependencyDelta
+from ...contracts.environment_reuse import (
+    EnvironmentCleanupCertificate,
+    EnvironmentReuseTicket,
+)
+from ...contracts.environment_template import (
+    EnvironmentTemplateManifest,
+    EnvironmentTemplateStatus,
+)
+from ...contracts.workspace_runtime import ProjectWorkspaceStorePort
 from .lifecycle import EnvironmentLifecycleDriver
 
 
@@ -46,6 +56,16 @@ class _IdleEnvironment:
     contract: EnvironmentContract
     expires_at: float
     workspace_id: str = ""
+    template_id: str = ""
+    template_version: str = ""
+    template_digest: str = ""
+    dependency_lock_digest: str = ""
+    base_snapshot_id: str = ""
+    base_snapshot_digest: str = ""
+    external_state_policy_digest: str = ""
+    readiness_probe_version: str = ""
+    reset_generation: int = 0
+    cleanup_certificate: EnvironmentCleanupCertificate | None = None
 
 
 class EnvironmentPool:
@@ -56,14 +76,21 @@ class EnvironmentPool:
         *,
         max_idle_per_contract: int = 2,
         idle_ttl_seconds: float = 300.0,
+        workspace_store: ProjectWorkspaceStorePort | None = None,
+        require_workspace_ownership: bool = False,
+        dependency_delta_store: object | None = None,
     ) -> None:
         self.provisioner = provisioner
         self.lifecycle = lifecycle
         self.max_idle_per_contract = max(0, int(max_idle_per_contract))
         self.idle_ttl_seconds = max(1.0, float(idle_ttl_seconds))
+        self.workspace_store = workspace_store
+        self.require_workspace_ownership = bool(require_workspace_ownership)
+        self.dependency_delta_store = dependency_delta_store
         self._idle: dict[str, list[_IdleEnvironment]] = {}
         self._leases: dict[str, EnvironmentLease] = {}
         self._branches: dict[str, SandboxBranch] = {}
+        self._cold_start_ms: dict[str, int] = {}
         self._metrics = {
             "acquire_count": 0,
             "reuse_hits": 0,
@@ -80,6 +107,19 @@ class EnvironmentPool:
             "snapshot_bytes_created": 0,
             "fork_validation_failures": 0,
             "fork_ms_total": 0,
+            "reuse_attempts": 0,
+            "reuse_rejected_ownership": 0,
+            "reuse_rejected_cleanup": 0,
+            "reuse_rejected_snapshot_mismatch": 0,
+            "reuse_rejected_template_mismatch": 0,
+            "contaminated_reuse_incidents": 0,
+            "cleanup_failures": 0,
+            "reset_failures": 0,
+            "preparation_saved_ms_total": 0,
+            "snapshot_restore_ms_total": 0,
+            "dependency_install_time_saved_ms": 0,
+            "cleanup_cost_ms_total": 0,
+            "contamination_cost_ms_total": 0,
         }
 
     async def acquire(
@@ -92,19 +132,85 @@ class EnvironmentPool:
         load_profile: EnvironmentLoadProfile | str = (
             EnvironmentLoadProfile.TOOL_EXECUTION),
         workspace_id: str = "",
+        metadata: Mapping[str, object] | None = None,
     ) -> EnvironmentLease:
+        if self.require_workspace_ownership and not workspace_id:
+            raise ValueError(
+                "生产 Environment Pool 禁止使用空 workspace_id 复用环境")
         started = time.monotonic()
         profile = EnvironmentLoadProfile(load_profile)
-        reusable = await self._pop_idle(
+        lease_metadata = dict(metadata or {})
+        reusable: EnvironmentInstance | None = None
+        if self.require_workspace_ownership:
+            allowed, reason = self._verify_workspace_scope(
+                workspace_id,
+                tenant_id=str(lease_metadata.get("tenant_id") or ""),
+                principal_id=str(
+                    lease_metadata.get("principal_id") or ""),
+                project_id=str(lease_metadata.get("project_id") or ""),
+            )
+            if not allowed:
+                self._metrics["reuse_rejected_ownership"] += 1
+                raise PermissionError(reason)
+        idle = await self._pop_idle(
             contract.digest,
             workspace_id=workspace_id,
+            template_id=str(lease_metadata.get("template_id") or ""),
+            template_version=str(
+                lease_metadata.get("template_version") or ""),
+            template_digest=str(
+                lease_metadata.get("template_digest") or ""),
+            base_snapshot_id=str(
+                lease_metadata.get("base_snapshot_id") or ""),
+            base_snapshot_digest=str(
+                lease_metadata.get("base_snapshot_digest") or ""),
+            external_state_policy_digest=str(
+                lease_metadata.get("external_state_policy_digest") or ""),
+            readiness_probe_version=str(
+                lease_metadata.get("readiness_probe_version") or ""),
         )
-        if reusable is not None:
+        if idle is not None:
+            reusable = idle.instance
             reusable = replace(
                 reusable,
                 task_id=task_id,
                 session_id=session_id,
             )
+            lease_metadata = {
+                **lease_metadata,
+                "template_id": (
+                    idle.template_id
+                    or str(lease_metadata.get("template_id") or "")),
+                "template_version": (
+                    idle.template_version
+                    or str(lease_metadata.get("template_version") or "")),
+                "template_digest": (
+                    idle.template_digest
+                    or str(lease_metadata.get("template_digest") or "")),
+                "dependency_lock_digest": (
+                    idle.dependency_lock_digest
+                    or str(lease_metadata.get(
+                        "dependency_lock_digest") or "")),
+                "base_snapshot_id": (
+                    idle.base_snapshot_id
+                    or str(lease_metadata.get("base_snapshot_id") or "")),
+                "base_snapshot_digest": (
+                    idle.base_snapshot_digest
+                    or str(lease_metadata.get(
+                        "base_snapshot_digest") or "")),
+                "external_state_policy_digest": (
+                    idle.external_state_policy_digest
+                    or str(lease_metadata.get(
+                        "external_state_policy_digest") or "")),
+                "readiness_probe_version": (
+                    idle.readiness_probe_version
+                    or str(lease_metadata.get(
+                        "readiness_probe_version") or "")),
+                "reset_generation": idle.reset_generation,
+                "cleanup_certificate": (
+                    idle.cleanup_certificate.to_dict()
+                    if idle.cleanup_certificate is not None else {}),
+            }
             try:
                 if profile is EnvironmentLoadProfile.EVALUATION_TRIAL and (
                     restore_snapshot is None
@@ -117,15 +223,19 @@ class EnvironmentPool:
                         session_id=session_id,
                         load_profile=profile,
                         restore_snapshot=None,
+                        metadata=lease_metadata,
                     )
                     lease = replace(
                         lease,
                         metadata={
                             **dict(lease.metadata),
                             "pool_reuse": False,
+                            **lease_metadata,
                         },
                     )
                     self._metrics["cold_starts"] += 1
+                    self._cold_start_ms[contract.digest] = _elapsed_ms(
+                        started)
                 else:
                     lease = EnvironmentLease(
                         lease_id="",
@@ -134,17 +244,56 @@ class EnvironmentPool:
                         contract=contract,
                         instance=reusable,
                         deployment_mode=profile,
-                        metadata={"pool_reuse": True},
+                        metadata={
+                            **lease_metadata,
+                            "pool_reuse": True,
+                        },
                     )
                     if restore_snapshot is not None:
-                        lease = replace(
-                            lease,
-                            instance=await self.reset(
-                                lease, snapshot=restore_snapshot),
-                        )
+                        restore_started = time.monotonic()
+                        try:
+                            requested_reset_mode = lease_metadata.get(
+                                "reset_mode")
+                            reset_mode = (
+                                requested_reset_mode
+                                if isinstance(
+                                    requested_reset_mode, ResetMode)
+                                else ResetMode(str(
+                                    requested_reset_mode
+                                    or ResetMode.SNAPSHOT_RESTORE.value))
+                            )
+                            reset_instance = await self.reset(
+                                lease,
+                                mode=reset_mode,
+                                snapshot=restore_snapshot,
+                            )
+                            lease = replace(
+                                lease,
+                                instance=reset_instance,
+                                metadata={
+                                    **dict(lease.metadata),
+                                    **{
+                                        key: reset_instance.metadata[key]
+                                        for key in (
+                                            "reset_generation",
+                                            "base_snapshot_id",
+                                            "base_snapshot_digest",
+                                        )
+                                        if key in reset_instance.metadata
+                                    },
+                                },
+                            )
+                        except Exception:
+                            self._metrics["reset_failures"] += 1
+                            self._metrics["contaminated_reuse_incidents"] += 1
+                            raise
+                        self._metrics["snapshot_restore_ms_total"] += (
+                            _elapsed_ms(restore_started))
                     else:
                         await self.lifecycle.bind_environment(reusable)
                     self._metrics["reuse_hits"] += 1
+                    self._metrics["preparation_saved_ms_total"] += (
+                        self._cold_start_ms.get(contract.digest, 0))
             except Exception:
                 if reusable is not None:
                     await self._dispose(reusable)
@@ -156,16 +305,139 @@ class EnvironmentPool:
                 session_id=session_id,
                 load_profile=load_profile,
                 restore_snapshot=restore_snapshot,
+                metadata=lease_metadata,
             )
             lease = replace(
                 lease,
-                metadata={**dict(lease.metadata), "pool_reuse": False},
+                metadata={
+                    **dict(lease.metadata),
+                    **lease_metadata,
+                    "pool_reuse": False,
+                },
             )
             self._metrics["cold_starts"] += 1
+            self._cold_start_ms[contract.digest] = _elapsed_ms(started)
         self._metrics["acquire_count"] += 1
         self._metrics["acquire_ms_total"] += _elapsed_ms(started)
         self._leases[lease.lease_id] = lease
         return lease
+
+    async def acquire_template(
+        self,
+        template: EnvironmentTemplateManifest,
+        ticket: EnvironmentReuseTicket,
+        *,
+        restore_snapshot: EnvironmentSnapshotRef | None = None,
+        load_profile: EnvironmentLoadProfile | str = (
+            EnvironmentLoadProfile.EVALUATION_TRIAL),
+    ) -> EnvironmentLease:
+        self._metrics["reuse_attempts"] += 1
+        if template.status is not EnvironmentTemplateStatus.PUBLISHED:
+            self._metrics["reuse_rejected_template_mismatch"] += 1
+            raise ValueError("只能从已发布 Environment Template 获取环境")
+        if ticket.expired:
+            self._metrics["reuse_rejected_ownership"] += 1
+            raise ValueError("EnvironmentReuseTicket 已过期")
+        if (
+            ticket.template_id != template.template_id
+            or ticket.template_version != template.version
+            or ticket.template_digest != template.digest
+            or ticket.contract_digest != template.contract.digest
+        ):
+            self._metrics["reuse_rejected_snapshot_mismatch"] += 1
+            raise ValueError("ReuseTicket 与 Environment Template 不一致")
+        if (
+            ticket.base_snapshot_digest
+            and restore_snapshot is not None
+            and ticket.base_snapshot_digest
+            != restore_snapshot.workspace_digest
+        ):
+            self._metrics["reuse_rejected_snapshot_mismatch"] += 1
+            raise ValueError("ReuseTicket Base Snapshot Digest 不一致")
+        if (
+            ticket.base_snapshot_id
+            and restore_snapshot is not None
+            and ticket.base_snapshot_id != restore_snapshot.snapshot_id
+        ):
+            self._metrics["reuse_rejected_snapshot_mismatch"] += 1
+            raise ValueError("ReuseTicket Base Snapshot ID 不一致")
+        if (
+            ticket.readiness_probe_version
+            and ticket.readiness_probe_version
+            != template.readiness_probe_version
+        ):
+            self._metrics["reuse_rejected_cleanup"] += 1
+            raise ValueError("ReuseTicket Readiness Probe 版本不一致")
+        allowed, reason = self._verify_workspace_ownership(ticket)
+        if not allowed:
+            self._metrics["reuse_rejected_ownership"] += 1
+            raise PermissionError(reason)
+        metadata = {
+            "workspace_id": ticket.workspace_id,
+            "task_id": ticket.task_id,
+            "rollout_id": ticket.rollout_id,
+            "tenant_id": ticket.tenant_id,
+            "principal_id": ticket.principal_id,
+            "project_id": ticket.project_id,
+            "template_id": template.template_id,
+            "template_version": template.version,
+            "template_digest": template.digest,
+            "dependency_lock_digest": template.dependency_lock_digest,
+            "base_snapshot_id": ticket.base_snapshot_id,
+            "base_snapshot_digest": ticket.base_snapshot_digest,
+            "reset_mode": ResetMode(ticket.reset_mode).value,
+            "reset_generation": ticket.reset_generation,
+            "external_state_policy_digest": (
+                ticket.external_state_policy_digest),
+            "readiness_probe_version": ticket.readiness_probe_version,
+            "reuse_ticket": ticket.to_dict(),
+        }
+        lease = await self.acquire(
+            template.contract,
+            task_id=ticket.task_id,
+            session_id=ticket.rollout_id or ticket.task_id,
+            restore_snapshot=restore_snapshot,
+            load_profile=load_profile,
+            workspace_id=ticket.workspace_id,
+            metadata=metadata,
+        )
+        updater = getattr(self.provisioner, "update_metadata", None)
+        if callable(updater):
+            effective_generation = int(str(
+                lease.metadata.get(
+                    "reset_generation", ticket.reset_generation) or 0))
+            instance = await updater(
+                lease.instance.instance_id,
+                {
+                    **metadata,
+                    "reset_generation": effective_generation,
+                },
+            )
+            lease = replace(
+                lease,
+                instance=instance,
+                metadata={
+                    **dict(lease.metadata),
+                    "reset_generation": effective_generation,
+                },
+            )
+        metadata = {
+            **metadata,
+            "reset_generation": int(str(
+                lease.metadata.get(
+                    "reset_generation", ticket.reset_generation) or 0)),
+            "base_snapshot_id": str(
+                lease.metadata.get("base_snapshot_id") or ""),
+            "base_snapshot_digest": str(
+                lease.metadata.get("base_snapshot_digest") or ""),
+        }
+        return replace(
+            lease,
+            metadata={
+                **dict(lease.metadata),
+                **metadata,
+            },
+        )
 
     async def snapshot(
         self,
@@ -197,15 +469,113 @@ class EnvironmentPool:
         success: bool,
         actor: str = "",
         keep_for_reuse: bool = False,
+        cleanup_evidence: Mapping[str, object] | None = None,
+        dependency_delta: DependencyDelta | None = None,
+        reset_snapshot: EnvironmentSnapshotRef | None = None,
+        reset_mode: ResetMode | str = ResetMode.SNAPSHOT_RESTORE,
     ) -> EnvironmentCompletion:
         started = time.monotonic()
         self._leases.pop(lease.lease_id, None)
+        evidence = dict(cleanup_evidence or {})
         completion = await self.lifecycle.finish(
-            lease, success=success, actor=actor)
+            lease,
+            success=success,
+            actor=actor,
+            cleanup_evidence=evidence,
+        )
+        if dependency_delta is not None and self.dependency_delta_store is not None:
+            record = getattr(self.dependency_delta_store, "record", None)
+            if callable(record):
+                try:
+                    record(dependency_delta)
+                except Exception as exc:
+                    completion = replace(
+                        completion,
+                        warnings=(
+                            *completion.warnings,
+                            "dependency delta persistence failed: "
+                            f"{type(exc).__name__}: {exc}",
+                        ),
+                    )
         if completion.snapshot_ref is not None:
             self._metrics["snapshots_created"] += 1
             self._metrics["snapshot_bytes_created"] += (
                 completion.snapshot_ref.size_bytes)
+        if (
+            keep_for_reuse
+            and not completion.disposed
+            and reset_snapshot is not None
+        ):
+            reset_started = time.monotonic()
+            try:
+                reset_instance = await self.reset(
+                    lease,
+                    mode=reset_mode,
+                    snapshot=reset_snapshot,
+                    expected_workspace_digest=(
+                        reset_snapshot.workspace_digest),
+                )
+            except Exception as exc:
+                elapsed = _elapsed_ms(reset_started)
+                self._metrics["reset_failures"] += 1
+                self._metrics["cleanup_failures"] += 1
+                self._metrics["contamination_cost_ms_total"] += elapsed
+                await self._dispose(lease.instance)
+                completion = replace(
+                    completion,
+                    disposed=True,
+                    warnings=(
+                        *completion.warnings,
+                        f"environment reset failed: "
+                        f"{type(exc).__name__}: {exc}",
+                    ),
+                    cleanup_evidence={
+                        **dict(completion.cleanup_evidence),
+                        "cleanup_errors": [
+                            *_string_tuple(
+                                evidence.get("cleanup_errors")),
+                            f"reset_failed: {type(exc).__name__}: {exc}",
+                        ],
+                    },
+                )
+            else:
+                reset_digest = ""
+                digestter = getattr(
+                    self.provisioner, "workspace_digest", None)
+                if callable(digestter):
+                    reset_digest = str(await digestter(
+                        reset_instance.instance_id))
+                reset_metadata = {
+                    key: reset_instance.metadata[key]
+                    for key in (
+                        "reset_generation",
+                        "base_snapshot_id",
+                        "base_snapshot_digest",
+                    )
+                    if key in reset_instance.metadata
+                }
+                lease = replace(
+                    lease,
+                    instance=reset_instance,
+                    metadata={
+                        **dict(lease.metadata),
+                        **reset_metadata,
+                    },
+                )
+                self._metrics["snapshot_restore_ms_total"] += (
+                    _elapsed_ms(reset_started))
+                completion = replace(
+                    completion,
+                    cleanup_evidence={
+                        **dict(completion.cleanup_evidence),
+                        "workspace_reset_digest": reset_digest,
+                        "readiness_passed": bool(
+                            evidence.get("readiness_passed", False)),
+                        "external_state_reset": bool(
+                            evidence.get("external_state_reset", False)),
+                        **reset_metadata,
+                    },
+                )
         self._metrics["released"] += 1
         self._metrics["release_ms_total"] += _elapsed_ms(started)
         if completion.disposed:
@@ -213,12 +583,141 @@ class EnvironmentPool:
         instance = self.provisioner.inspect(lease.instance.instance_id)
         if keep_for_reuse and self.max_idle_per_contract:
             bucket = self._idle.setdefault(lease.contract.digest, [])
+            evidence = dict(completion.cleanup_evidence)
+            certificate = (
+                EnvironmentCleanupCertificate(
+                    certificate_id="",
+                    environment_id=instance.instance_id,
+                    template_id=str(
+                        lease.metadata.get("template_id") or ""),
+                    template_version=str(
+                        lease.metadata.get("template_version") or ""),
+                    template_digest=str(
+                        lease.metadata.get("template_digest") or ""),
+                    workspace_id=str(
+                        lease.metadata.get("workspace_id") or ""),
+                    task_id=lease.task_id,
+                    workspace_reset_digest=str(
+                        evidence.get("workspace_reset_digest") or ""),
+                    dependency_lock_digest=str(
+                        lease.metadata.get(
+                            "dependency_lock_digest") or ""),
+                    base_snapshot_id=str(
+                        lease.metadata.get("base_snapshot_id") or ""),
+                    base_snapshot_digest=str(
+                        lease.metadata.get("base_snapshot_digest") or ""),
+                    reset_generation=int(
+                        str(lease.metadata.get("reset_generation") or 0)),
+                    processes_closed=bool(
+                        evidence.get("processes_closed", False)),
+                    secrets_revoked=bool(
+                        evidence.get("secrets_revoked", False)),
+                    artifacts_transferred=bool(
+                        evidence.get("artifacts_transferred", False)),
+                    external_state_reset=bool(
+                        evidence.get("external_state_reset", False)),
+                    workspace_manifest_valid=bool(
+                        evidence.get("workspace_manifest_valid", False)),
+                    readiness_passed=bool(
+                        evidence.get("readiness_passed", False)),
+                    unconfirmed_side_effects=tuple(
+                        _string_tuple(
+                            evidence.get("unconfirmed_side_effects"))),
+                    cleanup_errors=tuple(
+                        _string_tuple(evidence.get("cleanup_errors"))),
+                    expires_at=time.time() + self.idle_ttl_seconds,
+                    metadata={
+                        **evidence,
+                        "success": success,
+                        "external_state_policy_digest": str(
+                            lease.metadata.get(
+                                "external_state_policy_digest") or ""),
+                        "readiness_probe_version": str(
+                            lease.metadata.get(
+                                "readiness_probe_version") or ""),
+                    },
+                )
+                if self.require_workspace_ownership else None
+            )
+            if certificate is not None and not certificate.reusable:
+                self._metrics["cleanup_failures"] += 1
+                await self._dispose(instance)
+                return replace(
+                    completion,
+                    disposed=True,
+                    cleanup_evidence={
+                        **evidence,
+                        "cleanup_certificate": certificate.to_dict(),
+                    },
+                )
+            if certificate is not None:
+                updater = getattr(
+                    self.provisioner, "update_metadata", None)
+                try:
+                    if callable(updater):
+                        instance = await updater(
+                            instance.instance_id,
+                            {"cleanup_certificate": certificate.to_dict()},
+                        )
+                except Exception as exc:
+                    self._metrics["cleanup_failures"] += 1
+                    await self._dispose(instance)
+                    return replace(
+                        completion,
+                        disposed=True,
+                        warnings=(
+                            *completion.warnings,
+                            "cleanup certificate persistence failed: "
+                            f"{type(exc).__name__}: {exc}",
+                        ),
+                        cleanup_evidence={
+                            **evidence,
+                            "cleanup_certificate": certificate.to_dict(),
+                            "cleanup_errors": [
+                                *_string_tuple(
+                                    evidence.get("cleanup_errors")),
+                                f"certificate_persist_failed: "
+                                f"{type(exc).__name__}: {exc}",
+                            ],
+                        },
+                    )
+                completion = replace(
+                    completion,
+                    cleanup_evidence={
+                        **evidence,
+                        "cleanup_certificate": certificate.to_dict(),
+                    },
+                )
             bucket.append(_IdleEnvironment(
                 instance=instance,
                 contract=lease.contract,
                 expires_at=time.time() + self.idle_ttl_seconds,
                 workspace_id=str(lease.metadata.get("workspace_id") or ""),
+                template_id=str(lease.metadata.get("template_id") or ""),
+                template_version=str(
+                    lease.metadata.get("template_version") or ""),
+                template_digest=str(
+                    lease.metadata.get("template_digest") or ""),
+                dependency_lock_digest=str(
+                    lease.metadata.get("dependency_lock_digest") or ""),
+                base_snapshot_id=str(
+                    lease.metadata.get("base_snapshot_id") or ""),
+                base_snapshot_digest=str(
+                    lease.metadata.get("base_snapshot_digest") or ""),
+                external_state_policy_digest=str(
+                    lease.metadata.get(
+                        "external_state_policy_digest") or ""),
+                readiness_probe_version=str(
+                    lease.metadata.get(
+                        "readiness_probe_version") or ""),
+                reset_generation=int(
+                    str(lease.metadata.get("reset_generation") or 0)),
+                cleanup_certificate=certificate,
             ))
+            if dependency_delta is not None and dependency_delta.success:
+                self._metrics["dependency_install_time_saved_ms"] += (
+                    dependency_delta.install_duration_ms)
+            self._metrics["cleanup_cost_ms_total"] += _elapsed_ms(started)
             if len(bucket) > self.max_idle_per_contract:
                 removed = bucket.pop(0)
                 await self._dispose(removed.instance)
@@ -244,6 +743,7 @@ class EnvironmentPool:
                 session_id=lease.session_id,
                 deployment_mode=lease.deployment_strategy,
                 load_profile=lease.deployment_mode,
+                metadata=lease.metadata,
             )
             instance = replacement.instance
         elif resolved is ResetMode.SCRIPTED:
@@ -272,8 +772,35 @@ class EnvironmentPool:
                 actual = str(await digestter(instance.instance_id))
                 if actual != expected_workspace_digest:
                     raise RuntimeError("Reset 后 Workspace Digest 校验失败")
+        generation = max(
+            int(str(lease.metadata.get("reset_generation") or 0)),
+            int(str(lease.instance.metadata.get("reset_generation") or 0)),
+        ) + 1
+        metadata_updates: dict[str, object] = {
+            "reset_generation": generation,
+            "last_reset_mode": resolved.value,
+        }
+        if isinstance(snapshot, EnvironmentSnapshotRef):
+            metadata_updates.update({
+                "base_snapshot_id": snapshot.snapshot_id,
+                "base_snapshot_digest": snapshot.workspace_digest,
+            })
+        updater = getattr(self.provisioner, "update_metadata", None)
+        if callable(updater):
+            instance = cast(
+                EnvironmentInstance,
+                await updater(instance.instance_id, metadata_updates),
+            )
+        else:
+            instance = replace(
+                instance,
+                metadata={
+                    **dict(instance.metadata),
+                    **metadata_updates,
+                },
+            )
         await self.lifecycle.bind_environment(instance)
-        self._leases[lease.lease_id] = EnvironmentLease(
+        reset_lease = EnvironmentLease(
             lease_id=lease.lease_id,
             task_id=lease.task_id,
             session_id=lease.session_id,
@@ -283,7 +810,34 @@ class EnvironmentPool:
             deployment_strategy=lease.deployment_strategy,
             acquired_at=lease.acquired_at,
             expires_at=lease.expires_at,
-            metadata=lease.metadata,
+            metadata={
+                **dict(lease.metadata),
+                **metadata_updates,
+            },
+        )
+        self._leases[lease.lease_id] = reset_lease
+        await self.lifecycle.events.emit_async(
+            environment_id=instance.instance_id,
+            action="reset",
+            state=instance.state,
+            task_id=lease.task_id,
+            session_id=lease.session_id,
+            contract_digest=instance.contract_digest,
+            backend=instance.backend,
+            detail={
+                "mode": resolved.value,
+                "reset_generation": generation,
+                "base_snapshot_id": str(
+                    metadata_updates.get("base_snapshot_id") or ""),
+                "base_snapshot_digest": str(
+                    metadata_updates.get("base_snapshot_digest") or ""),
+                "template_id": str(
+                    lease.metadata.get("template_id") or ""),
+                "template_version": str(
+                    lease.metadata.get("template_version") or ""),
+                "template_digest": str(
+                    lease.metadata.get("template_digest") or ""),
+            },
         )
         self._metrics["resets"] += 1
         self._metrics["reset_ms_total"] += _elapsed_ms(started)
@@ -449,6 +1003,46 @@ class EnvironmentPool:
             self._metrics["snapshots_deleted"] += len(removed)
         return removed
 
+    def _verify_workspace_ownership(
+        self,
+        ticket: EnvironmentReuseTicket,
+    ) -> tuple[bool, str]:
+        return self._verify_workspace_scope(
+            ticket.workspace_id,
+            tenant_id=ticket.tenant_id,
+            principal_id=ticket.principal_id,
+            project_id=ticket.project_id,
+        )
+
+    def _verify_workspace_scope(
+        self,
+        workspace_id: str,
+        *,
+        tenant_id: str,
+        principal_id: str,
+        project_id: str,
+    ) -> tuple[bool, str]:
+        if self.workspace_store is None:
+            return False, "Workspace ownership store 未配置"
+        workspace = self.workspace_store.get(workspace_id)
+        if workspace is None:
+            return False, f"Workspace 不存在: {workspace_id}"
+        if str(getattr(workspace.status, "value", workspace.status)) == (
+            "archived"
+        ):
+            return False, "Workspace 已归档"
+        for name, actual, expected in (
+            ("tenant", workspace.tenant_id, tenant_id),
+            ("principal", workspace.owner_principal_id, principal_id),
+            ("project", workspace.project_id, project_id),
+        ):
+            if actual and expected and actual != expected:
+                return (
+                    False,
+                    f"Workspace {name} 不匹配: {actual} != {expected}",
+                )
+        return True, ""
+
     def metrics_snapshot(self) -> EnvironmentPoolMetrics:
         return EnvironmentPoolMetrics(**self._metrics)
 
@@ -480,7 +1074,14 @@ class EnvironmentPool:
         contract_digest: str,
         *,
         workspace_id: str = "",
-    ) -> Optional[EnvironmentInstance]:
+        template_id: str = "",
+        template_version: str = "",
+        template_digest: str = "",
+        base_snapshot_id: str = "",
+        base_snapshot_digest: str = "",
+        external_state_policy_digest: str = "",
+        readiness_probe_version: str = "",
+    ) -> Optional[_IdleEnvironment]:
         values = self._idle.get(contract_digest) or []
         if not values:
             return None
@@ -491,10 +1092,67 @@ class EnvironmentPool:
                 values.pop(index)
                 await self._dispose(item.instance)
                 continue
-            if workspace_id and item.workspace_id != workspace_id:
+            certificate = item.cleanup_certificate
+            if self.require_workspace_ownership and (
+                certificate is None
+                or certificate.expired
+                or not certificate.reusable
+            ):
+                values.pop(index)
+                self._metrics["reuse_rejected_cleanup"] += 1
+                await self._dispose(item.instance)
+                continue
+            if template_id and (
+                item.template_id != template_id
+                or item.template_version != template_version
+                or item.template_digest != template_digest
+            ):
+                self._metrics["reuse_rejected_template_mismatch"] += 1
+                continue
+            if (
+                self.require_workspace_ownership
+                and not template_id
+            ):
+                self._metrics["reuse_rejected_ownership"] += 1
+                continue
+            if (
+                base_snapshot_id
+                and item.base_snapshot_id != base_snapshot_id
+            ) or (
+                base_snapshot_digest
+                and item.base_snapshot_digest != base_snapshot_digest
+            ):
+                self._metrics["reuse_rejected_snapshot_mismatch"] += 1
+                continue
+            if (
+                external_state_policy_digest
+                and item.external_state_policy_digest
+                != external_state_policy_digest
+            ):
+                self._metrics["reuse_rejected_cleanup"] += 1
+                continue
+            if (
+                readiness_probe_version
+                and item.readiness_probe_version
+                != readiness_probe_version
+            ):
+                self._metrics["reuse_rejected_cleanup"] += 1
+                continue
+            if (
+                workspace_id
+                and item.workspace_id
+                and item.workspace_id != workspace_id
+            ):
+                self._metrics["reuse_rejected_ownership"] += 1
+                continue
+            if self.require_workspace_ownership and (
+                not workspace_id
+                or item.workspace_id != workspace_id
+            ):
+                self._metrics["reuse_rejected_ownership"] += 1
                 continue
             values.pop(index)
-            return item.instance
+            return item
         return None
 
     async def _dispose(self, instance: EnvironmentInstance) -> bool:
@@ -522,6 +1180,17 @@ def _at(values: Sequence[str], index: int, default: str) -> str:
         if value:
             return value
     return default
+
+
+def _string_tuple(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,) if value.strip() else ()
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return tuple(
+            text for item in value
+            if (text := str(item).strip())
+        )
+    return ()
 
 
 async def _branch_validation_passed(

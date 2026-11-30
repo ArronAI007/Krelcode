@@ -244,6 +244,12 @@ class RuntimeTaskState:
     fence_token: str = ""
     worker_id: str = ""
     heartbeat_at: float = 0.0
+    environment_template_id: str = ""
+    environment_template_version: str = ""
+    environment_template_digest: str = ""
+    dependency_lock_digest: str = ""
+    base_snapshot_id: str = ""
+    reset_generation: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RuntimeTaskStatus(self.status))
@@ -256,6 +262,9 @@ class RuntimeTaskState:
         for name in (
             "parent_task_id", "root_task_id", "creator", "executor",
             "environment_digest", "workspace_id", "fence_token", "worker_id",
+            "environment_template_id", "environment_template_version",
+            "environment_template_digest", "dependency_lock_digest",
+            "base_snapshot_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -263,6 +272,8 @@ class RuntimeTaskState:
             self, "execution_epoch", max(0, int(self.execution_epoch)))
         object.__setattr__(
             self, "heartbeat_at", max(0.0, float(self.heartbeat_at)))
+        object.__setattr__(
+            self, "reset_generation", max(0, int(self.reset_generation)))
 
 
 @dataclass(frozen=True)
@@ -278,6 +289,12 @@ class RuntimeStateRef:
     workspace_id: str = ""
     execution_epoch: int = 0
     fence_token: str = ""
+    environment_template_id: str = ""
+    environment_template_version: str = ""
+    environment_template_digest: str = ""
+    dependency_lock_digest: str = ""
+    base_snapshot_id: str = ""
+    reset_generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -316,12 +333,21 @@ class RuntimeTask:
     workspace_id: str = ""
     execution_epoch: int = 0
     fence_token: str = ""
+    environment_template_id: str = ""
+    environment_template_version: str = ""
+    environment_template_digest: str = ""
+    dependency_lock_digest: str = ""
+    base_snapshot_id: str = ""
+    reset_generation: int = 0
 
     def __post_init__(self) -> None:
         for name in (
             "task_id", "parent_task_id", "root_task_id", "origin_session_id",
             "call_id", "idempotency_key", "creator", "executor",
             "workspace_id", "fence_token",
+            "environment_template_id", "environment_template_version",
+            "environment_template_digest", "dependency_lock_digest",
+            "base_snapshot_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -345,7 +371,32 @@ class RuntimeTask:
         object.__setattr__(self, "cancel_mode", TaskCancelMode(self.cancel_mode))
         object.__setattr__(
             self, "execution_epoch", max(0, int(self.execution_epoch)))
+        object.__setattr__(
+            self, "reset_generation", max(0, int(self.reset_generation)))
         if self.environment is not None:
+            environment_metadata = self.environment.metadata
+            for field_name, metadata_key in (
+                ("workspace_id", "workspace_id"),
+                ("environment_template_id", "template_id"),
+                ("environment_template_version", "template_version"),
+                ("environment_template_digest", "template_digest"),
+                ("dependency_lock_digest", "dependency_lock_digest"),
+                ("base_snapshot_id", "base_snapshot_id"),
+            ):
+                if not getattr(self, field_name):
+                    object.__setattr__(
+                        self,
+                        field_name,
+                        str(environment_metadata.get(metadata_key) or ""),
+                    )
+            if not self.reset_generation:
+                object.__setattr__(
+                    self,
+                    "reset_generation",
+                    max(0, int(str(
+                        environment_metadata.get(
+                            "reset_generation") or 0))),
+                )
             contract = self.sandbox.environment_contract(
                 Path(self.environment.workspace_root))
             if (
@@ -706,6 +757,12 @@ class RuntimeSnapshot:
     workspace_id: str = ""
     execution_epoch: int = 0
     fence_token: str = ""
+    environment_template_id: str = ""
+    environment_template_version: str = ""
+    environment_template_digest: str = ""
+    dependency_lock_digest: str = ""
+    base_snapshot_id: str = ""
+    reset_generation: int = 0
     execution_fence_validator: Optional[
         Callable[[str, int, str, str], bool]
     ] = dataclass_field(default=None, repr=False, compare=False)
@@ -740,6 +797,30 @@ class RuntimeSnapshot:
             self, "fence_token", str(self.fence_token or "").strip())
         object.__setattr__(
             self, "execution_epoch", max(0, int(self.execution_epoch)))
+        object.__setattr__(
+            self,
+            "environment_template_id",
+            str(self.environment_template_id or "").strip(),
+        )
+        object.__setattr__(
+            self,
+            "environment_template_version",
+            str(self.environment_template_version or "").strip(),
+        )
+        object.__setattr__(
+            self,
+            "environment_template_digest",
+            str(self.environment_template_digest or "").strip(),
+        )
+        object.__setattr__(
+            self,
+            "dependency_lock_digest",
+            str(self.dependency_lock_digest or "").strip(),
+        )
+        object.__setattr__(
+            self, "base_snapshot_id", str(self.base_snapshot_id or "").strip())
+        object.__setattr__(
+            self, "reset_generation", max(0, int(self.reset_generation)))
 
 
 @dataclass(frozen=True)

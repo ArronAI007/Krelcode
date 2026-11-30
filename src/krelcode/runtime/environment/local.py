@@ -411,6 +411,23 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         instance = self.inspect(instance_id)
         return await _workspace_digest(Path(instance.workspace_root))
 
+    async def update_metadata(
+        self,
+        instance_id: str,
+        metadata: Mapping[str, object],
+    ) -> EnvironmentInstance:
+        instance = self.inspect(instance_id)
+        updated = self._replace_instance(
+            instance,
+            updated_at=time.time(),
+            metadata={
+                **dict(instance.metadata),
+                **dict(metadata),
+            },
+        )
+        self._save(updated)
+        return updated
+
     async def reset(
         self,
         instance_id: str,
