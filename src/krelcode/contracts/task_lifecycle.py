@@ -80,6 +80,254 @@ class TaskEventCursor:
 
 
 @dataclass(frozen=True)
+class RuntimeStateCommit:
+    """One event-to-state projection commit."""
+
+    commit_id: str
+    task_id: str
+    expected_state_sequence: int
+    resulting_state_sequence: int
+    event_id: str
+    event_sequence: int
+    event_digest: str = ""
+    state_patch: Mapping[str, object] = field(default_factory=dict)
+    side_effect_refs: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for name in (
+            "commit_id", "task_id", "event_id", "event_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.commit_id or not self.task_id or not self.event_id:
+            raise ValueError(
+                "RuntimeStateCommit 缺少 commit_id/task_id/event_id")
+        object.__setattr__(
+            self, "expected_state_sequence",
+            max(0, int(self.expected_state_sequence)),
+        )
+        object.__setattr__(
+            self, "resulting_state_sequence",
+            max(0, int(self.resulting_state_sequence)),
+        )
+        object.__setattr__(
+            self, "event_sequence", max(0, int(self.event_sequence)))
+        object.__setattr__(
+            self, "state_patch", MappingProxyType(dict(self.state_patch)))
+        object.__setattr__(
+            self, "side_effect_refs", _strings(self.side_effect_refs))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "commit_id": self.commit_id,
+            "task_id": self.task_id,
+            "expected_state_sequence": self.expected_state_sequence,
+            "resulting_state_sequence": self.resulting_state_sequence,
+            "event_id": self.event_id,
+            "event_sequence": self.event_sequence,
+            "event_digest": self.event_digest,
+            "state_patch": dict(self.state_patch),
+            "side_effect_refs": list(self.side_effect_refs),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: object) -> "RuntimeStateCommit":
+        value = raw if isinstance(raw, Mapping) else {}
+        patch = value.get("state_patch")
+        return cls(
+            commit_id=str(value.get("commit_id") or ""),
+            task_id=str(value.get("task_id") or ""),
+            expected_state_sequence=int(
+                str(value.get("expected_state_sequence") or 0)),
+            resulting_state_sequence=int(
+                str(value.get("resulting_state_sequence") or 0)),
+            event_id=str(value.get("event_id") or ""),
+            event_sequence=int(str(value.get("event_sequence") or 0)),
+            event_digest=str(value.get("event_digest") or ""),
+            state_patch=(
+                dict(patch) if isinstance(patch, Mapping) else {}),
+            side_effect_refs=_strings(value.get("side_effect_refs")),
+        )
+
+
+@dataclass(frozen=True)
+class TaskStatusTransition:
+    task_id: str
+    from_status: str
+    to_status: str
+    reason: str = ""
+    trigger_event_id: str = ""
+    state_sequence: int = 0
+    execution_epoch: int = 0
+    fence_token: str = ""
+
+    def __post_init__(self) -> None:
+        for name in (
+            "task_id", "from_status", "to_status", "reason",
+            "trigger_event_id", "fence_token",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.task_id or not self.from_status or not self.to_status:
+            raise ValueError(
+                "TaskStatusTransition 缺少 task/from/to")
+        object.__setattr__(
+            self, "state_sequence",
+            max(0, int(self.state_sequence)),
+        )
+        object.__setattr__(
+            self, "execution_epoch",
+            max(0, int(self.execution_epoch)),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_id": self.task_id,
+            "from_status": self.from_status,
+            "to_status": self.to_status,
+            "reason": self.reason,
+            "trigger_event_id": self.trigger_event_id,
+            "state_sequence": self.state_sequence,
+            "execution_epoch": self.execution_epoch,
+            "fence_token": self.fence_token,
+        }
+
+
+@dataclass(frozen=True)
+class EventLogIntegrityResult:
+    task_id: str
+    valid: bool
+    checked_events: int = 0
+    latest_cursor: TaskEventCursor = field(default_factory=TaskEventCursor)
+    last_trusted_cursor: TaskEventCursor = field(
+        default_factory=TaskEventCursor)
+    error_code: str = ""
+    reason: str = ""
+    failed_sequence: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "task_id", str(self.task_id or ""))
+        object.__setattr__(
+            self, "checked_events", max(0, int(self.checked_events)))
+        object.__setattr__(
+            self, "error_code", str(self.error_code or ""))
+        object.__setattr__(self, "reason", str(self.reason or ""))
+        object.__setattr__(
+            self, "failed_sequence", max(0, int(self.failed_sequence)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_id": self.task_id,
+            "valid": self.valid,
+            "checked_events": self.checked_events,
+            "latest_cursor": self.latest_cursor.to_dict(),
+            "last_trusted_cursor": self.last_trusted_cursor.to_dict(),
+            "error_code": self.error_code,
+            "reason": self.reason,
+            "failed_sequence": self.failed_sequence,
+        }
+
+
+@dataclass(frozen=True)
+class TaskEventRetentionPolicy:
+    retain_last: int = 1_000
+    preserve_event_types: tuple[str, ...] = field(default_factory=lambda: (
+        "task_state_transition",
+        "execution_fence",
+        "recovery_",
+        "side_effect",
+        "tool_call_completed",
+        "tool_call_failed",
+        "tool_result",
+        "artifact",
+        "runfinished",
+        "result",
+        "permission",
+        "approval",
+        "waiting_storage",
+        "task_control",
+        "directive",
+    ))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "retain_last", max(1, int(self.retain_last)))
+        object.__setattr__(
+            self,
+            "preserve_event_types",
+            _strings(self.preserve_event_types),
+        )
+
+    def preserves(self, event_type: str) -> bool:
+        value = str(event_type or "").lower()
+        return any(
+            marker.lower() == value or marker.lower() in value
+            for marker in self.preserve_event_types
+        )
+
+
+@dataclass(frozen=True)
+class TaskEventSnapshot:
+    snapshot_id: str
+    task_id: str
+    through_sequence: int
+    through_digest: str
+    through_event_id: str = ""
+    event_ids: tuple[str, ...] = ()
+    created_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "snapshot_id", "task_id", "through_event_id", "through_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.snapshot_id or not self.task_id:
+            raise ValueError(
+                "TaskEventSnapshot 缺少 snapshot_id/task_id")
+        object.__setattr__(
+            self, "through_sequence",
+            max(0, int(self.through_sequence)),
+        )
+        object.__setattr__(self, "event_ids", _strings(self.event_ids))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "snapshot_id": self.snapshot_id,
+            "task_id": self.task_id,
+            "through_sequence": self.through_sequence,
+            "through_event_id": self.through_event_id,
+            "through_digest": self.through_digest,
+            "event_ids": list(self.event_ids),
+            "created_at": self.created_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class TaskEventCompactionResult:
+    task_id: str
+    snapshot: TaskEventSnapshot
+    removed_events: int = 0
+    retained_events: int = 0
+    protected_events: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_id": self.task_id,
+            "snapshot": self.snapshot.to_dict(),
+            "removed_events": self.removed_events,
+            "retained_events": self.retained_events,
+            "protected_events": self.protected_events,
+        }
+
+
+@dataclass(frozen=True)
 class TaskErrorInfo:
     category: TaskErrorClass | str = TaskErrorClass.UNKNOWN
     retryable: bool = False
@@ -666,6 +914,7 @@ class TaskEventJournalPort(Protocol):
         *,
         event_type: str = "",
         parent_task_id: str = "",
+        event_id: str = "",
     ) -> TaskEventCursor: ...
 
     def read(
@@ -677,6 +926,13 @@ class TaskEventJournalPort(Protocol):
     ) -> Sequence[Mapping[str, object]]: ...
 
     def cursor(self, task_id: str) -> TaskEventCursor: ...
+
+    def verify(
+        self,
+        task_id: str,
+        *,
+        expected_cursor: TaskEventCursor | None = None,
+    ) -> EventLogIntegrityResult: ...
 
 
 def classify_task_error(error: BaseException | str) -> TaskErrorInfo:
@@ -769,6 +1025,8 @@ def _float(value: object, default: float) -> float:
 
 
 __all__ = [
+    "EventLogIntegrityResult",
+    "RuntimeStateCommit",
     "SideEffectIdentity",
     "SideEffectReplayDecision",
     "SideEffectStatus",
@@ -778,12 +1036,16 @@ __all__ = [
     "TaskErrorClass",
     "TaskErrorInfo",
     "TaskEventCursor",
+    "TaskEventCompactionResult",
     "TaskEventJournalPort",
+    "TaskEventRetentionPolicy",
+    "TaskEventSnapshot",
     "TaskRecoveryCheck",
     "TaskRecoveryDecision",
     "TaskRecoveryVerifierPort",
     "TaskResultLocation",
     "TaskSideEffectRecord",
+    "TaskStatusTransition",
     "classify_task_error",
     "evaluate_side_effect_replay",
 ]

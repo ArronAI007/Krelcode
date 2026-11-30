@@ -34,6 +34,7 @@ async def prepare_and_verify_recovery(
     state: RuntimeTaskState,
     executor: RuntimeTaskExecutorPort,
 ) -> TaskRecoveryDecision:
+    event_check = _event_state_integrity_check(runtime, task_id, state)
     binder = (
         executor
         if isinstance(executor, RuntimeTaskRecoveryContextPort)
@@ -46,6 +47,21 @@ async def prepare_and_verify_recovery(
             await reconcile_authoritative_side_effects(
                 runtime, task_id, state))
         decision = await verify_recovery(runtime, task_id, task, state)
+        if not event_check.passed:
+            return replace(
+                decision,
+                allowed=False,
+                requires_user=True,
+                checks=(
+                    event_check,
+                    *reconciliation_checks,
+                    *decision.checks,
+                ),
+                metadata={
+                    **dict(decision.metadata),
+                    "failure_class": "storage",
+                },
+            )
         if not decision.allowed:
             return replace(
                 decision,
@@ -55,7 +71,12 @@ async def prepare_and_verify_recovery(
         return replace(
             decision,
             allowed=decision.allowed and probe.passed,
-            checks=(*reconciliation_checks, *decision.checks, probe),
+            checks=(
+                event_check,
+                *reconciliation_checks,
+                *decision.checks,
+                probe,
+            ),
         )
     finally:
         if binder is not None:
@@ -325,14 +346,24 @@ async def verify_recovery(
     state: RuntimeTaskState,
 ) -> TaskRecoveryDecision:
     continuation = state.continuation or task.continuation
+    bundle_check = _verify_recovery_bundle(runtime, task_id, state)
     if (unsafe := unsafe_checkpoint_recovery(
             task_id, state.checkpoint, continuation)) is not None:
-        return unsafe
+        return replace(
+            unsafe,
+            checks=(*unsafe.checks, bundle_check),
+            allowed=unsafe.allowed and bundle_check.passed,
+        )
     if runtime.recovery_verifier is not None:
-        return cast(
+        verified = cast(
             TaskRecoveryDecision,
             await runtime.recovery_verifier.verify(
                 task, state, continuation),
+        )
+        return replace(
+            verified,
+            checks=(*verified.checks, bundle_check),
+            allowed=verified.allowed and bundle_check.passed,
         )
     checks: list[TaskRecoveryCheck] = []
     if not task.message and not task.application.goal:
@@ -347,12 +378,110 @@ async def verify_recovery(
             passed=False,
             reason="task deadline already exhausted",
         ))
+    checks.append(bundle_check)
     failed = any(not item.passed for item in checks)
     return TaskRecoveryDecision(
         allowed=not failed,
         checks=tuple(checks),
         continuation=continuation,
         metadata={"task_id": task_id},
+    )
+
+
+def _verify_recovery_bundle(
+    runtime: Any,
+    task_id: str,
+    state: RuntimeTaskState,
+) -> TaskRecoveryCheck:
+    checkpoint = state.checkpoint
+    if checkpoint is None:
+        return TaskRecoveryCheck(
+            code="checkpoint.recovery_bundle",
+            passed=True,
+            evidence={"checkpoint": ""},
+        )
+    bundle_id = str(
+        checkpoint.metadata.get("recovery_bundle_id") or "")
+    if not bundle_id:
+        return TaskRecoveryCheck(
+            code="checkpoint.recovery_bundle",
+            passed=True,
+            evidence={"checkpoint_id": checkpoint.checkpoint_id},
+        )
+    store = getattr(runtime, "recovery_bundle_store", None)
+    load = getattr(store, "load", None)
+    if not callable(load):
+        return TaskRecoveryCheck(
+            code="checkpoint.recovery_bundle",
+            passed=False,
+            reason="recovery bundle store unavailable",
+            evidence={"bundle_id": bundle_id},
+        )
+    try:
+        bundle = load(bundle_id)
+    except Exception as exc:
+        return TaskRecoveryCheck(
+            code="checkpoint.recovery_bundle",
+            passed=False,
+            reason=f"{type(exc).__name__}: {exc}",
+            evidence={"bundle_id": bundle_id},
+        )
+    passed = bool(
+        bundle is not None
+        and bundle.task_id == task_id
+        and bundle.checkpoint_id == checkpoint.checkpoint_id
+    )
+    return TaskRecoveryCheck(
+        code="checkpoint.recovery_bundle",
+        passed=passed,
+        reason="" if passed else "recovery bundle missing or mismatched",
+        evidence={
+            "bundle_id": bundle_id,
+            "state_sequence": (
+                bundle.state_sequence if bundle is not None else 0),
+            "event_cursor": (
+                bundle.event_cursor.to_dict() if bundle is not None else {}),
+        },
+    )
+
+
+def _event_state_integrity_check(
+    runtime: Any,
+    task_id: str,
+    state: RuntimeTaskState,
+) -> TaskRecoveryCheck:
+    verify = getattr(getattr(runtime, "events", None), "verify", None)
+    if not callable(verify):
+        return TaskRecoveryCheck(
+            code="runtime.event_state_integrity",
+            passed=False,
+            reason="event journal verification unavailable",
+        )
+    result = verify(task_id, expected_cursor=state.event_cursor)
+    pointer_error = ""
+    pointer_check = getattr(
+        runtime, "_pointer_reconciliation_error", None)
+    pointer = None
+    pointer_get = getattr(runtime, "_state_pointer", None)
+    if callable(pointer_get):
+        pointer = pointer_get(task_id)
+    if callable(pointer_check):
+        pointer_error = str(pointer_check(task_id, state, pointer) or "")
+    passed = bool(result.valid and not pointer_error)
+    return TaskRecoveryCheck(
+        code="runtime.event_state_integrity",
+        passed=passed,
+        reason=(
+            ""
+            if passed
+            else pointer_error or result.reason or "event/state mismatch"
+        ),
+        evidence={
+            "event_integrity": result.to_dict(),
+            "state_pointer_error": pointer_error,
+            "state_sequence": state.sequence,
+            "event_cursor": state.event_cursor.to_dict(),
+        },
     )
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 from dataclasses import replace
@@ -11,6 +10,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ..contracts.state_objects import DerivedIndexState, DerivedIndexStatus
+from ..core.durable_files import atomic_write_text
 
 
 class DerivedIndexStoreError(RuntimeError):
@@ -178,9 +178,7 @@ class LocalDerivedIndexStore:
             self._indexes[state.index_id] = state
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps({
+        atomic_write_text(self.path, json.dumps({
             "version": 1,
             "indexes": [
                 item.to_dict()
@@ -189,13 +187,7 @@ class LocalDerivedIndexStore:
                     key=lambda value: value.index_id,
                 )
             ],
-        }, ensure_ascii=False, sort_keys=True, default=str) + "\n",
-            encoding="utf-8")
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self.path)
+        }, ensure_ascii=False, sort_keys=True, default=str) + "\n")
 
 
 def _mapping(value: object) -> dict[str, object]:

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from ..contracts.state_objects import GarbageCollectionResult, ObjectReference
+from ..core.durable_files import atomic_write_text
 
 
 class LocalObjectReferenceRegistry:
@@ -131,9 +131,7 @@ class LocalObjectReferenceRegistry:
             self._references[ref.reference_id] = ref
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps({
+        atomic_write_text(self.path, json.dumps({
             "version": 1,
             "references": [
                 item.to_dict()
@@ -142,13 +140,7 @@ class LocalObjectReferenceRegistry:
                     key=lambda value: value.reference_id,
                 )
             ],
-        }, ensure_ascii=False, sort_keys=True, default=str) + "\n",
-            encoding="utf-8")
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self.path)
+        }, ensure_ascii=False, sort_keys=True, default=str) + "\n")
 
 
 def _mapping(value: object) -> dict[str, object]:

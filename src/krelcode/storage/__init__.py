@@ -29,6 +29,11 @@ from .project_semantics import LocalProjectSemanticGraph
 from .state_pointer_store import LocalStatePointerStore, StatePointerStoreError
 from .derived_index_store import DerivedIndexStoreError, LocalDerivedIndexStore
 from .object_references import LocalObjectReferenceRegistry
+from .recovery_bundle_store import (
+    LocalTaskRecoveryBundleStore,
+    RecoveryBundleStoreError,
+)
+from ..core.durable_files import atomic_write_text, fsync_directory
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
     LocalProjectWorkspaceStore,
@@ -84,6 +89,10 @@ __all__ = [
     "LocalDerivedIndexStore",
     "DerivedIndexStoreError",
     "LocalObjectReferenceRegistry",
+    "LocalTaskRecoveryBundleStore",
+    "RecoveryBundleStoreError",
+    "atomic_write_text",
+    "fsync_directory",
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",

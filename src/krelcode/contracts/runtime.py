@@ -42,6 +42,7 @@ from .identity import (
 )
 from .loop import WaitCondition
 from .task_lifecycle import (
+    EventLogIntegrityResult,
     SideEffectStatus,
     TaskAttachment,
     TaskCancelMode,
@@ -49,6 +50,8 @@ from .task_lifecycle import (
     TaskErrorClass,
     TaskErrorInfo,
     TaskEventCursor,
+    TaskEventCompactionResult,
+    TaskEventRetentionPolicy,
     TaskRecoveryDecision,
     TaskRecoveryVerifierPort,
     TaskResultLocation,
@@ -101,6 +104,103 @@ class RuntimeTaskStatus(str, Enum):
             RuntimeTaskStatus.TIMED_OUT,
             RuntimeTaskStatus.INTERRUPTED,
         }
+
+
+TASK_STATUS_TRANSITIONS: Mapping[
+    RuntimeTaskStatus,
+    FrozenSet[RuntimeTaskStatus],
+] = MappingProxyType({
+    RuntimeTaskStatus.QUEUED: frozenset({
+        RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.WAITING,
+        RuntimeTaskStatus.WAITING_STORAGE,
+        RuntimeTaskStatus.PAUSED,
+        RuntimeTaskStatus.CANCELLING,
+        RuntimeTaskStatus.INTERRUPTED,
+        RuntimeTaskStatus.FAILED,
+    }),
+    RuntimeTaskStatus.RUNNING: frozenset({
+        RuntimeTaskStatus.WAITING,
+        RuntimeTaskStatus.WAITING_STORAGE,
+        RuntimeTaskStatus.PAUSED,
+        RuntimeTaskStatus.RETRYING,
+        RuntimeTaskStatus.CANCELLING,
+        RuntimeTaskStatus.CANCELLED,
+        RuntimeTaskStatus.INTERRUPTED,
+        RuntimeTaskStatus.COMPLETED,
+        RuntimeTaskStatus.FAILED,
+        RuntimeTaskStatus.TIMED_OUT,
+    }),
+    RuntimeTaskStatus.WAITING: frozenset({
+        RuntimeTaskStatus.QUEUED,
+        RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.WAITING_STORAGE,
+        RuntimeTaskStatus.PAUSED,
+        RuntimeTaskStatus.CANCELLING,
+        RuntimeTaskStatus.INTERRUPTED,
+        RuntimeTaskStatus.FAILED,
+    }),
+    RuntimeTaskStatus.WAITING_STORAGE: frozenset({
+        RuntimeTaskStatus.QUEUED,
+        RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.PAUSED,
+        RuntimeTaskStatus.CANCELLING,
+        RuntimeTaskStatus.INTERRUPTED,
+        RuntimeTaskStatus.FAILED,
+    }),
+    RuntimeTaskStatus.PAUSED: frozenset({
+        RuntimeTaskStatus.QUEUED,
+        RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.WAITING_STORAGE,
+        RuntimeTaskStatus.CANCELLING,
+        RuntimeTaskStatus.INTERRUPTED,
+        RuntimeTaskStatus.FAILED,
+    }),
+    RuntimeTaskStatus.RETRYING: frozenset({
+        RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.WAITING_STORAGE,
+        RuntimeTaskStatus.PAUSED,
+        RuntimeTaskStatus.CANCELLING,
+        RuntimeTaskStatus.INTERRUPTED,
+        RuntimeTaskStatus.FAILED,
+        RuntimeTaskStatus.TIMED_OUT,
+    }),
+    RuntimeTaskStatus.CANCELLING: frozenset({
+        RuntimeTaskStatus.CANCELLED,
+        RuntimeTaskStatus.INTERRUPTED,
+        RuntimeTaskStatus.FAILED,
+    }),
+    RuntimeTaskStatus.INTERRUPTED: frozenset({
+        RuntimeTaskStatus.QUEUED,
+        RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.WAITING_STORAGE,
+        RuntimeTaskStatus.CANCELLING,
+        RuntimeTaskStatus.FAILED,
+    }),
+    RuntimeTaskStatus.COMPLETED: frozenset(),
+    RuntimeTaskStatus.FAILED: frozenset(),
+    RuntimeTaskStatus.CANCELLED: frozenset(),
+    RuntimeTaskStatus.TIMED_OUT: frozenset(),
+})
+
+
+class RuntimeTaskTransitionError(RuntimeError):
+    """Raised when a runtime task attempts an invalid status transition."""
+
+
+def validate_task_status_transition(
+    current: RuntimeTaskStatus | str,
+    target: RuntimeTaskStatus | str,
+) -> RuntimeTaskStatus:
+    source_status = RuntimeTaskStatus(current)
+    target_status = RuntimeTaskStatus(target)
+    if source_status is target_status:
+        return target_status
+    if target_status not in TASK_STATUS_TRANSITIONS[source_status]:
+        raise RuntimeTaskTransitionError(
+            f"非法 Task 状态转换: "
+            f"{source_status.value} -> {target_status.value}")
+    return target_status
 
 
 @dataclass(frozen=True)
@@ -300,6 +400,98 @@ class RuntimeStateRef:
     dependency_lock_digest: str = ""
     base_snapshot_id: str = ""
     reset_generation: int = 0
+
+
+@dataclass(frozen=True)
+class TaskRecoveryBundle:
+    """Immutable state revision attached to a durable checkpoint."""
+
+    bundle_id: str
+    task_id: str
+    checkpoint_id: str
+    state_sequence: int
+    event_cursor: TaskEventCursor
+    task_status: RuntimeTaskStatus | str
+    continuation: Optional[TaskContinuation] = None
+    side_effect_statuses: tuple[Mapping[str, object], ...] = ()
+    workspace_generation: int = 0
+    workspace_snapshot_id: str = ""
+    environment_digest: str = ""
+    recovery_policy_version: str = "1"
+    state_payload: Mapping[str, object] = dataclass_field(
+        default_factory=dict)
+    created_at: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in (
+            "bundle_id", "task_id", "checkpoint_id",
+            "workspace_snapshot_id", "environment_digest",
+            "recovery_policy_version",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.bundle_id or not self.task_id:
+            raise ValueError("TaskRecoveryBundle 缺少 bundle_id/task_id")
+        object.__setattr__(
+            self, "state_sequence",
+            max(0, int(self.state_sequence)),
+        )
+        object.__setattr__(
+            self, "task_status", RuntimeTaskStatus(self.task_status))
+        object.__setattr__(
+            self, "workspace_generation",
+            max(0, int(self.workspace_generation)),
+        )
+        object.__setattr__(
+            self,
+            "side_effect_statuses",
+            tuple(
+                MappingProxyType(dict(item))
+                for item in self.side_effect_statuses
+                if isinstance(item, Mapping)
+            ),
+        )
+        object.__setattr__(
+            self,
+            "state_payload",
+            MappingProxyType(dict(self.state_payload)),
+        )
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(json.dumps(
+            self.to_dict(include_digest=False),
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")).hexdigest()
+
+    def to_dict(self, *, include_digest: bool = True) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "bundle_id": self.bundle_id,
+            "task_id": self.task_id,
+            "checkpoint_id": self.checkpoint_id,
+            "state_sequence": self.state_sequence,
+            "event_cursor": self.event_cursor.to_dict(),
+            "task_status": RuntimeTaskStatus(self.task_status).value,
+            "continuation": (
+                self.continuation.to_dict()
+                if self.continuation is not None else None),
+            "side_effect_statuses": [
+                dict(item) for item in self.side_effect_statuses
+            ],
+            "workspace_generation": self.workspace_generation,
+            "workspace_snapshot_id": self.workspace_snapshot_id,
+            "environment_digest": self.environment_digest,
+            "recovery_policy_version": self.recovery_policy_version,
+            "state_payload": dict(self.state_payload),
+            "created_at": self.created_at,
+        }
+        if include_digest:
+            payload["digest"] = self.digest
+        return payload
 
 
 @dataclass(frozen=True)
@@ -566,6 +758,7 @@ class RuntimeTaskRuntimePort(Protocol):
         payload: Mapping[str, object],
         *,
         event_type: str = "",
+        event_id: str = "",
     ) -> TaskEventCursor: ...
 
     def read_events(
@@ -575,6 +768,14 @@ class RuntimeTaskRuntimePort(Protocol):
         after_sequence: int = 0,
         limit: int = 1_000,
     ) -> Sequence[Mapping[str, object]]: ...
+
+    def verify_events(self, task_id: str) -> EventLogIntegrityResult: ...
+
+    def compact_events(
+        self,
+        task_id: str,
+        policy: TaskEventRetentionPolicy | None = None,
+    ) -> TaskEventCompactionResult: ...
 
     def attach(self, task_id: str) -> TaskAttachment: ...
 
@@ -622,6 +823,29 @@ class RuntimeTaskRuntimePort(Protocol):
         fence_token: str,
         workspace_id: str = "",
     ) -> bool: ...
+
+
+@runtime_checkable
+class TaskStatePartitionStorePort(Protocol):
+    """Per-task transactional adapter for multi-replica state stores."""
+
+    def load(
+        self,
+        task_id: str,
+    ) -> tuple["RuntimeTask", "RuntimeTaskState"] | None: ...
+
+    def compare_and_commit(
+        self,
+        task_id: str,
+        *,
+        expected_sequence: int,
+        task: "RuntimeTask",
+        state: "RuntimeTaskState",
+        execution_epoch: int = 0,
+        fence_token: str = "",
+    ) -> bool: ...
+
+    def delete(self, task_id: str, *, expected_sequence: int) -> bool: ...
 
 
 class RuntimeContinuationPort(Protocol):
@@ -887,6 +1111,7 @@ __all__ = [
     "PermissionMode",
     "RunMode",
     "RUNTIME_RELEASE_SCHEMA_VERSION",
+    "TASK_STATUS_TRANSITIONS",
     "RuntimeCheckpointRef",
     "RuntimeContinuationPort",
     "RuntimeContinuationResult",
@@ -907,4 +1132,8 @@ __all__ = [
     "RuntimeTaskRuntimePort",
     "RuntimeTaskState",
     "RuntimeTaskStatus",
+    "RuntimeTaskTransitionError",
+    "TaskStatePartitionStorePort",
+    "TaskRecoveryBundle",
+    "validate_task_status_transition",
 ]

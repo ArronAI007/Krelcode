@@ -372,6 +372,9 @@ class StatePointer:
     fence_token: str = ""
     state_sequence: int = 0
     event_cursor: int = 0
+    commit_id: str = ""
+    event_id: str = ""
+    event_digest: str = ""
     checkpoint_id: str = ""
     workspace_generation: int = 0
     workspace_snapshot_id: str = ""
@@ -393,6 +396,7 @@ class StatePointer:
             "pointer_id", "task_id", "tenant_id", "principal_id",
             "project_id", "workspace_id", "fence_token", "checkpoint_id",
             "workspace_snapshot_id", "state_object_manifest_digest",
+            "commit_id", "event_id", "event_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -410,6 +414,11 @@ class StatePointer:
             self, "evidence_refs", _strings(self.evidence_refs))
         object.__setattr__(
             self, "committed_at", max(0.0, float(self.committed_at)))
+        if self.event_cursor > 0 and (
+            not self.event_id or not self.event_digest
+        ):
+            raise ValueError(
+                "StatePointer 非零 event_cursor 必须包含 event_id/event_digest")
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -425,6 +434,9 @@ class StatePointer:
             "fence_token": self.fence_token,
             "state_sequence": self.state_sequence,
             "event_cursor": self.event_cursor,
+            "commit_id": self.commit_id,
+            "event_id": self.event_id,
+            "event_digest": self.event_digest,
             "checkpoint_id": self.checkpoint_id,
             "workspace_generation": self.workspace_generation,
             "workspace_snapshot_id": self.workspace_snapshot_id,

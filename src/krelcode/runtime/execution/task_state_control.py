@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from typing import Mapping
+from typing import Mapping, cast
 
 from ...contracts.runtime import (
     RuntimeCheckpointRef,
@@ -15,11 +15,14 @@ from ...contracts.runtime import (
 )
 from ...contracts.loop import WaitCondition, WaitKind
 from ...contracts.task_lifecycle import (
+    EventLogIntegrityResult,
     SideEffectStatus,
     TaskAttachment,
     TaskContinuation,
     TaskErrorClass,
     TaskEventCursor,
+    TaskEventCompactionResult,
+    TaskEventRetentionPolicy,
     TaskRecoveryCheck,
     TaskRecoveryDecision,
     TaskResultLocation,
@@ -42,6 +45,14 @@ class TaskStateControlMixin:
 
     def _persist(self) -> bool:
         raise NotImplementedError
+
+    def _persist_with_pointer(self, task_id: str) -> bool:
+        persisted = self._persist()
+        if persisted:
+            update = getattr(self, "update_state_pointer", None)
+            if callable(update):
+                update(task_id)
+        return persisted
 
     def side_effect_retry_error(
         self,
@@ -88,11 +99,15 @@ class TaskStateControlMixin:
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
+        capture = getattr(self, "capture_recovery_bundle", None)
+        if callable(capture):
+            checkpoint = capture(checkpoint, updated)
+            updated = replace(updated, checkpoint=checkpoint)
         self._states[task_id] = updated
         register = getattr(self, "register_checkpoint_object", None)
         if callable(register):
             register(checkpoint, updated)
-        self._persist()
+        self._persist_with_pointer(task_id)
         return updated
 
     def record_waiting(
@@ -103,6 +118,23 @@ class TaskStateControlMixin:
         state = self.inspect(task_id)
         if state.status.terminal:
             return state
+        transition = getattr(self, "_transition", None)
+        if callable(transition):
+            transition(
+                task_id,
+                RuntimeTaskStatus.WAITING,
+                lease=state.lease,
+                reason=condition.reason,
+                extra={
+                    "wait_reason": condition.reason,
+                    "wait_kind": WaitKind(condition.kind).value,
+                    "resume_token": (
+                        condition.resume_token or condition.request_id),
+                    "waiting_since": time.time(),
+                    "resumed_at": None,
+                },
+            )
+            return self.inspect(task_id)
         updated = replace(
             state,
             status=RuntimeTaskStatus.WAITING,
@@ -115,13 +147,23 @@ class TaskStateControlMixin:
             updated_at=time.time(),
         )
         self._states[task_id] = updated
-        self._persist()
+        self._persist_with_pointer(task_id)
         return updated
 
     def record_resumed(self, task_id: str) -> RuntimeTaskState:
         state = self.inspect(task_id)
         if state.status is not RuntimeTaskStatus.WAITING:
             return state
+        transition = getattr(self, "_transition", None)
+        if callable(transition):
+            transition(
+                task_id,
+                RuntimeTaskStatus.RUNNING,
+                lease=state.lease,
+                reason="wait condition satisfied",
+                extra={"resumed_at": time.time()},
+            )
+            return self.inspect(task_id)
         updated = replace(
             state,
             status=RuntimeTaskStatus.RUNNING,
@@ -130,7 +172,7 @@ class TaskStateControlMixin:
             updated_at=time.time(),
         )
         self._states[task_id] = updated
-        self._persist()
+        self._persist_with_pointer(task_id)
         return updated
 
     def record_event(
@@ -139,13 +181,27 @@ class TaskStateControlMixin:
         payload: Mapping[str, object],
         *,
         event_type: str = "",
+        event_id: str = "",
     ) -> TaskEventCursor:
+        commit_event = getattr(self, "_commit_state_event", None)
+        if callable(commit_event):
+            return cast(
+                TaskEventCursor,
+                commit_event(
+                    task_id,
+                    payload,
+                    event_type=event_type,
+                    event_id=event_id,
+                    increment_state_sequence=True,
+                ),
+            )
         task = self.task(task_id)
         cursor = self.events.append(
             task_id,
             payload,
             event_type=event_type,
             parent_task_id=task.parent_task_id,
+            event_id=event_id,
         )
         state = self.inspect(task_id)
         self._states[task_id] = replace(
@@ -154,6 +210,7 @@ class TaskStateControlMixin:
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
+        self._persist_with_pointer(task_id)
         return cursor
 
     def read_events(
@@ -169,6 +226,21 @@ class TaskStateControlMixin:
             after_sequence=after_sequence,
             limit=limit,
         ))
+
+    def verify_events(self, task_id: str) -> EventLogIntegrityResult:
+        self.task(task_id)
+        return self.events.verify(
+            task_id,
+            expected_cursor=self.inspect(task_id).event_cursor,
+        )
+
+    def compact_events(
+        self,
+        task_id: str,
+        policy: TaskEventRetentionPolicy | None = None,
+    ) -> TaskEventCompactionResult:
+        self.task(task_id)
+        return self.events.compact(task_id, policy)
 
     def attach(self, task_id: str) -> TaskAttachment:
         state = self.inspect(task_id)
@@ -205,7 +277,7 @@ class TaskStateControlMixin:
             updated_at=time.time(),
         )
         self._states[task_id] = updated
-        self._persist()
+        self._persist_with_pointer(task_id)
         return updated
 
     def record_side_effect(
@@ -230,7 +302,7 @@ class TaskStateControlMixin:
             updated_at=time.time(),
         )
         self._states[task_id] = updated
-        self._persist()
+        self._persist_with_pointer(task_id)
         return updated
 
     def update_side_effect(
@@ -310,7 +382,7 @@ class TaskStateControlMixin:
             updated_at=time.time(),
         )
         self._states[task_id] = updated
-        self._persist()
+        self._persist_with_pointer(task_id)
         return updated
 
     def record_continuation(
@@ -326,7 +398,7 @@ class TaskStateControlMixin:
             updated_at=time.time(),
         )
         self._states[task_id] = updated
-        self._persist()
+        self._persist_with_pointer(task_id)
         return updated
 
 

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, cast
 
 from krelcode.contracts.runtime import (
+    TASK_STATUS_TRANSITIONS,
     RuntimeCheckpointRef,
     RuntimeRecoveryProbePort,
     RuntimeLease,
@@ -29,6 +30,8 @@ from krelcode.contracts.runtime import (
     RuntimeTaskRuntimePort,
     RuntimeTaskState,
     RuntimeTaskStatus,
+    TaskRecoveryBundle,
+    validate_task_status_transition,
 )
 from krelcode.contracts.capacity import (
     CapacityDecision,
@@ -59,17 +62,21 @@ from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.contracts.environment_models import MountMode, NetworkMode
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.task_lifecycle import (
+    RuntimeStateCommit,
     SideEffectStatus,
     TaskErrorClass,
     TaskErrorInfo,
+    TaskEventCursor,
     TaskRecoveryCheck,
     TaskRecoveryDecision,
     TaskRecoveryVerifierPort,
     TaskResultLocation,
+    TaskStatusTransition,
     classify_task_error,
 )
 from .task_state_store import (
     RUNTIME_TASK_STATE_VERSION,
+    RuntimeStateStoreCorrupted,
     commit_runtime_task_payload,
     load_runtime_task_records,
     state_to_mapping,
@@ -78,6 +85,7 @@ from .task_events import LocalTaskEventJournal
 from .task_errors import (
     RuntimeCapacityExceeded,
     RuntimeSideEffectRecoveryRequired,
+    RuntimeStateCommitError,
     RuntimeTaskConflict,
     RuntimeTaskRecoveryBlocked,
     RuntimeTaskTimeout,
@@ -115,6 +123,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         state_object_catalog: object | None = None,
         state_pointer_store: object | None = None,
         commit_coordinator: LocalCrossStoreCommitCoordinator | None = None,
+        recovery_bundle_store: object | None = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -136,6 +145,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._completions: dict[str, asyncio.Future[str]] = {}
         self._handles: dict[str, LocalRuntimeTaskHandle] = {}
         self._idempotency: dict[str, str] = {}
+        self._event_commits: dict[str, RuntimeStateCommit] = {}
         self._closed = False
         self.last_persist_error = ""
         self.recovered_task_ids: tuple[str, ...] = ()
@@ -152,6 +162,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.state_object_catalog = state_object_catalog
         self.state_pointer_store = state_pointer_store
         self.commit_coordinator = commit_coordinator
+        self.recovery_bundle_store = recovery_bundle_store
+        self.last_load_error = ""
         self.heartbeat_interval_seconds = (
             max(0.01, float(heartbeat_interval_seconds))
             if heartbeat_interval_seconds is not None
@@ -362,7 +374,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             task_id, state, decision.continuation)
         self._executors[task_id] = executor
         self._reset_completion(task_id)
-        self._states[task_id] = replace(
+        previous_state = state
+        recovered_state = replace(
             state,
             status=RuntimeTaskStatus.QUEUED,
             lease=state.lease,
@@ -375,6 +388,12 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             continuation=decision.continuation or state.continuation,
             recovery_decision=decision,
         )
+        self._record_direct_transition(
+            previous_state,
+            recovered_state,
+            reason="recovery preflight passed",
+        )
+        self._states[task_id] = recovered_state
         handle = self._handles.get(task_id)
         if handle is None:
             handle = LocalRuntimeTaskHandle(self, task_id, task.turn_id)
@@ -489,7 +508,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             handle = LocalRuntimeTaskHandle(self, task_id, task_spec.turn_id)
             self._handles[task_id] = handle
         self._ensure_completion(task_id)
-        self._states[task_id] = replace(
+        previous_state = state
+        resumed_state = replace(
             state,
             status=RuntimeTaskStatus.QUEUED,
             lease=state.lease,
@@ -501,6 +521,12 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             continuation=decision.continuation or state.continuation,
             recovery_decision=decision,
         )
+        self._record_direct_transition(
+            previous_state,
+            resumed_state,
+            reason="resume preflight passed",
+        )
+        self._states[task_id] = resumed_state
         if not self._persist():
             self._mark_waiting_storage(task_id, self.last_persist_error)
             return False
@@ -604,7 +630,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 },
             )
             if cursor is not None:
-                self._persist()
+                if self._persist():
+                    self._sync_state_pointer(task_id, cursor)
         return timeline
 
     def task_ready_timeline(self, task_id: str) -> TaskReadyTimeline | None:
@@ -1083,6 +1110,52 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             },
         )))
 
+    def capture_recovery_bundle(
+        self,
+        checkpoint: RuntimeCheckpointRef,
+        state: RuntimeTaskState,
+    ) -> RuntimeCheckpointRef:
+        store = self.recovery_bundle_store
+        record = getattr(store, "record", None)
+        if not callable(record):
+            return checkpoint
+        bundle = TaskRecoveryBundle(
+            bundle_id=f"bundle-{uuid.uuid4().hex[:16]}",
+            task_id=state.task_id,
+            checkpoint_id=checkpoint.checkpoint_id,
+            state_sequence=state.sequence,
+            event_cursor=state.event_cursor,
+            task_status=state.status,
+            continuation=state.continuation,
+            side_effect_statuses=tuple(
+                {
+                    "effect_id": item.effect_id,
+                    "status": SideEffectStatus(item.status).value,
+                    "external_system": item.external_system,
+                    "external_object_id": item.external_object_id,
+                    "external_object_type": item.external_object_type,
+                }
+                for item in state.side_effects
+            ),
+            workspace_generation=int(str(
+                checkpoint.metadata.get("workspace_generation") or 0)),
+            workspace_snapshot_id=str(
+                checkpoint.metadata.get("workspace_snapshot_id") or ""),
+            environment_digest=state.environment_digest,
+            recovery_policy_version=str(
+                checkpoint.metadata.get("recovery_policy_version") or "1"),
+            state_payload=state_to_mapping(state),
+        )
+        stored = cast(TaskRecoveryBundle, record(bundle))
+        return replace(
+            checkpoint,
+            metadata={
+                **dict(checkpoint.metadata),
+                "recovery_bundle_id": stored.bundle_id,
+                "recovery_bundle_digest": stored.digest,
+            },
+        )
+
     def update_state_pointer(
         self,
         task_id: str,
@@ -1105,6 +1178,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             "fence_token": state.fence_token,
             "state_sequence": state.sequence,
             "event_cursor": state.event_cursor.sequence,
+            "event_id": state.event_cursor.event_id,
+            "event_digest": state.event_cursor.digest,
             "checkpoint_id": (
                 state.checkpoint.checkpoint_id
                 if state.checkpoint is not None else ""),
@@ -1296,13 +1371,18 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     changed.append(renewed)
                 if not changed:
                     continue
-                self._persist()
+                cursors: list[tuple[str, TaskEventCursor]] = []
                 for state in changed:
-                    self._append_trace(
+                    cursor = self._append_trace(
                         state.task_id,
                         "lease_renewed",
                         self._fence_trace_payload(state),
                     )
+                    if cursor is not None:
+                        cursors.append((state.task_id, cursor))
+                if self._persist():
+                    for task_id, cursor in cursors:
+                        self._sync_state_pointer(task_id, cursor)
         finally:
             if self._heartbeat_task is asyncio.current_task():
                 self._heartbeat_task = None
@@ -1349,13 +1429,19 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             return
         info = classify_task_error(
             error or "runtime storage unavailable")
-        self._states[task_id] = replace(
+        updated = replace(
             state,
             status=RuntimeTaskStatus.WAITING_STORAGE,
             error=info.message,
             error_info=info,
             sequence=state.sequence + 1,
             updated_at=time.time(),
+        )
+        self._states[task_id] = updated
+        transition = (
+            self._record_direct_transition(
+                state, updated, reason=info.message)
+            if updated.status is not state.status else None
         )
         self._append_trace(
             task_id,
@@ -1365,6 +1451,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 "retryable": info.retryable,
                 "execution_epoch": state.execution_epoch,
                 "fence_token": state.fence_token,
+                "transition_event_id": (
+                    transition.event_id if transition is not None else ""),
             },
         )
 
@@ -1382,7 +1470,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 "fence_token": state.fence_token,
             },
         )
-        self._states[task_id] = replace(
+        updated = replace(
             state,
             status=RuntimeTaskStatus.INTERRUPTED,
             error=info.message,
@@ -1391,6 +1479,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
+        self._states[task_id] = updated
+        transition = self._record_direct_transition(
+            state, updated, reason=reason)
         self._append_trace(
             task_id,
             "execution_fence_lost",
@@ -1398,6 +1489,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 "reason": reason,
                 "execution_epoch": state.execution_epoch,
                 "fence_token": state.fence_token,
+                "transition_event_id": (
+                    transition.event_id if transition is not None else ""),
             },
         )
         running = self._tasks.get(task_id)
@@ -1509,17 +1602,79 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         cursor = self._append_trace(task_id, event_type, payload)
         if cursor is None:
             return False
-        return self._persist()
+        if not self._persist():
+            return False
+        self._sync_state_pointer(task_id, cursor)
+        return True
+
+    def _commit_state_event(
+        self,
+        task_id: str,
+        payload: Mapping[str, object],
+        *,
+        event_type: str = "",
+        event_id: str = "",
+        increment_state_sequence: bool = True,
+    ) -> TaskEventCursor:
+        cursor = self._append_trace(
+            task_id,
+            event_type,
+            payload,
+            event_id=event_id,
+            increment_state_sequence=increment_state_sequence,
+        )
+        if cursor is None:
+            raise RuntimeStateCommitError("event journal append failed")
+        if not self._persist():
+            return cursor
+        self._sync_state_pointer(task_id, cursor)
+        return cursor
 
     def _append_trace(
         self,
         task_id: str,
         event_type: str,
         payload: Mapping[str, object],
-    ) -> Optional[object]:
+        *,
+        event_id: str = "",
+        increment_state_sequence: bool = False,
+        expected_state_sequence: int | None = None,
+        resulting_state_sequence: int | None = None,
+    ) -> Optional[TaskEventCursor]:
         state = self._states.get(task_id)
         if state is None:
             return None
+        resolved_event_id = str(event_id or uuid.uuid4().hex)
+        lookup = getattr(self.events, "cursor_for_event", None)
+        if callable(lookup):
+            existing = lookup(task_id, resolved_event_id)
+            if existing is not None:
+                return cast(TaskEventCursor, existing)
+        expected_sequence = (
+            state.sequence
+            if expected_state_sequence is None
+            else max(0, int(expected_state_sequence))
+        )
+        resulting_sequence = (
+            expected_sequence + (1 if increment_state_sequence else 0)
+            if resulting_state_sequence is None
+            else max(0, int(resulting_state_sequence))
+        )
+        commit = RuntimeStateCommit(
+            commit_id=f"commit-{uuid.uuid4().hex[:16]}",
+            task_id=task_id,
+            expected_state_sequence=expected_sequence,
+            resulting_state_sequence=resulting_sequence,
+            event_id=resolved_event_id,
+            event_sequence=state.event_cursor.sequence + 1,
+            state_patch={
+                "event_cursor": state.event_cursor.sequence + 1,
+                "state_sequence_delta": resulting_sequence - expected_sequence,
+                "status": state.status.value,
+            },
+            side_effect_refs=tuple(
+                item.effect_id for item in state.side_effects),
+        )
         try:
             cursor = self.events.append(
                 task_id,
@@ -1538,19 +1693,51 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                         if state.capability_grant is not None else ""),
                     "execution_epoch": state.execution_epoch,
                     "fence_token": state.fence_token,
+                    "_runtime_commit": commit.to_dict(),
                     **dict(payload),
                 },
                 event_type=event_type,
                 parent_task_id=state.parent_task_id,
+                event_id=resolved_event_id,
             )
         except (OSError, RuntimeError, TypeError, ValueError):
             return None
+        resolved_commit = replace(
+            commit,
+            event_sequence=cursor.sequence,
+            event_digest=cursor.digest,
+        )
+        self._event_commits[task_id] = resolved_commit
         self._states[task_id] = replace(
             state,
             event_cursor=cursor,
+            sequence=resulting_sequence,
             updated_at=time.time(),
         )
         return cursor
+
+    def _sync_state_pointer(
+        self,
+        task_id: str,
+        cursor: TaskEventCursor,
+    ) -> StatePointer | None:
+        commit = self._event_commits.get(task_id)
+        changes: dict[str, object] = {
+            "event_id": cursor.event_id,
+            "event_digest": cursor.digest,
+        }
+        if commit is not None and commit.event_id == cursor.event_id:
+            changes["commit_id"] = commit.commit_id
+        update = getattr(self, "update_state_pointer", None)
+        if not callable(update):
+            return None
+        try:
+            return cast(
+                StatePointer | None,
+                update(task_id, **changes),
+            )
+        except Exception:
+            return None
 
     def _revoke_fence(
         self,
@@ -1564,11 +1751,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 task_id,
                 fence_token=state.fence_token,
             )
-            self._append_trace(
+            cursor = self._append_trace(
                 task_id,
                 "execution_fence_revoked",
                 self._fence_trace_payload(state),
             )
+            if cursor is not None and self._persist():
+                self._sync_state_pointer(task_id, cursor)
         except Exception:
             return
 
@@ -1581,19 +1770,76 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         error: str = "",
         started_at: Optional[float] = None,
         paused_at: Optional[float] = None,
+        reason: str = "",
+        extra: Mapping[str, object] | None = None,
     ) -> None:
         current = self._states[task_id]
+        target = RuntimeTaskStatus(status)
+        if target is current.status:
+            return
+        validate_task_status_transition(current.status, target)
+        transition = TaskStatusTransition(
+            task_id=task_id,
+            from_status=current.status.value,
+            to_status=target.value,
+            reason=reason or error or "runtime transition",
+            trigger_event_id=current.event_cursor.event_id,
+            state_sequence=current.sequence + 1,
+            execution_epoch=current.execution_epoch,
+            fence_token=current.fence_token,
+        )
         self._states[task_id] = replace(
             current,
-            status=status,
+            status=target,
             lease=lease,
             sequence=current.sequence + 1,
             error=error,
             started_at=current.started_at if started_at is None else started_at,
             paused_at=paused_at,
             updated_at=time.time(),
+            **cast(Any, dict(extra or {})),
         )
-        self._persist()
+        cursor = self._append_trace(
+            task_id,
+            "task_state_transition",
+            transition.to_dict(),
+            expected_state_sequence=current.sequence,
+            resulting_state_sequence=current.sequence + 1,
+        )
+        if cursor is None:
+            self._states[task_id] = current
+            raise RuntimeStateCommitError(
+                "task transition event append failed")
+        if not self._persist():
+            return
+        self._sync_state_pointer(task_id, cursor)
+
+    def _record_direct_transition(
+        self,
+        previous: RuntimeTaskState,
+        updated: RuntimeTaskState,
+        *,
+        reason: str,
+    ) -> Optional[TaskEventCursor]:
+        target = validate_task_status_transition(
+            previous.status, updated.status)
+        transition = TaskStatusTransition(
+            task_id=updated.task_id,
+            from_status=previous.status.value,
+            to_status=target.value,
+            reason=reason,
+            trigger_event_id=previous.event_cursor.event_id,
+            state_sequence=updated.sequence,
+            execution_epoch=updated.execution_epoch,
+            fence_token=updated.fence_token,
+        )
+        return self._append_trace(
+            updated.task_id,
+            "task_state_transition",
+            transition.to_dict(),
+            expected_state_sequence=previous.sequence,
+            resulting_state_sequence=updated.sequence,
+        )
 
     def _fail_task(self, task_id: str, error: Exception) -> None:
         self._transition(
@@ -1725,20 +1971,48 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
     def _load(self) -> None:
         if self.state_path is None:
             return
-        tasks, loaded_states, next_id = load_runtime_task_records(self.state_path)
+        try:
+            tasks, loaded_states, next_id = load_runtime_task_records(
+                self.state_path)
+        except RuntimeStateStoreCorrupted as exc:
+            self.last_load_error = str(exc)
+            raise
         recovered: list[str] = []
+        needs_persist: set[str] = set()
         for task_id, task in tasks.items():
             state = loaded_states[task_id]
+            auto_transition_previous: RuntimeTaskState | None = None
             persisted_sequence = state.sequence
-            journal_cursor = self.events.cursor(task_id)
-            if journal_cursor.sequence > state.event_cursor.sequence:
-                state = replace(state, event_cursor=journal_cursor)
+            original_cursor = state.event_cursor
+            original_sequence = state.sequence
+            reconciled = self._reconcile_loaded_event_state(task_id, state)
+            state = reconciled
+            if (
+                state.sequence != original_sequence
+                or state.event_cursor != original_cursor
+            ):
+                needs_persist.add(task_id)
+            if state.status is RuntimeTaskStatus.WAITING_STORAGE:
+                recovered.append(task_id)
+                needs_persist.add(task_id)
+            else:
+                pointer = self._state_pointer(task_id)
+                pointer_error = self._pointer_reconciliation_error(
+                    task_id, state, pointer)
+                if pointer_error:
+                    state = self._quarantine_loaded_state(
+                        state,
+                        "state_pointer_mismatch",
+                        pointer_error,
+                    )
+                    recovered.append(task_id)
+                    needs_persist.add(task_id)
             if state.status is RuntimeTaskStatus.PAUSED:
                 state = replace(state, lease=None)
             elif state.status is RuntimeTaskStatus.WAITING_STORAGE:
                 state = replace(state, lease=None)
-                recovered.append(task_id)
             elif not state.status.terminal:
+                auto_transition_previous = state
                 state = replace(
                     state,
                     status=RuntimeTaskStatus.INTERRUPTED,
@@ -1748,17 +2022,222 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     updated_at=time.time(),
                 )
                 recovered.append(task_id)
+                needs_persist.add(task_id)
             self._task_specs[task_id] = task
             self._states[task_id] = state
             self._persisted_sequences[task_id] = persisted_sequence
+            if auto_transition_previous is not None:
+                cursor = self._record_direct_transition(
+                    auto_transition_previous,
+                    state,
+                    reason="runtime restarted before task completed",
+                )
+                if cursor is not None:
+                    state = self.inspect(task_id)
+            if (
+                self.state_pointer_store is not None
+                and state.status is not RuntimeTaskStatus.WAITING_STORAGE
+            ):
+                pointer = self._state_pointer(task_id)
+                if (
+                    pointer is None
+                    or int(getattr(pointer, "state_sequence", 0) or 0)
+                    < state.sequence
+                    or int(getattr(pointer, "event_cursor", 0) or 0)
+                    < state.event_cursor.sequence
+                ):
+                    self.update_state_pointer(task_id)
             if task.idempotency_key:
                 self._idempotency[task.idempotency_key] = task_id
             self._handles[task_id] = LocalRuntimeTaskHandle(
                 self, task_id, state.turn_id)
         self._counter = count(next_id)
         self.recovered_task_ids = tuple(sorted(recovered))
-        if recovered:
+        if needs_persist:
             self._persist()
+
+    def _reconcile_loaded_event_state(
+        self,
+        task_id: str,
+        state: RuntimeTaskState,
+    ) -> RuntimeTaskState:
+        integrity = self.events.verify(
+            task_id,
+            expected_cursor=state.event_cursor,
+        )
+        if not integrity.valid:
+            self.last_load_error = integrity.reason
+            return self._quarantine_loaded_state(
+                state,
+                integrity.error_code,
+                integrity.reason,
+            )
+        trailing = self.events.read(
+            task_id,
+            after_sequence=state.event_cursor.sequence,
+            limit=100_000,
+        )
+        projected = state
+        for record in trailing:
+            cursor = TaskEventCursor(
+                sequence=int(str(record.get("sequence") or 0)),
+                event_id=str(record.get("event_id") or ""),
+                digest=str(record.get("digest") or ""),
+                updated_at=float(str(record.get("timestamp") or 0.0)),
+            )
+            payload = record.get("payload")
+            commit_raw = (
+                payload.get("_runtime_commit")
+                if isinstance(payload, Mapping) else None
+            )
+            if isinstance(commit_raw, Mapping):
+                try:
+                    commit = RuntimeStateCommit.from_mapping(commit_raw)
+                except (TypeError, ValueError) as exc:
+                    return self._quarantine_loaded_state(
+                        projected,
+                        "runtime_state_commit_invalid",
+                        f"runtime commit invalid: {exc}",
+                    )
+                if commit.task_id != task_id:
+                    return self._quarantine_loaded_state(
+                        projected,
+                        "runtime_state_commit_task_mismatch",
+                        "runtime commit task does not match journal event",
+                    )
+                if commit.expected_state_sequence > projected.sequence:
+                    return self._quarantine_loaded_state(
+                        projected,
+                        "runtime_state_projection_gap",
+                        (
+                            "event projection expected state sequence "
+                            f"{commit.expected_state_sequence}, current "
+                            f"{projected.sequence}"
+                        ),
+                    )
+                patched_status = str(
+                    commit.state_patch.get("status") or "")
+                if patched_status:
+                    try:
+                        status = RuntimeTaskStatus(patched_status)
+                    except ValueError as exc:
+                        return self._quarantine_loaded_state(
+                            projected,
+                            "runtime_state_commit_invalid",
+                            f"runtime commit status invalid: {exc}",
+                        )
+                    if (
+                        status is not projected.status
+                        and status not in TASK_STATUS_TRANSITIONS[
+                            projected.status]
+                    ):
+                        return self._quarantine_loaded_state(
+                            projected,
+                            "runtime_state_projection_transition_invalid",
+                            (
+                                "runtime projection cannot transition "
+                                f"{projected.status.value} -> {status.value}"
+                            ),
+                        )
+                else:
+                    status = projected.status
+                if commit.resulting_state_sequence >= projected.sequence:
+                    projected = replace(
+                        projected,
+                        status=status,
+                        sequence=commit.resulting_state_sequence,
+                        event_cursor=cursor,
+                        updated_at=max(
+                            projected.updated_at, cursor.updated_at),
+                    )
+                else:
+                    projected = replace(
+                        projected,
+                        status=status,
+                        event_cursor=cursor,
+                        updated_at=max(
+                            projected.updated_at, cursor.updated_at),
+                    )
+            else:
+                projected = replace(
+                    projected,
+                    sequence=max(
+                        projected.sequence, cursor.sequence),
+                    event_cursor=cursor,
+                    updated_at=max(
+                        projected.updated_at, cursor.updated_at),
+                )
+        verified = self.events.verify(
+            task_id,
+            expected_cursor=projected.event_cursor,
+        )
+        if not verified.valid:
+            return self._quarantine_loaded_state(
+                projected,
+                verified.error_code,
+                verified.reason,
+            )
+        return projected
+
+    def _state_pointer(self, task_id: str) -> object | None:
+        store = self.state_pointer_store
+        get = getattr(store, "get", None)
+        return get(task_id) if callable(get) else None
+
+    def _pointer_reconciliation_error(
+        self,
+        task_id: str,
+        state: RuntimeTaskState,
+        pointer: object | None,
+    ) -> str:
+        if pointer is None:
+            return ""
+        pointer_state_sequence = int(
+            getattr(pointer, "state_sequence", 0) or 0)
+        if pointer_state_sequence > state.sequence:
+            return (
+                "StatePointer is ahead of task state: "
+                f"{pointer_state_sequence} > {state.sequence}"
+            )
+        pointer_cursor = TaskEventCursor(
+            sequence=int(getattr(pointer, "event_cursor", 0) or 0),
+            event_id=str(getattr(pointer, "event_id", "") or ""),
+            digest=str(getattr(pointer, "event_digest", "") or ""),
+        )
+        if pointer_cursor.sequence <= 0:
+            return ""
+        verified = self.events.verify(
+            task_id,
+            expected_cursor=pointer_cursor,
+        )
+        if not verified.valid:
+            return (
+                "StatePointer event mismatch: "
+                f"{verified.error_code}: {verified.reason}"
+            )
+        return ""
+
+    def _quarantine_loaded_state(
+        self,
+        state: RuntimeTaskState,
+        code: str,
+        reason: str,
+    ) -> RuntimeTaskState:
+        info = TaskErrorInfo(
+            category=TaskErrorClass.STORAGE,
+            retryable=False,
+            message=f"{code}: {reason}",
+            details={"error_code": code},
+        )
+        return replace(
+            state,
+            status=RuntimeTaskStatus.WAITING_STORAGE,
+            lease=None,
+            error=info.message,
+            error_info=info,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
 
     def _persist(self) -> bool:
         if self.state_path is None:
@@ -1813,16 +2292,6 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             task_id: state.sequence
             for task_id, state in self._states.items()
         }
-        for task_id, state in self._states.items():
-            self._append_trace(
-                task_id,
-                "state_committed",
-                {
-                    "sequence": state.sequence,
-                    "execution_epoch": state.execution_epoch,
-                    "fence_token": state.fence_token,
-                },
-            )
         return True
 
 

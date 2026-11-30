@@ -47,6 +47,10 @@ class RuntimeCapacityExceeded(RuntimeError):
             f" ({decision.limiting_resource or 'unknown'})")
 
 
+class RuntimeStateCommitError(RuntimeError):
+    """Event was appended but its state projection was not committed."""
+
+
 def str_value(value: object) -> str:
     return str(getattr(value, "value", value))
 
@@ -57,4 +61,5 @@ __all__ = [
     "RuntimeSideEffectRecoveryRequired",
     "RuntimeTaskTimeout",
     "RuntimeCapacityExceeded",
+    "RuntimeStateCommitError",
 ]

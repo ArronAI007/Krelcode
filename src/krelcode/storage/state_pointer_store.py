@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import os
 import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping, cast
+from typing import Any, Iterator, Mapping, cast
 
 from ..contracts.state_objects import StatePointer
+from ..core.durable_files import atomic_write_text
 
 
 class StatePointerStoreError(RuntimeError):
@@ -28,25 +30,30 @@ class LocalStatePointerStore:
             return self._pointers.get(str(task_id or ""))
 
     def commit(self, pointer: StatePointer) -> StatePointer:
-        with self._lock:
-            current = self._pointers.get(pointer.task_id)
-            if current is not None:
-                if pointer.state_sequence < current.state_sequence:
-                    raise StatePointerStoreError(
-                        "StatePointer.state_sequence 不能回退")
-                if pointer.event_cursor < current.event_cursor:
-                    raise StatePointerStoreError(
-                        "StatePointer.event_cursor 不能回退")
-            self._pointers[pointer.task_id] = pointer
-            self._save()
-            return pointer
+        with self._lock, self._file_lock():
+            self._reload()
+            return self._commit_locked(pointer)
+
+    def _commit_locked(self, pointer: StatePointer) -> StatePointer:
+        current = self._pointers.get(pointer.task_id)
+        if current is not None:
+            if pointer.state_sequence < current.state_sequence:
+                raise StatePointerStoreError(
+                    "StatePointer.state_sequence 不能回退")
+            if pointer.event_cursor < current.event_cursor:
+                raise StatePointerStoreError(
+                    "StatePointer.event_cursor 不能回退")
+        self._pointers[pointer.task_id] = pointer
+        self._save()
+        return pointer
 
     def update(
         self,
         task_id: str,
         **changes: object,
     ) -> StatePointer:
-        with self._lock:
+        with self._lock, self._file_lock():
+            self._reload()
             current = self._pointers.get(task_id)
             if current is None:
                 raise KeyError(f"未知 StatePointer: {task_id}")
@@ -57,10 +64,12 @@ class LocalStatePointerStore:
                 if str(key) in field_names
                 and str(key) not in {"pointer_id", "task_id"}
             }
-            return self.commit(replace(current, **cast(Any, filtered)))
+            return self._commit_locked(
+                replace(current, **cast(Any, filtered)))
 
     def delete(self, task_id: str) -> bool:
-        with self._lock:
+        with self._lock, self._file_lock():
+            self._reload()
             if self._pointers.pop(str(task_id or ""), None) is None:
                 return False
             self._save()
@@ -94,6 +103,9 @@ class LocalStatePointerStore:
                     state_sequence=int(str(
                         item.get("state_sequence") or 0)),
                     event_cursor=int(str(item.get("event_cursor") or 0)),
+                    commit_id=str(item.get("commit_id") or ""),
+                    event_id=str(item.get("event_id") or ""),
+                    event_digest=str(item.get("event_digest") or ""),
                     checkpoint_id=str(item.get("checkpoint_id") or ""),
                     workspace_generation=int(str(
                         item.get("workspace_generation") or 0)),
@@ -115,10 +127,38 @@ class LocalStatePointerStore:
                 continue
             self._pointers[pointer.task_id] = pointer
 
+    def _reload(self) -> None:
+        self._pointers = {}
+        self._load()
+
+    @contextmanager
+    def _file_lock(self) -> Iterator[None]:
+        lock_path = self.path.with_suffix(self.path.suffix + ".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(
+            lock_path,
+            os.O_RDWR | os.O_CREAT,
+            0o600,
+        )
+        try:
+            try:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
+            yield
+        finally:
+            try:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except (ImportError, OSError):
+                pass
+            os.close(descriptor)
+
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps({
+        atomic_write_text(self.path, json.dumps({
             "version": 1,
             "pointers": [
                 item.to_dict()
@@ -127,13 +167,7 @@ class LocalStatePointerStore:
                     key=lambda value: value.committed_at,
                 )
             ],
-        }, ensure_ascii=False, sort_keys=True, default=str) + "\n",
-            encoding="utf-8")
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self.path)
+        }, ensure_ascii=False, sort_keys=True, default=str) + "\n")
 
 
 def _sequence(value: object) -> tuple[object, ...]:

@@ -8,11 +8,28 @@ import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Mapping, Optional, Sequence
+from typing import Iterator, Mapping, Optional, Sequence
 
-from ...contracts.task_lifecycle import TaskEventCursor, TaskEventJournalPort
+from ...contracts.task_lifecycle import (
+    EventLogIntegrityResult,
+    TaskEventCompactionResult,
+    TaskEventCursor,
+    TaskEventJournalPort,
+    TaskEventRetentionPolicy,
+    TaskEventSnapshot,
+)
 from ...core.redact import SecretRedactor
+from ...core.durable_files import atomic_write_text, fsync_directory
+
+
+class TaskEventJournalError(RuntimeError):
+    pass
+
+
+class TaskEventJournalCorruption(TaskEventJournalError):
+    pass
 
 
 class LocalTaskEventJournal(TaskEventJournalPort):
@@ -27,6 +44,12 @@ class LocalTaskEventJournal(TaskEventJournalPort):
         self._lock = threading.RLock()
         self._memory: list[dict[str, object]] = []
         self._latest: dict[str, TaskEventCursor] = {}
+        self._event_ids: dict[tuple[str, str], TaskEventCursor] = {}
+        self._snapshots: dict[str, TaskEventSnapshot] = {}
+        self.snapshot_dir = (
+            Path(str(self.path) + ".snapshots")
+            if self.path is not None else None
+        )
         self._observed_size = -1
         if self.path is not None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,15 +62,26 @@ class LocalTaskEventJournal(TaskEventJournalPort):
         *,
         event_type: str = "",
         parent_task_id: str = "",
+        event_id: str = "",
     ) -> TaskEventCursor:
         identifier = str(task_id or "").strip()
         if not identifier:
             raise ValueError("task event 必须提供 task_id")
-        with self._lock:
+        with self._lock, self._file_lock():
             self._reload_if_changed()
             current = self._latest.get(identifier, TaskEventCursor())
             sequence = current.sequence + 1
-            event_id = uuid.uuid4().hex
+            resolved_event_id = str(event_id or uuid.uuid4().hex)
+            existing = self._event_ids.get((identifier, resolved_event_id))
+            if existing is not None:
+                return existing
+            snapshot = self._snapshots.get(identifier)
+            if (
+                snapshot is not None
+                and resolved_event_id in snapshot.event_ids
+            ):
+                raise TaskEventJournalError(
+                    f"event id 已存在于压缩快照: {resolved_event_id}")
             timestamp = time.time()
             normalized = _normalize(dict(payload))
             resolved = dict(normalized) if isinstance(normalized, dict) else {}
@@ -63,7 +97,7 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 identifier,
                 parent_task_id,
                 sequence,
-                event_id,
+                resolved_event_id,
                 event_type,
                 timestamp,
                 resolved,
@@ -73,7 +107,7 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 "task_id": identifier,
                 "parent_task_id": str(parent_task_id or ""),
                 "sequence": sequence,
-                "event_id": event_id,
+                "event_id": resolved_event_id,
                 "event_type": str(event_type or resolved.get("type") or "event"),
                 "timestamp": timestamp,
                 "previous_hash": current.digest,
@@ -83,11 +117,12 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             self._write(record)
             cursor = TaskEventCursor(
                 sequence=sequence,
-                event_id=event_id,
+                event_id=resolved_event_id,
                 digest=digest,
                 updated_at=timestamp,
             )
             self._latest[identifier] = cursor
+            self._event_ids[(identifier, resolved_event_id)] = cursor
             return cursor
 
     def read(
@@ -100,23 +135,346 @@ class LocalTaskEventJournal(TaskEventJournalPort):
         identifier = str(task_id or "").strip()
         if not identifier or limit < 1:
             return ()
-        with self._lock:
+        with self._lock, self._file_lock():
             self._reload_if_changed()
             records = (
-                self._read_file() if self.path is not None else self._memory
-            )
-            return tuple(
+                self._read_file() if self.path is not None else self._memory)
+            output: list[dict[str, object]] = []
+            snapshot = self._snapshots.get(identifier)
+            base_sequence = (
+                snapshot.through_sequence if snapshot is not None else 0)
+            if (
+                snapshot is not None
+                and max(0, int(after_sequence)) < snapshot.through_sequence
+            ):
+                output.append({
+                    "task_id": identifier,
+                    "sequence": snapshot.through_sequence,
+                    "event_id": snapshot.through_event_id,
+                    "event_type": "event_snapshot",
+                    "timestamp": snapshot.created_at,
+                    "previous_hash": "",
+                    "digest": snapshot.through_digest,
+                    "payload": snapshot.to_dict(),
+                })
+            output.extend(
                 dict(record)
                 for record in records
                 if str(record.get("task_id") or "") == identifier
                 and _int_value(record.get("sequence")) > max(
-                    0, int(after_sequence))
-            )[:int(limit)]
+                    0, int(after_sequence), base_sequence)
+            )
+            return tuple(output[:int(limit)])
+
+    def verify(
+        self,
+        task_id: str,
+        *,
+        expected_cursor: TaskEventCursor | None = None,
+    ) -> EventLogIntegrityResult:
+        identifier = str(task_id or "").strip()
+        with self._lock, self._file_lock():
+            if self.path is not None:
+                records, physical_error = self._read_file_strict()
+            else:
+                records = [dict(item) for item in self._memory]
+                physical_error = ""
+            if physical_error:
+                return EventLogIntegrityResult(
+                    task_id=identifier,
+                    valid=False,
+                    error_code="event_log_truncated_or_malformed",
+                    reason=physical_error,
+                )
+            snapshot = self._snapshots.get(identifier)
+            current = (
+                TaskEventCursor(
+                    sequence=snapshot.through_sequence,
+                    event_id=snapshot.through_event_id,
+                    digest=snapshot.through_digest,
+                    updated_at=snapshot.created_at,
+                )
+                if snapshot is not None else TaskEventCursor()
+            )
+            expected_sequence = current.sequence + 1
+            seen_ids: set[str] = set(
+                snapshot.event_ids if snapshot is not None else ())
+            cursors: dict[int, TaskEventCursor] = {}
+            checked = 0
+            for record in records:
+                if str(record.get("task_id") or "") != identifier:
+                    continue
+                sequence = _int_value(record.get("sequence"))
+                if sequence <= current.sequence:
+                    continue
+                checked += 1
+                event_id = str(record.get("event_id") or "")
+                event_type = str(record.get("event_type") or "")
+                timestamp = _float_value(record.get("timestamp"))
+                previous_hash = str(record.get("previous_hash") or "")
+                digest = str(record.get("digest") or "")
+                payload = record.get("payload")
+                if sequence != expected_sequence:
+                    return EventLogIntegrityResult(
+                        task_id=identifier,
+                        valid=False,
+                        checked_events=checked,
+                        latest_cursor=current,
+                        last_trusted_cursor=current,
+                        error_code="event_sequence_gap",
+                        reason=(
+                            f"expected sequence {expected_sequence}, "
+                            f"got {sequence}"),
+                        failed_sequence=sequence,
+                    )
+                if not event_id or event_id in seen_ids:
+                    return EventLogIntegrityResult(
+                        task_id=identifier,
+                        valid=False,
+                        checked_events=checked,
+                        latest_cursor=current,
+                        last_trusted_cursor=current,
+                        error_code="duplicate_event_id",
+                        reason=f"duplicate event id: {event_id}",
+                        failed_sequence=sequence,
+                    )
+                if previous_hash != current.digest:
+                    return EventLogIntegrityResult(
+                        task_id=identifier,
+                        valid=False,
+                        checked_events=checked,
+                        latest_cursor=current,
+                        last_trusted_cursor=current,
+                        error_code="event_previous_hash_mismatch",
+                        reason=(
+                            f"previous_hash mismatch at sequence {sequence}"),
+                        failed_sequence=sequence,
+                    )
+                resolved_payload = (
+                    dict(payload) if isinstance(payload, Mapping) else {})
+                computed = _digest(
+                    identifier,
+                    str(record.get("parent_task_id") or ""),
+                    sequence,
+                    event_id,
+                    event_type,
+                    timestamp,
+                    resolved_payload,
+                    previous_hash,
+                )
+                if not digest or digest != computed:
+                    return EventLogIntegrityResult(
+                        task_id=identifier,
+                        valid=False,
+                        checked_events=checked,
+                        latest_cursor=current,
+                        last_trusted_cursor=current,
+                        error_code="event_digest_mismatch",
+                        reason=f"digest mismatch at sequence {sequence}",
+                        failed_sequence=sequence,
+                    )
+                seen_ids.add(event_id)
+                current = TaskEventCursor(
+                    sequence=sequence,
+                    event_id=event_id,
+                    digest=digest,
+                    updated_at=timestamp,
+                )
+                cursors[sequence] = current
+                expected_sequence += 1
+            if expected_cursor is not None:
+                expected = expected_cursor
+                if expected.sequence <= 0:
+                    pass
+                elif expected.sequence < (
+                    snapshot.through_sequence if snapshot else 0
+                ):
+                    return EventLogIntegrityResult(
+                        task_id=identifier,
+                        valid=False,
+                        checked_events=checked,
+                        latest_cursor=current,
+                        last_trusted_cursor=current,
+                        error_code="state_cursor_predates_snapshot",
+                        reason=(
+                            "task state cursor predates compacted snapshot"),
+                        failed_sequence=expected.sequence,
+                    )
+                elif (
+                    snapshot is not None
+                    and expected.sequence == snapshot.through_sequence
+                    and (
+                        expected.event_id != snapshot.through_event_id
+                        or expected.digest != snapshot.through_digest
+                    )
+                ):
+                    return EventLogIntegrityResult(
+                        task_id=identifier,
+                        valid=False,
+                        checked_events=checked,
+                        latest_cursor=current,
+                        last_trusted_cursor=current,
+                        error_code="state_cursor_mismatch",
+                        reason=(
+                            "task state cursor does not match "
+                            "compacted snapshot"),
+                        failed_sequence=expected.sequence,
+                    )
+                elif (
+                    not (
+                        snapshot is not None
+                        and expected.sequence == snapshot.through_sequence
+                    )
+                    and
+                    expected.sequence not in cursors
+                    or expected.event_id != cursors[
+                        expected.sequence].event_id
+                    or expected.digest != cursors[
+                        expected.sequence].digest
+                ):
+                    return EventLogIntegrityResult(
+                        task_id=identifier,
+                        valid=False,
+                        checked_events=checked,
+                        latest_cursor=current,
+                        last_trusted_cursor=current,
+                        error_code="state_cursor_mismatch",
+                        reason=(
+                            "task state cursor does not match journal head"),
+                        failed_sequence=expected.sequence,
+                    )
+            return EventLogIntegrityResult(
+                task_id=identifier,
+                valid=True,
+                checked_events=checked,
+                latest_cursor=current,
+                last_trusted_cursor=current,
+            )
+
+    def compact(
+        self,
+        task_id: str,
+        policy: TaskEventRetentionPolicy | None = None,
+    ) -> TaskEventCompactionResult:
+        identifier = str(task_id or "").strip()
+        if not identifier:
+            raise ValueError("task_id 不能为空")
+        retention = policy or TaskEventRetentionPolicy()
+        with self._lock, self._file_lock():
+            self._reload()
+            if self.path is not None:
+                records, error = self._read_file_strict()
+                if error:
+                    raise TaskEventJournalCorruption(error)
+            else:
+                records = [dict(item) for item in self._memory]
+            task_records = [
+                item for item in records
+                if str(item.get("task_id") or "") == identifier
+            ]
+            task_records.sort(key=lambda item: _int_value(
+                item.get("sequence")))
+            removable_limit = max(0, len(task_records) - retention.retain_last)
+            remove_count = 0
+            protected = 0
+            for record in task_records[:removable_limit]:
+                event_type = str(record.get("event_type") or "")
+                if retention.preserves(event_type):
+                    protected += 1
+                    break
+                remove_count += 1
+            if remove_count <= 0:
+                snapshot = self._snapshots.get(identifier) or TaskEventSnapshot(
+                    snapshot_id=f"snapshot-{identifier}-0-{uuid.uuid4().hex[:8]}",
+                    task_id=identifier,
+                    through_sequence=0,
+                    through_digest="",
+                    created_at=time.time(),
+                )
+                self._write_snapshot(snapshot)
+                return TaskEventCompactionResult(
+                    task_id=identifier,
+                    snapshot=snapshot,
+                    retained_events=len(task_records),
+                    protected_events=protected,
+                )
+            removed = task_records[:remove_count]
+            through = removed[-1]
+            previous = self._snapshots.get(identifier)
+            snapshot = TaskEventSnapshot(
+                snapshot_id=(
+                    f"snapshot-{identifier}-"
+                    f"{_int_value(through.get('sequence'))}-"
+                    f"{uuid.uuid4().hex[:8]}"
+                ),
+                task_id=identifier,
+                through_sequence=_int_value(through.get("sequence")),
+                through_event_id=str(through.get("event_id") or ""),
+                through_digest=str(through.get("digest") or ""),
+                event_ids=(
+                    (previous.event_ids if previous is not None else ())
+                    + tuple(
+                        str(item.get("event_id") or "")
+                        for item in removed
+                        if item.get("event_id")
+                    )
+                ),
+                created_at=time.time(),
+                metadata={
+                    "retain_last": retention.retain_last,
+                    "compacted_event_ids": [
+                        str(item.get("event_id") or "") for item in removed
+                    ],
+                },
+            )
+            self._write_snapshot(snapshot)
+            removed_ids = {
+                str(item.get("event_id") or "") for item in removed
+            }
+            kept = [
+                item for item in records
+                if not (
+                    str(item.get("task_id") or "") == identifier
+                    and str(item.get("event_id") or "") in removed_ids
+                )
+            ]
+            if self.path is not None:
+                atomic_write_text(
+                    self.path,
+                    "".join(json.dumps(
+                        item,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        default=str,
+                    ) + "\n" for item in kept),
+                )
+            else:
+                self._memory = kept
+            self._reload()
+            return TaskEventCompactionResult(
+                task_id=identifier,
+                snapshot=snapshot,
+                removed_events=remove_count,
+                retained_events=len(task_records) - remove_count,
+                protected_events=protected,
+            )
 
     def cursor(self, task_id: str) -> TaskEventCursor:
         with self._lock:
             self._reload_if_changed()
             return self._latest.get(str(task_id or ""), TaskEventCursor())
+
+    def cursor_for_event(
+        self,
+        task_id: str,
+        event_id: str,
+    ) -> TaskEventCursor | None:
+        with self._lock:
+            self._reload_if_changed()
+            return self._event_ids.get((
+                str(task_id or ""),
+                str(event_id or ""),
+            ))
 
     def _write(self, record: Mapping[str, object]) -> None:
         if self.path is None:
@@ -132,6 +490,7 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 ) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
+            fsync_directory(self.path.parent)
             self._observed_size = self.path.stat().st_size
         except OSError as exc:
             raise RuntimeError(f"task event journal 写入失败: {exc}") from exc
@@ -147,8 +506,17 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             self._reload()
 
     def _reload(self) -> None:
+        self._load_snapshots()
         records = self._read_file() if self.path is not None else self._memory
         latest: dict[str, TaskEventCursor] = {}
+        event_ids: dict[tuple[str, str], TaskEventCursor] = {}
+        for task_id, snapshot in self._snapshots.items():
+            latest[task_id] = TaskEventCursor(
+                sequence=snapshot.through_sequence,
+                event_id=snapshot.through_event_id,
+                digest=snapshot.through_digest,
+                updated_at=snapshot.created_at,
+            )
         for record in records:
             task_id = str(record.get("task_id") or "")
             if not task_id:
@@ -159,7 +527,11 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 digest=str(record.get("digest") or ""),
                 updated_at=_float_value(record.get("timestamp")),
             )
+            event_id = str(record.get("event_id") or "")
+            if event_id:
+                event_ids[(task_id, event_id)] = latest[task_id]
         self._latest = latest
+        self._event_ids = event_ids
         try:
             self._observed_size = (
                 self.path.stat().st_size if self.path is not None else 0)
@@ -182,6 +554,128 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             if isinstance(value, Mapping):
                 records.append(dict(value))
         return records
+
+    def _read_file_strict(
+        self,
+    ) -> tuple[list[dict[str, object]], str]:
+        assert self.path is not None
+        try:
+            raw = self.path.read_bytes()
+        except OSError as exc:
+            return [], f"event journal read failed: {exc}"
+        if raw and not raw.endswith(b"\n"):
+            return [], "event journal has a truncated final record"
+        records: list[dict[str, object]] = []
+        for index, line in enumerate(raw.splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                value = json.loads(line)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return [], f"event journal line {index} is invalid JSON"
+            if not isinstance(value, Mapping):
+                return [], f"event journal line {index} is not an object"
+            records.append(dict(value))
+        return records, ""
+
+    def _load_snapshots(self) -> None:
+        snapshots: dict[str, TaskEventSnapshot] = {}
+        if self.snapshot_dir is not None and self.snapshot_dir.is_dir():
+            for path in self.snapshot_dir.glob("*.json"):
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if not isinstance(raw, Mapping):
+                    continue
+                event_ids = raw.get("event_ids")
+                metadata = raw.get("metadata")
+                try:
+                    snapshot = TaskEventSnapshot(
+                        snapshot_id=str(raw.get("snapshot_id") or ""),
+                        task_id=str(raw.get("task_id") or ""),
+                        through_sequence=int(str(
+                            raw.get("through_sequence") or 0)),
+                        through_event_id=str(
+                            raw.get("through_event_id") or ""),
+                        through_digest=str(
+                            raw.get("through_digest") or ""),
+                        event_ids=tuple(
+                            str(item) for item in (
+                                event_ids
+                                if isinstance(event_ids, list)
+                                else ()
+                            )
+                        ),
+                        created_at=float(str(
+                            raw.get("created_at") or 0.0)),
+                        metadata=(
+                            dict(metadata)
+                            if isinstance(metadata, Mapping)
+                            else {}
+                        ),
+                    )
+                except (TypeError, ValueError):
+                    continue
+                previous = snapshots.get(snapshot.task_id)
+                if (
+                    previous is None
+                    or snapshot.through_sequence >= previous.through_sequence
+                ):
+                    snapshots[snapshot.task_id] = snapshot
+        self._snapshots = snapshots
+
+    def _write_snapshot(self, snapshot: TaskEventSnapshot) -> None:
+        if self.snapshot_dir is None:
+            self._snapshots[snapshot.task_id] = snapshot
+            return
+        safe_task_id = "".join(
+            char if char.isalnum() or char in {"-", "_"} else "_"
+            for char in snapshot.task_id
+        )
+        target = self.snapshot_dir / (
+            f"{safe_task_id}-{snapshot.through_sequence:012d}-"
+            f"{snapshot.snapshot_id.rsplit('-', 1)[-1]}.json"
+        )
+        atomic_write_text(
+            target,
+            json.dumps(
+                snapshot.to_dict(),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ) + "\n",
+        )
+        self._snapshots[snapshot.task_id] = snapshot
+
+    @contextmanager
+    def _file_lock(self) -> Iterator[None]:
+        if self.path is None:
+            yield
+            return
+        lock_path = self.path.with_suffix(self.path.suffix + ".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(
+            lock_path,
+            os.O_RDWR | os.O_CREAT,
+            0o600,
+        )
+        try:
+            try:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
+            yield
+        finally:
+            try:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except (ImportError, OSError):
+                pass
+            os.close(descriptor)
 
 
 def _digest(
@@ -237,4 +731,8 @@ def _float_value(value: object) -> float:
         return 0.0
 
 
-__all__ = ["LocalTaskEventJournal"]
+__all__ = [
+    "LocalTaskEventJournal",
+    "TaskEventJournalCorruption",
+    "TaskEventJournalError",
+]

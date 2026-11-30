@@ -16,6 +16,7 @@ from ..contracts.execution_fence import (
     ExecutionFenceStatus,
     new_fence_token,
 )
+from ..core.durable_files import atomic_write_text
 
 
 class ExecutionFenceError(RuntimeError):
@@ -199,8 +200,6 @@ class LocalExecutionFenceStore:
     def _save(self) -> None:
         if self.path is None:
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
         payload = json.dumps(
             {
                 "version": 1,
@@ -216,15 +215,7 @@ class LocalExecutionFenceStore:
             sort_keys=True,
             default=str,
         ) + "\n"
-        with open(temporary, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self.path)
+        atomic_write_text(self.path, payload)
 
 
 __all__ = [

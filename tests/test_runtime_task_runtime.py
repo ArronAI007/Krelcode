@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import time
 from pathlib import Path
 
@@ -137,8 +138,14 @@ def test_local_task_runtime_persists_and_recovers_interrupted_task(
         first = LocalTaskRuntime(state_path=state_path)
         handle = first.submit(make_task("turn-persist"), FirstExecutor())
         await started.wait()
-        crash_copy = tmp_path / "crash-state.json"
-        crash_copy.write_bytes(state_path.read_bytes())
+        crash_dir = tmp_path / "crash"
+        crash_dir.mkdir()
+        crash_copy = crash_dir / "tasks.json"
+        shutil.copy2(state_path, crash_copy)
+        shutil.copy2(
+            state_path.with_name(state_path.name + ".events.jsonl"),
+            crash_dir / "tasks.json.events.jsonl",
+        )
         await first.cancel(handle.task_id)
 
         resumed = LocalTaskRuntime(state_path=crash_copy)

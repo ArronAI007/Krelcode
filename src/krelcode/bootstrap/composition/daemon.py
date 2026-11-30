@@ -52,6 +52,7 @@ from ...storage.state_objects import LocalStateObjectCatalog
 from ...storage.state_pointer_store import LocalStatePointerStore
 from ...storage.derived_index_store import LocalDerivedIndexStore
 from ...storage.object_references import LocalObjectReferenceRegistry
+from ...storage.recovery_bundle_store import LocalTaskRecoveryBundleStore
 from ...storage.project_semantics import LocalProjectSemanticGraph
 from ...contracts.state_objects import StorageCapabilities
 from ...session.memory_models import memory_storage_capabilities
@@ -504,6 +505,10 @@ async def build_daemon_agent_runtime(
     agent_runtime.object_reference_registry = LocalObjectReferenceRegistry(
         loop.tool_context.workspace_root
         / ".krelcode" / "state-objects" / "references.json"
+    )
+    task_runtime.recovery_bundle_store = LocalTaskRecoveryBundleStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "state-objects" / "recovery-bundles"
     )
     setattr(task_runtime, "state_pointer_store", state_pointer_store)
     setattr(

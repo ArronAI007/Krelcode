@@ -21,6 +21,7 @@ from krelcode.agent.context.context_checkpoint_models import (
 from krelcode.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
+from krelcode.core.durable_files import atomic_write_text
 
 
 class ContextCheckpointStore:
@@ -146,14 +147,12 @@ class ContextCheckpointStore:
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
             target = self.dir / f"{checkpoint.id}.json"
-            temporary = target.with_suffix(".json.tmp")
             line = json.dumps(
                 checkpoint.as_payload(), ensure_ascii=False,
                 sort_keys=True, default=str)
             if self.redactor is not None:
                 line = self.redactor.redact(line)
-            temporary.write_text(line + "\n", encoding="utf-8")
-            temporary.replace(target)
+            atomic_write_text(target, line + "\n")
         except (OSError, TypeError, ValueError):
             return None
         return checkpoint

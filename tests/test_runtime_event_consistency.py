@@ -1,0 +1,300 @@
+"""Event/state commit, integrity and recovery bundle tests."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+from pathlib import Path
+
+import pytest
+
+from krelcode.contracts.application import ApplicationRequestFactory
+from krelcode.contracts.runtime import (
+    RuntimeCheckpointRef,
+    RuntimeTask,
+    RuntimeTaskExecutorPort,
+    RuntimeTaskStatus,
+    RuntimeTaskTransitionError,
+    validate_task_status_transition,
+)
+from krelcode.contracts.task_lifecycle import (
+    RuntimeStateCommit,
+    TaskEventRetentionPolicy,
+    TaskEventSnapshot,
+)
+from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.runtime.execution.task_events import LocalTaskEventJournal
+from krelcode.runtime.execution.task_state_store import (
+    RuntimeStateStoreCorrupted,
+)
+from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
+from krelcode.storage.recovery_bundle_store import (
+    LocalTaskRecoveryBundleStore,
+)
+from krelcode.storage.state_pointer_store import LocalStatePointerStore
+
+
+def _task(task_id: str) -> RuntimeTask:
+    return RuntimeTask(
+        task_id=task_id,
+        turn_id=f"turn-{task_id}",
+        message="inspect runtime",
+        application=ApplicationRequestFactory.from_input_source(
+            "headless",
+            goal="inspect runtime",
+        ),
+    )
+
+
+class _ImmediateExecutor(RuntimeTaskExecutorPort):
+    async def execute(self, task: RuntimeTask) -> str:
+        await asyncio.sleep(0)
+        return f"done:{task.task_id}"
+
+
+class _BlockingExecutor(RuntimeTaskExecutorPort):
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+
+    async def execute(self, task: RuntimeTask) -> str:
+        self.started.set()
+        await asyncio.sleep(30)
+        return "never"
+
+
+def test_record_event_commits_state_and_pointer_idempotently(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        state_path = tmp_path / "tasks.json"
+        pointer_path = tmp_path / "pointers.json"
+        runtime = LocalTaskRuntime(
+            state_path=state_path,
+            state_pointer_store=LocalStatePointerStore(pointer_path),
+            commit_coordinator=LocalCrossStoreCommitCoordinator(),
+        )
+        handle = runtime.submit(_task("commit-event"), _ImmediateExecutor())
+        await handle.wait()
+        before = runtime.inspect(handle.task_id)
+
+        cursor = runtime.record_event(
+            handle.task_id,
+            {"fact": "committed"},
+            event_type="business_fact",
+            event_id="event-fixed-1",
+        )
+        after = runtime.inspect(handle.task_id)
+        pointer = LocalStatePointerStore(pointer_path).get(handle.task_id)
+        assert cursor.event_id == "event-fixed-1"
+        assert after.sequence == before.sequence + 1
+        assert after.event_cursor == cursor
+        assert pointer is not None
+        assert pointer.event_id == cursor.event_id
+        assert pointer.event_digest == cursor.digest
+        assert pointer.state_sequence == after.sequence
+
+        duplicate = runtime.record_event(
+            handle.task_id,
+            {"fact": "ignored duplicate"},
+            event_type="business_fact",
+            event_id="event-fixed-1",
+        )
+        assert duplicate == cursor
+        assert runtime.inspect(handle.task_id).sequence == after.sequence
+        records = runtime.read_events(handle.task_id)
+        matching = [
+            item for item in records
+            if item.get("event_id") == "event-fixed-1"
+        ]
+        assert len(matching) == 1
+        payload = matching[0]["payload"]
+        assert isinstance(payload, dict)
+        assert payload["_runtime_commit"]["event_id"] == "event-fixed-1"
+        assert any(
+            item.get("event_type") == "task_state_transition"
+            for item in records
+        )
+        await runtime.close()
+
+        restored = LocalTaskRuntime(
+            state_path=state_path,
+            state_pointer_store=LocalStatePointerStore(pointer_path),
+        )
+        loaded = restored.inspect(handle.task_id)
+        assert loaded.status is RuntimeTaskStatus.COMPLETED
+        assert loaded.event_cursor == cursor
+        assert restored.verify_events(handle.task_id).valid
+
+    asyncio.run(scenario())
+
+
+def test_unprojected_event_is_replayed_before_recovery(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        state_path = tmp_path / "source" / "tasks.json"
+        runtime = LocalTaskRuntime(state_path=state_path)
+        handle = runtime.submit(_task("projection"), _ImmediateExecutor())
+        await handle.wait()
+        before = runtime.inspect(handle.task_id)
+        journal = LocalTaskEventJournal(
+            state_path.with_name(state_path.name + ".events.jsonl"))
+        commit = RuntimeStateCommit(
+            commit_id="commit-unprojected",
+            task_id=handle.task_id,
+            expected_state_sequence=before.sequence,
+            resulting_state_sequence=before.sequence + 1,
+            event_id="event-unprojected",
+            event_sequence=before.event_cursor.sequence + 1,
+            state_patch={"status": RuntimeTaskStatus.COMPLETED.value},
+        )
+        cursor = journal.append(
+            handle.task_id,
+            {
+                "type": "business_fact",
+                "_runtime_commit": commit.to_dict(),
+            },
+            event_type="business_fact",
+            event_id=commit.event_id,
+        )
+        await runtime.close()
+
+        target_dir = tmp_path / "restart"
+        target_dir.mkdir()
+        target_state = target_dir / "tasks.json"
+        target_journal = target_dir / "tasks.json.events.jsonl"
+        shutil.copy2(state_path, target_state)
+        shutil.copy2(
+            state_path.with_name(state_path.name + ".events.jsonl"),
+            target_journal,
+        )
+        restarted = LocalTaskRuntime(state_path=target_state)
+        projected = restarted.inspect(handle.task_id)
+        assert projected.status is RuntimeTaskStatus.COMPLETED
+        assert projected.sequence == before.sequence + 1
+        assert projected.event_cursor == cursor
+        assert restarted.verify_events(handle.task_id).valid
+
+    asyncio.run(scenario())
+
+
+def test_event_log_corruption_quarantines_task(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        state_path = tmp_path / "source" / "tasks.json"
+        runtime = LocalTaskRuntime(state_path=state_path)
+        handle = runtime.submit(_task("corrupt-event"), _ImmediateExecutor())
+        await handle.wait()
+        await runtime.close()
+
+        target_dir = tmp_path / "restart"
+        target_dir.mkdir()
+        target_state = target_dir / "tasks.json"
+        target_journal = target_dir / "tasks.json.events.jsonl"
+        shutil.copy2(state_path, target_state)
+        shutil.copy2(
+            state_path.with_name(state_path.name + ".events.jsonl"),
+            target_journal,
+        )
+        with target_journal.open("a", encoding="utf-8") as handle_file:
+            handle_file.write("{truncated")
+        restarted = LocalTaskRuntime(state_path=target_state)
+        state = restarted.inspect(handle.task_id)
+        assert state.status is RuntimeTaskStatus.WAITING_STORAGE
+        assert state.error_info is not None
+        assert "event_log" in state.error_info.message
+
+    asyncio.run(scenario())
+
+
+def test_corrupt_task_state_store_fails_closed(tmp_path: Path) -> None:
+    path = tmp_path / "tasks.json"
+    path.write_text("{invalid", encoding="utf-8")
+    with pytest.raises(RuntimeStateStoreCorrupted):
+        LocalTaskRuntime(state_path=path)
+
+
+def test_event_compaction_creates_replay_snapshot(tmp_path: Path) -> None:
+    journal = LocalTaskEventJournal(tmp_path / "events.jsonl")
+    for _ in range(5):
+        journal.append("task-1", {}, event_type="heartbeat")
+    journal.append("task-1", {}, event_type="task_state_transition")
+    for _ in range(3):
+        journal.append("task-1", {}, event_type="task_ready_stage")
+    latest = journal.cursor("task-1")
+    assert journal.verify("task-1", expected_cursor=latest).valid
+
+    result = journal.compact(
+        "task-1",
+        TaskEventRetentionPolicy(retain_last=2),
+    )
+    assert result.removed_events == 5
+    assert result.snapshot.through_sequence == 5
+    assert journal.verify("task-1", expected_cursor=latest).valid
+    replay = journal.read("task-1", after_sequence=0)
+    assert replay[0]["event_type"] == "event_snapshot"
+    assert replay[0]["sequence"] == 5
+
+
+def test_event_snapshot_before_log_rewrite_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "events.jsonl"
+    journal = LocalTaskEventJournal(path)
+    first = journal.append("task-1", {}, event_type="heartbeat")
+    journal.append("task-1", {}, event_type="heartbeat")
+    third = journal.append("task-1", {}, event_type="heartbeat")
+    journal._write_snapshot(TaskEventSnapshot(
+        snapshot_id="snapshot-before-rewrite",
+        task_id="task-1",
+        through_sequence=first.sequence,
+        through_event_id=first.event_id,
+        through_digest=first.digest,
+        event_ids=(first.event_id,),
+    ))
+
+    restarted = LocalTaskEventJournal(path)
+    assert restarted.verify(
+        "task-1",
+        expected_cursor=third,
+    ).valid
+    replay = restarted.read("task-1", after_sequence=0)
+    assert [item["sequence"] for item in replay] == [1, 2, 3]
+    assert replay[0]["event_type"] == "event_snapshot"
+    assert journal.cursor("task-1").sequence == third.sequence
+
+
+def test_recovery_bundle_is_immutable_and_linked_to_checkpoint(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        store = LocalTaskRecoveryBundleStore(tmp_path / "bundles")
+        runtime = LocalTaskRuntime(recovery_bundle_store=store)
+        executor = _BlockingExecutor()
+        handle = runtime.submit(_task("bundle"), executor)
+        await executor.started.wait()
+        checkpoint = RuntimeCheckpointRef(
+            checkpoint_id="checkpoint-1",
+            kind="context",
+            task_id=handle.task_id,
+            safe_to_resume=True,
+        )
+        runtime.record_checkpoint(handle.task_id, checkpoint)
+        state = runtime.inspect(handle.task_id)
+        assert state.checkpoint is not None
+        bundle_id = state.checkpoint.metadata["recovery_bundle_id"]
+        bundle = store.load(str(bundle_id))
+        assert bundle is not None
+        assert bundle.checkpoint_id == "checkpoint-1"
+        assert bundle.event_cursor == state.event_cursor
+        assert bundle.state_payload["task_id"] == handle.task_id
+        await runtime.cancel(handle.task_id)
+
+    asyncio.run(scenario())
+
+
+def test_invalid_task_transition_is_rejected() -> None:
+    with pytest.raises(RuntimeTaskTransitionError):
+        validate_task_status_transition(
+            RuntimeTaskStatus.COMPLETED,
+            RuntimeTaskStatus.RUNNING,
+        )

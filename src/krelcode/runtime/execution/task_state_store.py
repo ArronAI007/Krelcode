@@ -43,6 +43,7 @@ from krelcode.contracts.task_lifecycle import (
 )
 from krelcode.core.messages import ImageRef
 from krelcode.core.redact import SecretRedactor
+from krelcode.core.durable_files import atomic_write_text
 
 RUNTIME_TASK_STATE_VERSION = 4
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
@@ -50,6 +51,10 @@ OLDER_RUNTIME_TASK_STATE_VERSION = 2
 PREVIOUS_RUNTIME_TASK_STATE_VERSION = 3
 
 FenceValidator = Callable[[str, int, str], tuple[bool, str]]
+
+
+class RuntimeStateStoreCorrupted(RuntimeError):
+    """Raised when runtime facts cannot be loaded without ambiguity."""
 
 
 def build_runtime_task_payload(
@@ -78,18 +83,11 @@ def persist_runtime_task_payload(
     redactor: Optional[SecretRedactor],
 ) -> str:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(path.suffix + ".tmp")
         line = json.dumps(
             payload, ensure_ascii=False, sort_keys=True, default=str)
         if redactor is not None:
             line = redactor.redact(line)
-        temporary.write_text(line + "\n", encoding="utf-8")
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        temporary.replace(path)
+        atomic_write_text(path, line + "\n")
     except (OSError, TypeError, ValueError) as exc:
         return f"{type(exc).__name__}: {exc}"
     return ""
@@ -107,7 +105,10 @@ def commit_runtime_task_payload(
 ) -> str:
     """Commit changed records with per-task sequence CAS and fence validation."""
     with _exclusive_state_lock(path):
-        current_tasks, current_states, _ = load_runtime_task_records(path)
+        try:
+            current_tasks, current_states, _ = load_runtime_task_records(path)
+        except RuntimeStateStoreCorrupted as exc:
+            return f"state_store_corrupt: {exc}"
         changed = [
             task_id for task_id, state in states.items()
             if max(0, int(expected_sequences.get(task_id, 0)))
@@ -150,18 +151,24 @@ def load_runtime_task_records(
         return {}, {}, 1
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}, {}, 1
+    except OSError as exc:
+        raise RuntimeStateStoreCorrupted(
+            f"runtime state read failed: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeStateStoreCorrupted(
+            f"runtime state is invalid JSON: {exc}") from exc
     if not isinstance(raw, Mapping) or raw.get("version") not in {
         LEGACY_RUNTIME_TASK_STATE_VERSION,
         OLDER_RUNTIME_TASK_STATE_VERSION,
         PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         RUNTIME_TASK_STATE_VERSION,
     }:
-        return {}, {}, 1
+        raise RuntimeStateStoreCorrupted(
+            "runtime state has an unsupported schema")
     records = raw.get("tasks")
     if not isinstance(records, Mapping):
-        return {}, {}, 1
+        raise RuntimeStateStoreCorrupted(
+            "runtime state tasks collection is missing")
     tasks: dict[str, RuntimeTask] = {}
     states: dict[str, RuntimeTaskState] = {}
     maximum = 0
@@ -171,11 +178,13 @@ def load_runtime_task_records(
         try:
             task = task_from_mapping(record.get("task"))
             state = state_from_mapping(record.get("state"))
-        except (TypeError, ValueError, KeyError):
-            continue
+        except (TypeError, ValueError, KeyError) as exc:
+            raise RuntimeStateStoreCorrupted(
+                f"runtime task record is invalid: {raw_id}") from exc
         task_id = str(raw_id)
         if state.task_id != task_id:
-            continue
+            raise RuntimeStateStoreCorrupted(
+                f"runtime task id mismatch: {raw_id}")
         tasks[task_id] = task
         states[task_id] = state
         maximum = max(maximum, task_number(task_id))
@@ -824,4 +833,5 @@ __all__ = [
     "build_runtime_task_payload",
     "load_runtime_task_records",
     "persist_runtime_task_payload",
+    "RuntimeStateStoreCorrupted",
 ]

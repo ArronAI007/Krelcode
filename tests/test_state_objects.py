@@ -155,12 +155,16 @@ def test_state_pointer_is_monotonic_and_persistent(tmp_path: Path) -> None:
         task_id="task-1",
         state_sequence=2,
         event_cursor=5,
+        event_id="event-1",
+        event_digest="digest-1",
         workspace_snapshot_id="snap-1",
     ))
     updated = store.update(
         "task-1",
         state_sequence=3,
         event_cursor=6,
+        event_id="event-2",
+        event_digest="digest-2",
         checkpoint_id="checkpoint-1",
     )
     assert updated.state_sequence == 3

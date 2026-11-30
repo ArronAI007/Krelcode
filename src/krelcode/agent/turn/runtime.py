@@ -42,11 +42,14 @@ from krelcode.contracts.runtime import (
     RuntimeRetryPolicy, RuntimeSandboxBinding, RuntimeTaskState,
 )
 from krelcode.contracts.task_lifecycle import (
+    EventLogIntegrityResult,
     SideEffectStatus,
     TaskAttachment,
     TaskCancelMode,
     TaskContinuation,
     TaskEventCursor,
+    TaskEventCompactionResult,
+    TaskEventRetentionPolicy,
 )
 from krelcode.contracts.workspace_runtime import ProjectWorkspaceStorePort
 from krelcode.contracts.waiting import (
@@ -965,6 +968,23 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             after_sequence=after_sequence,
             limit=limit,
         )
+
+    def verify_task_events(
+        self,
+        task_id: str,
+    ) -> EventLogIntegrityResult:
+        if self.task_runtime is None:
+            raise RuntimeError("task runtime unavailable")
+        return self.task_runtime.verify_events(task_id)
+
+    def compact_task_events(
+        self,
+        task_id: str,
+        policy: TaskEventRetentionPolicy | None = None,
+    ) -> TaskEventCompactionResult:
+        if self.task_runtime is None:
+            raise RuntimeError("task runtime unavailable")
+        return self.task_runtime.compact_events(task_id, policy)
 
     def attach_task(self, task_id: str) -> Optional[TaskAttachment]:
         if self.task_runtime is None:
