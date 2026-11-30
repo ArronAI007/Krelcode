@@ -53,6 +53,7 @@ from ...runtime.environment import (
     EnvironmentPool,
     EnvironmentResourceRegistry,
     LocalEnvironmentProvisioner,
+    build_task_environment_contract,
     install_runtime_environment_binders,
 )
 from ...runtime.environment.events import (
@@ -292,6 +293,9 @@ async def build_core_services(
             runtime_release.policy_version.get("version", "") or ""),
     )
     sandbox = loop.tool_context.sandbox
+    environment_config = context.config.get("environment")
+    if not isinstance(environment_config, dict):
+        environment_config = {}
     capabilities = getattr(sandbox, "capabilities", None)
     limits = getattr(sandbox, "resource_limits", None)
     sandbox_binding = RuntimeSandboxBinding(
@@ -316,6 +320,11 @@ async def build_core_services(
             contract_builder(loop.tool_context.workspace_root)
             if callable(contract_builder) else None
         )
+        if environment_contract is not None:
+            environment_contract = build_task_environment_contract(
+                environment_contract,
+                str(environment_config.get("template") or "local"),
+            )
         sandbox_binding = replace(
             sandbox_binding,
             environment=environment_contract,
@@ -496,6 +505,11 @@ async def build_core_services(
         redactor=redactor,
         supports_secret_broker=True,
         secret_delivery_modes=("env",),
+        supports_browser=bool(getattr(
+            getattr(loop.browser_runtime, "options", None),
+            "enabled",
+            False,
+        )),
         state_root=(
             loop.tool_context.workspace_root
             / ".krelcode" / "environments"
@@ -522,9 +536,6 @@ async def build_core_services(
             / ".krelcode" / "environments" / "lifecycle.jsonl"),
         EnvironmentBusEventSink(loop.services.core.bus),
     ))
-    environment_config = context.config.get("environment")
-    if not isinstance(environment_config, dict):
-        environment_config = {}
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
         artifact_store=LocalArtifactStore(

@@ -25,6 +25,7 @@ from ...runtime.environment import (
     EnvironmentPool,
     EnvironmentResourceRegistry,
     LocalEnvironmentProvisioner,
+    build_task_environment_contract,
     install_runtime_environment_binders,
 )
 from ...safety.sandbox import ExecutionSandbox
@@ -169,6 +170,9 @@ async def build_daemon_agent_runtime(
         active_resource_provider=inventory.active_ids,
     )
     sandbox = loop.services.core.tool_context.sandbox
+    environment_config = request.config.get("environment")
+    if not isinstance(environment_config, dict):
+        environment_config = {}
     sandbox_binding = RuntimeSandboxBinding()
     if sandbox is not None:
         limits = getattr(sandbox, "resource_limits", None)
@@ -176,6 +180,15 @@ async def build_daemon_agent_runtime(
         isolation = getattr(capabilities, "isolation", "static")
         isolation_value = getattr(isolation, "value", str(isolation))
         contract_builder = getattr(sandbox, "environment_contract", None)
+        environment_contract = (
+            contract_builder(loop.services.core.tool_context.workspace_root)
+            if callable(contract_builder) else None
+        )
+        if environment_contract is not None:
+            environment_contract = build_task_environment_contract(
+                environment_contract,
+                str(environment_config.get("template") or "local"),
+            )
         sandbox_binding = replace(
             sandbox_binding,
             profile="daemon-workspace",
@@ -189,10 +202,7 @@ async def build_daemon_agent_runtime(
             memory_mb=getattr(limits, "memory_mb", None),
             storage_mb=getattr(limits, "storage_mb", None),
             process_limit=getattr(limits, "process_limit", None),
-            environment=(
-                contract_builder(loop.services.core.tool_context.workspace_root)
-                if callable(contract_builder) else None
-            ),
+            environment=environment_contract,
         )
     agent_runtime = AgentRuntime(
         loop,
@@ -230,6 +240,11 @@ async def build_daemon_agent_runtime(
         redactor=redactor,
         supports_secret_broker=True,
         secret_delivery_modes=("env",),
+        supports_browser=bool(getattr(
+            getattr(loop.browser_runtime, "options", None),
+            "enabled",
+            False,
+        )),
         state_root=(
             loop.tool_context.workspace_root
             / ".krelcode" / "environments"
@@ -259,9 +274,6 @@ async def build_daemon_agent_runtime(
             / ".krelcode" / "environments" / "lifecycle.jsonl"),
         EnvironmentBusEventSink(loop.services.core.bus),
     ))
-    environment_config = request.config.get("environment")
-    if not isinstance(environment_config, dict):
-        environment_config = {}
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
         artifact_store=artifact_store,

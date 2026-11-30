@@ -226,6 +226,41 @@ class SessionController:
             application_request=application_request,
         )
 
+    async def start_query_async(
+        self,
+        message: str,
+        *,
+        images: Optional[list[ImageRef]] = None,
+        tool_allowlist: Optional[list[str]] = None,
+        reminder_ids: Optional[list[str]] = None,
+        application_request: Optional[ApplicationRequest] = None,
+    ) -> QuerySession:
+        """Start one query after provisioning its configured Environment."""
+        if self.permission_manager.mode.value == "plan":
+            message = self.plan_manager.wrap_request(message)
+        if not message.startswith("<approved_plan>"):
+            mode = self.plan_control_policy.select_mode(
+                application_request,
+                permission_mode=self.permission_manager.mode,
+            )
+            self.plan_manager.begin_request(mode)
+        starter = getattr(self.runtime, "start_query_with_environment", None)
+        if callable(starter):
+            return cast(QuerySession, await starter(
+                message,
+                images=images,
+                tool_allowlist=tool_allowlist,
+                reminder_ids=reminder_ids,
+                application_request=application_request,
+            ))
+        return self.runtime.start_query(
+            message,
+            images=images,
+            tool_allowlist=tool_allowlist,
+            reminder_ids=reminder_ids,
+            application_request=application_request,
+        )
+
     def start_run(
         self,
         message: str,

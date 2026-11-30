@@ -44,6 +44,8 @@ class EnvironmentArtifactTransfer:
                 raise EnvironmentArtifactTransferError(
                     f"Artifact 超过转存上限: {path} ({size})")
             data = path.read_bytes()
+            relative = path.relative_to(root).as_posix()
+            area = relative.split("/", 1)[0]
             media_type = (
                 mimetypes.guess_type(path.name)[0]
                 or "application/octet-stream"
@@ -52,7 +54,7 @@ class EnvironmentArtifactTransfer:
                 output.append(self.store.put(
                     data,
                     media_type=media_type,
-                    name=path.relative_to(root).as_posix(),
+                    name=relative,
                     creator=actor,
                     source="environment",
                     session_id=session_id,
@@ -61,8 +63,10 @@ class EnvironmentArtifactTransfer:
                     metadata={
                         "environment_id": instance.instance_id,
                         "environment_backend": instance.backend,
-                        "workspace_relative_path": (
-                            path.relative_to(root).as_posix()),
+                        "workspace_relative_path": relative,
+                        "workspace_area": area,
+                        "workspace_manifest": (
+                            relative == resolved.manifest_filename),
                     },
                 ))
         return tuple(output)
@@ -81,6 +85,9 @@ def _artifact_files(
                 continue
             if path.is_file():
                 yield path
+    manifest = root / policy.manifest_filename
+    if policy.include_manifest and manifest.is_file() and not manifest.is_symlink():
+        yield manifest
 
 
 __all__ = [

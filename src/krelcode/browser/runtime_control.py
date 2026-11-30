@@ -147,6 +147,36 @@ class BrowserRuntime:
             max_bytes=self.options.screenshot_max_bytes,
         )
 
+    async def download(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+        *,
+        environment_id: str = "",
+    ) -> dict[str, Any]:
+        await self._touch(session_id, environment_id=environment_id)
+        return await self.backend.download(
+            session_id,
+            element_id,
+            path,
+            max_bytes=self.options.download_max_bytes,
+        )
+
+    async def upload(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+        *,
+        environment_id: str = "",
+    ) -> dict[str, Any]:
+        await self._touch(session_id, environment_id=environment_id)
+        if path.stat().st_size > self.options.upload_max_bytes:
+            raise BrowserSessionError(
+                f"上传文件超过大小上限 {self.options.upload_max_bytes} bytes")
+        return await self.backend.upload(session_id, element_id, path)
+
     async def close(
         self,
         session_id: str,

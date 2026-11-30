@@ -309,7 +309,22 @@ class ReplSessionRunner:
         """启动一轮查询并创建有序事件消费者。"""
         if self.active_query is not None:
             raise RuntimeError("已有任务正在运行")
-        query = self.controller.start_query(
+        return self._activate_query(prompt, self.controller.start_query(
+            prompt.text,
+            images=list(prompt.images) or None,
+            tool_allowlist=(
+                list(prompt.tool_allowlist)
+                if prompt.tool_allowlist is not None else None),
+            reminder_ids=(
+                list(prompt.reminder_ids) if prompt.reminder_ids else None),
+            application_request=prompt.application_request,
+        ))
+
+    async def start_async(self, prompt: SessionPrompt) -> QuerySession:
+        """启动一轮查询，并等待配置的 Environment 完成装配。"""
+        if self.active_query is not None:
+            raise RuntimeError("已有任务正在运行")
+        query = await self.controller.start_query_async(
             prompt.text,
             images=list(prompt.images) or None,
             tool_allowlist=(
@@ -319,6 +334,15 @@ class ReplSessionRunner:
                 list(prompt.reminder_ids) if prompt.reminder_ids else None),
             application_request=prompt.application_request,
         )
+        return self._activate_query(prompt, query)
+
+    def _activate_query(
+        self,
+        prompt: SessionPrompt,
+        query: QuerySession,
+    ) -> QuerySession:
+        if self.active_query is not None:
+            raise RuntimeError("已有任务正在运行")
         self.state.begin_turn(turn_id=query.turn_id)
         self._attach_channel_input(prompt, query)
         self.active_query = query
@@ -411,6 +435,15 @@ class ReplSessionRunner:
         if self.queue:
             self._on_notice(f"启动下一条消息；队列还剩 {len(self.queue)} 条")
         self.start(prompt)
+        return True
+
+    async def start_queued_async(self) -> bool:
+        if self.active_query is not None or not self.queue:
+            return False
+        prompt = self.queue.popleft()
+        if self.queue:
+            self._on_notice(f"启动下一条消息；队列还剩 {len(self.queue)} 条")
+        await self.start_async(prompt)
         return True
 
     def resolve_approval(self, raw: str) -> bool:
@@ -536,7 +569,7 @@ class ReplSessionRunner:
         self._on_status(self.state)
         self.drain_steering_notices()
         if run_queued:
-            self.start_queued()
+            await self.start_queued_async()
         self.arm_approval_watcher()
         self.arm_input_watcher()
 

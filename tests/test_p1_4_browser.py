@@ -17,10 +17,12 @@ from krelcode.browser.runtime import (
 )
 from krelcode.browser.tools import (
     BrowserClickTool,
+    BrowserDownloadTool,
     BrowserFillTool,
     BrowserOpenTool,
     BrowserScreenshotTool,
     BrowserSnapshotTool,
+    BrowserUploadTool,
     build_browser_tools,
 )
 from krelcode.tools.base import ToolContext
@@ -178,6 +180,33 @@ class _InteractiveBackend(StaticBrowserBackend):
         path.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
         return {"path": str(path), "bytes": path.stat().st_size, "full_page": full_page}
 
+    async def download(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+        *,
+        max_bytes: int,
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"downloaded fixture")
+        return {
+            "path": str(path),
+            "bytes": path.stat().st_size,
+        }
+
+    async def upload(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+    ):
+        return {
+            "path": str(path),
+            "bytes": path.stat().st_size,
+            "element_id": element_id,
+        }
+
 
 def test_interactive_backend_exposes_all_actions_without_echoing_fill_value(tmp_path: Path):
     backend = _InteractiveBackend(_client())
@@ -200,10 +229,29 @@ def test_interactive_backend_exposes_all_actions_without_echoing_fill_value(tmp_
         {"session_id": "b1", "element_id": "e1"}, ctx))
     shot = asyncio.run(BrowserScreenshotTool(runtime).execute(
         {"session_id": "b1", "path": "artifacts/page.png"}, ctx))
+    downloaded = asyncio.run(BrowserDownloadTool(runtime).execute(
+        {
+            "session_id": "b1",
+            "element_id": "e1",
+            "path": "inputs/downloads/data.csv",
+        },
+        ctx,
+    ))
+    (tmp_path / "inputs").mkdir(exist_ok=True)
+    (tmp_path / "inputs/upload.csv").write_text("value\n1\n")
+    uploaded = asyncio.run(BrowserUploadTool(runtime).execute(
+        {
+            "session_id": "b1",
+            "element_id": "e2",
+            "path": "inputs/upload.csv",
+        },
+        ctx,
+    ))
 
     assert names == [
         "browser_open", "browser_snapshot", "browser_click",
-        "browser_fill", "browser_screenshot", "browser_close",
+        "browser_fill", "browser_screenshot", "browser_download",
+        "browser_upload", "browser_close",
     ]
     assert not filled.is_error
     assert "private input value" not in filled.content
@@ -211,6 +259,9 @@ def test_interactive_backend_exposes_all_actions_without_echoing_fill_value(tmp_
     assert "clicked e1" in clicked.content
     assert not shot.is_error
     assert (tmp_path / "artifacts/page.png").is_file()
+    assert not downloaded.is_error
+    assert (tmp_path / "inputs/downloads/data.csv").is_file()
+    assert not uploaded.is_error
 
 
 def test_browser_screenshot_rejects_workspace_escape_and_sensitive_path(tmp_path: Path):
@@ -223,11 +274,26 @@ def test_browser_screenshot_rejects_workspace_escape_and_sensitive_path(tmp_path
         {"session_id": "b1", "path": "../outside.png"}, ctx))
     sensitive = asyncio.run(BrowserScreenshotTool(runtime).execute(
         {"session_id": "b1", "path": ".krelcode/page.png"}, ctx))
+    (tmp_path / ".env").write_text("TOKEN=secret\n")
+    upload_sensitive = asyncio.run(BrowserUploadTool(runtime).execute(
+        {"session_id": "b1", "element_id": "e2", "path": ".env"}, ctx))
+    download_escape = asyncio.run(BrowserDownloadTool(runtime).execute(
+        {
+            "session_id": "b1",
+            "element_id": "e1",
+            "path": "../outside.csv",
+        },
+        ctx,
+    ))
 
     assert escaped.is_error
     assert "越出工作区" in escaped.content
     assert sensitive.is_error
     assert "敏感路径" in sensitive.content
+    assert upload_sensitive.is_error
+    assert "敏感文件" in upload_sensitive.content
+    assert download_escape.is_error
+    assert "越出工作区" in download_escape.content
 
 
 def test_browser_sessions_are_environment_scoped() -> None:

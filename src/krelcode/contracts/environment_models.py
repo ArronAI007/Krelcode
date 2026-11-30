@@ -510,6 +510,89 @@ class EnvironmentAuditPolicy:
 
 
 @dataclass(frozen=True)
+class EnvironmentWorkspacePolicy:
+    """Task workspace layout and preservation policy."""
+
+    enabled: bool = False
+    standard_directories: tuple[str, ...] = (
+        "inputs",
+        "scratch",
+        "state",
+        "scripts",
+        "artifacts",
+        "evidence",
+        "logs",
+    )
+    transfer_directories: tuple[str, ...] = (
+        "inputs",
+        "scripts",
+        "logs",
+        "artifacts",
+        "evidence",
+    )
+    manifest_filename: str = "workspace.manifest.json"
+    require_manifest: bool = True
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "enabled", bool(self.enabled))
+        object.__setattr__(
+            self,
+            "standard_directories",
+            _workspace_directories(self.standard_directories),
+        )
+        object.__setattr__(
+            self,
+            "transfer_directories",
+            _workspace_directories(self.transfer_directories),
+        )
+        filename = str(self.manifest_filename or "").strip()
+        if (
+            not filename
+            or filename in {".", ".."}
+            or "/" in filename
+            or "\\" in filename
+        ):
+            raise ValueError("Workspace manifest_filename 必须是根目录文件名")
+        object.__setattr__(self, "manifest_filename", filename)
+        object.__setattr__(
+            self, "require_manifest", bool(self.require_manifest))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "enabled": self.enabled,
+            "standard_directories": list(self.standard_directories),
+            "transfer_directories": list(self.transfer_directories),
+            "manifest_filename": self.manifest_filename,
+            "require_manifest": self.require_manifest,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "EnvironmentWorkspacePolicy":
+        return cls(
+            enabled=bool(raw.get("enabled", False)),
+            standard_directories=(
+                _strings(raw.get("standard_directories"))
+                or cls().standard_directories
+            ),
+            transfer_directories=(
+                _strings(raw.get("transfer_directories"))
+                or cls().transfer_directories
+            ),
+            manifest_filename=str(
+                raw.get("manifest_filename") or "workspace.manifest.json"),
+            require_manifest=bool(raw.get("require_manifest", True)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
 class EnvironmentContract:
     environment_id: str = "workspace"
     kind: EnvironmentKind | str = EnvironmentKind.LOCAL_WORKSPACE
@@ -529,6 +612,8 @@ class EnvironmentContract:
     audit: EnvironmentAuditPolicy = field(
         default_factory=EnvironmentAuditPolicy)
     metadata: Mapping[str, object] = field(default_factory=dict)
+    workspace: EnvironmentWorkspacePolicy = field(
+        default_factory=EnvironmentWorkspacePolicy)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -576,6 +661,7 @@ class EnvironmentContract:
             "persistence": self.persistence.to_dict(),
             "cleanup": self.cleanup.to_dict(),
             "audit": self.audit.to_dict(),
+            "workspace": self.workspace.to_dict(),
             "metadata": dict(self.metadata),
         }
 
@@ -625,6 +711,8 @@ class EnvironmentContract:
             cleanup=CleanupPolicy.from_mapping(_mapping(raw.get("cleanup"))),
             audit=EnvironmentAuditPolicy.from_mapping(
                 _mapping(raw.get("audit"))),
+            workspace=EnvironmentWorkspacePolicy.from_mapping(
+                _mapping(raw.get("workspace"))),
             metadata=_mapping(raw.get("metadata")),
         )
 
@@ -648,6 +736,18 @@ def _sequence(value: object) -> tuple[object, ...]:
 
 def _mapping(value: object) -> Mapping[str, object]:
     return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _workspace_directories(value: object) -> tuple[str, ...]:
+    directories = _strings(value)
+    for directory in directories:
+        if (
+            directory.startswith("/")
+            or "\\" in directory
+            or any(part in {"", ".", ".."} for part in directory.split("/"))
+        ):
+            raise ValueError(f"非法 Workspace 目录: {directory}")
+    return directories
 
 
 def _optional_int(value: object) -> Optional[int]:
@@ -678,6 +778,7 @@ __all__ = [
     "EnvironmentKind",
     "EnvironmentResourceLimits",
     "EnvironmentState",
+    "EnvironmentWorkspacePolicy",
     "FilesystemMount",
     "MountMode",
     "NetworkMode",

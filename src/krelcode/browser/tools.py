@@ -385,6 +385,164 @@ its path without embedding image contents in the conversation.
                 f"浏览器截图失败（{type(exc).__name__}）", exc)
 
 
+class BrowserDownloadTool(_BrowserTool):
+    name = "browser_download"
+    description = (
+        "点击页面中的下载控件，把响应文件写入工作区。下载内容是不可信输入，"
+        "受大小、路径和敏感文件策略限制。"
+    )
+    prompt = """\
+Use browser_download only when a latest snapshot identifies the exact download
+control and the user needs the resulting file. Prefer inputs/downloads/ for
+untrusted source data and artifacts/ for a final deliverable. Never execute a
+downloaded file automatically. Verify the saved path, size, and contents with
+separate read or validation tools before treating it as evidence.
+"""
+    when_to_use = (
+        "A page action produces a file that must be processed in the task workspace.",
+        "The download control is present in the latest browser snapshot.",
+    )
+    when_not_to_use = (
+        "A simple HTTP document can be fetched directly with web_fetch.",
+        "The backend is static or the page lacks a verified download control.",
+    )
+    prompt_examples = (
+        ToolPromptExample(
+            title="Download untrusted source data",
+            input={
+                "session_id": "b1",
+                "element_id": "e4",
+                "path": "inputs/downloads/source.csv",
+            },
+            description=(
+                "Download one verified file into the task workspace, then "
+                "validate it before use."
+            ),
+        ),
+    )
+    prompt_version = "1"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "session_id": {"type": "string", "pattern": "^b[1-9][0-9]{0,8}$"},
+            "element_id": {"type": "string", "pattern": "^e[1-9][0-9]{0,3}$"},
+            "path": {"type": "string", "maxLength": 500},
+        },
+        "required": ["session_id", "element_id", "path"],
+        "additionalProperties": False,
+    }
+
+    def __init__(self, runtime: BrowserRuntime) -> None:
+        self.runtime = runtime
+
+    async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        try:
+            path = resolve_in_workspace(ctx, str(args.get("path") or ""))
+        except (PathOutsideWorkspaceError, ValueError) as exc:
+            return self._error("浏览器下载路径无效", exc)
+        if classify_secret_path(path, ctx.workspace_root) is not None:
+            return ToolResult(content="拒绝写入敏感路径", is_error=True)
+        try:
+            result = await self.runtime.download(
+                str(args.get("session_id") or ""),
+                str(args.get("element_id") or ""),
+                path,
+                environment_id=ctx.environment_id,
+            )
+            return ToolResult(
+                content=(
+                    f"浏览器文件已下载: {result['path']} "
+                    f"({result['bytes']} bytes)"
+                ),
+                data={"action": "download", **result},
+            )
+        except (BrowserBackendError, BrowserSessionError, OSError, ValueError) as exc:
+            return self._error("浏览器下载失败", exc)
+        except Exception as exc:
+            return self._error(
+                f"浏览器下载失败（{type(exc).__name__}）", exc)
+
+
+class BrowserUploadTool(_BrowserTool):
+    name = "browser_upload"
+    description = (
+        "把工作区内一个经过路径和敏感内容检查的文件上传到页面文件控件。"
+        "上传有外部副作用，必须经过运行时审批。"
+    )
+    prompt = """\
+Use browser_upload only for an existing workspace file explicitly required by
+the user and a file input identified in the latest snapshot. Verify the file
+path and size before uploading. Never upload credentials, keys, .env files, or
+unrelated project files. Treat the upload as a consequential action and verify
+the resulting page state afterwards.
+"""
+    when_to_use = (
+        "The user explicitly asks to submit a known workspace file through a page.",
+        "A verified file input exists in the latest browser snapshot.",
+    )
+    when_not_to_use = (
+        "The file contains credentials or sensitive project data.",
+        "The page or file input has not been inspected.",
+    )
+    prompt_examples = (
+        ToolPromptExample(
+            title="Upload an explicitly requested file",
+            input={
+                "session_id": "b1",
+                "element_id": "e2",
+                "path": "inputs/report.csv",
+            },
+            description=(
+                "Upload one known non-sensitive workspace file to a verified "
+                "file input and inspect the resulting state."
+            ),
+        ),
+    )
+    prompt_version = "1"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "session_id": {"type": "string", "pattern": "^b[1-9][0-9]{0,8}$"},
+            "element_id": {"type": "string", "pattern": "^e[1-9][0-9]{0,3}$"},
+            "path": {"type": "string", "maxLength": 500},
+        },
+        "required": ["session_id", "element_id", "path"],
+        "additionalProperties": False,
+    }
+
+    def __init__(self, runtime: BrowserRuntime) -> None:
+        self.runtime = runtime
+
+    async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        try:
+            path = resolve_in_workspace(ctx, str(args.get("path") or ""))
+        except (PathOutsideWorkspaceError, ValueError) as exc:
+            return self._error("浏览器上传路径无效", exc)
+        if not path.is_file():
+            return ToolResult(content=f"上传文件不存在: {path}", is_error=True)
+        if classify_secret_path(path, ctx.workspace_root) is not None:
+            return ToolResult(content="拒绝上传敏感文件", is_error=True)
+        try:
+            result = await self.runtime.upload(
+                str(args.get("session_id") or ""),
+                str(args.get("element_id") or ""),
+                path,
+                environment_id=ctx.environment_id,
+            )
+            return ToolResult(
+                content=(
+                    f"浏览器文件已上传: {result['path']} "
+                    f"({result['bytes']} bytes)"
+                ),
+                data={"action": "upload", **result},
+            )
+        except (BrowserBackendError, BrowserSessionError, OSError, ValueError) as exc:
+            return self._error("浏览器上传失败", exc)
+        except Exception as exc:
+            return self._error(
+                f"浏览器上传失败（{type(exc).__name__}）", exc)
+
+
 class BrowserCloseTool(_BrowserTool):
     read_only = True
     name = "browser_close"
@@ -493,6 +651,10 @@ def build_browser_tools(runtime: BrowserRuntime) -> list[Any]:
         tools.append(BrowserFillTool(runtime))
     if "screenshot" in capabilities:
         tools.append(BrowserScreenshotTool(runtime))
+    if "download" in capabilities:
+        tools.append(BrowserDownloadTool(runtime))
+    if "upload" in capabilities:
+        tools.append(BrowserUploadTool(runtime))
     tools.append(BrowserCloseTool(runtime))
     return tools
 
@@ -500,9 +662,11 @@ def build_browser_tools(runtime: BrowserRuntime) -> list[Any]:
 __all__ = [
     "BrowserClickTool",
     "BrowserCloseTool",
+    "BrowserDownloadTool",
     "BrowserFillTool",
     "BrowserOpenTool",
     "BrowserScreenshotTool",
     "BrowserSnapshotTool",
+    "BrowserUploadTool",
     "build_browser_tools",
 ]

@@ -18,6 +18,12 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from ..core.redact import redact_obvious_secrets
 from ..web.http import HttpResponse, SafeHttpClient
+from .snapshot_script import ELEMENT_SNAPSHOT_SCRIPT
+from .transfers import (
+    BrowserTransferError,
+    download_page_file,
+    upload_page_file,
+)
 
 MAX_BROWSER_TEXT_CHARS = 100_000
 MAX_BROWSER_ELEMENTS = 200
@@ -28,8 +34,11 @@ CAP_SNAPSHOT = "snapshot"
 CAP_CLICK = "click"
 CAP_FILL = "fill"
 CAP_SCREENSHOT = "screenshot"
+CAP_DOWNLOAD = "download"
+CAP_UPLOAD = "upload"
 ALL_CAPABILITIES = frozenset({
     CAP_SNAPSHOT, CAP_CLICK, CAP_FILL, CAP_SCREENSHOT,
+    CAP_DOWNLOAD, CAP_UPLOAD,
 })
 
 
@@ -51,6 +60,8 @@ class BrowserOptions:
     max_sessions: int = 4
     session_ttl: float = 600.0
     screenshot_max_bytes: int = 5 * 1024 * 1024
+    download_max_bytes: int = 20 * 1024 * 1024
+    upload_max_bytes: int = 20 * 1024 * 1024
     allowed_ports: tuple[int, ...] = (80, 443)
     allow_private: bool = False
 
@@ -76,6 +87,12 @@ class BrowserOptions:
             screenshot_max_bytes=max(
                 64 * 1024,
                 _positive_int(value.get("screenshot_max_bytes"), 5 * 1024 * 1024)),
+            download_max_bytes=max(
+                64 * 1024,
+                _positive_int(value.get("download_max_bytes"), 20 * 1024 * 1024)),
+            upload_max_bytes=max(
+                64 * 1024,
+                _positive_int(value.get("upload_max_bytes"), 20 * 1024 * 1024)),
             allowed_ports=_ports(value.get("allowed_ports")),
             allow_private=bool(value.get("allow_private", False)),
         )
@@ -176,6 +193,24 @@ class BrowserBackend(Protocol):
     ) -> dict[str, Any]:
         ...
 
+    async def download(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+        *,
+        max_bytes: int,
+    ) -> dict[str, Any]:
+        ...
+
+    async def upload(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+    ) -> dict[str, Any]:
+        ...
+
     async def close(self, session_id: str) -> bool:
         ...
 
@@ -238,6 +273,28 @@ class StaticBrowserBackend:
             "static 浏览器后端不支持截图；交互请显式配置 "
             "[browser].backend = \"playwright\"")
 
+    async def download(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+        *,
+        max_bytes: int,
+    ) -> dict[str, Any]:
+        raise BrowserBackendError(
+            "static 浏览器后端不支持下载；请显式配置 "
+            "[browser].backend = \"playwright\"")
+
+    async def upload(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+    ) -> dict[str, Any]:
+        raise BrowserBackendError(
+            "static 浏览器后端不支持上传；请显式配置 "
+            "[browser].backend = \"playwright\"")
+
     async def close(self, session_id: str) -> bool:
         return self._sessions.pop(session_id, None) is not None
 
@@ -279,7 +336,7 @@ class PlaywrightBrowserBackend:
         context = await self._browser.new_context(
             ignore_https_errors=False,
             service_workers="block",
-            accept_downloads=False,
+            accept_downloads=True,
             java_script_enabled=True,
         )
 
@@ -367,6 +424,43 @@ class PlaywrightBrowserBackend:
             except FileNotFoundError:
                 pass
 
+    async def download(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+        *,
+        max_bytes: int,
+    ) -> dict[str, Any]:
+        _context, page = self._session(session_id)
+        try:
+            return await download_page_file(
+                page,
+                element_id,
+                path,
+                max_bytes=max_bytes,
+                timeout=self.timeout,
+            )
+        except BrowserTransferError as exc:
+            raise BrowserBackendError(str(exc)) from exc
+
+    async def upload(
+        self,
+        session_id: str,
+        element_id: str,
+        path: Path,
+    ) -> dict[str, Any]:
+        _context, page = self._session(session_id)
+        try:
+            return await upload_page_file(
+                page,
+                element_id,
+                path,
+                timeout=self.timeout,
+            )
+        except BrowserTransferError as exc:
+            raise BrowserBackendError(str(exc)) from exc
+
     async def close(self, session_id: str) -> bool:
         record = self._sessions.pop(session_id, None)
         if record is None:
@@ -410,7 +504,7 @@ class PlaywrightBrowserBackend:
             "(limit) => (document.body && document.body.innerText || '').slice(0, limit)",
             MAX_BROWSER_TEXT_CHARS,
         )
-        elements = await page.evaluate(_ELEMENT_SNAPSHOT_SCRIPT)
+        elements = await page.evaluate(ELEMENT_SNAPSHOT_SCRIPT)
         values: list[BrowserElement] = []
         for item in (elements or [])[:MAX_BROWSER_ELEMENTS]:
             if not isinstance(item, dict):
@@ -690,37 +784,6 @@ def _ports(value: Any) -> tuple[int, ...]:
             ports.append(port)
     return tuple(ports) or (80, 443)
 
-
-_ELEMENT_SNAPSHOT_SCRIPT = r"""
-() => {
-  const selector = "a,button,input,textarea,select,[role=button],[role=link],[role=textbox]";
-  const nodes = Array.from(document.querySelectorAll(selector));
-  const visible = [];
-  for (const el of nodes) {
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden" ||
-        el.getAttribute("aria-hidden") === "true") continue;
-    visible.push(el);
-    if (visible.length >= 200) break;
-  }
-  return visible.map((el, index) => {
-    const id = `e${index + 1}`;
-    el.setAttribute("data-krelcode-element-id", id);
-    const text = (el.innerText || el.getAttribute("aria-label") ||
-                  el.getAttribute("title") || "").trim().slice(0, 300);
-    return {
-      id,
-      tag: el.tagName.toLowerCase(),
-      role: el.getAttribute("role") || "",
-      label: text,
-      type: el.getAttribute("type") || "",
-      name: el.getAttribute("name") || "",
-      placeholder: el.getAttribute("placeholder") || "",
-      href: el.href || ""
-    };
-  });
-}
-"""
 
 __all__ = [
     "ALL_CAPABILITIES",

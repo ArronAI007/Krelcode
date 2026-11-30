@@ -12,6 +12,7 @@ from ...contracts.environment import (
 )
 from ...contracts.environment_models import (
     EnvironmentContract,
+    EnvironmentKind,
     MountMode,
     NetworkMode,
     SecretDelivery,
@@ -123,6 +124,18 @@ class EnvironmentContractConformance:
                     + ", ".join(sorted(unsupported)))
         if contract.resources.gpu_count and not capabilities.supports_gpu:
             errors.append("Environment 请求 GPU，但后端不支持")
+        required_features = contract.metadata.get("required_features", ())
+        if isinstance(required_features, (list, tuple, set, frozenset)):
+            feature_support = {
+                "browser": capabilities.supports_browser,
+                "desktop": capabilities.supports_desktop,
+                "code_execution": capabilities.supports_code_execution,
+                "persistent_kernel": capabilities.supports_persistent_kernel,
+            }
+            for feature in required_features:
+                name = str(feature).strip()
+                if name in feature_support and not feature_support[name]:
+                    errors.append(f"后端不支持 required feature: {name}")
         if EnvironmentDeploymentMode(deployment_mode) is (
             EnvironmentDeploymentMode.AGENT_IN_SANDBOX
         ) and not capabilities.supports_agent_in_sandbox:
@@ -135,6 +148,11 @@ class EnvironmentContractConformance:
             capabilities.metadata.get("supports_artifact_transfer", False)
         ):
             warnings.append("后端未声明 Artifact Transfer，需要外部转存器")
+        if (
+            contract.workspace.enabled
+            and EnvironmentKind(contract.kind) is EnvironmentKind.LOCAL_WORKSPACE
+        ):
+            errors.append("标准 Task Workspace 需要隔离 Environment")
         return EnvironmentConformanceReport(
             compatibility=EnvironmentCompatibility(
                 allowed=not errors,

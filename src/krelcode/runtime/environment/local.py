@@ -31,6 +31,7 @@ from ...contracts.environment_models import (
 from ...core.redact import SecretRedactor
 from ...core.secret_guard import classify_secret_path
 from ...safety.sandbox import ExecutionSandbox
+from .workspace import prepare_task_workspace
 
 
 class EnvironmentError(RuntimeError):
@@ -59,6 +60,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         log: Optional[Callable[[str], None]] = None,
         supports_secret_broker: bool = False,
         secret_delivery_modes: tuple[str, ...] = (),
+        supports_browser: bool = False,
         copy_ignore_patterns: tuple[str, ...] = (
             ".krelcode", ".venv", "venv", "node_modules", "__pycache__",
             ".pytest_cache", ".mypy_cache", ".ruff_cache", "target",
@@ -73,6 +75,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         self.redactor = redactor
         self.log = log or (lambda _message: None)
         self.supports_secret_broker = bool(supports_secret_broker)
+        self.supports_browser = bool(supports_browser)
         self.secret_delivery_modes = tuple(
             dict.fromkeys(
                 str(item).strip()
@@ -112,8 +115,11 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 supports_gpu=base.supports_gpu,
                 supports_mounts=base.supports_mounts,
                 supports_packages=base.supports_packages,
-                supports_browser=base.supports_browser,
+                supports_browser=(
+                    base.supports_browser or self.supports_browser),
                 supports_desktop=base.supports_desktop,
+                supports_code_execution=base.supports_code_execution,
+                supports_persistent_kernel=base.supports_persistent_kernel,
                 supports_agent_in_sandbox=base.supports_agent_in_sandbox,
                 supports_pooling=True,
                 supported_os=base.supported_os,
@@ -138,8 +144,10 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             supports_gpu=False,
             supports_mounts=False,
             supports_packages=False,
-            supports_browser=False,
+            supports_browser=self.supports_browser,
             supports_desktop=False,
+            supports_code_execution=False,
+            supports_persistent_kernel=False,
             supports_agent_in_sandbox=False,
             supports_pooling=True,
             supported_os=(os.name,),
@@ -178,6 +186,13 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             await self._copy_workspace(self.workspace_root, workspace)
         else:
             workspace = self.workspace_root
+        if request.contract.workspace.enabled:
+            prepare_task_workspace(
+                workspace,
+                request.contract.workspace,
+                task_id=request.task_id,
+                session_id=request.session_id,
+            )
         now = time.time()
         timeout = request.contract.timeout_seconds
         instance = EnvironmentInstance(
@@ -211,7 +226,17 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         workspace = Path(instance.workspace_root)
         try:
             workspace.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
+            raw_contract = instance.metadata.get("environment_contract")
+            if isinstance(raw_contract, dict):
+                contract = EnvironmentContract.from_mapping(raw_contract)
+                if contract.workspace.enabled:
+                    prepare_task_workspace(
+                        workspace,
+                        contract.workspace,
+                        task_id=instance.task_id,
+                        session_id=instance.session_id,
+                    )
+        except (OSError, ValueError) as exc:
             raise EnvironmentError(
                 f"无法准备 Environment workspace: {exc}") from exc
         instance = self._replace_instance(

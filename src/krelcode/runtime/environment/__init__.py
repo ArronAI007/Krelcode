@@ -13,11 +13,21 @@ from .events import (
     EnvironmentEventRecorder,
 )
 from .reaper import EnvironmentIdleReaper
+from .templates import (
+    EnvironmentTemplateName,
+    build_task_environment_contract,
+)
 from .lifecycle import EnvironmentLifecycleDriver, EnvironmentLifecycleError
 from .pool import EnvironmentPool
 from .resources import (
     EnvironmentResourceRegistry,
     install_runtime_environment_binders,
+)
+from .workspace import (
+    TaskWorkspaceVerification,
+    build_task_workspace_manifest,
+    prepare_task_workspace,
+    verify_task_workspace,
 )
 
 __all__ = [
@@ -33,6 +43,12 @@ __all__ = [
     "EnvironmentIdleReaper",
     "EnvironmentPool",
     "EnvironmentResourceRegistry",
+    "EnvironmentTemplateName",
     "LocalEnvironmentProvisioner",
+    "TaskWorkspaceVerification",
+    "build_task_environment_contract",
+    "build_task_workspace_manifest",
     "install_runtime_environment_binders",
+    "prepare_task_workspace",
+    "verify_task_workspace",
 ]

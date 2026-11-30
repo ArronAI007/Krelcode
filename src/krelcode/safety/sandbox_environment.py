@@ -53,6 +53,8 @@ def sandbox_environment_capabilities(sandbox: object) -> EnvironmentCapabilities
         supports_packages=backend == "container",
         supports_browser=False,
         supports_desktop=False,
+        supports_code_execution=True,
+        supports_persistent_kernel=False,
         supports_agent_in_sandbox=False,
         supports_pooling=True,
         supported_os=(os_name,),

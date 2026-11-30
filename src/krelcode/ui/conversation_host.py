@@ -727,9 +727,9 @@ class ConversationHost:
                         print(f"  ⎿ 下一条已排队（队列 #{position}，"
                               f"当前任务已结束，立即发送）: "
                               f"{_queue_label(action, 60)}")
-                        runner.start_queued()
+                        await runner.start_queued_async()
                     else:
-                        runner.start(to_session_prompt(action))
+                        await runner.start_async(to_session_prompt(action))
                     restore_prompt()
                     continue
 
@@ -755,7 +755,7 @@ class ConversationHost:
                         source=action.source,
                         application_request=application_request,
                     )
-                    runner.start(skill_prompt)
+                    await runner.start_async(skill_prompt)
                 restore_prompt()
         finally:
             status_task.cancel()

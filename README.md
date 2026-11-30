@@ -36,8 +36,12 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - 在运行中接收补充要求，或将下一条任务加入队列。
 - 为任务绑定可快照、可恢复、可回收的 Environment；隔离工作区、Browser、
   LSP 与凭据按任务生命周期统一清理。
+- 支持 `local/shell/code/aio` Environment 模板；Code/AIO 使用标准
+  `inputs/ scratch/ state/ scripts/ artifacts/ evidence/ logs/` 工作区。
+- `code_execute` 持久化脚本与运行日志；Browser Playwright 模式支持受控上传、
+  下载，下载内容默认作为不可信输入。
 - 支持 Environment Pool、Reset/Fork、空闲回收，以及在 Cleanup 前转存
-  Artifact/Evidence。
+  Inputs、Scripts、Logs、Artifact/Evidence 与 Workspace Manifest。
 - 在达到步数、token 或失败阈值时安全停止。
 - 支持 Plan 模式、只读模式、默认审批和自动批准模式。
 
@@ -60,6 +64,8 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
   不满足时 fail-closed，而不是静默降级。
 - Environment 生命周期写入 `.krelcode/environments/lifecycle.jsonl`，并投影为
   Agent Trace 中的结构化 Environment 事件。
+- Task Workspace Manifest 记录任务范围、标准目录、文件摘要和区域；验证失败会
+  阻止 Environment Cleanup。
 - 支持本地审计记录、企业策略和 OIDC 单点登录。
 
 ## 安装

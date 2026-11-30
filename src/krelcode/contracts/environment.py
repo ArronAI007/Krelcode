@@ -19,6 +19,7 @@ from .environment_models import (
     EnvironmentKind,
     EnvironmentResourceLimits,
     EnvironmentState,
+    EnvironmentWorkspacePolicy,
     FilesystemMount,
     MountMode,
     NetworkMode,
@@ -54,6 +55,8 @@ class EnvironmentCapabilities:
     resource_limits: EnvironmentResourceLimits = field(
         default_factory=EnvironmentResourceLimits)
     metadata: Mapping[str, object] = field(default_factory=dict)
+    supports_code_execution: bool = False
+    supports_persistent_kernel: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "backend", str(self.backend or "static"))
@@ -85,6 +88,8 @@ class EnvironmentCapabilities:
             "supports_packages": self.supports_packages,
             "supports_browser": self.supports_browser,
             "supports_desktop": self.supports_desktop,
+            "supports_code_execution": self.supports_code_execution,
+            "supports_persistent_kernel": self.supports_persistent_kernel,
             "supports_agent_in_sandbox": self.supports_agent_in_sandbox,
             "supports_pooling": self.supports_pooling,
             "supported_os": list(self.supported_os),
@@ -268,6 +273,10 @@ class EnvironmentInstance:
                     capabilities.get("supports_browser", False)),
                 supports_desktop=bool(
                     capabilities.get("supports_desktop", False)),
+                supports_code_execution=bool(
+                    capabilities.get("supports_code_execution", False)),
+                supports_persistent_kernel=bool(
+                    capabilities.get("supports_persistent_kernel", False)),
                 supports_agent_in_sandbox=bool(
                     capabilities.get("supports_agent_in_sandbox", False)),
                 supports_pooling=bool(
@@ -530,6 +539,7 @@ __all__ = [
     "EnvironmentRuntimePort",
     "EnvironmentSnapshotRef",
     "EnvironmentState",
+    "EnvironmentWorkspacePolicy",
     "FilesystemMount",
     "MountMode",
     "NetworkMode",

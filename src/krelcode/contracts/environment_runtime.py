@@ -90,6 +90,8 @@ class ArtifactTransferPolicy:
     max_file_bytes: int = 100 * 1024 * 1024
     required: bool = True
     metadata: Mapping[str, object] = field(default_factory=dict)
+    include_manifest: bool = True
+    manifest_filename: str = "workspace.manifest.json"
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -101,6 +103,17 @@ class ArtifactTransferPolicy:
         )
         object.__setattr__(
             self, "max_file_bytes", max(1, int(self.max_file_bytes)))
+        object.__setattr__(
+            self, "include_manifest", bool(self.include_manifest))
+        manifest_filename = str(self.manifest_filename or "").strip()
+        if (
+            not manifest_filename
+            or "/" in manifest_filename
+            or "\\" in manifest_filename
+            or manifest_filename in {".", ".."}
+        ):
+            raise ValueError("Artifact manifest_filename 必须是根目录文件名")
+        object.__setattr__(self, "manifest_filename", manifest_filename)
         object.__setattr__(self, "required", bool(self.required))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -156,6 +169,17 @@ class EnvironmentCompletion:
     artifacts: tuple[ArtifactRef, ...] = ()
     snapshot_id: str = ""
     warnings: tuple[str, ...] = ()
+    workspace_manifest_id: str = ""
+    workspace_manifest_path: str = ""
+    workspace_verification: Mapping[str, object] = field(
+        default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "workspace_verification",
+            MappingProxyType(dict(self.workspace_verification)),
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -166,6 +190,9 @@ class EnvironmentCompletion:
             "artifacts": [item.as_dict() for item in self.artifacts],
             "snapshot_id": self.snapshot_id,
             "warnings": list(self.warnings),
+            "workspace_manifest_id": self.workspace_manifest_id,
+            "workspace_manifest_path": self.workspace_manifest_path,
+            "workspace_verification": dict(self.workspace_verification),
         }
 
 

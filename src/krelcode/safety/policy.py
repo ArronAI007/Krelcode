@@ -95,7 +95,7 @@ READONLY_TOOLS = {
     "web_fetch", "web_search",
 }
 WORKSPACE_WRITE_TOOLS = {"write_file", "edit_file"}
-SHELL_TOOLS = {"run_command", "run_skill_script", "job_start"}
+SHELL_TOOLS = {"run_command", "run_skill_script", "job_start", "code_execute"}
 JOB_CONTROL_TOOLS = {"job_kill"}
 
 # approver：async (tool_call, reason) -> "yes" | "no" | "always"
@@ -230,6 +230,11 @@ class ToolPermissionPolicy:
             raw_args = tool_call.arguments.get("args") or []
             suffix = " ".join(str(a) for a in raw_args) if isinstance(raw_args, list) else ""
             command = f"skill-script {script} {suffix}".strip()
+        elif tool_call.name == "code_execute":
+            command = "code-execute {} {}".format(
+                str(tool_call.arguments.get("language") or "python"),
+                str(tool_call.arguments.get("filename") or ""),
+            ).strip()
         else:
             command = str(tool_call.arguments.get("command", ""))
         if tool_call.name == "job_start" and not command.strip():

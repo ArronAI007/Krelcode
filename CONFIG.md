@@ -388,15 +388,22 @@ retry_on_timeout = false
 
 [environment]
 strict_contract = true               # Contract 能力不满足时 fail-closed
+template = "local"                   # local | shell | code | aio
 pool_max_idle_per_contract = 2       # 每个 Contract 最多保留的空闲 Environment
 pool_idle_ttl_seconds = 300          # 空闲 Environment 的复用 TTL
 reaper_interval_seconds = 30         # 后台回收空闲 Environment 的检查间隔
 
 `strict_contract=true` 时，Environment 的挂载、网络、Secret、GPU、资源上限和
 池化能力必须由后端明确声明；缺项会在创建前失败。任务结束时先转存
-`artifacts/` 与 `evidence/`，再关闭 Browser/LSP 等环境级资源；只有转存成功
-后才按 Cleanup Policy 销毁环境。生命周期同时写入
+`inputs/`、`scripts/`、`logs/`、`artifacts/`、`evidence/` 与
+`workspace.manifest.json`，再关闭 Browser/LSP 等环境级资源；只有 Manifest
+验证和转存成功后才按 Cleanup Policy 销毁环境。生命周期同时写入
 `.krelcode/environments/lifecycle.jsonl` 并投影为 Agent 事件。
+
+`template="local"` 保留普通编码任务的用户工作区。`shell` 增加代码执行能力声明；
+`code` 与 `aio` 会创建隔离任务工作区，`aio` 还要求 Browser 能力可用。Code/AIO
+模板创建 `inputs/ scratch/ state/ scripts/ artifacts/ evidence/ logs/`，Manifest
+变化或出现未登记文件时阻止 Cleanup。
 
 [sandbox]
 backend = "auto"                     # auto/static/seatbelt/bubblewrap/container
@@ -647,6 +654,8 @@ max_text_chars = 30000
 max_sessions = 4
 session_ttl = 600
 screenshot_max_bytes = 5242880
+download_max_bytes = 20971520       # browser_download 单文件上限
+upload_max_bytes = 20971520         # browser_upload 单文件上限
 allowed_ports = [80, 443]
 allow_private = false
 
@@ -663,9 +672,10 @@ max_file_bytes = 1000000
 max_output_chars = 40000
 
 > `[browser].backend = "static"` 不需要额外依赖，只提供 `browser_open` /
-> `browser_snapshot` / `browser_close` 的只读页面快照。交互式 click/fill/screenshot
-> 必须显式选择 `playwright` 并安装 `playwright` 与 Chromium；模型不能传入 JavaScript、
-> Cookie、Storage、Header 或 file/data URL，所有动作仍走现有审批与路径边界。
+> `browser_snapshot` / `browser_close` 的只读页面快照。交互式
+> click/fill/screenshot/download/upload 必须显式选择 `playwright` 并安装
+> `playwright` 与 Chromium；模型不能传入 JavaScript、Cookie、Storage、Header 或
+> file/data URL，下载文件按不可信输入处理，所有动作仍走审批与工作区路径边界。
 >
 > Notebook 原始 cell outputs 默认不进入模型输出；数据库迁移工具不会读取 `.env` 等
 > 凭据文件，也不会连接数据库。Migration apply/rollback 必须使用框架原生命令并通过

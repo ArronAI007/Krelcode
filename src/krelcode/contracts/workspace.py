@@ -7,6 +7,8 @@ deployment maps all of them onto the same filesystem.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -18,8 +20,10 @@ class WorkspaceArea(str, Enum):
     INPUTS = "inputs"
     SCRATCH = "scratch"
     STATE = "state"
+    SCRIPTS = "scripts"
     ARTIFACTS = "artifacts"
     EVIDENCE = "evidence"
+    LOGS = "logs"
 
 
 class WorkspaceObjectStatus(str, Enum):
@@ -146,6 +150,10 @@ class WorkspaceManifest:
     objects: tuple[WorkspaceObject, ...] = ()
     generated_at: float = 0.0
     version: int = 1
+    task_id: str = ""
+    session_id: str = ""
+    standard_directories: tuple[str, ...] = ()
+    schema_version: int = 1
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "workspace_id", str(self.workspace_id or ""))
@@ -153,6 +161,22 @@ class WorkspaceManifest:
         object.__setattr__(
             self, "generated_at", max(0.0, float(self.generated_at or 0.0)))
         object.__setattr__(self, "version", max(1, int(self.version)))
+        object.__setattr__(self, "task_id", str(self.task_id or "").strip())
+        object.__setattr__(
+            self, "session_id", str(self.session_id or "").strip())
+        object.__setattr__(
+            self,
+            "standard_directories",
+            tuple(
+                dict.fromkeys(
+                    str(item).strip("/")
+                    for item in self.standard_directories
+                    if str(item).strip("/")
+                )
+            ),
+        )
+        object.__setattr__(
+            self, "schema_version", max(1, int(self.schema_version)))
 
     def counts_by_area(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -162,13 +186,46 @@ class WorkspaceManifest:
         return counts
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        record: dict[str, object] = {
             "workspace_id": self.workspace_id,
             "version": self.version,
+            "schema_version": self.schema_version,
             "generated_at": self.generated_at,
+            "task_id": self.task_id,
+            "session_id": self.session_id,
+            "standard_directories": list(self.standard_directories),
             "counts_by_area": self.counts_by_area(),
             "objects": [item.to_dict() for item in self.objects],
         }
+        record["manifest_digest"] = hashlib.sha256(json.dumps(
+            record,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")).hexdigest()
+        return record
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "WorkspaceManifest":
+        objects = raw.get("objects")
+        directories = raw.get("standard_directories")
+        return cls(
+            workspace_id=str(raw.get("workspace_id") or ""),
+            objects=tuple(
+                WorkspaceObject.from_dict(item)
+                for item in objects
+                if isinstance(item, Mapping)
+            ) if isinstance(objects, list) else (),
+            generated_at=_float_value(raw.get("generated_at"), 0.0),
+            version=_int_value(raw.get("version"), 1),
+            task_id=str(raw.get("task_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            standard_directories=tuple(
+                str(item) for item in directories
+            ) if isinstance(directories, list) else (),
+            schema_version=_int_value(raw.get("schema_version"), 1),
+        )
 
 
 class WorkspaceStorePort(Protocol):

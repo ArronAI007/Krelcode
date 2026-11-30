@@ -44,6 +44,7 @@ from ..agent.turn.query import QueryEvent, QuerySession
 from .controller import SessionController
 from .input import InputAction, InputEnvelope, InputKind, InputProcessor
 from .runtime_ports import ApprovalBrokerPort, UserInputBrokerPort
+from .runtime_query_start import start_runtime_query
 from .commands.types import CommandResult
 from .commands.ports import (
     MCPSupervisorPort,
@@ -332,13 +333,12 @@ async def _run_turn(
                     metadata={"request_id": message.request_id},
                 )
             )
-        query = runtime.start_query(
-            prompt,
+        query = await start_runtime_query(
+            runtime, prompt,
             images=images or None,
             tool_allowlist=tool_allowlist,
             reminder_ids=reminder_ids,
-            application_request=application_request,
-            agent_contract=message.agent_contract,
+            application_request=application_request, agent_contract=message.agent_contract,
         )
         if channel is not None:
             channel_event = stream_channel_event(

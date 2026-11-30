@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
@@ -29,6 +30,11 @@ from .artifacts import EnvironmentArtifactTransfer
 from .conformance import EnvironmentContractConformance
 from .events import EnvironmentEventRecorder
 from .resources import EnvironmentResourceRegistry
+from .workspace import (
+    build_task_workspace_manifest,
+    transfer_directories,
+    verify_task_workspace,
+)
 
 
 class EnvironmentLifecycleError(RuntimeError):
@@ -184,13 +190,71 @@ class EnvironmentLifecycleDriver:
         artifacts: tuple[ArtifactRef, ...] = ()
         warnings: list[str] = []
         snapshot_id = ""
+        workspace_manifest_id = ""
+        workspace_manifest_path = ""
+        workspace_verification: dict[str, object] = {}
+        transfer_policy = self.artifact_policy
+        if lease.contract.workspace.enabled:
+            manifest = build_task_workspace_manifest(
+                Path(instance.workspace_root),
+                lease.contract.workspace,
+                task_id=lease.task_id or instance.task_id,
+                session_id=lease.session_id or instance.session_id,
+            )
+            verification = verify_task_workspace(
+                Path(instance.workspace_root),
+                lease.contract.workspace,
+                task_id=lease.task_id or instance.task_id,
+                session_id=lease.session_id or instance.session_id,
+            )
+            workspace_manifest_id = manifest.workspace_id
+            workspace_manifest_path = verification.manifest_path
+            workspace_verification = verification.to_dict()
+            await self.events.emit_async(
+                environment_id=instance.instance_id,
+                action="workspace_verification",
+                state=instance.state,
+                task_id=lease.task_id,
+                session_id=lease.session_id,
+                contract_digest=instance.contract_digest,
+                backend=instance.backend,
+                detail={
+                    "allowed": verification.allowed,
+                    "manifest_id": workspace_manifest_id,
+                    "object_count": len(manifest.objects),
+                    "errors": list(verification.errors),
+                },
+            )
+            if not verification.allowed:
+                await self.events.emit_async(
+                    environment_id=instance.instance_id,
+                    action="cleanup_blocked",
+                    state=instance.state,
+                    task_id=lease.task_id,
+                    session_id=lease.session_id,
+                    contract_digest=instance.contract_digest,
+                    backend=instance.backend,
+                    detail={
+                        "error": "Task Workspace Manifest 验证失败",
+                        "errors": list(verification.errors),
+                    },
+                )
+                raise EnvironmentLifecycleError(
+                    "Task Workspace Manifest 验证失败: "
+                    + "; ".join(verification.errors))
+            transfer_policy = replace(
+                self.artifact_policy,
+                source_directories=transfer_directories(
+                    lease.contract.workspace),
+                manifest_filename=lease.contract.workspace.manifest_filename,
+            )
         try:
             artifacts = await self.artifact_transfer.transfer(
                 instance,
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 actor=actor,
-                policy=self.artifact_policy,
+                policy=transfer_policy,
             )
             await self.events.emit_async(
                 environment_id=instance.instance_id,
@@ -271,6 +335,9 @@ class EnvironmentLifecycleDriver:
             artifacts=artifacts,
             snapshot_id=snapshot_id,
             warnings=tuple(warnings),
+            workspace_manifest_id=workspace_manifest_id,
+            workspace_manifest_path=workspace_manifest_path,
+            workspace_verification=workspace_verification,
         )
 
     def _revoke_credentials(self, environment_id: str) -> None:
