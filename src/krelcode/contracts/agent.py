@@ -34,6 +34,7 @@ from .identity import (
     RuntimeIdentity,
     RuntimeSandboxBinding,
 )
+from .environment import EnvironmentContract
 
 AGENT_CONTRACT_SCHEMA_VERSION = 2
 
@@ -683,6 +684,10 @@ def _sandbox_to_dict(sandbox: RuntimeSandboxBinding) -> dict[str, object]:
         "memory_mb": sandbox.memory_mb,
         "storage_mb": sandbox.storage_mb,
         "process_limit": sandbox.process_limit,
+        "environment": (
+            sandbox.environment.to_dict()
+            if sandbox.environment is not None else None
+        ),
         "metadata": dict(sandbox.metadata),
     }
 
@@ -702,6 +707,10 @@ def _sandbox_from_dict(raw: object) -> RuntimeSandboxBinding:
         memory_mb=_optional_int(record.get("memory_mb")),
         storage_mb=_optional_int(record.get("storage_mb")),
         process_limit=_optional_int(record.get("process_limit")),
+        environment=(
+            EnvironmentContract.from_mapping(record["environment"])
+            if isinstance(record.get("environment"), Mapping) else None
+        ),
         metadata=_mapping(record.get("metadata")),
     )
 

@@ -315,6 +315,17 @@ class EnvironmentQueryMixin:
                 lease.instance,
                 lease.metadata,
             )
+        lease = replace(
+            lease,
+            instance=replace(
+                lease.instance,
+                metadata={
+                    **dict(lease.instance.metadata),
+                    "workspace_id": str(
+                        lease.metadata.get("workspace_id") or ""),
+                },
+            ),
+        )
         self._environment_leases[resolved_task_id] = lease
         try:
             query = self.start_query(

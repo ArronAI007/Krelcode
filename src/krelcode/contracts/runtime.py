@@ -80,6 +80,7 @@ class RuntimeTaskStatus(str, Enum):
     QUEUED = "queued"
     RUNNING = "running"
     WAITING = "waiting"
+    WAITING_STORAGE = "waiting_storage"
     PAUSED = "paused"
     RETRYING = "retrying"
     CANCELLING = "cancelling"
@@ -138,6 +139,25 @@ class RuntimeLease:
     owner: str
     acquired_at: float
     expires_at: float
+    workspace_id: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
+    heartbeat_at: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in (
+            "lease_id", "task_id", "owner", "workspace_id", "fence_token",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "acquired_at", max(0.0, float(self.acquired_at)))
+        object.__setattr__(
+            self, "expires_at", max(0.0, float(self.expires_at)))
+        object.__setattr__(
+            self, "execution_epoch", max(0, int(self.execution_epoch)))
+        object.__setattr__(
+            self, "heartbeat_at", max(0.0, float(self.heartbeat_at)))
 
 
 @dataclass(frozen=True)
@@ -219,6 +239,11 @@ class RuntimeTaskState:
     cancel_requested: bool = False
     recovery_decision: Optional[TaskRecoveryDecision] = None
     environment_digest: str = ""
+    workspace_id: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
+    worker_id: str = ""
+    heartbeat_at: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RuntimeTaskStatus(self.status))
@@ -230,10 +255,14 @@ class RuntimeTaskState:
         )
         for name in (
             "parent_task_id", "root_task_id", "creator", "executor",
-            "environment_digest",
+            "environment_digest", "workspace_id", "fence_token", "worker_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "execution_epoch", max(0, int(self.execution_epoch)))
+        object.__setattr__(
+            self, "heartbeat_at", max(0.0, float(self.heartbeat_at)))
 
 
 @dataclass(frozen=True)
@@ -246,6 +275,9 @@ class RuntimeStateRef:
     sequence: int
     updated_at: float
     checkpoint: Optional[RuntimeCheckpointRef] = None
+    workspace_id: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
 
 
 @dataclass(frozen=True)
@@ -281,11 +313,15 @@ class RuntimeTask:
     continuation: Optional[TaskContinuation] = None
     cancel_mode: TaskCancelMode | str = TaskCancelMode.COOPERATIVE
     environment: Optional[EnvironmentInstance] = None
+    workspace_id: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
 
     def __post_init__(self) -> None:
         for name in (
             "task_id", "parent_task_id", "root_task_id", "origin_session_id",
             "call_id", "idempotency_key", "creator", "executor",
+            "workspace_id", "fence_token",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -307,6 +343,8 @@ class RuntimeTask:
         object.__setattr__(
             self, "input_refs", tuple(self.input_refs or ()))
         object.__setattr__(self, "cancel_mode", TaskCancelMode(self.cancel_mode))
+        object.__setattr__(
+            self, "execution_epoch", max(0, int(self.execution_epoch)))
         if self.environment is not None:
             contract = self.sandbox.environment_contract(
                 Path(self.environment.workspace_root))
@@ -392,6 +430,16 @@ class RuntimeTaskRecoveryContextPort(Protocol):
     def clear_recovery_context(self) -> None: ...
 
 
+class RuntimeRecoveryProbePort(Protocol):
+    """Checks that the restored task can execute its next safe step."""
+
+    async def probe(
+        self,
+        task: RuntimeTask,
+        state: RuntimeTaskState,
+    ) -> Mapping[str, object]: ...
+
+
 class RuntimeTaskRuntimePort(Protocol):
     """Task/state boundary between Harness orchestration and execution."""
 
@@ -470,6 +518,11 @@ class RuntimeTaskRuntimePort(Protocol):
         status: SideEffectStatus | str,
         *,
         compensation: str = "",
+        external_object_id: str = "",
+        external_object_type: str = "",
+        external_system: str = "",
+        authoritative_query: Mapping[str, object] | None = None,
+        authoritative_result: Mapping[str, object] | None = None,
         evidence: Mapping[str, object] | None = None,
         preflight: Mapping[str, object] | None = None,
     ) -> RuntimeTaskState: ...
@@ -479,6 +532,17 @@ class RuntimeTaskRuntimePort(Protocol):
         task_id: str,
         continuation: TaskContinuation,
     ) -> RuntimeTaskState: ...
+
+    async def heartbeat(self, task_id: str) -> RuntimeTaskState: ...
+
+    def validate_execution_fence(
+        self,
+        task_id: str,
+        *,
+        execution_epoch: int,
+        fence_token: str,
+        workspace_id: str = "",
+    ) -> bool: ...
 
 
 class RuntimeContinuationPort(Protocol):
@@ -639,6 +703,12 @@ class RuntimeSnapshot:
     # schema, so hiding a tool and denying its execution cannot drift apart.
     managed_tool_allowlist: Optional[FrozenSet[str]] = None
     managed_tool_denylist: Optional[FrozenSet[str]] = None
+    workspace_id: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
+    execution_fence_validator: Optional[
+        Callable[[str, int, str, str], bool]
+    ] = dataclass_field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "run_mode", RunMode(self.run_mode))
@@ -664,6 +734,12 @@ class RuntimeSnapshot:
             object.__setattr__(
                 self, "managed_tool_denylist",
                 frozenset(self.managed_tool_denylist))
+        object.__setattr__(
+            self, "workspace_id", str(self.workspace_id or "").strip())
+        object.__setattr__(
+            self, "fence_token", str(self.fence_token or "").strip())
+        object.__setattr__(
+            self, "execution_epoch", max(0, int(self.execution_epoch)))
 
 
 @dataclass(frozen=True)
@@ -716,6 +792,7 @@ __all__ = [
     "RuntimeTask",
     "RuntimeTaskExecutorPort",
     "RuntimeTaskRecoveryContextPort",
+    "RuntimeRecoveryProbePort",
     "RuntimeTaskHandle",
     "RuntimeTaskRuntimePort",
     "RuntimeTaskState",

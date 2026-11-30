@@ -18,6 +18,7 @@ class FailureClass(str, Enum):
     NO_PROGRESS = "no_progress"
     SIDE_EFFECT_UNKNOWN = "side_effect_unknown"
     BUSINESS_GAP = "business_gap"
+    STORAGE_UNAVAILABLE = "storage_unavailable"
     ACCEPTANCE_FAILED = "acceptance_failed"
     INTERNAL = "internal"
 
@@ -36,6 +37,7 @@ class RecoveryStrategy(str, Enum):
     FIX_ARGUMENTS = "fix_arguments"
     REBUILD_ENVIRONMENT = "rebuild_environment"
     WAIT_FOR_PERMISSION = "wait_for_permission"
+    WAIT_FOR_STORAGE = "wait_for_storage"
     REPLAN = "replan"
     NARROW_SCOPE = "narrow_scope"
     QUERY_SIDE_EFFECT = "query_side_effect"

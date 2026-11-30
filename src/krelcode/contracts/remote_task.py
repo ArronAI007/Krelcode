@@ -575,6 +575,7 @@ def _status(value: object) -> RemoteTaskStatus:
         "accepted": RemoteTaskStatus.SUBMITTED,
         "in_progress": RemoteTaskStatus.RUNNING,
         "waiting_input": RemoteTaskStatus.INPUT_REQUIRED,
+        "waiting_storage": RemoteTaskStatus.WAITING,
         "input-required": RemoteTaskStatus.INPUT_REQUIRED,
         "killed": RemoteTaskStatus.CANCELLED,
         "canceled": RemoteTaskStatus.CANCELLED,

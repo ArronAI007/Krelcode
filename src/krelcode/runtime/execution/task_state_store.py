@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Callable, Iterator, Mapping, Optional
 
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
@@ -42,6 +43,8 @@ RUNTIME_TASK_STATE_VERSION = 4
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
 OLDER_RUNTIME_TASK_STATE_VERSION = 2
 PREVIOUS_RUNTIME_TASK_STATE_VERSION = 3
+
+FenceValidator = Callable[[str, int, str], tuple[bool, str]]
 
 
 def build_runtime_task_payload(
@@ -87,6 +90,54 @@ def persist_runtime_task_payload(
     return ""
 
 
+def commit_runtime_task_payload(
+    path: Path,
+    *,
+    owner: str,
+    task_specs: Mapping[str, RuntimeTask],
+    states: Mapping[str, RuntimeTaskState],
+    expected_sequences: Mapping[str, int],
+    redactor: Optional[SecretRedactor],
+    fence_validator: Optional[FenceValidator] = None,
+) -> str:
+    """Commit changed records with per-task sequence CAS and fence validation."""
+    with _exclusive_state_lock(path):
+        current_tasks, current_states, _ = load_runtime_task_records(path)
+        changed = [
+            task_id for task_id, state in states.items()
+            if max(0, int(expected_sequences.get(task_id, 0)))
+            != state.sequence
+        ]
+        for task_id in changed:
+            expected = max(0, int(expected_sequences.get(task_id, 0)))
+            current = current_states.get(task_id)
+            actual = current.sequence if current is not None else 0
+            if actual != expected:
+                return (
+                    "state_cas_conflict: "
+                    f"{task_id} expected={expected} actual={actual}"
+                )
+            state = states[task_id]
+            if fence_validator is not None:
+                allowed, reason = fence_validator(
+                    task_id, state.execution_epoch, state.fence_token)
+                if not allowed:
+                    return (
+                        "execution_fence_violation: "
+                        f"{task_id}: {reason or 'fence is stale'}"
+                    )
+            task = task_specs.get(task_id)
+            if task is None:
+                return f"runtime task spec 缺失: {task_id}"
+            current_tasks[task_id] = task
+            current_states[task_id] = state
+        if not changed:
+            return ""
+        payload = build_runtime_task_payload(
+            owner, current_tasks, current_states)
+        return persist_runtime_task_payload(path, payload, redactor)
+
+
 def load_runtime_task_records(
     path: Path,
 ) -> tuple[dict[str, RuntimeTask], dict[str, RuntimeTaskState], int]:
@@ -129,6 +180,34 @@ def load_runtime_task_records(
 def task_number(task_id: str) -> int:
     suffix = task_id.rsplit("-", 1)[-1]
     return int(suffix) if suffix.isdigit() else 0
+
+
+@contextmanager
+def _exclusive_state_lock(path: Path) -> Iterator[None]:
+    """Serialize local read/compare/write commits across runtime processes."""
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(
+        lock_path,
+        os.O_RDWR | os.O_CREAT,
+        0o600,
+    )
+    try:
+        try:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        yield
+    finally:
+        try:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except (ImportError, OSError):
+            pass
+        os.close(descriptor)
 
 
 def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
@@ -178,6 +257,9 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
             task.environment.to_dict()
             if task.environment is not None else None),
         "cancel_mode": TaskCancelMode(task.cancel_mode).value,
+        "workspace_id": task.workspace_id,
+        "execution_epoch": task.execution_epoch,
+        "fence_token": task.fence_token,
     }
 
 
@@ -203,6 +285,22 @@ def task_from_mapping(raw: object) -> RuntimeTask:
     metadata_raw = raw.get("metadata")
     input_refs_raw = raw.get("input_refs")
     environment_raw = raw.get("environment")
+    sandbox = sandbox_from_mapping(raw.get("sandbox"))
+    contract_raw = raw.get("agent_contract")
+    if isinstance(contract_raw, Mapping):
+        normalized_contract = dict(contract_raw)
+        contract_sandbox = normalized_contract.get("sandbox")
+        if sandbox.environment is not None:
+            normalized_sandbox = (
+                dict(contract_sandbox)
+                if isinstance(contract_sandbox, Mapping) else {}
+            )
+            normalized_sandbox.setdefault(
+                "environment", sandbox.environment.to_dict())
+            normalized_contract["sandbox"] = normalized_sandbox
+        agent_contract = AgentContract.from_dict(normalized_contract)
+    else:
+        agent_contract = None
     return RuntimeTask(
         turn_id=str(raw.get("turn_id") or ""),
         message=str(raw.get("message") or ""),
@@ -217,18 +315,13 @@ def task_from_mapping(raw: object) -> RuntimeTask:
         identity=identity_from_mapping(raw.get("identity")),
         harness_release=release_from_mapping(raw.get("harness_release")),
         retry_policy=retry_from_mapping(raw.get("retry_policy")),
-        sandbox=sandbox_from_mapping(raw.get("sandbox")),
+        sandbox=sandbox,
         deadline_at=_optional_float(raw.get("deadline_at")),
         resume_from=checkpoint_from_mapping(raw.get("resume_from")),
         metadata=(
             dict(metadata_raw)
             if isinstance(metadata_raw, Mapping) else {}),
-        agent_contract=(
-            AgentContract.from_dict(contract_raw)
-            if isinstance(
-                (contract_raw := raw.get("agent_contract")), Mapping
-            ) else None
-        ),
+        agent_contract=agent_contract,
         task_id=str(raw.get("task_id") or ""),
         parent_task_id=str(raw.get("parent_task_id") or ""),
         root_task_id=str(raw.get("root_task_id") or ""),
@@ -254,6 +347,9 @@ def task_from_mapping(raw: object) -> RuntimeTask:
             if isinstance(environment_raw, Mapping) else None
         ),
         cancel_mode=str(raw.get("cancel_mode") or "cooperative"),
+        workspace_id=str(raw.get("workspace_id") or ""),
+        execution_epoch=int(str(raw.get("execution_epoch") or 0)),
+        fence_token=str(raw.get("fence_token") or ""),
     )
 
 
@@ -266,6 +362,10 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
             "owner": state.lease.owner,
             "acquired_at": state.lease.acquired_at,
             "expires_at": state.lease.expires_at,
+            "workspace_id": state.lease.workspace_id,
+            "execution_epoch": state.lease.execution_epoch,
+            "fence_token": state.lease.fence_token,
+            "heartbeat_at": state.lease.heartbeat_at,
         }
     return {
         "task_id": state.task_id,
@@ -309,6 +409,11 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
             state.recovery_decision.to_dict()
             if state.recovery_decision is not None else None),
         "environment_digest": state.environment_digest,
+        "workspace_id": state.workspace_id,
+        "execution_epoch": state.execution_epoch,
+        "fence_token": state.fence_token,
+        "worker_id": state.worker_id,
+        "heartbeat_at": state.heartbeat_at,
     }
 
 
@@ -325,6 +430,10 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
             owner=str(lease_raw.get("owner") or ""),
             acquired_at=float(str(lease_raw.get("acquired_at") or 0.0)),
             expires_at=float(str(lease_raw.get("expires_at") or 0.0)),
+            workspace_id=str(lease_raw.get("workspace_id") or ""),
+            execution_epoch=int(str(lease_raw.get("execution_epoch") or 0)),
+            fence_token=str(lease_raw.get("fence_token") or ""),
+            heartbeat_at=float(str(lease_raw.get("heartbeat_at") or 0.0)),
         )
     return RuntimeTaskState(
         task_id=str(raw.get("task_id") or ""),
@@ -376,6 +485,11 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
         recovery_decision=_recovery_decision_from_mapping(
             raw.get("recovery_decision")),
         environment_digest=str(raw.get("environment_digest") or ""),
+        workspace_id=str(raw.get("workspace_id") or ""),
+        execution_epoch=int(str(raw.get("execution_epoch") or 0)),
+        fence_token=str(raw.get("fence_token") or ""),
+        worker_id=str(raw.get("worker_id") or ""),
+        heartbeat_at=float(str(raw.get("heartbeat_at") or 0.0)),
     )
 
 
@@ -606,6 +720,7 @@ def _optional_float(value: object) -> Optional[float]:
 
 
 __all__ = [
+    "commit_runtime_task_payload",
     "LEGACY_RUNTIME_TASK_STATE_VERSION",
     "OLDER_RUNTIME_TASK_STATE_VERSION",
     "PREVIOUS_RUNTIME_TASK_STATE_VERSION",

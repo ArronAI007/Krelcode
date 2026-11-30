@@ -49,6 +49,10 @@ from ...runtime.execution import (
     LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
+from ...runtime.execution.external_state import (
+    LocalAuthoritativeQueryRegistry,
+    WorkspaceAuthoritativeQuery,
+)
 from ...runtime.environment import (
     EnvironmentIdleReaper,
     EnvironmentPool,
@@ -74,6 +78,7 @@ from ...agent.turn.runtime_services import MCPServicePort, RuntimeServiceBinderP
 from ...safety.sandbox import ExecutionSandbox, SandboxError
 from ...safety.credentials import LocalCredentialBroker
 from ...storage.artifact_store import LocalArtifactStore
+from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
@@ -263,6 +268,12 @@ async def build_core_services(
         loop.services.core.tool_context.workspace_root
         / ".krelcode" / "runtime" / "tasks.json"
     )
+    authoritative_query = LocalAuthoritativeQueryRegistry()
+    authoritative_query.register(
+        "workspace",
+        WorkspaceAuthoritativeQuery(
+            loop.services.core.tool_context.workspace_root),
+    )
     tool_names = tuple(sorted(loop.registry.names()))
     runtime_release = build_runtime_release_manifest(
         code_version=__version__,
@@ -403,6 +414,9 @@ async def build_core_services(
         control_plane=DefaultControlPlane(),
         task_runtime=LocalTaskRuntime(
             state_path=runtime_state_path,
+            fence_store=LocalExecutionFenceStore(
+                runtime_state_path.with_name("execution-fences.json")),
+            authoritative_query=authoritative_query,
             redactor=redactor,
             max_concurrency=max(
                 1, int(runtime_config.get("max_concurrency", 2) or 2)),

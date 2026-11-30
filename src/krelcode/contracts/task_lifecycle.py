@@ -25,6 +25,7 @@ class TaskErrorClass(str, Enum):
     CANCELLED = "cancelled"
     CONFLICT = "conflict"
     TRANSIENT = "transient"
+    STORAGE = "storage"
     INTERNAL = "internal"
     UNKNOWN = "unknown"
 
@@ -335,6 +336,11 @@ class TaskSideEffectRecord:
     request_digest: str = ""
     recorded_at: float = field(default_factory=time.time)
     compensation: str = ""
+    external_object_id: str = ""
+    external_object_type: str = ""
+    external_system: str = ""
+    authoritative_query: Mapping[str, object] = field(default_factory=dict)
+    authoritative_result: Mapping[str, object] = field(default_factory=dict)
     preflight: Mapping[str, object] = field(default_factory=dict)
     evidence: Mapping[str, object] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -343,6 +349,11 @@ class TaskSideEffectRecord:
         for name in (
             "effect_id", "task_id", "kind", "resource", "compensation",
             "idempotency_key", "attempt_id", "request_digest",
+        ):
+            object.__setattr__(
+            self, name, str(getattr(self, name) or "").strip())
+        for name in (
+            "external_object_id", "external_object_type", "external_system",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -377,6 +388,16 @@ class TaskSideEffectRecord:
         object.__setattr__(
             self, "preflight", MappingProxyType(dict(self.preflight)))
         object.__setattr__(
+            self,
+            "authoritative_query",
+            MappingProxyType(dict(self.authoritative_query)),
+        )
+        object.__setattr__(
+            self,
+            "authoritative_result",
+            MappingProxyType(dict(self.authoritative_result)),
+        )
+        object.__setattr__(
             self, "evidence", MappingProxyType(dict(self.evidence)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -393,6 +414,11 @@ class TaskSideEffectRecord:
             "request_digest": self.request_digest,
             "recorded_at": self.recorded_at,
             "compensation": self.compensation,
+            "external_object_id": self.external_object_id,
+            "external_object_type": self.external_object_type,
+            "external_system": self.external_system,
+            "authoritative_query": dict(self.authoritative_query),
+            "authoritative_result": dict(self.authoritative_result),
             "preflight": dict(self.preflight),
             "evidence": dict(self.evidence),
             "metadata": dict(self.metadata),
@@ -412,6 +438,14 @@ class TaskSideEffectRecord:
             request_digest=str(value.get("request_digest") or ""),
             recorded_at=_float(value.get("recorded_at"), time.time()),
             compensation=str(value.get("compensation") or ""),
+            external_object_id=str(value.get("external_object_id") or ""),
+            external_object_type=str(
+                value.get("external_object_type") or ""),
+            external_system=str(value.get("external_system") or ""),
+            authoritative_query=_mapping(
+                value.get("authoritative_query")),
+            authoritative_result=_mapping(
+                value.get("authoritative_result")),
             preflight=_mapping(value.get("preflight")),
             evidence=_mapping(value.get("evidence")),
             metadata=_mapping(value.get("metadata")),
@@ -673,10 +707,19 @@ def classify_task_error(error: BaseException | str) -> TaskErrorInfo:
         or "side effect" in lowered
         or "side-effect" in lowered
         or "replay" in lowered
+        or "fence" in lowered
     ):
         category = TaskErrorClass.CONFLICT
     elif "transient" in lowered or "retry" in lowered:
         category = TaskErrorClass.TRANSIENT
+    elif (
+        isinstance(error, OSError)
+        or "storage" in lowered
+        or "disk" in lowered
+        or "database" in lowered
+        or "i/o error" in lowered
+    ):
+        category = TaskErrorClass.STORAGE
     elif "input" in lowered:
         category = TaskErrorClass.USER_INPUT
     else:

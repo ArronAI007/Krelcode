@@ -38,11 +38,7 @@ from krelcode.contracts.governance import (
     PolicyVersion,
     SecurityDecisionValue,
 )
-from krelcode.contracts.tool import (
-    ToolDescriptor,
-    ToolExecutionRuntime,
-    ToolResult,
-)
+from krelcode.contracts.tool import ToolDescriptor, ToolExecutionRuntime, ToolResult
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.contracts.plan import PlanControl
 from krelcode.agent.turn.plan_event import build_plan_control_event
@@ -74,10 +70,8 @@ from krelcode.contracts.tool_execution import (
     ToolIntent,
 )
 from krelcode.agent.turn.action_plane import (
-    build_action_request,
-    commit_action_patch,
-    emit_action_state,
-    finalize_action_result,
+    build_action_request, commit_action_patch, emit_action_state,
+    execution_fence_result, finalize_action_result,
 )
 from krelcode.tools.schema import validate_tool_arguments
 from krelcode.agent.turn.dependencies import AgentDependencies
@@ -482,6 +476,11 @@ class ToolBatchExecutor:
                     "error_kind": "schema_validation",
                 },
             )
+        if action is not None:
+            fence_result = execution_fence_result(
+                execution_ctx, action, descriptor, runtime)
+            if fence_result is not None:
+                return fence_result
         if action is not None:
             await emit_action_state(host, action, ActionStatus.VALIDATED)
         budget_error = await reserve_tool_call(

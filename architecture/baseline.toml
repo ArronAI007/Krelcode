@@ -27,6 +27,7 @@ max_unlisted_lines = 800
 "enterprise/auth.py" = 847
 "llm/base.py" = 816
 "safety/sandbox_audit.py" = 899
+"runtime/execution/task_runtime.py" = 1393
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 919
 

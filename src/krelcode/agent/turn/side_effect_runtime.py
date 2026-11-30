@@ -43,6 +43,7 @@ def _begin_side_effect_attempt(
     state = runtime.task_runtime.inspect(runtime._query.task_id)
     if any(item.effect_id == identity.effect_id for item in state.side_effects):
         return
+    external = _external_object_fields(tool_call, contract)
     runtime.task_runtime.record_side_effect(
         runtime._query.task_id,
         TaskSideEffectRecord(
@@ -55,6 +56,11 @@ def _begin_side_effect_attempt(
             attempt_id=identity.attempt_id,
             request_digest=identity.request_digest,
             compensation=contract.compensation,
+            external_object_id=str(external["object_id"]),
+            external_object_type=str(external["object_type"]),
+            external_system=str(external["system"]),
+            authoritative_query=cast(
+                Mapping[str, object], external["query"]),
             preflight={
                 "check": contract.preflight_check,
                 "status": "required",
@@ -110,12 +116,21 @@ async def _complete_side_effect_attempt(
         "idempotent": contract.idempotent,
         "replay_safe": contract.replay_safe,
     }
+    external = _external_object_fields(
+        tool_call, contract, event.data)
+    evidence["external_object_id"] = external["object_id"]
+    evidence["external_system"] = external["system"]
     state = runtime.task_runtime.inspect(runtime._query.task_id)
     if any(item.effect_id == identity.effect_id for item in state.side_effects):
         runtime.task_runtime.update_side_effect(
             runtime._query.task_id,
             identity.effect_id,
             status,
+            external_object_id=str(external["object_id"]),
+            external_object_type=str(external["object_type"]),
+            external_system=str(external["system"]),
+            authoritative_query=cast(
+                Mapping[str, object], external["query"]),
             evidence=evidence,
         )
     else:
@@ -131,6 +146,11 @@ async def _complete_side_effect_attempt(
                 attempt_id=identity.attempt_id,
                 request_digest=identity.request_digest,
                 compensation=contract.compensation,
+                external_object_id=str(external["object_id"]),
+                external_object_type=str(external["object_type"]),
+                external_system=str(external["system"]),
+                authoritative_query=cast(
+                    Mapping[str, object], external["query"]),
                 preflight={
                     "check": contract.preflight_check,
                     "status": "not_run",
@@ -221,6 +241,59 @@ def _record_effect_resource(tool_call: object) -> str:
         or values.get("command")
         or name
     )
+
+
+def _external_object_fields(
+    tool_call: object,
+    contract: object,
+    data: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    arguments = getattr(tool_call, "arguments", {})
+    values = arguments if isinstance(arguments, Mapping) else {}
+    result = data if isinstance(data, Mapping) else {}
+    metadata = getattr(contract, "metadata", {})
+    metadata_map = metadata if isinstance(metadata, Mapping) else {}
+    kind = SideEffectKind(
+        getattr(contract, "kind", SideEffectKind.NONE)).value
+    explicit_id = str(
+        result.get("external_object_id")
+        or result.get("change_id")
+        or result.get("ticket_id")
+        or result.get("object_id")
+        or ""
+    )
+    resource = _record_effect_resource(tool_call)
+    object_id = explicit_id or (
+        resource if kind in {"file_mutation", "external_state"} else "")
+    system = str(
+        result.get("external_system")
+        or metadata_map.get("authoritative_system")
+        or ("workspace" if kind == "file_mutation" else kind)
+    )
+    object_type = str(
+        result.get("external_object_type")
+        or metadata_map.get("authoritative_object_type")
+        or ("workspace_file" if kind == "file_mutation" else "")
+    )
+    raw_query = metadata_map.get("authoritative_query")
+    query = dict(raw_query) if isinstance(raw_query, Mapping) else {
+        "operation": "read",
+        "arguments": {},
+    }
+    if kind == "file_mutation" and not query.get("arguments"):
+        query["arguments"] = {
+            "expected_digest": str(
+                values.get("expected_digest")
+                or values.get("old_digest")
+                or ""
+            ),
+        }
+    return {
+        "object_id": object_id,
+        "object_type": object_type,
+        "system": system,
+        "query": query,
+    }
 
 
 __all__ = ["record_side_effect_event"]

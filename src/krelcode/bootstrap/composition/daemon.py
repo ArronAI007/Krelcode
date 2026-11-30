@@ -20,6 +20,10 @@ from ...runtime.execution import (
     LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
+from ...runtime.execution.external_state import (
+    LocalAuthoritativeQueryRegistry,
+    WorkspaceAuthoritativeQuery,
+)
 from ...runtime.environment import (
     EnvironmentIdleReaper,
     EnvironmentPool,
@@ -36,6 +40,7 @@ from ...session.recovery_resources import RuntimeResourceInventory
 from ...session.interactions import UserInputBroker
 from ...safety.credentials import LocalCredentialBroker
 from ...storage.artifact_store import LocalArtifactStore
+from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
@@ -161,11 +166,20 @@ async def build_daemon_agent_runtime(
         mcp=supervisor,
         browser=loop.browser_runtime,
     )
+    runtime_state_path = (
+        request.workspace_root
+        / ".krelcode" / "runtime" / "daemon-tasks.json"
+    )
+    authoritative_query = LocalAuthoritativeQueryRegistry()
+    authoritative_query.register(
+        "workspace",
+        WorkspaceAuthoritativeQuery(request.workspace_root),
+    )
     task_runtime = LocalTaskRuntime(
-        state_path=(
-            request.workspace_root
-            / ".krelcode" / "runtime" / "daemon-tasks.json"
-        ),
+        state_path=runtime_state_path,
+        fence_store=LocalExecutionFenceStore(
+            runtime_state_path.with_name("daemon-execution-fences.json")),
+        authoritative_query=authoritative_query,
         recovery_verifier=SessionTaskRecoveryVerifier(
             loop, resource_verifier=inventory.verify),
         redactor=redactor,

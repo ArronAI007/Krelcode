@@ -62,6 +62,9 @@ class TaskStateControlMixin:
             sequence=state.sequence,
             updated_at=state.updated_at,
             checkpoint=state.checkpoint,
+            workspace_id=state.workspace_id,
+            execution_epoch=state.execution_epoch,
+            fence_token=state.fence_token,
         )
 
     def checkpoint(self, task_id: str) -> RuntimeCheckpointRef | None:
@@ -228,6 +231,11 @@ class TaskStateControlMixin:
         status: SideEffectStatus | str,
         *,
         compensation: str = "",
+        external_object_id: str = "",
+        external_object_type: str = "",
+        external_system: str = "",
+        authoritative_query: Mapping[str, object] | None = None,
+        authoritative_result: Mapping[str, object] | None = None,
         evidence: Mapping[str, object] | None = None,
         preflight: Mapping[str, object] | None = None,
     ) -> RuntimeTaskState:
@@ -243,6 +251,20 @@ class TaskStateControlMixin:
                 item,
                 status=SideEffectStatus(status),
                 compensation=compensation or item.compensation,
+                external_object_id=(
+                    external_object_id or item.external_object_id),
+                external_object_type=(
+                    external_object_type or item.external_object_type),
+                external_system=(
+                    external_system or item.external_system),
+                authoritative_query={
+                    **dict(item.authoritative_query),
+                    **dict(authoritative_query or {}),
+                },
+                authoritative_result={
+                    **dict(item.authoritative_result),
+                    **dict(authoritative_result or {}),
+                },
                 preflight={
                     **dict(item.preflight),
                     **dict(preflight or {}),

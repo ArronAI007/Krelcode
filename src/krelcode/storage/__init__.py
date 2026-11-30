@@ -12,6 +12,11 @@ from .external_event_inbox import (
     ExternalEventInboxError,
     LocalExternalEventInbox,
 )
+from .execution_fence_store import (
+    ExecutionFenceError,
+    FenceViolationError,
+    LocalExecutionFenceStore,
+)
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
     LocalProjectWorkspaceStore,
@@ -51,6 +56,9 @@ __all__ = [
     "LocalEventLog",
     "LocalExternalEventInbox",
     "ExternalEventInboxError",
+    "LocalExecutionFenceStore",
+    "ExecutionFenceError",
+    "FenceViolationError",
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",

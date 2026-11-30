@@ -553,7 +553,7 @@ def _side_effect_confirmation_check(
                 "unknown",
                 "committed",
             }
-            and effect.preflight.get("confirmed") is not True
+            and not _side_effect_confirmed(effect)
         )
     ]
     return TaskRecoveryCheck(
@@ -566,6 +566,19 @@ def _side_effect_confirmation_check(
         ),
         evidence={"effect_ids": unresolved},
     )
+
+
+def _side_effect_confirmed(effect: object) -> bool:
+    preflight = getattr(effect, "preflight", {})
+    if isinstance(preflight, Mapping) and preflight.get("confirmed") is True:
+        return True
+    authoritative = getattr(effect, "authoritative_result", {})
+    if (
+        isinstance(authoritative, Mapping)
+        and authoritative.get("confirmed") is True
+    ):
+        return True
+    return False
 
 
 def _budget_remaining(budget: TaskBudget) -> bool:

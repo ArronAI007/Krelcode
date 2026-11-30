@@ -13,6 +13,7 @@ from ...contracts.tool import (
     SideEffectKind,
     ToolContext,
     ToolDescriptor,
+    ToolExecutionRuntime,
     ToolResult,
 )
 from ...contracts.tool_execution import (
@@ -136,6 +137,58 @@ def build_action_request(
             else ""
         ),
         metadata={"tool_call_id": tool_call.id},
+    )
+
+
+def execution_fence_violation(
+    context: ToolContext,
+    action: ActionRequest,
+) -> str:
+    """Fail closed when a mutating action lacks the current write fence."""
+    if SideEffectKind(action.side_effect) is SideEffectKind.NONE:
+        return ""
+    snapshot = context.runtime
+    fence_token = str(snapshot.fence_token or "")
+    if not fence_token:
+        return ""
+    validator = snapshot.execution_fence_validator
+    if validator is None:
+        return "execution fence validator unavailable"
+    if not callable(validator):
+        return "execution fence validator is invalid"
+    try:
+        allowed = validator(
+            action.task_id,
+            int(snapshot.execution_epoch),
+            fence_token,
+            str(snapshot.workspace_id or ""),
+        )
+    except Exception as exc:
+        return f"execution fence validation failed: {type(exc).__name__}: {exc}"
+    return "" if allowed else "execution fence stale or revoked"
+
+
+def execution_fence_result(
+    context: ToolContext,
+    action: ActionRequest,
+    descriptor: ToolDescriptor,
+    runtime: ToolExecutionRuntime,
+) -> ToolExecutionResult | None:
+    error = execution_fence_violation(context, action)
+    if not error:
+        return None
+    return ToolExecutionResult(
+        content=f"Action 被 Execution Fence 拒绝: {error}",
+        is_error=True,
+        runtime=runtime,
+        diagnostics={
+            "source": descriptor.source.value,
+            "runtime": runtime.value,
+            "error_kind": "execution_fence_violation",
+            "retryable": False,
+            "execution_epoch": context.runtime.execution_epoch,
+            "fence_token": context.runtime.fence_token,
+        },
     )
 
 
@@ -365,5 +418,7 @@ __all__ = [
     "commit_action_patch",
     "default_action_patch",
     "emit_action_state",
+    "execution_fence_result",
+    "execution_fence_violation",
     "finalize_action_result",
 ]

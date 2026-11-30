@@ -11,15 +11,7 @@ import asyncio
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import (
-    Awaitable,
-    Callable,
-    Mapping,
-    Optional,
-    Protocol,
-    Sequence,
-    cast,
-)
+from typing import Awaitable, Callable, Mapping, Optional, Protocol, Sequence, cast
 
 from krelcode.core.events import (
     AgentEvent,
@@ -35,24 +27,13 @@ from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
-from krelcode.contracts.environment_runtime import (
-    EnvironmentLease,
-    EnvironmentLifecyclePort,
-)
+from krelcode.contracts.environment_runtime import EnvironmentLease, EnvironmentLifecyclePort
 from krelcode.contracts.governance import ControlPlanePort
 from krelcode.contracts.runtime import (
-    HarnessTurnControlPort,
-    RuntimeCheckpointRef,
-    HarnessReleaseIdentity,
-    RuntimeIdentity,
-    RuntimeSnapshot,
-    RuntimeResourceRegistryPort,
-    RuntimeStateRef,
-    RuntimeTaskRuntimePort,
-    RuntimeContinuationPort,
-    RuntimeRetryPolicy,
-    RuntimeSandboxBinding,
-    RuntimeTaskState,
+    HarnessTurnControlPort, RuntimeCheckpointRef, HarnessReleaseIdentity,
+    RuntimeIdentity, RuntimeSnapshot, RuntimeResourceRegistryPort,
+    RuntimeStateRef, RuntimeTaskRuntimePort, RuntimeContinuationPort,
+    RuntimeRetryPolicy, RuntimeSandboxBinding, RuntimeTaskState,
 )
 from krelcode.contracts.task_lifecycle import (
     SideEffectStatus,
@@ -242,10 +223,36 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             alive = frozenset(
                 str(item["name"]) for item in self.mcp_supervisor.status()
                 if item.get("alive"))
-        return replace(
+        snapshot = replace(
             base,
             alive_mcp_servers=alive,
             mcp_health_known=health_known,
+        )
+        task_id = str(
+            getattr(self._query, "task_id", "")
+            or getattr(self._turn, "current_task_id", "")
+            or ""
+        )
+        if not task_id:
+            return snapshot
+        task_runtime = self.task_runtime
+        if task_runtime is None:
+            return snapshot
+        try:
+            state = task_runtime.inspect(task_id)
+        except (KeyError, RuntimeError):
+            return snapshot
+        validator = getattr(
+            task_runtime, "validate_execution_fence", None)
+        return replace(
+            snapshot,
+            workspace_id=state.workspace_id,
+            execution_epoch=state.execution_epoch,
+            fence_token=state.fence_token,
+            execution_fence_validator=(
+                cast(Callable[[str, int, str, str], bool], validator)
+                if callable(validator) else None
+            ),
         )
 
     @property

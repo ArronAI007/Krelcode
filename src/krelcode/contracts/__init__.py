@@ -1,26 +1,9 @@
 """Shared, dependency-light contracts between runtime layers."""
 
-from .application import (
-    AcceptanceContract,
-    ApplicationRequest,
-    ApplicationRequestFactory,
-    RiskLevel,
-    RiskProfile,
-    TaskBudget,
-    TaskShape,
-    TriggerType,
-)
-from .approvals import (
-    ActionApprovalRequest,
-    ActionPreview,
-    ActionVerification,
-    ApprovalGrant,
-    ApprovalScope,
-    ApprovalValidation,
-    VerificationStatus,
-    arguments_digest,
-    canonical_approval_digest,
-)
+from .application import AcceptanceContract, ApplicationRequest, ApplicationRequestFactory, RiskLevel, RiskProfile, TaskBudget, TaskShape, TriggerType
+from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
+from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
+from .approvals import ActionApprovalRequest, ActionPreview, ActionVerification, ApprovalGrant, ApprovalScope, ApprovalValidation, VerificationStatus, arguments_digest, canonical_approval_digest
 from .asset import (
     AssetDeletionMode,
     AssetDeletionPlan,
@@ -331,6 +314,7 @@ from .runtime import (
     RuntimeTask,
     RuntimeTaskExecutorPort,
     RuntimeTaskRecoveryContextPort,
+    RuntimeRecoveryProbePort,
     RuntimeTaskHandle,
     RuntimeTaskRuntimePort,
     RuntimeTaskState,
@@ -667,10 +651,19 @@ __all__ = [
     "RuntimeTask",
     "RuntimeTaskExecutorPort",
     "RuntimeTaskRecoveryContextPort",
+    "RuntimeRecoveryProbePort",
     "RuntimeTaskHandle",
     "RuntimeTaskRuntimePort",
     "RuntimeTaskState",
     "RuntimeTaskStatus",
+    "ExecutionFence",
+    "ExecutionFencePort",
+    "ExecutionFenceStatus",
+    "FencedStateCommitPort",
+    "AuthoritativeObjectQueryPort",
+    "ExternalObjectObservation",
+    "ExternalObjectRef",
+    "ExternalObjectState",
     "RecoveryDecision",
     "RecoveryStrategy",
     "Repairability",

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import tempfile
 import time
 import uuid
 from dataclasses import replace
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Mapping, Optional
 
 from krelcode.contracts.runtime import (
+    RuntimeRecoveryProbePort,
     RuntimeLease,
     RuntimeTask,
     RuntimeTaskExecutorPort,
@@ -26,20 +28,23 @@ from krelcode.contracts.runtime import (
     RuntimeTaskState,
     RuntimeTaskStatus,
 )
+from krelcode.contracts.execution_fence import ExecutionFencePort
+from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.task_lifecycle import (
     SideEffectStatus,
     TaskErrorClass,
     TaskErrorInfo,
+    TaskRecoveryCheck,
+    TaskRecoveryDecision,
     TaskRecoveryVerifierPort,
     TaskResultLocation,
     classify_task_error,
 )
 from .task_state_store import (
     RUNTIME_TASK_STATE_VERSION,
-    build_runtime_task_payload,
+    commit_runtime_task_payload,
     load_runtime_task_records,
-    persist_runtime_task_payload,
 )
 from .task_events import LocalTaskEventJournal
 from .task_errors import RuntimeSideEffectRecoveryRequired, RuntimeTaskConflict, RuntimeTaskRecoveryBlocked, RuntimeTaskTimeout
@@ -67,6 +72,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         default_timeout_seconds: Optional[float] = None,
         event_journal_path: Optional[Path] = None,
         recovery_verifier: Optional[TaskRecoveryVerifierPort] = None,
+        fence_store: Optional[ExecutionFencePort] = None,
+        authoritative_query: Optional[AuthoritativeObjectQueryPort] = None,
+        recovery_probe: Optional[RuntimeRecoveryProbePort] = None,
+        heartbeat_interval_seconds: Optional[float] = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -93,6 +102,14 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.recovered_task_ids: tuple[str, ...] = ()
         self._preserve_on_cancel = False
         self.recovery_verifier = recovery_verifier
+        self.fence_store = fence_store
+        self.authoritative_query = authoritative_query
+        self.recovery_probe = recovery_probe
+        self.heartbeat_interval_seconds = (
+            max(0.01, float(heartbeat_interval_seconds))
+            if heartbeat_interval_seconds is not None
+            else max(0.01, self.lease_seconds / 3.0)
+        )
         journal_path = (
             Path(event_journal_path)
             if event_journal_path is not None
@@ -105,6 +122,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.events = LocalTaskEventJournal(
             journal_path, redactor=redactor)
         self._counter = count(1)
+        self._persisted_sequences: dict[str, int] = {}
+        self._heartbeat_task: Optional[asyncio.Task[None]] = None
         if autoload:
             self._load()
 
@@ -198,8 +217,25 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             self._idempotency[task.idempotency_key] = task_id
         handle = LocalRuntimeTaskHandle(self, task_id, task.turn_id)
         self._handles[task_id] = handle
-        self._persist()
-        self._schedule(handle, task)
+        persisted = self._persist()
+        queued_state = self._states[task_id]
+        if self._states[task_id].fence_token:
+            self._trace_runtime_event(
+                task_id,
+                "execution_fence_acquired",
+                {
+                    "workspace_id": self._states[task_id].workspace_id,
+                    "execution_epoch": self._states[task_id].execution_epoch,
+                    "fence_token": self._states[task_id].fence_token,
+                    "lease_id": (
+                        queued_state.lease.lease_id
+                        if queued_state.lease is not None else ""),
+                    "worker_id": self.owner,
+                },
+            )
+        self._ensure_heartbeat()
+        if persisted:
+            self._schedule(handle, task)
         return handle
 
     async def recover(
@@ -217,9 +253,30 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if state.status not in {
             RuntimeTaskStatus.INTERRUPTED,
             RuntimeTaskStatus.PAUSED,
+            RuntimeTaskStatus.WAITING_STORAGE,
         }:
             raise RuntimeError(
-                f"只有 interrupted/paused task 可恢复，当前为 {state.status.value}")
+                "只有 interrupted/paused/waiting_storage task 可恢复，"
+                f"当前为 {state.status.value}")
+        state = self._acquire_recovery_fence(task_id, task, state)
+        self._states[task_id] = state
+        if not self._persist():
+            self._mark_waiting_storage(task_id, self.last_persist_error)
+            raise RuntimeTaskRecoveryBlocked(TaskRecoveryDecision(
+                allowed=False,
+                checks=(TaskRecoveryCheck(
+                    code="storage.fence_commit",
+                    passed=False,
+                    reason=self.last_persist_error,
+                ),),
+                continuation=state.continuation or task.continuation,
+                metadata={"failure_class": "storage_unavailable"},
+            ))
+        self._trace_runtime_event(
+            task_id,
+            "recovery_fence_acquired",
+            self._fence_trace_payload(state),
+        )
         decision = await prepare_and_verify_recovery(
             self,
             task_id, task, state, executor)
@@ -243,7 +300,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._states[task_id] = replace(
             state,
             status=RuntimeTaskStatus.QUEUED,
-            lease=self._new_lease(task_id),
+            lease=state.lease,
             sequence=state.sequence + 1,
             error="",
             paused_at=None,
@@ -257,7 +314,24 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if handle is None:
             handle = LocalRuntimeTaskHandle(self, task_id, task.turn_id)
             self._handles[task_id] = handle
-        self._persist()
+        if not self._persist():
+            self._mark_waiting_storage(task_id, self.last_persist_error)
+            raise RuntimeTaskRecoveryBlocked(TaskRecoveryDecision(
+                allowed=False,
+                checks=(TaskRecoveryCheck(
+                    code="storage.recovery_commit",
+                    passed=False,
+                    reason=self.last_persist_error,
+                ),),
+                continuation=state.continuation,
+                metadata={"failure_class": "storage_unavailable"},
+            ))
+        self._trace_runtime_event(
+            task_id,
+            "recovery_resumed",
+            self._fence_trace_payload(self._states[task_id]),
+        )
+        self._ensure_heartbeat()
         self._schedule(handle, task)
         return handle
 
@@ -267,7 +341,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
     ) -> Optional[RuntimeTaskHandle]:
         interrupted = [
             state for state in self._states.values()
-            if state.status is RuntimeTaskStatus.INTERRUPTED
+            if state.status in {
+                RuntimeTaskStatus.INTERRUPTED,
+                RuntimeTaskStatus.WAITING_STORAGE,
+            }
         ]
         if not interrupted:
             return None
@@ -287,6 +364,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             lease=None,
             paused_at=time.time(),
         )
+        self._revoke_fence(task_id, self.inspect(task_id))
         task = self._tasks.get(task_id)
         if task is not None and not task.done():
             task.cancel()
@@ -295,12 +373,34 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
 
     async def resume(self, task_id: str) -> bool:
         state = self.inspect(task_id)
-        if state.status is not RuntimeTaskStatus.PAUSED:
+        if state.status not in {
+            RuntimeTaskStatus.PAUSED,
+            RuntimeTaskStatus.WAITING_STORAGE,
+        }:
             return False
-        task_spec = self._task_specs.get(task_id)
-        executor = self._executors.get(task_id)
-        if task_spec is None or executor is None:
+        if state.status is RuntimeTaskStatus.WAITING_STORAGE:
+            task_spec = self._task_specs.get(task_id)
+            executor = self._executors.get(task_id)
+            if (
+                task_spec is None or executor is None
+                or not self._storage_available()
+            ):
+                return False
+        else:
+            task_spec = self._task_specs.get(task_id)
+            executor = self._executors.get(task_id)
+            if task_spec is None or executor is None:
+                return False
+        state = self._acquire_recovery_fence(task_id, task_spec, state)
+        self._states[task_id] = state
+        if not self._persist():
+            self._mark_waiting_storage(task_id, self.last_persist_error)
             return False
+        self._trace_runtime_event(
+            task_id,
+            "recovery_fence_acquired",
+            self._fence_trace_payload(state),
+        )
         decision = await prepare_and_verify_recovery(
             self,
             task_id, task_spec, state, executor)
@@ -327,7 +427,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._states[task_id] = replace(
             state,
             status=RuntimeTaskStatus.QUEUED,
-            lease=self._new_lease(task_id),
+            lease=state.lease,
             sequence=state.sequence + 1,
             paused_at=None,
             updated_at=time.time(),
@@ -336,7 +436,15 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             continuation=decision.continuation or state.continuation,
             recovery_decision=decision,
         )
-        self._persist()
+        if not self._persist():
+            self._mark_waiting_storage(task_id, self.last_persist_error)
+            return False
+        self._trace_runtime_event(
+            task_id,
+            "recovery_resumed",
+            self._fence_trace_payload(self._states[task_id]),
+        )
+        self._ensure_heartbeat()
         self._schedule(handle, task_spec)
         return True
 
@@ -390,6 +498,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         )
         self._persist()
         self._cancel_completion(task_id)
+        self._finalize_execution(task_id)
         return True
 
     def inspect(self, task_id: str) -> RuntimeTaskState:
@@ -432,6 +541,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if self._closed:
             return
         self._closed = True
+        if self._heartbeat_task is not None:
+            self._heartbeat_task.cancel()
+            await asyncio.gather(
+                self._heartbeat_task, return_exceptions=True)
+            self._heartbeat_task = None
         for task_id, state in list(self._states.items()):
             if not state.status.terminal:
                 await self.cancel(task_id)
@@ -458,6 +572,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         finally:
             self._preserve_on_cancel = False
             self._persist()
+            for task_id in interrupted:
+                state = self._states.get(task_id)
+                if state is not None:
+                    self._revoke_fence(task_id, state)
         return tuple(sorted(interrupted))
 
     def _schedule(
@@ -507,6 +625,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     task,
                     resume_from=state.checkpoint or task.resume_from,
                     continuation=state.continuation or task.continuation,
+                    workspace_id=state.workspace_id,
+                    execution_epoch=state.execution_epoch,
+                    fence_token=state.fence_token,
                 )
                 try:
                     timeout = self._remaining_timeout(state)
@@ -517,6 +638,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 except asyncio.CancelledError:
                     current = self.inspect(task_id)
                     if current.status is RuntimeTaskStatus.PAUSED:
+                        return ""
+                    if current.status is RuntimeTaskStatus.INTERRUPTED:
                         return ""
                     if self._preserve_on_cancel:
                         self._transition(
@@ -534,6 +657,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                             lease=None,
                         )
                     self._cancel_completion(task_id)
+                    self._finalize_execution(task_id)
                     raise
                 except (asyncio.TimeoutError, RuntimeTaskTimeout) as exc:
                     if (
@@ -554,7 +678,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                         self._transition(
                             task_id,
                             RuntimeTaskStatus.RUNNING,
-                            lease=self._new_lease(task_id),
+                            lease=self._lease_for_state(task_id, state),
                         )
                         continue
                     error = RuntimeTaskTimeout(
@@ -567,6 +691,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     )
                     self._set_error_info(task_id, error)
                     self._set_completion_exception(task_id, error)
+                    self._finalize_execution(task_id)
                     return ""
                 except Exception as exc:
                     if (
@@ -587,7 +712,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                         self._transition(
                             task_id,
                             RuntimeTaskStatus.RUNNING,
-                            lease=self._new_lease(task_id),
+                            lease=self._lease_for_state(task_id, state),
                         )
                         continue
                     self._transition(
@@ -598,6 +723,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     )
                     self._set_error_info(task_id, exc)
                     self._set_completion_exception(task_id, exc)
+                    self._finalize_execution(task_id)
                     return ""
                 self._transition(
                     task_id,
@@ -613,6 +739,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     summary=str(result)[:2_000],
                 ))
                 self._set_completion_result(task_id, result)
+                self._finalize_execution(task_id)
                 return result
         except asyncio.CancelledError:
             current = self.inspect(task_id)
@@ -632,10 +759,39 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         budget_timeout = task.budget.timeout_seconds
         if deadline_at is None and budget_timeout is not None: deadline_at = now + budget_timeout
         if deadline_at is None and self.default_timeout_seconds is not None: deadline_at = now + self.default_timeout_seconds
+        workspace_id = task.workspace_id or str(
+            task.metadata.get("workspace_id")
+            or (
+                task.environment.metadata.get("workspace_id")
+                if task.environment is not None else ""
+            )
+            or "")
+        lease = self._new_lease(task_id)
+        if self.fence_store is not None:
+            fence = self.fence_store.acquire(
+                task_id=task_id,
+                workspace_id=workspace_id,
+                owner_id=self.owner,
+                lease_id=lease.lease_id,
+                ttl_seconds=self.lease_seconds,
+            )
+            lease = replace(
+                lease,
+                workspace_id=workspace_id,
+                execution_epoch=fence.execution_epoch,
+                fence_token=fence.fence_token,
+                heartbeat_at=fence.heartbeat_at,
+            )
+        else:
+            lease = replace(
+                lease,
+                workspace_id=workspace_id,
+                heartbeat_at=now,
+            )
         return RuntimeTaskState(
             task_id=task_id, turn_id=task.turn_id,
             status=RuntimeTaskStatus.QUEUED,
-            lease=self._new_lease(task_id),
+            lease=lease,
             sequence=1,
             deadline_at=deadline_at,
             parent_task_id=task.parent_task_id, root_task_id=task.root_task_id,
@@ -644,6 +800,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             continuation=task.continuation,
             cancel_mode=task.cancel_mode,
             environment_digest=environment_digest,
+            workspace_id=workspace_id,
+            execution_epoch=lease.execution_epoch,
+            fence_token=lease.fence_token,
+            worker_id=self.owner,
+            heartbeat_at=lease.heartbeat_at,
             updated_at=now,
         )
 
@@ -657,6 +818,19 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             expires_at=now + self.lease_seconds,
         )
 
+    def _lease_for_state(
+        self,
+        task_id: str,
+        state: RuntimeTaskState,
+    ) -> RuntimeLease:
+        return replace(
+            self._new_lease(task_id),
+            workspace_id=state.workspace_id,
+            execution_epoch=state.execution_epoch,
+            fence_token=state.fence_token,
+            heartbeat_at=state.heartbeat_at or time.time(),
+        )
+
     def _remaining_timeout(self, state: RuntimeTaskState) -> Optional[float]:
         if state.deadline_at is None:
             return None
@@ -664,6 +838,372 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if remaining <= 0:
             raise RuntimeTaskTimeout("task deadline exceeded")
         return remaining
+
+    def _acquire_recovery_fence(
+        self,
+        task_id: str,
+        task: RuntimeTask,
+        state: RuntimeTaskState,
+    ) -> RuntimeTaskState:
+        workspace_id = state.workspace_id or task.workspace_id or str(
+            task.metadata.get("workspace_id")
+            or (
+                task.environment.metadata.get("workspace_id")
+                if task.environment is not None else ""
+            )
+            or "")
+        lease = self._new_lease(task_id)
+        if self.fence_store is None:
+            lease = replace(
+                lease,
+                workspace_id=workspace_id,
+                heartbeat_at=time.time(),
+            )
+            return replace(
+                state,
+                workspace_id=workspace_id,
+                worker_id=self.owner,
+                heartbeat_at=lease.heartbeat_at,
+                lease=lease,
+                sequence=state.sequence + 1,
+                updated_at=time.time(),
+            )
+        fence = self.fence_store.acquire(
+            task_id=task_id,
+            workspace_id=workspace_id,
+            owner_id=self.owner,
+            lease_id=lease.lease_id,
+            ttl_seconds=self.lease_seconds,
+        )
+        lease = replace(
+            lease,
+            workspace_id=workspace_id,
+            execution_epoch=fence.execution_epoch,
+            fence_token=fence.fence_token,
+            heartbeat_at=fence.heartbeat_at,
+        )
+        return replace(
+            state,
+            workspace_id=workspace_id,
+            execution_epoch=fence.execution_epoch,
+            fence_token=fence.fence_token,
+            worker_id=self.owner,
+            heartbeat_at=fence.heartbeat_at,
+            lease=lease,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+
+    def validate_execution_fence(
+        self,
+        task_id: str,
+        *,
+        execution_epoch: int,
+        fence_token: str,
+        workspace_id: str = "",
+    ) -> bool:
+        if self.fence_store is None:
+            return True
+        if not fence_token:
+            return False
+        allowed = self.fence_store.validate(
+            task_id,
+            fence_token=fence_token,
+            execution_epoch=execution_epoch,
+            workspace_id=workspace_id,
+        )
+        if allowed:
+            self._trace_runtime_event(
+                task_id,
+                "execution_fence_validated",
+                {
+                    "execution_epoch": execution_epoch,
+                    "fence_token": fence_token,
+                },
+            )
+        return allowed
+
+    async def heartbeat(self, task_id: str) -> RuntimeTaskState:
+        state = self.inspect(task_id)
+        if state.status.terminal:
+            return state
+        renewed = self._renew_task_lease(state)
+        if renewed is not None:
+            self._states[task_id] = renewed
+            self._persist()
+            self._trace_runtime_event(
+                task_id,
+                "lease_heartbeat",
+                self._fence_trace_payload(renewed),
+            )
+        return self.inspect(task_id)
+
+    def _ensure_heartbeat(self) -> None:
+        if self._closed:
+            return
+        if self._heartbeat_task is not None and not self._heartbeat_task.done():
+            return
+        self._heartbeat_task = asyncio.get_running_loop().create_task(
+            self._heartbeat_loop(),
+            name=f"krelcode-runtime-heartbeat-{self.owner}",
+        )
+
+    async def _heartbeat_loop(self) -> None:
+        try:
+            while not self._closed:
+                await asyncio.sleep(self.heartbeat_interval_seconds)
+                states = [
+                    state for state in self._states.values()
+                    if not state.status.terminal
+                    and state.status is not RuntimeTaskStatus.PAUSED
+                    and state.lease is not None
+                ]
+                if not states:
+                    return
+                changed: list[RuntimeTaskState] = []
+                for state in states:
+                    renewed = self._renew_task_lease(state)
+                    if renewed is None:
+                        continue
+                    self._states[state.task_id] = renewed
+                    changed.append(renewed)
+                if not changed:
+                    continue
+                self._persist()
+                for state in changed:
+                    self._append_trace(
+                        state.task_id,
+                        "lease_renewed",
+                        self._fence_trace_payload(state),
+                    )
+        finally:
+            if self._heartbeat_task is asyncio.current_task():
+                self._heartbeat_task = None
+
+    def _renew_task_lease(
+        self,
+        state: RuntimeTaskState,
+    ) -> Optional[RuntimeTaskState]:
+        lease = state.lease
+        if lease is None:
+            return None
+        now = time.time()
+        heartbeat_at = now
+        expires_at = now + self.lease_seconds
+        if self.fence_store is not None and state.fence_token:
+            try:
+                fence = self.fence_store.heartbeat(
+                    state.task_id,
+                    fence_token=state.fence_token,
+                    ttl_seconds=self.lease_seconds,
+                )
+            except Exception as exc:
+                self._mark_fence_lost(state.task_id, str(exc))
+                return None
+            heartbeat_at = fence.heartbeat_at
+            expires_at = fence.expires_at
+        renewed_lease = replace(
+            lease,
+            heartbeat_at=heartbeat_at,
+            expires_at=expires_at,
+        )
+        return replace(
+            state,
+            lease=renewed_lease,
+            heartbeat_at=heartbeat_at,
+            worker_id=self.owner,
+            sequence=state.sequence + 1,
+            updated_at=now,
+        )
+
+    def _mark_waiting_storage(self, task_id: str, error: str) -> None:
+        state = self._states.get(task_id)
+        if state is None or state.status.terminal:
+            return
+        info = classify_task_error(
+            error or "runtime storage unavailable")
+        self._states[task_id] = replace(
+            state,
+            status=RuntimeTaskStatus.WAITING_STORAGE,
+            error=info.message,
+            error_info=info,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+        self._append_trace(
+            task_id,
+            "waiting_storage",
+            {
+                "error": info.message,
+                "retryable": info.retryable,
+                "execution_epoch": state.execution_epoch,
+                "fence_token": state.fence_token,
+            },
+        )
+
+    def _mark_fence_lost(self, task_id: str, reason: str) -> None:
+        state = self._states.get(task_id)
+        if state is None or state.status.terminal:
+            return
+        info = TaskErrorInfo(
+            category=TaskErrorClass.CONFLICT,
+            retryable=False,
+            message=f"execution fence lost: {reason}",
+            details={
+                "workspace_id": state.workspace_id,
+                "execution_epoch": state.execution_epoch,
+                "fence_token": state.fence_token,
+            },
+        )
+        self._states[task_id] = replace(
+            state,
+            status=RuntimeTaskStatus.INTERRUPTED,
+            error=info.message,
+            error_info=info,
+            lease=None,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+        self._append_trace(
+            task_id,
+            "execution_fence_lost",
+            {
+                "reason": reason,
+                "execution_epoch": state.execution_epoch,
+                "fence_token": state.fence_token,
+            },
+        )
+        running = self._tasks.get(task_id)
+        current_task = asyncio.current_task()
+        if running is not None and running is not current_task and not running.done():
+            running.cancel()
+        completion = self._completions.get(task_id)
+        if completion is not None and not completion.done():
+            completion.set_exception(RuntimeTaskConflict(info.message))
+
+    def _validate_state_commit(
+        self,
+        task_id: str,
+        execution_epoch: int,
+        fence_token: str,
+    ) -> tuple[bool, str]:
+        if self.fence_store is None:
+            return True, ""
+        if not fence_token:
+            state = self._states.get(task_id)
+            if state is not None and state.status in {
+                RuntimeTaskStatus.INTERRUPTED,
+                RuntimeTaskStatus.WAITING_STORAGE,
+            }:
+                return True, "legacy state without execution fence"
+            return False, "missing fence token"
+        allowed = self.fence_store.validate(
+            task_id,
+            fence_token=fence_token,
+            execution_epoch=execution_epoch,
+            workspace_id=(
+                self._states[task_id].workspace_id
+                if task_id in self._states else ""),
+        )
+        return (
+            allowed,
+            "" if allowed else "current execution epoch changed",
+        )
+
+    def _storage_available(self) -> bool:
+        if self.state_path is None:
+            return True
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                prefix=".krelcode-storage-probe-",
+                dir=self.state_path.parent,
+            ) as handle:
+                handle.write(b"ok")
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            self.last_persist_error = (
+                f"storage probe failed: {type(exc).__name__}: {exc}")
+            return False
+        return True
+
+    def _fence_trace_payload(
+        self,
+        state: RuntimeTaskState,
+    ) -> dict[str, object]:
+        return {
+            "task_id": state.task_id,
+            "workspace_id": state.workspace_id,
+            "execution_epoch": state.execution_epoch,
+            "fence_token": state.fence_token,
+            "lease_id": state.lease.lease_id if state.lease else "",
+            "worker_id": state.worker_id,
+            "heartbeat_at": state.heartbeat_at,
+            "lease_expires_at": (
+                state.lease.expires_at if state.lease else 0.0),
+        }
+
+    def _trace_runtime_event(
+        self,
+        task_id: str,
+        event_type: str,
+        payload: Mapping[str, object],
+    ) -> bool:
+        cursor = self._append_trace(task_id, event_type, payload)
+        if cursor is None:
+            return False
+        return self._persist()
+
+    def _append_trace(
+        self,
+        task_id: str,
+        event_type: str,
+        payload: Mapping[str, object],
+    ) -> Optional[object]:
+        state = self._states.get(task_id)
+        if state is None:
+            return None
+        try:
+            cursor = self.events.append(
+                task_id,
+                {
+                    "type": event_type,
+                    "execution_epoch": state.execution_epoch,
+                    "fence_token": state.fence_token,
+                    **dict(payload),
+                },
+                event_type=event_type,
+                parent_task_id=state.parent_task_id,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return None
+        self._states[task_id] = replace(
+            state,
+            event_cursor=cursor,
+            updated_at=time.time(),
+        )
+        return cursor
+
+    def _revoke_fence(
+        self,
+        task_id: str,
+        state: RuntimeTaskState,
+    ) -> None:
+        if self.fence_store is None or not state.fence_token:
+            return
+        try:
+            self.fence_store.revoke(
+                task_id,
+                fence_token=state.fence_token,
+            )
+            self._append_trace(
+                task_id,
+                "execution_fence_revoked",
+                self._fence_trace_payload(state),
+            )
+        except Exception:
+            return
 
     def _transition(
         self,
@@ -697,6 +1237,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         )
         self._set_error_info(task_id, error)
         self._set_completion_exception(task_id, error)
+        self._finalize_execution(task_id)
+
+    def _finalize_execution(self, task_id: str) -> None:
+        state = self._states.get(task_id)
+        if state is None or not state.status.terminal:
+            return
+        self._revoke_fence(task_id, state)
 
     def _set_error_info(
         self,
@@ -746,11 +1293,15 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         recovered: list[str] = []
         for task_id, task in tasks.items():
             state = loaded_states[task_id]
+            persisted_sequence = state.sequence
             journal_cursor = self.events.cursor(task_id)
             if journal_cursor.sequence > state.event_cursor.sequence:
                 state = replace(state, event_cursor=journal_cursor)
             if state.status is RuntimeTaskStatus.PAUSED:
                 state = replace(state, lease=None)
+            elif state.status is RuntimeTaskStatus.WAITING_STORAGE:
+                state = replace(state, lease=None)
+                recovered.append(task_id)
             elif not state.status.terminal:
                 state = replace(
                     state,
@@ -763,6 +1314,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 recovered.append(task_id)
             self._task_specs[task_id] = task
             self._states[task_id] = state
+            self._persisted_sequences[task_id] = persisted_sequence
             if task.idempotency_key:
                 self._idempotency[task.idempotency_key] = task_id
             self._handles[task_id] = LocalRuntimeTaskHandle(
@@ -774,12 +1326,68 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
 
     def _persist(self) -> bool:
         if self.state_path is None:
+            self._persisted_sequences = {
+                task_id: state.sequence
+                for task_id, state in self._states.items()
+            }
             return True
-        payload = build_runtime_task_payload(
-            self.owner, self._task_specs, self._states)
-        self.last_persist_error = persist_runtime_task_payload(
-            self.state_path, payload, self.redactor)
-        return not self.last_persist_error
+        error = commit_runtime_task_payload(
+            self.state_path,
+            owner=self.owner,
+            task_specs=self._task_specs,
+            states=self._states,
+            expected_sequences=self._persisted_sequences,
+            redactor=self.redactor,
+            fence_validator=self._validate_state_commit,
+        )
+        self.last_persist_error = error
+        if error:
+            self._append_trace(
+                next(iter(self._states), ""),
+                (
+                    "state_commit_fence_rejected"
+                    if (
+                        error.startswith("execution_fence_violation:")
+                        or error.startswith("state_cas_conflict:")
+                    )
+                    else "state_commit_failed"
+                ),
+                {"error": error},
+            )
+            if (
+                error.startswith("execution_fence_violation:")
+                or error.startswith("state_cas_conflict:")
+            ):
+                for task_id, state in list(self._states.items()):
+                    if (
+                        state.sequence
+                        > self._persisted_sequences.get(task_id, 0)
+                    ):
+                        self._mark_fence_lost(task_id, error)
+            else:
+                for task_id, state in list(self._states.items()):
+                    if (
+                        not state.status.terminal
+                        and state.sequence
+                        > self._persisted_sequences.get(task_id, 0)
+                    ):
+                        self._mark_waiting_storage(task_id, error)
+            return False
+        self._persisted_sequences = {
+            task_id: state.sequence
+            for task_id, state in self._states.items()
+        }
+        for task_id, state in self._states.items():
+            self._append_trace(
+                task_id,
+                "state_committed",
+                {
+                    "sequence": state.sequence,
+                    "execution_epoch": state.execution_epoch,
+                    "fence_token": state.fence_token,
+                },
+            )
+        return True
 
 
 __all__ = ["LocalRuntimeTaskHandle", "LocalTaskRuntime", "RUNTIME_TASK_STATE_VERSION", "RuntimeTaskTimeout"]

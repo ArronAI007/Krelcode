@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Mapping, Optional, cast
 
+from ...contracts.external_state import (
+    ExternalObjectRef,
+    ExternalObjectState,
+)
 from ...contracts.runtime import (
     RuntimeTask,
     RuntimeTaskExecutorPort,
@@ -13,6 +19,7 @@ from ...contracts.runtime import (
     RuntimeTaskState,
 )
 from ...contracts.task_lifecycle import (
+    SideEffectStatus,
     TaskContinuation,
     TaskRecoveryCheck,
     TaskRecoveryDecision,
@@ -35,10 +42,240 @@ async def prepare_and_verify_recovery(
     if binder is not None:
         binder.bind_recovery_context(task)
     try:
-        return await verify_recovery(runtime, task_id, task, state)
+        state, reconciliation_checks = (
+            await reconcile_authoritative_side_effects(
+                runtime, task_id, state))
+        decision = await verify_recovery(runtime, task_id, task, state)
+        if not decision.allowed:
+            return replace(
+                decision,
+                checks=(*reconciliation_checks, *decision.checks),
+            )
+        probe = await probe_recovery(runtime, task, state, executor)
+        return replace(
+            decision,
+            allowed=decision.allowed and probe.passed,
+            checks=(*reconciliation_checks, *decision.checks, probe),
+        )
     finally:
         if binder is not None:
             binder.clear_recovery_context()
+
+
+async def reconcile_authoritative_side_effects(
+    runtime: Any,
+    task_id: str,
+    state: RuntimeTaskState,
+) -> tuple[RuntimeTaskState, tuple[TaskRecoveryCheck, ...]]:
+    """Query authoritative external state before allowing replay."""
+    checks: list[TaskRecoveryCheck] = []
+    for effect in state.side_effects:
+        status = SideEffectStatus(effect.status)
+        if status in {
+            SideEffectStatus.NOT_APPLIED,
+            SideEffectStatus.COMPENSATED,
+        }:
+            continue
+        if effect.preflight.get("confirmed") is True:
+            checks.append(TaskRecoveryCheck(
+                code="side_effects.authoritative_query",
+                passed=True,
+                evidence={"effect_id": effect.effect_id},
+            ))
+            continue
+        if not effect.external_object_id:
+            checks.append(TaskRecoveryCheck(
+                code="side_effects.authoritative_query",
+                passed=False,
+                reason=(
+                    "side effect has no stable external object id: "
+                    f"{effect.effect_id}"
+                ),
+                evidence={"effect_id": effect.effect_id},
+            ))
+            continue
+        query = getattr(runtime, "authoritative_query", None)
+        if query is None:
+            checks.append(TaskRecoveryCheck(
+                code="side_effects.authoritative_query",
+                passed=False,
+                reason=(
+                    "authoritative query port unavailable for effect: "
+                    f"{effect.effect_id}"
+                ),
+                evidence={"effect_id": effect.effect_id},
+            ))
+            continue
+        ref = ExternalObjectRef(
+            system=effect.external_system or effect.kind,
+            object_id=effect.external_object_id,
+            object_type=effect.external_object_type,
+            query_operation=str(
+                effect.authoritative_query.get("operation") or "read"),
+            query_arguments=(
+                cast(
+                    Mapping[str, object],
+                    effect.authoritative_query.get("arguments"),
+                )
+                if isinstance(
+                    effect.authoritative_query.get("arguments"), Mapping)
+                else {}
+            ),
+            metadata={
+                "effect_id": effect.effect_id,
+                "resource": effect.resource,
+            },
+        )
+        observation = await query.query(ref)
+        trace = getattr(runtime, "_trace_runtime_event", None)
+        if callable(trace):
+            trace(
+                task_id,
+                "authoritative_side_effect_query",
+                {
+                    "effect_id": effect.effect_id,
+                    "external_system": ref.system,
+                    "external_object_id": ref.object_id,
+                    "state": observation.state.value,
+                    "authoritative": observation.authoritative,
+                    "confirmed": observation.confirmed,
+                    "query_error": observation.query_error,
+                },
+            )
+        mapped_status = {
+            ExternalObjectState.APPLIED: SideEffectStatus.COMMITTED,
+            ExternalObjectState.NOT_APPLIED: SideEffectStatus.NOT_APPLIED,
+            ExternalObjectState.UNKNOWN: SideEffectStatus.UNKNOWN,
+        }[observation.state]
+        update = getattr(runtime, "update_side_effect", None)
+        if callable(update):
+            state = update(
+                task_id,
+                effect.effect_id,
+                mapped_status,
+                external_object_id=ref.object_id,
+                external_object_type=ref.object_type,
+                external_system=ref.system,
+                authoritative_query={
+                    "operation": ref.query_operation,
+                    "arguments": dict(ref.query_arguments),
+                },
+                authoritative_result={
+                    **observation.to_dict(),
+                    "confirmed": observation.confirmed,
+                },
+                preflight={
+                    "status": (
+                        "confirmed"
+                        if observation.confirmed else "query_inconclusive"
+                    ),
+                    "confirmed": observation.confirmed,
+                    "query": observation.to_dict(),
+                },
+                evidence={
+                    "authoritative_query": observation.to_dict(),
+                    "external_object_id": ref.object_id,
+                },
+            )
+        checks.append(TaskRecoveryCheck(
+            code="side_effects.authoritative_query",
+            passed=observation.confirmed,
+            reason=(
+                "" if observation.confirmed
+                else observation.query_error
+                or "authoritative query did not prove the external state"
+            ),
+            evidence=observation.to_dict(),
+        ))
+    return state, tuple(checks)
+
+
+async def probe_recovery(
+    runtime: Any,
+    task: RuntimeTask,
+    state: RuntimeTaskState,
+    executor: RuntimeTaskExecutorPort,
+) -> TaskRecoveryCheck:
+    """Verify the restored state can execute the next step, not just that IO worked."""
+    probe = (
+        getattr(executor, "probe_recovery", None)
+        or getattr(runtime, "recovery_probe", None)
+    )
+    if callable(probe):
+        try:
+            result = await probe(task, state)
+        except Exception as exc:
+            result = {
+                "passed": False,
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
+    else:
+        result = _default_recovery_probe(runtime, task, state)
+    if not isinstance(result, Mapping):
+        result = {
+            "passed": False,
+            "reason": "recovery probe returned a non-mapping result",
+            "evidence": {"result": str(result)},
+        }
+    passed = bool(result.get("passed", result.get("allowed", False)))
+    trace = getattr(runtime, "_trace_runtime_event", None)
+    if callable(trace):
+        trace(
+            task.task_id,
+            "recovery_execution_probe",
+            {
+                "passed": passed,
+                "reason": str(result.get("reason") or ""),
+                "evidence": (
+                    dict(result.get("evidence"))
+                    if isinstance(result.get("evidence"), Mapping) else {}
+                ),
+            },
+        )
+    return TaskRecoveryCheck(
+        code="execution_probe",
+        passed=passed,
+        reason="" if passed else str(
+            result.get("reason") or "restored task is not executable"),
+        evidence=(
+            dict(result.get("evidence"))
+            if isinstance(result.get("evidence"), Mapping)
+            else dict(result)
+        ),
+    )
+
+
+def _default_recovery_probe(
+    runtime: Any,
+    task: RuntimeTask,
+    state: RuntimeTaskState,
+) -> Mapping[str, object]:
+    checks: dict[str, object] = {}
+    validator = getattr(runtime, "validate_execution_fence", None)
+    if callable(validator):
+        checks["fence"] = bool(validator(
+            task.task_id,
+            execution_epoch=state.execution_epoch,
+            fence_token=state.fence_token,
+            workspace_id=state.workspace_id,
+        ))
+    storage_probe = getattr(runtime, "_storage_available", None)
+    if callable(storage_probe):
+        checks["storage"] = bool(storage_probe())
+    if task.environment is not None:
+        root = Path(task.environment.workspace_root)
+        checks["workspace_exists"] = root.is_dir()
+        checks["workspace_readable"] = root.is_dir() and os.access(
+            root, os.R_OK | os.X_OK)
+    failed = [name for name, passed in checks.items() if not passed]
+    return {
+        "passed": not failed,
+        "reason": (
+            "recovery probe failed: " + ", ".join(failed)
+            if failed else ""
+        ),
+        "evidence": checks,
+    }
 
 
 def commit_recovery_continuation(
@@ -134,4 +371,6 @@ def _directive_statuses(
 __all__ = [
     "commit_recovery_continuation",
     "prepare_and_verify_recovery",
+    "probe_recovery",
+    "reconcile_authoritative_side_effects",
 ]

@@ -370,6 +370,10 @@ def _task_state_to_dict(state: RuntimeTaskState) -> dict[str, object]:
                 "owner": lease.owner,
                 "acquired_at": lease.acquired_at,
                 "expires_at": lease.expires_at,
+                "workspace_id": lease.workspace_id,
+                "execution_epoch": lease.execution_epoch,
+                "fence_token": lease.fence_token,
+                "heartbeat_at": lease.heartbeat_at,
             }
             if isinstance(lease, RuntimeLease) else None
         ),
@@ -408,6 +412,12 @@ def _task_state_to_dict(state: RuntimeTaskState) -> dict[str, object]:
         "recovery_decision": (
             state.recovery_decision.to_dict()
             if state.recovery_decision is not None else None),
+        "environment_digest": state.environment_digest,
+        "workspace_id": state.workspace_id,
+        "execution_epoch": state.execution_epoch,
+        "fence_token": state.fence_token,
+        "worker_id": state.worker_id,
+        "heartbeat_at": state.heartbeat_at,
     }
 
 
@@ -418,6 +428,9 @@ def _state_ref_to_dict(state_ref: RuntimeStateRef) -> dict[str, object]:
         "turn_id": state_ref.turn_id,
         "sequence": state_ref.sequence,
         "updated_at": state_ref.updated_at,
+        "workspace_id": state_ref.workspace_id,
+        "execution_epoch": state_ref.execution_epoch,
+        "fence_token": state_ref.fence_token,
         "checkpoint": (
             _checkpoint_to_dict(state_ref.checkpoint)
             if state_ref.checkpoint is not None else None
@@ -465,6 +478,12 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
             owner=str(lease_raw.get("owner") or ""),
             acquired_at=_float_value(lease_raw.get("acquired_at"), 0.0),
             expires_at=_float_value(lease_raw.get("expires_at"), 0.0),
+            workspace_id=str(lease_raw.get("workspace_id") or ""),
+            execution_epoch=_int_value(
+                lease_raw.get("execution_epoch"), 0),
+            fence_token=str(lease_raw.get("fence_token") or ""),
+            heartbeat_at=_float_value(
+                lease_raw.get("heartbeat_at"), 0.0),
         )
     return RuntimeTaskState(
         task_id=str(raw.get("task_id") or ""),
@@ -515,6 +534,12 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
         cancel_requested=bool(raw.get("cancel_requested", False)),
         recovery_decision=_recovery_decision_from_mapping(
             raw.get("recovery_decision")),
+        environment_digest=str(raw.get("environment_digest") or ""),
+        workspace_id=str(raw.get("workspace_id") or ""),
+        execution_epoch=_int_value(raw.get("execution_epoch"), 0),
+        fence_token=str(raw.get("fence_token") or ""),
+        worker_id=str(raw.get("worker_id") or ""),
+        heartbeat_at=_float_value(raw.get("heartbeat_at"), 0.0),
     )
 
 
@@ -528,6 +553,9 @@ def _state_ref_from_mapping(raw: object) -> Optional[RuntimeStateRef]:
         sequence=_int_value(raw.get("sequence"), 0),
         updated_at=_float_value(raw.get("updated_at"), 0.0),
         checkpoint=_checkpoint_from_mapping(raw.get("checkpoint")),
+        workspace_id=str(raw.get("workspace_id") or ""),
+        execution_epoch=_int_value(raw.get("execution_epoch"), 0),
+        fence_token=str(raw.get("fence_token") or ""),
     )
 
 
