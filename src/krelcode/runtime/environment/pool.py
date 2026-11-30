@@ -473,6 +473,7 @@ class EnvironmentPool:
         dependency_delta: DependencyDelta | None = None,
         reset_snapshot: EnvironmentSnapshotRef | None = None,
         reset_mode: ResetMode | str = ResetMode.SNAPSHOT_RESTORE,
+        capture_snapshot: bool | None = None,
     ) -> EnvironmentCompletion:
         started = time.monotonic()
         self._leases.pop(lease.lease_id, None)
@@ -482,6 +483,7 @@ class EnvironmentPool:
             success=success,
             actor=actor,
             cleanup_evidence=evidence,
+            capture_snapshot=capture_snapshot,
         )
         if dependency_delta is not None and self.dependency_delta_store is not None:
             record = getattr(self.dependency_delta_store, "record", None)
@@ -1068,6 +1070,50 @@ class EnvironmentPool:
                     disposed.append(item.instance.instance_id)
             self._idle[digest] = []
         return tuple(disposed)
+
+    async def dispose_workspace(self, workspace_id: str) -> tuple[str, ...]:
+        target = str(workspace_id or "").strip()
+        if not target:
+            return ()
+        disposed: list[str] = []
+        for digest, values in tuple(self._idle.items()):
+            remaining = []
+            for item in values:
+                if item.workspace_id == target:
+                    if await self._dispose(item.instance):
+                        disposed.append(item.instance.instance_id)
+                else:
+                    remaining.append(item)
+            self._idle[digest] = remaining
+        return tuple(disposed)
+
+    async def purge_environment_snapshots(
+        self,
+        environment_id: str,
+    ) -> tuple[str, ...]:
+        purge = getattr(
+            self.provisioner, "purge_environment_snapshots", None)
+        if not callable(purge):
+            return ()
+        removed = tuple(await purge(environment_id))
+        self._metrics["snapshots_deleted"] += len(removed)
+        return removed
+
+    async def pause_environment(self, instance_id: str) -> bool:
+        pause = getattr(self.provisioner, "pause_environment", None)
+        if not callable(pause):
+            return False
+        return bool(await pause(instance_id))
+
+    async def resume_environment(
+        self,
+        instance_id: str,
+    ) -> EnvironmentInstance:
+        resume = getattr(self.provisioner, "resume_environment", None)
+        if not callable(resume):
+            raise RuntimeError(
+                "Environment 后端不支持浅休眠恢复")
+        return cast(EnvironmentInstance, await resume(instance_id))
 
     async def _pop_idle(
         self,

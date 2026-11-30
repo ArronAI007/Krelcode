@@ -37,6 +37,7 @@ from .workspace_retention import (
     WorkspaceRetentionReaper,
 )
 from .wait_store import LocalWaitRecordStore, WaitRecordStoreError
+from .wake_store import LocalWakeInbox, WakeInboxError
 from .state_store import (
     LocalTransactionalStateStore,
     LocalStateStore,
@@ -80,6 +81,8 @@ __all__ = [
     "WorkspaceRetentionReaper",
     "LocalWaitRecordStore",
     "WaitRecordStoreError",
+    "LocalWakeInbox",
+    "WakeInboxError",
     "StateCommitError",
     "StateIntegrityError",
     "StateStoreError",

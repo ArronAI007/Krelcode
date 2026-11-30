@@ -228,6 +228,7 @@ class EnvironmentLifecycleDriver:
         success: bool,
         actor: str = "",
         cleanup_evidence: Optional[Mapping[str, object]] = None,
+        capture_snapshot: Optional[bool] = None,
     ) -> EnvironmentCompletion:
         instance = self.provisioner.inspect(lease.instance.instance_id)
         artifacts: tuple[ArtifactRef, ...] = ()
@@ -327,7 +328,11 @@ class EnvironmentLifecycleDriver:
                 )
                 raise
             warnings.append(str(exc))
-        if lease.contract.persistence.snapshot_on_complete:
+        should_snapshot = (
+            lease.contract.persistence.snapshot_on_complete
+            if capture_snapshot is None else capture_snapshot
+        )
+        if should_snapshot:
             snapshot = await self.provisioner.snapshot(instance.instance_id)
             snapshot_id = snapshot.snapshot_id
             snapshot_ref = snapshot

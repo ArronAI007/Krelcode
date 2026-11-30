@@ -8,7 +8,7 @@ import time
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Optional, Sequence, cast
+from typing import Mapping, Optional, Sequence, cast
 
 from ... import __version__
 from ...agent.turn.runtime import AgentRuntime
@@ -23,6 +23,7 @@ from ...contracts.runtime import (
     RuntimeRetryPolicy,
     RuntimeSandboxBinding,
 )
+from ...contracts.waiting import WaitExecutionPolicy
 from ...contracts.application import RiskLevel
 from ...contracts.change_admission import (
     ChangeApproval,
@@ -87,6 +88,7 @@ from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...storage.wait_store import LocalWaitRecordStore
+from ...storage.wake_store import LocalWakeInbox
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
@@ -655,19 +657,35 @@ async def build_core_services(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "sessions.json"
     )
-    runtime.wait_store = LocalWaitRecordStore(
+    wait_store = LocalWaitRecordStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "runtime" / "waits.json"
+    )
+    wait_policy_raw = environment_config.get("wait_policy")
+    wait_policy = WaitExecutionPolicy.from_mapping(
+        wait_policy_raw if isinstance(wait_policy_raw, Mapping) else {})
+    wake_inbox = LocalWakeInbox(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "runtime" / "wake-inbox.json"
+    )
+    wait_executor = runtime.configure_wait_control(
+        wait_store=wait_store,
+        wake_inbox=wake_inbox,
+        policy=wait_policy,
     )
     workspace_retention_reaper = WorkspaceRetentionReaper(
         runtime.workspace_store,
         interval_seconds=3600.0,
         log=context.note,
+        wait_store=wait_store,
+        wake_inbox=wake_inbox,
+        environment_pool=environment_pool,
     )
     runtime.workspace_retention_reaper = workspace_retention_reaper
     runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
 
     async def close_environment_runtime() -> None:
+        await wait_executor.stop()
         await workspace_retention_reaper.stop()
         await environment_reaper.stop()
         await environment_pool.close()
@@ -678,6 +696,7 @@ async def build_core_services(
     ))
     await environment_reaper.start()
     await workspace_retention_reaper.start()
+    await wait_executor.start()
     return CoreServices(
         loop=loop,
         subagents=subagents,

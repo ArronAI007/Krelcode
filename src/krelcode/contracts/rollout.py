@@ -342,6 +342,7 @@ class EvaluationEnvironmentPoolPort(Protocol):
         dependency_delta: DependencyDelta | None = None,
         reset_snapshot: EnvironmentSnapshotRef | None = None,
         reset_mode: ResetMode | str = ResetMode.SNAPSHOT_RESTORE,
+        capture_snapshot: bool | None = None,
     ) -> object: ...
 
     def metrics_snapshot(self) -> EnvironmentPoolMetrics: ...

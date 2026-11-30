@@ -461,6 +461,19 @@ class DaemonAgentService:
                     action=str(params.get("action") or "submit"),
                 )
             }
+        if operation == "task.wake":
+            event = await agent_runtime.submit_wait_wake(
+                task_id=task_id,
+                source=str(params.get("source") or "external_message"),
+                wait_id=str(params.get("wait_id") or ""),
+                resume_token=str(params.get("resume_token") or ""),
+                event_type=str(params.get("event_type") or ""),
+                payload=(
+                    dict(params["payload"])
+                    if isinstance(params.get("payload"), dict) else {}
+                ),
+            )
+            return {"accepted": True, "event": event.to_dict()}
         if operation == "task.cancel":
             return {"cancelled": await agent_runtime.cancel_task(task_id)}
         if operation == "task.interrupt_action":

@@ -43,7 +43,15 @@ from krelcode.contracts.task_lifecycle import (
     TaskEventCursor,
 )
 from krelcode.contracts.workspace_runtime import ProjectWorkspaceStorePort
-from krelcode.contracts.waiting import WaitRecordStorePort
+from krelcode.contracts.waiting import (
+    WaitExecutionHandlerPort,
+    WaitExecutionPolicy,
+    WaitRecord,
+    WaitRecordStorePort,
+    WaitSuspendResult,
+    WakeEvent,
+    WakeInboxPort,
+)
 from krelcode.contracts.tool import SideEffectKind
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.turn.loop import AgentLoop
@@ -65,6 +73,8 @@ from krelcode.agent.turn.wait_projection import (
     record_wait_record,
     resolve_wait_record,
 )
+from krelcode.agent.turn.wait_executor import WaitRecordExecutor
+from krelcode.agent.turn.wait_resume import ResumeProbe, WaitResumeVerifier
 
 
 class _SubagentRuntimePort(Protocol):
@@ -120,6 +130,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         workspace_retention_reaper: Optional[object] = None,
         workspace_mount_port: Optional[object] = None,
         wait_store: Optional[WaitRecordStorePort] = None,
+        wait_policy: Optional[WaitExecutionPolicy] = None,
+        wake_inbox: Optional[WakeInboxPort] = None,
+        wait_executor_interval_seconds: float = 1.0,
         suspend_checker: Optional[Callable[[str], tuple[str, ...]]] = None,
         approval_resolver: Optional[
             Callable[[str, str, str], bool]
@@ -170,6 +183,12 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.workspace_retention_reaper = workspace_retention_reaper
         self.workspace_mount_port = workspace_mount_port
         self.wait_store = wait_store
+        self.wait_policy = wait_policy or WaitExecutionPolicy()
+        self.wake_inbox = wake_inbox
+        self.wait_resume_verifier: Optional[WaitResumeVerifier] = None
+        self.wait_executor: Optional[WaitRecordExecutor] = None
+        self.wait_executor_interval_seconds = max(
+            0.1, float(wait_executor_interval_seconds))
         self.suspend_checker = suspend_checker
         self.last_suspend_decision = None
         self.sandbox_binding = sandbox_binding
@@ -323,6 +342,111 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self._session_id = session_id or ""
         self._turn.bind_session(session_id)
 
+    def configure_wait_control(
+        self,
+        *,
+        wait_store: WaitRecordStorePort,
+        wake_inbox: WakeInboxPort,
+        policy: WaitExecutionPolicy | None = None,
+        resume_probes: Mapping[str, ResumeProbe] | None = None,
+        required_resume_probes: Sequence[str] = (),
+    ) -> WaitRecordExecutor:
+        self.wait_store = wait_store
+        self.wake_inbox = wake_inbox
+        self.wait_policy = policy or self.wait_policy
+        self.wait_resume_verifier = WaitResumeVerifier(
+            probes=resume_probes or {},
+            required_probes=required_resume_probes,
+        )
+        self.wait_executor = WaitRecordExecutor(
+            wait_store,
+            wake_inbox,
+            cast(WaitExecutionHandlerPort, self),
+            policy=self.wait_policy,
+            interval_seconds=self.wait_executor_interval_seconds,
+        )
+        self.resource_registry.register(AsyncCloseResource(
+            "wait_executor", self.wait_executor.stop))
+        return self.wait_executor
+
+    async def submit_wait_wake(
+        self,
+        *,
+        task_id: str,
+        source: str = "external_message",
+        wait_id: str = "",
+        resume_token: str = "",
+        event_type: str = "",
+        payload: Mapping[str, object] | None = None,
+    ) -> WakeEvent:
+        if self.wake_inbox is None:
+            raise RuntimeError("Wake Inbox 未配置")
+        return self.wake_inbox.enqueue(WakeEvent(
+            event_id="",
+            task_id=task_id,
+            session_id=self._session_id,
+            source=source,
+            wait_id=wait_id,
+            resume_token=resume_token,
+            event_type=event_type,
+            payload=payload or {},
+        ))
+
+    async def resume_wait(self, record: WaitRecord) -> bool:
+        if (
+            self._query is None
+            or self._query.task_id != record.task_id
+        ):
+            return False
+        return await self._wake_loop_waiter(
+            record.resume_token or record.wait_id)
+
+    async def escalate_wait(self, record: WaitRecord) -> bool:
+        await self.bus.emit(TaskStateChanged(
+            task_id=record.task_id,
+            state="waiting",
+            previous_state="waiting",
+            reason="wait deadline escalated",
+            resume_token=record.resume_token,
+        ))
+        return True
+
+    async def fail_wait(self, record: WaitRecord) -> bool:
+        if self.task_runtime is None:
+            return False
+        return await self.task_runtime.cancel(record.task_id)
+
+    async def deliver_wake(
+        self,
+        event: WakeEvent,
+        record: WaitRecord,
+    ) -> bool:
+        if self._query is None or self._query.task_id != record.task_id:
+            return False
+        payload = dict(event.payload)
+        if event.event_type == "approval":
+            return self.resolve_task_approval(
+                record.task_id,
+                str(payload.get("request_id") or record.resume_token),
+                str(payload.get("decision") or "approve"),
+            )
+        if event.event_type == "user_input":
+            return self.resolve_task_user_input(
+                record.task_id,
+                str(payload.get("request_id") or record.resume_token),
+                str(payload.get("content") or ""),
+                action=str(payload.get("action") or "submit"),
+            )
+        return await self._wake_loop_waiter(
+            record.resume_token or record.wait_id)
+
+    async def _wake_loop_waiter(self, request_id: str) -> bool:
+        resume = getattr(self._turn, "_resume_waiting", None)
+        if not callable(resume):
+            return False
+        await resume(request_id)
+        return True
+
     def set_continuation(
         self,
         continuation: Optional[RuntimeContinuationPort],
@@ -362,19 +486,42 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                         )
                     except (KeyError, RuntimeError):
                         pass
+                suspend_result = await self._suspend_environment_for_waiting(
+                    self._query.task_id,
+                    wait,
+                )
+                if callable(capture):
+                    try:
+                        continuation = capture(
+                            task_id=self._query.task_id)
+                        self.task_runtime.record_continuation(
+                            self._query.task_id,
+                            continuation,
+                        )
+                    except (KeyError, RuntimeError):
+                        pass
                 record_wait_record(
                     self.wait_store,
                     task_id=self._query.task_id,
                     session_id=self._session_id,
                     wait=wait,
                     continuation=continuation,
+                    decision=suspend_result.decision,
+                    suspend_result=suspend_result,
                 )
-                await self._suspend_environment_for_waiting(
-                    self._query.task_id)
             elif event.previous_phase == "waiting":
-                resolve_wait_record(self.wait_store, self._query.task_id)
+                wait_pending: tuple[WaitRecord, ...] = ()
+                find_pending = getattr(
+                    self.wait_store, "find_pending", None)
+                if callable(find_pending):
+                    wait_pending = find_pending(
+                        task_id=self._query.task_id)
+                record = wait_pending[0] if wait_pending else None
                 await self._resume_environment_from_waiting(
-                    self._query.task_id)
+                    self._query.task_id,
+                    record,
+                )
+                resolve_wait_record(self.wait_store, self._query.task_id)
                 self.task_runtime.record_resumed(self._query.task_id)
             return
         if isinstance(event, ContextCheckpointCreated):

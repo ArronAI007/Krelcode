@@ -216,6 +216,8 @@ class LocalProjectWorkspaceStore:
                 snapshot_id=str((snapshot or {}).get("snapshot_id") or ""),
                 snapshot_contract_digest=str(
                     (snapshot or {}).get("contract_digest") or ""),
+                snapshot_workspace_digest=str(
+                    (snapshot or {}).get("workspace_digest") or ""),
                 snapshot_path=str((snapshot or {}).get("path") or ""),
                 snapshot_backend=str(
                     (snapshot or {}).get("backend") or ""),

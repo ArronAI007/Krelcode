@@ -378,6 +378,7 @@ class WorkspaceContinuation:
     environment_id: str = ""
     snapshot_id: str = ""
     snapshot_contract_digest: str = ""
+    snapshot_workspace_digest: str = ""
     snapshot_path: str = ""
     snapshot_backend: str = ""
     image_digest: str = ""
@@ -389,7 +390,8 @@ class WorkspaceContinuation:
     def __post_init__(self) -> None:
         for name in (
             "workspace_id", "environment_id", "snapshot_id",
-            "snapshot_contract_digest", "snapshot_path", "snapshot_backend",
+            "snapshot_contract_digest", "snapshot_workspace_digest",
+            "snapshot_path", "snapshot_backend",
             "image_digest", "dependency_layer_id", "browser_state_ref",
         ):
             object.__setattr__(
@@ -411,6 +413,7 @@ class WorkspaceContinuation:
             "environment_id": self.environment_id,
             "snapshot_id": self.snapshot_id,
             "snapshot_contract_digest": self.snapshot_contract_digest,
+            "snapshot_workspace_digest": self.snapshot_workspace_digest,
             "snapshot_path": self.snapshot_path,
             "snapshot_backend": self.snapshot_backend,
             "image_digest": self.image_digest,
@@ -433,6 +436,8 @@ class WorkspaceContinuation:
             snapshot_id=str(raw.get("snapshot_id") or ""),
             snapshot_contract_digest=str(
                 raw.get("snapshot_contract_digest") or ""),
+            snapshot_workspace_digest=str(
+                raw.get("snapshot_workspace_digest") or ""),
             snapshot_path=str(raw.get("snapshot_path") or ""),
             snapshot_backend=str(raw.get("snapshot_backend") or ""),
             image_digest=str(raw.get("image_digest") or ""),

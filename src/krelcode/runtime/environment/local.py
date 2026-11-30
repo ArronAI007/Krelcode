@@ -108,6 +108,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 network_isolation=base.network_isolation,
                 domain_egress_control=base.domain_egress_control,
                 supports_snapshots=True,
+                supports_filesystem_snapshot=True,
                 supports_isolated_workspace=True,
                 supports_secret_broker=(
                     base.supports_secret_broker
@@ -121,6 +122,14 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 supports_desktop=base.supports_desktop,
                 supports_code_execution=base.supports_code_execution,
                 supports_persistent_kernel=base.supports_persistent_kernel,
+                supports_process_pause=base.supports_process_pause,
+                supports_memory_snapshot=base.supports_memory_snapshot,
+                supports_service_resume=base.supports_service_resume,
+                supports_port_resume=base.supports_port_resume,
+                supports_credential_rebind=(
+                    base.supports_credential_rebind
+                    or self.supports_secret_broker
+                ),
                 supports_agent_in_sandbox=base.supports_agent_in_sandbox,
                 supports_pooling=True,
                 supported_os=base.supported_os,
@@ -140,6 +149,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             network_isolation=False,
             domain_egress_control=False,
             supports_snapshots=True,
+            supports_filesystem_snapshot=True,
             supports_isolated_workspace=True,
             supports_secret_broker=self.supports_secret_broker,
             supports_gpu=False,
@@ -149,6 +159,11 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             supports_desktop=False,
             supports_code_execution=False,
             supports_persistent_kernel=False,
+            supports_process_pause=False,
+            supports_memory_snapshot=False,
+            supports_service_resume=False,
+            supports_port_resume=False,
+            supports_credential_rebind=self.supports_secret_broker,
             supports_agent_in_sandbox=False,
             supports_pooling=True,
             supported_os=(os.name,),
@@ -592,6 +607,27 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                     updated_at=time.time(),
                 ))
         return tuple(removed)
+
+    async def purge_environment_snapshots(
+        self,
+        environment_id: str,
+    ) -> tuple[str, ...]:
+        safe = "".join(
+            char if char.isalnum() or char in "-_" else "_"
+            for char in str(environment_id or "")
+        )
+        if not safe:
+            return ()
+        snapshot_root = self.state_root / "_snapshots" / safe
+        if not snapshot_root.is_dir():
+            return ()
+        removed = tuple(
+            path.name
+            for path in snapshot_root.iterdir()
+            if path.is_dir()
+        )
+        shutil.rmtree(snapshot_root)
+        return removed
 
     def _instance_root(self, instance_id: str) -> Path:
         safe = "".join(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -37,12 +38,23 @@ class WorkspaceRetentionReaper:
         policy: WorkspaceRetentionPolicy | None = None,
         interval_seconds: float = 3600.0,
         log: Optional[Callable[[str], None]] = None,
+        wait_store: object | None = None,
+        wake_inbox: object | None = None,
+        environment_pool: object | None = None,
+        derived_cleaner: Optional[
+            Callable[[ProjectWorkspace], object]
+        ] = None,
     ) -> None:
         self.store = store
         self.policy = policy or WorkspaceRetentionPolicy()
         self.interval_seconds = max(1.0, float(interval_seconds))
         self.log = log or (lambda _text: None)
+        self.wait_store = wait_store
+        self.wake_inbox = wake_inbox
+        self.environment_pool = environment_pool
+        self.derived_cleaner = derived_cleaner
         self._task: Optional[asyncio.Task[None]] = None
+        self.last_cleanup_errors: tuple[str, ...] = ()
 
     async def start(self) -> None:
         if self._task is not None:
@@ -73,10 +85,77 @@ class WorkspaceRetentionReaper:
                 archived.append(workspace.workspace_id)
         return tuple(archived)
 
+    async def reap_async(
+        self,
+        *,
+        now: float | None = None,
+    ) -> tuple[str, ...]:
+        archived = await asyncio.to_thread(self.reap, now=now)
+        errors: list[str] = []
+        for workspace_id in archived:
+            workspace = self.store.get(workspace_id)
+            if workspace is None:
+                continue
+            cancel = getattr(
+                self.wait_store, "cancel_for_session", None)
+            if callable(cancel):
+                try:
+                    cancel(workspace.session_id)
+                except Exception as exc:
+                    errors.append(
+                        f"{workspace_id}: wait cleanup: "
+                        f"{type(exc).__name__}: {exc}")
+            cancel_wakes = getattr(
+                self.wake_inbox, "cancel_for_session", None)
+            if callable(cancel_wakes):
+                try:
+                    cancel_wakes(workspace.session_id)
+                except Exception as exc:
+                    errors.append(
+                        f"{workspace_id}: wake cleanup: "
+                        f"{type(exc).__name__}: {exc}")
+            dispose = getattr(
+                self.environment_pool, "dispose_workspace", None)
+            if callable(dispose):
+                try:
+                    await dispose(workspace_id)
+                except Exception as exc:
+                    errors.append(
+                        f"{workspace_id}: idle environment cleanup: "
+                        f"{type(exc).__name__}: {exc}")
+            continuation = workspace.latest_continuation
+            environment_id = str(
+                getattr(continuation, "environment_id", "") or "")
+            purge = getattr(
+                self.environment_pool,
+                "purge_environment_snapshots",
+                None,
+            )
+            if environment_id and callable(purge):
+                try:
+                    await purge(environment_id)
+                except Exception as exc:
+                    errors.append(
+                        f"{workspace_id}: snapshot cleanup: "
+                        f"{type(exc).__name__}: {exc}")
+            if self.derived_cleaner is not None:
+                try:
+                    result = self.derived_cleaner(workspace)
+                    if inspect.isawaitable(result):
+                        await result
+                except Exception as exc:
+                    errors.append(
+                        f"{workspace_id}: derived cleanup: "
+                        f"{type(exc).__name__}: {exc}")
+        self.last_cleanup_errors = tuple(errors)
+        for error in errors:
+            self.log(f"[workspace] cleanup failed: {error}")
+        return archived
+
     async def _run(self) -> None:
         while True:
             try:
-                for workspace_id in await asyncio.to_thread(self.reap):
+                for workspace_id in await self.reap_async():
                     self.log(
                         f"[workspace] retention archived: {workspace_id}")
             except asyncio.CancelledError:

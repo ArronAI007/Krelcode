@@ -130,6 +130,26 @@ class DaemonTaskClient:
         data = await self._request("task.resume", {"task_id": task_id})
         return bool(data.get("resumed"))
 
+    async def wake(
+        self,
+        task_id: str,
+        *,
+        source: str = "external_message",
+        wait_id: str = "",
+        resume_token: str = "",
+        event_type: str = "",
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        data = await self._request("task.wake", {
+            "task_id": task_id,
+            "source": source,
+            "wait_id": wait_id,
+            "resume_token": resume_token,
+            "event_type": event_type,
+            "payload": payload or {},
+        })
+        return bool(data.get("accepted"))
+
     async def recover(self, task_id: str) -> Dict[str, Any]:
         return cast(
             Dict[str, Any],

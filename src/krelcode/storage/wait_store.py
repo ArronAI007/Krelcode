@@ -47,13 +47,25 @@ class LocalWaitRecordStore:
                     return record
         return None
 
-    def find_pending(self, *, task_id: str = "") -> tuple[WaitRecord, ...]:
+    def find_pending(
+        self,
+        *,
+        task_id: str = "",
+        session_id: str = "",
+    ) -> tuple[WaitRecord, ...]:
         with self._lock:
             return tuple(sorted((
                 item for item in self._records.values()
                 if item.status is WaitRecordStatus.PENDING
                 and (not task_id or item.task_id == task_id)
+                and (not session_id or item.session_id == session_id)
             ), key=lambda item: item.created_at))
+
+    def update(self, record: WaitRecord) -> WaitRecord:
+        with self._lock:
+            self._records[record.wait_id] = record
+            self._save()
+            return record
 
     def resolve(self, wait_id: str) -> WaitRecord | None:
         return self._transition(wait_id, WaitRecordStatus.RESOLVED)
@@ -63,6 +75,24 @@ class LocalWaitRecordStore:
 
     def cancel(self, wait_id: str) -> WaitRecord | None:
         return self._transition(wait_id, WaitRecordStatus.CANCELLED)
+
+    def cancel_for_session(self, session_id: str) -> tuple[str, ...]:
+        with self._lock:
+            cancelled: list[str] = []
+            for wait_id, current in tuple(self._records.items()):
+                if (
+                    current.status is WaitRecordStatus.PENDING
+                    and current.session_id == str(session_id or "")
+                ):
+                    self._records[wait_id] = replace(
+                        current,
+                        status=WaitRecordStatus.CANCELLED,
+                        resolved_at=time.time(),
+                    )
+                    cancelled.append(wait_id)
+            if cancelled:
+                self._save()
+            return tuple(cancelled)
 
     def _transition(
         self,

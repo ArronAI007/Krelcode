@@ -42,6 +42,7 @@ from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
 from krelcode.storage.session_affinity_store import LocalSessionAffinityStore
 from krelcode.storage.artifact_store import LocalArtifactStore
+from krelcode.contracts.waiting import WaitExecutionPolicy
 from krelcode.contracts.workspace_runtime import (
     ProjectWorkspace,
     SessionAffinity,
@@ -214,6 +215,8 @@ def test_waiting_suspends_and_resumes_project_workspace(
         environment_lifecycle = lifecycle
         environment_pool = pool
         workspace_store = store
+        affinity_store = None
+        workspace_mount_port = None
         task_runtime = None
         sandbox_binding = None
         _session_id = "session-wait"
@@ -225,6 +228,9 @@ def test_waiting_suspends_and_resumes_project_workspace(
         last_close_errors = ()
         suspend_checker = None
         last_suspend_decision = None
+        wait_policy = WaitExecutionPolicy()
+        wait_resume_verifier = None
+        wait_store = None
 
     contract = _contract()
 

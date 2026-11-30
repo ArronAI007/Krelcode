@@ -440,6 +440,7 @@ class EnvironmentLifecyclePort(Protocol):
         success: bool,
         actor: str = "",
         cleanup_evidence: Mapping[str, object] | None = None,
+        capture_snapshot: bool | None = None,
     ) -> EnvironmentCompletion: ...
 
 

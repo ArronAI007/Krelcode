@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 from dataclasses import replace
-from typing import TYPE_CHECKING, Callable, Optional, cast
+from typing import TYPE_CHECKING, Callable, Mapping, Optional, cast
 
 from krelcode.core.redact import SecretRedactor
 
@@ -15,6 +15,7 @@ from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...agent.turn.runtime_services import MCPServicePort
 from ...capabilities import CapabilityRegistry
 from ...contracts.runtime import RuntimeSandboxBinding
+from ...contracts.waiting import WaitExecutionPolicy
 from ...runtime.execution import (
     LocalRuntimeResourceRegistry,
     LocalTaskRuntime,
@@ -49,6 +50,7 @@ from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...storage.wait_store import LocalWaitRecordStore
+from ...storage.wake_store import LocalWakeInbox
 from ...runtime.environment.events import (
     EnvironmentAuditLog,
     EnvironmentBusEventSink,
@@ -397,19 +399,35 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "sessions.json"
     )
-    agent_runtime.wait_store = LocalWaitRecordStore(
+    wait_store = LocalWaitRecordStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "runtime" / "waits.json"
+    )
+    wait_policy_raw = environment_config.get("wait_policy")
+    wait_policy = WaitExecutionPolicy.from_mapping(
+        wait_policy_raw if isinstance(wait_policy_raw, Mapping) else {})
+    wake_inbox = LocalWakeInbox(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "runtime" / "wake-inbox.json"
+    )
+    wait_executor = agent_runtime.configure_wait_control(
+        wait_store=wait_store,
+        wake_inbox=wake_inbox,
+        policy=wait_policy,
     )
     workspace_retention_reaper = WorkspaceRetentionReaper(
         agent_runtime.workspace_store,
         interval_seconds=3600.0,
         log=request.log,
+        wait_store=wait_store,
+        wake_inbox=wake_inbox,
+        environment_pool=environment_pool,
     )
     agent_runtime.workspace_retention_reaper = workspace_retention_reaper
     agent_runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
 
     async def close_environment_runtime() -> None:
+        await wait_executor.stop()
         await workspace_retention_reaper.stop()
         await environment_reaper.stop()
         await environment_pool.close()
@@ -420,6 +438,7 @@ async def build_daemon_agent_runtime(
     ))
     await environment_reaper.start()
     await workspace_retention_reaper.start()
+    await wait_executor.start()
     return DaemonAgentRuntime(
         task_runtime=task_runtime,
         resources=resources,

@@ -57,6 +57,12 @@ class EnvironmentCapabilities:
     metadata: Mapping[str, object] = field(default_factory=dict)
     supports_code_execution: bool = False
     supports_persistent_kernel: bool = False
+    supports_process_pause: bool = False
+    supports_memory_snapshot: bool = False
+    supports_filesystem_snapshot: bool = False
+    supports_service_resume: bool = False
+    supports_port_resume: bool = False
+    supports_credential_rebind: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "backend", str(self.backend or "static"))
@@ -90,6 +96,14 @@ class EnvironmentCapabilities:
             "supports_desktop": self.supports_desktop,
             "supports_code_execution": self.supports_code_execution,
             "supports_persistent_kernel": self.supports_persistent_kernel,
+            "supports_process_pause": self.supports_process_pause,
+            "supports_memory_snapshot": self.supports_memory_snapshot,
+            "supports_filesystem_snapshot": (
+                self.supports_filesystem_snapshot),
+            "supports_service_resume": self.supports_service_resume,
+            "supports_port_resume": self.supports_port_resume,
+            "supports_credential_rebind": (
+                self.supports_credential_rebind),
             "supports_agent_in_sandbox": self.supports_agent_in_sandbox,
             "supports_pooling": self.supports_pooling,
             "supported_os": list(self.supported_os),

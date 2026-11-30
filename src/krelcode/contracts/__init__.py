@@ -6,6 +6,24 @@ from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, E
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
 from .environment_reuse import EnvironmentCleanupCertificate, EnvironmentOwnershipPort, EnvironmentReuseTicket
 from .environment_dependency import DependencyDelta, DependencyPromotionCandidate, DependencyPromotionStatus
+from .waiting import (
+    SuspendDecision,
+    WaitExecutionDecision,
+    WaitExecutionHandlerPort,
+    WaitExecutionPolicy,
+    WaitExecutionStrategy,
+    WaitRecord,
+    WaitRecordStatus,
+    WaitRecordStorePort,
+    WaitResumeCheck,
+    WaitResumeProbeResult,
+    WaitSuspendResult,
+    WaitTimeoutAction,
+    WakeEvent,
+    WakeInboxPort,
+    WakeSource,
+    WakeStatus,
+)
 from .evaluation_bundle import EvaluationEvidenceBundle, EvaluationSignal, EvaluationSignalBundle, EvaluationValidityGateResult, EvaluationValidityStatus, ProtectedEvaluationAsset, ProtectedEvaluationBundle
 from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
 from .rollout import FailureAttribution, ModelExecutionMetrics, RolloutEnvironmentInfo, RolloutFailureInfo, RolloutFailureStage, RolloutStatus, RolloutTimings
@@ -654,6 +672,22 @@ __all__ = [
     "DependencyDelta",
     "DependencyPromotionCandidate",
     "DependencyPromotionStatus",
+    "SuspendDecision",
+    "WaitExecutionDecision",
+    "WaitExecutionHandlerPort",
+    "WaitExecutionPolicy",
+    "WaitExecutionStrategy",
+    "WaitRecord",
+    "WaitRecordStatus",
+    "WaitRecordStorePort",
+    "WaitResumeCheck",
+    "WaitResumeProbeResult",
+    "WaitSuspendResult",
+    "WaitTimeoutAction",
+    "WakeEvent",
+    "WakeInboxPort",
+    "WakeSource",
+    "WakeStatus",
     "ExternalResourceKind",
     "ExternalStateResetPolicy",
     "ExternalStateResetPort",
