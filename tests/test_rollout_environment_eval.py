@@ -35,7 +35,11 @@ from krelcode.contracts.environment_models import (
 from krelcode.contracts.environment_runtime import EnvironmentLoadProfile
 from krelcode.contracts.evaluation import BehaviorFixture
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.contracts.rollout import FailureAttribution, RolloutStatus
+from krelcode.contracts.rollout import (
+    FailureAttribution,
+    RolloutFailureStage,
+    RolloutStatus,
+)
 from krelcode.core.errors import LLMHTTPError
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
@@ -134,6 +138,8 @@ def test_provider_and_environment_failures_are_not_agent_failures() -> None:
         is FailureAttribution.PROVIDER
     )
     assert not provider_result.valid_for_evaluation
+    assert provider_result.failure_info is not None
+    assert provider_result.failure_info.stage is RolloutFailureStage.PROVIDER
     assert provider_report.case_summary()["provider-failure"][
         "provider_failures"] == 1
 
@@ -267,6 +273,11 @@ def test_evaluation_manifest_records_environment_comparability_fields() -> None:
         evaluation_bundle_digest="bundle-digest",
         evaluation_implementation_hash="implementation-hash",
         evaluation_policy_digest="policy-digest",
+        experiment_arm="environment-optimized",
+        ablation_dimension="environment_pool",
+        paired_case_id="read-scope",
+        environment_policy_hash="environment-policy",
+        provider_execution_hash="provider-execution",
         max_concurrency=4,
         scorer_registry_hash="scorers",
         budget={"max_steps": 10},
@@ -286,6 +297,11 @@ def test_evaluation_manifest_records_environment_comparability_fields() -> None:
     assert payload["evaluation_bundle_digest"] == "bundle-digest"
     assert payload["evaluation_implementation_hash"] == "implementation-hash"
     assert payload["evaluation_policy_digest"] == "policy-digest"
+    assert payload["experiment_arm"] == "environment-optimized"
+    assert payload["ablation_dimension"] == "environment_pool"
+    assert payload["paired_case_id"] == "read-scope"
+    assert payload["environment_policy_hash"] == "environment-policy"
+    assert payload["provider_execution_hash"] == "provider-execution"
     assert payload["max_concurrency"] == 4
 
 

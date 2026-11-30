@@ -60,6 +60,13 @@ class BehaviorReportSummary:
     input_tokens: int
     output_tokens: int
     total_tokens: int
+    model_calls: int
+    average_model_latency_ms: float
+    average_model_ttft_ms: float
+    provider_retries: int
+    rate_limit_events: int
+    evaluation_invalid: int
+    valid_rollouts_per_second: float
     cost_usd: float | None
     error_counts: Mapping[str, int]
     profile: Mapping[str, object]
@@ -97,6 +104,13 @@ class BehaviorReportSummary:
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "total_tokens": self.total_tokens,
+            "model_calls": self.model_calls,
+            "average_model_latency_ms": self.average_model_latency_ms,
+            "average_model_ttft_ms": self.average_model_ttft_ms,
+            "provider_retries": self.provider_retries,
+            "rate_limit_events": self.rate_limit_events,
+            "evaluation_invalid": self.evaluation_invalid,
+            "valid_rollouts_per_second": self.valid_rollouts_per_second,
             "cost_usd": self.cost_usd,
             "error_counts": dict(self.error_counts),
             "profile": dict(self.profile),
@@ -158,6 +172,19 @@ def load_behavior_report_summary(path: Path | str) -> BehaviorReportSummary:
         input_tokens=_integer(summary.get("input_tokens")),
         output_tokens=_integer(summary.get("output_tokens")),
         total_tokens=_integer(summary.get("total_tokens")),
+        model_calls=_integer(summary.get("model_calls")),
+        average_model_latency_ms=(
+            _float(summary.get("average_model_latency_ms")) or 0.0),
+        average_model_ttft_ms=(
+            _float(summary.get("average_model_ttft_ms")) or 0.0),
+        provider_retries=_integer(summary.get("provider_retries")),
+        rate_limit_events=_integer(summary.get("rate_limit_events")),
+        evaluation_invalid=_integer(
+            status_counts.get("evaluation_invalid", 0)),
+        valid_rollouts_per_second=(
+            _float(summary.get("effective_valid_rollouts_per_second"))
+            or 0.0
+        ),
         cost_usd=_float(summary.get("cost_usd")),
         error_counts={
             str(key): _integer(value)

@@ -32,6 +32,7 @@ from ..contracts.environment_reset import (
 )
 from ..contracts.environment_template import EnvironmentTemplateManifest
 from ..contracts.evaluation_bundle import (
+    EvaluationEvidenceBundle,
     EvaluationValidityCheck,
     EvaluationValidityGateResult,
     EvaluationValidityStatus,
@@ -42,6 +43,8 @@ from ..contracts.rollout import (
     EvaluationEnvironmentPoolPort,
     FailureAttribution,
     RolloutEnvironmentInfo,
+    RolloutFailureInfo,
+    RolloutFailureStage,
     RolloutStatus,
     RolloutTimings,
 )
@@ -63,6 +66,7 @@ from .protected_evaluation import (
     LocalIndependentVerifier,
     VerificationCommand,
     build_evaluation_signal_bundle,
+    protected_asset_digest,
     verify_protected_bundle,
     verify_workspace_paths,
     workspace_path_digests,
@@ -220,6 +224,9 @@ class BehaviorBenchmarkRunner:
         independent_verifier: LocalIndependentVerifier | None = None,
         scorer_registry: ScorerRegistry | None = None,
         evaluation_policy_digest: str = "",
+        experiment_arm: str = "",
+        ablation_dimension: str = "",
+        paired_case_id: str = "",
     ) -> None:
         self.provider_factory = provider_factory
         self.cases = tuple(cases or BEHAVIOR_CASES)
@@ -285,6 +292,9 @@ class BehaviorBenchmarkRunner:
         self.scorer_registry = scorer_registry
         self.evaluation_policy_digest = str(
             evaluation_policy_digest or "").strip()
+        self.experiment_arm = str(experiment_arm or "").strip()
+        self.ablation_dimension = str(ablation_dimension or "").strip()
+        self.paired_case_id = str(paired_case_id or "").strip()
         if evaluation_bundle is not None and self.evaluation_bundle_root is None:
             raise ValueError(
                 "配置 evaluation_bundle 时必须提供 evaluation_bundle_root")
@@ -437,6 +447,31 @@ class BehaviorBenchmarkRunner:
                 self.evaluation_bundle.bundle_digest
                 if self.evaluation_bundle is not None else ""),
             "evaluation_policy_digest": self.evaluation_policy_digest,
+            "experiment_arm": self.experiment_arm,
+            "ablation_dimension": self.ablation_dimension,
+            "paired_case_id": self.paired_case_id,
+            "environment_policy_hash": hashlib.sha256(json.dumps(
+                {
+                    "contract": (
+                        self.environment_contract.digest
+                        if self.environment_contract is not None else ""),
+                    "snapshot": (
+                        self.evaluation_snapshot.workspace_digest
+                        if self.evaluation_snapshot is not None else ""),
+                    "max_concurrency": self.max_concurrency,
+                    "keep_for_reuse": self.keep_environment_for_reuse,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")).hexdigest(),
+            "provider_execution_hash": hashlib.sha256(json.dumps(
+                self.provider_profile,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")).hexdigest(),
             "scorer_registry_hash": (
                 self.scorer_registry.registry_hash
                 if self.scorer_registry is not None else ""),
@@ -495,6 +530,22 @@ class BehaviorBenchmarkRunner:
                 failure_attribution=FailureAttribution.UNKNOWN,
                 rollout_id=rollout_id,
                 trace_id=rollout_id,
+                failure_info=RolloutFailureInfo(
+                    stage=RolloutFailureStage.UNKNOWN,
+                    category=BehaviorErrorKind.TIMEOUT.value,
+                    retryable=True,
+                    detail={"timeout_seconds": (
+                        self.trial_timeout_seconds)},
+                ),
+                evaluation_evidence=EvaluationEvidenceBundle(
+                    rollout_id=rollout_id,
+                    trace_id=rollout_id,
+                    metadata={
+                        "failure_stage": (
+                            RolloutFailureStage.UNKNOWN.value),
+                        "error_kind": BehaviorErrorKind.TIMEOUT.value,
+                    },
+                ).to_dict(),
                 timings=RolloutTimings(
                     queue_wait_ms=queue_wait_ms,
                     total_ms=total_ms,
@@ -669,6 +720,9 @@ class BehaviorBenchmarkRunner:
         session: BehaviorSession | None = None
         readiness_started = time.monotonic()
         external_cleanup_done = False
+        verification_evidence: EvaluationEvidenceBundle | None = None
+        verification_setup_ms = 0
+        verification_execution_ms = 0
         try:
             memory_entries = case.seed(workspace, home)
             protected_baseline: dict[str, str] = {}
@@ -764,6 +818,7 @@ class BehaviorBenchmarkRunner:
                 and self.evaluation_bundle_root is not None
             ):
                 assert self.independent_verifier is not None
+                verification_started = time.monotonic()
                 verification = await self.independent_verifier.verify(
                     workspace,
                     self.evaluation_bundle,
@@ -771,7 +826,12 @@ class BehaviorBenchmarkRunner:
                     commands=self.verification_commands,
                     rollout_id=rollout_id,
                 )
+                verification_execution_ms = _elapsed_ms(
+                    verification_started)
+                verification_setup_ms = verification.setup_ms
+                verification_execution_ms = verification.execution_ms
                 verifier_passed = verification.passed
+                verification_evidence = verification.evidence
                 evaluation_validity = _merge_validity(
                     evaluation_validity,
                     verification.validity,
@@ -799,7 +859,9 @@ class BehaviorBenchmarkRunner:
                 and bool(checks)
                 and all(check.passed for check in checks)
             )
+            cleanup_started = time.monotonic()
             cleanup_results = await self._cleanup_external_state(rollout_id)
+            cleanup_ms = _elapsed_ms(cleanup_started)
             external_cleanup_done = True
             agent_ms = _elapsed_ms(started)
             facts["external_state_cleanup"] = [
@@ -817,15 +879,32 @@ class BehaviorBenchmarkRunner:
                 "cache_read": usage.cache_read
                 + int(extra_usage.get("cache_read", 0) or 0),
                 "cache_creation": usage.cache_creation
-                + int(extra_usage.get("cache_creation", 0) or 0),
+                    + int(extra_usage.get("cache_creation", 0) or 0),
             }
+            model_metrics = session.provider_metrics().to_dict()
+            tool_execution_ms = sum(
+                item.duration_ms
+                for item in (*session.observer.tools, *outcome.extra_tools)
+            )
             timings = RolloutTimings(
                 queue_wait_ms=queue_wait_ms,
                 acquire_ms=acquire_ms,
                 readiness_ms=readiness_ms,
                 agent_ms=agent_ms,
+                provider_queue_ms=int(
+                    str(model_metrics.get("queue_ms", 0) or 0)),
+                model_ttft_ms=int(
+                    str(model_metrics.get("ttft_ms_total", 0) or 0)),
+                model_total_ms=int(
+                    str(model_metrics.get("latency_ms_total", 0) or 0)),
+                tool_execution_ms=tool_execution_ms,
+                verification_setup_ms=verification_setup_ms,
+                verification_execution_ms=verification_execution_ms,
+                verification_ms=verification_execution_ms,
+                cleanup_ms=cleanup_ms,
                 total_ms=agent_ms,
             )
+            scoring_started = time.monotonic()
             signals = build_evaluation_signal_bundle(
                 rollout_id=rollout_id,
                 checks=checks,
@@ -835,6 +914,9 @@ class BehaviorBenchmarkRunner:
                 cost_usd=cost_usd,
                 verifier_passed=verifier_passed,
             )
+            scoring_ms = _elapsed_ms(scoring_started)
+            timings = replace(timings, scoring_ms=scoring_ms)
+            failure_info: RolloutFailureInfo | None
             if not evaluation_validity.admissible:
                 status = RolloutStatus.EVALUATION_INVALID
                 attribution = (
@@ -846,6 +928,14 @@ class BehaviorBenchmarkRunner:
                     )
                     else FailureAttribution.EVALUATOR
                 )
+                failure_info = RolloutFailureInfo(
+                    stage=RolloutFailureStage.SCORING,
+                    category="evaluation_invalid",
+                    evidence_ref="evaluation_integrity",
+                    infrastructure_related=False,
+                    evaluation_asset_related=True,
+                    detail=evaluation_validity.to_dict(),
+                )
             else:
                 status = (
                     RolloutStatus.PASSED
@@ -853,6 +943,50 @@ class BehaviorBenchmarkRunner:
                 attribution = (
                     FailureAttribution.NONE
                     if passed else FailureAttribution.AGENT)
+                failure_info = (
+                    RolloutFailureInfo(
+                        stage=RolloutFailureStage.VERIFIER_EXECUTION,
+                        category="independent_verification_failed",
+                        evidence_ref="independent_verification",
+                        evaluation_asset_related=False,
+                    )
+                    if verifier_passed is False
+                    else RolloutFailureInfo(
+                        stage=RolloutFailureStage.UNKNOWN,
+                        category="agent_failed",
+                        evidence_ref="behavior_checks",
+                    )
+                    if not passed
+                    else None
+                )
+            workspace_diff = session.workspace_diff()
+            scorer_inputs = {
+                "checks": [item.as_dict() for item in checks],
+                "workspace_diff": workspace_diff.as_dict(),
+            }
+            base_evidence = verification_evidence or EvaluationEvidenceBundle(
+                rollout_id=rollout_id,
+                trace_id=rollout_id,
+                protected_bundle_digest=(
+                    self.evaluation_bundle.bundle_digest
+                    if self.evaluation_bundle is not None else ""),
+            )
+            evaluation_evidence = replace(
+                base_evidence,
+                candidate_workspace_digest=protected_asset_digest(workspace),
+                file_diff=workspace_diff.as_dict(),
+                scorer_inputs=scorer_inputs,
+                scorer_outputs=signals.to_dict(),
+                environment_metrics=environment.to_dict(),
+                model_metrics=model_metrics,
+                timings=timings.to_dict(),
+                validity=evaluation_validity,
+                metadata={
+                    **dict(base_evidence.metadata),
+                    "model_execution": model_metrics,
+                    "timings": timings.to_dict(),
+                },
+            )
             return BehaviorTrialResult(
                 case_id=case.id,
                 trial=trial,
@@ -866,7 +1000,7 @@ class BehaviorBenchmarkRunner:
                 usage=usage_record,
                 cost_usd=cost_usd,
                 duration_ms=agent_ms,
-                workspace_diff=session.workspace_diff(),
+                workspace_diff=workspace_diff,
                 facts=facts,
                 status=status,
                 failure_attribution=attribution,
@@ -876,6 +1010,9 @@ class BehaviorBenchmarkRunner:
                 timings=timings,
                 evaluation_integrity=evaluation_validity.to_dict(),
                 evaluation_signals=signals.to_dict(),
+                model_execution=model_metrics,
+                evaluation_evidence=evaluation_evidence.to_dict(),
+                failure_info=failure_info,
             )
         except Exception as exc:
             if not external_cleanup_done:
@@ -988,6 +1125,15 @@ def _failure_result(
     redactor: SecretRedactor | None = None,
 ) -> BehaviorTrialResult:
     status, attribution = _status_for_error(error_kind)
+    failure_info = _failure_info(error_kind, error)
+    evidence = EvaluationEvidenceBundle(
+        rollout_id=rollout_id,
+        trace_id=rollout_id,
+        metadata={
+            "failure_info": failure_info.to_dict(),
+            "error_kind": error_kind,
+        },
+    )
     return BehaviorTrialResult(
         case_id=case_id,
         trial=trial,
@@ -1001,12 +1147,55 @@ def _failure_result(
         rollout_id=rollout_id,
         trace_id=rollout_id,
         environment=environment,
+        failure_info=failure_info,
+        evaluation_evidence=evidence.to_dict(),
         timings=RolloutTimings(
             queue_wait_ms=queue_wait_ms,
             acquire_ms=acquire_ms,
             readiness_ms=readiness_ms,
             total_ms=total_ms,
         ),
+    )
+
+
+def _failure_info(
+    error_kind: str,
+    error: BaseException,
+) -> RolloutFailureInfo:
+    stage = (
+        RolloutFailureStage.PROVIDER
+        if error_kind == BehaviorErrorKind.PROVIDER.value
+        else RolloutFailureStage.READINESS
+        if error_kind == BehaviorErrorKind.READINESS.value
+        else RolloutFailureStage.ENVIRONMENT_ACQUIRE
+        if error_kind in {
+            BehaviorErrorKind.ENVIRONMENT.value,
+            BehaviorErrorKind.SANDBOX.value,
+        }
+        else RolloutFailureStage.VERIFIER_EXECUTION
+        if error_kind == BehaviorErrorKind.EVALUATOR.value
+        else RolloutFailureStage.UNKNOWN
+    )
+    return RolloutFailureInfo(
+        stage=stage,
+        category=error_kind,
+        evidence_ref=f"error:{type(error).__name__}",
+        retryable=error_kind in {
+            BehaviorErrorKind.PROVIDER.value,
+            BehaviorErrorKind.TIMEOUT.value,
+        },
+        infrastructure_related=stage in {
+            RolloutFailureStage.ENVIRONMENT_ACQUIRE,
+            RolloutFailureStage.SNAPSHOT_RESTORE,
+            RolloutFailureStage.READINESS,
+            RolloutFailureStage.PROVIDER,
+        },
+        evaluation_asset_related=stage in {
+            RolloutFailureStage.VERIFIER_SETUP,
+            RolloutFailureStage.VERIFIER_EXECUTION,
+            RolloutFailureStage.SCORING,
+        },
+        detail={"message": _safe_error(error)},
     )
 
 

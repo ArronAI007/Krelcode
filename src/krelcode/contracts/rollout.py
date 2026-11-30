@@ -45,6 +45,20 @@ class FailureAttribution(str, Enum):
     UNKNOWN = "unknown"
 
 
+class RolloutFailureStage(str, Enum):
+    ENVIRONMENT_ACQUIRE = "environment_acquire"
+    SNAPSHOT_RESTORE = "snapshot_restore"
+    READINESS = "readiness"
+    PROVIDER = "provider"
+    MODEL_EXECUTION = "model_execution"
+    TOOL_EXECUTION = "tool_execution"
+    VERIFIER_SETUP = "verifier_setup"
+    VERIFIER_EXECUTION = "verifier_execution"
+    SCORING = "scoring"
+    CLEANUP = "cleanup"
+    UNKNOWN = "unknown"
+
+
 @dataclass(frozen=True)
 class RolloutTimings:
     queue_wait_ms: int = 0
@@ -53,7 +67,15 @@ class RolloutTimings:
     reset_ms: int = 0
     readiness_ms: int = 0
     agent_ms: int = 0
+    provider_queue_ms: int = 0
+    model_ttft_ms: int = 0
+    model_total_ms: int = 0
+    tool_execution_ms: int = 0
+    verification_setup_ms: int = 0
+    verification_execution_ms: int = 0
     verification_ms: int = 0
+    scoring_ms: int = 0
+    cleanup_ms: int = 0
     release_ms: int = 0
     total_ms: int = 0
 
@@ -61,7 +83,10 @@ class RolloutTimings:
         for name in (
             "queue_wait_ms", "acquire_ms", "prepare_ms", "reset_ms",
             "readiness_ms", "agent_ms", "verification_ms", "release_ms",
-            "total_ms",
+            "total_ms", "provider_queue_ms", "model_ttft_ms",
+            "model_total_ms", "tool_execution_ms",
+            "verification_setup_ms", "verification_execution_ms",
+            "scoring_ms", "cleanup_ms",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -72,7 +97,10 @@ class RolloutTimings:
             for name in (
                 "queue_wait_ms", "acquire_ms", "prepare_ms", "reset_ms",
                 "readiness_ms", "agent_ms", "verification_ms",
-                "release_ms", "total_ms",
+                "release_ms", "total_ms", "provider_queue_ms",
+                "model_ttft_ms", "model_total_ms", "tool_execution_ms",
+                "verification_setup_ms", "verification_execution_ms",
+                "scoring_ms", "cleanup_ms",
             )
         }
 
@@ -84,9 +112,106 @@ class RolloutTimings:
             for name in (
                 "queue_wait_ms", "acquire_ms", "prepare_ms", "reset_ms",
                 "readiness_ms", "agent_ms", "verification_ms",
-                "release_ms", "total_ms",
+                "release_ms", "total_ms", "provider_queue_ms",
+                "model_ttft_ms", "model_total_ms", "tool_execution_ms",
+                "verification_setup_ms", "verification_execution_ms",
+                "scoring_ms", "cleanup_ms",
             )
         })
+
+
+@dataclass(frozen=True)
+class ModelExecutionMetrics:
+    provider: str = ""
+    model: str = ""
+    provider_version: str = ""
+    region: str = ""
+    replica: str = ""
+    route: str = ""
+    calls: int = 0
+    queue_ms: int = 0
+    ttft_ms_total: int = 0
+    latency_ms_total: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read: int = 0
+    cache_creation: int = 0
+    retries: int = 0
+    rate_limit_events: int = 0
+    degraded: bool = False
+
+    def __post_init__(self) -> None:
+        for name in (
+            "provider", "model", "provider_version", "region", "replica",
+            "route",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        for name in (
+            "calls", "queue_ms", "ttft_ms_total", "latency_ms_total",
+            "input_tokens", "output_tokens", "cache_read",
+            "cache_creation", "retries", "rate_limit_events",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        object.__setattr__(self, "degraded", bool(self.degraded))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "provider_version": self.provider_version,
+            "region": self.region,
+            "replica": self.replica,
+            "route": self.route,
+            "calls": self.calls,
+            "queue_ms": self.queue_ms,
+            "ttft_ms_total": self.ttft_ms_total,
+            "latency_ms_total": self.latency_ms_total,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "cache_read": self.cache_read,
+            "cache_creation": self.cache_creation,
+            "retries": self.retries,
+            "rate_limit_events": self.rate_limit_events,
+            "degraded": self.degraded,
+        }
+
+
+@dataclass(frozen=True)
+class RolloutFailureInfo:
+    stage: RolloutFailureStage | str
+    category: str = ""
+    evidence_ref: str = ""
+    retryable: bool = False
+    infrastructure_related: bool = False
+    evaluation_asset_related: bool = False
+    detail: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "stage", RolloutFailureStage(self.stage))
+        object.__setattr__(
+            self, "category", str(self.category or "").strip())
+        object.__setattr__(
+            self, "evidence_ref", str(self.evidence_ref or "").strip())
+        for name in (
+            "retryable", "infrastructure_related",
+            "evaluation_asset_related",
+        ):
+            object.__setattr__(self, name, bool(getattr(self, name)))
+        object.__setattr__(
+            self, "detail", MappingProxyType(dict(self.detail)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "stage": RolloutFailureStage(self.stage).value,
+            "category": self.category,
+            "evidence_ref": self.evidence_ref,
+            "retryable": self.retryable,
+            "infrastructure_related": self.infrastructure_related,
+            "evaluation_asset_related": self.evaluation_asset_related,
+            "detail": dict(self.detail),
+        }
 
 
 @dataclass(frozen=True)
@@ -212,7 +337,10 @@ def _int(value: object) -> int:
 __all__ = [
     "FailureAttribution",
     "EvaluationEnvironmentPoolPort",
+    "ModelExecutionMetrics",
     "RolloutEnvironmentInfo",
+    "RolloutFailureInfo",
+    "RolloutFailureStage",
     "RolloutStatus",
     "RolloutTimings",
     "valid_failure_attribution",

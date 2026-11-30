@@ -13,6 +13,7 @@ from krelcode.benchmarks.behavior_models import (
     BehaviorOutcome,
 )
 from krelcode.benchmarks.behavior_runner import BehaviorBenchmarkRunner
+from krelcode.benchmarks.experiment_comparison import ExperimentComparator
 from krelcode.benchmarks.protected_evaluation import (
     LocalIndependentVerifier,
     VerificationCommand,
@@ -269,3 +270,67 @@ def test_behavior_runner_requires_independent_hidden_test(
     checks = {check.metric: check.passed for check in result.checks}
     assert checks[BehaviorMetric.INDEPENDENT_VERIFICATION] is False
     assert result.evaluation_signals["accepted"] is False
+
+
+def test_model_execution_metrics_and_evidence_bundle_are_recorded() -> None:
+    async def execute(session) -> BehaviorOutcome:
+        answer = await session.run_turn("hello")
+        return BehaviorOutcome(
+            checks=[BehaviorCheck(
+                BehaviorMetric.TASK_SUCCESS, answer == "hello", "answered")],
+            answer=answer,
+        )
+
+    case = BehaviorCase(
+        "model-metrics",
+        "model metrics",
+        lambda workspace, home: (),
+        execute,
+    )
+    report = BehaviorBenchmarkRunner(
+        lambda: MockProvider(scripted=["hello"]),
+        cases=(case,),
+        sandbox_backend="static",
+    ).run()
+    result = report.results[0]
+
+    assert result.model_execution["calls"] == 1
+    assert result.timings.model_ttft_ms >= 0
+    assert result.timings.model_total_ms >= 0
+    assert result.evaluation_evidence["model_metrics"]["calls"] == 1
+    assert result.evaluation_evidence["scorer_outputs"]["accepted"] is True
+
+
+def test_experiment_comparator_separates_controlled_arms() -> None:
+    async def execute(session) -> BehaviorOutcome:
+        return BehaviorOutcome(
+            checks=[BehaviorCheck(
+                BehaviorMetric.TASK_SUCCESS, True, "ok")],
+            answer="ok",
+        )
+
+    def report(arm: str):
+        case = BehaviorCase(
+            "paired-case",
+            "paired case",
+            lambda workspace, home: (),
+            execute,
+        )
+        return BehaviorBenchmarkRunner(
+            lambda: MockProvider(scripted=[]),
+            cases=(case,),
+            sandbox_backend="static",
+            experiment_arm=arm,
+            ablation_dimension="environment_pool",
+            paired_case_id="paired-case",
+        ).run()
+
+    comparison = ExperimentComparator().compare(
+        (report("control"), report("environment-optimized")),
+        baseline_arm="control",
+    )
+
+    assert comparison.ablation_dimension == "environment_pool"
+    assert comparison.paired_cases == ("paired-case",)
+    assert comparison.deltas["environment-optimized"][
+        "valid_rollout_rate"] == 0.0

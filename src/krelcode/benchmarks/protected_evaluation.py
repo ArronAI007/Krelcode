@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -56,6 +57,8 @@ class IndependentVerificationResult:
     evidence: EvaluationEvidenceBundle
     reason: str = ""
     command_results: tuple[Mapping[str, object], ...] = ()
+    setup_ms: int = 0
+    execution_ms: int = 0
 
 
 class LocalIndependentVerifier:
@@ -71,6 +74,7 @@ class LocalIndependentVerifier:
         rollout_id: str,
         trace_id: str = "",
     ) -> IndependentVerificationResult:
+        total_started = time.monotonic()
         source = Path(candidate_workspace).resolve()
         root = Path(bundle_root).resolve()
         validity = verify_protected_bundle(root, bundle)
@@ -92,11 +96,13 @@ class LocalIndependentVerifier:
         with tempfile.TemporaryDirectory(
             prefix=f"krelcode-verifier-{rollout_id}-"
         ) as raw:
+            setup_started = time.monotonic()
             verification_root = Path(raw) / "workspace"
             _copy_workspace(source, verification_root)
             overlay_checks = materialize_protected_assets(
                 root, bundle, verification_root)
             validity = _append_validity_checks(validity, overlay_checks)
+            setup_ms = _elapsed_ms(setup_started)
             if not validity.admissible:
                 return IndependentVerificationResult(
                     passed=False,
@@ -109,7 +115,10 @@ class LocalIndependentVerifier:
                         validity=validity,
                     ),
                     reason=validity.reason,
+                    setup_ms=setup_ms,
+                    execution_ms=_elapsed_ms(total_started),
                 )
+            execution_started = time.monotonic()
             command_results: list[Mapping[str, object]] = []
             passed = True
             for command in commands:
@@ -129,8 +138,15 @@ class LocalIndependentVerifier:
                 exit_codes=tuple(
                     int(str(item.get("exit_code", 0)))
                     for item in command_results),
+                raw_logs={
+                    str(item["command"]): (
+                        str(item.get("stdout", ""))
+                        + str(item.get("stderr", ""))
+                    )
+                    for item in command_results
+                },
+                command_results=tuple(command_results),
                 validity=validity,
-                metadata={"command_results": command_results},
             )
             return IndependentVerificationResult(
                 passed=passed,
@@ -138,6 +154,8 @@ class LocalIndependentVerifier:
                 evidence=evidence,
                 reason="" if passed else "independent verification command failed",
                 command_results=tuple(command_results),
+                setup_ms=setup_ms,
+                execution_ms=_elapsed_ms(execution_started),
             )
 
 
@@ -456,6 +474,10 @@ def _make_read_only(path: Path) -> None:
             os.chmod(item, 0o555 if item.is_dir() else 0o444)
         except OSError:
             continue
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, int((time.monotonic() - started) * 1000))
 
 
 def _append_validity_checks(

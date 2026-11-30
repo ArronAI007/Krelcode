@@ -57,6 +57,9 @@ __all__ = [
     "CanaryEvaluator",
     "EvaluationRunManifest",
     "EvaluationImprovementLoop",
+    "ExperimentArmMetrics",
+    "ExperimentComparator",
+    "ExperimentComparison",
     "FailureClusterer",
     "FailureSample",
     "HarnessPatchPlanner",
@@ -225,6 +228,13 @@ def __getattr__(name: str) -> Any:
         from . import improvement_loop
 
         return getattr(improvement_loop, name)
+    if name in {
+        "ExperimentArmMetrics", "ExperimentComparator",
+        "ExperimentComparison",
+    }:
+        from . import experiment_comparison
+
+        return getattr(experiment_comparison, name)
     if name in {
         "BehaviorReportSummary", "DEFAULT_BEHAVIOR_REPORT_PATH",
         "aggregate_behavior_report_files", "load_behavior_report",

@@ -38,6 +38,8 @@ def aggregate_behavior_reports(
         "external_state_resources", "external_state_policy_digest",
         "evaluation_bundle_digest", "evaluation_implementation_hash",
         "evaluation_policy_digest", "scorer_registry_hash",
+        "experiment_arm", "ablation_dimension", "paired_case_id",
+        "environment_policy_hash", "provider_execution_hash",
         "prompt_release_hash", "prompt_profile", "prompt_profile_hash",
         "profile_calibration_id", "profile_calibration_hash",
         "profile_calibration_status", "profile_calibration_reason",

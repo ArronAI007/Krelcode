@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import AsyncIterator, Callable, Mapping, Sequence, cast
 
 from ..agent.context.attachments import ContextAttachmentKind, attachment_id
 from ..agent.context.compression import ContextManager
@@ -27,8 +28,18 @@ from ..agent.usage import UsageTracker
 from ..agent.context.working_context import WorkingContextStore
 from ..bootstrap.composition.tools import default_tools
 from ..core.events import EventBus
+from ..core.messages import Message
 from ..core.redact import SecretRedactor
-from ..llm.base import LLMProvider
+from ..contracts.rollout import ModelExecutionMetrics
+from ..llm.base import (
+    EvidenceChannel,
+    LLMEvent,
+    LLMProvider,
+    PreparedLLMRequest,
+    StreamFinished,
+    ToolSpec,
+    supports_keyword_argument,
+)
 from ..safety.policy import SandboxPolicy
 from ..safety.sandbox import ExecutionSandbox
 from ..session.lifecycle import SessionLifecycle
@@ -42,6 +53,154 @@ from .behavior_models import (
     WorkspaceDiff,
     _IGNORED_WORKSPACE_PARTS,
 )
+
+
+class ObservedLLMProvider:
+    """Measure provider behavior without entering the Agent Context."""
+
+    def __init__(self, inner: LLMProvider) -> None:
+        self.inner = inner
+        self.name = str(getattr(inner, "name", type(inner).__name__))
+        self.model = str(getattr(inner, "model", "") or "")
+        self.capabilities = inner.capabilities
+        self._calls = 0
+        self._queue_ms = 0
+        self._ttft_ms = 0
+        self._latency_ms = 0
+        self._input = 0
+        self._output = 0
+        self._cache_read = 0
+        self._cache_creation = 0
+        self._retries = 0
+        self._rate_limits = 0
+
+    @property
+    def api_key(self) -> object:
+        return getattr(self.inner, "api_key", None)
+
+    @property
+    def supports_prepared_requests(self) -> bool:
+        declared = getattr(self.inner, "supports_prepared_requests", None)
+        if declared is not None:
+            return bool(declared)
+        return bool(
+            callable(getattr(self.inner, "prepare_request", None))
+            and callable(getattr(self.inner, "stream_prepared", None))
+        )
+
+    def __getattr__(self, name: str) -> object:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.inner, name)
+
+    def prepare_request(
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[ToolSpec] | None = None,
+        *,
+        evidence: EvidenceChannel | None = None,
+    ) -> PreparedLLMRequest:
+        if not self.supports_prepared_requests:
+            raise TypeError(f"provider {self.name} 不支持 prepared requests")
+        prepare = getattr(self.inner, "prepare_request", None)
+        if not callable(prepare):
+            raise TypeError(f"provider {self.name} 不支持 prepared requests")
+        if evidence is not None and supports_keyword_argument(
+            prepare, "evidence"
+        ):
+            return cast(PreparedLLMRequest, prepare(
+                messages, tools, evidence=evidence))
+        return cast(PreparedLLMRequest, prepare(messages, tools))
+
+    async def stream(
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[ToolSpec] | None = None,
+        *,
+        evidence: EvidenceChannel | None = None,
+    ) -> AsyncIterator[LLMEvent]:
+        if evidence is not None and supports_keyword_argument(
+            self.inner.stream, "evidence"
+        ):
+            stream = self.inner.stream(messages, tools, evidence=evidence)
+        else:
+            stream = self.inner.stream(messages, tools)
+        async for event in self._observe(stream):
+            yield event
+
+    async def stream_prepared(
+        self,
+        prepared: PreparedLLMRequest,
+    ) -> AsyncIterator[LLMEvent]:
+        stream = getattr(self.inner, "stream_prepared", None)
+        if not callable(stream):
+            raise TypeError(f"provider {self.name} 不支持 prepared requests")
+        async for event in self._observe(stream(prepared)):
+            yield event
+
+    def metrics(self) -> ModelExecutionMetrics:
+        return ModelExecutionMetrics(
+            provider=self.name,
+            model=self.model,
+            provider_version=str(getattr(self.inner, "version", "") or ""),
+            region=str(getattr(self.inner, "region", "") or ""),
+            replica=str(getattr(self.inner, "replica", "") or ""),
+            route=str(getattr(self.inner, "route", "") or ""),
+            calls=self._calls,
+            queue_ms=self._queue_ms,
+            ttft_ms_total=self._ttft_ms,
+            latency_ms_total=self._latency_ms,
+            input_tokens=self._input,
+            output_tokens=self._output,
+            cache_read=self._cache_read,
+            cache_creation=self._cache_creation,
+            retries=self._retries,
+            rate_limit_events=self._rate_limits,
+            degraded=bool(self._retries or self._rate_limits),
+        )
+
+    async def _observe(
+        self,
+        stream: AsyncIterator[LLMEvent],
+    ) -> AsyncIterator[LLMEvent]:
+        started = time.monotonic()
+        first_at = 0.0
+        usage: Mapping[str, int] = {}
+        retry_before = int(getattr(self.inner, "retry_count", 0) or 0)
+        failed = False
+        try:
+            async for event in stream:
+                if not first_at:
+                    first_at = time.monotonic()
+                if isinstance(event, StreamFinished):
+                    usage = dict(event.usage)
+                yield event
+        except Exception as exc:
+            failed = True
+            status = int(getattr(exc, "status", 0) or 0)
+            if status == 429 or "rate limit" in str(exc).lower():
+                self._rate_limits += 1
+            raise
+        finally:
+            finished = time.monotonic()
+            self._calls += 1
+            self._ttft_ms += _elapsed_ms(started, first_at or finished)
+            self._latency_ms += _elapsed_ms(started, finished)
+            self._input += int(usage.get("input_tokens", 0) or 0)
+            self._output += int(usage.get("output_tokens", 0) or 0)
+            self._cache_read += int(usage.get("cache_read", 0) or 0)
+            self._cache_creation += int(
+                usage.get("cache_creation", 0) or 0)
+            retry_after = int(getattr(self.inner, "retry_count", 0) or 0)
+            self._retries += max(0, retry_after - retry_before)
+            queue_ms = int(getattr(self.inner, "last_queue_ms", 0) or 0)
+            self._queue_ms += max(0, queue_ms)
+            if failed and not self._rate_limits:
+                self._retries += 0
+
+
+def _elapsed_ms(started: float, ended: float) -> int:
+    return max(0, int((ended - started) * 1000))
 
 
 class BehaviorSession:
@@ -60,7 +219,8 @@ class BehaviorSession:
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.home = Path(home).resolve()
-        self.provider = provider
+        self.raw_provider = provider
+        self.provider = ObservedLLMProvider(provider)
         self.max_steps = max(1, int(max_steps))
         self.context_max_tokens = max(4_000, int(context_max_tokens))
         self.keep_recent = max(2, int(keep_recent))
@@ -75,6 +235,9 @@ class BehaviorSession:
             self.redactor.add(key)
         self._initial_hashes: dict[str, str] = {}
         self._turn_counter = 0
+
+    def provider_metrics(self) -> ModelExecutionMetrics:
+        return self.provider.metrics()
 
     async def build(self, memory_entries: Sequence[MemorySeed] = ()) -> None:
         self.memory_store = MemoryStore(

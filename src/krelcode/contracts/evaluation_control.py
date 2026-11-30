@@ -108,6 +108,11 @@ class EvaluationRunManifest:
     evaluation_bundle_digest: str = ""
     evaluation_implementation_hash: str = ""
     evaluation_policy_digest: str = ""
+    experiment_arm: str = ""
+    ablation_dimension: str = ""
+    paired_case_id: str = ""
+    environment_policy_hash: str = ""
+    provider_execution_hash: str = ""
     max_concurrency: int = 1
     scorer_registry_hash: str = ""
     budget: Mapping[str, object] = field(default_factory=dict)
@@ -155,6 +160,11 @@ class EvaluationRunManifest:
             "evaluation_bundle_digest",
             "evaluation_implementation_hash",
             "evaluation_policy_digest",
+            "experiment_arm",
+            "ablation_dimension",
+            "paired_case_id",
+            "environment_policy_hash",
+            "provider_execution_hash",
             "scorer_registry_hash",
         ):
             object.__setattr__(
@@ -249,6 +259,11 @@ class EvaluationRunManifest:
             "evaluation_implementation_hash": (
                 self.evaluation_implementation_hash),
             "evaluation_policy_digest": self.evaluation_policy_digest,
+            "experiment_arm": self.experiment_arm,
+            "ablation_dimension": self.ablation_dimension,
+            "paired_case_id": self.paired_case_id,
+            "environment_policy_hash": self.environment_policy_hash,
+            "provider_execution_hash": self.provider_execution_hash,
             "max_concurrency": self.max_concurrency,
             "scorer_registry_hash": self.scorer_registry_hash,
             "budget": dict(self.budget),

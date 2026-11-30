@@ -266,9 +266,15 @@ class EvaluationEvidenceBundle:
     exit_codes: tuple[int, ...] = ()
     log_refs: tuple[str, ...] = ()
     artifact_ids: tuple[str, ...] = ()
+    screenshots: tuple[str, ...] = ()
+    raw_logs: Mapping[str, str] = field(default_factory=dict)
+    command_results: tuple[Mapping[str, object], ...] = ()
     file_diff: Mapping[str, object] = field(default_factory=dict)
     scorer_inputs: Mapping[str, object] = field(default_factory=dict)
     scorer_outputs: Mapping[str, object] = field(default_factory=dict)
+    environment_metrics: Mapping[str, object] = field(default_factory=dict)
+    model_metrics: Mapping[str, object] = field(default_factory=dict)
+    timings: Mapping[str, object] = field(default_factory=dict)
     validity: EvaluationValidityGateResult | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -280,12 +286,26 @@ class EvaluationEvidenceBundle:
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         for name in (
-            "commands", "log_refs", "artifact_ids",
+            "commands", "log_refs", "artifact_ids", "screenshots",
         ):
             object.__setattr__(
                 self, name, tuple(str(item) for item in getattr(self, name)))
         object.__setattr__(
             self, "exit_codes", tuple(int(item) for item in self.exit_codes))
+        object.__setattr__(
+            self,
+            "raw_logs",
+            MappingProxyType(dict(self.raw_logs)),
+        )
+        object.__setattr__(
+            self,
+            "command_results",
+            tuple(
+                MappingProxyType(dict(item))
+                for item in self.command_results
+                if isinstance(item, Mapping)
+            ),
+        )
         object.__setattr__(
             self, "file_diff", MappingProxyType(dict(self.file_diff)))
         object.__setattr__(
@@ -294,6 +314,21 @@ class EvaluationEvidenceBundle:
         object.__setattr__(
             self, "scorer_outputs",
             MappingProxyType(dict(self.scorer_outputs)))
+        object.__setattr__(
+            self,
+            "environment_metrics",
+            MappingProxyType(dict(self.environment_metrics)),
+        )
+        object.__setattr__(
+            self,
+            "model_metrics",
+            MappingProxyType(dict(self.model_metrics)),
+        )
+        object.__setattr__(
+            self,
+            "timings",
+            MappingProxyType(dict(self.timings)),
+        )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -308,9 +343,17 @@ class EvaluationEvidenceBundle:
             "exit_codes": list(self.exit_codes),
             "log_refs": list(self.log_refs),
             "artifact_ids": list(self.artifact_ids),
+            "screenshots": list(self.screenshots),
+            "raw_logs": dict(self.raw_logs),
+            "command_results": [
+                dict(item) for item in self.command_results
+            ],
             "file_diff": dict(self.file_diff),
             "scorer_inputs": dict(self.scorer_inputs),
             "scorer_outputs": dict(self.scorer_outputs),
+            "environment_metrics": dict(self.environment_metrics),
+            "model_metrics": dict(self.model_metrics),
+            "timings": dict(self.timings),
             "validity": (
                 self.validity.to_dict()
                 if self.validity is not None else None

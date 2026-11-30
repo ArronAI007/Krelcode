@@ -4,9 +4,9 @@ from .application import AcceptanceContract, ApplicationRequest, ApplicationRequ
 from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
 from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, ExternalStateResetPort, ExternalStateResetResult
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
-from .evaluation_bundle import EvaluationValidityGateResult, EvaluationValidityStatus, ProtectedEvaluationAsset, ProtectedEvaluationBundle
+from .evaluation_bundle import EvaluationEvidenceBundle, EvaluationSignal, EvaluationSignalBundle, EvaluationValidityGateResult, EvaluationValidityStatus, ProtectedEvaluationAsset, ProtectedEvaluationBundle
 from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
-from .rollout import FailureAttribution, RolloutEnvironmentInfo, RolloutStatus, RolloutTimings
+from .rollout import FailureAttribution, ModelExecutionMetrics, RolloutEnvironmentInfo, RolloutFailureInfo, RolloutFailureStage, RolloutStatus, RolloutTimings
 from .approvals import ActionApprovalRequest, ActionPreview, ActionVerification, ApprovalGrant, ApprovalScope, ApprovalValidation, VerificationStatus, arguments_digest, canonical_approval_digest
 from .asset import AssetDeletionMode, AssetDeletionPlan, AssetDeletionResult, AssetEnvelope, AssetRetention, AssetScope, AssetSensitivity, AssetStatus, AssetTombstone
 from .agent import AGENT_CONTRACT_SCHEMA_VERSION, AgentContract, AgentContractFactory, DeliverableContract, DeliverableKind, DeliverableRequirement, InputContract, InputKind, InputRequirement
@@ -640,6 +640,9 @@ __all__ = [
     "RolloutEnvironmentInfo",
     "RolloutStatus",
     "RolloutTimings",
+    "ModelExecutionMetrics",
+    "RolloutFailureInfo",
+    "RolloutFailureStage",
     "EnvironmentTemplateManifest",
     "EnvironmentTemplateRegistryPort",
     "EnvironmentTemplateStatus",
@@ -651,6 +654,9 @@ __all__ = [
     "EvaluationValidityStatus",
     "ProtectedEvaluationAsset",
     "ProtectedEvaluationBundle",
+    "EvaluationEvidenceBundle",
+    "EvaluationSignal",
+    "EvaluationSignalBundle",
     "RecoveryDecision",
     "RecoveryStrategy",
     "Repairability",

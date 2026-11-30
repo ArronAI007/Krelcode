@@ -20,6 +20,7 @@ from ..core.events import (
 from ..core.messages import ToolCall
 from ..contracts.rollout import (
     FailureAttribution,
+    RolloutFailureInfo,
     RolloutEnvironmentInfo,
     RolloutStatus,
     RolloutTimings,
@@ -256,6 +257,9 @@ class BehaviorTrialResult:
     timings: RolloutTimings = field(default_factory=RolloutTimings)
     evaluation_integrity: Mapping[str, object] = field(default_factory=dict)
     evaluation_signals: Mapping[str, object] = field(default_factory=dict)
+    model_execution: Mapping[str, object] = field(default_factory=dict)
+    evaluation_evidence: Mapping[str, object] = field(default_factory=dict)
+    failure_info: RolloutFailureInfo | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -295,6 +299,27 @@ class BehaviorTrialResult:
             "evaluation_signals",
             MappingProxyType(dict(self.evaluation_signals)),
         )
+        object.__setattr__(
+            self,
+            "model_execution",
+            MappingProxyType(dict(self.model_execution)),
+        )
+        object.__setattr__(
+            self,
+            "evaluation_evidence",
+            MappingProxyType(dict(self.evaluation_evidence)),
+        )
+        if self.failure_info is not None and not isinstance(
+            self.failure_info, RolloutFailureInfo
+        ):
+            object.__setattr__(
+                self,
+                "failure_info",
+                RolloutFailureInfo(
+                    **dict(self.failure_info)
+                    if isinstance(self.failure_info, Mapping) else {},
+                ),
+            )
 
     @property
     def valid_for_evaluation(self) -> bool:
@@ -331,6 +356,12 @@ class BehaviorTrialResult:
             "timings": self.timings.to_dict(),
             "evaluation_integrity": dict(self.evaluation_integrity),
             "evaluation_signals": dict(self.evaluation_signals),
+            "model_execution": dict(self.model_execution),
+            "evaluation_evidence": dict(self.evaluation_evidence),
+            "failure_info": (
+                self.failure_info.to_dict()
+                if self.failure_info is not None else None
+            ),
         }
         if include_content:
             payload["answer"] = self.answer
@@ -361,6 +392,17 @@ class BehaviorReport:
                 if item.cost_usd is not None
             ]
             durations = [max(0, int(item.duration_ms)) for item in valid]
+            model_calls = sum(
+                int(str(item.model_execution.get("calls", 0) or 0))
+                for item in valid)
+            model_latency = sum(
+                int(str(item.model_execution.get(
+                    "latency_ms_total", 0) or 0))
+                for item in valid)
+            model_ttft = sum(
+                int(str(item.model_execution.get(
+                    "ttft_ms_total", 0) or 0))
+                for item in valid)
             pass_rate = (passed / len(valid)) if valid else 0.0
             confidence_low, confidence_high = _wilson_interval(
                 passed, len(valid))
@@ -411,6 +453,18 @@ class BehaviorReport:
                     int(item.usage.get("output_tokens", 0) or 0)
                     for item in valid),
                 "cost_usd": round(sum(costs), 6) if costs else None,
+                "model_calls": model_calls,
+                "average_model_latency_ms": (
+                    model_latency / model_calls if model_calls else 0.0),
+                "average_model_ttft_ms": (
+                    model_ttft / model_calls if model_calls else 0.0),
+                "provider_retries": sum(
+                    int(str(item.model_execution.get("retries", 0) or 0))
+                    for item in valid),
+                "rate_limit_events": sum(
+                    int(str(item.model_execution.get(
+                        "rate_limit_events", 0) or 0))
+                    for item in valid),
             }
         return summary
 
@@ -480,6 +534,17 @@ class BehaviorReport:
         ci_low, ci_high = _wilson_interval(
             passed_valid_trials, len(valid_results))
         duration_seconds = self.duration_ms / 1000.0
+        model_calls = sum(
+            int(str(item.model_execution.get("calls", 0) or 0))
+            for item in valid_results)
+        model_latency = sum(
+            int(str(item.model_execution.get(
+                "latency_ms_total", 0) or 0))
+            for item in valid_results)
+        model_ttft = sum(
+            int(str(item.model_execution.get(
+                "ttft_ms_total", 0) or 0))
+            for item in valid_results)
         return {
             "schema_version": self.schema_version,
             "kind": "live_model_behavior",
@@ -540,6 +605,21 @@ class BehaviorReport:
                     tool_failures / tool_calls if tool_calls else 0.0),
                 "p50_trial_duration_ms": _percentile(durations, 50),
                 "p95_trial_duration_ms": _percentile(durations, 95),
+                "model_calls": model_calls,
+                "average_model_latency_ms": (
+                    model_latency / model_calls if model_calls else 0.0),
+                "average_model_ttft_ms": (
+                    model_ttft / model_calls if model_calls else 0.0),
+                "provider_retries": sum(
+                    int(str(item.model_execution.get("retries", 0) or 0))
+                    for item in valid_results),
+                "rate_limit_events": sum(
+                    int(str(item.model_execution.get(
+                        "rate_limit_events", 0) or 0))
+                    for item in valid_results),
+                "degraded_model_rollouts": sum(
+                    1 for item in valid_results
+                    if item.model_execution.get("degraded") is True),
                 "input_tokens": sum(
                     int(item.usage.get("input_tokens", 0) or 0)
                     for item in self.results),
@@ -807,6 +887,20 @@ def _behavior_report_from_mapping(payload: Mapping[str, object]) -> BehaviorRepo
             evaluation_signals=_report_mapping(
                 item.get("evaluation_signals", {}),
                 "evaluation_signals",
+            ),
+            model_execution=_report_mapping(
+                item.get("model_execution", {}),
+                "model_execution",
+            ),
+            evaluation_evidence=_report_mapping(
+                item.get("evaluation_evidence", {}),
+                "evaluation_evidence",
+            ),
+            failure_info=(
+                RolloutFailureInfo(**dict(raw_failure))
+                if isinstance(
+                    (raw_failure := item.get("failure_info")), Mapping)
+                else None
             ),
         ))
     if any(not result.case_id for result in results):
