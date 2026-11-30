@@ -89,6 +89,9 @@ class TaskStateControlMixin:
             updated_at=time.time(),
         )
         self._states[task_id] = updated
+        register = getattr(self, "register_checkpoint_object", None)
+        if callable(register):
+            register(checkpoint, updated)
         self._persist()
         return updated
 

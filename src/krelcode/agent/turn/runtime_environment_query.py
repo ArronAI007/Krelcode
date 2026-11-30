@@ -928,6 +928,28 @@ class EnvironmentQueryMixin:
                         else ""),
                 },
             ))
+            manifest_id = str(
+                getattr(completion, "workspace_manifest_id", "") or "")
+            if manifest_id:
+                put_resource(ResourceRef(
+                    ref_id="",
+                    kind=ResourceKind.EVIDENCE,
+                    stable_id=manifest_id,
+                    uri=str(
+                        getattr(
+                            completion, "workspace_manifest_path", "") or ""),
+                    task_id=lease.task_id,
+                    tenant_id=workspace.tenant_id,
+                    owner_principal_id=workspace.owner_principal_id,
+                    storage_backend="workspace_manifest",
+                    content_type="application/json",
+                    retention=workspace.retention,
+                    metadata={
+                        "evidence_type": "workspace_manifest",
+                        "environment_id": str(
+                            getattr(completion, "environment_id", "")),
+                    },
+                ))
             artifacts = getattr(completion, "artifacts", ())
             for artifact in artifacts:
                 artifact_id = str(

@@ -17,6 +17,15 @@ from ..contracts.asset import (
     AssetScope,
     AssetSensitivity,
 )
+from ..contracts.state_objects import (
+    StateConsistencyClass,
+    StateObjectKind,
+    StateObjectManifest,
+    StateObjectStatus,
+    StateScope,
+    StorageCapabilities,
+)
+from ..contracts.architecture import ResourceKind, ResourceRef
 
 MAX_ENTRY_CHARS = 2_000
 MAX_ENTRIES = 200
@@ -655,3 +664,75 @@ def memory_asset_allowed(
         )),
     )
     return allowed
+
+
+def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
+    asset = entry.asset
+    return StateObjectManifest(
+        object_id=entry.id,
+        object_kind=StateObjectKind.MEMORY,
+        scope=_memory_state_scope(entry.scope),
+        tenant_id=str(asset.tenant_id if asset is not None else ""),
+        principal_id=str(asset.user_id if asset is not None else ""),
+        project_id=str(asset.project_id if asset is not None else ""),
+        session_id=str(asset.session_id if asset is not None else ""),
+        owner=str(asset.owner if asset is not None else ""),
+        source=entry.source,
+        version=str(entry.revision),
+        digest=str(asset.content_digest if asset is not None else ""),
+        status=StateObjectStatus.ACTIVE,
+        sensitivity=str(
+            asset.sensitivity if asset is not None else "internal"),
+        retention=str(asset.retention if asset is not None else ""),
+        consistency_class=StateConsistencyClass.OBJECT_VERSIONED,
+        physical_backend="memory_store",
+        resource_ref=ResourceRef(
+            ref_id="",
+            kind=ResourceKind.MEMORY,
+            stable_id=entry.id,
+            version=str(entry.revision),
+            digest=str(asset.content_digest if asset is not None else ""),
+            uri=f"memory:{entry.id}",
+            tenant_id=str(asset.tenant_id if asset is not None else ""),
+            owner_principal_id=str(
+                asset.user_id if asset is not None else ""),
+            storage_backend="memory_store",
+        ),
+        derived_from=(
+            asset.derived_from if asset is not None else ()),
+        metadata={
+            "memory_type": (
+                entry.memory_type.value
+                if hasattr(entry.memory_type, "value")
+                else str(entry.memory_type)
+            ),
+            "memory_class": (
+                entry.memory_class.value
+                if hasattr(entry.memory_class, "value")
+                else str(entry.memory_class)
+            ),
+            "confidence": entry.confidence,
+        },
+    )
+
+
+def memory_storage_capabilities() -> StorageCapabilities:
+    return StorageCapabilities(
+        backend="local-memory",
+        append_only=True,
+        object_versioning=True,
+        full_text_search=True,
+        vector_search=False,
+        graph_relations=False,
+        snapshot=True,
+        atomic_delete=True,
+        consistency_model="optimistic_revision",
+    )
+
+
+def _memory_state_scope(scope: MemoryScope | str) -> StateScope:
+    return {
+        MemoryScope.SESSION: StateScope.SESSION,
+        MemoryScope.USER: StateScope.USER,
+        MemoryScope.PROJECT: StateScope.PROJECT,
+    }.get(MemoryScope(scope), StateScope.TENANT)

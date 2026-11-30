@@ -1,0 +1,243 @@
+"""Unified state manifests, consistency and project semantic graph tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from krelcode.contracts.asset import AssetEnvelope, AssetScope
+from krelcode.contracts.knowledge import (
+    KnowledgeChunk,
+    KnowledgeDocument,
+    KnowledgeScope,
+    KnowledgeVersion,
+    knowledge_chunk_state_object,
+    knowledge_document_state_object,
+)
+from krelcode.contracts.state_objects import (
+    CrossStoreCommitPlan,
+    DeletionMode,
+    ProjectSemanticEntity,
+    ProjectSemanticRelation,
+    SemanticEntityType,
+    SemanticRelationType,
+    StateConsistencyClass,
+    StateObjectKind,
+    StateObjectManifest,
+    StateScope,
+    StorageCapabilities,
+)
+from krelcode.knowledge.adapters import (
+    LocalDeterministicVectorIndex,
+    LocalHybridSearchAdapter,
+)
+from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
+from krelcode.session.memory_models import (
+    MemoryEntry,
+    MemoryKind,
+    MemoryScope,
+    memory_entry_state_object,
+)
+from krelcode.storage.project_semantics import LocalProjectSemanticGraph
+from krelcode.storage.state_objects import LocalStateObjectCatalog
+
+
+def _manifest(
+    object_id: str,
+    kind: StateObjectKind,
+    *,
+    derived_from: tuple[str, ...] = (),
+) -> StateObjectManifest:
+    return StateObjectManifest(
+        object_id=object_id,
+        object_kind=kind,
+        scope=StateScope.TASK,
+        task_id="task-1",
+        source="test",
+        version="1",
+        digest=f"digest-{object_id}",
+        consistency_class=StateConsistencyClass.OBJECT_VERSIONED,
+        physical_backend="test",
+        derived_from=derived_from,
+    )
+
+
+def test_state_object_manifest_and_storage_capabilities(tmp_path: Path) -> None:
+    manifest = _manifest("workspace-1", StateObjectKind.WORKSPACE)
+    capability = StorageCapabilities(
+        backend="workspace-store",
+        object_versioning=True,
+        snapshot=True,
+        consistency_model="optimistic_generation",
+    )
+
+    assert manifest.manifest_digest
+    assert manifest.to_dict()["scope"] == "task"
+    assert capability.to_dict()["object_versioning"] is True
+
+
+def test_state_object_catalog_marks_derived_objects_stale_and_deletes_tree(
+    tmp_path: Path,
+) -> None:
+    catalog = LocalStateObjectCatalog(tmp_path / "objects.json")
+    catalog.put(_manifest("document", StateObjectKind.KNOWLEDGE_DOCUMENT))
+    catalog.put(_manifest(
+        "chunk", StateObjectKind.KNOWLEDGE_CHUNK,
+        derived_from=("document",),
+    ))
+    catalog.put(_manifest(
+        "summary", StateObjectKind.CONTEXT_SUMMARY,
+        derived_from=("chunk",),
+    ))
+    catalog.add_derivation("document", "chunk")
+    catalog.add_derivation("chunk", "summary")
+
+    stale = catalog.mark_derived_stale("document")
+    assert stale == ("document", "chunk", "summary")
+    assert catalog.get("summary").status.value == "stale"  # type: ignore[union-attr]
+
+    plan = catalog.delete(
+        "document",
+        mode=DeletionMode.QUARANTINE,
+        reason="source revoked",
+    )
+    assert "chunk" in plan.affected_object_ids
+    assert "summary" in plan.derived_indexes
+    assert catalog.get("chunk").status.value == "quarantined"  # type: ignore[union-attr]
+
+
+def test_cross_store_commit_compensates_and_invalidates() -> None:
+    coordinator = LocalCrossStoreCommitCoordinator()
+    events: list[str] = []
+    plan = CrossStoreCommitPlan(
+        plan_id="",
+        atomic_components=("task_state", "workspace"),
+        eventual_components=("vector_index",),
+        compensation_components=("task_state", "workspace"),
+        derived_invalidation=("repo_map",),
+    )
+
+    result = coordinator.commit(
+        plan,
+        atomic_operations={
+            "task_state": lambda: events.append("task_state"),
+            "workspace": lambda: (_ for _ in ()).throw(
+                RuntimeError("workspace write failed")),
+        },
+        compensations={
+            "task_state": lambda: events.append("compensate_task_state"),
+            "workspace": lambda: events.append("compensate_workspace"),
+        },
+        invalidate=lambda object_id: events.append(f"stale:{object_id}"),
+    )
+
+    assert not result.committed
+    assert result.compensated_components == ("task_state",)
+    assert "compensate_task_state" in events
+
+
+def test_project_semantic_graph_neighbors_and_impact(tmp_path: Path) -> None:
+    graph = LocalProjectSemanticGraph(tmp_path / "semantic.json")
+    for entity in (
+        ProjectSemanticEntity(
+            entity_id="service",
+            entity_type=SemanticEntityType.SERVICE,
+            name="payment-service",
+            project_id="project-1",
+        ),
+        ProjectSemanticEntity(
+            entity_id="module",
+            entity_type=SemanticEntityType.MODULE,
+            name="payment",
+            project_id="project-1",
+        ),
+        ProjectSemanticEntity(
+            entity_id="test",
+            entity_type=SemanticEntityType.TEST,
+            name="payment-test",
+            project_id="project-1",
+        ),
+    ):
+        graph.upsert_entity(entity)
+    graph.upsert_relation(ProjectSemanticRelation(
+        relation_id="rel-1",
+        relation_type=SemanticRelationType.AFFECTS,
+        source_entity_id="service",
+        target_entity_id="module",
+    ))
+    graph.upsert_relation(ProjectSemanticRelation(
+        relation_id="rel-2",
+        relation_type=SemanticRelationType.VERIFIES,
+        source_entity_id="test",
+        target_entity_id="module",
+    ))
+
+    assert [item.entity_id for item in graph.neighbors("service")] == [
+        "module"
+    ]
+    assert [item.entity_id for item in graph.impact("module")] == ["service"]
+
+
+def test_local_vector_and_hybrid_search_adapters() -> None:
+    vector = LocalDeterministicVectorIndex()
+    vector.upsert(
+        "doc-1",
+        "payment service timeout retry",
+        {"project_id": "p1"},
+    )
+    vector.upsert(
+        "doc-2",
+        "unrelated documentation",
+        {"project_id": "p1"},
+    )
+    hybrid = LocalHybridSearchAdapter(
+        lexical_search=lambda query, filters, limit: ({
+            "object_id": "doc-2",
+            "text": "unrelated documentation",
+        },),
+        vector_index=vector,
+    )
+
+    hits = hybrid.search("payment timeout", limit=2)
+    assert {item["object_id"] for item in hits} == {"doc-1", "doc-2"}
+    assert vector.search("payment", filters={"project_id": "p2"}) == ()
+
+
+def test_memory_and_knowledge_manifests_share_scope_metadata() -> None:
+    memory = MemoryEntry(
+        id="memory-1",
+        text="Use pytest",
+        created_at="2026-01-01T00:00:00+00:00",
+        scope=MemoryScope.PROJECT,
+        kind=MemoryKind.FACT,
+        source="test",
+        metadata={
+            "tenant_id": "tenant-1",
+            "project_id": "project-1",
+        },
+    )
+    document = KnowledgeDocument(
+        document_id="doc-1",
+        source_id="source-1",
+        scope=KnowledgeScope.PROJECT,
+        title="Runbook",
+        uri="file:///runbook.md",
+        content="# Runbook",
+        version=KnowledgeVersion(version="1"),
+        metadata={
+            "tenant_id": "tenant-1",
+            "project_id": "project-1",
+        },
+    )
+    chunk = KnowledgeChunk(
+        chunk_id="chunk-1",
+        document_id="doc-1",
+        content="Runbook",
+    )
+
+    memory_manifest = memory_entry_state_object(memory)
+    document_manifest = knowledge_document_state_object(document)
+    chunk_manifest = knowledge_chunk_state_object(chunk, document)
+
+    assert memory_manifest.scope is StateScope.PROJECT
+    assert document_manifest.object_kind is StateObjectKind.KNOWLEDGE_DOCUMENT
+    assert chunk_manifest.derived_from == ("doc-1",)

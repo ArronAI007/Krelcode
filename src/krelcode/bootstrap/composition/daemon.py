@@ -48,6 +48,12 @@ from ...storage.environment_template_store import (
 )
 from ...storage.dependency_delta_store import LocalDependencyDeltaStore
 from ...storage.data_plane import LocalDataPlaneCatalog
+from ...storage.state_objects import LocalStateObjectCatalog
+from ...storage.project_semantics import LocalProjectSemanticGraph
+from ...contracts.state_objects import StorageCapabilities
+from ...session.memory_models import memory_storage_capabilities
+from ...session.memory_models import memory_entry_state_object, MAX_ENTRIES
+from ...contracts.knowledge import knowledge_storage_capabilities
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
@@ -424,6 +430,74 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "data-plane" / "resources.json"
     )
+    state_object_catalog = LocalStateObjectCatalog(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "state-objects" / "catalog.json"
+    )
+    for capability in (
+        StorageCapabilities(
+            backend="task_state_store",
+            transactional=True,
+            append_only=True,
+            object_versioning=True,
+            snapshot=True,
+            consistency_model="cas",
+        ),
+        StorageCapabilities(
+            backend="workspace_store",
+            object_versioning=True,
+            snapshot=True,
+            consistency_model="optimistic_generation",
+        ),
+        StorageCapabilities(
+            backend="artifact_store",
+            object_versioning=True,
+            snapshot=True,
+            atomic_delete=True,
+            consistency_model="content_addressed",
+        ),
+        memory_storage_capabilities(),
+        knowledge_storage_capabilities(),
+        StorageCapabilities(
+            backend="project_semantic_graph",
+            graph_relations=True,
+            object_versioning=True,
+            snapshot=True,
+            atomic_delete=True,
+            consistency_model="graph_transaction",
+        ),
+        StorageCapabilities(
+            backend="workspace_manifest",
+            object_versioning=True,
+            snapshot=True,
+            atomic_delete=True,
+            consistency_model="content_addressed",
+        ),
+    ):
+        state_object_catalog.register_capabilities(capability)
+    agent_runtime.state_object_catalog = state_object_catalog
+    memory_service = getattr(
+        loop.services.core.tool_context.services, "memory", None)
+    list_memory = getattr(memory_service, "list", None)
+    if callable(list_memory):
+        for entry in list_memory(limit=MAX_ENTRIES):
+            state_object_catalog.put(memory_entry_state_object(entry))
+    knowledge_service = getattr(
+        loop.services.core.tool_context.services,
+        "knowledge_retriever",
+        None,
+    )
+    if knowledge_service is not None:
+        knowledge_service.state_object_catalog = state_object_catalog
+        refresh = getattr(knowledge_service, "refresh", None)
+        if callable(refresh):
+            refresh()
+    agent_runtime.project_semantic_graph = LocalProjectSemanticGraph(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "semantics" / "project-graph.json",
+        state_object_catalog=state_object_catalog,
+    )
+    setattr(task_runtime, "state_object_catalog", state_object_catalog)
     environment_pool.workspace_store = agent_runtime.workspace_store
     environment_pool.require_workspace_ownership = True
     environment_pool.dependency_delta_store = LocalDependencyDeltaStore(

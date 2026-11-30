@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import tempfile
 import time
@@ -16,9 +17,10 @@ import uuid
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Mapping, Optional, cast
 
 from krelcode.contracts.runtime import (
+    RuntimeCheckpointRef,
     RuntimeRecoveryProbePort,
     RuntimeLease,
     RuntimeTask,
@@ -36,8 +38,19 @@ from krelcode.contracts.capacity import (
     TaskReadyStage,
     TaskReadyTimeline,
 )
-from krelcode.contracts.architecture import ExecutionLocation
+from krelcode.contracts.architecture import (
+    ExecutionLocation,
+    ResourceKind,
+    ResourceRef,
+)
 from krelcode.contracts.isolation import TaskCapabilityGrant
+from krelcode.contracts.state_objects import (
+    StateConsistencyClass,
+    StateObjectKind,
+    StateObjectManifest,
+    StateObjectStatus,
+    StateScope,
+)
 from krelcode.contracts.execution_fence import ExecutionFencePort
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.contracts.environment_models import MountMode, NetworkMode
@@ -56,6 +69,7 @@ from .task_state_store import (
     RUNTIME_TASK_STATE_VERSION,
     commit_runtime_task_payload,
     load_runtime_task_records,
+    state_to_mapping,
 )
 from .task_events import LocalTaskEventJournal
 from .task_errors import (
@@ -95,6 +109,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         recovery_probe: Optional[RuntimeRecoveryProbePort] = None,
         heartbeat_interval_seconds: Optional[float] = None,
         capacity_controller: Optional[LocalCapacityController] = None,
+        state_object_catalog: object | None = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -129,6 +144,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 max_active_tasks=self.max_concurrency,
                 max_queued_tasks=self.max_queue_size,
             ))
+        self.state_object_catalog = state_object_catalog
         self.heartbeat_interval_seconds = (
             max(0.01, float(heartbeat_interval_seconds))
             if heartbeat_interval_seconds is not None
@@ -936,7 +952,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 workspace_id=workspace_id,
                 heartbeat_at=now,
             )
-        return RuntimeTaskState(
+        state = RuntimeTaskState(
             task_id=task_id, turn_id=task.turn_id,
             status=RuntimeTaskStatus.QUEUED,
             lease=lease,
@@ -967,6 +983,98 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             ),
             updated_at=now,
         )
+        self.register_task_state_object(state)
+        return state
+
+    def register_task_state_object(
+        self,
+        state: RuntimeTaskState,
+        *,
+        kind: StateObjectKind | str = StateObjectKind.TASK_STATE,
+        object_id: str = "",
+    ) -> StateObjectManifest | None:
+        catalog = self.state_object_catalog
+        put = getattr(catalog, "put", None)
+        if not callable(put):
+            return None
+        manifest = StateObjectManifest(
+            object_id=object_id or f"{state.task_id}:state:{state.sequence}",
+            object_kind=kind,
+            scope=StateScope.TASK,
+            tenant_id=(
+                self._task_specs[state.task_id].identity.tenant_id
+                if state.task_id in self._task_specs else ""),
+            principal_id=(
+                self._task_specs[state.task_id].identity.principal_id
+                if state.task_id in self._task_specs else ""),
+            task_id=state.task_id,
+            owner=self.owner,
+            source="task_runtime",
+            version=str(state.sequence),
+            generation=state.execution_epoch,
+            digest=hashlib.sha256(
+                json.dumps(
+                    state_to_mapping(state),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                ).encode("utf-8")
+            ).hexdigest(),
+            status=StateObjectStatus.ACTIVE,
+            consistency_class=StateConsistencyClass.CAS,
+            physical_backend="task_state_store",
+            resource_ref=ResourceRef(
+                ref_id="",
+                kind=ResourceKind.STATE,
+                stable_id=object_id or f"{state.task_id}:state:{state.sequence}",
+                version=str(state.sequence),
+                task_id=state.task_id,
+                storage_backend="task_state_store",
+            ),
+            metadata={"task_status": state.status.value},
+        )
+        return cast(StateObjectManifest, put(manifest))
+
+    def register_checkpoint_object(
+        self,
+        checkpoint: RuntimeCheckpointRef,
+        state: RuntimeTaskState,
+    ) -> StateObjectManifest | None:
+        catalog = self.state_object_catalog
+        put = getattr(catalog, "put", None)
+        if not callable(put):
+            return None
+        task = self._task_specs.get(state.task_id)
+        return cast(StateObjectManifest, put(StateObjectManifest(
+            object_id=checkpoint.checkpoint_id,
+            object_kind=StateObjectKind.CHECKPOINT,
+            scope=StateScope.TASK,
+            tenant_id=task.identity.tenant_id if task is not None else "",
+            principal_id=(
+                task.identity.principal_id if task is not None else ""),
+            task_id=state.task_id,
+            owner=self.owner,
+            source="context_checkpoint",
+            version=checkpoint.kind,
+            generation=state.execution_epoch,
+            digest=checkpoint.digest,
+            consistency_class=StateConsistencyClass.CAS,
+            physical_backend="checkpoint_store",
+            resource_ref=ResourceRef(
+                ref_id="",
+                kind=ResourceKind.CHECKPOINT,
+                stable_id=checkpoint.checkpoint_id,
+                version=checkpoint.kind,
+                digest=checkpoint.digest,
+                uri=f"checkpoint:{checkpoint.checkpoint_id}",
+                task_id=state.task_id,
+                storage_backend="checkpoint_store",
+            ),
+            metadata={
+                "safe_to_resume": checkpoint.safe_to_resume,
+                "state_snapshot_id": checkpoint.state_snapshot_id,
+            },
+        )))
 
     def _new_lease(self, task_id: str) -> RuntimeLease:
         now = time.time()

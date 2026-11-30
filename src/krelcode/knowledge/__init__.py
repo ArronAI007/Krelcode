@@ -2,6 +2,10 @@
 
 from ..contracts.knowledge import KnowledgeEvidence
 from .local import LocalKnowledgeBase, LocalKnowledgeSource
+from .adapters import (
+    LocalDeterministicVectorIndex,
+    LocalHybridSearchAdapter,
+)
 from .tools import KnowledgeSearchTool
 
 __all__ = [
@@ -9,4 +13,6 @@ __all__ = [
     "KnowledgeEvidence",
     "LocalKnowledgeBase",
     "LocalKnowledgeSource",
+    "LocalDeterministicVectorIndex",
+    "LocalHybridSearchAdapter",
 ]

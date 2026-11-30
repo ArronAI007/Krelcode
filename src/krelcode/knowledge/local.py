@@ -23,6 +23,8 @@ from krelcode.contracts.knowledge import (
     KnowledgeSourceKind,
     KnowledgeSourceStats,
     KnowledgeVersion,
+    knowledge_chunk_state_object,
+    knowledge_document_state_object,
 )
 from krelcode.core.redact import SecretRedactor
 
@@ -171,6 +173,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         organization_root: Optional[Path] = None,
         redactor: Optional[SecretRedactor] = None,
         auto_refresh: bool = True,
+        state_object_catalog: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.home = (
@@ -178,6 +181,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             if home is not None else Path.home().expanduser().resolve()
         )
         self.redactor = redactor
+        self.state_object_catalog = state_object_catalog
         self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources(
             organization_root)
         self._documents: tuple[KnowledgeDocument, ...] = ()
@@ -208,6 +212,17 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         self._chunks = tuple(chunks)
         self._document_by_id = {
             document.document_id: document for document in self._documents}
+        put = getattr(self.state_object_catalog, "put", None)
+        add_derivation = getattr(
+            self.state_object_catalog, "add_derivation", None)
+        if callable(put):
+            for document in documents:
+                put(knowledge_document_state_object(document))
+            for chunk in chunks:
+                put(knowledge_chunk_state_object(
+                    chunk, self._document_by_id[chunk.document_id]))
+                if callable(add_derivation):
+                    add_derivation(chunk.document_id, chunk.chunk_id)
         self.last_issues = tuple(issues)
         return self.last_issues
 

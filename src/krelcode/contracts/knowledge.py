@@ -14,6 +14,15 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
 from .asset import AssetEnvelope, AssetRetention, AssetScope
+from .state_objects import (
+    StateConsistencyClass,
+    StateObjectKind,
+    StateObjectManifest,
+    StateObjectStatus,
+    StateScope,
+    StorageCapabilities,
+)
+from .architecture import ResourceKind, ResourceRef
 
 
 class KnowledgeScope(str, Enum):
@@ -437,6 +446,103 @@ class KnowledgeServicePort(KnowledgeRetrieverPort, Protocol):
     def stats(self) -> tuple[KnowledgeSourceStats, ...]: ...
 
 
+def knowledge_document_state_object(
+    document: KnowledgeDocument,
+) -> StateObjectManifest:
+    asset = document.asset
+    return StateObjectManifest(
+        object_id=document.document_id,
+        object_kind=StateObjectKind.KNOWLEDGE_DOCUMENT,
+        scope=_knowledge_state_scope(document.scope),
+        tenant_id=str(asset.tenant_id if asset is not None else ""),
+        principal_id=str(asset.user_id if asset is not None else ""),
+        project_id=str(asset.project_id if asset is not None else ""),
+        session_id=str(asset.session_id if asset is not None else ""),
+        owner=document.owner,
+        source=document.uri,
+        version=document.version.version,
+        digest=document.digest,
+        status=StateObjectStatus.ACTIVE,
+        retention=str(
+            asset.retention if asset is not None else document.metadata.get(
+                "retention", "")),
+        consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
+        physical_backend="knowledge_store",
+        resource_ref=ResourceRef(
+            ref_id="",
+            kind=ResourceKind.KNOWLEDGE,
+            stable_id=document.document_id,
+            version=document.version.version,
+            digest=document.digest,
+            uri=document.uri,
+            tenant_id=str(asset.tenant_id if asset is not None else ""),
+            owner_principal_id=str(
+                asset.user_id if asset is not None else ""),
+            storage_backend="knowledge_store",
+            content_type=document.media_type,
+        ),
+        metadata={"source_id": document.source_id},
+    )
+
+
+def knowledge_chunk_state_object(
+    chunk: KnowledgeChunk,
+    document: KnowledgeDocument,
+) -> StateObjectManifest:
+    document_manifest = knowledge_document_state_object(document)
+    return StateObjectManifest(
+        object_id=chunk.chunk_id,
+        object_kind=StateObjectKind.KNOWLEDGE_CHUNK,
+        scope=document_manifest.scope,
+        tenant_id=document_manifest.tenant_id,
+        principal_id=document_manifest.principal_id,
+        project_id=document_manifest.project_id,
+        session_id=document_manifest.session_id,
+        owner=document_manifest.owner,
+        source=document.uri,
+        version=str(chunk.ordinal),
+        digest=chunk.digest,
+        status=StateObjectStatus.ACTIVE,
+        retention=document_manifest.retention,
+        consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
+        physical_backend="knowledge_index",
+        resource_ref=ResourceRef(
+            ref_id="",
+            kind=ResourceKind.KNOWLEDGE,
+            stable_id=chunk.chunk_id,
+            version=str(chunk.ordinal),
+            digest=chunk.digest,
+            uri=f"knowledge:{document.document_id}#chunk-{chunk.ordinal}",
+            storage_backend="knowledge_index",
+        ),
+        derived_from=(document.document_id,),
+        metadata=dict(chunk.metadata),
+    )
+
+
+def knowledge_storage_capabilities() -> StorageCapabilities:
+    return StorageCapabilities(
+        backend="local-knowledge",
+        append_only=False,
+        object_versioning=True,
+        full_text_search=True,
+        vector_search=False,
+        graph_relations=False,
+        snapshot=True,
+        atomic_delete=True,
+        consistency_model="eventual_search",
+    )
+
+
+def _knowledge_state_scope(scope: KnowledgeScope | str) -> StateScope:
+    return {
+        KnowledgeScope.SESSION: StateScope.SESSION,
+        KnowledgeScope.USER: StateScope.USER,
+        KnowledgeScope.PROJECT: StateScope.PROJECT,
+        KnowledgeScope.ORGANIZATION: StateScope.ORGANIZATION,
+    }.get(KnowledgeScope(scope), StateScope.TENANT)
+
+
 __all__ = [
     "KnowledgeAccessPolicy",
     "KnowledgeChunk",
@@ -453,4 +559,7 @@ __all__ = [
     "KnowledgeSourcePort",
     "KnowledgeSourceStats",
     "KnowledgeVersion",
+    "knowledge_chunk_state_object",
+    "knowledge_document_state_object",
+    "knowledge_storage_capabilities",
 ]

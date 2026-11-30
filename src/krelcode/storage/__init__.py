@@ -24,6 +24,8 @@ from .environment_template_store import (
 )
 from .dependency_delta_store import LocalDependencyDeltaStore
 from .data_plane import LocalDataPlaneCatalog
+from .state_objects import LocalStateObjectCatalog
+from .project_semantics import LocalProjectSemanticGraph
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
     LocalProjectWorkspaceStore,
@@ -72,6 +74,8 @@ __all__ = [
     "LocalEnvironmentTemplateRegistry",
     "LocalDependencyDeltaStore",
     "LocalDataPlaneCatalog",
+    "LocalStateObjectCatalog",
+    "LocalProjectSemanticGraph",
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",

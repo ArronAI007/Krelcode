@@ -109,6 +109,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     """
 
     environment_template_registry: Optional[object] = None
+    state_object_catalog: Optional[object] = None
+    project_semantic_graph: Optional[object] = None
 
     def __init__(
         self,
