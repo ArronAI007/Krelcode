@@ -130,6 +130,53 @@ class LocalWorkspaceSharedCache:
             ),
         )
 
+    def get_by_digest(self, digest: str) -> SharedCacheEntry | None:
+        wanted = str(digest or "")
+        if not wanted or not self.entries.is_dir():
+            return None
+        for path in self.entries.glob("*.json"):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(raw, Mapping) and str(
+                raw.get("digest") or ""
+            ) == wanted:
+                return self.get(str(raw.get("cache_key") or ""))
+        with self._lock:
+            self._misses += 1
+        return None
+
+    def get_or_fetch(
+        self,
+        *,
+        digest: str,
+        loader: object,
+        metadata: Mapping[str, object] | None = None,
+    ) -> SharedCacheEntry:
+        cached = self.get_by_digest(digest)
+        if cached is not None:
+            return cached
+        if not callable(loader):
+            raise SharedWorkspaceCacheError(
+                "Shared Cache loader 不可调用")
+        data = loader()
+        if not isinstance(data, bytes):
+            raise SharedWorkspaceCacheError(
+                "Shared Cache loader 必须返回 bytes")
+        actual = hashlib.sha256(data).hexdigest()
+        if str(digest or "") and actual != str(digest):
+            raise SharedWorkspaceCacheError(
+                "Shared Cache 加载内容 Digest 不匹配")
+        return self.put(
+            tool="workspace-object",
+            version=str((metadata or {}).get("version") or ""),
+            platform=str((metadata or {}).get("platform") or ""),
+            architecture=str((metadata or {}).get("architecture") or ""),
+            data=data,
+            metadata=metadata,
+        )
+
     def materialize_read_only(
         self,
         cache_key: str,

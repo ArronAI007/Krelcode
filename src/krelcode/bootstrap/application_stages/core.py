@@ -114,6 +114,18 @@ from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...storage.wait_store import LocalWaitRecordStore
 from ...runtime.environment.shared_cache import LocalWorkspaceSharedCache
+from ...runtime.environment.workspace_storage import (
+    LocalWorkspaceMaterializer,
+    LocalWorkspaceViewResolver,
+)
+from ...contracts.workspace_storage import (
+    WorkspaceDeploymentProfile,
+    WorkspaceStoragePolicy,
+)
+from ...storage.object_storage_adapter import (
+    LocalObjectStorageAdapter,
+    LocalSharedFilesystemAdapter,
+)
 from ...storage.wake_store import LocalWakeInbox
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
@@ -858,6 +870,52 @@ async def build_core_services(
     if workspace_provisioner is not None:
         workspace_provisioner.shared_cache = (
             runtime.shared_workspace_cache)
+    workspace_storage_config = (
+        context.config.get("workspace_storage") or {})
+    if not isinstance(workspace_storage_config, dict):
+        workspace_storage_config = {}
+    remote_object_enabled = bool(
+        workspace_storage_config.get(
+            "remote_object_storage_enabled", False))
+    object_store = (
+        LocalObjectStorageAdapter(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "object-store")
+        if remote_object_enabled else None
+    )
+    shared_filesystem_enabled = bool(
+        workspace_storage_config.get(
+            "shared_filesystem_enabled", False))
+    shared_filesystem = (
+        LocalSharedFilesystemAdapter(Path(
+            workspace_storage_config.get("shared_filesystem_root")
+            or (
+                loop.tool_context.workspace_root
+                / ".krelcode" / "shared-filesystem"
+            )
+        ))
+        if shared_filesystem_enabled else None
+    )
+    runtime.workspace_storage_policy = WorkspaceStoragePolicy()
+    runtime.workspace_deployment_profile = WorkspaceDeploymentProfile(
+        remote_object_storage_enabled=remote_object_enabled,
+        shared_filesystem_enabled=shared_filesystem_enabled,
+        object_storage_backend=(
+            "local-object-adapter" if object_store is not None else ""),
+        shared_filesystem_root=(
+            str(shared_filesystem.root)
+            if shared_filesystem is not None else ""),
+    )
+    runtime.workspace_view_resolver = LocalWorkspaceViewResolver(
+        runtime.workspace_store,
+        object_store=object_store,
+        shared_filesystem=shared_filesystem,
+    )
+    runtime.workspace_materializer = LocalWorkspaceMaterializer(
+        object_store=object_store,
+        shared_filesystem=shared_filesystem,
+        shared_cache=runtime.shared_workspace_cache,
+    )
     setattr(runtime.task_runtime, "state_object_catalog", state_object_catalog)
     environment_pool.workspace_store = runtime.workspace_store
     environment_pool.require_workspace_ownership = True

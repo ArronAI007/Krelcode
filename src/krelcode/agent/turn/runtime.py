@@ -59,6 +59,13 @@ from krelcode.contracts.task_lifecycle import (
     TaskEventRetentionPolicy,
 )
 from krelcode.contracts.workspace_runtime import ProjectWorkspaceStorePort
+from krelcode.contracts.workspace_storage import (
+    WorkspaceBackendKind,
+    WorkspaceMaterializationResult,
+    WorkspaceStorageDecision,
+    WorkspaceStorageRequirement,
+    WorkspaceView,
+)
 from krelcode.contracts.waiting import (
     WaitExecutionHandlerPort,
     WaitExecutionPolicy,
@@ -125,6 +132,10 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     object_reference_registry: Optional[object] = None
     durable_execution_metrics_store: Optional[object] = None
     shared_workspace_cache: Optional[object] = None
+    workspace_storage_policy: Optional[object] = None
+    workspace_deployment_profile: Optional[object] = None
+    workspace_view_resolver: Optional[object] = None
+    workspace_materializer: Optional[object] = None
 
     def __init__(
         self,
@@ -1074,6 +1085,65 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         if callable(aggregate):
             return dict(aggregate(task_id))
         return {"task_id": task_id}
+
+    def resolve_workspace_view(
+        self,
+        workspace_id: str,
+        *,
+        generation: int = 0,
+    ) -> WorkspaceView:
+        resolver = self.workspace_view_resolver
+        resolve = getattr(resolver, "resolve", None)
+        if not callable(resolve):
+            raise RuntimeError("Workspace View Resolver unavailable")
+        return cast(WorkspaceView, resolve(
+            workspace_id,
+            generation=generation,
+        ))
+
+    async def materialize_workspace_view(
+        self,
+        view: WorkspaceView,
+        destination: str,
+    ) -> WorkspaceMaterializationResult:
+        materializer = self.workspace_materializer
+        materialize = getattr(materializer, "materialize", None)
+        if not callable(materialize):
+            raise RuntimeError("Workspace Materializer unavailable")
+        return cast(
+            WorkspaceMaterializationResult,
+            await materialize(
+                view,
+                destination,
+                cache=self.shared_workspace_cache,
+            ),
+        )
+
+    def choose_workspace_storage(
+        self,
+        requirement: WorkspaceStorageRequirement,
+    ) -> WorkspaceStorageDecision:
+        policy = self.workspace_storage_policy
+        choose = getattr(policy, "choose", None)
+        if not callable(choose):
+            raise RuntimeError("Workspace Storage Policy unavailable")
+        profile = self.workspace_deployment_profile
+        available = [WorkspaceBackendKind.LOCAL_FILESYSTEM]
+        if bool(getattr(profile, "shared_filesystem_enabled", False)):
+            available.append(WorkspaceBackendKind.SHARED_FILESYSTEM)
+        if bool(getattr(profile, "remote_object_storage_enabled", False)):
+            available.append(WorkspaceBackendKind.OBJECT_STORAGE)
+        return cast(
+            WorkspaceStorageDecision,
+            choose(
+                requirement,
+                available=tuple(available),
+                remote_object_storage_enabled=bool(getattr(
+                    profile, "remote_object_storage_enabled", False)),
+                shared_filesystem_available=bool(getattr(
+                    profile, "shared_filesystem_enabled", False)),
+            ),
+        )
 
     def attach_task(self, task_id: str) -> Optional[TaskAttachment]:
         if self.task_runtime is None:

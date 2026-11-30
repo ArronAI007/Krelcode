@@ -58,6 +58,11 @@ from .shared_cache import (
     SharedWorkspaceCacheError,
     build_shared_cache_key,
 )
+from .workspace_storage import (
+    LocalWorkspaceMaterializer,
+    LocalWorkspaceViewResolver,
+    WorkspaceMaterializationError,
+)
 
 __all__ = [
     "EnvironmentCompatibilityError",
@@ -96,6 +101,9 @@ __all__ = [
     "LocalWorkspaceSharedCache",
     "SharedWorkspaceCacheError",
     "build_shared_cache_key",
+    "LocalWorkspaceMaterializer",
+    "LocalWorkspaceViewResolver",
+    "WorkspaceMaterializationError",
     "install_runtime_environment_binders",
     "prepare_task_workspace",
     "verify_task_workspace",

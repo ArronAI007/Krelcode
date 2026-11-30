@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,19 @@ from krelcode.contracts.environment import (
 from krelcode.contracts.state_objects import ObjectReference
 from krelcode.contracts.workspace import WorkspaceArea
 from krelcode.contracts.workspace_layers import WorkspaceBackendCapabilities
+from krelcode.contracts.workspace_layers import (
+    WorkspaceLayerRef,
+    WorkspaceLayerType,
+)
+from krelcode.contracts.workspace_storage import (
+    WorkspaceAccessPattern,
+    WorkspaceBackendKind,
+    WorkspaceObjectClass,
+    WorkspaceRetentionClass,
+    WorkspaceStoragePolicy,
+    WorkspaceStorageRequirement,
+    WorkspaceView,
+)
 from krelcode.contracts.workspace_runtime import (
     WorkspaceMountMode,
     WorkspaceMountPolicy,
@@ -28,9 +42,18 @@ from krelcode.runtime.environment.mounts import (
 from krelcode.runtime.environment.shared_cache import (
     LocalWorkspaceSharedCache,
 )
+from krelcode.runtime.environment.workspace_storage import (
+    LocalWorkspaceMaterializer,
+    WorkspaceMaterializationError,
+)
 from krelcode.storage.artifact_store import LocalArtifactStore
 from krelcode.storage.evidence_store import LocalEvidenceStore
 from krelcode.storage.object_references import LocalObjectReferenceRegistry
+from krelcode.storage.object_references import UnifiedAssetGarbageCollector
+from krelcode.storage.object_storage_adapter import (
+    LocalObjectStorageAdapter,
+    LocalSharedFilesystemAdapter,
+)
 from krelcode.storage.project_workspace_store import (
     LocalPartitionedProjectWorkspaceStore,
 )
@@ -193,6 +216,34 @@ def test_evidence_store_is_separate_from_artifact_store(
     assert evidence.root == (tmp_path / "evidence")
 
 
+def test_unified_asset_gc_uses_shared_reference_boundary(
+    tmp_path: Path,
+) -> None:
+    references = LocalObjectReferenceRegistry(tmp_path / "references.json")
+    references.add(ObjectReference(
+        reference_id="",
+        source_object_id="task-1",
+        target_object_id="artifact-protected",
+        reference_type="task_artifact",
+        strong=True,
+    ))
+    collector = UnifiedAssetGarbageCollector(
+        references,
+        {
+            "artifact": lambda object_id: object_id == "artifact-removable",
+            "snapshot": lambda object_id: object_id == "snapshot-removable",
+        },
+    )
+    result = collector.collect({
+        "artifact": ("artifact-protected", "artifact-removable"),
+        "snapshot": ("snapshot-removable",),
+    })
+    assert result.protected_ids == ("artifact-protected",)
+    assert set(result.collected_ids) == {
+        "artifact-removable", "snapshot-removable",
+    }
+
+
 def test_partitioned_project_workspace_and_incremental_object_index(
     tmp_path: Path,
 ) -> None:
@@ -227,3 +278,252 @@ def test_partitioned_project_workspace_and_incremental_object_index(
     )
     assert objects.read(first.object_id) == b"two"
     assert (tmp_path / "objects" / "_index" / "objects.jsonl").is_file()
+
+
+def test_object_storage_and_storage_policy_are_gated(
+    tmp_path: Path,
+) -> None:
+    objects = LocalObjectStorageAdapter(tmp_path / "objects")
+    ref = objects.write("artifact/report.bin", b"report")
+    assert ref.digest
+    assert objects.get("artifact/report.bin") == b"report"
+    assert objects.read_range("artifact/report.bin", offset=1, length=3) == (
+        b"epo")
+
+    policy = WorkspaceStoragePolicy(
+        large_object_threshold_bytes=100,
+    )
+    requirement = WorkspaceStorageRequirement(
+        object_key="artifact/report.bin",
+        object_class=WorkspaceObjectClass.ARTIFACT,
+        size_bytes=200,
+        access_pattern=WorkspaceAccessPattern.HOT,
+        immutable=True,
+    )
+    disabled = policy.choose(
+        requirement,
+        available=(
+            WorkspaceBackendKind.LOCAL_FILESYSTEM,
+            WorkspaceBackendKind.OBJECT_STORAGE,
+        ),
+        remote_object_storage_enabled=False,
+    )
+    enabled = policy.choose(
+        requirement,
+        available=(
+            WorkspaceBackendKind.LOCAL_FILESYSTEM,
+            WorkspaceBackendKind.OBJECT_STORAGE,
+        ),
+        remote_object_storage_enabled=True,
+    )
+    assert disabled.backend is WorkspaceBackendKind.LOCAL_FILESYSTEM
+    assert enabled.backend is WorkspaceBackendKind.OBJECT_STORAGE
+    assert enabled.cache_required
+
+
+def test_object_storage_deduplicates_and_keeps_keys_referenced(
+    tmp_path: Path,
+) -> None:
+    objects = LocalObjectStorageAdapter(tmp_path / "objects")
+    first = objects.write("artifact/first.bin", b"same-content")
+    second = objects.write("artifact/second.bin", b"same-content")
+    assert first.digest == second.digest
+    assert objects.get("artifact/first.bin") == b"same-content"
+    assert objects.get("artifact/second.bin") == b"same-content"
+    assert objects.delete("artifact/first.bin")
+    assert objects.get("artifact/first.bin") is None
+    assert objects.get("artifact/second.bin") == b"same-content"
+    assert objects.metrics()["object_deduplicated_uploads"] == 1
+
+
+def test_storage_policy_uses_retention_when_backend_is_available() -> None:
+    policy = WorkspaceStoragePolicy(
+        large_object_threshold_bytes=100,
+    )
+    task_only = WorkspaceStorageRequirement(
+        object_key="cache/dependency.tar",
+        object_class=WorkspaceObjectClass.DEPENDENCY_CACHE,
+        size_bytes=10,
+        retention=WorkspaceRetentionClass.TASK,
+    )
+    retained = WorkspaceStorageRequirement(
+        object_key="cache/dependency.tar",
+        object_class=WorkspaceObjectClass.DEPENDENCY_CACHE,
+        size_bytes=10,
+        retention=WorkspaceRetentionClass.LONG_TERM,
+    )
+    available = (
+        WorkspaceBackendKind.LOCAL_FILESYSTEM,
+        WorkspaceBackendKind.OBJECT_STORAGE,
+    )
+    assert policy.choose(
+        task_only,
+        available=available,
+        remote_object_storage_enabled=True,
+    ).backend is WorkspaceBackendKind.LOCAL_FILESYSTEM
+    assert policy.choose(
+        retained,
+        available=available,
+        remote_object_storage_enabled=True,
+    ).backend is WorkspaceBackendKind.OBJECT_STORAGE
+
+
+def test_shared_filesystem_and_read_through_materialization(
+    tmp_path: Path,
+) -> None:
+    shared_fs = LocalSharedFilesystemAdapter(tmp_path / "shared")
+    import asyncio
+
+    asyncio.run(shared_fs.write("cache/a.txt", b"shared-data"))
+    assert asyncio.run(shared_fs.read("cache/a.txt")) == b"shared-data"
+
+    cache = LocalWorkspaceSharedCache(tmp_path / "cache")
+    digest = hashlib.sha256(b"").hexdigest()
+    entry = cache.get_or_fetch(
+        digest=digest,
+        loader=lambda: b"x" * 0,
+        metadata={"platform": "test"},
+    )
+    assert entry.size_bytes == 0
+
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "app.py").write_text("value = 1\n")
+    writable = tmp_path / "writable"
+    writable.mkdir()
+    (writable / "result.txt").write_text("done\n")
+    materializer = LocalWorkspaceMaterializer(shared_cache=cache)
+    result = asyncio.run(materializer.materialize(
+        WorkspaceView(
+            workspace_id="workspace-1",
+            generation=1,
+            root_uri=f"file://{base}",
+            base_layer=WorkspaceLayerRef(
+                layer_id="base",
+                layer_type=WorkspaceLayerType.BASE,
+                backend="local",
+                uri=str(base),
+            ),
+            writable_layer=WorkspaceLayerRef(
+                layer_id="writable",
+                layer_type=WorkspaceLayerType.WRITABLE,
+                backend="local",
+                uri=str(writable),
+                read_only=False,
+            ),
+        ),
+        str(tmp_path / "materialized"),
+    ))
+    assert (tmp_path / "materialized" / "app.py").exists()
+    assert (tmp_path / "materialized" / "result.txt").read_text() == "done\n"
+    assert result.bytes_materialized > 0
+
+    objects = LocalObjectStorageAdapter(tmp_path / "objects-for-view")
+    object_ref = objects.write("layer/result.bin", b"object-layer")
+    object_materializer = LocalWorkspaceMaterializer(
+        object_store=objects,
+        shared_cache=cache,
+    )
+    object_result = asyncio.run(object_materializer.materialize(
+        WorkspaceView(
+            workspace_id="workspace-2",
+            generation=1,
+            root_uri="workspace://workspace-2",
+            writable_layer=WorkspaceLayerRef(
+                layer_id="writable-object",
+                layer_type=WorkspaceLayerType.WRITABLE,
+                backend="object_storage",
+                uri="object://layer/result.bin",
+                digest=object_ref.digest,
+                read_only=False,
+                metadata={"filename": "object-result.bin"},
+            ),
+        ),
+        str(tmp_path / "materialized-object"),
+    ))
+    assert (
+        tmp_path / "materialized-object" / "object-result.bin"
+    ).read_bytes() == b"object-layer"
+    assert object_result.bytes_materialized == len(b"object-layer")
+
+    shared_payload = b"shared-layer"
+    shared_ref = asyncio.run(shared_fs.write(
+        "layers/shared.bin",
+        shared_payload,
+    ))
+    shared_layer = WorkspaceLayerRef(
+        layer_id="shared-fs-object",
+        layer_type=WorkspaceLayerType.WRITABLE,
+        backend="shared_filesystem",
+        uri="shared-fs://layers/shared.bin",
+        digest=shared_ref.digest,
+        read_only=False,
+        metadata={"filename": "shared-result.bin"},
+    )
+    shared_materializer = LocalWorkspaceMaterializer(
+        shared_filesystem=shared_fs,
+        shared_cache=cache,
+    )
+    first_shared = asyncio.run(shared_materializer.materialize(
+        WorkspaceView(
+            workspace_id="workspace-3",
+            generation=1,
+            root_uri="workspace://workspace-3",
+            writable_layer=shared_layer,
+        ),
+        str(tmp_path / "materialized-shared"),
+    ))
+    assert first_shared.cache_hits == 0
+    assert (
+        tmp_path / "materialized-shared" / "shared-result.bin"
+    ).read_bytes() == shared_payload
+
+    cache_only_materializer = LocalWorkspaceMaterializer(
+        shared_cache=cache,
+    )
+    second_shared = asyncio.run(cache_only_materializer.materialize(
+        WorkspaceView(
+            workspace_id="workspace-4",
+            generation=1,
+            root_uri="workspace://workspace-4",
+            writable_layer=shared_layer,
+        ),
+        str(tmp_path / "materialized-shared-cache"),
+    ))
+    assert second_shared.cache_hits == 1
+    metrics = cache_only_materializer.metrics()
+    assert metrics["layer_digest_verifications"] == 1
+    assert metrics["workspace_restore_integrity_failures"] == 0
+    assert shared_fs.metrics()["shared_fs_writes"] == 2
+
+
+def test_materialization_fails_closed_on_digest_mismatch(
+    tmp_path: Path,
+) -> None:
+    shared_fs = LocalSharedFilesystemAdapter(tmp_path / "shared")
+    import asyncio
+
+    asyncio.run(shared_fs.write("layers/bad.bin", b"content"))
+    materializer = LocalWorkspaceMaterializer(
+        shared_filesystem=shared_fs,
+    )
+    with pytest.raises(WorkspaceMaterializationError):
+        asyncio.run(materializer.materialize(
+            WorkspaceView(
+                workspace_id="workspace-bad",
+                generation=1,
+                root_uri="workspace://workspace-bad",
+                writable_layer=WorkspaceLayerRef(
+                    layer_id="bad-layer",
+                    layer_type=WorkspaceLayerType.WRITABLE,
+                    backend="shared_filesystem",
+                    uri="shared-fs://layers/bad.bin",
+                    digest=hashlib.sha256(b"different").hexdigest(),
+                    metadata={"filename": "bad.bin"},
+                ),
+            ),
+            str(tmp_path / "bad-materialized"),
+        ))
+    metrics = materializer.metrics()
+    assert metrics["workspace_restore_integrity_failures"] == 1
+    assert metrics["hydration_failure_count"] == 1

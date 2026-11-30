@@ -143,8 +143,67 @@ class LocalObjectReferenceRegistry:
         }, ensure_ascii=False, sort_keys=True, default=str) + "\n")
 
 
+class UnifiedAssetGarbageCollector:
+    """Apply one reference-protection boundary to multiple asset stores."""
+
+    def __init__(
+        self,
+        references: LocalObjectReferenceRegistry,
+        collectors: Mapping[str, Callable[[str], bool]],
+    ) -> None:
+        self.references = references
+        self.collectors = dict(collectors)
+
+    def collect(
+        self,
+        candidates: Mapping[str, Sequence[str]],
+        *,
+        protected: Sequence[str] = (),
+        dry_run: bool = False,
+    ) -> GarbageCollectionResult:
+        candidate_ids: list[str] = []
+        owners: dict[str, str] = {}
+        for kind, values in candidates.items():
+            for value in values:
+                object_id = str(value or "").strip()
+                if not object_id:
+                    continue
+                candidate_ids.append(object_id)
+                owners[object_id] = str(kind or "")
+        unique = tuple(dict.fromkeys(candidate_ids))
+        protected_ids = tuple(
+            item for item in unique
+            if item in set(protected)
+            or self.references.strong_reference_count(item) > 0
+        )
+        collectable = tuple(
+            item for item in unique if item not in protected_ids)
+        collected: list[str] = []
+        errors: list[str] = []
+        if not dry_run:
+            for object_id in collectable:
+                collector = self.collectors.get(owners.get(object_id, ""))
+                if collector is None:
+                    errors.append(
+                        f"{object_id}: no collector for "
+                        f"{owners.get(object_id, '')}")
+                    continue
+                try:
+                    if collector(object_id):
+                        collected.append(object_id)
+                except Exception as exc:
+                    errors.append(
+                        f"{object_id}: {type(exc).__name__}: {exc}")
+        return GarbageCollectionResult(
+            candidate_ids=unique,
+            collected_ids=tuple(collected),
+            protected_ids=protected_ids,
+            errors=tuple(errors),
+        )
+
+
 def _mapping(value: object) -> dict[str, object]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
-__all__ = ["LocalObjectReferenceRegistry"]
+__all__ = ["LocalObjectReferenceRegistry", "UnifiedAssetGarbageCollector"]

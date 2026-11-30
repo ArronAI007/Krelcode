@@ -33,7 +33,10 @@ from .state_pointer_store import (
     StatePointerStoreError,
 )
 from .derived_index_store import DerivedIndexStoreError, LocalDerivedIndexStore
-from .object_references import LocalObjectReferenceRegistry
+from .object_references import (
+    LocalObjectReferenceRegistry,
+    UnifiedAssetGarbageCollector,
+)
 from .recovery_bundle_store import (
     LocalTaskRecoveryBundleStore,
     RecoveryBundleStoreError,
@@ -45,6 +48,11 @@ from .checkpoint_metrics_store import (
 from .durable_execution_metrics_store import (
     DurableExecutionMetricsStoreError,
     LocalDurableExecutionMetricsStore,
+)
+from .object_storage_adapter import (
+    LocalObjectStorageAdapter,
+    LocalSharedFilesystemAdapter,
+    WorkspaceBackendError,
 )
 from ..core.durable_files import atomic_write_text, fsync_directory
 from .ports import LocalStoragePorts
@@ -105,12 +113,16 @@ __all__ = [
     "LocalDerivedIndexStore",
     "DerivedIndexStoreError",
     "LocalObjectReferenceRegistry",
+    "UnifiedAssetGarbageCollector",
     "LocalTaskRecoveryBundleStore",
     "RecoveryBundleStoreError",
     "LocalCheckpointMetricsStore",
     "CheckpointMetricsStoreError",
     "LocalDurableExecutionMetricsStore",
     "DurableExecutionMetricsStoreError",
+    "LocalObjectStorageAdapter",
+    "LocalSharedFilesystemAdapter",
+    "WorkspaceBackendError",
     "atomic_write_text",
     "fsync_directory",
     "LocalStoragePorts",
