@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Protocol
 
 from ...contracts.agent import AgentContract
+from ...contracts.architecture import ResourceKind, ResourceRef
 from ...contracts.capacity import TaskReadyStage
 from ...contracts.application import ApplicationRequest
 from ...contracts.environment import EnvironmentInstance, EnvironmentSnapshotRef
@@ -71,6 +72,7 @@ class EnvironmentQueryHost(Protocol):
     wait_policy: WaitExecutionPolicy
     wait_resume_verifier: Optional[WaitResumeVerifier]
     wait_store: object | None
+    data_plane_port: object | None
     last_close_errors: tuple[str, ...]
 
     def start_query(
@@ -877,6 +879,56 @@ class EnvironmentQueryMixin:
             browser_state_ref=str(
                 lease.metadata.get("browser_state_ref") or ""),
         )
+        put_resource = getattr(
+            getattr(self, "data_plane_port", None), "put", None)
+        if callable(put_resource):
+            put_resource(ResourceRef(
+                ref_id="",
+                kind=ResourceKind.WORKSPACE,
+                stable_id=workspace.workspace_id,
+                version=str(workspace.generation),
+                generation=workspace.generation,
+                uri=f"workspace:{workspace.workspace_id}",
+                task_id=lease.task_id,
+                tenant_id=workspace.tenant_id,
+                owner_principal_id=workspace.owner_principal_id,
+                storage_backend="workspace_store",
+                retention=workspace.retention,
+                metadata={
+                    "environment_id": str(
+                        getattr(completion, "environment_id", "")),
+                    "snapshot_id": (
+                        snapshot.snapshot_id
+                        if isinstance(snapshot, EnvironmentSnapshotRef)
+                        else ""),
+                },
+            ))
+            artifacts = getattr(completion, "artifacts", ())
+            for artifact in artifacts:
+                artifact_id = str(
+                    getattr(artifact, "artifact_id", "")
+                    or getattr(artifact, "id", "")
+                    or "")
+                if not artifact_id:
+                    continue
+                put_resource(ResourceRef(
+                    ref_id="",
+                    kind=ResourceKind.ARTIFACT,
+                    stable_id=artifact_id,
+                    version=str(getattr(artifact, "version", "") or ""),
+                    digest=str(getattr(artifact, "digest", "") or ""),
+                    uri=str(
+                        getattr(artifact, "uri", "")
+                        or getattr(artifact, "path", "")
+                        or ""),
+                    task_id=lease.task_id,
+                    tenant_id=workspace.tenant_id,
+                    owner_principal_id=workspace.owner_principal_id,
+                    storage_backend="artifact_store",
+                    content_type=str(
+                        getattr(artifact, "content_type", "") or ""),
+                    retention=workspace.retention,
+                ))
         self._upsert_affinity(
             workspace,
             session_id=lease.session_id or self._session_id,

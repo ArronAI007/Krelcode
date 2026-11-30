@@ -46,6 +46,7 @@ from ...storage.environment_template_store import (
     LocalEnvironmentTemplateRegistry,
 )
 from ...storage.dependency_delta_store import LocalDependencyDeltaStore
+from ...storage.data_plane import LocalDataPlaneCatalog
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
@@ -410,6 +411,10 @@ async def build_daemon_agent_runtime(
     agent_runtime.workspace_store = LocalProjectWorkspaceStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "index.json"
+    )
+    agent_runtime.data_plane_port = LocalDataPlaneCatalog(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "data-plane" / "resources.json"
     )
     environment_pool.workspace_store = agent_runtime.workspace_store
     environment_pool.require_workspace_ownership = True

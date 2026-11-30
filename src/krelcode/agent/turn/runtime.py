@@ -29,6 +29,7 @@ from krelcode.contracts.capacity import (
     CapacitySnapshot,
     TaskReadyTimeline,
 )
+from krelcode.contracts.architecture import ResourceKind, ResourceRef
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
@@ -77,6 +78,10 @@ from krelcode.agent.turn.runtime_environment_query import EnvironmentQueryMixin
 from krelcode.agent.turn.wait_projection import (
     record_wait_record,
     resolve_wait_record,
+)
+from krelcode.agent.turn.runtime_control_adapters import (
+    RuntimeControlPorts,
+    build_runtime_control_ports,
 )
 from krelcode.agent.turn.wait_executor import WaitRecordExecutor
 from krelcode.agent.turn.wait_resume import ResumeProbe, WaitResumeVerifier
@@ -138,6 +143,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         wait_policy: Optional[WaitExecutionPolicy] = None,
         wake_inbox: Optional[WakeInboxPort] = None,
         wait_executor_interval_seconds: float = 1.0,
+        data_plane_port: Optional[object] = None,
         suspend_checker: Optional[Callable[[str], tuple[str, ...]]] = None,
         approval_resolver: Optional[
             Callable[[str, str, str], bool]
@@ -194,11 +200,14 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.wait_executor: Optional[WaitRecordExecutor] = None
         self.wait_executor_interval_seconds = max(
             0.1, float(wait_executor_interval_seconds))
+        self.data_plane_port = data_plane_port
         self.suspend_checker = suspend_checker
         self.last_suspend_decision = None
         self.sandbox_binding = sandbox_binding
         self.approval_resolver = approval_resolver
         self.user_input_resolver = user_input_resolver
+        self.control_ports: RuntimeControlPorts = (
+            build_runtime_control_ports(self))
         self._turn.set_acceptance_evaluator(acceptance_evaluator)
         self._turn.set_verification_ports(verification_ports)
         self._turn.set_control_plane(control_plane)

@@ -1,6 +1,19 @@
 """Shared, dependency-light contracts between runtime layers."""
 
 from .application import AcceptanceContract, ApplicationRequest, ApplicationRequestFactory, RiskLevel, RiskProfile, TaskBudget, TaskShape, TriggerType
+from .architecture import (
+    ComponentRole,
+    ControlDecision,
+    ControlDecisionValue,
+    DataPlanePort,
+    ExecutionLocation,
+    ExecutionPlane,
+    ExecutionTopology,
+    ResourceKind,
+    ResourceRef,
+    RuntimeResponsibilityManifest,
+    TracePlaneContext,
+)
 from .capacity import (
     CapacityDecision,
     CapacityReasonCode,
@@ -823,6 +836,17 @@ __all__ = [
     "TaskBudget",
     "TaskShape",
     "TriggerType",
+    "ComponentRole",
+    "ControlDecision",
+    "ControlDecisionValue",
+    "DataPlanePort",
+    "ExecutionLocation",
+    "ExecutionPlane",
+    "ExecutionTopology",
+    "ResourceKind",
+    "ResourceRef",
+    "RuntimeResponsibilityManifest",
+    "TracePlaneContext",
     "CapacityDecision",
     "CapacityReasonCode",
     "CapacityResourceSnapshot",

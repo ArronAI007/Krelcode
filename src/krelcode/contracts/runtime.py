@@ -28,6 +28,7 @@ from typing import (
 from ..core.events import EventBus
 from ..core.messages import ImageRef, SteeringInput
 from .application import ApplicationRequest, TaskBudget
+from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
 from .environment import EnvironmentInstance
 from .runtime_release import (
     RUNTIME_RELEASE_SCHEMA_VERSION,
@@ -250,6 +251,8 @@ class RuntimeTaskState:
     dependency_lock_digest: str = ""
     base_snapshot_id: str = ""
     reset_generation: int = 0
+    responsibility_manifest: Optional[RuntimeResponsibilityManifest] = None
+    execution_topology: Optional[ExecutionTopology] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RuntimeTaskStatus(self.status))
@@ -339,6 +342,8 @@ class RuntimeTask:
     dependency_lock_digest: str = ""
     base_snapshot_id: str = ""
     reset_generation: int = 0
+    responsibility_manifest: Optional[RuntimeResponsibilityManifest] = None
+    execution_topology: Optional[ExecutionTopology] = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -373,6 +378,26 @@ class RuntimeTask:
             self, "execution_epoch", max(0, int(self.execution_epoch)))
         object.__setattr__(
             self, "reset_generation", max(0, int(self.reset_generation)))
+        topology = self.execution_topology or (
+            self.responsibility_manifest.topology
+            if self.responsibility_manifest is not None
+            else ExecutionTopology(
+                metadata={"source": "RuntimeTask.default"})
+        )
+        responsibility = self.responsibility_manifest or (
+            RuntimeResponsibilityManifest(
+                harness_version=(
+                    self.harness_release.release_hash
+                    or self.harness_release.release_id),
+                runtime_version=str(
+                    self.harness_release.metadata.get(
+                        "runtime_version", "")),
+                topology=topology,
+            )
+        )
+        object.__setattr__(self, "execution_topology", topology)
+        object.__setattr__(
+            self, "responsibility_manifest", responsibility)
         if self.environment is not None:
             environment_metadata = self.environment.metadata
             for field_name, metadata_key in (

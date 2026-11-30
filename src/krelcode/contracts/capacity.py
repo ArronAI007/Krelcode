@@ -9,6 +9,13 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
+from .architecture import (
+    ComponentRole,
+    ControlDecision,
+    ControlDecisionValue,
+    ExecutionPlane,
+)
+
 
 class TaskReadyStage(str, Enum):
     SUBMITTED = "submitted"
@@ -109,7 +116,6 @@ class TaskReadyTimeline:
             "metadata": dict(self.metadata),
         }
 
-
 class CapacityReasonCode(str, Enum):
     ALLOWED = "allowed"
     ADMISSION_QUEUE_FULL = "admission_queue_full"
@@ -184,7 +190,42 @@ class CapacityDecision:
             "tenant_quota_remaining": self.tenant_quota_remaining,
             "limiting_resource": self.limiting_resource,
             "metadata": dict(self.metadata),
+            "control_decision": self.as_control_decision().to_dict(),
         }
+
+    def as_control_decision(self) -> ControlDecision:
+        return ControlDecision(
+            decision_id=self.decision_id,
+            plane=ExecutionPlane.CONTROL,
+            component=(
+                ComponentRole.AGENT_RUNTIME
+                if self.limiting_resource in {
+                    "runtime", "task_queue", "tenant_quota",
+                }
+                else ComponentRole.POLICY
+            ),
+            subject=self.tenant_id or self.task_id,
+            action="task.admit",
+            decision=(
+                ControlDecisionValue.ALLOW
+                if self.allowed else ControlDecisionValue.DENY
+            ),
+            reason_code=CapacityReasonCode(self.reason_code).value,
+            quota_snapshot={
+                "active": self.active,
+                "queued": self.queued,
+                "ready": self.ready,
+                "tenant_quota_remaining": self.tenant_quota_remaining,
+            },
+            evidence={
+                "limiting_resource": self.limiting_resource,
+                "retry_after_seconds": self.retry_after_seconds,
+            },
+            metadata={
+                "queue_position": self.queue_position,
+                **dict(self.metadata),
+            },
+        )
 
 
 @dataclass(frozen=True)

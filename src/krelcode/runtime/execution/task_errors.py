@@ -41,6 +41,7 @@ class RuntimeCapacityExceeded(RuntimeError):
 
     def __init__(self, decision: CapacityDecision) -> None:
         self.decision = decision
+        self.control_decision = decision.as_control_decision()
         super().__init__(
             f"capacity rejected: {str_value(decision.reason_code)}"
             f" ({decision.limiting_resource or 'unknown'})")

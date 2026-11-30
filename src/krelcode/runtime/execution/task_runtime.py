@@ -36,6 +36,7 @@ from krelcode.contracts.capacity import (
     TaskReadyStage,
     TaskReadyTimeline,
 )
+from krelcode.contracts.architecture import ExecutionLocation
 from krelcode.contracts.execution_fence import ExecutionFencePort
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.core.redact import SecretRedactor
@@ -955,6 +956,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             dependency_lock_digest=task.dependency_lock_digest,
             base_snapshot_id=task.base_snapshot_id,
             reset_generation=task.reset_generation,
+            responsibility_manifest=task.responsibility_manifest,
+            execution_topology=task.execution_topology,
             updated_at=now,
         )
 
@@ -1300,6 +1303,24 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             "dependency_lock_digest": state.dependency_lock_digest,
             "base_snapshot_id": state.base_snapshot_id,
             "reset_generation": state.reset_generation,
+            "responsibility_manifest_digest": (
+                state.responsibility_manifest.digest
+                if state.responsibility_manifest is not None else ""),
+            "execution_topology_digest": (
+                state.execution_topology.digest
+                if state.execution_topology is not None else ""),
+            "harness_location": (
+                ExecutionLocation(
+                    state.execution_topology.harness_location).value
+                if state.execution_topology is not None else ""),
+            "runtime_location": (
+                ExecutionLocation(
+                    state.execution_topology.runtime_location).value
+                if state.execution_topology is not None else ""),
+            "sandbox_location": (
+                ExecutionLocation(
+                    state.execution_topology.sandbox_location).value
+                if state.execution_topology is not None else ""),
         }
 
     def _trace_runtime_event(
@@ -1327,6 +1348,14 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 task_id,
                 {
                     "type": event_type,
+                    "plane": "execution",
+                    "component": "agent_runtime",
+                    "responsibility_manifest_digest": (
+                        state.responsibility_manifest.digest
+                        if state.responsibility_manifest is not None else ""),
+                    "execution_topology_digest": (
+                        state.execution_topology.digest
+                        if state.execution_topology is not None else ""),
                     "execution_epoch": state.execution_epoch,
                     "fence_token": state.fence_token,
                     **dict(payload),

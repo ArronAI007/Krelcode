@@ -11,6 +11,10 @@ from typing import Callable, Iterator, Mapping, Optional
 
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
+from krelcode.contracts.architecture import (
+    ExecutionTopology,
+    RuntimeResponsibilityManifest,
+)
 from krelcode.contracts.environment import (
     EnvironmentContract,
     EnvironmentInstance,
@@ -266,6 +270,12 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
         "dependency_lock_digest": task.dependency_lock_digest,
         "base_snapshot_id": task.base_snapshot_id,
         "reset_generation": task.reset_generation,
+        "responsibility_manifest": (
+            task.responsibility_manifest.to_dict()
+            if task.responsibility_manifest is not None else None),
+        "execution_topology": (
+            task.execution_topology.to_dict()
+            if task.execution_topology is not None else None),
     }
 
 
@@ -366,6 +376,10 @@ def task_from_mapping(raw: object) -> RuntimeTask:
             raw.get("dependency_lock_digest") or ""),
         base_snapshot_id=str(raw.get("base_snapshot_id") or ""),
         reset_generation=int(str(raw.get("reset_generation") or 0)),
+        responsibility_manifest=_responsibility_from_mapping(
+            raw.get("responsibility_manifest")),
+        execution_topology=_topology_from_mapping(
+            raw.get("execution_topology")),
     )
 
 
@@ -436,6 +450,12 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
         "dependency_lock_digest": state.dependency_lock_digest,
         "base_snapshot_id": state.base_snapshot_id,
         "reset_generation": state.reset_generation,
+        "responsibility_manifest": (
+            state.responsibility_manifest.to_dict()
+            if state.responsibility_manifest is not None else None),
+        "execution_topology": (
+            state.execution_topology.to_dict()
+            if state.execution_topology is not None else None),
     }
 
 
@@ -522,6 +542,10 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
             raw.get("dependency_lock_digest") or ""),
         base_snapshot_id=str(raw.get("base_snapshot_id") or ""),
         reset_generation=int(str(raw.get("reset_generation") or 0)),
+        responsibility_manifest=_responsibility_from_mapping(
+            raw.get("responsibility_manifest")),
+        execution_topology=_topology_from_mapping(
+            raw.get("execution_topology")),
     )
 
 
@@ -747,6 +771,26 @@ def _optional_float(value: object) -> Optional[float]:
         return None
     try:
         return float(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _responsibility_from_mapping(
+    raw: object,
+) -> Optional[RuntimeResponsibilityManifest]:
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return RuntimeResponsibilityManifest.from_mapping(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _topology_from_mapping(raw: object) -> Optional[ExecutionTopology]:
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return ExecutionTopology.from_mapping(raw)
     except (TypeError, ValueError):
         return None
 

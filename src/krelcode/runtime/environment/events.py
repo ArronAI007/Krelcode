@@ -191,7 +191,11 @@ class EnvironmentEventRecorder:
             session_id=session_id,
             contract_digest=contract_digest,
             backend=backend,
-            detail=detail,
+            detail={
+                "plane": "execution",
+                "component": "sandbox",
+                **dict(detail),
+            },
         )
 
 

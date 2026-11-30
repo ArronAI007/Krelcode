@@ -24,6 +24,7 @@ from .runtime import (
     RuntimeTaskState,
     RuntimeTaskStatus,
 )
+from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
 from .task_lifecycle import (
     TaskCancelMode,
     TaskContinuation,
@@ -424,6 +425,12 @@ def _task_state_to_dict(state: RuntimeTaskState) -> dict[str, object]:
         "dependency_lock_digest": state.dependency_lock_digest,
         "base_snapshot_id": state.base_snapshot_id,
         "reset_generation": state.reset_generation,
+        "responsibility_manifest": (
+            state.responsibility_manifest.to_dict()
+            if state.responsibility_manifest is not None else None),
+        "execution_topology": (
+            state.execution_topology.to_dict()
+            if state.execution_topology is not None else None),
     }
 
 
@@ -562,6 +569,10 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
             raw.get("dependency_lock_digest") or ""),
         base_snapshot_id=str(raw.get("base_snapshot_id") or ""),
         reset_generation=_int_value(raw.get("reset_generation"), 0),
+        responsibility_manifest=_responsibility_from_mapping(
+            raw.get("responsibility_manifest")),
+        execution_topology=_topology_from_mapping(
+            raw.get("execution_topology")),
     )
 
 
@@ -655,6 +666,26 @@ def _checkpoint_from_mapping(raw: object) -> Optional[RuntimeCheckpointRef]:
         created_at=_float_value(raw.get("created_at"), 0.0),
         metadata=_mapping(raw.get("metadata")),
     )
+
+
+def _responsibility_from_mapping(
+    raw: object,
+) -> Optional[RuntimeResponsibilityManifest]:
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return RuntimeResponsibilityManifest.from_mapping(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _topology_from_mapping(raw: object) -> Optional[ExecutionTopology]:
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return ExecutionTopology.from_mapping(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 class StateCheckpointStorePort(Protocol):
