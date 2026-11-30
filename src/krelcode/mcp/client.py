@@ -73,6 +73,56 @@ class MCPServerConfig:
     listener_retry_delay: float = 1.0
     # 通用
     timeout: float = 30.0
+    # Task-scoped stdio runtime
+    lifecycle: str = "global"
+    environment_template: str = ""
+    idle_ttl_seconds: float = 300.0
+    max_instances: int = 1
+    required_features: tuple[str, ...] = ()
+    workspace_access: str = "read_write"
+    allowed_read_roots: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        lifecycle = str(self.lifecycle or "global").strip().lower()
+        if lifecycle not in {"global", "task"}:
+            raise ValueError("MCP lifecycle 必须是 global 或 task")
+        object.__setattr__(self, "lifecycle", lifecycle)
+        object.__setattr__(
+            self,
+            "environment_template",
+            str(self.environment_template or "").strip().lower(),
+        )
+        object.__setattr__(
+            self,
+            "idle_ttl_seconds",
+            max(1.0, float(self.idle_ttl_seconds)),
+        )
+        object.__setattr__(
+            self, "max_instances", max(1, int(self.max_instances)))
+        object.__setattr__(
+            self,
+            "required_features",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.required_features
+                if str(item).strip()
+            )),
+        )
+        object.__setattr__(
+            self,
+            "allowed_read_roots",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.allowed_read_roots
+                if str(item).strip()
+            )),
+        )
+        workspace_access = str(
+            self.workspace_access or "read_write").strip().lower()
+        if workspace_access not in {"read_only", "read_write"}:
+            raise ValueError(
+                "MCP workspace_access 必须是 read_only 或 read_write")
+        object.__setattr__(self, "workspace_access", workspace_access)
 
     def create_transport(self) -> MCPTransport:
         if self.url:
@@ -205,6 +255,17 @@ class MCPClient:
     def supports(self, capability: str) -> bool:
         """服务器在 initialize 中声明的能力（tools/resources/prompts）。"""
         return capability in self.capabilities
+
+    def set_roots(self, roots: List[JsonObject]) -> None:
+        self._roots = list(roots)
+        if not self._started or not self._transport.alive:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(
+                self._notify("notifications/roots/list_changed"))
+        except RuntimeError:
+            return
+        task.add_done_callback(lambda _task: None)
 
     # -- JSON-RPC 核心 --------------------------------------------------------------
 

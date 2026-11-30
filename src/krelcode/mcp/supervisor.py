@@ -17,7 +17,8 @@ import asyncio
 import os
 import re
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ..contracts.prompt_surface import (
     MCP_INSTRUCTIONS_SURFACE_CONTRACT,
@@ -60,6 +61,26 @@ def config_from_spec(name: str, spec: Any) -> Optional[MCPServerConfig]:
     url = spec.get("url")
     if not command and not url:
         return None
+    runtime = spec.get("runtime")
+    runtime = runtime if isinstance(runtime, dict) else {}
+    required_features = (
+        runtime.get("required_features")
+        or spec.get("required_features")
+        or ()
+    )
+    if isinstance(required_features, str):
+        required_features = (required_features,)
+    elif not isinstance(required_features, (list, tuple, set)):
+        required_features = ()
+    allowed_read_roots = (
+        runtime.get("allowed_read_roots")
+        or spec.get("allowed_read_roots")
+        or ()
+    )
+    if isinstance(allowed_read_roots, str):
+        allowed_read_roots = (allowed_read_roots,)
+    elif not isinstance(allowed_read_roots, (list, tuple, set)):
+        allowed_read_roots = ()
     return MCPServerConfig(
         name=name,
         command=str(command) if command else None,
@@ -72,6 +93,32 @@ def config_from_spec(name: str, spec: Any) -> Optional[MCPServerConfig]:
         listener_retries=int(spec.get("listener_retries", 3)),
         listener_retry_delay=float(spec.get("listener_retry_delay", 1.0)),
         timeout=float(spec.get("timeout", 30.0)),
+        lifecycle=str(
+            spec.get("lifecycle") or runtime.get("lifecycle") or "global"),
+        environment_template=str(
+            spec.get("environment")
+            or runtime.get("environment")
+            or runtime.get("environment_template")
+            or ""
+        ),
+        idle_ttl_seconds=float(
+            spec.get("idle_ttl_seconds")
+            or runtime.get("idle_ttl_seconds")
+            or 300.0
+        ),
+        max_instances=int(
+            spec.get("max_instances")
+            or runtime.get("max_instances")
+            or 1
+        ),
+        required_features=tuple(str(item) for item in required_features),
+        workspace_access=str(
+            runtime.get("workspace_access")
+            or spec.get("workspace_access")
+            or "read_write"
+        ),
+        allowed_read_roots=tuple(
+            str(item) for item in allowed_read_roots),
     )
 
 
@@ -97,6 +144,8 @@ class MCPSupervisor:
         self._prompt_surface_executor = prompt_surface_executor
         self.clients: Dict[str, MCPClient] = {}
         self.configs: Dict[str, MCPServerConfig] = {}
+        self.task_configs: Dict[str, MCPServerConfig] = {}
+        self.task_runtime: Optional[Any] = None
         self.prompts: Dict[str, tuple[JsonObject, ...]] = {}
         self.resources: Dict[str, tuple[JsonObject, ...]] = {}
         self.resource_templates: Dict[str, tuple[JsonObject, ...]] = {}
@@ -107,18 +156,23 @@ class MCPSupervisor:
 
     async def sync(self, servers: Optional[Dict[str, Any]]) -> None:
         desired: Dict[str, MCPServerConfig] = {}
+        task_desired: Dict[str, MCPServerConfig] = {}
         for name, spec in (servers or {}).items():
             cfg = config_from_spec(name, spec)
             if cfg is None:
                 self._log(f"[mcp] 跳过 {name}: 配置需要 command 或 url")
                 continue
-            desired[name] = cfg
+            if cfg.lifecycle == "task":
+                task_desired[name] = cfg
+            else:
+                desired[name] = cfg
 
         # 删除的服务器
         for name in list(self.configs):
             if name not in desired:
                 await self._stop(name)
                 self._log(f"[mcp] {name} 已停止（配置移除）")
+        self.task_configs = task_desired
 
         # 新增/变更的服务器
         for name, cfg in desired.items():
@@ -128,6 +182,35 @@ class MCPSupervisor:
                 await self._stop(name)
                 self._log(f"[mcp] {name} 配置变更，重启中…")
             await self._start(name, cfg)
+
+    def attach_task_runtime(self, runtime: object) -> None:
+        self.task_runtime = runtime
+
+    def rebind_roots(self, workspace_root: Any) -> None:
+        root = Path(workspace_root).resolve()
+        self._roots = [{"uri": root.as_uri(), "name": root.name}]
+        for client in self.clients.values():
+            client.set_roots(self._roots)
+
+    def task_server_configs(
+        self,
+        environment_template: str = "",
+        available_features: Sequence[str] = (),
+    ) -> tuple[tuple[str, MCPServerConfig], ...]:
+        template = str(environment_template or "").strip().lower()
+        features = {str(item) for item in available_features}
+        selected: list[tuple[str, MCPServerConfig]] = []
+        for name, cfg in sorted(self.task_configs.items()):
+            if cfg.environment_template and cfg.environment_template != template:
+                continue
+            missing = sorted(set(cfg.required_features) - features)
+            if missing:
+                self._log(
+                    f"[mcp] task server {name} 缺少 Environment features: "
+                    + ", ".join(missing))
+                continue
+            selected.append((name, cfg))
+        return tuple(selected)
 
     async def _start(self, name: str, cfg: MCPServerConfig) -> bool:
         self.configs[name] = cfg
@@ -389,8 +472,10 @@ class MCPSupervisor:
     # -- 观测 -----------------------------------------------------------------------
 
     def status(self) -> List[Dict[str, Any]]:
-        out = []
+        out: list[Dict[str, Any]] = []
+        seen: set[str] = set()
         for name, cfg in self.configs.items():
+            seen.add(name)
             client = self.clients.get(name)
             prefix = server_prefix(name)
             tool_count = len([n for n in self.registry.names() if n.startswith(prefix)])
@@ -414,6 +499,33 @@ class MCPSupervisor:
                     if client is not None else ""),
                 "instructions": bool(
                     client is not None and client.instructions.strip()),
+                "lifecycle": "global",
+            })
+        if self.task_runtime is not None:
+            status = getattr(self.task_runtime, "status", None)
+            if callable(status):
+                for item in status():
+                    name = str(item.get("name") or "")
+                    if name and name not in seen:
+                        out.append(dict(item))
+                        seen.add(name)
+        for name, cfg in sorted(self.task_configs.items()):
+            if name in seen:
+                continue
+            out.append({
+                "name": name,
+                "transport": cfg.transport or (
+                    "sse" if cfg.url else "stdio"),
+                "alive": False,
+                "tools": 0,
+                "prompts": 0,
+                "resources": 0,
+                "resource_templates": 0,
+                "oauth": bool(cfg.oauth),
+                "server": "",
+                "instructions": False,
+                "lifecycle": "task",
+                "environment": cfg.environment_template,
             })
         return out
 
@@ -468,9 +580,17 @@ class MCPSupervisor:
                 ).text.strip()
                 if clean:
                     entries.append((name, clean))
+        if self.task_runtime is not None:
+            task_entries = getattr(self.task_runtime, "server_instructions", None)
+            if callable(task_entries):
+                entries.extend(task_entries())
         return tuple(sorted(entries))
 
     async def close_all(self) -> None:
+        if self.task_runtime is not None:
+            close_task = getattr(self.task_runtime, "close_all", None)
+            if callable(close_task):
+                await close_task()
         for name in list(self.clients):
             client = self.clients.pop(name, None)
             self.configs.pop(name, None)

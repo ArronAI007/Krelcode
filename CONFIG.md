@@ -686,6 +686,25 @@ command = "uvx"
 args = ["mcp-server-fetch"]
 env = { KEY = "value" }
 timeout = 30
+lifecycle = "global"                 # global | task
+
+# 任务级 stdio MCP：由当前 Environment 启动，使用任务工作区和 Sandbox
+[mcp_servers.code_scan]
+command = "python"
+args = ["-m", "security_scanner"]
+lifecycle = "task"
+environment = "code"                 # code | aio，空字符串表示匹配任意任务 Environment
+
+[mcp_servers.code_scan.runtime]
+idle_ttl_seconds = 300
+max_instances = 1
+required_features = ["code_execution"]
+workspace_access = "read_write"      # 当前 read_only 会 fail-closed
+allowed_read_roots = []
+
+`lifecycle="task"` 的 stdio MCP Server 只在匹配的 Code/AIO Environment 启动。
+它的 cwd 和 roots 指向当前任务工作区，命令经过 Sandbox；Environment Cleanup
+会关闭进程并注销对应工具。`global` 仍适合轻量共享服务。
 
 [mcp_servers.remote]                 # HTTP 传输
 url = "http://localhost:3000/mcp"    # 默认 streamable-http（2025-06-18）

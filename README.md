@@ -40,6 +40,10 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
   `inputs/ scratch/ state/ scripts/ artifacts/ evidence/ logs/` 工作区。
 - `code_execute` 持久化脚本与运行日志；Browser Playwright 模式支持受控上传、
   下载，下载内容默认作为不可信输入。
+- MCP Server 支持 `global/task` 生命周期；任务级 stdio Server 在 Environment
+  中启动、使用动态 workspace roots，并在任务结束时注销工具和回收进程。
+- Skill 的 `required-environment/dependencies` 会校验当前 Task Environment；
+  Skill 脚本在任务工作区运行，日志与执行证据写入 `logs/`、`evidence/`。
 - 支持 Environment Pool、Reset/Fork、空闲回收，以及在 Cleanup 前转存
   Inputs、Scripts、Logs、Artifact/Evidence 与 Workspace Manifest。
 - 在达到步数、token 或失败阈值时安全停止。

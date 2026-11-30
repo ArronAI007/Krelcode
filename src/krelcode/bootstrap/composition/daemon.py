@@ -85,6 +85,7 @@ async def build_daemon_agent_runtime(
     """Composition-root factory for daemon-owned subagent runtimes."""
     from ...daemon.server import DaemonAgentRuntime
     from ...mcp.supervisor import MCPSupervisor
+    from ...mcp.task_runtime import TaskMCPRuntime
 
     argv = ["--workspace", str(request.workspace_root)]
     if request.config_path is not None:
@@ -263,6 +264,19 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "artifacts")
     environment_resources = EnvironmentResourceRegistry()
+    if supervisor is not None:
+        task_mcp_runtime = TaskMCPRuntime(
+            supervisor,
+            loop.registry,
+            environment_resources,
+            sandbox=cast(Optional[ExecutionSandbox], sandbox),
+            log=request.log,
+        )
+        attach_task_runtime = getattr(
+            supervisor, "attach_task_runtime", None)
+        if callable(attach_task_runtime):
+            attach_task_runtime(task_mcp_runtime)
+        environment_resources.add_binder(task_mcp_runtime.bind_environment)
     install_runtime_environment_binders(
         environment_resources,
         browser=loop.browser_runtime,

@@ -42,6 +42,7 @@ def build_task_environment_contract(
                 **dict(base.metadata),
                 "template": "shell",
                 "required_features": ["code_execution"],
+                "available_dependencies": [],
             },
         )
     kind = (
@@ -52,10 +53,17 @@ def build_task_environment_contract(
     required_features = ["code_execution"]
     if selected is EnvironmentTemplateName.AIO:
         required_features.append("browser")
+    raw_dependencies = base.metadata.get("available_dependencies")
+    dependencies = (
+        [str(item) for item in raw_dependencies]
+        if isinstance(raw_dependencies, (list, tuple, set, frozenset))
+        else []
+    )
     metadata = {
         **dict(base.metadata),
         "template": selected.value,
         "required_features": required_features,
+        "available_dependencies": dependencies,
     }
     return replace(
         base,

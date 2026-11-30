@@ -12,9 +12,12 @@ import pytest
 from krelcode.agent.attachments import ContextAttachmentKind, attachment_id
 from krelcode.agent.loop import AgentLoop
 from krelcode.app import build_loop, build_parser
+from krelcode.contracts.environment_models import EnvironmentContract
+from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.messages import ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
+from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.skills import SkillError, SkillManager, build_skill_tools
 from krelcode.skills.parser import parse_skill_document
 from krelcode.skills.tools import RunSkillScriptTool
@@ -179,6 +182,61 @@ def test_run_skill_script_uses_argv_and_scrubs_secret_environment(
     assert not result.is_error
     payload = json.loads(result.content.split("\n", 1)[1])
     assert payload == {"args": ["a b", "$HOME"], "secret": None}
+
+
+def test_skill_script_uses_task_environment_workspace_and_records_evidence(
+    tmp_path,
+):
+    directory = write_skill(
+        tmp_path / ".agents" / "skills",
+        "workspace-skill",
+        "BODY\n",
+        "name: workspace-skill\n"
+        "description: workspace skill\n"
+        "required-environment: [code]\n"
+        "dependencies: [demo-dep]\n",
+    )
+    (directory / "run.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "Path('cwd.txt').write_text(str(Path.cwd()))\n"
+        "Path(os.environ['KRELCODE_ARTIFACTS'], 'out.txt').write_text('ok')\n",
+        encoding="utf-8",
+    )
+    manager = SkillManager(tmp_path, home=tmp_path / "home")
+    sandbox = ExecutionSandbox(
+        tmp_path,
+        backend="static",
+        resource_limits=SandboxResourceLimits(
+            cpu_seconds=30,
+            memory_mb=512,
+            storage_mb=100,
+            process_limit=32,
+        ),
+    )
+    environment = EnvironmentContract(
+        metadata={
+            "template": "code",
+            "required_features": ["code_execution"],
+            "available_dependencies": ["demo-dep"],
+        }
+    )
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        sandbox=sandbox,
+        environment=environment,
+        environment_id="env-skill",
+    )
+    result = asyncio.run(RunSkillScriptTool(manager).execute({
+        "name": "workspace-skill",
+        "script": "run.py",
+    }, ctx))
+
+    assert not result.is_error
+    assert (tmp_path / "cwd.txt").read_text() == str(tmp_path)
+    assert (tmp_path / "artifacts/out.txt").read_text() == "ok"
+    assert (tmp_path / result.data["log_path"]).is_file()
+    assert (tmp_path / result.data["evidence_path"]).is_file()
 
 
 def test_skill_script_requires_approval_in_sandbox(tmp_path):

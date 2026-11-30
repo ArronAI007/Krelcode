@@ -42,6 +42,7 @@ from ...observability import ObservabilitySink, RunManifest
 from ...observability.models import stable_hash
 from ...observability.settings import ObservabilityOptions
 from ...mcp.supervisor import MCPSupervisor
+from ...mcp.task_runtime import TaskMCPRuntime
 from ...plugins import PluginManager
 from ...runtime.execution import (
     LocalRuntimeResourceRegistry,
@@ -525,6 +526,15 @@ async def build_core_services(
         credentials=credential_broker,
     )
     environment_resources = EnvironmentResourceRegistry()
+    task_mcp_runtime = TaskMCPRuntime(
+        supervisor,
+        loop.registry,
+        environment_resources,
+        sandbox=cast(Optional[ExecutionSandbox], sandbox),
+        log=context.note,
+    )
+    supervisor.attach_task_runtime(task_mcp_runtime)
+    environment_resources.add_binder(task_mcp_runtime.bind_environment)
     install_runtime_environment_binders(
         environment_resources,
         browser=loop.browser_runtime,

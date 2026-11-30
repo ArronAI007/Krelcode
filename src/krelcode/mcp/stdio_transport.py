@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from typing import Callable, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from ..contracts.json import JsonObject, JsonValueError, ensure_json_object
 from ..safety.environment import scrub_environment
@@ -24,10 +25,18 @@ class StdioTransport:
     kind = "stdio"
 
     def __init__(self, command: str, args: Optional[List[str]] = None,
-                 env: Optional[Dict[str, str]] = None) -> None:
+                 env: Optional[Dict[str, str]] = None,
+                 *,
+                 cwd: Optional[Path] = None,
+                 sandbox: Optional[Any] = None,
+                 extra_read_roots: Iterable[Path] = ()) -> None:
         self.command = command
         self.args = list(args or [])
         self.env_overlay = dict(env or {})
+        self.cwd = Path(cwd).resolve() if cwd is not None else None
+        self.sandbox = sandbox
+        self.extra_read_roots = tuple(
+            Path(path).resolve() for path in extra_read_roots)
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._closed = False
@@ -38,15 +47,43 @@ class StdioTransport:
         on_message: Callable[[JsonObject], None],
         on_disconnect: Callable[[str], None],
     ) -> None:
-        env = build_stdio_environment(self.env_overlay)
+        argv = [self.command, *self.args]
+        process_kwargs = process_isolation_kwargs()
+        cwd = self.cwd
+        if self.sandbox is not None:
+            if cwd is None:
+                raise MCPError("Sandboxed MCP stdio 需要 workspace cwd")
+            violation = self.sandbox.audit_exec(
+                argv,
+                cwd,
+                allowed_read_roots=self.extra_read_roots,
+            )
+            if violation:
+                raise MCPError(f"Sandbox 拒绝 MCP Server: {violation}")
+            try:
+                prepared = self.sandbox.prepare_exec(
+                    argv,
+                    cwd,
+                    extra_read_roots=self.extra_read_roots,
+                )
+            except Exception as exc:
+                raise MCPError(
+                    f"MCP Server Sandbox 准备失败: {exc}") from exc
+            argv = list(prepared.argv)
+            env = dict(prepared.env)
+            env.update(self.env_overlay)
+            process_kwargs = prepared.process_kwargs
+        else:
+            env = build_stdio_environment(self.env_overlay)
         try:
             self._proc = await asyncio.create_subprocess_exec(
-                self.command, *self.args,
+                *argv,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
+                cwd=str(cwd) if cwd is not None else None,
                 env=env,
-                **process_isolation_kwargs(),
+                **process_kwargs,
             )
         except (OSError, FileNotFoundError) as e:
             raise MCPError(f"无法启动 MCP 服务器进程: {e}") from e

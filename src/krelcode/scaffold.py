@@ -128,6 +128,10 @@ api_key_env = "GEMINI_API_KEY"
 # [mcp_servers.fetch]
 # command = "uvx"
 # args = ["mcp-server-fetch"]
+# lifecycle = "global"                    # global | task
+# [mcp_servers.fetch.runtime]             # task 时可选
+# # required_features = ["code_execution"]
+# # workspace_access = "read_write"
 #
 # [mcp_servers.remote]
 # url = "http://localhost:3000/mcp"        # 默认 streamable-http

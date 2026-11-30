@@ -23,6 +23,7 @@ from ..core.process import (
     stop_process_tree,
 )
 from ..tools.prompt import ToolPromptExample
+from .runtime_support import persist_skill_run
 from .manager import SkillManager
 from .models import SkillError
 from .selection import SkillSelectionDecision, SkillStage
@@ -55,8 +56,27 @@ def _skill_selection(
     )
     environment = tuple(sorted(
         set(ctx.runtime.features) | set(ctx.runtime.alive_mcp_servers)))
+    dependencies: set[str] = set()
+    if ctx.environment is not None:
+        metadata = ctx.environment.metadata
+        raw_features = metadata.get("required_features")
+        if isinstance(raw_features, (list, tuple, set, frozenset)):
+            environment = tuple(sorted(
+                set(environment) | {str(item) for item in raw_features}
+            ))
+        template = str(metadata.get("template") or "")
+        if template:
+            environment = tuple(sorted(set(environment) | {template}))
+        raw_dependencies = metadata.get("available_dependencies")
+        if isinstance(raw_dependencies, (list, tuple, set, frozenset)):
+            dependencies.update(str(item) for item in raw_dependencies)
     if environment:
         request = replace(request, available_environment=environment)
+    if dependencies:
+        request = replace(
+            request,
+            available_dependencies=tuple(sorted(dependencies)),
+        )
     return manager.select(name, request=request)
 
 
@@ -501,14 +521,42 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             command = _script_command(path) + [str(path)] + script_args
         except (SkillError, OSError, ValueError) as e:
             return ToolResult(content=str(e), is_error=True)
+        if (
+            (skill.required_environment or skill.dependencies)
+            and not ctx.environment_id
+        ):
+            return ToolResult(
+                content=(
+                    f"Skill {skill.name!r} 声明了运行环境或依赖，"
+                    "但没有绑定 Task Environment；请使用 code/aio 模板"
+                ),
+                is_error=True,
+                data={
+                    "environment_required": True,
+                    "required_environment": list(skill.required_environment),
+                    "dependencies": list(skill.dependencies),
+                },
+            )
 
         timeout = _clamp_timeout(args.get("timeout"))
         started_at = time.monotonic()
         sandbox = getattr(ctx, "sandbox", None)
         extra_roots = [skill.directory]
+        workspace_root = ctx.workspace_root
+        try:
+            for directory in (
+                "inputs", "scripts", "artifacts", "evidence", "logs",
+            ):
+                (workspace_root / directory).mkdir(
+                    parents=True, exist_ok=True)
+        except OSError as exc:
+            return ToolResult(
+                content=f"无法准备 Skill Task Workspace: {exc}",
+                is_error=True,
+            )
         if sandbox is not None:
             violation = sandbox.audit_exec(
-                command, skill.directory, allowed_read_roots=extra_roots)
+                command, workspace_root, allowed_read_roots=extra_roots)
             if violation:
                 self.manager.record_usage(
                     decision,
@@ -525,7 +573,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 )
             try:
                 prepared = sandbox.prepare_exec(
-                    command, skill.directory, extra_read_roots=extra_roots)
+                    command, workspace_root, extra_read_roots=extra_roots)
             except SandboxError as e:
                 self.manager.record_usage(
                     decision,
@@ -547,12 +595,23 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             exec_argv = command
             env = scrub_environment(os.environ)
             process_kwargs = process_isolation_kwargs()
+        env.update({
+            "KRELCODE_WORKSPACE": str(workspace_root),
+            "KRELCODE_INPUTS": str(workspace_root / "inputs"),
+            "KRELCODE_SCRIPTS": str(workspace_root / "scripts"),
+            "KRELCODE_ARTIFACTS": str(workspace_root / "artifacts"),
+            "KRELCODE_EVIDENCE": str(workspace_root / "evidence"),
+            "KRELCODE_LOGS": str(workspace_root / "logs"),
+            "KRELCODE_SKILL_DIR": str(skill.directory),
+            "KRELCODE_SKILL_NAME": skill.name,
+            "KRELCODE_SKILL_VERSION": skill.version,
+        })
         try:
             proc = await asyncio.create_subprocess_exec(
                 *exec_argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
-                cwd=str(skill.directory),
+                cwd=str(workspace_root),
                 env=env,
                 **process_kwargs,
             )
@@ -592,6 +651,18 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         output = truncate_middle(
             raw.decode("utf-8", "replace"), MAX_OUTPUT_CHARS)
         code = proc.returncode if proc.returncode is not None else -1
+        log_path, evidence_path = persist_skill_run(
+            ctx,
+            skill_name=skill.name,
+            script=script,
+            script_path=path,
+            output=output,
+            exit_code=code,
+            duration_ms=int((time.monotonic() - started_at) * 1000),
+            environment_id=ctx.environment_id,
+            version=skill.version,
+            decision=decision,
+        )
         self.manager.record_usage(
             decision,
             action=SkillUsageAction.SCRIPT_RUN,
@@ -609,6 +680,8 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             data={
                 "exit_code": code, "timed_out": False, "script": script,
                 "sandbox_backend": getattr(sandbox, "backend", "none"),
+                "log_path": log_path,
+                "evidence_path": evidence_path,
             },
         )
 

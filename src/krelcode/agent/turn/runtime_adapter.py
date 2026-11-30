@@ -92,8 +92,12 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         self,
         environment: Optional[EnvironmentInstance],
     ) -> None:
+        mcp_supervisor = getattr(self._loop, "mcp_supervisor", None)
+        rebind_roots = getattr(mcp_supervisor, "rebind_roots", None)
         if environment is None:
             self._loop.tool_context = self._base_tool_context
+            if callable(rebind_roots):
+                rebind_roots(self._base_tool_context.workspace_root)
             return
         raw_contract = environment.metadata.get("environment_contract")
         contract = (
@@ -111,6 +115,11 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
             environment=contract,
             environment_id=environment.instance_id,
         )
+        if callable(rebind_roots):
+            rebind_roots(Path(environment.workspace_root))
+        sync_context = getattr(self._loop, "sync_context_attachments", None)
+        if callable(sync_context):
+            sync_context(include_mcp=True)
 
     def set_acceptance_evaluator(
         self,
