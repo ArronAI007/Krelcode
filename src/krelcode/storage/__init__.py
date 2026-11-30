@@ -8,6 +8,10 @@ from .artifact_store import (
     LocalArtifactStore,
 )
 from .event_log import EVENT_LOG_META_KEY, EVENT_LOG_VERSION, LocalEventLog
+from .external_event_inbox import (
+    ExternalEventInboxError,
+    LocalExternalEventInbox,
+)
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
     LocalProjectWorkspaceStore,
@@ -21,6 +25,7 @@ from .workspace_retention import (
     WorkspaceRetentionPolicy,
     WorkspaceRetentionReaper,
 )
+from .wait_store import LocalWaitRecordStore, WaitRecordStoreError
 from .state_store import (
     LocalTransactionalStateStore,
     LocalStateStore,
@@ -44,6 +49,8 @@ __all__ = [
     "EVENT_LOG_VERSION",
     "LocalArtifactStore",
     "LocalEventLog",
+    "LocalExternalEventInbox",
+    "ExternalEventInboxError",
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",
@@ -53,6 +60,8 @@ __all__ = [
     "SessionAffinityStoreError",
     "WorkspaceRetentionPolicy",
     "WorkspaceRetentionReaper",
+    "LocalWaitRecordStore",
+    "WaitRecordStoreError",
     "StateCommitError",
     "StateIntegrityError",
     "StateStoreError",

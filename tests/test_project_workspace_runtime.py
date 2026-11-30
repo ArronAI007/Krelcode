@@ -223,6 +223,8 @@ def test_waiting_suspends_and_resumes_project_workspace(
         _environment_suspend_lock = asyncio.Lock()
         _turn = Turn()
         last_close_errors = ()
+        suspend_checker = None
+        last_suspend_decision = None
 
     contract = _contract()
 
@@ -247,6 +249,12 @@ def test_waiting_suspends_and_resumes_project_workspace(
         ))
         root = Path(lease.instance.workspace_root)
         (root / "base.txt").write_text("waiting")
+        host.suspend_checker = lambda _task_id: ("job:active",)
+        await host._suspend_environment_for_waiting("task-wait")
+        assert "task-wait" in host._environment_leases
+        assert host.last_suspend_decision is not None
+        assert host.last_suspend_decision.allowed is False
+        host.suspend_checker = lambda _task_id: ()
         await host._suspend_environment_for_waiting("task-wait")
         assert "task-wait" not in host._environment_leases
         await host._resume_environment_from_waiting("task-wait")

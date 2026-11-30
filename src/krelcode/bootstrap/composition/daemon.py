@@ -39,6 +39,7 @@ from ...storage.artifact_store import LocalArtifactStore
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
+from ...storage.wait_store import LocalWaitRecordStore
 from ...runtime.environment.events import (
     EnvironmentAuditLog,
     EnvironmentBusEventSink,
@@ -242,6 +243,9 @@ async def build_daemon_agent_runtime(
         strict_application_request=False,
         continuation=continuation,
         sandbox_binding=sandbox_binding,
+        suspend_checker=lambda _task_id: tuple(
+            item for item in inventory.active_ids()
+            if item.startswith(("job:", "subagent:"))),
         approval_resolver=(
             lambda task_id, request_id, decision:
             approval_broker.resolve_for(request_id, decision) is not None
@@ -354,6 +358,10 @@ async def build_daemon_agent_runtime(
     agent_runtime.affinity_store = LocalSessionAffinityStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "sessions.json"
+    )
+    agent_runtime.wait_store = LocalWaitRecordStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "runtime" / "waits.json"
     )
     workspace_retention_reaper = WorkspaceRetentionReaper(
         agent_runtime.workspace_store,

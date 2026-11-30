@@ -38,6 +38,21 @@ class ExternalEvent:
             "metadata": dict(self.metadata),
         }
 
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "ExternalEvent":
+        payload = raw.get("payload")
+        metadata = raw.get("metadata")
+        return cls(
+            event_id=str(raw.get("event_id") or ""),
+            event_type=str(raw.get("event_type") or ""),
+            resume_token=str(raw.get("resume_token") or ""),
+            payload=dict(payload) if isinstance(payload, Mapping) else {},
+            created_at=_float(raw.get("created_at"), time.time()),
+            metadata=(
+                dict(metadata) if isinstance(metadata, Mapping) else {}
+            ),
+        )
+
 
 class ExternalEventPort(Protocol):
     async def publish(self, event: ExternalEvent) -> int: ...
@@ -51,6 +66,13 @@ class ExternalEventPort(Protocol):
     ) -> Optional[ExternalEvent]: ...
 
     def close(self) -> None: ...
+
+
+def _float(value: object, default: float) -> float:
+    try:
+        return float(str(value))
+    except (TypeError, ValueError):
+        return default
 
 
 __all__ = ["ExternalEvent", "ExternalEventPort"]

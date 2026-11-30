@@ -4,13 +4,31 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict, deque
-from typing import Optional
+from typing import Optional, Protocol
 
 from krelcode.contracts.external_event import ExternalEvent, ExternalEventPort
 
 
+class ExternalEventInboxPort(Protocol):
+    def append(self, event: ExternalEvent) -> str: ...
+
+    def next_pending(
+        self,
+        *,
+        resume_token: str = "",
+        event_type: str = "",
+    ) -> ExternalEvent | None: ...
+
+    def consume(self, event_id: str) -> bool: ...
+
+
 class LocalExternalEventBroker(ExternalEventPort):
-    def __init__(self, *, max_buffered_per_token: int = 32) -> None:
+    def __init__(
+        self,
+        *,
+        max_buffered_per_token: int = 32,
+        inbox: Optional[ExternalEventInboxPort] = None,
+    ) -> None:
         self.max_buffered_per_token = max(1, int(max_buffered_per_token))
         self._buffers: dict[
             str, deque[ExternalEvent]] = defaultdict(deque)
@@ -18,18 +36,26 @@ class LocalExternalEventBroker(ExternalEventPort):
             str, list[tuple[str, asyncio.Future[ExternalEvent]]]
         ] = defaultdict(list)
         self._closed = False
+        self.inbox = inbox
 
     async def publish(self, event: ExternalEvent) -> int:
         if self._closed:
             raise RuntimeError("ExternalEventBroker 已关闭")
+        persisted_id = ""
+        if self.inbox is not None:
+            persisted_id = self.inbox.append(event)
         waiters = self._waiters.get(event.resume_token, [])
         for index, (event_type, future) in enumerate(waiters):
             if event_type and event_type != event.event_type:
                 continue
             waiters.pop(index)
             if not future.done():
+                if self.inbox is not None:
+                    self.inbox.consume(event.event_id or persisted_id)
                 future.set_result(event)
             return 1
+        if self.inbox is not None:
+            return 0
         buffer = self._buffers[event.resume_token]
         buffer.append(event)
         while len(buffer) > self.max_buffered_per_token:
@@ -48,6 +74,14 @@ class LocalExternalEventBroker(ExternalEventPort):
         token = str(resume_token or "").strip()
         if not token:
             raise ValueError("resume_token 不能为空")
+        if self.inbox is not None:
+            persisted = self.inbox.next_pending(
+                resume_token=token,
+                event_type=event_type,
+            )
+            if persisted is not None:
+                self.inbox.consume(persisted.event_id)
+                return persisted
         buffered = self._buffers.get(token)
         if buffered:
             if not event_type:

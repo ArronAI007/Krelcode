@@ -62,6 +62,7 @@ from krelcode.contracts.task_lifecycle import (
     TaskEventCursor,
 )
 from krelcode.contracts.workspace_runtime import ProjectWorkspaceStorePort
+from krelcode.contracts.waiting import WaitRecordStorePort
 from krelcode.contracts.tool import SideEffectKind
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.turn.loop import AgentLoop
@@ -79,6 +80,10 @@ from krelcode.agent.turn.steering_control import (
 from krelcode.agent.turn.side_effect_runtime import record_side_effect_event
 from krelcode.agent.turn.environment_runtime import EnvironmentRuntimeMixin
 from krelcode.agent.turn.runtime_environment_query import EnvironmentQueryMixin
+from krelcode.agent.turn.wait_projection import (
+    record_wait_record,
+    resolve_wait_record,
+)
 
 
 class _SubagentRuntimePort(Protocol):
@@ -131,6 +136,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         affinity_store: Optional[object] = None,
         workspace_retention_reaper: Optional[object] = None,
         workspace_mount_port: Optional[object] = None,
+        wait_store: Optional[WaitRecordStorePort] = None,
+        suspend_checker: Optional[Callable[[str], tuple[str, ...]]] = None,
         approval_resolver: Optional[
             Callable[[str, str, str], bool]
         ] = None,
@@ -179,6 +186,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.affinity_store = affinity_store
         self.workspace_retention_reaper = workspace_retention_reaper
         self.workspace_mount_port = workspace_mount_port
+        self.wait_store = wait_store
+        self.suspend_checker = suspend_checker
+        self.last_suspend_decision = None
         self.sandbox_binding = sandbox_binding
         self.approval_resolver = approval_resolver
         self.user_input_resolver = user_input_resolver
@@ -325,21 +335,35 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                         request_id=str(wait.get("request_id") or ""),
                         reason=str(wait.get("reason") or event.reason),
                         resume_token=str(wait.get("resume_token") or ""),
+                        deadline_at=(
+                            float(wait["deadline_at"])
+                            if wait.get("deadline_at") is not None else None
+                        ),
                     ),
                 )
+                continuation = None
                 capture = getattr(
                     self.query_engine.continuation, "capture_current", None)
                 if callable(capture):
                     try:
+                        continuation = capture(task_id=self._query.task_id)
                         self.task_runtime.record_continuation(
                             self._query.task_id,
-                            capture(task_id=self._query.task_id),
+                            continuation,
                         )
                     except (KeyError, RuntimeError):
                         pass
+                record_wait_record(
+                    self.wait_store,
+                    task_id=self._query.task_id,
+                    session_id=self._session_id,
+                    wait=wait,
+                    continuation=continuation,
+                )
                 await self._suspend_environment_for_waiting(
                     self._query.task_id)
             elif event.previous_phase == "waiting":
+                resolve_wait_record(self.wait_store, self._query.task_id)
                 await self._resume_environment_from_waiting(
                     self._query.task_id)
                 self.task_runtime.record_resumed(self._query.task_id)

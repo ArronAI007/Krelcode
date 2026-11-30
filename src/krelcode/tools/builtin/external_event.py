@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Mapping
 
 from ...contracts.json import JsonObject
+from ...contracts.loop import WaitCondition, WaitKind
 from ...contracts.tool import ToolContext, ToolResult
 
 
@@ -47,11 +49,25 @@ class ExternalEventWaitTool:
         event_type = str(args.get("event_type") or "").strip()
         timeout = min(600.0, max(0.001, _float_value(
             args.get("timeout"), 60.0)))
-        event = await broker.wait(
-            token,
-            event_type=event_type,
-            timeout=timeout,
-        )
+        deadline_at = time.time() + timeout
+        if ctx.waiting_emitter is not None:
+            await ctx.waiting_emitter(WaitCondition(
+                kind=WaitKind.EXTERNAL_EVENT,
+                request_id=token,
+                reason=f"waiting for external event {event_type or '*'}",
+                resume_token=token,
+                deadline_at=deadline_at,
+                metadata={"event_type": event_type},
+            ))
+        try:
+            event = await broker.wait(
+                token,
+                event_type=event_type,
+                timeout=timeout,
+            )
+        finally:
+            if ctx.resume_emitter is not None:
+                await ctx.resume_emitter(token)
         if event is None:
             return ToolResult(
                 content=f"等待外部事件超时: {token}",

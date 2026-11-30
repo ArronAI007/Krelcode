@@ -30,6 +30,7 @@ from ...contracts.workspace_runtime import (
     WorkspaceLeaseMode,
     workspace_id_for_scope,
 )
+from ...contracts.waiting import SuspendDecision
 from ...core.messages import ImageRef
 from .query import QuerySession
 
@@ -50,6 +51,8 @@ class EnvironmentQueryHost(Protocol):
     _environment_suspend_lock: asyncio.Lock
     _query: object | None
     _turn: object
+    suspend_checker: Optional[object]
+    last_suspend_decision: Optional[SuspendDecision]
     last_close_errors: tuple[str, ...]
 
     def start_query(
@@ -369,6 +372,25 @@ class EnvironmentQueryMixin:
         task_id: str,
     ) -> None:
         async with self._environment_suspend_lock:
+            checker = getattr(self, "suspend_checker", None)
+            blockers: tuple[str, ...] = ()
+            if callable(checker):
+                blockers = tuple(
+                    str(item) for item in checker(task_id)
+                    if str(item).strip()
+                )
+            decision = SuspendDecision(
+                allowed=not blockers,
+                blocking_resources=blockers,
+                reason=(
+                    "no blocking background work"
+                    if not blockers
+                    else "active background work prevents suspend"
+                ),
+            )
+            setattr(self, "last_suspend_decision", decision)
+            if not decision.allowed:
+                return
             lease = self._environment_leases.pop(task_id, None)
             if lease is None:
                 return

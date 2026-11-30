@@ -69,6 +69,7 @@ from krelcode.subagent.models import build_subagent_system_prompt
 from krelcode.tools.registry import ToolRegistry
 from krelcode.tools.builtin.external_event import ExternalEventWaitTool
 from krelcode.agent.turn.external_events import LocalExternalEventBroker
+from krelcode.storage.external_event_inbox import LocalExternalEventInbox
 from krelcode.ui.status_line import StatusLineOptions, StatusLineRenderer
 
 from ...agent.prompt.fragments import PromptFragment
@@ -181,7 +182,12 @@ async def build_loop(
         if isinstance(runtime_section, dict) else {}
     )
     external_event_broker = (
-        LocalExternalEventBroker()
+        LocalExternalEventBroker(
+            inbox=LocalExternalEventInbox(
+                foundation.workspace_root
+                / ".krelcode" / "runtime" / "external-events.json"
+            )
+        )
         if bool(runtime_options.get("external_events", False))
         else None
     )
