@@ -90,15 +90,21 @@ class EvaluationRunManifest:
     resource_limits: Mapping[str, object] = field(default_factory=dict)
     environment_digest: str = ""
     environment_template_id: str = ""
+    environment_template_version: str = ""
+    environment_template_digest: str = ""
     environment_backend_version: str = ""
     environment_pool_policy: Mapping[str, object] = field(
         default_factory=dict)
     reset_snapshot_id: str = ""
     reset_snapshot_digest: str = ""
+    snapshot_size_bytes: int = 0
+    snapshot_object_count: int = 0
     fork_parent_snapshot_id: str = ""
     dependency_lock_digest: str = ""
     service_versions: Mapping[str, object] = field(default_factory=dict)
     readiness_probe_version: str = ""
+    external_state_policy_digest: str = ""
+    external_state_resources: tuple[str, ...] = ()
     max_concurrency: int = 1
     scorer_registry_hash: str = ""
     budget: Mapping[str, object] = field(default_factory=dict)
@@ -134,12 +140,15 @@ class EvaluationRunManifest:
             "network_policy",
             "environment_digest",
             "environment_template_id",
+            "environment_template_version",
+            "environment_template_digest",
             "environment_backend_version",
             "reset_snapshot_id",
             "reset_snapshot_digest",
             "fork_parent_snapshot_id",
             "dependency_lock_digest",
             "readiness_probe_version",
+            "external_state_policy_digest",
             "scorer_registry_hash",
         ):
             object.__setattr__(
@@ -165,6 +174,22 @@ class EvaluationRunManifest:
         )
         object.__setattr__(
             self, "max_concurrency", max(1, int(self.max_concurrency)))
+        object.__setattr__(
+            self, "snapshot_size_bytes", max(0, int(self.snapshot_size_bytes)))
+        object.__setattr__(
+            self,
+            "snapshot_object_count",
+            max(0, int(self.snapshot_object_count)),
+        )
+        object.__setattr__(
+            self,
+            "external_state_resources",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.external_state_resources
+                if str(item).strip()
+            )),
+        )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
         object.__setattr__(
@@ -199,14 +224,21 @@ class EvaluationRunManifest:
             "resource_limits": dict(self.resource_limits),
             "environment_digest": self.environment_digest,
             "environment_template_id": self.environment_template_id,
+            "environment_template_version": self.environment_template_version,
+            "environment_template_digest": self.environment_template_digest,
             "environment_backend_version": self.environment_backend_version,
             "environment_pool_policy": dict(self.environment_pool_policy),
             "reset_snapshot_id": self.reset_snapshot_id,
             "reset_snapshot_digest": self.reset_snapshot_digest,
+            "snapshot_size_bytes": self.snapshot_size_bytes,
+            "snapshot_object_count": self.snapshot_object_count,
             "fork_parent_snapshot_id": self.fork_parent_snapshot_id,
             "dependency_lock_digest": self.dependency_lock_digest,
             "service_versions": dict(self.service_versions),
             "readiness_probe_version": self.readiness_probe_version,
+            "external_state_policy_digest": (
+                self.external_state_policy_digest),
+            "external_state_resources": list(self.external_state_resources),
             "max_concurrency": self.max_concurrency,
             "scorer_registry_hash": self.scorer_registry_hash,
             "budget": dict(self.budget),

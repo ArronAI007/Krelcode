@@ -17,6 +17,11 @@ from .execution_fence_store import (
     FenceViolationError,
     LocalExecutionFenceStore,
 )
+from .environment_template_store import (
+    EnvironmentTemplateNotFound,
+    EnvironmentTemplateRegistryError,
+    LocalEnvironmentTemplateRegistry,
+)
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
     LocalProjectWorkspaceStore,
@@ -59,6 +64,9 @@ __all__ = [
     "LocalExecutionFenceStore",
     "ExecutionFenceError",
     "FenceViolationError",
+    "EnvironmentTemplateNotFound",
+    "EnvironmentTemplateRegistryError",
+    "LocalEnvironmentTemplateRegistry",
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",

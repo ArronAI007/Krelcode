@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional, Sequence
 
 from ...contracts.environment import (
     EnvironmentCapabilities,
@@ -263,10 +264,19 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             raise EnvironmentError("Environment 元数据必须是 object")
         return EnvironmentInstance.from_mapping(raw)
 
-    async def snapshot(self, instance_id: str) -> EnvironmentSnapshotRef:
+    async def snapshot(
+        self,
+        instance_id: str,
+        *,
+        purpose: str = "",
+        created_by: str = "",
+        dependency_lock_digest: str = "",
+        external_state: Mapping[str, object] | None = None,
+    ) -> EnvironmentSnapshotRef:
         instance = self.inspect(instance_id)
         workspace = Path(instance.workspace_root)
         digest = await _workspace_digest(workspace)
+        size_bytes, object_count = _workspace_stats(workspace)
         snapshot_id = f"snap-{uuid.uuid4().hex[:16]}"
         snapshot_root = (
             self.state_root / "_snapshots" / instance_id / snapshot_id)
@@ -286,6 +296,24 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             image_digest=(
                 contract.image.digest if contract is not None else ""),
             path=str(snapshot_workspace),
+            purpose=str(purpose or ""),
+            created_by=str(created_by or ""),
+            parent_snapshot_id=(
+                instance.snapshot_refs[-1].snapshot_id
+                if instance.snapshot_refs else ""),
+            size_bytes=size_bytes,
+            object_count=object_count,
+            snapshot_manifest_digest=_snapshot_manifest_digest(
+                instance=instance,
+                workspace_digest=digest,
+                size_bytes=size_bytes,
+                object_count=object_count,
+            ),
+            dependency_lock_digest=str(
+                dependency_lock_digest
+                or instance.metadata.get("dependency_lock_digest", "")
+                or ""),
+            external_state=dict(external_state or {}),
             metadata={
                 "workspace_root": str(workspace),
                 "source_state": EnvironmentState(instance.state).value,
@@ -316,10 +344,34 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         snapshot_workspace = Path(snapshot.path)
         if not snapshot_workspace.is_dir():
             raise EnvironmentError("Snapshot workspace 不存在")
+        if snapshot.snapshot_manifest_digest:
+            expected_manifest_digest = _snapshot_manifest_digest(
+                instance=instance,
+                workspace_digest=snapshot.workspace_digest,
+                size_bytes=snapshot.size_bytes,
+                object_count=snapshot.object_count,
+            )
+            if (
+                expected_manifest_digest
+                != snapshot.snapshot_manifest_digest
+            ):
+                raise EnvironmentError("Snapshot Manifest Digest 校验失败")
+        if (
+            snapshot.workspace_digest
+            and await _workspace_digest(snapshot_workspace)
+            != snapshot.workspace_digest
+        ):
+            raise EnvironmentError("Snapshot Workspace Digest 校验失败")
         workspace = Path(instance.workspace_root)
         if workspace.exists():
             shutil.rmtree(workspace)
         await self._copy_workspace(snapshot_workspace, workspace)
+        restored_digest = await _workspace_digest(workspace)
+        if (
+            snapshot.workspace_digest
+            and restored_digest != snapshot.workspace_digest
+        ):
+            raise EnvironmentError("Restore 后 Workspace Digest 校验失败")
         restored = self._replace_instance(
             instance,
             state=EnvironmentState.READY,
@@ -355,6 +407,10 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                     f"清理 Environment 失败: {exc}") from exc
         return True
 
+    async def workspace_digest(self, instance_id: str) -> str:
+        instance = self.inspect(instance_id)
+        return await _workspace_digest(Path(instance.workspace_root))
+
     async def reset(
         self,
         instance_id: str,
@@ -367,11 +423,52 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             raise EnvironmentError("Environment 没有可用于 Reset 的 Snapshot")
         return await self.restore(instance_id, selected)
 
+    async def scripted_reset(self, instance_id: str) -> EnvironmentInstance:
+        instance = self.inspect(instance_id)
+        raw_contract = instance.metadata.get("environment_contract")
+        if not isinstance(raw_contract, Mapping):
+            raise EnvironmentError("Environment 缺少 contract，无法 Scripted Reset")
+        contract = EnvironmentContract.from_mapping(raw_contract)
+        reset_command = contract.metadata.get("reset_command")
+        if not reset_command:
+            raise EnvironmentError(
+                "Environment Contract 未声明 metadata.reset_command")
+        workspace = Path(instance.workspace_root)
+        process = await asyncio.create_subprocess_shell(
+            str(reset_command),
+            cwd=workspace,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await process.communicate()
+        if process.returncode != 0:
+            raise EnvironmentError(
+                "Scripted Reset 失败: "
+                + stderr.decode("utf-8", errors="replace")[:500])
+        reset = self._replace_instance(
+            instance,
+            state=EnvironmentState.READY,
+            updated_at=time.time(),
+            metadata={
+                **dict(instance.metadata),
+                "last_reset": {
+                    "mode": "scripted",
+                    "stdout": stdout.decode(
+                        "utf-8", errors="replace")[:500],
+                    "return_code": process.returncode,
+                },
+            },
+        )
+        self._save(reset)
+        return reset
+
     async def fork(
         self,
         instance_id: str,
         *,
         count: int = 1,
+        branch_metadata: Sequence[Mapping[str, object]] = (),
+        parent_snapshot: EnvironmentSnapshotRef | None = None,
     ) -> tuple[EnvironmentInstance, ...]:
         source = self.inspect(instance_id)
         if EnvironmentKind(source.kind) not in {
@@ -383,9 +480,17 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         if not isinstance(raw_contract, dict):
             raise EnvironmentError("Environment 缺少 contract，无法 Fork")
         contract = EnvironmentContract.from_mapping(raw_contract)
-        snapshot = await self.snapshot(instance_id)
+        snapshot = parent_snapshot or await self.snapshot(
+            instance_id,
+            purpose="fork_parent",
+            created_by="environment-provisioner",
+        )
         output: list[EnvironmentInstance] = []
-        for _ in range(max(1, min(int(count), 100))):
+        for index in range(max(1, min(int(count), 100))):
+            metadata = (
+                dict(branch_metadata[index])
+                if index < len(branch_metadata) else {}
+            )
             forked = await self.create(EnvironmentCreateRequest(
                 contract=contract,
                 task_id=source.task_id,
@@ -393,12 +498,83 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 metadata={
                     "forked_from": instance_id,
                     "fork_snapshot_id": snapshot.snapshot_id,
+                    **metadata,
                 },
             ))
             workspace = Path(forked.workspace_root)
             await self._copy_workspace(Path(snapshot.path), workspace)
+            if (
+                snapshot.workspace_digest
+                and await _workspace_digest(workspace)
+                != snapshot.workspace_digest
+            ):
+                await self.dispose(forked.instance_id)
+                raise EnvironmentError("Fork Workspace Digest 校验失败")
             output.append(forked)
         return tuple(output)
+
+    async def gc_snapshots(
+        self,
+        *,
+        now: Optional[float] = None,
+        max_age_seconds: Optional[float] = None,
+        keep_latest_per_environment: int = 1,
+        dry_run: bool = False,
+    ) -> tuple[str, ...]:
+        root = self.state_root / "_snapshots"
+        if not root.is_dir():
+            return ()
+        current = time.time() if now is None else float(now)
+        keep_count = max(0, int(keep_latest_per_environment))
+        removed: list[str] = []
+        for environment_root in sorted(root.iterdir()):
+            if not environment_root.is_dir():
+                continue
+            snapshots: list[EnvironmentSnapshotRef] = []
+            for path in sorted(environment_root.glob("*/snapshot.json")):
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                    snapshots.append(EnvironmentSnapshotRef.from_mapping(raw))
+                except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                    continue
+            snapshots.sort(
+                key=lambda item: (item.created_at, item.snapshot_id),
+                reverse=True,
+            )
+            protected = {
+                item.snapshot_id for item in snapshots[:keep_count]
+            }
+            environment_removed: list[str] = []
+            for item in snapshots:
+                if item.snapshot_id in protected:
+                    continue
+                if (
+                    max_age_seconds is not None
+                    and current - item.created_at
+                    < max(0.0, float(max_age_seconds))
+                ):
+                    continue
+                removed.append(item.snapshot_id)
+                environment_removed.append(item.snapshot_id)
+                if not dry_run:
+                    snapshot_root = environment_root / item.snapshot_id
+                    if snapshot_root.is_dir():
+                        shutil.rmtree(snapshot_root)
+            if environment_removed and not dry_run:
+                try:
+                    instance = self.inspect(environment_root.name)
+                except (KeyError, EnvironmentError):
+                    continue
+                retained = tuple(
+                    item for item in instance.snapshot_refs
+                    if item.snapshot_id not in environment_removed
+                )
+                self._save(self._replace_instance(
+                    instance,
+                    snapshot_refs=retained,
+                    updated_at=time.time(),
+                ))
+        return tuple(removed)
 
     def _instance_root(self, instance_id: str) -> Path:
         safe = "".join(
@@ -522,6 +698,40 @@ async def _workspace_digest(root: Path) -> str:
             while chunk := handle.read(1024 * 1024):
                 digest.update(chunk)
     return digest.hexdigest()
+
+
+def _workspace_stats(root: Path) -> tuple[int, int]:
+    size_bytes = 0
+    object_count = 0
+    if not root.is_dir():
+        return 0, 0
+    for path in root.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            object_count += 1
+            try:
+                size_bytes += path.stat().st_size
+            except OSError:
+                continue
+    return size_bytes, object_count
+
+
+def _snapshot_manifest_digest(
+    *,
+    instance: EnvironmentInstance,
+    workspace_digest: str,
+    size_bytes: int,
+    object_count: int,
+) -> str:
+    return hashlib.sha256(json.dumps(
+        {
+            "contract_digest": instance.contract_digest,
+            "workspace_digest": workspace_digest,
+            "size_bytes": size_bytes,
+            "object_count": object_count,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
 
 
 __all__ = [

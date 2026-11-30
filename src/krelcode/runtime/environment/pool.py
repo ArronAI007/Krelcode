@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
+import os
 import time
 from dataclasses import dataclass, replace
-from typing import Optional, Protocol, cast
+from pathlib import Path
+from typing import Callable, Mapping, Optional, Protocol, Sequence, cast
 
 from ...contracts.environment import (
     EnvironmentCreateRequest,
@@ -19,6 +22,8 @@ from ...contracts.environment_runtime import (
     EnvironmentCompletion,
     EnvironmentLoadProfile,
     EnvironmentPoolMetrics,
+    ResetMode,
+    SandboxBranch,
 )
 from .lifecycle import EnvironmentLifecycleDriver
 
@@ -58,6 +63,7 @@ class EnvironmentPool:
         self.idle_ttl_seconds = max(1.0, float(idle_ttl_seconds))
         self._idle: dict[str, list[_IdleEnvironment]] = {}
         self._leases: dict[str, EnvironmentLease] = {}
+        self._branches: dict[str, SandboxBranch] = {}
         self._metrics = {
             "acquire_count": 0,
             "reuse_hits": 0,
@@ -69,6 +75,11 @@ class EnvironmentPool:
             "acquire_ms_total": 0,
             "reset_ms_total": 0,
             "release_ms_total": 0,
+            "snapshots_created": 0,
+            "snapshots_deleted": 0,
+            "snapshot_bytes_created": 0,
+            "fork_validation_failures": 0,
+            "fork_ms_total": 0,
         }
 
     async def acquire(
@@ -156,6 +167,29 @@ class EnvironmentPool:
         self._leases[lease.lease_id] = lease
         return lease
 
+    async def snapshot(
+        self,
+        lease: EnvironmentLease,
+        *,
+        purpose: str = "",
+        created_by: str = "",
+        dependency_lock_digest: str = "",
+        external_state: Mapping[str, object] | None = None,
+    ) -> EnvironmentSnapshotRef:
+        snapshotter = getattr(self.provisioner, "snapshot", None)
+        if not callable(snapshotter):
+            raise RuntimeError("当前 Environment 后端不支持 Snapshot")
+        snapshot = await snapshotter(
+            lease.instance.instance_id,
+            purpose=purpose,
+            created_by=created_by,
+            dependency_lock_digest=dependency_lock_digest,
+            external_state=external_state,
+        )
+        self._metrics["snapshots_created"] += 1
+        self._metrics["snapshot_bytes_created"] += snapshot.size_bytes
+        return cast(EnvironmentSnapshotRef, snapshot)
+
     async def release(
         self,
         lease: EnvironmentLease,
@@ -168,6 +202,10 @@ class EnvironmentPool:
         self._leases.pop(lease.lease_id, None)
         completion = await self.lifecycle.finish(
             lease, success=success, actor=actor)
+        if completion.snapshot_ref is not None:
+            self._metrics["snapshots_created"] += 1
+            self._metrics["snapshot_bytes_created"] += (
+                completion.snapshot_ref.size_bytes)
         self._metrics["released"] += 1
         self._metrics["release_ms_total"] += _elapsed_ms(started)
         if completion.disposed:
@@ -192,16 +230,48 @@ class EnvironmentPool:
         self,
         lease: EnvironmentLease,
         *,
+        mode: ResetMode | str = ResetMode.SNAPSHOT_RESTORE,
         snapshot: object | None = None,
+        expected_workspace_digest: str = "",
     ) -> EnvironmentInstance:
         started = time.monotonic()
-        resetter = getattr(self.provisioner, "reset", None)
-        if not callable(resetter):
-            raise RuntimeError("当前 Environment 后端不支持 Reset")
-        instance = cast(
-            EnvironmentInstance,
-            await resetter(lease.instance.instance_id, snapshot),
-        )
+        resolved = ResetMode(mode)
+        if resolved is ResetMode.RECREATE:
+            await self._dispose(lease.instance)
+            replacement = await self.lifecycle.start(
+                lease.contract,
+                task_id=lease.task_id,
+                session_id=lease.session_id,
+                deployment_mode=lease.deployment_strategy,
+                load_profile=lease.deployment_mode,
+            )
+            instance = replacement.instance
+        elif resolved is ResetMode.SCRIPTED:
+            resetter = getattr(self.provisioner, "scripted_reset", None)
+            if not callable(resetter):
+                raise RuntimeError("当前 Environment 后端不支持 Scripted Reset")
+            instance = cast(
+                EnvironmentInstance,
+                await resetter(lease.instance.instance_id),
+            )
+        else:
+            resetter = getattr(self.provisioner, "reset", None)
+            if not callable(resetter):
+                raise RuntimeError("当前 Environment 后端不支持 Snapshot Reset")
+            instance = cast(
+                EnvironmentInstance,
+                await resetter(lease.instance.instance_id, snapshot),
+            )
+        if (
+            expected_workspace_digest
+            and instance.metadata.get("workspace_digest")
+            != expected_workspace_digest
+        ):
+            digestter = getattr(self.provisioner, "workspace_digest", None)
+            if callable(digestter):
+                actual = str(await digestter(instance.instance_id))
+                if actual != expected_workspace_digest:
+                    raise RuntimeError("Reset 后 Workspace Digest 校验失败")
         await self.lifecycle.bind_environment(instance)
         self._leases[lease.lease_id] = EnvironmentLease(
             lease_id=lease.lease_id,
@@ -224,14 +294,62 @@ class EnvironmentPool:
         lease: EnvironmentLease,
         *,
         count: int = 1,
+        rollout_ids: Sequence[str] = (),
+        trace_ids: Sequence[str] = (),
+        branch_ids: Sequence[str] = (),
+        task_ids: Sequence[str] = (),
+        session_ids: Sequence[str] = (),
+        branch_validator: Optional[
+            Callable[[EnvironmentLease], object]] = None,
     ) -> tuple[EnvironmentLease, ...]:
+        started = time.monotonic()
         forker = getattr(self.provisioner, "fork", None)
         if not callable(forker):
             raise RuntimeError("当前 Environment 后端不支持 Fork")
-        instances = await forker(lease.instance.instance_id, count=count)
+        snapshotter = getattr(self.provisioner, "snapshot", None)
+        parent_snapshot_id = ""
+        parent_snapshot = None
+        if callable(snapshotter):
+            parent_snapshot = await snapshotter(
+                lease.instance.instance_id,
+                purpose="fork_parent",
+                created_by="environment-pool",
+            )
+            parent_snapshot_id = parent_snapshot.snapshot_id
+            self._metrics["snapshots_created"] += 1
+            self._metrics["snapshot_bytes_created"] += (
+                parent_snapshot.size_bytes)
+        branch_metadata: list[dict[str, object]] = []
+        for index in range(max(1, min(int(count), 100))):
+            branch_id = _at(
+                branch_ids, index,
+                f"branch-{lease.instance.instance_id}-{index + 1}",
+            )
+            task_id = _at(
+                task_ids, index, f"{lease.task_id or lease.instance.instance_id}"
+                f":branch:{index + 1}")
+            branch_metadata.append({
+                "branch_id": branch_id,
+                "parent_environment_id": lease.instance.instance_id,
+                "parent_snapshot_id": parent_snapshot_id,
+                "rollout_id": _at(rollout_ids, index, ""),
+                "trace_id": _at(trace_ids, index, ""),
+                "task_id": task_id,
+                "session_id": _at(session_ids, index, lease.session_id),
+            })
+        try:
+            instances = await forker(
+                lease.instance.instance_id,
+                count=count,
+                branch_metadata=tuple(branch_metadata),
+                parent_snapshot=parent_snapshot,
+            )
+        except TypeError:
+            instances = await forker(lease.instance.instance_id, count=count)
         self._metrics["forks"] += len(instances)
         output: list[EnvironmentLease] = []
-        for instance in instances:
+        for index, instance in enumerate(instances):
+            meta = branch_metadata[index] if index < len(branch_metadata) else {}
             try:
                 await self.lifecycle.bind_environment(instance)
             except Exception:
@@ -239,16 +357,97 @@ class EnvironmentPool:
                 raise
             child = EnvironmentLease(
                 lease_id="",
-                task_id=lease.task_id,
-                session_id=lease.session_id,
+                task_id=str(meta.get("task_id") or lease.task_id),
+                session_id=str(meta.get("session_id") or lease.session_id),
                 contract=lease.contract,
                 instance=instance,
                 deployment_mode=lease.deployment_mode,
                 deployment_strategy=lease.deployment_strategy,
+                metadata={
+                    **dict(instance.metadata),
+                    **meta,
+                    "sandbox_branch": True,
+                },
             )
+            validation_passed = await _branch_validation_passed(
+                child, branch_validator)
+            if not validation_passed:
+                self._metrics["fork_validation_failures"] += 1
+                await self._dispose(instance)
+                raise RuntimeError(
+                    f"Fork 分支校验失败: {child.metadata.get('branch_id')}")
+            branch = SandboxBranch(
+                branch_id=str(meta.get("branch_id") or ""),
+                parent_environment_id=lease.instance.instance_id,
+                parent_snapshot_id=parent_snapshot_id,
+                environment_id=instance.instance_id,
+                contract_digest=instance.contract_digest,
+                workspace_root=instance.workspace_root,
+                rollout_id=str(meta.get("rollout_id") or ""),
+                trace_id=str(meta.get("trace_id") or ""),
+                task_id=child.task_id,
+                session_id=child.session_id,
+                validation_passed=True,
+                metadata={
+                    "parent_lease_id": lease.lease_id,
+                    "fork_index": index,
+                },
+            )
+            self._branches[branch.branch_id] = branch
             self._leases[child.lease_id] = child
+            await self.lifecycle.events.emit_async(
+                environment_id=instance.instance_id,
+                action="fork",
+                state=instance.state,
+                task_id=child.task_id,
+                session_id=child.session_id,
+                contract_digest=instance.contract_digest,
+                backend=instance.backend,
+                detail={
+                    "branch": branch.to_dict(),
+                    "parent_environment_id": lease.instance.instance_id,
+                    "parent_snapshot_id": parent_snapshot_id,
+                },
+            )
             output.append(child)
+        self._metrics["fork_ms_total"] = self._metrics.get(
+            "fork_ms_total", 0) + _elapsed_ms(started)
         return tuple(output)
+
+    def branches(
+        self,
+        *,
+        parent_environment_id: str = "",
+    ) -> tuple[SandboxBranch, ...]:
+        return tuple(
+            branch
+            for branch in self._branches.values()
+            if (
+                not parent_environment_id
+                or branch.parent_environment_id == parent_environment_id
+            )
+        )
+
+    async def gc_snapshots(
+        self,
+        *,
+        now: Optional[float] = None,
+        max_age_seconds: Optional[float] = None,
+        keep_latest_per_environment: int = 1,
+        dry_run: bool = False,
+    ) -> tuple[str, ...]:
+        collector = getattr(self.provisioner, "gc_snapshots", None)
+        if not callable(collector):
+            return ()
+        removed = tuple(await collector(
+            now=now,
+            max_age_seconds=max_age_seconds,
+            keep_latest_per_environment=keep_latest_per_environment,
+            dry_run=dry_run,
+        ))
+        if not dry_run:
+            self._metrics["snapshots_deleted"] += len(removed)
+        return removed
 
     def metrics_snapshot(self) -> EnvironmentPoolMetrics:
         return EnvironmentPoolMetrics(**self._metrics)
@@ -315,6 +514,33 @@ class EnvironmentPool:
 
 def _elapsed_ms(started: float) -> int:
     return max(0, int((time.monotonic() - started) * 1000))
+
+
+def _at(values: Sequence[str], index: int, default: str) -> str:
+    if index < len(values):
+        value = str(values[index] or "").strip()
+        if value:
+            return value
+    return default
+
+
+async def _branch_validation_passed(
+    lease: EnvironmentLease,
+    validator: Optional[Callable[[EnvironmentLease], object]],
+) -> bool:
+    root = Path(lease.instance.workspace_root)
+    if not root.is_dir() or not os.access(
+        root, os.R_OK | os.W_OK | os.X_OK
+    ):
+        return False
+    if validator is None:
+        return True
+    result = validator(lease)
+    if inspect.isawaitable(result):
+        result = await result
+    if isinstance(result, Mapping):
+        return bool(result.get("passed", result.get("allowed", False)))
+    return bool(result)
 
 
 __all__ = ["EnvironmentPool", "ForkingEnvironmentPort"]

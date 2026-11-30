@@ -25,6 +25,12 @@ from ..contracts.evaluation_control import EvaluationRunManifest
 from ..contracts.environment import EnvironmentSnapshotRef
 from ..contracts.environment_models import EnvironmentContract
 from ..contracts.environment_runtime import EnvironmentLoadProfile
+from ..contracts.environment_reset import (
+    ExternalStateResetPolicy,
+    ExternalStateResetPort,
+    ExternalStateResetResult,
+)
+from ..contracts.environment_template import EnvironmentTemplateManifest
 from ..llm.base import LLMProvider
 from ..contracts.rollout import (
     EvaluationEnvironmentPoolPort,
@@ -82,6 +88,9 @@ def _error_kind(error: BaseException) -> str:
         return BehaviorErrorKind.CONFIGURATION.value
     if isinstance(error, RuntimeError) and "readiness" in str(error).lower():
         return BehaviorErrorKind.READINESS.value
+    if isinstance(error, RuntimeError) and "external state" in str(
+        error).lower():
+        return BehaviorErrorKind.ENVIRONMENT.value
     return BehaviorErrorKind.INTERNAL.value
 
 
@@ -108,11 +117,14 @@ class BehaviorBenchmarkRunner:
         max_concurrency: int = 4,
         environment_pool: EvaluationEnvironmentPoolPort | None = None,
         environment_contract: EnvironmentContract | None = None,
+        environment_template: EnvironmentTemplateManifest | None = None,
         evaluation_snapshot: EnvironmentSnapshotRef | None = None,
         environment_template_id: str = "",
         environment_workspace_id: str = "",
         keep_environment_for_reuse: bool = False,
         readiness_probe: ReadinessProbe | None = None,
+        external_state_reset: ExternalStateResetPort | None = None,
+        external_state_policies: Sequence[ExternalStateResetPolicy] = (),
     ) -> None:
         self.provider_factory = provider_factory
         self.cases = tuple(cases or BEHAVIOR_CASES)
@@ -129,18 +141,45 @@ class BehaviorBenchmarkRunner:
         self.shard = str(shard or "")
         self.evaluation_manifest = evaluation_manifest
         self.max_concurrency = max(1, min(int(max_concurrency), 64))
+        if (
+            environment_template is not None
+            and environment_contract is not None
+            and environment_template.contract.digest
+            != environment_contract.digest
+        ):
+            raise ValueError(
+                "environment_template Contract 与 environment_contract 不一致")
+        if environment_template is not None:
+            environment_contract = environment_template.contract
         self.environment_pool = environment_pool
         self.environment_contract = environment_contract
+        self.environment_template = environment_template
         self.evaluation_snapshot = evaluation_snapshot
         self.environment_template_id = str(
-            environment_template_id or "").strip()
+            environment_template_id
+            or (
+                environment_template.template_id
+                if environment_template is not None else ""
+            )
+        ).strip()
+        self.environment_template_version = (
+            environment_template.version
+            if environment_template is not None else "")
+        self.environment_template_digest = (
+            environment_template.digest
+            if environment_template is not None else "")
         self.environment_workspace_id = str(
             environment_workspace_id or "").strip()
         self.keep_environment_for_reuse = bool(keep_environment_for_reuse)
         self.readiness_probe = readiness_probe
-        if (environment_pool is None) != (environment_contract is None):
+        self.external_state_reset = external_state_reset
+        self.external_state_policies = tuple(external_state_policies)
+        if self.external_state_policies and external_state_reset is None:
             raise ValueError(
-                "environment_pool 与 environment_contract 必须同时配置")
+                "配置 external_state_policies 时必须提供 external_state_reset")
+        if environment_pool is not None and environment_contract is None:
+            raise ValueError(
+                "配置 environment_pool 时必须提供 environment_contract")
 
     @property
     def case_ids(self) -> tuple[str, ...]:
@@ -249,6 +288,10 @@ class BehaviorBenchmarkRunner:
             "profile_calibration_status": resolution.calibration_status,
             "profile_calibration_reason": resolution.calibration_reason,
             "environment_template_id": self.environment_template_id,
+            "environment_template_version": (
+                self.environment_template_version),
+            "environment_template_digest": (
+                self.environment_template_digest),
             "environment_contract_digest": (
                 self.environment_contract.digest
                 if self.environment_contract is not None else ""),
@@ -256,7 +299,26 @@ class BehaviorBenchmarkRunner:
             "evaluation_snapshot_id": (
                 self.evaluation_snapshot.snapshot_id
                 if self.evaluation_snapshot is not None else ""),
+            "evaluation_snapshot_size_bytes": (
+                self.evaluation_snapshot.size_bytes
+                if self.evaluation_snapshot is not None else 0),
+            "evaluation_snapshot_object_count": (
+                self.evaluation_snapshot.object_count
+                if self.evaluation_snapshot is not None else 0),
             "keep_environment_for_reuse": self.keep_environment_for_reuse,
+            "external_state_resources": [
+                item.resource_id for item in self.external_state_policies
+            ],
+            "external_state_policy_digest": hashlib.sha256(json.dumps(
+                [
+                    item.to_dict()
+                    for item in self.external_state_policies
+                ],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")).hexdigest(),
             "environment_pool_metrics": (
                 self.environment_pool.metrics_snapshot().to_dict()
                 if self.environment_pool is not None else {}
@@ -478,6 +540,7 @@ class BehaviorBenchmarkRunner:
         started = time.monotonic()
         session: BehaviorSession | None = None
         readiness_started = time.monotonic()
+        external_cleanup_done = False
         try:
             memory_entries = case.seed(workspace, home)
             readiness = await self._readiness(
@@ -489,6 +552,16 @@ class BehaviorBenchmarkRunner:
                 metadata={
                     **dict(environment.metadata),
                     "readiness": readiness,
+                },
+            )
+            reset_results = await self._reset_external_state(rollout_id)
+            environment = replace(
+                environment,
+                metadata={
+                    **dict(environment.metadata),
+                    "external_state_reset": [
+                        item.to_dict() for item in reset_results
+                    ],
                 },
             )
             provider = self.provider_factory()
@@ -538,7 +611,12 @@ class BehaviorBenchmarkRunner:
                     + float(outcome.extra_cost_usd))
             passed = bool(checks) and all(
                 check.passed for check in checks)
+            cleanup_results = await self._cleanup_external_state(rollout_id)
+            external_cleanup_done = True
             agent_ms = _elapsed_ms(started)
+            facts["external_state_cleanup"] = [
+                item.to_dict() for item in cleanup_results
+            ]
             return BehaviorTrialResult(
                 case_id=case.id,
                 trial=trial,
@@ -585,6 +663,11 @@ class BehaviorBenchmarkRunner:
                 ),
             )
         except Exception as exc:
+            if not external_cleanup_done:
+                try:
+                    await self._cleanup_external_state(rollout_id)
+                except Exception:
+                    pass
             return _failure_result(
                 case_id=case.id,
                 trial=trial,
@@ -598,6 +681,50 @@ class BehaviorBenchmarkRunner:
                 environment=environment,
                 redactor=session.redactor if session is not None else None,
             )
+
+    async def _reset_external_state(
+        self,
+        rollout_id: str,
+    ) -> tuple[ExternalStateResetResult, ...]:
+        if not self.external_state_policies:
+            return ()
+        assert self.external_state_reset is not None
+        results: list[ExternalStateResetResult] = []
+        for policy in self.external_state_policies:
+            result = await self.external_state_reset.reset(
+                policy,
+                rollout_id=rollout_id,
+                branch_id=rollout_id,
+            )
+            results.append(result)
+            if not result.success:
+                raise RuntimeError(
+                    "external state reset failed: "
+                    f"{policy.resource_id}: {result.error or 'unknown'}")
+        return tuple(results)
+
+    async def _cleanup_external_state(
+        self,
+        rollout_id: str,
+    ) -> tuple[ExternalStateResetResult, ...]:
+        if not self.external_state_policies:
+            return ()
+        assert self.external_state_reset is not None
+        results: list[ExternalStateResetResult] = []
+        for policy in self.external_state_policies:
+            if not policy.cleanup_required:
+                continue
+            result = await self.external_state_reset.cleanup(
+                policy,
+                rollout_id=rollout_id,
+                branch_id=rollout_id,
+            )
+            results.append(result)
+            if not result.success:
+                raise RuntimeError(
+                    "external state cleanup failed: "
+                    f"{policy.resource_id}: {result.error or 'unknown'}")
+        return tuple(results)
 
     async def _readiness(
         self,

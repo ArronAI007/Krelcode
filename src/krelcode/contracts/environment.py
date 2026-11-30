@@ -129,18 +129,35 @@ class EnvironmentSnapshotRef:
     workspace_digest: str = ""
     image_digest: str = ""
     path: str = ""
+    purpose: str = ""
+    created_by: str = ""
+    parent_snapshot_id: str = ""
+    size_bytes: int = 0
+    object_count: int = 0
+    snapshot_manifest_digest: str = ""
+    dependency_lock_digest: str = ""
+    external_state: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in (
             "snapshot_id", "environment_id", "contract_digest", "backend",
-            "workspace_digest", "image_digest", "path",
+            "workspace_digest", "image_digest", "path", "purpose",
+            "created_by", "parent_snapshot_id", "snapshot_manifest_digest",
+            "dependency_lock_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         if not self.snapshot_id or not self.environment_id:
             raise ValueError("EnvironmentSnapshotRef 缺少 snapshot/environment id")
+        object.__setattr__(
+            self, "size_bytes", max(0, int(self.size_bytes)))
+        object.__setattr__(
+            self, "object_count", max(0, int(self.object_count)))
+        object.__setattr__(
+            self, "external_state",
+            MappingProxyType(dict(self.external_state)))
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
@@ -155,6 +172,14 @@ class EnvironmentSnapshotRef:
             "workspace_digest": self.workspace_digest,
             "image_digest": self.image_digest,
             "path": self.path,
+            "purpose": self.purpose,
+            "created_by": self.created_by,
+            "parent_snapshot_id": self.parent_snapshot_id,
+            "size_bytes": self.size_bytes,
+            "object_count": self.object_count,
+            "snapshot_manifest_digest": self.snapshot_manifest_digest,
+            "dependency_lock_digest": self.dependency_lock_digest,
+            "external_state": dict(self.external_state),
             "created_at": self.created_at,
             "metadata": dict(self.metadata),
         }
@@ -171,6 +196,16 @@ class EnvironmentSnapshotRef:
             workspace_digest=str(raw.get("workspace_digest") or ""),
             image_digest=str(raw.get("image_digest") or ""),
             path=str(raw.get("path") or ""),
+            purpose=str(raw.get("purpose") or ""),
+            created_by=str(raw.get("created_by") or ""),
+            parent_snapshot_id=str(raw.get("parent_snapshot_id") or ""),
+            size_bytes=_optional_int(raw.get("size_bytes")) or 0,
+            object_count=_optional_int(raw.get("object_count")) or 0,
+            snapshot_manifest_digest=str(
+                raw.get("snapshot_manifest_digest") or ""),
+            dependency_lock_digest=str(
+                raw.get("dependency_lock_digest") or ""),
+            external_state=_mapping(raw.get("external_state")),
             created_at=_optional_float(raw.get("created_at")) or 0.0,
             metadata=_mapping(raw.get("metadata")),
         )
@@ -519,6 +554,15 @@ def _optional_float(value: object) -> Optional[float]:
         return None
     try:
         return float(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_int(value: object) -> Optional[int]:
+    if value in (None, ""):
+        return None
+    try:
+        return int(str(value))
     except (TypeError, ValueError):
         return None
 

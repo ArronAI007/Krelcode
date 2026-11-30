@@ -41,6 +41,9 @@ from ...session.interactions import UserInputBroker
 from ...safety.credentials import LocalCredentialBroker
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
+from ...storage.environment_template_store import (
+    LocalEnvironmentTemplateRegistry,
+)
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
@@ -361,10 +364,24 @@ async def build_daemon_agent_runtime(
             1.0, float(environment_config.get(
                 "reaper_interval_seconds", 30.0))),
         log=request.log,
+        snapshot_max_age_seconds=(
+            float(environment_config["snapshot_max_age_seconds"])
+            if environment_config.get("snapshot_max_age_seconds") is not None
+            else None
+        ),
+        keep_latest_snapshots=max(
+            0, int(environment_config.get(
+                "keep_latest_snapshots", 1))),
     )
     agent_runtime.environment_lifecycle = environment_lifecycle
     agent_runtime.environment_pool = environment_pool
     agent_runtime.environment_reaper = environment_reaper
+    agent_runtime.environment_template_registry = (
+        LocalEnvironmentTemplateRegistry(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "environments" / "templates.json"
+        )
+    )
     agent_runtime.workspace_store = LocalProjectWorkspaceStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "index.json"

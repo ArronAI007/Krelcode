@@ -15,10 +15,17 @@ class EnvironmentIdleReaper:
         *,
         interval_seconds: float = 30.0,
         log: Optional[Callable[[str], None]] = None,
+        snapshot_max_age_seconds: Optional[float] = None,
+        keep_latest_snapshots: int = 1,
     ) -> None:
         self.pool = pool
         self.interval_seconds = max(1.0, float(interval_seconds))
         self.log = log or (lambda _text: None)
+        self.snapshot_max_age_seconds = (
+            max(0.0, float(snapshot_max_age_seconds))
+            if snapshot_max_age_seconds is not None else None
+        )
+        self.keep_latest_snapshots = max(0, int(keep_latest_snapshots))
         self._task: Optional[asyncio.Task[None]] = None
 
     async def start(self) -> None:
@@ -39,6 +46,15 @@ class EnvironmentIdleReaper:
         for environment_id in disposed:
             self.log(
                 f"[environment] idle reaped: {environment_id}")
+        snapshots = (
+            await self.pool.gc_snapshots(
+                max_age_seconds=self.snapshot_max_age_seconds,
+                keep_latest_per_environment=self.keep_latest_snapshots,
+            )
+            if self.snapshot_max_age_seconds is not None else ()
+        )
+        for snapshot_id in snapshots:
+            self.log(f"[environment] snapshot reaped: {snapshot_id}")
         return disposed
 
     async def _run(self) -> None:

@@ -250,14 +250,20 @@ def test_evaluation_manifest_records_environment_comparability_fields() -> None:
         resource_limits={"memory_mb": 512},
         environment_digest="environment",
         environment_template_id="code",
+        environment_template_version="1.2.0",
+        environment_template_digest="template-digest",
         environment_backend_version="backend-1",
         environment_pool_policy={"prewarm": 2, "reset": True},
         reset_snapshot_id="snapshot-1",
         reset_snapshot_digest="snapshot-digest",
+        snapshot_size_bytes=4096,
+        snapshot_object_count=12,
         fork_parent_snapshot_id="snapshot-0",
         dependency_lock_digest="lock-digest",
         service_versions={"test-service": "1.2"},
         readiness_probe_version="probe-3",
+        external_state_policy_digest="external-policy-digest",
+        external_state_resources=("test-db",),
         max_concurrency=4,
         scorer_registry_hash="scorers",
         budget={"max_steps": 10},
@@ -266,10 +272,14 @@ def test_evaluation_manifest_records_environment_comparability_fields() -> None:
     payload = manifest.to_dict()
 
     assert payload["environment_template_id"] == "code"
+    assert payload["environment_template_version"] == "1.2.0"
+    assert payload["environment_template_digest"] == "template-digest"
     assert payload["reset_snapshot_id"] == "snapshot-1"
     assert payload["dependency_lock_digest"] == "lock-digest"
     assert payload["service_versions"] == {"test-service": "1.2"}
     assert payload["readiness_probe_version"] == "probe-3"
+    assert payload["snapshot_size_bytes"] == 4096
+    assert payload["external_state_resources"] == ["test-db"]
     assert payload["max_concurrency"] == 4
 
 

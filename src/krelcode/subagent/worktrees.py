@@ -5,8 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Tuple
 
-from ..agent.context import _git
-from ..core.git import ensure_local_exclude, git_is_repo
+from ..core.git import ensure_local_exclude, git_command as _git, git_is_repo
 from .models import AgentHandle
 
 

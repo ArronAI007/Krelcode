@@ -2,45 +2,15 @@
 
 from .application import AcceptanceContract, ApplicationRequest, ApplicationRequestFactory, RiskLevel, RiskProfile, TaskBudget, TaskShape, TriggerType
 from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
+from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, ExternalStateResetPort, ExternalStateResetResult
+from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
 from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
 from .rollout import FailureAttribution, RolloutEnvironmentInfo, RolloutStatus, RolloutTimings
 from .approvals import ActionApprovalRequest, ActionPreview, ActionVerification, ApprovalGrant, ApprovalScope, ApprovalValidation, VerificationStatus, arguments_digest, canonical_approval_digest
-from .asset import (
-    AssetDeletionMode,
-    AssetDeletionPlan,
-    AssetDeletionResult,
-    AssetEnvelope,
-    AssetRetention,
-    AssetScope,
-    AssetSensitivity,
-    AssetStatus,
-    AssetTombstone,
-)
-from .agent import (
-    AGENT_CONTRACT_SCHEMA_VERSION,
-    AgentContract,
-    AgentContractFactory,
-    DeliverableContract,
-    DeliverableKind,
-    DeliverableRequirement,
-    InputContract,
-    InputKind,
-    InputRequirement,
-)
-from .agent_authority import (
-    ApprovalDecision,
-    ApprovalRule,
-    AuthorityDecision,
-    AuthorityEnvelope,
-)
-from .acceptance import (
-    AcceptanceCheck,
-    AcceptanceEvaluatorPort,
-    AcceptanceEvidence,
-    AcceptanceResult,
-    AcceptanceStatus,
-    HumanReviewSignature,
-)
+from .asset import AssetDeletionMode, AssetDeletionPlan, AssetDeletionResult, AssetEnvelope, AssetRetention, AssetScope, AssetSensitivity, AssetStatus, AssetTombstone
+from .agent import AGENT_CONTRACT_SCHEMA_VERSION, AgentContract, AgentContractFactory, DeliverableContract, DeliverableKind, DeliverableRequirement, InputContract, InputKind, InputRequirement
+from .agent_authority import ApprovalDecision, ApprovalRule, AuthorityDecision, AuthorityEnvelope
+from .acceptance import AcceptanceCheck, AcceptanceEvaluatorPort, AcceptanceEvidence, AcceptanceResult, AcceptanceStatus, HumanReviewSignature
 from .artifact import ArtifactRef, ArtifactStatus, ArtifactStorePort
 from .budget import (
     BudgetAction,
@@ -669,6 +639,13 @@ __all__ = [
     "RolloutEnvironmentInfo",
     "RolloutStatus",
     "RolloutTimings",
+    "EnvironmentTemplateManifest",
+    "EnvironmentTemplateRegistryPort",
+    "EnvironmentTemplateStatus",
+    "ExternalResourceKind",
+    "ExternalStateResetPolicy",
+    "ExternalStateResetPort",
+    "ExternalStateResetResult",
     "RecoveryDecision",
     "RecoveryStrategy",
     "Repairability",

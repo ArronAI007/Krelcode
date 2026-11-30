@@ -32,6 +32,12 @@ class EnvironmentLoadProfile(str, Enum):
     RL_EVAL = "rl_eval"
 
 
+class ResetMode(str, Enum):
+    RECREATE = "recreate"
+    SNAPSHOT_RESTORE = "snapshot_restore"
+    SCRIPTED = "scripted"
+
+
 @dataclass(frozen=True)
 class EnvironmentLease:
     lease_id: str
@@ -220,12 +226,19 @@ class EnvironmentPoolMetrics:
     acquire_ms_total: int = 0
     reset_ms_total: int = 0
     release_ms_total: int = 0
+    snapshots_created: int = 0
+    snapshots_deleted: int = 0
+    snapshot_bytes_created: int = 0
+    fork_validation_failures: int = 0
+    fork_ms_total: int = 0
 
     def __post_init__(self) -> None:
         for name in (
             "acquire_count", "reuse_hits", "cold_starts", "resets", "forks",
             "released", "disposed", "acquire_ms_total", "reset_ms_total",
-            "release_ms_total",
+            "release_ms_total", "snapshots_created", "snapshots_deleted",
+            "snapshot_bytes_created", "fork_validation_failures",
+            "fork_ms_total",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -256,6 +269,11 @@ class EnvironmentPoolMetrics:
             "acquire_ms_total": self.acquire_ms_total,
             "reset_ms_total": self.reset_ms_total,
             "release_ms_total": self.release_ms_total,
+            "snapshots_created": self.snapshots_created,
+            "snapshots_deleted": self.snapshots_deleted,
+            "snapshot_bytes_created": self.snapshot_bytes_created,
+            "fork_validation_failures": self.fork_validation_failures,
+            "fork_ms_total": self.fork_ms_total,
             "reuse_hit_rate": self.reuse_hit_rate,
             "cold_start_rate": self.cold_start_rate,
             "average_acquire_ms": (
@@ -266,6 +284,65 @@ class EnvironmentPoolMetrics:
                 self.reset_ms_total / self.resets
                 if self.resets else 0.0
             ),
+            "average_fork_ms": (
+                self.fork_ms_total / self.forks
+                if self.forks else 0.0
+            ),
+        }
+
+
+@dataclass(frozen=True)
+class SandboxBranch:
+    branch_id: str
+    parent_environment_id: str
+    parent_snapshot_id: str
+    environment_id: str
+    contract_digest: str
+    workspace_root: str
+    rollout_id: str = ""
+    trace_id: str = ""
+    task_id: str = ""
+    session_id: str = ""
+    writable: bool = True
+    validation_passed: bool = False
+    created_at: float = field(default_factory=time.time)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "branch_id", "parent_environment_id", "parent_snapshot_id",
+            "environment_id", "contract_digest", "workspace_root",
+            "rollout_id", "trace_id", "task_id", "session_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.branch_id:
+            object.__setattr__(
+                self, "branch_id", f"branch-{uuid.uuid4().hex[:16]}")
+        object.__setattr__(self, "writable", bool(self.writable))
+        object.__setattr__(
+            self, "validation_passed", bool(self.validation_passed))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "branch_id": self.branch_id,
+            "parent_environment_id": self.parent_environment_id,
+            "parent_snapshot_id": self.parent_snapshot_id,
+            "environment_id": self.environment_id,
+            "contract_digest": self.contract_digest,
+            "workspace_root": self.workspace_root,
+            "rollout_id": self.rollout_id,
+            "trace_id": self.trace_id,
+            "task_id": self.task_id,
+            "session_id": self.session_id,
+            "writable": self.writable,
+            "validation_passed": self.validation_passed,
+            "created_at": self.created_at,
+            "metadata": dict(self.metadata),
         }
 
 
@@ -300,4 +377,6 @@ __all__ = [
     "EnvironmentLifecyclePort",
     "EnvironmentLoadProfile",
     "EnvironmentPoolMetrics",
+    "ResetMode",
+    "SandboxBranch",
 ]

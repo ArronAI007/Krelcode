@@ -1,6 +1,10 @@
 """Environment lifecycle adapters."""
 
-from ...contracts.environment_runtime import EnvironmentPoolMetrics
+from ...contracts.environment_runtime import (
+    EnvironmentPoolMetrics,
+    ResetMode,
+    SandboxBranch,
+)
 from .local import (
     EnvironmentCompatibilityError,
     EnvironmentError,
@@ -44,6 +48,8 @@ __all__ = [
     "EnvironmentIdleReaper",
     "EnvironmentPool",
     "EnvironmentPoolMetrics",
+    "ResetMode",
+    "SandboxBranch",
     "EnvironmentResourceRegistry",
     "EnvironmentTemplateName",
     "LocalEnvironmentProvisioner",

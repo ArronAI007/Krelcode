@@ -88,6 +88,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     Harness controls and Query events to the runtime boundary.
     """
 
+    environment_template_registry: Optional[object] = None
+
     def __init__(
         self,
         loop: AgentLoop | HarnessTurnControlPort,
