@@ -528,6 +528,7 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
         "agent", "config", "core", "enterprise", "llm", "safety", "telemetry",
     }),
     "extensions": frozenset(),
+    "environment_sdk": frozenset({"contracts"}),
     "hooks": frozenset({"agent", "contracts", "core", "safety"}),
     "output_styles": frozenset({"agent"}),
     "review": frozenset({

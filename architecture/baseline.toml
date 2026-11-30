@@ -30,7 +30,7 @@ max_unlisted_lines = 800
 "benchmarks/behavior_runner.py" = 1278
 "benchmarks/behavior_models.py" = 920
 "contracts/evaluation_control.py" = 854
-"contracts/__init__.py" = 894
+"contracts/__init__.py" = 926
 "contracts/runtime.py" = 910
 "enterprise/auth.py" = 847
 "llm/base.py" = 816
@@ -38,7 +38,7 @@ max_unlisted_lines = 800
 "safety/sandbox.py" = 833
 "runtime/execution/task_runtime.py" = 1660
 "runtime/execution/task_state_store.py" = 827
-"runtime/environment/pool.py" = 1485
+"runtime/environment/pool.py" = 1486
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 919
 

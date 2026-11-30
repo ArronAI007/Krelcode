@@ -288,6 +288,37 @@ class IsolationAttestation:
             record["digest"] = self.digest
         return record
 
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "IsolationAttestation":
+        checks_raw = raw.get("checks")
+        checks: list[IsolationAttestationCheck] = []
+        if isinstance(checks_raw, Sequence):
+            for item in checks_raw:
+                if not isinstance(item, Mapping):
+                    continue
+                evidence = item.get("evidence")
+                checks.append(IsolationAttestationCheck(
+                    name=str(item.get("name") or ""),
+                    passed=bool(item.get("passed", False)),
+                    required=bool(item.get("required", True)),
+                    detail=str(item.get("detail") or ""),
+                    evidence=(
+                        dict(evidence)
+                        if isinstance(evidence, Mapping) else {}
+                    ),
+                ))
+        return cls(
+            attestation_id=str(raw.get("attestation_id") or ""),
+            backend_manifest_digest=str(
+                raw.get("backend_manifest_digest") or ""),
+            checks=tuple(checks),
+            task_id=str(raw.get("task_id") or ""),
+            environment_id=str(raw.get("environment_id") or ""),
+            created_at=_float(raw.get("created_at"), time.time()),
+            expires_at=_float(raw.get("expires_at"), 0.0),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
 
 @dataclass(frozen=True)
 class IsolationConformanceResult:

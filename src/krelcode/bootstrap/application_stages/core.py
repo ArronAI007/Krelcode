@@ -71,6 +71,7 @@ from ...runtime.environment.events import (
 from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from ...runtime.environment.mounts import LocalWorkspaceMountAdapter
 from ...runtime.environment.prewarm import configure_prewarm_pools
+from ...runtime.environment.api import LocalEnvironmentApi
 from ...session.memory import MemoryStore
 from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
@@ -96,6 +97,7 @@ from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
 from ...webui.service import WebUIOptions, WebUIService
+from ...daemon.environment_gateway import EnvironmentHttpGateway
 from ...session.elicitation_bridge import MCPElicitationBridge
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from ..composition import (
@@ -694,6 +696,23 @@ async def build_core_services(
         loop.tool_context.workspace_root
         / ".krelcode" / "environments" / "dependency-deltas.jsonl"
     )
+    environment_api = LocalEnvironmentApi(
+        pool=environment_pool,
+        template_registry=environment_template_registry,
+        workspace_store=runtime.workspace_store,
+    )
+    http_gateway = None
+    if bool(environment_config.get("http_gateway_enabled", False)):
+        http_gateway = EnvironmentHttpGateway(
+            environment_api,
+            host=str(
+                environment_config.get("http_gateway_host", "127.0.0.1")),
+            port=int(environment_config.get("http_gateway_port", 0) or 0),
+            bearer_token=str(
+                environment_config.get("http_gateway_token") or ""),
+        ).start()
+        context.note(
+            f"[environment] HTTP gateway: {http_gateway.base_url}")
     runtime.affinity_store = LocalSessionAffinityStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "sessions.json"
@@ -726,6 +745,8 @@ async def build_core_services(
     runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
 
     async def close_environment_runtime() -> None:
+        if http_gateway is not None:
+            http_gateway.stop()
         await wait_executor.stop()
         await workspace_retention_reaper.stop()
         await environment_reaper.stop()

@@ -23,6 +23,7 @@ from .templates import (
     build_task_environment_contract,
 )
 from .lifecycle import EnvironmentLifecycleDriver, EnvironmentLifecycleError
+from .api import LocalEnvironmentApi
 from .isolation import (
     attest_isolation,
     isolation_manifest_for_capabilities,
@@ -66,6 +67,7 @@ __all__ = [
     "EnvironmentResourceRegistry",
     "EnvironmentTemplateName",
     "LocalEnvironmentProvisioner",
+    "LocalEnvironmentApi",
     "RemoteMicroVMEnvironmentProvisioner",
     "attest_isolation",
     "isolation_manifest_for_capabilities",

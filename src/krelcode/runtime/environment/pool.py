@@ -425,6 +425,7 @@ class EnvironmentPool:
             self._metrics["reuse_rejected_ownership"] += 1
             raise PermissionError(reason)
         metadata = {
+            **dict(ticket.metadata),
             "workspace_id": ticket.workspace_id,
             "task_id": ticket.task_id,
             "rollout_id": ticket.rollout_id,

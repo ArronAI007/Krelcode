@@ -10,6 +10,7 @@ from .client import (
     RemoteAgentHandle,
 )
 from .channel_adapter import DaemonChannelTaskPort
+from .environment_gateway import EnvironmentHttpGateway
 from .paths import DaemonPaths, DaemonStateError
 from .remote_task import DaemonRemoteAgentTransport
 from .server import DaemonServer
@@ -17,6 +18,7 @@ from .server import DaemonServer
 __all__ = [
     "DaemonClient",
     "DaemonChannelTaskPort",
+    "EnvironmentHttpGateway",
     "DaemonJobManager",
     "DaemonPaths",
     "DaemonRemoteAgentTransport",

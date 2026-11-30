@@ -208,6 +208,11 @@ class EnvironmentTemplateRegistryPort(Protocol):
         version: str = "",
     ) -> EnvironmentTemplateManifest | None: ...
 
+    def list(
+        self,
+        template_id: str = "",
+    ) -> tuple[EnvironmentTemplateManifest, ...]: ...
+
     def publish(
         self,
         template_id: str,

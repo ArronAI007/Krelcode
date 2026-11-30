@@ -28,6 +28,23 @@ from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, E
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
 from .environment_reuse import EnvironmentCleanupCertificate, EnvironmentOwnershipPort, EnvironmentReuseTicket
 from .environment_dependency import DependencyDelta, DependencyPromotionCandidate, DependencyPromotionStatus
+from .environment_api import (
+    EnvironmentApiCreateRequest,
+    EnvironmentApiError,
+    EnvironmentApiEvent,
+    EnvironmentApiException,
+    EnvironmentApiOperation,
+    EnvironmentApiPort,
+    EnvironmentCapabilitySet,
+    EnvironmentErrorCode,
+    EnvironmentExecRequest,
+    EnvironmentExecResult,
+    EnvironmentFileEntry,
+    EnvironmentFileReadResult,
+    EnvironmentLifecycleMatrix,
+    EnvironmentLifecycleValidation,
+    EnvironmentSession,
+)
 from .egress import EgressProxyDecision, EgressProxyGrant, EgressProxyPort
 from .isolation import (
     IsolationAttestation,
@@ -708,6 +725,21 @@ __all__ = [
     "DependencyDelta",
     "DependencyPromotionCandidate",
     "DependencyPromotionStatus",
+    "EnvironmentApiCreateRequest",
+    "EnvironmentApiError",
+    "EnvironmentApiEvent",
+    "EnvironmentApiException",
+    "EnvironmentApiOperation",
+    "EnvironmentApiPort",
+    "EnvironmentCapabilitySet",
+    "EnvironmentErrorCode",
+    "EnvironmentExecRequest",
+    "EnvironmentExecResult",
+    "EnvironmentFileEntry",
+    "EnvironmentFileReadResult",
+    "EnvironmentLifecycleMatrix",
+    "EnvironmentLifecycleValidation",
+    "EnvironmentSession",
     "EgressProxyDecision",
     "EgressProxyGrant",
     "EgressProxyPort",

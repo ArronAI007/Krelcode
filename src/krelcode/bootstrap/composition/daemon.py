@@ -62,6 +62,8 @@ from ...runtime.environment.events import (
 from ...runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from ...runtime.environment.mounts import LocalWorkspaceMountAdapter
 from ...runtime.environment.prewarm import configure_prewarm_pools
+from ...runtime.environment.api import LocalEnvironmentApi
+from ...daemon.environment_gateway import EnvironmentHttpGateway
 from ...ui.approval import ApprovalBroker
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
@@ -428,6 +430,23 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "environments" / "dependency-deltas.jsonl"
     )
+    environment_api = LocalEnvironmentApi(
+        pool=environment_pool,
+        template_registry=environment_template_registry,
+        workspace_store=agent_runtime.workspace_store,
+    )
+    http_gateway = None
+    if bool(environment_config.get("http_gateway_enabled", False)):
+        http_gateway = EnvironmentHttpGateway(
+            environment_api,
+            host=str(
+                environment_config.get("http_gateway_host", "127.0.0.1")),
+            port=int(environment_config.get("http_gateway_port", 0) or 0),
+            bearer_token=str(
+                environment_config.get("http_gateway_token") or ""),
+        ).start()
+        request.log(
+            f"[environment] HTTP gateway: {http_gateway.base_url}")
     agent_runtime.affinity_store = LocalSessionAffinityStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "sessions.json"
@@ -460,6 +479,8 @@ async def build_daemon_agent_runtime(
     agent_runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
 
     async def close_environment_runtime() -> None:
+        if http_gateway is not None:
+            http_gateway.stop()
         await wait_executor.stop()
         await workspace_retention_reaper.stop()
         await environment_reaper.stop()
