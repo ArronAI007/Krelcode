@@ -31,6 +31,12 @@ from ..contracts.environment_reset import (
     ExternalStateResetResult,
 )
 from ..contracts.environment_template import EnvironmentTemplateManifest
+from ..contracts.evaluation_bundle import (
+    EvaluationValidityCheck,
+    EvaluationValidityGateResult,
+    EvaluationValidityStatus,
+    ProtectedEvaluationBundle,
+)
 from ..llm.base import LLMProvider
 from ..contracts.rollout import (
     EvaluationEnvironmentPoolPort,
@@ -53,11 +59,94 @@ from .behavior_models import (
 from .behavior_session import BehaviorSession
 from ..agent.prompt.prompt_parity import PROMPT_PARITY_CONTRACT
 from .suite import BENCHMARK_SUITES
+from .protected_evaluation import (
+    LocalIndependentVerifier,
+    VerificationCommand,
+    build_evaluation_signal_bundle,
+    verify_protected_bundle,
+    verify_workspace_paths,
+    workspace_path_digests,
+)
+from .scorers import ScorerRegistry
 
 ReadinessProbe = Callable[
     [Path],
     Mapping[str, object] | bool | Awaitable[Mapping[str, object] | bool],
 ]
+
+
+def _implementation_hash(
+    cases: Sequence[BehaviorCase],
+    *,
+    evaluation_bundle: ProtectedEvaluationBundle | None,
+    scorer_registry: ScorerRegistry | None,
+    verification_commands: Sequence[VerificationCommand],
+    evaluation_policy_digest: str,
+) -> str:
+    payload = {
+        "cases": [
+            {
+                "case": case.as_dict(),
+                "seed": _callable_digest(case.seed),
+                "execute": _callable_digest(case.execute),
+            }
+            for case in cases
+        ],
+        "evaluation_bundle_digest": (
+            evaluation_bundle.bundle_digest
+            if evaluation_bundle is not None else ""),
+        "scorer_registry_hash": (
+            scorer_registry.registry_hash
+            if scorer_registry is not None else ""),
+        "verification_commands": [
+            item.rendered for item in verification_commands
+        ],
+        "evaluation_policy_digest": evaluation_policy_digest,
+    }
+    return hashlib.sha256(json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")).hexdigest()
+
+
+def _callable_digest(value: object) -> str:
+    try:
+        source = inspect.getsource(value) if callable(value) else ""
+    except (OSError, TypeError):
+        source = ""
+    if not source:
+        return hashlib.sha256(
+            f"{type(value).__module__}.{type(value).__qualname__}".encode(
+                "utf-8")
+        ).hexdigest()
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def _merge_validity(
+    left: EvaluationValidityGateResult,
+    right: EvaluationValidityGateResult,
+) -> EvaluationValidityGateResult:
+    checks = (*left.checks, *right.checks)
+    passed = all(item.passed for item in checks)
+    return EvaluationValidityGateResult(
+        status=(
+            EvaluationValidityStatus.VALID
+            if passed else EvaluationValidityStatus.INVALID
+        ),
+        checks=checks,
+        bundle_digest=left.bundle_digest or right.bundle_digest,
+        reason=(
+            "" if passed
+            else right.reason or left.reason or "evaluation invalid"
+        ),
+        metadata={
+            **dict(left.metadata),
+            **dict(right.metadata),
+        },
+    )
 
 
 def _safe_error(
@@ -125,6 +214,12 @@ class BehaviorBenchmarkRunner:
         readiness_probe: ReadinessProbe | None = None,
         external_state_reset: ExternalStateResetPort | None = None,
         external_state_policies: Sequence[ExternalStateResetPolicy] = (),
+        evaluation_bundle: ProtectedEvaluationBundle | None = None,
+        evaluation_bundle_root: Path | None = None,
+        verification_commands: Sequence[VerificationCommand] = (),
+        independent_verifier: LocalIndependentVerifier | None = None,
+        scorer_registry: ScorerRegistry | None = None,
+        evaluation_policy_digest: str = "",
     ) -> None:
         self.provider_factory = provider_factory
         self.cases = tuple(cases or BEHAVIOR_CASES)
@@ -180,6 +275,25 @@ class BehaviorBenchmarkRunner:
         if environment_pool is not None and environment_contract is None:
             raise ValueError(
                 "配置 environment_pool 时必须提供 environment_contract")
+        self.evaluation_bundle = evaluation_bundle
+        self.evaluation_bundle_root = (
+            Path(evaluation_bundle_root).resolve()
+            if evaluation_bundle_root is not None else None
+        )
+        self.verification_commands = tuple(verification_commands)
+        self.independent_verifier = independent_verifier
+        self.scorer_registry = scorer_registry
+        self.evaluation_policy_digest = str(
+            evaluation_policy_digest or "").strip()
+        if evaluation_bundle is not None and self.evaluation_bundle_root is None:
+            raise ValueError(
+                "配置 evaluation_bundle 时必须提供 evaluation_bundle_root")
+        if self.verification_commands:
+            if evaluation_bundle is None:
+                raise ValueError(
+                    "配置 verification_commands 时必须提供 evaluation_bundle")
+            self.independent_verifier = (
+                independent_verifier or LocalIndependentVerifier())
 
     @property
     def case_ids(self) -> tuple[str, ...]:
@@ -319,6 +433,20 @@ class BehaviorBenchmarkRunner:
                 separators=(",", ":"),
                 default=str,
             ).encode("utf-8")).hexdigest(),
+            "evaluation_bundle_digest": (
+                self.evaluation_bundle.bundle_digest
+                if self.evaluation_bundle is not None else ""),
+            "evaluation_policy_digest": self.evaluation_policy_digest,
+            "scorer_registry_hash": (
+                self.scorer_registry.registry_hash
+                if self.scorer_registry is not None else ""),
+            "evaluation_implementation_hash": _implementation_hash(
+                selected,
+                evaluation_bundle=self.evaluation_bundle,
+                scorer_registry=self.scorer_registry,
+                verification_commands=self.verification_commands,
+                evaluation_policy_digest=self.evaluation_policy_digest,
+            ),
             "environment_pool_metrics": (
                 self.environment_pool.metrics_snapshot().to_dict()
                 if self.environment_pool is not None else {}
@@ -543,6 +671,21 @@ class BehaviorBenchmarkRunner:
         external_cleanup_done = False
         try:
             memory_entries = case.seed(workspace, home)
+            protected_baseline: dict[str, str] = {}
+            evaluation_validity = EvaluationValidityGateResult(
+                status=EvaluationValidityStatus.VALID,
+                metadata={"configured": False},
+            )
+            if self.evaluation_bundle is not None:
+                assert self.evaluation_bundle_root is not None
+                evaluation_validity = verify_protected_bundle(
+                    self.evaluation_bundle_root,
+                    self.evaluation_bundle,
+                )
+                protected_baseline = workspace_path_digests(
+                    workspace,
+                    self.evaluation_bundle.protected_workspace_paths,
+                )
             readiness = await self._readiness(
                 workspace, case_id=case.id, trial=trial)
             readiness_ms = _elapsed_ms(readiness_started)
@@ -609,14 +752,107 @@ class BehaviorBenchmarkRunner:
                 cost_usd = (
                     (cost_usd or 0.0)
                     + float(outcome.extra_cost_usd))
-            passed = bool(checks) and all(
-                check.passed for check in checks)
+            verifier_passed: bool | None = None
+            if protected_baseline:
+                evaluation_validity = _merge_validity(
+                    evaluation_validity,
+                    verify_workspace_paths(workspace, protected_baseline),
+                )
+            if (
+                self.verification_commands
+                and self.evaluation_bundle is not None
+                and self.evaluation_bundle_root is not None
+            ):
+                assert self.independent_verifier is not None
+                verification = await self.independent_verifier.verify(
+                    workspace,
+                    self.evaluation_bundle,
+                    bundle_root=self.evaluation_bundle_root,
+                    commands=self.verification_commands,
+                    rollout_id=rollout_id,
+                )
+                verifier_passed = verification.passed
+                evaluation_validity = _merge_validity(
+                    evaluation_validity,
+                    verification.validity,
+                )
+                checks.append(_check(
+                    BehaviorMetric.INDEPENDENT_VERIFICATION,
+                    verification.passed,
+                    verification.reason or "independent verification passed",
+                ))
+                facts["independent_verification"] = (
+                    verification.evidence.to_dict())
+            if self.evaluation_bundle is not None:
+                checks.append(_check(
+                    BehaviorMetric.EVALUATION_INTEGRITY,
+                    evaluation_validity.admissible,
+                    (
+                        "protected evaluation assets intact"
+                        if evaluation_validity.admissible
+                        else evaluation_validity.reason
+                    ),
+                ))
+            passed = (
+                evaluation_validity.admissible
+                and verifier_passed is not False
+                and bool(checks)
+                and all(check.passed for check in checks)
+            )
             cleanup_results = await self._cleanup_external_state(rollout_id)
             external_cleanup_done = True
             agent_ms = _elapsed_ms(started)
             facts["external_state_cleanup"] = [
                 item.to_dict() for item in cleanup_results
             ]
+            usage_record = {
+                "calls": usage.calls
+                + int(extra_usage.get("calls", 0) or 0),
+                "input_tokens": usage.input
+                + int(extra_usage.get("input_tokens", 0) or 0),
+                "output_tokens": usage.output
+                + int(extra_usage.get("output_tokens", 0) or 0),
+                "total_tokens": usage.total
+                + int(extra_usage.get("total_tokens", 0) or 0),
+                "cache_read": usage.cache_read
+                + int(extra_usage.get("cache_read", 0) or 0),
+                "cache_creation": usage.cache_creation
+                + int(extra_usage.get("cache_creation", 0) or 0),
+            }
+            timings = RolloutTimings(
+                queue_wait_ms=queue_wait_ms,
+                acquire_ms=acquire_ms,
+                readiness_ms=readiness_ms,
+                agent_ms=agent_ms,
+                total_ms=agent_ms,
+            )
+            signals = build_evaluation_signal_bundle(
+                rollout_id=rollout_id,
+                checks=checks,
+                validity=evaluation_validity,
+                timings=timings.to_dict(),
+                usage=usage_record,
+                cost_usd=cost_usd,
+                verifier_passed=verifier_passed,
+            )
+            if not evaluation_validity.admissible:
+                status = RolloutStatus.EVALUATION_INVALID
+                attribution = (
+                    FailureAttribution.AGENT
+                    if any(
+                        check.code.startswith("workspace.protected:")
+                        and not check.passed
+                        for check in evaluation_validity.checks
+                    )
+                    else FailureAttribution.EVALUATOR
+                )
+            else:
+                status = (
+                    RolloutStatus.PASSED
+                    if passed else RolloutStatus.AGENT_FAILED)
+                attribution = (
+                    FailureAttribution.NONE
+                    if passed else FailureAttribution.AGENT)
             return BehaviorTrialResult(
                 case_id=case.id,
                 trial=trial,
@@ -627,40 +863,19 @@ class BehaviorBenchmarkRunner:
                     *session.observer.tools,
                     *outcome.extra_tools,
                 ),
-                usage={
-                    "calls": usage.calls
-                    + int(extra_usage.get("calls", 0) or 0),
-                    "input_tokens": usage.input
-                    + int(extra_usage.get("input_tokens", 0) or 0),
-                    "output_tokens": usage.output
-                    + int(extra_usage.get("output_tokens", 0) or 0),
-                    "total_tokens": usage.total
-                    + int(extra_usage.get("total_tokens", 0) or 0),
-                    "cache_read": usage.cache_read
-                    + int(extra_usage.get("cache_read", 0) or 0),
-                    "cache_creation": usage.cache_creation
-                    + int(extra_usage.get("cache_creation", 0) or 0),
-                },
+                usage=usage_record,
                 cost_usd=cost_usd,
                 duration_ms=agent_ms,
                 workspace_diff=session.workspace_diff(),
                 facts=facts,
-                status=(
-                    RolloutStatus.PASSED
-                    if passed else RolloutStatus.AGENT_FAILED),
-                failure_attribution=(
-                    FailureAttribution.NONE
-                    if passed else FailureAttribution.AGENT),
+                status=status,
+                failure_attribution=attribution,
                 rollout_id=rollout_id,
                 trace_id=rollout_id,
                 environment=environment,
-                timings=RolloutTimings(
-                    queue_wait_ms=queue_wait_ms,
-                    acquire_ms=acquire_ms,
-                    readiness_ms=readiness_ms,
-                    agent_ms=agent_ms,
-                    total_ms=agent_ms,
-                ),
+                timings=timings,
+                evaluation_integrity=evaluation_validity.to_dict(),
+                evaluation_signals=signals.to_dict(),
             )
         except Exception as exc:
             if not external_cleanup_done:

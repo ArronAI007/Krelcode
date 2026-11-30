@@ -36,6 +36,8 @@ def aggregate_behavior_reports(
         "evaluation_snapshot_id", "evaluation_snapshot_size_bytes",
         "evaluation_snapshot_object_count", "keep_environment_for_reuse",
         "external_state_resources", "external_state_policy_digest",
+        "evaluation_bundle_digest", "evaluation_implementation_hash",
+        "evaluation_policy_digest", "scorer_registry_hash",
         "prompt_release_hash", "prompt_profile", "prompt_profile_hash",
         "profile_calibration_id", "profile_calibration_hash",
         "profile_calibration_status", "profile_calibration_reason",

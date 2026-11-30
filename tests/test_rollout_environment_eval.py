@@ -264,6 +264,9 @@ def test_evaluation_manifest_records_environment_comparability_fields() -> None:
         readiness_probe_version="probe-3",
         external_state_policy_digest="external-policy-digest",
         external_state_resources=("test-db",),
+        evaluation_bundle_digest="bundle-digest",
+        evaluation_implementation_hash="implementation-hash",
+        evaluation_policy_digest="policy-digest",
         max_concurrency=4,
         scorer_registry_hash="scorers",
         budget={"max_steps": 10},
@@ -280,6 +283,9 @@ def test_evaluation_manifest_records_environment_comparability_fields() -> None:
     assert payload["readiness_probe_version"] == "probe-3"
     assert payload["snapshot_size_bytes"] == 4096
     assert payload["external_state_resources"] == ["test-db"]
+    assert payload["evaluation_bundle_digest"] == "bundle-digest"
+    assert payload["evaluation_implementation_hash"] == "implementation-hash"
+    assert payload["evaluation_policy_digest"] == "policy-digest"
     assert payload["max_concurrency"] == 4
 
 

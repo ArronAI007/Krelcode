@@ -4,6 +4,7 @@ from .application import AcceptanceContract, ApplicationRequest, ApplicationRequ
 from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
 from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, ExternalStateResetPort, ExternalStateResetResult
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
+from .evaluation_bundle import EvaluationValidityGateResult, EvaluationValidityStatus, ProtectedEvaluationAsset, ProtectedEvaluationBundle
 from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
 from .rollout import FailureAttribution, RolloutEnvironmentInfo, RolloutStatus, RolloutTimings
 from .approvals import ActionApprovalRequest, ActionPreview, ActionVerification, ApprovalGrant, ApprovalScope, ApprovalValidation, VerificationStatus, arguments_digest, canonical_approval_digest
@@ -646,6 +647,10 @@ __all__ = [
     "ExternalStateResetPolicy",
     "ExternalStateResetPort",
     "ExternalStateResetResult",
+    "EvaluationValidityGateResult",
+    "EvaluationValidityStatus",
+    "ProtectedEvaluationAsset",
+    "ProtectedEvaluationBundle",
     "RecoveryDecision",
     "RecoveryStrategy",
     "Repairability",

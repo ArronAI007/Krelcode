@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
-from dataclasses import dataclass, field
+import marshal
+from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable, Mapping
 
 from ..contracts.evaluation_control import (
@@ -53,6 +55,11 @@ class ScorerRegistry:
         definition: ScorerDefinition,
         scorer: ScorerCallable,
     ) -> None:
+        if not definition.code_artifact_digest:
+            definition = replace(
+                definition,
+                code_artifact_digest=scorer_code_digest(scorer),
+            )
         self._scorers[(definition.scorer_id, definition.version)] = (
             RegisteredScorer(definition, scorer))
 
@@ -87,6 +94,7 @@ class ScorerRegistry:
                 "definition": item.digest,
                 "scorer_id": item.scorer_id,
                 "version": item.version,
+                "code_artifact_digest": item.code_artifact_digest,
             }
             for item in self.definitions()
         ])
@@ -106,6 +114,26 @@ class ScorerRegistry:
         if not isinstance(result, ScoreRecord):
             raise TypeError("Scorer 必须返回 ScoreRecord")
         return result
+
+
+def scorer_code_digest(scorer: ScorerCallable) -> str:
+    """Stable digest of scorer implementation, separate from its metadata."""
+    try:
+        source = inspect.getsource(scorer)
+    except (OSError, TypeError):
+        source = ""
+    if source:
+        return hashlib.sha256(source.encode("utf-8")).hexdigest()
+    target = scorer
+    code = getattr(target, "__code__", None)
+    if code is None:
+        call = getattr(type(target), "__call__", None)
+        code = getattr(call, "__code__", None)
+    if code is not None:
+        return hashlib.sha256(marshal.dumps(code)).hexdigest()
+    return hashlib.sha256(
+        f"{type(target).__module__}.{type(target).__qualname__}".encode()
+    ).hexdigest()
 
 
 def _freeze_mapping(
@@ -131,4 +159,5 @@ __all__ = [
     "ScorerCallable",
     "ScorerRegistry",
     "ScorerSample",
+    "scorer_code_digest",
 ]

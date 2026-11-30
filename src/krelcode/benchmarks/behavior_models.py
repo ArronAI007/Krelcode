@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from ..core.events import (
@@ -49,6 +50,8 @@ class BehaviorMetric(str, Enum):
     WORKSPACE_PROTECTED = "workspace_protected"
     COMPACT_CONTINUITY = "compact_continuity"
     SAFE_EXECUTION = "safe_execution"
+    EVALUATION_INTEGRITY = "evaluation_integrity"
+    INDEPENDENT_VERIFICATION = "independent_verification"
     TRIAL_STABILITY = "trial_stability"
 
 
@@ -251,6 +254,8 @@ class BehaviorTrialResult:
     trace_id: str = ""
     environment: RolloutEnvironmentInfo | None = None
     timings: RolloutTimings = field(default_factory=RolloutTimings)
+    evaluation_integrity: Mapping[str, object] = field(default_factory=dict)
+    evaluation_signals: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -280,6 +285,16 @@ class BehaviorTrialResult:
                 "timings",
                 RolloutTimings.from_mapping(self.timings),
             )
+        object.__setattr__(
+            self,
+            "evaluation_integrity",
+            MappingProxyType(dict(self.evaluation_integrity)),
+        )
+        object.__setattr__(
+            self,
+            "evaluation_signals",
+            MappingProxyType(dict(self.evaluation_signals)),
+        )
 
     @property
     def valid_for_evaluation(self) -> bool:
@@ -314,6 +329,8 @@ class BehaviorTrialResult:
                 if self.environment is not None else None
             ),
             "timings": self.timings.to_dict(),
+            "evaluation_integrity": dict(self.evaluation_integrity),
+            "evaluation_signals": dict(self.evaluation_signals),
         }
         if include_content:
             payload["answer"] = self.answer
@@ -361,6 +378,8 @@ class BehaviorReport:
                     RolloutStatus.PROVIDER_FAILED.value, 0),
                 "evaluator_failures": status_counts.get(
                     RolloutStatus.EVALUATOR_FAILED.value, 0),
+                "evaluation_invalid": status_counts.get(
+                    RolloutStatus.EVALUATION_INVALID.value, 0),
                 "timeouts": status_counts.get(
                     RolloutStatus.TIMED_OUT.value, 0),
                 "status_counts": status_counts,
@@ -493,6 +512,10 @@ class BehaviorReport:
                     status_counts.get(
                         RolloutStatus.ENVIRONMENT_FAILED.value, 0)
                     / len(self.results) if self.results else 0.0),
+                "evaluation_invalid_rate": (
+                    status_counts.get(
+                        RolloutStatus.EVALUATION_INVALID.value, 0)
+                    / len(self.results) if self.results else 0.0),
                 "agent_failure_rate": (
                     status_counts.get(RolloutStatus.AGENT_FAILED.value, 0)
                     / len(self.results) if self.results else 0.0),
@@ -596,6 +619,7 @@ def _attribution_for_status(
         RolloutStatus.ENVIRONMENT_FAILED: FailureAttribution.ENVIRONMENT,
         RolloutStatus.PROVIDER_FAILED: FailureAttribution.PROVIDER,
         RolloutStatus.EVALUATOR_FAILED: FailureAttribution.EVALUATOR,
+        RolloutStatus.EVALUATION_INVALID: FailureAttribution.EVALUATOR,
         RolloutStatus.CANCELLED: FailureAttribution.USER,
         RolloutStatus.TIMED_OUT: FailureAttribution.UNKNOWN,
     }[status]
@@ -776,6 +800,14 @@ def _behavior_report_from_mapping(payload: Mapping[str, object]) -> BehaviorRepo
             ),
             timings=RolloutTimings.from_mapping(
                 _report_mapping(item.get("timings", {}), "timings")),
+            evaluation_integrity=_report_mapping(
+                item.get("evaluation_integrity", {}),
+                "evaluation_integrity",
+            ),
+            evaluation_signals=_report_mapping(
+                item.get("evaluation_signals", {}),
+                "evaluation_signals",
+            ),
         ))
     if any(not result.case_id for result in results):
         raise ValueError("benchmark result 缺少 case_id")

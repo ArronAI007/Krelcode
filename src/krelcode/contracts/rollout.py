@@ -22,6 +22,7 @@ class RolloutStatus(str, Enum):
     ENVIRONMENT_FAILED = "environment_failed"
     PROVIDER_FAILED = "provider_failed"
     EVALUATOR_FAILED = "evaluator_failed"
+    EVALUATION_INVALID = "evaluation_invalid"
     CANCELLED = "cancelled"
     TIMED_OUT = "timed_out"
 

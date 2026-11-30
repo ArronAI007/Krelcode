@@ -105,6 +105,9 @@ class EvaluationRunManifest:
     readiness_probe_version: str = ""
     external_state_policy_digest: str = ""
     external_state_resources: tuple[str, ...] = ()
+    evaluation_bundle_digest: str = ""
+    evaluation_implementation_hash: str = ""
+    evaluation_policy_digest: str = ""
     max_concurrency: int = 1
     scorer_registry_hash: str = ""
     budget: Mapping[str, object] = field(default_factory=dict)
@@ -149,6 +152,9 @@ class EvaluationRunManifest:
             "dependency_lock_digest",
             "readiness_probe_version",
             "external_state_policy_digest",
+            "evaluation_bundle_digest",
+            "evaluation_implementation_hash",
+            "evaluation_policy_digest",
             "scorer_registry_hash",
         ):
             object.__setattr__(
@@ -239,6 +245,10 @@ class EvaluationRunManifest:
             "external_state_policy_digest": (
                 self.external_state_policy_digest),
             "external_state_resources": list(self.external_state_resources),
+            "evaluation_bundle_digest": self.evaluation_bundle_digest,
+            "evaluation_implementation_hash": (
+                self.evaluation_implementation_hash),
+            "evaluation_policy_digest": self.evaluation_policy_digest,
             "max_concurrency": self.max_concurrency,
             "scorer_registry_hash": self.scorer_registry_hash,
             "budget": dict(self.budget),
@@ -559,6 +569,7 @@ class ScorerDefinition:
     configuration: Mapping[str, object] = field(default_factory=dict)
     calibration_dataset_hash: str = ""
     human_agreement: float = 0.0
+    code_artifact_digest: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "layer", EvaluationLayer(self.layer))
@@ -567,6 +578,7 @@ class ScorerDefinition:
             "version",
             "metric",
             "calibration_dataset_hash",
+            "code_artifact_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -593,6 +605,7 @@ class ScorerDefinition:
             "configuration": dict(self.configuration),
             "calibration_dataset_hash": self.calibration_dataset_hash,
             "human_agreement": self.human_agreement,
+            "code_artifact_digest": self.code_artifact_digest,
         })
 
 

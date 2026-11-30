@@ -67,6 +67,10 @@ __all__ = [
     "ReleasePolicy",
     "ScorerRegistry",
     "ScorerSample",
+    "scorer_code_digest",
+    "LocalIndependentVerifier",
+    "VerificationCommand",
+    "ProtectedEvaluationBundle",
     "StaleHarnessRuleDetector",
     "StaleRuleCandidate",
     "TruthReconciler",
@@ -178,6 +182,27 @@ def __getattr__(name: str) -> Any:
         from . import scorers
 
         return getattr(scorers, name)
+    if name == "scorer_code_digest":
+        from .scorers import scorer_code_digest
+
+        return scorer_code_digest
+    if name in {
+        "LocalIndependentVerifier", "VerificationCommand",
+        "ProtectedEvaluationBundle",
+    }:
+        if name == "ProtectedEvaluationBundle":
+            from ..contracts.evaluation_bundle import ProtectedEvaluationBundle
+
+            return ProtectedEvaluationBundle
+        from .protected_evaluation import (
+            LocalIndependentVerifier,
+            VerificationCommand,
+        )
+
+        return {
+            "LocalIndependentVerifier": LocalIndependentVerifier,
+            "VerificationCommand": VerificationCommand,
+        }[name]
     if name == "TruthReconciler":
         from . import truth
 
