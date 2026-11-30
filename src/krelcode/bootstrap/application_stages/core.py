@@ -82,6 +82,7 @@ from ...safety.sandbox import ExecutionSandbox, SandboxError
 from ...safety.credentials import LocalCredentialBroker
 from ...safety.egress import LocalEgressProxyBroker
 from ...storage.artifact_store import LocalArtifactStore
+from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.environment_template_store import (
     LocalEnvironmentTemplateRegistry,
@@ -106,10 +107,13 @@ from ...contracts.knowledge import (
     knowledge_storage_capabilities,
 )
 from ...runtime.state_consistency import LocalCrossStoreCommitCoordinator
-from ...storage.project_workspace_store import LocalProjectWorkspaceStore
+from ...storage.project_workspace_store import (
+    LocalPartitionedProjectWorkspaceStore,
+)
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...storage.wait_store import LocalWaitRecordStore
+from ...runtime.environment.shared_cache import LocalWorkspaceSharedCache
 from ...storage.wake_store import LocalWakeInbox
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
@@ -633,6 +637,9 @@ async def build_core_services(
         artifact_store=LocalArtifactStore(
             loop.tool_context.workspace_root
             / ".krelcode" / "artifacts"),
+        evidence_store=LocalEvidenceStore(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "evidence"),
         credential_broker=credential_broker,
         egress_proxy=egress_proxy,
         event_recorder=EnvironmentEventRecorder(lifecycle_events),
@@ -701,10 +708,14 @@ async def build_core_services(
             else []
         ),
     )
-    runtime.workspace_store = LocalProjectWorkspaceStore(
+    workspace_index = (
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "index.json"
     )
+    runtime.workspace_store = LocalPartitionedProjectWorkspaceStore(
+        workspace_index.parent
+    )
+    runtime.workspace_store.import_legacy_index(workspace_index)
     runtime.data_plane_port = LocalDataPlaneCatalog(
         loop.tool_context.workspace_root
         / ".krelcode" / "data-plane" / "resources.json"
@@ -779,6 +790,11 @@ async def build_core_services(
         loop.tool_context.workspace_root
         / ".krelcode" / "state-objects" / "references.json"
     )
+    workspace_provisioner = getattr(
+        environment_pool, "provisioner", None)
+    if workspace_provisioner is not None:
+        workspace_provisioner.object_reference_registry = (
+            runtime.object_reference_registry)
     setattr(
         runtime.task_runtime,
         "recovery_bundle_store",
@@ -835,6 +851,13 @@ async def build_core_services(
         / ".krelcode" / "semantics" / "project-graph.json",
         state_object_catalog=state_object_catalog,
     )
+    runtime.shared_workspace_cache = LocalWorkspaceSharedCache(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "shared-cache"
+    )
+    if workspace_provisioner is not None:
+        workspace_provisioner.shared_cache = (
+            runtime.shared_workspace_cache)
     setattr(runtime.task_runtime, "state_object_catalog", state_object_catalog)
     environment_pool.workspace_store = runtime.workspace_store
     environment_pool.require_workspace_ownership = True

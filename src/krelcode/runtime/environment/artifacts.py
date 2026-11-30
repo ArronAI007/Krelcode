@@ -17,8 +17,14 @@ class EnvironmentArtifactTransferError(RuntimeError):
 
 
 class EnvironmentArtifactTransfer:
-    def __init__(self, store: Optional[ArtifactStorePort]) -> None:
+    def __init__(
+        self,
+        store: Optional[ArtifactStorePort],
+        *,
+        evidence_store: object | None = None,
+    ) -> None:
         self.store = store
+        self.evidence_store = evidence_store
 
     async def transfer(
         self,
@@ -32,7 +38,12 @@ class EnvironmentArtifactTransfer:
         resolved = policy or ArtifactTransferPolicy()
         root = Path(instance.workspace_root)
         files = tuple(_artifact_files(root, resolved))
-        if resolved.required and files and self.store is None:
+        if (
+            resolved.required
+            and files
+            and self.store is None
+            and self.evidence_store is None
+        ):
             raise EnvironmentArtifactTransferError(
                 "Environment 需要 Artifact Transfer，但未配置 ArtifactStore")
         output: list[ArtifactRef] = []
@@ -50,25 +61,55 @@ class EnvironmentArtifactTransfer:
                 mimetypes.guess_type(path.name)[0]
                 or "application/octet-stream"
             )
-            if self.store is not None:
-                output.append(self.store.put(
-                    data,
-                    media_type=media_type,
-                    name=relative,
-                    creator=actor,
-                    source="environment",
-                    session_id=session_id,
-                    task_id=task_id or instance.task_id,
-                    permission_scope="task",
-                    metadata={
-                        "environment_id": instance.instance_id,
-                        "environment_backend": instance.backend,
-                        "workspace_relative_path": relative,
-                        "workspace_area": area,
-                        "workspace_manifest": (
-                            relative == resolved.manifest_filename),
-                    },
-                ))
+            selected_store = (
+                self.evidence_store
+                if area == "evidence" and self.evidence_store is not None
+                else self.store
+            )
+            put = getattr(selected_store, "put", None)
+            if callable(put):
+                if (
+                    area == "evidence"
+                    and self.evidence_store is not None
+                    and callable(put)
+                ):
+                    ref = put(
+                        data,
+                        media_type=media_type,
+                        name=relative,
+                        evidence_type="workspace_evidence",
+                        creator=actor,
+                        source="environment",
+                        session_id=session_id,
+                        task_id=task_id or instance.task_id,
+                        metadata={
+                            "environment_id": instance.instance_id,
+                            "environment_backend": instance.backend,
+                            "workspace_relative_path": relative,
+                            "workspace_manifest": (
+                                relative == resolved.manifest_filename),
+                        },
+                    )
+                else:
+                    ref = put(
+                        data,
+                        media_type=media_type,
+                        name=relative,
+                        creator=actor,
+                        source="environment",
+                        session_id=session_id,
+                        task_id=task_id or instance.task_id,
+                        permission_scope="task",
+                        metadata={
+                            "environment_id": instance.instance_id,
+                            "environment_backend": instance.backend,
+                            "workspace_relative_path": relative,
+                            "workspace_area": area,
+                            "workspace_manifest": (
+                                relative == resolved.manifest_filename),
+                        },
+                    )
+                output.append(ref)
         return tuple(output)
 
 

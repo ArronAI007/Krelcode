@@ -6,13 +6,20 @@ import asyncio
 import inspect
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Optional, Protocol, Sequence
 
 from ..contracts.workspace_runtime import (
     ProjectWorkspace,
     ProjectWorkspaceStatus,
 )
-from .project_workspace_store import LocalProjectWorkspaceStore
+
+
+class _WorkspaceMetadataStorePort(Protocol):
+    def list_records(self) -> Sequence[ProjectWorkspace]: ...
+
+    def archive(self, workspace_id: str) -> ProjectWorkspace | None: ...
+
+    def get(self, workspace_id: str) -> ProjectWorkspace | None: ...
 
 
 @dataclass(frozen=True)
@@ -33,7 +40,7 @@ class WorkspaceRetentionPolicy:
 class WorkspaceRetentionReaper:
     def __init__(
         self,
-        store: LocalProjectWorkspaceStore,
+        store: _WorkspaceMetadataStorePort,
         *,
         policy: WorkspaceRetentionPolicy | None = None,
         interval_seconds: float = 3600.0,

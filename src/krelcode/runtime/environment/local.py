@@ -33,6 +33,17 @@ from ...core.redact import SecretRedactor
 from ...core.secret_guard import classify_secret_path
 from ...safety.sandbox import ExecutionSandbox
 from .workspace import prepare_task_workspace
+from .workspace_layers import (
+    build_workspace_snapshot_manifest,
+    clone_tree,
+    local_workspace_capabilities,
+    verify_snapshot_layers,
+    workspace_layer_metadata,
+)
+from ...contracts.workspace_layers import (
+    WorkspaceCopyStrategy,
+    WorkspaceSnapshotManifest,
+)
 
 
 class EnvironmentError(RuntimeError):
@@ -62,6 +73,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         supports_secret_broker: bool = False,
         secret_delivery_modes: tuple[str, ...] = (),
         supports_browser: bool = False,
+        object_reference_registry: object | None = None,
         copy_ignore_patterns: tuple[str, ...] = (
             ".krelcode", ".venv", "venv", "node_modules", "__pycache__",
             ".pytest_cache", ".mypy_cache", ".ruff_cache", "target",
@@ -85,6 +97,22 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             )
         )
         self.copy_ignore_patterns = tuple(copy_ignore_patterns)
+        self.object_reference_registry = object_reference_registry
+        self.shared_cache: object | None = None
+        self._workspace_metrics = {
+            "snapshot_prepare_ms": 0.0,
+            "snapshot_copy_bytes": 0,
+            "snapshot_cow_reused_bytes": 0,
+            "snapshot_write_amplification": 0.0,
+            "restore_prepare_ms": 0.0,
+            "restore_copy_bytes": 0,
+            "mount_ms": 0.0,
+            "fork_prepare_ms": 0.0,
+            "fork_copy_bytes": 0,
+            "fork_validation_failures": 0,
+            "shared_layer_hit_rate": 0.0,
+            "workspace_restore_integrity_failures": 0,
+        }
 
     def capabilities(self) -> EnvironmentCapabilities:
         if self.sandbox is not None:
@@ -131,6 +159,11 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                     or self.supports_secret_broker
                 ),
                 supports_agent_in_sandbox=base.supports_agent_in_sandbox,
+                supports_reflink=local_workspace_capabilities().supports_reflink,
+                supports_overlay_mount=False,
+                supports_git_worktree=(
+                    local_workspace_capabilities().supports_git_worktree),
+                supports_readonly_shared_layer=True,
                 supports_pooling=True,
                 supported_os=base.supported_os,
                 supported_architectures=base.supported_architectures,
@@ -165,6 +198,11 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             supports_port_resume=False,
             supports_credential_rebind=self.supports_secret_broker,
             supports_agent_in_sandbox=False,
+            supports_reflink=local_workspace_capabilities().supports_reflink,
+            supports_overlay_mount=False,
+            supports_git_worktree=(
+                local_workspace_capabilities().supports_git_worktree),
+            supports_readonly_shared_layer=True,
             supports_pooling=True,
             supported_os=(os.name,),
             supported_architectures=(),
@@ -195,11 +233,53 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         workspace = self._workspace_path(
             instance_id, EnvironmentKind(request.contract.kind))
         instance_root.mkdir(parents=True, exist_ok=True)
+        copy_strategy = WorkspaceCopyStrategy.COPY
         if EnvironmentKind(request.contract.kind) in {
             EnvironmentKind.ISOLATED_WORKSPACE,
             EnvironmentKind.CONTAINER,
         }:
-            await self._copy_workspace(self.workspace_root, workspace)
+            raw_strategy = str(
+                request.metadata.get("workspace_copy_strategy")
+                or request.contract.metadata.get(
+                    "workspace_copy_strategy") or "")
+            requested_strategy = (
+                WorkspaceCopyStrategy(raw_strategy)
+                if raw_strategy else (
+                    WorkspaceCopyStrategy.REFLINK
+                    if compatibility.capabilities.supports_reflink
+                    else WorkspaceCopyStrategy.COPY
+                )
+            )
+            actual_strategy, copied, reused = await asyncio.to_thread(
+                clone_tree,
+                self.workspace_root,
+                workspace,
+                strategy=requested_strategy,
+                ignore_names=self.copy_ignore_patterns,
+                ignore_path=lambda path: (
+                    classify_secret_path(path, self.workspace_root)
+                    is not None
+                ),
+            )
+            copy_strategy = actual_strategy
+            require_cow = bool(
+                request.metadata.get("require_cow")
+                or request.contract.metadata.get("require_cow"))
+            if (
+                require_cow
+                and actual_strategy is WorkspaceCopyStrategy.COPY
+            ):
+                shutil.rmtree(workspace, ignore_errors=True)
+                raise EnvironmentCompatibilityError(
+                    EnvironmentCompatibility(
+                        allowed=False,
+                        capabilities=compatibility.capabilities,
+                        errors=(
+                            "任务要求 Copy-on-Write，但本后端只能 Copy",
+                        ),
+                    ))
+            self._workspace_metrics["snapshot_copy_bytes"] += copied
+            self._workspace_metrics["snapshot_cow_reused_bytes"] += reused
         else:
             workspace = self.workspace_root
         if request.contract.workspace.enabled:
@@ -229,6 +309,13 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 **dict(request.metadata),
                 "environment_contract": request.contract.to_dict(),
                 "compatibility_warnings": list(compatibility.warnings),
+                "workspace_copy_strategy": copy_strategy.value,
+                "workspace_layers": workspace_layer_metadata(
+                    self.workspace_root,
+                    workspace,
+                    shared_layer_paths=_shared_layer_paths(request.contract),
+                    copy_strategy=copy_strategy,
+                ),
             },
         )
         self._save(instance)
@@ -288,6 +375,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         dependency_lock_digest: str = "",
         external_state: Mapping[str, object] | None = None,
     ) -> EnvironmentSnapshotRef:
+        started = time.perf_counter()
         instance = self.inspect(instance_id)
         workspace = Path(instance.workspace_root)
         digest = await _workspace_digest(workspace)
@@ -296,7 +384,25 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         snapshot_root = (
             self.state_root / "_snapshots" / instance_id / snapshot_id)
         snapshot_workspace = snapshot_root / "workspace"
-        await self._copy_workspace(workspace, snapshot_workspace)
+        requested_strategy = WorkspaceCopyStrategy(str(
+            instance.metadata.get("workspace_copy_strategy")
+            or WorkspaceCopyStrategy.COPY.value))
+        actual_strategy, copied, reused = await asyncio.to_thread(
+            clone_tree,
+            workspace,
+            snapshot_workspace,
+            strategy=requested_strategy,
+        )
+        layer_manifest = build_workspace_snapshot_manifest(
+            instance,
+            snapshot_id=snapshot_id,
+            writable_path=snapshot_workspace,
+            workspace_digest=digest,
+            size_bytes=size_bytes,
+            object_count=object_count,
+            copy_strategy=actual_strategy,
+            capabilities=local_workspace_capabilities(),
+        )
         contract_raw = instance.metadata.get("environment_contract")
         contract = (
             EnvironmentContract.from_mapping(contract_raw)
@@ -332,8 +438,15 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             metadata={
                 "workspace_root": str(workspace),
                 "source_state": EnvironmentState(instance.state).value,
+                "workspace_copy_strategy": actual_strategy.value,
+                "workspace_snapshot_manifest": layer_manifest.to_dict(),
+                "snapshot_copy_bytes": copied,
+                "snapshot_cow_reused_bytes": reused,
             },
+            workspace_layers=layer_manifest.to_dict(),
         )
+        layer_manifest_path = snapshot_root / "workspace-layers.json"
+        self._write_json(layer_manifest_path, layer_manifest.to_dict())
         self._write_json(snapshot_root / "snapshot.json", snapshot.to_dict())
         instance = self._replace_instance(
             instance,
@@ -341,6 +454,13 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             updated_at=time.time(),
         )
         self._save(instance)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self._workspace_metrics["snapshot_prepare_ms"] += elapsed_ms
+        self._workspace_metrics["snapshot_copy_bytes"] += copied
+        self._workspace_metrics["snapshot_cow_reused_bytes"] += reused
+        if size_bytes:
+            self._workspace_metrics["snapshot_write_amplification"] += (
+                copied / size_bytes)
         return snapshot
 
     async def restore(
@@ -348,6 +468,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         instance_id: str,
         snapshot: EnvironmentSnapshotRef,
     ) -> EnvironmentInstance:
+        started = time.perf_counter()
         instance = self.inspect(instance_id)
         if EnvironmentKind(instance.kind) not in {
             EnvironmentKind.ISOLATED_WORKSPACE,
@@ -376,16 +497,43 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             and await _workspace_digest(snapshot_workspace)
             != snapshot.workspace_digest
         ):
+            self._workspace_metrics[
+                "workspace_restore_integrity_failures"] += 1
             raise EnvironmentError("Snapshot Workspace Digest 校验失败")
+        raw_layers = snapshot.workspace_layers
+        if raw_layers:
+            manifest = WorkspaceSnapshotManifest.from_mapping(raw_layers)
+            layer_errors = verify_snapshot_layers(
+                manifest,
+                verify_base=False,
+                verify_shared=True,
+            )
+            if layer_errors:
+                self._workspace_metrics[
+                    "workspace_restore_integrity_failures"] += 1
+                raise EnvironmentError(
+                    "Snapshot Layer 校验失败: " + ", ".join(layer_errors))
         workspace = Path(instance.workspace_root)
         if workspace.exists():
             shutil.rmtree(workspace)
-        await self._copy_workspace(snapshot_workspace, workspace)
+        requested_strategy = (
+            WorkspaceCopyStrategy.REFLINK
+            if local_workspace_capabilities().supports_reflink
+            else WorkspaceCopyStrategy.COPY
+        )
+        _, copied, reused = await asyncio.to_thread(
+            clone_tree,
+            snapshot_workspace,
+            workspace,
+            strategy=requested_strategy,
+        )
         restored_digest = await _workspace_digest(workspace)
         if (
             snapshot.workspace_digest
             and restored_digest != snapshot.workspace_digest
         ):
+            self._workspace_metrics[
+                "workspace_restore_integrity_failures"] += 1
             raise EnvironmentError("Restore 后 Workspace Digest 校验失败")
         restored = self._replace_instance(
             instance,
@@ -397,6 +545,10 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             },
         )
         self._save(restored)
+        self._workspace_metrics["restore_prepare_ms"] += (
+            time.perf_counter() - started) * 1000.0
+        self._workspace_metrics["restore_copy_bytes"] += copied
+        self._workspace_metrics["snapshot_cow_reused_bytes"] += reused
         return restored
 
     async def dispose(self, instance_id: str) -> bool:
@@ -425,6 +577,13 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
     async def workspace_digest(self, instance_id: str) -> str:
         instance = self.inspect(instance_id)
         return await _workspace_digest(Path(instance.workspace_root))
+
+    def workspace_storage_metrics(self) -> dict[str, object]:
+        metrics: dict[str, object] = dict(self._workspace_metrics)
+        shared_metrics = getattr(self.shared_cache, "metrics", None)
+        if callable(shared_metrics):
+            metrics.update(shared_metrics())
+        return metrics
 
     async def update_metadata(
         self,
@@ -502,6 +661,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         branch_metadata: Sequence[Mapping[str, object]] = (),
         parent_snapshot: EnvironmentSnapshotRef | None = None,
     ) -> tuple[EnvironmentInstance, ...]:
+        started = time.perf_counter()
         source = self.inspect(instance_id)
         if EnvironmentKind(source.kind) not in {
             EnvironmentKind.ISOLATED_WORKSPACE,
@@ -534,15 +694,33 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
                 },
             ))
             workspace = Path(forked.workspace_root)
-            await self._copy_workspace(Path(snapshot.path), workspace)
+            if workspace.exists():
+                shutil.rmtree(workspace)
+            strategy = (
+                WorkspaceCopyStrategy.REFLINK
+                if local_workspace_capabilities().supports_reflink
+                else WorkspaceCopyStrategy.COPY
+            )
+            _, copied, reused = await asyncio.to_thread(
+                clone_tree,
+                Path(snapshot.path),
+                workspace,
+                strategy=strategy,
+            )
+            self._workspace_metrics["fork_copy_bytes"] += copied
+            self._workspace_metrics["snapshot_cow_reused_bytes"] += reused
             if (
                 snapshot.workspace_digest
                 and await _workspace_digest(workspace)
                 != snapshot.workspace_digest
             ):
+                self._workspace_metrics[
+                    "fork_validation_failures"] += 1
                 await self.dispose(forked.instance_id)
                 raise EnvironmentError("Fork Workspace Digest 校验失败")
             output.append(forked)
+        self._workspace_metrics["fork_prepare_ms"] += (
+            time.perf_counter() - started) * 1000.0
         return tuple(output)
 
     async def gc_snapshots(
@@ -576,6 +754,10 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             protected = {
                 item.snapshot_id for item in snapshots[:keep_count]
             }
+            protected.update(
+                item.snapshot_id for item in snapshots
+                if self._snapshot_has_strong_reference(item.snapshot_id)
+            )
             environment_removed: list[str] = []
             for item in snapshots:
                 if item.snapshot_id in protected:
@@ -621,13 +803,32 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         snapshot_root = self.state_root / "_snapshots" / safe
         if not snapshot_root.is_dir():
             return ()
-        removed = tuple(
-            path.name
-            for path in snapshot_root.iterdir()
-            if path.is_dir()
+        removed: list[str] = []
+        for path in tuple(snapshot_root.iterdir()):
+            if not path.is_dir():
+                continue
+            if self._snapshot_has_strong_reference(path.name):
+                continue
+            shutil.rmtree(path)
+            removed.append(path.name)
+        try:
+            snapshot_root.rmdir()
+        except OSError:
+            pass
+        return tuple(removed)
+
+    def _snapshot_has_strong_reference(self, snapshot_id: str) -> bool:
+        references_to = getattr(
+            self.object_reference_registry,
+            "references_to",
+            None,
         )
-        shutil.rmtree(snapshot_root)
-        return removed
+        if not callable(references_to):
+            return False
+        try:
+            return bool(references_to(snapshot_id, strong_only=True))
+        except Exception:
+            return True
 
     def _instance_root(self, instance_id: str) -> Path:
         safe = "".join(
@@ -766,6 +967,14 @@ def _workspace_stats(root: Path) -> tuple[int, int]:
             except OSError:
                 continue
     return size_bytes, object_count
+
+
+def _shared_layer_paths(contract: EnvironmentContract) -> tuple[str, ...]:
+    raw = contract.metadata.get("shared_layer_paths")
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return ()
+    return tuple(
+        str(item).strip() for item in raw if str(item).strip())
 
 
 def _snapshot_manifest_digest(

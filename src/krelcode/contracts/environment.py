@@ -63,6 +63,10 @@ class EnvironmentCapabilities:
     supports_service_resume: bool = False
     supports_port_resume: bool = False
     supports_credential_rebind: bool = False
+    supports_reflink: bool = False
+    supports_overlay_mount: bool = False
+    supports_git_worktree: bool = False
+    supports_readonly_shared_layer: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "backend", str(self.backend or "static"))
@@ -104,6 +108,11 @@ class EnvironmentCapabilities:
             "supports_port_resume": self.supports_port_resume,
             "supports_credential_rebind": (
                 self.supports_credential_rebind),
+            "supports_reflink": self.supports_reflink,
+            "supports_overlay_mount": self.supports_overlay_mount,
+            "supports_git_worktree": self.supports_git_worktree,
+            "supports_readonly_shared_layer": (
+                self.supports_readonly_shared_layer),
             "supports_agent_in_sandbox": self.supports_agent_in_sandbox,
             "supports_pooling": self.supports_pooling,
             "supported_os": list(self.supported_os),
@@ -151,6 +160,7 @@ class EnvironmentSnapshotRef:
     snapshot_manifest_digest: str = ""
     dependency_lock_digest: str = ""
     external_state: Mapping[str, object] = field(default_factory=dict)
+    workspace_layers: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -173,6 +183,9 @@ class EnvironmentSnapshotRef:
             self, "external_state",
             MappingProxyType(dict(self.external_state)))
         object.__setattr__(
+            self, "workspace_layers",
+            MappingProxyType(dict(self.workspace_layers)))
+        object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -194,6 +207,7 @@ class EnvironmentSnapshotRef:
             "snapshot_manifest_digest": self.snapshot_manifest_digest,
             "dependency_lock_digest": self.dependency_lock_digest,
             "external_state": dict(self.external_state),
+            "workspace_layers": dict(self.workspace_layers),
             "created_at": self.created_at,
             "metadata": dict(self.metadata),
         }
@@ -220,6 +234,7 @@ class EnvironmentSnapshotRef:
             dependency_lock_digest=str(
                 raw.get("dependency_lock_digest") or ""),
             external_state=_mapping(raw.get("external_state")),
+            workspace_layers=_mapping(raw.get("workspace_layers")),
             created_at=_optional_float(raw.get("created_at")) or 0.0,
             metadata=_mapping(raw.get("metadata")),
         )
@@ -502,6 +517,18 @@ def evaluate_environment_contract(
         "supports_artifact_transfer", False
     ):
         warnings.append("后端未声明 Artifact 转存能力")
+    requested_workspace_caps = _strings(
+        contract.metadata.get("required_workspace_capabilities"))
+    for name in requested_workspace_caps:
+        if not bool(getattr(capabilities, name, False)):
+            errors.append(f"后端缺少 Workspace 能力: {name}")
+    if bool(contract.metadata.get("require_cow")):
+        if not any((
+            capabilities.supports_reflink,
+            capabilities.supports_overlay_mount,
+            capabilities.supports_git_worktree,
+        )):
+            errors.append("后端不支持任务要求的 Copy-on-Write")
 
     return EnvironmentCompatibility(
         allowed=not errors,

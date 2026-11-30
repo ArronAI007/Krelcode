@@ -453,6 +453,15 @@ from .workspace import (
     WorkspaceRetention,
     WorkspaceStorePort,
 )
+from .workspace_layers import (
+    SharedCacheEntry,
+    WorkspaceBackendCapabilities,
+    WorkspaceCopyStrategy,
+    WorkspaceLayerRef,
+    WorkspaceLayerType,
+    WorkspaceSnapshotManifest,
+    WorkspaceStorageMetrics,
+)
 from .task_lifecycle import (
     EventLogIntegrityResult,
     RuntimeStateCommit,
@@ -1017,6 +1026,13 @@ __all__ = [
     "WorkspaceObjectStatus",
     "WorkspaceRetention",
     "WorkspaceStorePort",
+    "WorkspaceBackendCapabilities",
+    "SharedCacheEntry",
+    "WorkspaceCopyStrategy",
+    "WorkspaceLayerRef",
+    "WorkspaceLayerType",
+    "WorkspaceSnapshotManifest",
+    "WorkspaceStorageMetrics",
     "WorkspaceVersion",
     "VerificationGap",
     "VerificationLevel",

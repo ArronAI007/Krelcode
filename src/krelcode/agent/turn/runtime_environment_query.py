@@ -906,6 +906,9 @@ class EnvironmentQueryMixin:
             browser_state_ref=str(
                 lease.metadata.get("browser_state_ref") or ""),
         )
+        snapshot_id = (
+            str(getattr(snapshot, "snapshot_id", "") or "")
+            if isinstance(snapshot, EnvironmentSnapshotRef) else "")
         artifact_ref_ids: list[str] = []
         evidence_ref_ids: list[str] = []
         reference_registry = getattr(
@@ -1020,6 +1023,23 @@ class EnvironmentQueryMixin:
                     reference_type="task_workspace",
                     created_by_task=lease.task_id,
                 ))
+                if snapshot_id:
+                    add_reference(ObjectReference(
+                        reference_id="",
+                        source_object_id=workspace.workspace_id,
+                        target_object_id=snapshot_id,
+                        reference_type="workspace_snapshot",
+                        strong=True,
+                        created_by_task=lease.task_id,
+                    ))
+                    add_reference(ObjectReference(
+                        reference_id="",
+                        source_object_id=lease.task_id,
+                        target_object_id=snapshot_id,
+                        reference_type="task_workspace_snapshot",
+                        strong=True,
+                        created_by_task=lease.task_id,
+                    ))
             record_workspace_state = getattr(
                 self.task_runtime, "record_workspace_state", None)
             if callable(record_workspace_state) and lease.task_id:
@@ -1208,6 +1228,12 @@ def _snapshot_from_workspace_continuation(
         workspace_digest=str(
             getattr(continuation, "snapshot_workspace_digest", "") or ""),
         path=str(getattr(continuation, "snapshot_path", "") or ""),
+        workspace_layers=(
+            dict(getattr(continuation, "workspace_layers", {}))
+            if isinstance(
+                getattr(continuation, "workspace_layers", {}), Mapping
+            ) else {}
+        ),
     )
 
 

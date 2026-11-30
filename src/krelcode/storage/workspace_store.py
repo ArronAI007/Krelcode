@@ -44,9 +44,13 @@ class LocalWorkspaceStore(WorkspaceStorePort):
     def __init__(self, root: Path) -> None:
         self._root = Path(root).resolve()
         self._objects = self._root / "_objects"
+        self._index_path = self._root / "_index" / "objects.jsonl"
         self._lock = threading.RLock()
         self._root.mkdir(parents=True, exist_ok=True)
         self._objects.mkdir(parents=True, exist_ok=True)
+        self._index_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self._index_path.exists():
+            self._rebuild_index()
         for area in WorkspaceArea:
             (self._root / area.value).mkdir(parents=True, exist_ok=True)
 
@@ -110,6 +114,7 @@ class LocalWorkspaceStore(WorkspaceStorePort):
             )
             _atomic_write_bytes(target, payload)
             _atomic_write_json(self._record_path(object_id), record.to_dict())
+            self._append_index(record)
             return record
 
     def read(self, object_id: str) -> bytes:
@@ -223,6 +228,7 @@ class LocalWorkspaceStore(WorkspaceStorePort):
             })
             _atomic_write_json(
                 self._record_path(object_id), archived.to_dict())
+            self._append_index(archived)
             return archived
 
     def delete(self, object_id: str) -> bool:
@@ -240,6 +246,8 @@ class LocalWorkspaceStore(WorkspaceStorePort):
                     deleted = True
                 except FileNotFoundError:
                     continue
+            if deleted:
+                self._append_index_delete(object_id)
             return deleted
 
     def manifest(
@@ -317,12 +325,100 @@ class LocalWorkspaceStore(WorkspaceStorePort):
         return record if record.object_id == object_id else None
 
     def _records(self) -> tuple[WorkspaceObject, ...]:
+        indexed = self._indexed_records()
+        if indexed is not None:
+            return indexed
         records: list[WorkspaceObject] = []
         for path in self._objects.glob("*.json"):
             record = self._load_record(path.stem)
             if record is not None:
                 records.append(record)
         return tuple(records)
+
+    def _indexed_records(self) -> tuple[WorkspaceObject, ...] | None:
+        if not self._index_path.is_file():
+            return None
+        latest: dict[str, WorkspaceObject | None] = {}
+        try:
+            lines = self._index_path.read_text(
+                encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in lines:
+            try:
+                raw = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(raw, Mapping):
+                continue
+            object_id = str(raw.get("object_id") or "")
+            if not object_id:
+                continue
+            if raw.get("deleted") is True:
+                latest[object_id] = None
+                continue
+            try:
+                latest[object_id] = WorkspaceObject.from_dict(raw)
+            except (TypeError, ValueError):
+                continue
+        return tuple(
+            item for item in latest.values() if item is not None)
+
+    def _append_index(self, record: WorkspaceObject) -> None:
+        self._append_index_record(record.to_dict())
+
+    def _append_index_delete(self, object_id: str) -> None:
+        self._append_index_record({
+            "object_id": object_id,
+            "deleted": True,
+            "updated_at": time.time(),
+        })
+
+    def _append_index_record(self, record: Mapping[str, object]) -> None:
+        self._index_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._index_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(
+                record,
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _rebuild_index(self) -> None:
+        records: list[WorkspaceObject] = []
+        for path in self._objects.glob("*.json"):
+            record = self._load_record_from_path(path)
+            if record is not None:
+                records.append(record)
+        temporary = self._index_path.with_suffix(".jsonl.tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            for record in records:
+                handle.write(json.dumps(
+                    record.to_dict(),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                ) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(self._index_path)
+
+    def _load_record_from_path(
+        self,
+        path: Path,
+    ) -> WorkspaceObject | None:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(raw, Mapping):
+            return None
+        try:
+            return WorkspaceObject.from_dict(raw)
+        except (TypeError, ValueError):
+            return None
 
     def _text_excerpt(self, record: WorkspaceObject) -> str:
         if not (

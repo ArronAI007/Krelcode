@@ -208,6 +208,17 @@ def test_snapshot_integrity_and_gc(tmp_path: Path) -> None:
         assert first.size_bytes > 0
         assert first.object_count >= 1
         assert first.snapshot_manifest_digest
+        assert first.workspace_layers
+        assert first.workspace_layers["base_layer"]["layer_type"] == "base"
+        assert first.workspace_layers["writable_layer"]["layer_type"] == (
+            "writable")
+        assert first.metadata["workspace_copy_strategy"] in {
+            "copy", "reflink",
+        }
+        metrics = provisioner.workspace_storage_metrics()
+        assert float(metrics["snapshot_prepare_ms"]) >= 0
+        assert int(metrics["snapshot_copy_bytes"]) >= 0
+        assert int(metrics["snapshot_cow_reused_bytes"]) >= 0
 
         second = await provisioner.snapshot(
             instance.instance_id,

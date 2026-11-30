@@ -1531,6 +1531,15 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     strong=False,
                     created_by_task=state.task_id,
                 ))
+                if stored.workspace_snapshot_id:
+                    add_reference(ObjectReference(
+                        reference_id="",
+                        source_object_id=stored.bundle_id,
+                        target_object_id=stored.workspace_snapshot_id,
+                        reference_type="recovery_bundle_snapshot",
+                        strong=True,
+                        created_by_task=state.task_id,
+                    ))
             except Exception:
                 pass
         return replace(

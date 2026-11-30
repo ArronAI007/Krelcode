@@ -124,6 +124,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     derived_index_store: Optional[object] = None
     object_reference_registry: Optional[object] = None
     durable_execution_metrics_store: Optional[object] = None
+    shared_workspace_cache: Optional[object] = None
 
     def __init__(
         self,

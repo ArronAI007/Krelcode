@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -15,6 +16,11 @@ from ...contracts.workspace_runtime import (
     WorkspaceMountResult,
     WorkspaceMountStrategy,
 )
+from ...contracts.workspace_layers import (
+    WorkspaceBackendCapabilities,
+    WorkspaceCopyStrategy,
+)
+from .workspace_layers import clone_tree, local_workspace_capabilities
 
 
 class WorkspaceMountError(RuntimeError):
@@ -22,6 +28,18 @@ class WorkspaceMountError(RuntimeError):
 
 
 class LocalWorkspaceMountAdapter:
+    def __init__(
+        self,
+        capabilities: WorkspaceBackendCapabilities | None = None,
+    ) -> None:
+        self.capabilities = capabilities or local_workspace_capabilities()
+        self._metrics = {
+            "mount_ms": 0.0,
+            "copied_bytes": 0,
+            "cow_reused_bytes": 0,
+            "mount_failures": 0,
+        }
+
     def apply(
         self,
         instance: EnvironmentInstance,
@@ -31,13 +49,26 @@ class LocalWorkspaceMountAdapter:
         tenant_id: str,
         project_id: str,
     ) -> tuple[WorkspaceMountResult, ...]:
-        return apply_workspace_mounts(
-            instance,
-            policies,
-            principal_id=principal_id,
-            tenant_id=tenant_id,
-            project_id=project_id,
-        )
+        try:
+            results = apply_workspace_mounts(
+                instance,
+                policies,
+                principal_id=principal_id,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                capabilities=self.capabilities,
+            )
+        except Exception:
+            self._metrics["mount_failures"] += 1
+            raise
+        for result in results:
+            self._metrics["mount_ms"] += result.duration_ms
+            self._metrics["copied_bytes"] += result.copied_bytes
+            self._metrics["cow_reused_bytes"] += result.cow_reused_bytes
+        return results
+
+    def metrics(self) -> dict[str, float]:
+        return dict(self._metrics)
 
 
 def apply_workspace_mounts(
@@ -47,10 +78,13 @@ def apply_workspace_mounts(
     principal_id: str,
     tenant_id: str,
     project_id: str,
+    capabilities: WorkspaceBackendCapabilities | None = None,
 ) -> tuple[WorkspaceMountResult, ...]:
     root = Path(instance.workspace_root).resolve()
+    supported = capabilities or local_workspace_capabilities()
     results: list[WorkspaceMountResult] = []
     for policy in policies:
+        started = time.perf_counter()
         _authorize(policy, principal_id, tenant_id, project_id)
         source = Path(policy.source).expanduser().resolve()
         if not source.exists() and not policy.required:
@@ -93,25 +127,99 @@ def apply_workspace_mounts(
                 mounted=True,
             ))
             continue
-        if WorkspaceMountStrategy(policy.strategy) is not (
-            WorkspaceMountStrategy.COPY
-        ):
-            raise WorkspaceMountError(
-                "Local mount 仅支持 copy strategy: "
-                f"{WorkspaceMountStrategy(policy.strategy).value}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if source.is_dir():
-            shutil.copytree(
-                source,
-                target,
-                symlinks=False,
-                ignore_dangling_symlinks=True,
-            )
-        else:
-            shutil.copy2(source, target)
+        requested = WorkspaceMountStrategy(policy.strategy)
+        warnings: list[str] = []
+        actual_strategy = requested
+        copied_bytes = 0
+        cow_reused_bytes = 0
+        if requested is WorkspaceMountStrategy.SOURCE_LINK:
+            if WorkspaceMountMode(policy.mode) is WorkspaceMountMode.READ_WRITE:
+                if not policy.allow_copy_fallback:
+                    raise WorkspaceMountError(
+                        "SOURCE_LINK 不允许 ReadWrite，且未授权 Copy 回退")
+                actual_strategy = WorkspaceMountStrategy.COPY
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(
+                    source,
+                    target_is_directory=source.is_dir(),
+                )
+        if actual_strategy is WorkspaceMountStrategy.COPY:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(
+                    source,
+                    target,
+                    symlinks=False,
+                    ignore_dangling_symlinks=True,
+                )
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+            copied_bytes = _tree_size(source)
+        elif actual_strategy is not WorkspaceMountStrategy.SOURCE_LINK:
+            copy_strategy, _supported_strategy = _cow_strategy(
+                requested, supported)
+            if copy_strategy is None:
+                if policy.require_cow or not policy.allow_copy_fallback:
+                    raise WorkspaceMountError(
+                        "Workspace mount 要求 COW，但后端不支持: "
+                        f"{requested.value}")
+                warnings.append(
+                    f"{requested.value} unsupported; copied instead")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if source.is_dir():
+                    shutil.copytree(
+                        source,
+                        target,
+                        symlinks=False,
+                        ignore_dangling_symlinks=True,
+                    )
+                else:
+                    shutil.copy2(source, target)
+                actual_strategy = WorkspaceMountStrategy.COPY
+                copied_bytes = _tree_size(source)
+            else:
+                try:
+                    actual, copied, reused = clone_tree(
+                        source,
+                        target,
+                        strategy=copy_strategy,
+                    )
+                except (OSError, RuntimeError) as exc:
+                    if policy.require_cow or not policy.allow_copy_fallback:
+                        raise WorkspaceMountError(
+                            f"COW Workspace mount 失败: {exc}") from exc
+                    warnings.append(
+                        f"{requested.value} failed; copied instead: {exc}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if source.is_dir():
+                        shutil.copytree(
+                            source,
+                            target,
+                            symlinks=False,
+                            ignore_dangling_symlinks=True,
+                        )
+                    else:
+                        shutil.copy2(source, target)
+                    actual = WorkspaceCopyStrategy.COPY
+                    copied = _tree_size(source)
+                    reused = 0
+                actual_strategy = WorkspaceMountStrategy(
+                    actual.value)
+                copied_bytes += copied
+                cow_reused_bytes += reused
+                if actual_strategy is WorkspaceMountStrategy.COPY:
+                    warnings.append(
+                        "requested COW strategy fell back to copy")
         if WorkspaceMountMode(policy.mode) is WorkspaceMountMode.READ_ONLY:
-            _make_read_only(target)
-        target_digest = _tree_digest(target)
+            if actual_strategy is not WorkspaceMountStrategy.SOURCE_LINK:
+                _make_read_only(target)
+        target_digest = (
+            source_digest
+            if actual_strategy is WorkspaceMountStrategy.SOURCE_LINK
+            else _tree_digest(target)
+        )
         if target_digest != source_digest:
             raise WorkspaceMountError(
                 f"Workspace mount 校验失败: {policy.mount_id}")
@@ -120,11 +228,15 @@ def apply_workspace_mounts(
             source=str(source),
             target=policy.target,
             mode=policy.mode,
-            strategy=policy.strategy,
+            strategy=actual_strategy,
             source_version=policy.source_version,
             source_digest=source_digest,
             target_digest=target_digest,
             mounted=True,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+            copied_bytes=copied_bytes,
+            cow_reused_bytes=cow_reused_bytes,
+            warnings=tuple(warnings),
         ))
     return tuple(results)
 
@@ -197,6 +309,40 @@ def _make_read_only(path: Path) -> None:
             os.chmod(item, mode)
         except OSError:
             continue
+
+
+def _cow_strategy(
+    requested: WorkspaceMountStrategy,
+    capabilities: WorkspaceBackendCapabilities,
+) -> tuple[WorkspaceCopyStrategy | None, bool]:
+    if requested is WorkspaceMountStrategy.REFLINK:
+        return (
+            WorkspaceCopyStrategy.REFLINK
+            if capabilities.supports_reflink else None,
+            capabilities.supports_reflink,
+        )
+    if requested is WorkspaceMountStrategy.GIT_WORKTREE:
+        return (
+            WorkspaceCopyStrategy.GIT_WORKTREE
+            if capabilities.supports_git_worktree else None,
+            capabilities.supports_git_worktree,
+        )
+    if requested is WorkspaceMountStrategy.OVERLAY:
+        return (
+            WorkspaceCopyStrategy.OVERLAY
+            if capabilities.supports_overlay_mount else None,
+            capabilities.supports_overlay_mount,
+        )
+    return None, False
+
+
+def _tree_size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(
+        item.stat().st_size for item in path.rglob("*")
+        if item.is_file() and not item.is_symlink()
+    )
 
 
 __all__ = [

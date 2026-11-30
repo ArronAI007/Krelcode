@@ -66,6 +66,7 @@ class EnvironmentLifecycleDriver:
         provisioner: EnvironmentRuntimePort,
         *,
         artifact_store: Optional[ArtifactStorePort] = None,
+        evidence_store: object | None = None,
         credential_broker: Optional[CredentialBrokerPort] = None,
         egress_proxy: Optional[EgressProxyPort] = None,
         event_recorder: Optional[EnvironmentEventRecorder] = None,
@@ -78,7 +79,10 @@ class EnvironmentLifecycleDriver:
         self.credential_broker = credential_broker
         self.egress_proxy = egress_proxy
         self.events = event_recorder or EnvironmentEventRecorder(None)
-        self.artifact_transfer = EnvironmentArtifactTransfer(artifact_store)
+        self.artifact_transfer = EnvironmentArtifactTransfer(
+            artifact_store,
+            evidence_store=evidence_store,
+        )
         self.artifact_policy = artifact_policy or ArtifactTransferPolicy()
         self.strict_contract = bool(strict_contract)
         self.workspace_root = workspace_root

@@ -42,6 +42,7 @@ from ...session.interactions import UserInputBroker
 from ...safety.credentials import LocalCredentialBroker
 from ...safety.egress import LocalEgressProxyBroker
 from ...storage.artifact_store import LocalArtifactStore
+from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.environment_template_store import (
     LocalEnvironmentTemplateRegistry,
@@ -66,10 +67,13 @@ from ...contracts.knowledge import (
     knowledge_storage_capabilities,
 )
 from ...runtime.state_consistency import LocalCrossStoreCommitCoordinator
-from ...storage.project_workspace_store import LocalProjectWorkspaceStore
+from ...storage.project_workspace_store import (
+    LocalPartitionedProjectWorkspaceStore,
+)
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...storage.wait_store import LocalWaitRecordStore
+from ...runtime.environment.shared_cache import LocalWorkspaceSharedCache
 from ...storage.wake_store import LocalWakeInbox
 from ...runtime.environment.events import (
     EnvironmentAuditLog,
@@ -373,6 +377,9 @@ async def build_daemon_agent_runtime(
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
         artifact_store=artifact_store,
+        evidence_store=LocalEvidenceStore(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "evidence"),
         credential_broker=credential_broker,
         egress_proxy=egress_proxy,
         event_recorder=EnvironmentEventRecorder(lifecycle_events),
@@ -435,10 +442,14 @@ async def build_daemon_agent_runtime(
             else []
         ),
     )
-    agent_runtime.workspace_store = LocalProjectWorkspaceStore(
+    workspace_index = (
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "index.json"
     )
+    agent_runtime.workspace_store = LocalPartitionedProjectWorkspaceStore(
+        workspace_index.parent
+    )
+    agent_runtime.workspace_store.import_legacy_index(workspace_index)
     agent_runtime.data_plane_port = LocalDataPlaneCatalog(
         loop.tool_context.workspace_root
         / ".krelcode" / "data-plane" / "resources.json"
@@ -510,6 +521,11 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "state-objects" / "references.json"
     )
+    workspace_provisioner = getattr(
+        environment_pool, "provisioner", None)
+    if workspace_provisioner is not None:
+        workspace_provisioner.object_reference_registry = (
+            agent_runtime.object_reference_registry)
     task_runtime.recovery_bundle_store = LocalTaskRecoveryBundleStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "state-objects" / "recovery-bundles"
@@ -556,6 +572,13 @@ async def build_daemon_agent_runtime(
         / ".krelcode" / "semantics" / "project-graph.json",
         state_object_catalog=state_object_catalog,
     )
+    agent_runtime.shared_workspace_cache = LocalWorkspaceSharedCache(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "shared-cache"
+    )
+    if workspace_provisioner is not None:
+        workspace_provisioner.shared_cache = (
+            agent_runtime.shared_workspace_cache)
     setattr(task_runtime, "state_object_catalog", state_object_catalog)
     environment_pool.workspace_store = agent_runtime.workspace_store
     environment_pool.require_workspace_ownership = True

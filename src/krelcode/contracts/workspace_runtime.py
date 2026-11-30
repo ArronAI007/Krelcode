@@ -28,6 +28,9 @@ class WorkspaceMountStrategy(str, Enum):
     COPY = "copy"
     BIND = "bind"
     SOURCE_LINK = "source_link"
+    REFLINK = "reflink"
+    OVERLAY = "overlay"
+    GIT_WORKTREE = "git_worktree"
 
 
 class WorkspaceMountMode(str, Enum):
@@ -49,6 +52,8 @@ class WorkspaceMountPolicy:
     allowed_principal_ids: tuple[str, ...] = ()
     source_version: str = ""
     source_digest: str = ""
+    require_cow: bool = False
+    allow_copy_fallback: bool = True
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -64,6 +69,11 @@ class WorkspaceMountPolicy:
         object.__setattr__(
             self, "strategy", WorkspaceMountStrategy(self.strategy))
         object.__setattr__(self, "required", bool(self.required))
+        object.__setattr__(self, "require_cow", bool(self.require_cow))
+        object.__setattr__(
+            self, "allow_copy_fallback",
+            bool(self.allow_copy_fallback),
+        )
         object.__setattr__(
             self,
             "allowed_principal_ids",
@@ -86,6 +96,8 @@ class WorkspaceMountPolicy:
             "allowed_principal_ids": list(self.allowed_principal_ids),
             "source_version": self.source_version,
             "source_digest": self.source_digest,
+            "require_cow": self.require_cow,
+            "allow_copy_fallback": self.allow_copy_fallback,
             "metadata": dict(self.metadata),
         }
 
@@ -107,6 +119,9 @@ class WorkspaceMountPolicy:
                 raw.get("allowed_principal_ids")),
             source_version=str(raw.get("source_version") or ""),
             source_digest=str(raw.get("source_digest") or ""),
+            require_cow=bool(raw.get("require_cow", False)),
+            allow_copy_fallback=bool(
+                raw.get("allow_copy_fallback", True)),
             metadata=_mapping(raw.get("metadata")),
         )
 
@@ -122,12 +137,21 @@ class WorkspaceMountResult:
     source_digest: str = ""
     target_digest: str = ""
     mounted: bool = False
+    duration_ms: float = 0.0
+    copied_bytes: int = 0
+    cow_reused_bytes: int = 0
     warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mode", WorkspaceMountMode(self.mode))
         object.__setattr__(
             self, "strategy", WorkspaceMountStrategy(self.strategy))
+        object.__setattr__(
+            self, "duration_ms", max(0.0, float(self.duration_ms)))
+        object.__setattr__(
+            self, "copied_bytes", max(0, int(self.copied_bytes)))
+        object.__setattr__(
+            self, "cow_reused_bytes", max(0, int(self.cow_reused_bytes)))
         object.__setattr__(self, "warnings", _strings(self.warnings))
 
     def to_dict(self) -> dict[str, object]:
@@ -141,6 +165,9 @@ class WorkspaceMountResult:
             "source_digest": self.source_digest,
             "target_digest": self.target_digest,
             "mounted": self.mounted,
+            "duration_ms": self.duration_ms,
+            "copied_bytes": self.copied_bytes,
+            "cow_reused_bytes": self.cow_reused_bytes,
             "warnings": list(self.warnings),
         }
 
@@ -386,6 +413,7 @@ class WorkspaceContinuation:
     service_refs: tuple[str, ...] = ()
     browser_state_ref: str = ""
     dependency_snapshot: DependencySnapshot | None = None
+    workspace_layers: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in (
@@ -401,6 +429,11 @@ class WorkspaceContinuation:
         object.__setattr__(self, "generation", max(0, int(self.generation)))
         object.__setattr__(
             self, "service_refs", _strings(self.service_refs))
+        object.__setattr__(
+            self,
+            "workspace_layers",
+            MappingProxyType(dict(self.workspace_layers)),
+        )
         if self.dependency_snapshot is not None and not isinstance(
             self.dependency_snapshot, DependencySnapshot
         ):
@@ -424,11 +457,13 @@ class WorkspaceContinuation:
                 self.dependency_snapshot.to_dict()
                 if self.dependency_snapshot is not None else None
             ),
+            "workspace_layers": dict(self.workspace_layers),
         }
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object]) -> "WorkspaceContinuation":
         dependency_snapshot = raw.get("dependency_snapshot")
+        workspace_layers = raw.get("workspace_layers")
         return cls(
             workspace_id=str(raw.get("workspace_id") or ""),
             generation=_int(raw.get("generation"), 0),
@@ -448,6 +483,10 @@ class WorkspaceContinuation:
             dependency_snapshot=(
                 DependencySnapshot.from_mapping(dependency_snapshot)
                 if isinstance(dependency_snapshot, Mapping) else None
+            ),
+            workspace_layers=(
+                dict(workspace_layers)
+                if isinstance(workspace_layers, Mapping) else {}
             ),
         )
 

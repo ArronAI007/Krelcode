@@ -7,6 +7,7 @@ from .artifact_store import (
     ArtifactTransitionError,
     LocalArtifactStore,
 )
+from .evidence_store import LocalEvidenceStore
 from .event_log import EVENT_LOG_META_KEY, EVENT_LOG_VERSION, LocalEventLog
 from .external_event_inbox import (
     ExternalEventInboxError,
@@ -48,6 +49,7 @@ from .durable_execution_metrics_store import (
 from ..core.durable_files import atomic_write_text, fsync_directory
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
+    LocalPartitionedProjectWorkspaceStore,
     LocalProjectWorkspaceStore,
     ProjectWorkspaceStoreError,
 )
@@ -83,6 +85,7 @@ __all__ = [
     "EVENT_LOG_META_KEY",
     "EVENT_LOG_VERSION",
     "LocalArtifactStore",
+    "LocalEvidenceStore",
     "LocalEventLog",
     "LocalExternalEventInbox",
     "ExternalEventInboxError",
@@ -114,6 +117,7 @@ __all__ = [
     "LocalTransactionalStateStore",
     "LocalStateStore",
     "LocalProjectWorkspaceStore",
+    "LocalPartitionedProjectWorkspaceStore",
     "ProjectWorkspaceStoreError",
     "LocalSessionAffinityStore",
     "SessionAffinityStoreError",

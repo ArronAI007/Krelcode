@@ -21,6 +21,7 @@ from krelcode.contracts.artifact import (
     ArtifactStatus,
     ArtifactStorePort,
 )
+from krelcode.contracts.state_objects import GarbageCollectionResult
 
 
 class ArtifactStoreError(RuntimeError):
@@ -222,6 +223,55 @@ class LocalArtifactStore(ArtifactStorePort):
                 except FileNotFoundError:
                     continue
             return deleted
+
+    def garbage_collect(
+        self,
+        candidates: Sequence[str],
+        *,
+        reference_registry: object | None = None,
+        protected: Sequence[str] = (),
+        dry_run: bool = False,
+    ) -> GarbageCollectionResult:
+        protected_set = set(protected)
+        references_to = getattr(
+            reference_registry, "references_to", None)
+        candidate_ids = tuple(dict.fromkeys(
+            str(item).strip() for item in candidates if str(item).strip()))
+        protected_ids: list[str] = []
+        for artifact_id in candidate_ids:
+            try:
+                status = ArtifactStatus(self.stat(artifact_id).status)
+            except (ArtifactNotFound, ArtifactIntegrityError):
+                status = ArtifactStatus.DELETED
+            referenced = False
+            if callable(references_to):
+                referenced = bool(references_to(
+                    artifact_id, strong_only=True))
+            if (
+                artifact_id in protected_set
+                or status is ArtifactStatus.PUBLISHED
+                or referenced
+            ):
+                protected_ids.append(artifact_id)
+        collectable = [
+            item for item in candidate_ids if item not in protected_ids
+        ]
+        collected: list[str] = []
+        errors: list[str] = []
+        if not dry_run:
+            for artifact_id in collectable:
+                try:
+                    if self.delete(artifact_id):
+                        collected.append(artifact_id)
+                except Exception as exc:
+                    errors.append(
+                        f"{artifact_id}: {type(exc).__name__}: {exc}")
+        return GarbageCollectionResult(
+            candidate_ids=candidate_ids,
+            collected_ids=tuple(collected),
+            protected_ids=tuple(protected_ids),
+            errors=tuple(errors),
+        )
 
     def _write_metadata(self, ref: ArtifactRef) -> None:
         digest = _digest_from_id(ref.artifact_id)

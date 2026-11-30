@@ -46,6 +46,18 @@ from .workspace import (
     prepare_task_workspace,
     verify_task_workspace,
 )
+from .workspace_layers import (
+    build_workspace_snapshot_manifest,
+    clone_tree,
+    local_workspace_capabilities,
+    verify_snapshot_layers,
+    workspace_layer_metadata,
+)
+from .shared_cache import (
+    LocalWorkspaceSharedCache,
+    SharedWorkspaceCacheError,
+    build_shared_cache_key,
+)
 
 __all__ = [
     "EnvironmentCompatibilityError",
@@ -76,6 +88,14 @@ __all__ = [
     "TaskWorkspaceVerification",
     "build_task_environment_contract",
     "build_task_workspace_manifest",
+    "build_workspace_snapshot_manifest",
+    "clone_tree",
+    "local_workspace_capabilities",
+    "verify_snapshot_layers",
+    "workspace_layer_metadata",
+    "LocalWorkspaceSharedCache",
+    "SharedWorkspaceCacheError",
+    "build_shared_cache_key",
     "install_runtime_environment_binders",
     "prepare_task_workspace",
     "verify_task_workspace",
