@@ -36,6 +36,7 @@ from ...session.recovery_resources import RuntimeResourceInventory
 from ...session.interactions import UserInputBroker
 from ...safety.credentials import LocalCredentialBroker
 from ...storage.artifact_store import LocalArtifactStore
+from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...runtime.environment.events import (
     EnvironmentAuditLog,
     EnvironmentBusEventSink,
@@ -190,6 +191,20 @@ async def build_daemon_agent_runtime(
                 environment_contract,
                 str(environment_config.get("template") or "local"),
             )
+            environment_contract = replace(
+                environment_contract,
+                metadata={
+                    **dict(environment_contract.metadata),
+                    **{
+                        key: str(environment_config[key])
+                        for key in (
+                            "tenant_id", "project_id", "workspace_id",
+                            "retention",
+                        )
+                        if environment_config.get(key) not in (None, "")
+                    },
+                },
+            )
         sandbox_binding = replace(
             sandbox_binding,
             profile="daemon-workspace",
@@ -317,6 +332,10 @@ async def build_daemon_agent_runtime(
     agent_runtime.environment_lifecycle = environment_lifecycle
     agent_runtime.environment_pool = environment_pool
     agent_runtime.environment_reaper = environment_reaper
+    agent_runtime.workspace_store = LocalProjectWorkspaceStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "workspaces" / "index.json"
+    )
 
     async def close_environment_runtime() -> None:
         await environment_reaper.stop()

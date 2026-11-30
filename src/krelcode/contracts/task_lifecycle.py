@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
 from .application import TaskBudget
+from .workspace_runtime import WorkspaceContinuation
 
 
 class TaskErrorClass(str, Enum):
@@ -181,6 +182,7 @@ class TaskContinuation:
     instruction_ids: tuple[str, ...] = ()
     directives: tuple[Mapping[str, object], ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
+    workspace_continuation: WorkspaceContinuation | None = None
 
     def __post_init__(self) -> None:
         objective = " ".join(str(self.objective or "").split())
@@ -225,6 +227,17 @@ class TaskContinuation:
             self, "next_step_brief", str(self.next_step_brief or "").strip())
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        if self.workspace_continuation is not None:
+            if not isinstance(
+                self.workspace_continuation, WorkspaceContinuation
+            ):
+                raise ValueError(
+                    "workspace_continuation 必须是 WorkspaceContinuation")
+            object.__setattr__(
+                self,
+                "workspace_continuation",
+                self.workspace_continuation,
+            )
 
     @property
     def digest(self) -> str:
@@ -257,6 +270,10 @@ class TaskContinuation:
             "instruction_ids": list(self.instruction_ids),
             "directives": [dict(item) for item in self.directives],
             "metadata": dict(self.metadata),
+            "workspace_continuation": (
+                self.workspace_continuation.to_dict()
+                if self.workspace_continuation is not None else None
+            ),
         }
 
     @classmethod
@@ -266,6 +283,7 @@ class TaskContinuation:
         workspace = value.get("workspace_version")
         artifacts = value.get("artifacts")
         directives = value.get("directives")
+        workspace_continuation = value.get("workspace_continuation")
         return cls(
             objective=str(value.get("objective") or ""),
             acceptance_criteria=_strings(value.get("acceptance_criteria")),
@@ -298,6 +316,10 @@ class TaskContinuation:
                 if isinstance(item, Mapping)
             ),
             metadata=_mapping(value.get("metadata")),
+            workspace_continuation=(
+                WorkspaceContinuation.from_mapping(workspace_continuation)
+                if isinstance(workspace_continuation, Mapping) else None
+            ),
         )
 
 

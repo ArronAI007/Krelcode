@@ -216,7 +216,10 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
             },
         )
         self._save(instance)
-        if request.contract.persistence.snapshot_on_start:
+        if (
+            request.contract.persistence.snapshot_on_start
+            and not request.metadata.get("skip_snapshot_on_start", False)
+        ):
             await self.snapshot(instance_id)
             instance = self.inspect(instance_id)
         return instance

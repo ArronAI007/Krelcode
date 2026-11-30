@@ -9,7 +9,11 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol
 
-from .environment import EnvironmentCompatibility, EnvironmentInstance
+from .environment import (
+    EnvironmentCompatibility,
+    EnvironmentInstance,
+    EnvironmentSnapshotRef,
+)
 from .environment_models import EnvironmentContract
 from .artifact import ArtifactRef
 
@@ -168,6 +172,7 @@ class EnvironmentCompletion:
     disposed: bool
     artifacts: tuple[ArtifactRef, ...] = ()
     snapshot_id: str = ""
+    snapshot_ref: EnvironmentSnapshotRef | None = None
     warnings: tuple[str, ...] = ()
     workspace_manifest_id: str = ""
     workspace_manifest_path: str = ""
@@ -189,6 +194,10 @@ class EnvironmentCompletion:
             "disposed": self.disposed,
             "artifacts": [item.as_dict() for item in self.artifacts],
             "snapshot_id": self.snapshot_id,
+            "snapshot_ref": (
+                self.snapshot_ref.to_dict()
+                if self.snapshot_ref is not None else None
+            ),
             "warnings": list(self.warnings),
             "workspace_manifest_id": self.workspace_manifest_id,
             "workspace_manifest_path": self.workspace_manifest_path,
@@ -205,6 +214,7 @@ class EnvironmentLifecyclePort(Protocol):
         session_id: str = "",
         deployment_mode: "EnvironmentDeploymentMode | str" = ...,
         load_profile: "EnvironmentLoadProfile | str" = ...,
+        restore_snapshot: "EnvironmentSnapshotRef | None" = ...,
     ) -> EnvironmentLease: ...
 
     async def finish(

@@ -389,6 +389,10 @@ retry_on_timeout = false
 [environment]
 strict_contract = true               # Contract 能力不满足时 fail-closed
 template = "local"                   # local | shell | code | aio
+# project_id = "payment-service"     # 项目级 Workspace 作用域
+# workspace_id = "workspace-..."     # 显式复用同一持久 Workspace
+# tenant_id = "tenant-..."            # 多租户隔离
+# retention = "project"               # project | session | task
 pool_max_idle_per_contract = 2       # 每个 Contract 最多保留的空闲 Environment
 pool_idle_ttl_seconds = 300          # 空闲 Environment 的复用 TTL
 reaper_interval_seconds = 30         # 后台回收空闲 Environment 的检查间隔

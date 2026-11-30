@@ -11,10 +11,12 @@ from ...contracts.environment import (
     EnvironmentInstance,
     EnvironmentRuntimePort,
     EnvironmentState,
+    EnvironmentSnapshotRef,
 )
 from ...contracts.environment_models import EnvironmentContract
 from ...contracts.environment_runtime import (
     EnvironmentLease,
+    EnvironmentCompletion,
     EnvironmentLoadProfile,
 )
 from .lifecycle import EnvironmentLifecycleDriver
@@ -37,6 +39,7 @@ class _IdleEnvironment:
     instance: EnvironmentInstance
     contract: EnvironmentContract
     expires_at: float
+    workspace_id: str = ""
 
 
 class EnvironmentPool:
@@ -61,8 +64,15 @@ class EnvironmentPool:
         *,
         task_id: str = "",
         session_id: str = "",
+        restore_snapshot: EnvironmentSnapshotRef | None = None,
+        load_profile: EnvironmentLoadProfile | str = (
+            EnvironmentLoadProfile.RL_EVAL),
+        workspace_id: str = "",
     ) -> EnvironmentLease:
-        reusable = await self._pop_idle(contract.digest)
+        reusable = await self._pop_idle(
+            contract.digest,
+            workspace_id=workspace_id,
+        )
         if reusable is not None:
             reusable = replace(
                 reusable,
@@ -87,7 +97,8 @@ class EnvironmentPool:
                 contract,
                 task_id=task_id,
                 session_id=session_id,
-                load_profile=EnvironmentLoadProfile.RL_EVAL,
+                load_profile=load_profile,
+                restore_snapshot=restore_snapshot,
             )
         self._leases[lease.lease_id] = lease
         return lease
@@ -99,12 +110,12 @@ class EnvironmentPool:
         success: bool,
         actor: str = "",
         keep_for_reuse: bool = False,
-    ) -> EnvironmentInstance:
+    ) -> EnvironmentCompletion:
         self._leases.pop(lease.lease_id, None)
         completion = await self.lifecycle.finish(
             lease, success=success, actor=actor)
         if completion.disposed:
-            return lease.instance
+            return completion
         instance = self.provisioner.inspect(lease.instance.instance_id)
         if keep_for_reuse and self.max_idle_per_contract:
             bucket = self._idle.setdefault(lease.contract.digest, [])
@@ -112,13 +123,14 @@ class EnvironmentPool:
                 instance=instance,
                 contract=lease.contract,
                 expires_at=time.time() + self.idle_ttl_seconds,
+                workspace_id=str(lease.metadata.get("workspace_id") or ""),
             ))
             if len(bucket) > self.max_idle_per_contract:
                 removed = bucket.pop(0)
                 await self._dispose(removed.instance)
         else:
             await self._dispose(instance)
-        return instance
+        return completion
 
     async def reset(self, lease: EnvironmentLease) -> EnvironmentInstance:
         resetter = getattr(self.provisioner, "reset", None)
@@ -198,16 +210,22 @@ class EnvironmentPool:
     async def _pop_idle(
         self,
         contract_digest: str,
+        *,
+        workspace_id: str = "",
     ) -> Optional[EnvironmentInstance]:
         values = self._idle.get(contract_digest) or []
         if not values:
             return None
         current = time.time()
-        while values:
-            item = values.pop()
+        for index in range(len(values) - 1, -1, -1):
+            item = values[index]
             if item.expires_at <= current:
+                values.pop(index)
                 await self._dispose(item.instance)
                 continue
+            if workspace_id and item.workspace_id != workspace_id:
+                continue
+            values.pop(index)
             return item.instance
         return None
 

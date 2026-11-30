@@ -13,6 +13,7 @@ from ...contracts.environment import (
     EnvironmentCreateRequest,
     EnvironmentInstance,
     EnvironmentRuntimePort,
+    EnvironmentSnapshotRef,
     EnvironmentState,
 )
 from ...contracts.environment_models import (
@@ -74,6 +75,7 @@ class EnvironmentLifecycleDriver:
             EnvironmentDeploymentMode.USE_SANDBOX),
         load_profile: EnvironmentLoadProfile | str = (
             EnvironmentLoadProfile.TOOL_EXECUTION),
+        restore_snapshot: Optional[EnvironmentSnapshotRef] = None,
     ) -> EnvironmentLease:
         strategy = EnvironmentDeploymentMode(deployment_mode)
         profile = EnvironmentLoadProfile(load_profile)
@@ -94,7 +96,10 @@ class EnvironmentLifecycleDriver:
             contract=contract,
             task_id=task_id,
             session_id=session_id,
-            metadata={"deployment_mode": strategy.value},
+            metadata={
+                "deployment_mode": strategy.value,
+                "skip_snapshot_on_start": restore_snapshot is not None,
+            },
         ))
         await self.events.emit_async(
             environment_id=instance.instance_id,
@@ -105,6 +110,28 @@ class EnvironmentLifecycleDriver:
             contract_digest=instance.contract_digest,
             backend=instance.backend,
         )
+        if restore_snapshot is not None:
+            if restore_snapshot.contract_digest != instance.contract_digest:
+                try:
+                    await self.provisioner.dispose(instance.instance_id)
+                finally:
+                    raise EnvironmentLifecycleError(
+                        "Workspace Snapshot 与当前 Environment Contract 不一致")
+            instance = await self.provisioner.restore(
+                instance.instance_id, restore_snapshot)
+            await self.events.emit_async(
+                environment_id=instance.instance_id,
+                action="restore",
+                state=instance.state,
+                task_id=task_id,
+                session_id=session_id,
+                contract_digest=instance.contract_digest,
+                backend=instance.backend,
+                detail={
+                    "snapshot_id": restore_snapshot.snapshot_id,
+                    "workspace_digest": restore_snapshot.workspace_digest,
+                },
+            )
         instance = await self.provisioner.prepare(instance.instance_id)
         await self.events.emit_async(
             environment_id=instance.instance_id,
@@ -190,6 +217,7 @@ class EnvironmentLifecycleDriver:
         artifacts: tuple[ArtifactRef, ...] = ()
         warnings: list[str] = []
         snapshot_id = ""
+        snapshot_ref: Optional[EnvironmentSnapshotRef] = None
         workspace_manifest_id = ""
         workspace_manifest_path = ""
         workspace_verification: dict[str, object] = {}
@@ -286,6 +314,7 @@ class EnvironmentLifecycleDriver:
         if lease.contract.persistence.snapshot_on_complete:
             snapshot = await self.provisioner.snapshot(instance.instance_id)
             snapshot_id = snapshot.snapshot_id
+            snapshot_ref = snapshot
             await self.events.emit_async(
                 environment_id=instance.instance_id,
                 action="snapshot",
@@ -334,6 +363,7 @@ class EnvironmentLifecycleDriver:
             disposed=disposed,
             artifacts=artifacts,
             snapshot_id=snapshot_id,
+            snapshot_ref=snapshot_ref,
             warnings=tuple(warnings),
             workspace_manifest_id=workspace_manifest_id,
             workspace_manifest_path=workspace_manifest_path,

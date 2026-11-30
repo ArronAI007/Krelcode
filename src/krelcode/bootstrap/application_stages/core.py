@@ -73,6 +73,7 @@ from ...agent.turn.runtime_services import MCPServicePort, RuntimeServiceBinderP
 from ...safety.sandbox import ExecutionSandbox, SandboxError
 from ...safety.credentials import LocalCredentialBroker
 from ...storage.artifact_store import LocalArtifactStore
+from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
@@ -326,6 +327,20 @@ async def build_core_services(
                 environment_contract,
                 str(environment_config.get("template") or "local"),
             )
+            environment_contract = replace(
+                environment_contract,
+                metadata={
+                    **dict(environment_contract.metadata),
+                    **{
+                        key: str(environment_config[key])
+                        for key in (
+                            "tenant_id", "project_id", "workspace_id",
+                            "retention",
+                        )
+                        if environment_config.get(key) not in (None, "")
+                    },
+                },
+            )
         sandbox_binding = replace(
             sandbox_binding,
             environment=environment_contract,
@@ -577,6 +592,10 @@ async def build_core_services(
     runtime.environment_lifecycle = environment_lifecycle
     runtime.environment_pool = environment_pool
     runtime.environment_reaper = environment_reaper
+    runtime.workspace_store = LocalProjectWorkspaceStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "workspaces" / "index.json"
+    )
 
     async def close_environment_runtime() -> None:
         await environment_reaper.stop()

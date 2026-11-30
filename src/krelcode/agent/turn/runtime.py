@@ -36,6 +36,7 @@ from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
 from krelcode.contracts.environment_runtime import (
+    EnvironmentLease,
     EnvironmentLifecyclePort,
 )
 from krelcode.contracts.governance import ControlPlanePort
@@ -60,6 +61,7 @@ from krelcode.contracts.task_lifecycle import (
     TaskContinuation,
     TaskEventCursor,
 )
+from krelcode.contracts.workspace_runtime import ProjectWorkspaceStorePort
 from krelcode.contracts.tool import SideEffectKind
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.turn.loop import AgentLoop
@@ -125,6 +127,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         environment_lifecycle: Optional[EnvironmentLifecyclePort] = None,
         environment_pool: Optional[object] = None,
         environment_reaper: Optional[object] = None,
+        workspace_store: Optional[ProjectWorkspaceStorePort] = None,
         approval_resolver: Optional[
             Callable[[str, str, str], bool]
         ] = None,
@@ -149,6 +152,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.task_runtime = task_runtime
         self._directive_sequence = 0
         self._control_tasks: set[asyncio.Task[object]] = set()
+        self._environment_leases: dict[str, EnvironmentLease] = {}
+        self._suspended_environments: dict[str, EnvironmentLease] = {}
+        self._environment_suspend_lock = asyncio.Lock()
         self.resource_registry = (
             resource_registry or InlineRuntimeResourceRegistry())
         self.query_engine = QueryEngine(
@@ -165,6 +171,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.environment_lifecycle = environment_lifecycle
         self.environment_pool = environment_pool
         self.environment_reaper = environment_reaper
+        self.workspace_store = workspace_store
         self.sandbox_binding = sandbox_binding
         self.approval_resolver = approval_resolver
         self.user_input_resolver = user_input_resolver
@@ -296,7 +303,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     ) -> None:
         self.query_engine.continuation = continuation
 
-    def _record_checkpoint_event(self, event: AgentEvent) -> None:
+    async def _record_checkpoint_event(self, event: AgentEvent) -> None:
         """Project Harness checkpoint events into physical task state."""
         if self.task_runtime is None or self._query is None:
             return
@@ -323,7 +330,11 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                         )
                     except (KeyError, RuntimeError):
                         pass
+                await self._suspend_environment_for_waiting(
+                    self._query.task_id)
             elif event.previous_phase == "waiting":
+                await self._resume_environment_from_waiting(
+                    self._query.task_id)
                 self.task_runtime.record_resumed(self._query.task_id)
             return
         if isinstance(event, ContextCheckpointCreated):

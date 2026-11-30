@@ -9,6 +9,10 @@ from .artifact_store import (
 )
 from .event_log import EVENT_LOG_META_KEY, EVENT_LOG_VERSION, LocalEventLog
 from .ports import LocalStoragePorts
+from .project_workspace_store import (
+    LocalProjectWorkspaceStore,
+    ProjectWorkspaceStoreError,
+)
 from .state_store import (
     LocalTransactionalStateStore,
     LocalStateStore,
@@ -35,6 +39,8 @@ __all__ = [
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",
+    "LocalProjectWorkspaceStore",
+    "ProjectWorkspaceStoreError",
     "StateCommitError",
     "StateIntegrityError",
     "StateStoreError",

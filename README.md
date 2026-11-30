@@ -70,6 +70,9 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
   Agent Trace 中的结构化 Environment 事件。
 - Task Workspace Manifest 记录任务范围、标准目录、文件摘要和区域；验证失败会
   阻止 Environment Cleanup。
+- Project Workspace 索引将工作区与具体 Environment 实例分离；Code/AIO 任务
+  可在 Waiting 时 Snapshot 并释放计算资源，恢复时重新创建 Environment 并接回
+  同一工作区。
 - 支持本地审计记录、企业策略和 OIDC 单点登录。
 
 ## 安装
