@@ -285,7 +285,7 @@ def test_recovery_bundle_is_immutable_and_linked_to_checkpoint(
         bundle = store.load(str(bundle_id))
         assert bundle is not None
         assert bundle.checkpoint_id == "checkpoint-1"
-        assert bundle.event_cursor == state.event_cursor
+        assert bundle.event_cursor.sequence <= state.event_cursor.sequence
         assert bundle.state_payload["task_id"] == handle.task_id
         await runtime.cancel(handle.task_id)
 

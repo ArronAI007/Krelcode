@@ -455,6 +455,10 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
             if state.recovery_decision is not None else None),
         "environment_digest": state.environment_digest,
         "workspace_id": state.workspace_id,
+        "workspace_generation": state.workspace_generation,
+        "workspace_snapshot_id": state.workspace_snapshot_id,
+        "artifact_refs": list(state.artifact_refs),
+        "evidence_refs": list(state.evidence_refs),
         "execution_epoch": state.execution_epoch,
         "fence_token": state.fence_token,
         "worker_id": state.worker_id,
@@ -546,6 +550,14 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
             raw.get("recovery_decision")),
         environment_digest=str(raw.get("environment_digest") or ""),
         workspace_id=str(raw.get("workspace_id") or ""),
+        workspace_generation=int(str(
+            raw.get("workspace_generation") or 0)),
+        workspace_snapshot_id=str(
+            raw.get("workspace_snapshot_id") or ""),
+        artifact_refs=tuple(
+            str(item) for item in _sequence(raw.get("artifact_refs"))),
+        evidence_refs=tuple(
+            str(item) for item in _sequence(raw.get("evidence_refs"))),
         execution_epoch=int(str(raw.get("execution_epoch") or 0)),
         fence_token=str(raw.get("fence_token") or ""),
         worker_id=str(raw.get("worker_id") or ""),
@@ -822,6 +834,10 @@ def _grant_from_mapping(raw: object) -> Optional[TaskCapabilityGrant]:
         return TaskCapabilityGrant.from_mapping(raw)
     except (TypeError, ValueError):
         return None
+
+
+def _sequence(value: object) -> tuple[object, ...]:
+    return tuple(value) if isinstance(value, (list, tuple)) else ()
 
 
 __all__ = [

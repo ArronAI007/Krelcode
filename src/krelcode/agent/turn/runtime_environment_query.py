@@ -1020,9 +1020,25 @@ class EnvironmentQueryMixin:
                     reference_type="task_workspace",
                     created_by_task=lease.task_id,
                 ))
-            if callable(update_pointer) and lease.task_id:
+            record_workspace_state = getattr(
+                self.task_runtime, "record_workspace_state", None)
+            if callable(record_workspace_state) and lease.task_id:
+                record_workspace_state(
+                    lease.task_id,
+                    workspace_generation=workspace.generation,
+                    workspace_snapshot_id=(
+                        workspace.latest_continuation.snapshot_id
+                        if workspace.latest_continuation is not None else ""),
+                    artifact_refs=tuple(artifact_ref_ids),
+                    evidence_refs=tuple(evidence_ref_ids),
+                )
+            elif callable(update_pointer) and lease.task_id:
                 update_pointer(
                     lease.task_id,
+                    workspace_generation=workspace.generation,
+                    workspace_snapshot_id=(
+                        workspace.latest_continuation.snapshot_id
+                        if workspace.latest_continuation is not None else ""),
                     artifact_refs=tuple(artifact_ref_ids),
                     evidence_refs=tuple(evidence_ref_ids),
                 )

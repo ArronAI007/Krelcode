@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from krelcode.contracts.external_state import (
     ExternalObjectRef,
     ExternalObjectState,
 )
+from krelcode.contracts.execution_fence import ExecutionFenceAcquireMode
 from krelcode.contracts.runtime import (
     RuntimeSnapshot,
     RuntimeTask,
@@ -43,7 +45,10 @@ from krelcode.runtime.execution.task_state_store import (
     commit_runtime_task_payload,
     load_runtime_task_records,
 )
-from krelcode.storage.execution_fence_store import LocalExecutionFenceStore
+from krelcode.storage.execution_fence_store import (
+    FenceConflictError,
+    LocalExecutionFenceStore,
+)
 
 
 def _task(task_id: str = "fence-task") -> RuntimeTask:
@@ -73,12 +78,21 @@ def test_execution_fence_store_is_monotonic_and_rejects_stale_tokens(
         lease_id="lease-1",
         ttl_seconds=30,
     )
+    with pytest.raises(FenceConflictError):
+        store.acquire(
+            task_id="task-1",
+            workspace_id="workspace-1",
+            owner_id="worker-2",
+            lease_id="lease-2",
+            ttl_seconds=30,
+        )
     second = store.acquire(
         task_id="task-1",
         workspace_id="workspace-1",
         owner_id="worker-2",
         lease_id="lease-2",
         ttl_seconds=30,
+        mode=ExecutionFenceAcquireMode.FORCE_PREEMPT,
     )
 
     assert second.execution_epoch == first.execution_epoch + 1
@@ -138,6 +152,36 @@ def test_state_commit_rejects_sequence_cas_conflict(tmp_path: Path) -> None:
     assert conflict.startswith("state_cas_conflict:")
     _, states, _ = load_runtime_task_records(path)
     assert states[task.task_id].sequence == 2
+
+
+def test_fence_expired_takeover_requires_expiry(tmp_path: Path) -> None:
+    store = LocalExecutionFenceStore(tmp_path / "fences.json")
+    first = store.acquire(
+        task_id="task-expired",
+        workspace_id="workspace-1",
+        owner_id="worker-1",
+        lease_id="lease-1",
+        ttl_seconds=1,
+    )
+    with pytest.raises(FenceConflictError):
+        store.acquire(
+            task_id="task-expired",
+            workspace_id="workspace-1",
+            owner_id="worker-2",
+            lease_id="lease-2",
+            ttl_seconds=30,
+            mode=ExecutionFenceAcquireMode.TAKEOVER_EXPIRED,
+        )
+    time.sleep(1.01)
+    second = store.acquire(
+        task_id="task-expired",
+        workspace_id="workspace-1",
+        owner_id="worker-2",
+        lease_id="lease-2",
+        ttl_seconds=30,
+        mode=ExecutionFenceAcquireMode.TAKEOVER_EXPIRED,
+    )
+    assert second.execution_epoch == first.execution_epoch + 1
 
 
 def test_mutating_action_requires_a_live_execution_fence() -> None:

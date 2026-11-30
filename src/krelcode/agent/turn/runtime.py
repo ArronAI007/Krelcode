@@ -123,6 +123,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     project_semantic_graph: Optional[object] = None
     derived_index_store: Optional[object] = None
     object_reference_registry: Optional[object] = None
+    durable_execution_metrics_store: Optional[object] = None
 
     def __init__(
         self,
@@ -1065,6 +1066,13 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         if self.task_runtime is None:
             raise RuntimeError("task runtime unavailable")
         return self.task_runtime.prune_recovery_bundles(task_id, policy)
+
+    def durable_execution_metrics(self, task_id: str) -> dict[str, object]:
+        aggregate = getattr(
+            self.durable_execution_metrics_store, "aggregate", None)
+        if callable(aggregate):
+            return dict(aggregate(task_id))
+        return {"task_id": task_id}
 
     def attach_task(self, task_id: str) -> Optional[TaskAttachment]:
         if self.task_runtime is None:

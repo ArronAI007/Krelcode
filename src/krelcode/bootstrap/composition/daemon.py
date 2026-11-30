@@ -54,6 +54,9 @@ from ...storage.derived_index_store import LocalDerivedIndexStore
 from ...storage.object_references import LocalObjectReferenceRegistry
 from ...storage.recovery_bundle_store import LocalTaskRecoveryBundleStore
 from ...storage.checkpoint_metrics_store import LocalCheckpointMetricsStore
+from ...storage.durable_execution_metrics_store import (
+    LocalDurableExecutionMetricsStore,
+)
 from ...storage.project_semantics import LocalProjectSemanticGraph
 from ...contracts.state_objects import StorageCapabilities
 from ...session.memory_models import memory_storage_capabilities
@@ -514,6 +517,13 @@ async def build_daemon_agent_runtime(
     task_runtime.checkpoint_metrics_store = LocalCheckpointMetricsStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "state-objects" / "checkpoint-metrics.json"
+    )
+    agent_runtime.durable_execution_metrics_store = (
+        LocalDurableExecutionMetricsStore(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "state-objects"
+            / "durable-execution-metrics.json"
+        )
     )
     task_runtime.object_reference_registry = (
         agent_runtime.object_reference_registry

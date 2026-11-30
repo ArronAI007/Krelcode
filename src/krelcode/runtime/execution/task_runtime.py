@@ -68,13 +68,18 @@ from krelcode.contracts.state_objects import (
     StateScope,
 )
 from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
-from krelcode.contracts.execution_fence import ExecutionFencePort
+from krelcode.contracts.execution_fence import (
+    ExecutionFence,
+    ExecutionFenceAcquireMode,
+    ExecutionFencePort,
+)
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.contracts.environment_models import MountMode, NetworkMode
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.task_lifecycle import (
     RuntimeStateCommit,
     SideEffectStatus,
+    TaskContinuation,
     TaskErrorClass,
     TaskErrorInfo,
     TaskEventCursor,
@@ -82,6 +87,7 @@ from krelcode.contracts.task_lifecycle import (
     TaskRecoveryDecision,
     TaskRecoveryVerifierPort,
     TaskResultLocation,
+    TaskSideEffectRecord,
     TaskStatusTransition,
     classify_task_error,
 )
@@ -342,6 +348,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self,
         task_id: str,
         executor: RuntimeTaskExecutorPort,
+        *,
+        fence: ExecutionFence | None = None,
     ) -> RuntimeTaskHandle:
         """Resume an interrupted task from its last checkpoint reference."""
         if self._closed:
@@ -358,7 +366,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             raise RuntimeError(
                 "只有 interrupted/paused/waiting_storage task 可恢复，"
                 f"当前为 {state.status.value}")
-        state = self._acquire_recovery_fence(task_id, task, state)
+        state = (
+            self._adopt_recovery_fence(task, state, fence)
+            if fence is not None
+            else self._acquire_recovery_fence(task_id, task, state)
+        )
         self._states[task_id] = state
         if not self._persist():
             self._mark_waiting_storage(task_id, self.last_persist_error)
@@ -462,6 +474,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self,
         bundle_id: str,
         executor: RuntimeTaskExecutorPort,
+        *,
+        fence: ExecutionFence | None = None,
     ) -> RuntimeTaskHandle:
         """Rebuild missing task state from a bundle, then run normal recovery."""
         started = time.perf_counter()
@@ -505,6 +519,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             )
         else:
             previous = None
+        if fence is not None:
+            state = self._adopt_recovery_fence(task, state, fence)
         self._task_specs[task.task_id] = task
         self._states[task.task_id] = state
         if task.idempotency_key:
@@ -528,7 +544,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             else:
                 raise RuntimeError(self.last_persist_error)
         self.update_state_pointer(task.task_id)
-        recovered_handle = await self.recover(task.task_id, executor)
+        recovered_handle = await self.recover(
+            task.task_id, executor, fence=fence)
         restore_ms = (time.perf_counter() - started) * 1000.0
         record_restore = getattr(
             self.checkpoint_metrics_store, "record_restore", None)
@@ -540,6 +557,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self,
         task_id: str,
         executor: RuntimeTaskExecutorPort,
+        *,
+        fence: ExecutionFence | None = None,
     ) -> RuntimeTaskHandle:
         latest_for_task = getattr(
             self.recovery_bundle_store, "latest_for_task", None)
@@ -548,7 +567,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         bundle = latest_for_task(task_id)
         if bundle is None:
             raise KeyError(f"任务没有可用 Recovery Bundle: {task_id}")
-        return await self.recover_from_bundle(bundle.bundle_id, executor)
+        return await self.recover_from_bundle(
+            bundle.bundle_id, executor, fence=fence)
 
     def _restore_bundle_children(self, bundle: TaskRecoveryBundle) -> None:
         for item in bundle.child_tasks:
@@ -1326,9 +1346,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 for item in state.side_effects
             ),
             workspace_generation=int(str(
-                checkpoint.metadata.get("workspace_generation") or 0)),
+                checkpoint.metadata.get("workspace_generation")
+                or state.workspace_generation or 0)),
             workspace_snapshot_id=str(
-                checkpoint.metadata.get("workspace_snapshot_id") or ""),
+                checkpoint.metadata.get("workspace_snapshot_id")
+                or state.workspace_snapshot_id or ""),
             environment_digest=state.environment_digest,
             recovery_policy_version=str(
                 checkpoint.metadata.get("recovery_policy_version") or "1"),
@@ -1572,6 +1594,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 task.metadata.get("project_id")
                 if task is not None else ""),
             "workspace_id": state.workspace_id,
+            "workspace_generation": state.workspace_generation,
+            "workspace_snapshot_id": state.workspace_snapshot_id,
+            "artifact_refs": state.artifact_refs,
+            "evidence_refs": state.evidence_refs,
+            "worker_id": state.worker_id,
+            "lease_id": (
+                state.lease.lease_id if state.lease is not None else ""),
             "execution_epoch": state.execution_epoch,
             "fence_token": state.fence_token,
             "state_sequence": state.sequence,
@@ -1674,6 +1703,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             owner_id=self.owner,
             lease_id=lease.lease_id,
             ttl_seconds=self.lease_seconds,
+            mode=ExecutionFenceAcquireMode.HANDOFF,
+            expected_execution_epoch=state.execution_epoch,
+            expected_owner_id=state.worker_id,
+            reason="runtime recovery handoff",
         )
         lease = replace(
             lease,
@@ -1688,6 +1721,44 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             execution_epoch=fence.execution_epoch,
             fence_token=fence.fence_token,
             worker_id=self.owner,
+            heartbeat_at=fence.heartbeat_at,
+            lease=lease,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+
+    def _adopt_recovery_fence(
+        self,
+        task: RuntimeTask,
+        state: RuntimeTaskState,
+        fence: ExecutionFence,
+    ) -> RuntimeTaskState:
+        workspace_id = (
+            fence.workspace_id
+            or state.workspace_id
+            or task.workspace_id
+        )
+        if (
+            state.workspace_id
+            and fence.workspace_id
+            and state.workspace_id != fence.workspace_id
+        ):
+            raise RuntimeTaskConflict(
+                "ExecutionFence workspace 与任务状态不一致")
+        lease = replace(
+            self._new_lease(state.task_id),
+            lease_id=fence.lease_id,
+            workspace_id=workspace_id,
+            execution_epoch=fence.execution_epoch,
+            fence_token=fence.fence_token,
+            heartbeat_at=fence.heartbeat_at,
+        )
+        return replace(
+            state,
+            workspace_id=workspace_id,
+            execution_epoch=fence.execution_epoch,
+            fence_token=fence.fence_token,
+            worker_id=fence.owner_id,
             heartbeat_at=fence.heartbeat_at,
             lease=lease,
             sequence=state.sequence + 1,
@@ -2065,11 +2136,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             resulting_state_sequence=resulting_sequence,
             event_id=resolved_event_id,
             event_sequence=state.event_cursor.sequence + 1,
-            state_patch={
-                "event_cursor": state.event_cursor.sequence + 1,
-                "state_sequence_delta": resulting_sequence - expected_sequence,
-                "status": state.status.value,
-            },
+            state_patch=self._state_projection_patch(
+                state,
+                expected_sequence=expected_sequence,
+                resulting_sequence=resulting_sequence,
+            ),
             side_effect_refs=tuple(
                 item.effect_id for item in state.side_effects),
         )
@@ -2113,6 +2184,67 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             updated_at=time.time(),
         )
         return cursor
+
+    def _state_projection_patch(
+        self,
+        state: RuntimeTaskState,
+        *,
+        expected_sequence: int,
+        resulting_sequence: int,
+    ) -> dict[str, object]:
+        checkpoint = state.checkpoint
+        checkpoint_ref = (
+            {
+                "checkpoint_id": checkpoint.checkpoint_id,
+                "kind": checkpoint.kind,
+                "session_id": checkpoint.session_id,
+                "turn_id": checkpoint.turn_id,
+                "task_id": checkpoint.task_id,
+                "digest": checkpoint.digest,
+                "path": checkpoint.path,
+                "safe_to_resume": checkpoint.safe_to_resume,
+                "state_snapshot_id": checkpoint.state_snapshot_id,
+                "idempotency_key": checkpoint.idempotency_key,
+                "environment_digest": checkpoint.environment_digest,
+                "pending_side_effects": list(
+                    checkpoint.pending_side_effects),
+                "created_at": checkpoint.created_at,
+                "metadata": dict(checkpoint.metadata),
+            }
+            if checkpoint is not None else None
+        )
+        return {
+            "event_cursor": state.event_cursor.sequence + 1,
+            "state_sequence_delta": (
+                resulting_sequence - expected_sequence),
+            "status": state.status.value,
+            "wait_condition": (
+                {
+                    "reason": state.wait_reason,
+                    "kind": state.wait_kind,
+                    "resume_token": state.resume_token,
+                    "waiting_since": state.waiting_since,
+                    "resumed_at": state.resumed_at,
+                }
+                if state.wait_kind or state.wait_reason else None
+            ),
+            "side_effects": [
+                item.to_dict() for item in state.side_effects
+            ],
+            "continuation_revision": (
+                state.continuation.to_dict()
+                if state.continuation is not None else None
+            ),
+            "workspace_generation": state.workspace_generation,
+            "workspace_snapshot_id": state.workspace_snapshot_id,
+            "artifact_refs": list(state.artifact_refs),
+            "evidence_refs": list(state.evidence_refs),
+            "checkpoint_ref": checkpoint_ref,
+            "error_info": (
+                state.error_info.to_dict()
+                if state.error_info is not None else None
+            ),
+        }
 
     def _sync_state_pointer(
         self,
@@ -2513,48 +2645,17 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                             f"{projected.sequence}"
                         ),
                     )
-                patched_status = str(
-                    commit.state_patch.get("status") or "")
-                if patched_status:
-                    try:
-                        status = RuntimeTaskStatus(patched_status)
-                    except ValueError as exc:
-                        return self._quarantine_loaded_state(
-                            projected,
-                            "runtime_state_commit_invalid",
-                            f"runtime commit status invalid: {exc}",
-                        )
-                    if (
-                        status is not projected.status
-                        and status not in TASK_STATUS_TRANSITIONS[
-                            projected.status]
-                    ):
-                        return self._quarantine_loaded_state(
-                            projected,
-                            "runtime_state_projection_transition_invalid",
-                            (
-                                "runtime projection cannot transition "
-                                f"{projected.status.value} -> {status.value}"
-                            ),
-                        )
-                else:
-                    status = projected.status
-                if commit.resulting_state_sequence >= projected.sequence:
-                    projected = replace(
+                try:
+                    projected = self._apply_state_projection_patch(
                         projected,
-                        status=status,
-                        sequence=commit.resulting_state_sequence,
-                        event_cursor=cursor,
-                        updated_at=max(
-                            projected.updated_at, cursor.updated_at),
+                        commit,
+                        cursor,
                     )
-                else:
-                    projected = replace(
+                except (TypeError, ValueError) as exc:
+                    return self._quarantine_loaded_state(
                         projected,
-                        status=status,
-                        event_cursor=cursor,
-                        updated_at=max(
-                            projected.updated_at, cursor.updated_at),
+                        "runtime_state_projection_invalid",
+                        str(exc),
                     )
             else:
                 projected = replace(
@@ -2562,9 +2663,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     sequence=max(
                         projected.sequence, cursor.sequence),
                     event_cursor=cursor,
-                    updated_at=max(
-                        projected.updated_at, cursor.updated_at),
-                )
+                updated_at=max(
+                    projected.updated_at, cursor.updated_at),
+            )
         verified = self.events.verify(
             task_id,
             expected_cursor=projected.event_cursor,
@@ -2576,6 +2677,134 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 verified.reason,
             )
         return projected
+
+    def _apply_state_projection_patch(
+        self,
+        state: RuntimeTaskState,
+        commit: RuntimeStateCommit,
+        cursor: TaskEventCursor,
+    ) -> RuntimeTaskState:
+        if commit.state_patch_version != 1:
+            raise ValueError(
+                f"unsupported state patch version: "
+                f"{commit.state_patch_version}")
+        patch = commit.state_patch
+        patched_status = str(patch.get("status") or "")
+        status = (
+            RuntimeTaskStatus(patched_status)
+            if patched_status else state.status
+        )
+        if status is not state.status:
+            validate_task_status_transition(state.status, status)
+        wait_raw = patch.get("wait_condition")
+        wait = wait_raw if isinstance(wait_raw, Mapping) else {}
+        side_effects_raw = patch.get("side_effects")
+        side_effects = (
+            tuple(
+                TaskSideEffectRecord.from_mapping(item)
+                for item in side_effects_raw
+                if isinstance(item, Mapping)
+            )
+            if isinstance(side_effects_raw, list)
+            else state.side_effects
+        )
+        continuation_raw = patch.get("continuation_revision")
+        continuation = (
+            TaskContinuation.from_mapping(continuation_raw)
+            if isinstance(continuation_raw, Mapping)
+            else None
+            if continuation_raw is None else state.continuation
+        )
+        checkpoint_raw = patch.get("checkpoint_ref")
+        checkpoint = (
+            self._checkpoint_ref_from_mapping(checkpoint_raw)
+            if isinstance(checkpoint_raw, Mapping)
+            else None
+            if checkpoint_raw is None else state.checkpoint
+        )
+        error_raw = patch.get("error_info")
+        error_info = (
+            TaskErrorInfo.from_mapping(error_raw)
+            if isinstance(error_raw, Mapping)
+            else None
+            if error_raw is None else state.error_info
+        )
+        workspace_generation = max(
+            state.workspace_generation,
+            int(str(patch.get("workspace_generation") or 0)),
+        )
+        workspace_snapshot_id = (
+            str(patch.get("workspace_snapshot_id") or "")
+            or state.workspace_snapshot_id
+        )
+        artifact_refs = self._patch_refs(
+            patch.get("artifact_refs"), state.artifact_refs)
+        evidence_refs = self._patch_refs(
+            patch.get("evidence_refs"), state.evidence_refs)
+        return replace(
+            state,
+            status=status,
+            sequence=max(state.sequence, commit.resulting_state_sequence),
+            event_cursor=cursor,
+            wait_reason=str(wait.get("reason") or ""),
+            wait_kind=str(wait.get("kind") or ""),
+            resume_token=str(wait.get("resume_token") or ""),
+            waiting_since=(
+                float(str(wait["waiting_since"]))
+                if wait.get("waiting_since") is not None else None
+            ),
+            resumed_at=(
+                float(str(wait["resumed_at"]))
+                if wait.get("resumed_at") is not None else None
+            ),
+            side_effects=side_effects,
+            continuation=continuation,
+            checkpoint=checkpoint,
+            error_info=error_info,
+            workspace_generation=workspace_generation,
+            workspace_snapshot_id=workspace_snapshot_id,
+            artifact_refs=artifact_refs,
+            evidence_refs=evidence_refs,
+            updated_at=max(state.updated_at, cursor.updated_at),
+        )
+
+    def _checkpoint_ref_from_mapping(
+        self,
+        raw: Mapping[str, object],
+    ) -> RuntimeCheckpointRef:
+        pending = raw.get("pending_side_effects")
+        metadata = raw.get("metadata")
+        return RuntimeCheckpointRef(
+            checkpoint_id=str(raw.get("checkpoint_id") or ""),
+            kind=str(raw.get("kind") or "context"),
+            session_id=str(raw.get("session_id") or ""),
+            turn_id=str(raw.get("turn_id") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            digest=str(raw.get("digest") or ""),
+            path=str(raw.get("path") or ""),
+            safe_to_resume=bool(raw.get("safe_to_resume", True)),
+            state_snapshot_id=str(raw.get("state_snapshot_id") or ""),
+            idempotency_key=str(raw.get("idempotency_key") or ""),
+            environment_digest=str(
+                raw.get("environment_digest") or ""),
+            pending_side_effects=(
+                tuple(str(item) for item in pending)
+                if isinstance(pending, list) else ()
+            ),
+            created_at=float(str(raw.get("created_at") or 0.0)),
+            metadata=(
+                dict(metadata) if isinstance(metadata, Mapping) else {}),
+        )
+
+    def _patch_refs(
+        self,
+        raw: object,
+        fallback: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        if not isinstance(raw, list):
+            return fallback
+        return tuple(dict.fromkeys(
+            str(item).strip() for item in raw if str(item).strip()))
 
     def _state_pointer(self, task_id: str) -> object | None:
         store = self.state_pointer_store

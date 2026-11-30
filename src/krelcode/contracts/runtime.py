@@ -29,6 +29,7 @@ from ..core.events import EventBus
 from ..core.messages import ImageRef, SteeringInput
 from .application import ApplicationRequest, TaskBudget
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
+from .execution_fence import ExecutionFence
 from .checkpoint import (
     CheckpointMetricsSummary,
     CheckpointPruneResult,
@@ -349,6 +350,10 @@ class RuntimeTaskState:
     recovery_decision: Optional[TaskRecoveryDecision] = None
     environment_digest: str = ""
     workspace_id: str = ""
+    workspace_generation: int = 0
+    workspace_snapshot_id: str = ""
+    artifact_refs: tuple[str, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
     execution_epoch: int = 0
     fence_token: str = ""
     worker_id: str = ""
@@ -376,12 +381,29 @@ class RuntimeTaskState:
             "environment_digest", "workspace_id", "fence_token", "worker_id",
             "environment_template_id", "environment_template_version",
             "environment_template_digest", "dependency_lock_digest",
-            "base_snapshot_id",
+            "base_snapshot_id", "workspace_snapshot_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(
             self, "execution_epoch", max(0, int(self.execution_epoch)))
+        object.__setattr__(
+            self, "workspace_generation",
+            max(0, int(self.workspace_generation)))
+        object.__setattr__(
+            self,
+            "artifact_refs",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.artifact_refs
+                if str(item).strip())),
+        )
+        object.__setattr__(
+            self,
+            "evidence_refs",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.evidence_refs
+                if str(item).strip())),
+        )
         object.__setattr__(
             self, "heartbeat_at", max(0.0, float(self.heartbeat_at)))
         object.__setattr__(
@@ -399,6 +421,10 @@ class RuntimeStateRef:
     updated_at: float
     checkpoint: Optional[RuntimeCheckpointRef] = None
     workspace_id: str = ""
+    workspace_generation: int = 0
+    workspace_snapshot_id: str = ""
+    artifact_refs: tuple[str, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
     execution_epoch: int = 0
     fence_token: str = ""
     environment_template_id: str = ""
@@ -769,18 +795,24 @@ class RuntimeTaskRuntimePort(Protocol):
         self,
         task_id: str,
         executor: RuntimeTaskExecutorPort,
+        *,
+        fence: ExecutionFence | None = None,
     ) -> RuntimeTaskHandle: ...
 
     async def recover_from_bundle(
         self,
         bundle_id: str,
         executor: RuntimeTaskExecutorPort,
+        *,
+        fence: ExecutionFence | None = None,
     ) -> RuntimeTaskHandle: ...
 
     async def recover_latest_from_bundle(
         self,
         task_id: str,
         executor: RuntimeTaskExecutorPort,
+        *,
+        fence: ExecutionFence | None = None,
     ) -> RuntimeTaskHandle: ...
 
     def inspect(self, task_id: str) -> RuntimeTaskState: ...

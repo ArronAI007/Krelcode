@@ -13,7 +13,9 @@ from typing import Iterator, Mapping
 
 from ..contracts.execution_fence import (
     ExecutionFence,
+    ExecutionFenceAcquireMode,
     ExecutionFenceStatus,
+    FenceConflictError,
     new_fence_token,
 )
 from ..core.durable_files import atomic_write_text
@@ -42,10 +44,46 @@ class LocalExecutionFenceStore:
         owner_id: str,
         lease_id: str,
         ttl_seconds: float,
+        mode: ExecutionFenceAcquireMode | str = (
+            ExecutionFenceAcquireMode.INITIAL),
+        expected_execution_epoch: int = 0,
+        expected_owner_id: str = "",
+        reason: str = "",
     ) -> ExecutionFence:
         with self._lock, self._file_lock():
             self._reload()
             current = self._records.get(task_id)
+            resolved_mode = ExecutionFenceAcquireMode(mode)
+            if current is not None:
+                if (
+                    resolved_mode is ExecutionFenceAcquireMode.INITIAL
+                    and current.active
+                ):
+                    raise FenceConflictError(
+                        f"Task 仍有有效 ExecutionFence: {task_id}")
+                if (
+                    resolved_mode is ExecutionFenceAcquireMode.TAKEOVER_EXPIRED
+                    and not current.expired
+                ):
+                    raise FenceConflictError(
+                        f"ExecutionFence 尚未过期: {task_id}")
+                if resolved_mode is ExecutionFenceAcquireMode.HANDOFF:
+                    expected_epoch = max(
+                        0, int(expected_execution_epoch))
+                    if (
+                        expected_epoch
+                        and current.execution_epoch != expected_epoch
+                    ):
+                        raise FenceConflictError(
+                            "ExecutionFence Handoff Epoch 不匹配: "
+                            f"{current.execution_epoch} != {expected_epoch}")
+                    if (
+                        current.active
+                        and expected_owner_id
+                        and current.owner_id != expected_owner_id
+                    ):
+                        raise FenceConflictError(
+                            "ExecutionFence Handoff Owner 不匹配")
             epoch = (current.execution_epoch + 1) if current is not None else 1
             now = time.time()
             fence = ExecutionFence(
@@ -58,6 +96,13 @@ class LocalExecutionFenceStore:
                 issued_at=now,
                 heartbeat_at=now,
                 expires_at=now + max(1.0, float(ttl_seconds)),
+                metadata={
+                    "acquire_mode": resolved_mode.value,
+                    "expected_execution_epoch": max(
+                        0, int(expected_execution_epoch)),
+                    "expected_owner_id": str(expected_owner_id or ""),
+                    "reason": str(reason or ""),
+                },
             )
             if current is not None and current.status is ExecutionFenceStatus.ACTIVE:
                 self._records[task_id] = replace(
@@ -220,6 +265,7 @@ class LocalExecutionFenceStore:
 
 __all__ = [
     "ExecutionFenceError",
+    "FenceConflictError",
     "FenceViolationError",
     "LocalExecutionFenceStore",
 ]

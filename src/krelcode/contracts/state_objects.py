@@ -368,6 +368,8 @@ class StatePointer:
     principal_id: str = ""
     project_id: str = ""
     workspace_id: str = ""
+    worker_id: str = ""
+    lease_id: str = ""
     execution_epoch: int = 0
     fence_token: str = ""
     state_sequence: int = 0
@@ -396,7 +398,7 @@ class StatePointer:
             "pointer_id", "task_id", "tenant_id", "principal_id",
             "project_id", "workspace_id", "fence_token", "checkpoint_id",
             "workspace_snapshot_id", "state_object_manifest_digest",
-            "commit_id", "event_id", "event_digest",
+            "commit_id", "event_id", "event_digest", "worker_id", "lease_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -430,6 +432,8 @@ class StatePointer:
             "principal_id": self.principal_id,
             "project_id": self.project_id,
             "workspace_id": self.workspace_id,
+            "worker_id": self.worker_id,
+            "lease_id": self.lease_id,
             "execution_epoch": self.execution_epoch,
             "fence_token": self.fence_token,
             "state_sequence": self.state_sequence,

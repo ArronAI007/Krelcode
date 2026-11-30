@@ -16,6 +16,17 @@ class ExecutionFenceStatus(str, Enum):
     EXPIRED = "expired"
 
 
+class ExecutionFenceAcquireMode(str, Enum):
+    INITIAL = "initial"
+    TAKEOVER_EXPIRED = "takeover_expired"
+    HANDOFF = "handoff"
+    FORCE_PREEMPT = "force_preempt"
+
+
+class FenceConflictError(RuntimeError):
+    """The requested execution ownership transition is not allowed."""
+
+
 @dataclass(frozen=True)
 class ExecutionFence:
     task_id: str
@@ -110,6 +121,11 @@ class ExecutionFencePort(Protocol):
         owner_id: str,
         lease_id: str,
         ttl_seconds: float,
+        mode: ExecutionFenceAcquireMode | str = (
+            ExecutionFenceAcquireMode.INITIAL),
+        expected_execution_epoch: int = 0,
+        expected_owner_id: str = "",
+        reason: str = "",
     ) -> ExecutionFence: ...
 
     def get(self, task_id: str) -> ExecutionFence | None: ...
@@ -162,7 +178,9 @@ def _float(value: object, default: float) -> float:
 
 __all__ = [
     "ExecutionFence",
+    "ExecutionFenceAcquireMode",
     "ExecutionFencePort",
     "ExecutionFenceStatus",
+    "FenceConflictError",
     "new_fence_token",
 ]

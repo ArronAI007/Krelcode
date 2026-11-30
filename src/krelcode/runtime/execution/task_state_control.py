@@ -30,7 +30,10 @@ from ...contracts.task_lifecycle import (
     evaluate_side_effect_replay,
 )
 from .task_events import LocalTaskEventJournal
-from .task_errors import RuntimeSideEffectRecoveryRequired
+from .task_errors import (
+    RuntimeSideEffectRecoveryRequired,
+    RuntimeStateCommitError,
+)
 
 
 class TaskStateControlMixin:
@@ -54,6 +57,37 @@ class TaskStateControlMixin:
                 update(task_id)
         return persisted
 
+    def _commit_mutation(
+        self,
+        task_id: str,
+        previous: RuntimeTaskState,
+        updated: RuntimeTaskState,
+        *,
+        event_type: str,
+        payload: Mapping[str, object],
+    ) -> RuntimeTaskState:
+        self._states[task_id] = updated
+        append = getattr(self, "_append_trace", None)
+        if callable(append):
+            cursor = append(
+                task_id,
+                event_type,
+                payload,
+                expected_state_sequence=previous.sequence,
+                resulting_state_sequence=updated.sequence,
+            )
+            if cursor is None:
+                self._states[task_id] = previous
+                raise RuntimeStateCommitError(
+                    f"{event_type} event append failed")
+            if self._persist_with_pointer(task_id):
+                sync = getattr(self, "_sync_state_pointer", None)
+                if callable(sync):
+                    sync(task_id, cursor)
+            return self.inspect(task_id)
+        self._persist_with_pointer(task_id)
+        return self.inspect(task_id)
+
     def side_effect_retry_error(
         self,
         task_id: str,
@@ -74,6 +108,10 @@ class TaskStateControlMixin:
             updated_at=state.updated_at,
             checkpoint=state.checkpoint,
             workspace_id=state.workspace_id,
+            workspace_generation=state.workspace_generation,
+            workspace_snapshot_id=state.workspace_snapshot_id,
+            artifact_refs=state.artifact_refs,
+            evidence_refs=state.evidence_refs,
             execution_epoch=state.execution_epoch,
             fence_token=state.fence_token,
             environment_template_id=state.environment_template_id,
@@ -103,12 +141,21 @@ class TaskStateControlMixin:
         if callable(capture):
             checkpoint = capture(checkpoint, updated)
             updated = replace(updated, checkpoint=checkpoint)
-        self._states[task_id] = updated
         register = getattr(self, "register_checkpoint_object", None)
         if callable(register):
             register(checkpoint, updated)
-        self._persist_with_pointer(task_id)
-        return updated
+        return self._commit_mutation(
+            task_id,
+            state,
+            updated,
+            event_type="checkpoint_recorded",
+            payload={
+                "checkpoint_id": checkpoint.checkpoint_id,
+                "checkpoint_kind": checkpoint.kind,
+                "safe_to_resume": checkpoint.safe_to_resume,
+                "state_snapshot_id": checkpoint.state_snapshot_id,
+            },
+        )
 
     def record_waiting(
         self,
@@ -276,9 +323,15 @@ class TaskStateControlMixin:
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
-        self._states[task_id] = updated
-        self._persist_with_pointer(task_id)
-        return updated
+        return self._commit_mutation(
+            task_id,
+            state,
+            updated,
+            event_type="task_result_recorded",
+            payload={
+                "result": result.to_dict(),
+            },
+        )
 
     def record_side_effect(
         self,
@@ -301,9 +354,16 @@ class TaskStateControlMixin:
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
-        self._states[task_id] = updated
-        self._persist_with_pointer(task_id)
-        return updated
+        return self._commit_mutation(
+            task_id,
+            state,
+            updated,
+            event_type="side_effect_recorded",
+            payload={
+                "effect_id": side_effect.effect_id,
+                "status": SideEffectStatus(side_effect.status).value,
+            },
+        )
 
     def update_side_effect(
         self,
@@ -381,9 +441,18 @@ class TaskStateControlMixin:
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
-        self._states[task_id] = updated
-        self._persist_with_pointer(task_id)
-        return updated
+        return self._commit_mutation(
+            task_id,
+            state,
+            updated,
+            event_type="side_effect_updated",
+            payload={
+                "effect_id": effect_id,
+                "status": SideEffectStatus(status).value,
+                "external_object_id": external_object_id,
+                "external_system": external_system,
+            },
+        )
 
     def record_continuation(
         self,
@@ -397,9 +466,56 @@ class TaskStateControlMixin:
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
-        self._states[task_id] = updated
-        self._persist_with_pointer(task_id)
-        return updated
+        return self._commit_mutation(
+            task_id,
+            state,
+            updated,
+            event_type="continuation_recorded",
+            payload={
+                "recovery_checkpoint_id": (
+                    continuation.recovery_checkpoint_id),
+            },
+        )
+
+    def record_workspace_state(
+        self,
+        task_id: str,
+        *,
+        workspace_generation: int,
+        workspace_snapshot_id: str = "",
+        artifact_refs: tuple[str, ...] = (),
+        evidence_refs: tuple[str, ...] = (),
+    ) -> RuntimeTaskState:
+        state = self.inspect(task_id)
+        updated = replace(
+            state,
+            workspace_generation=max(
+                state.workspace_generation,
+                max(0, int(workspace_generation)),
+            ),
+            workspace_snapshot_id=(
+                str(workspace_snapshot_id or "")
+                or state.workspace_snapshot_id),
+            artifact_refs=tuple(dict.fromkeys(
+                (*state.artifact_refs, *artifact_refs))),
+            evidence_refs=tuple(dict.fromkeys(
+                (*state.evidence_refs, *evidence_refs))),
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+        return self._commit_mutation(
+            task_id,
+            state,
+            updated,
+            event_type="workspace_state_recorded",
+            payload={
+                "workspace_generation": updated.workspace_generation,
+                "workspace_snapshot_id": (
+                    updated.workspace_snapshot_id),
+                "artifact_refs": list(updated.artifact_refs),
+                "evidence_refs": list(updated.evidence_refs),
+            },
+        )
 
 
 def unsafe_checkpoint_recovery(

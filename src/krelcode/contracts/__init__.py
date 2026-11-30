@@ -37,7 +37,21 @@ from .checkpoint import (
     RecoveryObjectiveEvaluation,
     decide_incremental_checkpoint,
 )
-from .execution_fence import ExecutionFence, ExecutionFencePort, ExecutionFenceStatus, FencedStateCommitPort
+from .durable_execution import (
+    DurableExecutionMetrics,
+    DurableTaskLocation,
+    TakeoverMode,
+    TakeoverOutcome,
+    TakeoverResult,
+)
+from .execution_fence import (
+    ExecutionFence,
+    ExecutionFenceAcquireMode,
+    ExecutionFencePort,
+    ExecutionFenceStatus,
+    FenceConflictError,
+    FencedStateCommitPort,
+)
 from .environment_reset import ExternalResourceKind, ExternalStateResetPolicy, ExternalStateResetPort, ExternalStateResetResult
 from .environment_template import EnvironmentTemplateManifest, EnvironmentTemplateRegistryPort, EnvironmentTemplateStatus
 from .environment_reuse import EnvironmentCleanupCertificate, EnvironmentOwnershipPort, EnvironmentReuseTicket
@@ -578,6 +592,11 @@ __all__ = [
     "IncrementalCheckpointDecision",
     "RecoveryObjective",
     "RecoveryObjectiveEvaluation",
+    "DurableExecutionMetrics",
+    "DurableTaskLocation",
+    "TakeoverMode",
+    "TakeoverOutcome",
+    "TakeoverResult",
     "decide_incremental_checkpoint",
     "CredentialBrokerPort",
     "CredentialGrant",
@@ -774,8 +793,10 @@ __all__ = [
     "TASK_STATUS_TRANSITIONS",
     "validate_task_status_transition",
     "ExecutionFence",
+    "ExecutionFenceAcquireMode",
     "ExecutionFencePort",
     "ExecutionFenceStatus",
+    "FenceConflictError",
     "FencedStateCommitPort",
     "AuthoritativeObjectQueryPort",
     "ExternalObjectObservation",

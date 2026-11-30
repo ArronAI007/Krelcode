@@ -37,6 +37,10 @@ from .checkpoint_metrics_store import (
     CheckpointMetricsStoreError,
     LocalCheckpointMetricsStore,
 )
+from .durable_execution_metrics_store import (
+    DurableExecutionMetricsStoreError,
+    LocalDurableExecutionMetricsStore,
+)
 from ..core.durable_files import atomic_write_text, fsync_directory
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
@@ -97,6 +101,8 @@ __all__ = [
     "RecoveryBundleStoreError",
     "LocalCheckpointMetricsStore",
     "CheckpointMetricsStoreError",
+    "LocalDurableExecutionMetricsStore",
+    "DurableExecutionMetricsStoreError",
     "atomic_write_text",
     "fsync_directory",
     "LocalStoragePorts",

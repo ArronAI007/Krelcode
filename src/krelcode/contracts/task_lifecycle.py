@@ -90,6 +90,7 @@ class RuntimeStateCommit:
     event_id: str
     event_sequence: int
     event_digest: str = ""
+    state_patch_version: int = 1
     state_patch: Mapping[str, object] = field(default_factory=dict)
     side_effect_refs: tuple[str, ...] = ()
 
@@ -113,6 +114,10 @@ class RuntimeStateCommit:
         object.__setattr__(
             self, "event_sequence", max(0, int(self.event_sequence)))
         object.__setattr__(
+            self, "state_patch_version",
+            max(1, int(self.state_patch_version)),
+        )
+        object.__setattr__(
             self, "state_patch", MappingProxyType(dict(self.state_patch)))
         object.__setattr__(
             self, "side_effect_refs", _strings(self.side_effect_refs))
@@ -126,6 +131,7 @@ class RuntimeStateCommit:
             "event_id": self.event_id,
             "event_sequence": self.event_sequence,
             "event_digest": self.event_digest,
+            "state_patch_version": self.state_patch_version,
             "state_patch": dict(self.state_patch),
             "side_effect_refs": list(self.side_effect_refs),
         }
@@ -144,6 +150,8 @@ class RuntimeStateCommit:
             event_id=str(value.get("event_id") or ""),
             event_sequence=int(str(value.get("event_sequence") or 0)),
             event_digest=str(value.get("event_digest") or ""),
+            state_patch_version=int(
+                str(value.get("state_patch_version") or 1)),
             state_patch=(
                 dict(patch) if isinstance(patch, Mapping) else {}),
             side_effect_refs=_strings(value.get("side_effect_refs")),

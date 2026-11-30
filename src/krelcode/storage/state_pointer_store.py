@@ -97,6 +97,8 @@ class LocalStatePointerStore:
                     principal_id=str(item.get("principal_id") or ""),
                     project_id=str(item.get("project_id") or ""),
                     workspace_id=str(item.get("workspace_id") or ""),
+                    worker_id=str(item.get("worker_id") or ""),
+                    lease_id=str(item.get("lease_id") or ""),
                     execution_epoch=int(str(
                         item.get("execution_epoch") or 0)),
                     fence_token=str(item.get("fence_token") or ""),
