@@ -718,7 +718,7 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
 
 def memory_storage_capabilities() -> StorageCapabilities:
     return StorageCapabilities(
-        backend="local-memory",
+        backend="memory_store",
         append_only=True,
         object_versioning=True,
         full_text_search=True,

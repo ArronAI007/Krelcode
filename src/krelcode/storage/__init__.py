@@ -26,6 +26,9 @@ from .dependency_delta_store import LocalDependencyDeltaStore
 from .data_plane import LocalDataPlaneCatalog
 from .state_objects import LocalStateObjectCatalog
 from .project_semantics import LocalProjectSemanticGraph
+from .state_pointer_store import LocalStatePointerStore, StatePointerStoreError
+from .derived_index_store import DerivedIndexStoreError, LocalDerivedIndexStore
+from .object_references import LocalObjectReferenceRegistry
 from .ports import LocalStoragePorts
 from .project_workspace_store import (
     LocalProjectWorkspaceStore,
@@ -76,6 +79,11 @@ __all__ = [
     "LocalDataPlaneCatalog",
     "LocalStateObjectCatalog",
     "LocalProjectSemanticGraph",
+    "LocalStatePointerStore",
+    "StatePointerStoreError",
+    "LocalDerivedIndexStore",
+    "DerivedIndexStoreError",
+    "LocalObjectReferenceRegistry",
     "LocalStoragePorts",
     "LocalTransactionalStateStore",
     "LocalStateStore",

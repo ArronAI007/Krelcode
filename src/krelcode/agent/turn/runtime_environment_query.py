@@ -11,6 +11,7 @@ from typing import Any, Mapping, Optional, Protocol
 
 from ...contracts.agent import AgentContract
 from ...contracts.architecture import ResourceKind, ResourceRef
+from ...contracts.state_objects import ObjectReference
 from ...contracts.capacity import TaskReadyStage
 from ...contracts.application import ApplicationRequest
 from ...contracts.environment import EnvironmentInstance, EnvironmentSnapshotRef
@@ -904,6 +905,22 @@ class EnvironmentQueryMixin:
             browser_state_ref=str(
                 lease.metadata.get("browser_state_ref") or ""),
         )
+        artifact_ref_ids: list[str] = []
+        evidence_ref_ids: list[str] = []
+        reference_registry = getattr(
+            self, "object_reference_registry", None)
+        add_reference = getattr(reference_registry, "add", None)
+        update_pointer = getattr(
+            self.task_runtime, "update_state_pointer", None)
+        if callable(update_pointer) and lease.task_id:
+            update_pointer(
+                lease.task_id,
+                workspace_id=workspace.workspace_id,
+                workspace_generation=workspace.generation,
+                workspace_snapshot_id=(
+                    workspace.latest_continuation.snapshot_id
+                    if workspace.latest_continuation is not None else ""),
+            )
         put_resource = getattr(
             getattr(self, "data_plane_port", None), "put", None)
         if callable(put_resource):
@@ -950,6 +967,15 @@ class EnvironmentQueryMixin:
                             getattr(completion, "environment_id", "")),
                     },
                 ))
+                evidence_ref_ids.append(manifest_id)
+                if callable(add_reference):
+                    add_reference(ObjectReference(
+                        reference_id="",
+                        source_object_id=lease.task_id,
+                        target_object_id=manifest_id,
+                        reference_type="task_evidence",
+                        created_by_task=lease.task_id,
+                    ))
             artifacts = getattr(completion, "artifacts", ())
             for artifact in artifacts:
                 artifact_id = str(
@@ -976,6 +1002,29 @@ class EnvironmentQueryMixin:
                         getattr(artifact, "content_type", "") or ""),
                     retention=workspace.retention,
                 ))
+                artifact_ref_ids.append(artifact_id)
+                if callable(add_reference):
+                    add_reference(ObjectReference(
+                        reference_id="",
+                        source_object_id=lease.task_id,
+                        target_object_id=artifact_id,
+                        reference_type="task_artifact",
+                        created_by_task=lease.task_id,
+                    ))
+            if callable(add_reference):
+                add_reference(ObjectReference(
+                    reference_id="",
+                    source_object_id=lease.task_id,
+                    target_object_id=workspace.workspace_id,
+                    reference_type="task_workspace",
+                    created_by_task=lease.task_id,
+                ))
+            if callable(update_pointer) and lease.task_id:
+                update_pointer(
+                    lease.task_id,
+                    artifact_refs=tuple(artifact_ref_ids),
+                    evidence_refs=tuple(evidence_ref_ids),
+                )
         self._upsert_affinity(
             workspace,
             session_id=lease.session_id or self._session_id,

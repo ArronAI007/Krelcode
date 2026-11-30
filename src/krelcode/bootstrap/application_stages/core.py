@@ -89,11 +89,18 @@ from ...storage.environment_template_store import (
 from ...storage.dependency_delta_store import LocalDependencyDeltaStore
 from ...storage.data_plane import LocalDataPlaneCatalog
 from ...storage.state_objects import LocalStateObjectCatalog
+from ...storage.state_pointer_store import LocalStatePointerStore
+from ...storage.derived_index_store import LocalDerivedIndexStore
+from ...storage.object_references import LocalObjectReferenceRegistry
 from ...storage.project_semantics import LocalProjectSemanticGraph
 from ...contracts.state_objects import StorageCapabilities
 from ...session.memory_models import memory_storage_capabilities
 from ...session.memory_models import memory_entry_state_object, MAX_ENTRIES
-from ...contracts.knowledge import knowledge_storage_capabilities
+from ...contracts.knowledge import (
+    knowledge_index_storage_capabilities,
+    knowledge_storage_capabilities,
+)
+from ...runtime.state_consistency import LocalCrossStoreCommitCoordinator
 from ...storage.project_workspace_store import LocalProjectWorkspaceStore
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
@@ -724,8 +731,17 @@ async def build_core_services(
             atomic_delete=True,
             consistency_model="content_addressed",
         ),
+        StorageCapabilities(
+            backend="checkpoint_store",
+            transactional=True,
+            object_versioning=True,
+            snapshot=True,
+            atomic_delete=True,
+            consistency_model="cas",
+        ),
         memory_storage_capabilities(),
         knowledge_storage_capabilities(),
+        knowledge_index_storage_capabilities(),
         StorageCapabilities(
             backend="project_semantic_graph",
             graph_relations=True,
@@ -745,6 +761,25 @@ async def build_core_services(
     ):
         state_object_catalog.register_capabilities(capability)
     runtime.state_object_catalog = state_object_catalog
+    state_pointer_store = LocalStatePointerStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "state-objects" / "pointers.json"
+    )
+    runtime.derived_index_store = LocalDerivedIndexStore(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "state-objects" / "derived-indexes.json",
+        state_object_catalog=state_object_catalog,
+    )
+    runtime.object_reference_registry = LocalObjectReferenceRegistry(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "state-objects" / "references.json"
+    )
+    setattr(runtime.task_runtime, "state_pointer_store", state_pointer_store)
+    setattr(
+        runtime.task_runtime,
+        "commit_coordinator",
+        LocalCrossStoreCommitCoordinator(),
+    )
     memory_service = getattr(
         loop.services.core.tool_context.services, "memory", None)
     list_memory = getattr(memory_service, "list", None)

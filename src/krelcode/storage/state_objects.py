@@ -17,7 +17,12 @@ from ..contracts.state_objects import (
     StateObjectStatus,
     StateScope,
     StorageCapabilities,
+    default_state_consistency_requirements,
 )
+
+
+class StateObjectRequirementError(ValueError):
+    pass
 
 
 class LocalStateObjectCatalog:
@@ -26,6 +31,7 @@ class LocalStateObjectCatalog:
         self._lock = threading.RLock()
         self._objects: dict[str, StateObjectManifest] = {}
         self._capabilities: dict[str, StorageCapabilities] = {}
+        self._requirements = dict(default_state_consistency_requirements())
         self._load()
 
     def register_capabilities(
@@ -46,6 +52,19 @@ class LocalStateObjectCatalog:
 
     def put(self, manifest: StateObjectManifest) -> StateObjectManifest:
         with self._lock:
+            capabilities = self._capabilities.get(manifest.physical_backend)
+            if capabilities is None:
+                raise StateObjectRequirementError(
+                    "State Object backend capability 未注册: "
+                    f"{manifest.physical_backend}")
+            requirement = self._requirements.get(
+                StateObjectKind(manifest.object_kind))
+            if requirement is not None:
+                errors = requirement.validate(manifest, capabilities)
+                if errors:
+                    raise StateObjectRequirementError(
+                        "State Object 不满足存储能力: "
+                        + "; ".join(errors))
             self._objects[manifest.object_id] = manifest
             self._save()
             return manifest
@@ -326,4 +345,4 @@ def _mapping(value: object) -> dict[str, object]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
-__all__ = ["LocalStateObjectCatalog"]
+__all__ = ["LocalStateObjectCatalog", "StateObjectRequirementError"]

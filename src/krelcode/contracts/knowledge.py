@@ -522,7 +522,21 @@ def knowledge_chunk_state_object(
 
 def knowledge_storage_capabilities() -> StorageCapabilities:
     return StorageCapabilities(
-        backend="local-knowledge",
+        backend="knowledge_store",
+        append_only=False,
+        object_versioning=True,
+        full_text_search=True,
+        vector_search=False,
+        graph_relations=False,
+        snapshot=True,
+        atomic_delete=True,
+        consistency_model="eventual_search",
+    )
+
+
+def knowledge_index_storage_capabilities() -> StorageCapabilities:
+    return StorageCapabilities(
+        backend="knowledge_index",
         append_only=False,
         object_versioning=True,
         full_text_search=True,
@@ -561,5 +575,6 @@ __all__ = [
     "KnowledgeVersion",
     "knowledge_chunk_state_object",
     "knowledge_document_state_object",
+    "knowledge_index_storage_capabilities",
     "knowledge_storage_capabilities",
 ]

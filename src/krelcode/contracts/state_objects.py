@@ -306,6 +306,279 @@ class StorageCapabilities:
 
 
 @dataclass(frozen=True)
+class StateConsistencyRequirement:
+    object_kind: StateObjectKind | str
+    consistency_class: StateConsistencyClass | str
+    required_capabilities: tuple[str, ...] = ()
+    recovery_guarantee: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "object_kind", StateObjectKind(self.object_kind))
+        object.__setattr__(
+            self,
+            "consistency_class",
+            StateConsistencyClass(self.consistency_class),
+        )
+        object.__setattr__(
+            self, "required_capabilities",
+            _strings(self.required_capabilities))
+        object.__setattr__(
+            self, "recovery_guarantee",
+            str(self.recovery_guarantee or "").strip())
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def validate(
+        self,
+        manifest: "StateObjectManifest",
+        capabilities: StorageCapabilities,
+    ) -> tuple[str, ...]:
+        errors: list[str] = []
+        if manifest.object_kind is not self.object_kind:
+            errors.append(
+                f"object kind 不匹配: "
+                f"{StateObjectKind(manifest.object_kind).value}")
+        if manifest.consistency_class is not self.consistency_class:
+            errors.append(
+                f"consistency class 不匹配: "
+                f"{StateConsistencyClass(manifest.consistency_class).value}")
+        for name in self.required_capabilities:
+            if not bool(getattr(capabilities, name, False)):
+                errors.append(f"backend 缺少能力: {name}")
+        return tuple(errors)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "object_kind": StateObjectKind(self.object_kind).value,
+            "consistency_class": StateConsistencyClass(
+                self.consistency_class).value,
+            "required_capabilities": list(self.required_capabilities),
+            "recovery_guarantee": self.recovery_guarantee,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class StatePointer:
+    pointer_id: str
+    task_id: str
+    tenant_id: str = ""
+    principal_id: str = ""
+    project_id: str = ""
+    workspace_id: str = ""
+    execution_epoch: int = 0
+    fence_token: str = ""
+    state_sequence: int = 0
+    event_cursor: int = 0
+    checkpoint_id: str = ""
+    workspace_generation: int = 0
+    workspace_snapshot_id: str = ""
+    artifact_refs: tuple[str, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
+    state_object_manifest_digest: str = ""
+    committed_at: float = field(default_factory=time.time)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "pointer_id",
+            str(
+                self.pointer_id or f"pointer-{uuid.uuid4().hex[:16]}"
+            ).strip(),
+        )
+        for name in (
+            "pointer_id", "task_id", "tenant_id", "principal_id",
+            "project_id", "workspace_id", "fence_token", "checkpoint_id",
+            "workspace_snapshot_id", "state_object_manifest_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.task_id:
+            raise ValueError("StatePointer.task_id 不能为空")
+        for name in (
+            "execution_epoch", "state_sequence", "event_cursor",
+            "workspace_generation",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        object.__setattr__(
+            self, "artifact_refs", _strings(self.artifact_refs))
+        object.__setattr__(
+            self, "evidence_refs", _strings(self.evidence_refs))
+        object.__setattr__(
+            self, "committed_at", max(0.0, float(self.committed_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "pointer_id": self.pointer_id,
+            "task_id": self.task_id,
+            "tenant_id": self.tenant_id,
+            "principal_id": self.principal_id,
+            "project_id": self.project_id,
+            "workspace_id": self.workspace_id,
+            "execution_epoch": self.execution_epoch,
+            "fence_token": self.fence_token,
+            "state_sequence": self.state_sequence,
+            "event_cursor": self.event_cursor,
+            "checkpoint_id": self.checkpoint_id,
+            "workspace_generation": self.workspace_generation,
+            "workspace_snapshot_id": self.workspace_snapshot_id,
+            "artifact_refs": list(self.artifact_refs),
+            "evidence_refs": list(self.evidence_refs),
+            "state_object_manifest_digest": (
+                self.state_object_manifest_digest),
+            "committed_at": self.committed_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+class DerivedIndexStatus(str, Enum):
+    FRESH = "fresh"
+    BUILDING = "building"
+    STALE = "stale"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class DerivedIndexState:
+    index_id: str
+    source_manifest_digest: str
+    builder_version: str
+    status: DerivedIndexStatus | str = DerivedIndexStatus.STALE
+    active_generation: int = 0
+    previous_generation: int = 0
+    embedding_model_version: str = ""
+    rebuild_error: str = ""
+    updated_at: float = field(default_factory=time.time)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "index_id", "source_manifest_digest", "builder_version",
+            "embedding_model_version", "rebuild_error",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.index_id:
+            raise ValueError("DerivedIndexState.index_id 不能为空")
+        object.__setattr__(
+            self, "status", DerivedIndexStatus(self.status))
+        object.__setattr__(
+            self, "active_generation",
+            max(0, int(self.active_generation)))
+        object.__setattr__(
+            self, "previous_generation",
+            max(0, int(self.previous_generation)))
+        object.__setattr__(
+            self, "updated_at", max(0.0, float(self.updated_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "index_id": self.index_id,
+            "source_manifest_digest": self.source_manifest_digest,
+            "builder_version": self.builder_version,
+            "status": DerivedIndexStatus(self.status).value,
+            "active_generation": self.active_generation,
+            "previous_generation": self.previous_generation,
+            "embedding_model_version": self.embedding_model_version,
+            "rebuild_error": self.rebuild_error,
+            "updated_at": self.updated_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class ObjectReference:
+    reference_id: str
+    source_object_id: str
+    target_object_id: str
+    reference_type: str
+    strong: bool = True
+    created_by_task: str = ""
+    created_at: float = field(default_factory=time.time)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "reference_id", "source_object_id", "target_object_id",
+            "reference_type", "created_by_task",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.source_object_id or not self.target_object_id:
+            raise ValueError("ObjectReference 缺少 source/target")
+        object.__setattr__(self, "strong", bool(self.strong))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "reference_id": self.reference_id,
+            "source_object_id": self.source_object_id,
+            "target_object_id": self.target_object_id,
+            "reference_type": self.reference_type,
+            "strong": self.strong,
+            "created_by_task": self.created_by_task,
+            "created_at": self.created_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class GarbageCollectionResult:
+    candidate_ids: tuple[str, ...] = ()
+    collected_ids: tuple[str, ...] = ()
+    protected_ids: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "candidate_ids": list(self.candidate_ids),
+            "collected_ids": list(self.collected_ids),
+            "protected_ids": list(self.protected_ids),
+            "errors": list(self.errors),
+        }
+
+
+class TransactionalStateStoragePort(Protocol):
+    @property
+    def storage_capabilities(self) -> StorageCapabilities: ...
+
+    def compare_and_set(
+        self,
+        key: str,
+        expected_version: str,
+        value: Mapping[str, object],
+    ) -> bool: ...
+
+
+class DistributedObjectStoragePort(Protocol):
+    @property
+    def storage_capabilities(self) -> StorageCapabilities: ...
+
+    def put_if_absent(
+        self,
+        key: str,
+        value: object,
+        *,
+        digest: str,
+    ) -> bool: ...
+
+    def get(self, key: str) -> object | None: ...
+
+    def delete(self, key: str) -> bool: ...
+
+
+@dataclass(frozen=True)
 class CrossStoreCommitPlan:
     plan_id: str
     atomic_components: tuple[str, ...] = ()
@@ -564,6 +837,117 @@ def resource_ref_to_manifest(
     )
 
 
+def default_state_consistency_requirements(
+) -> Mapping[StateObjectKind, StateConsistencyRequirement]:
+    values = (
+        StateConsistencyRequirement(
+            StateObjectKind.TASK_STATE,
+            StateConsistencyClass.CAS,
+            ("transactional", "object_versioning", "snapshot"),
+            "exactly_one_authoritative_state_pointer",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.EVENT_LOG,
+            StateConsistencyClass.APPEND_ONLY,
+            ("append_only",),
+            "monotonic_event_cursor",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.CHECKPOINT,
+            StateConsistencyClass.CAS,
+            ("object_versioning", "snapshot"),
+            "resume_safe_checkpoint",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.SNAPSHOT,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("snapshot",),
+            "restorable_snapshot",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.WORKSPACE,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("object_versioning", "snapshot"),
+            "workspace_generation_integrity",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.ARTIFACT,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("object_versioning", "atomic_delete"),
+            "content_digest_integrity",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.EVIDENCE,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("object_versioning",),
+            "immutable_evidence_reference",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.MEMORY,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("object_versioning", "full_text_search"),
+            "scoped_memory_revision",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.KNOWLEDGE_DOCUMENT,
+            StateConsistencyClass.EVENTUAL_SEARCH,
+            ("object_versioning", "full_text_search"),
+            "source_version_and_freshness",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.KNOWLEDGE_CHUNK,
+            StateConsistencyClass.EVENTUAL_SEARCH,
+            ("full_text_search",),
+            "rebuildable_derived_index",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.CONTEXT_SUMMARY,
+            StateConsistencyClass.EVENTUAL_SEARCH,
+            ("object_versioning",),
+            "source_covered_compaction",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.REPO_MAP_CACHE,
+            StateConsistencyClass.EVENTUAL_SEARCH,
+            ("object_versioning",),
+            "rebuildable_project_projection",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.EVALUATION_DATA,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("object_versioning",),
+            "protected_evaluation_evidence",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.SEMANTIC_ENTITY,
+            StateConsistencyClass.RELATIONAL,
+            ("graph_relations", "object_versioning"),
+            "graph_identity_integrity",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.SEMANTIC_RELATION,
+            StateConsistencyClass.RELATIONAL,
+            ("graph_relations",),
+            "graph_relation_integrity",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.SKILL,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("object_versioning",),
+            "versioned_capability_asset",
+        ),
+        StateConsistencyRequirement(
+            StateObjectKind.TEMPLATE,
+            StateConsistencyClass.OBJECT_VERSIONED,
+            ("object_versioning",),
+            "immutable_template_version",
+        ),
+    )
+    return MappingProxyType({
+        StateObjectKind(item.object_kind): item for item in values
+    })
+
+
 def _resource_scope(resource: ResourceRef) -> StateScope:
     if resource.task_id:
         return StateScope.TASK
@@ -604,21 +988,30 @@ def _digest(value: object) -> str:
 __all__ = [
     "CrossStoreCommitPlan",
     "CrossStoreCommitResult",
+    "DerivedIndexState",
+    "DerivedIndexStatus",
     "DeletionMode",
+    "DistributedObjectStoragePort",
+    "GarbageCollectionResult",
     "GraphStorePort",
     "HybridSearchPort",
+    "ObjectReference",
     "ProjectSemanticEntity",
     "ProjectSemanticRelation",
     "SemanticEntityType",
     "SemanticRelationType",
     "StateAccessPolicy",
     "StateConsistencyClass",
+    "StateConsistencyRequirement",
     "StateObjectDeletionPlan",
     "StateObjectKind",
     "StateObjectManifest",
     "StateObjectStatus",
+    "StatePointer",
     "StateScope",
     "StorageCapabilities",
+    "TransactionalStateStoragePort",
     "VectorIndexPort",
     "resource_ref_to_manifest",
+    "default_state_consistency_requirements",
 ]

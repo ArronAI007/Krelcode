@@ -17,7 +17,7 @@ import uuid
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
-from typing import Mapping, Optional, cast
+from typing import Any, Mapping, Optional, cast
 
 from krelcode.contracts.runtime import (
     RuntimeCheckpointRef,
@@ -45,12 +45,15 @@ from krelcode.contracts.architecture import (
 )
 from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.state_objects import (
+    CrossStoreCommitPlan,
     StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
     StateObjectStatus,
+    StatePointer,
     StateScope,
 )
+from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
 from krelcode.contracts.execution_fence import ExecutionFencePort
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.contracts.environment_models import MountMode, NetworkMode
@@ -110,6 +113,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         heartbeat_interval_seconds: Optional[float] = None,
         capacity_controller: Optional[LocalCapacityController] = None,
         state_object_catalog: object | None = None,
+        state_pointer_store: object | None = None,
+        commit_coordinator: LocalCrossStoreCommitCoordinator | None = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -145,6 +150,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 max_queued_tasks=self.max_queue_size,
             ))
         self.state_object_catalog = state_object_catalog
+        self.state_pointer_store = state_pointer_store
+        self.commit_coordinator = commit_coordinator
         self.heartbeat_interval_seconds = (
             max(0.01, float(heartbeat_interval_seconds))
             if heartbeat_interval_seconds is not None
@@ -1076,6 +1083,58 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             },
         )))
 
+    def update_state_pointer(
+        self,
+        task_id: str,
+        **changes: object,
+    ) -> StatePointer | None:
+        store = self.state_pointer_store
+        if store is None:
+            return None
+        state = self.inspect(task_id)
+        task = self._task_specs.get(task_id)
+        values = {
+            "tenant_id": task.identity.tenant_id if task is not None else "",
+            "principal_id": (
+                task.identity.principal_id if task is not None else ""),
+            "project_id": str(
+                task.metadata.get("project_id")
+                if task is not None else ""),
+            "workspace_id": state.workspace_id,
+            "execution_epoch": state.execution_epoch,
+            "fence_token": state.fence_token,
+            "state_sequence": state.sequence,
+            "event_cursor": state.event_cursor.sequence,
+            "checkpoint_id": (
+                state.checkpoint.checkpoint_id
+                if state.checkpoint is not None else ""),
+            "state_object_manifest_digest": hashlib.sha256(
+                json.dumps(
+                    state_to_mapping(state),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                ).encode("utf-8")
+            ).hexdigest(),
+            "committed_at": time.time(),
+            **changes,
+        }
+        get = getattr(store, "get", None)
+        current = get(task_id) if callable(get) else None
+        if current is None:
+            commit = getattr(store, "commit", None)
+            if not callable(commit):
+                return None
+            return cast(StatePointer, commit(StatePointer(
+                pointer_id="",
+                task_id=task_id,
+                **cast(Any, values),
+            )))
+        update = getattr(store, "update", None)
+        if not callable(update):
+            return None
+        return cast(StatePointer, update(task_id, **values))
+
     def _new_lease(self, task_id: str) -> RuntimeLease:
         now = time.time()
         return RuntimeLease(
@@ -1558,7 +1617,69 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 task_id,
                 task.identity.tenant_id if task is not None else "",
             )
+        if self.commit_coordinator is not None and self.state_pointer_store is not None:
+            previous_pointer = None
+            get_pointer = getattr(self.state_pointer_store, "get", None)
+            if callable(get_pointer):
+                previous_pointer = get_pointer(task_id)
+            delete_pointer = getattr(
+                self.state_pointer_store, "delete", None)
+
+            def compensate_pointer() -> None:
+                if (
+                    previous_pointer is None
+                    and callable(delete_pointer)
+                ):
+                    delete_pointer(task_id)
+
+            result = self.commit_coordinator.commit(
+                CrossStoreCommitPlan(
+                    plan_id="",
+                    # Task facts are persisted by the terminal state
+                    # transition. Completion coordination only advances the
+                    # authoritative pointer; re-persisting here would run the
+                    # commit path a second time after the loop is terminal.
+                    atomic_components=("state_pointer",),
+                    compensation_components=("state_pointer",),
+                    derived_invalidation=(task_id,),
+                ),
+                atomic_operations={
+                    "state_pointer": lambda: self.update_state_pointer(
+                        task_id),
+                },
+                compensations={"state_pointer": compensate_pointer},
+                invalidate=lambda object_id: (
+                    self._invalidate_derived_state(task_id, object_id)),
+            )
+            if not result.committed:
+                self._append_trace(
+                    task_id,
+                    "completion_commit_failed",
+                    result.to_dict(),
+                )
+        else:
+            self.update_state_pointer(task_id)
         self._revoke_fence(task_id, state)
+
+    def _invalidate_derived_state(
+        self,
+        task_id: str,
+        root_object_id: str,
+    ) -> None:
+        invalidated: tuple[str, ...] = ()
+        catalog = self.state_object_catalog
+        mark_stale = getattr(catalog, "mark_derived_stale", None)
+        if callable(mark_stale) and root_object_id:
+            invalidated = tuple(
+                str(item) for item in mark_stale(root_object_id))
+        self._append_trace(
+            task_id,
+            "derived_state_invalidated",
+            {
+                "root_object_id": root_object_id,
+                "invalidated_object_ids": list(invalidated),
+            },
+        )
 
     def _set_error_info(
         self,

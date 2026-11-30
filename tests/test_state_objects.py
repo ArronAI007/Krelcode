@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+
+import pytest
 
 from krelcode.contracts.asset import AssetEnvelope, AssetScope
 from krelcode.contracts.knowledge import (
@@ -23,14 +26,20 @@ from krelcode.contracts.state_objects import (
     StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
+    StatePointer,
     StateScope,
     StorageCapabilities,
+    ObjectReference,
+    DerivedIndexStatus,
 )
 from krelcode.knowledge.adapters import (
     LocalDeterministicVectorIndex,
     LocalHybridSearchAdapter,
 )
 from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
+from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.session.memory_models import (
     MemoryEntry,
     MemoryKind,
@@ -39,6 +48,10 @@ from krelcode.session.memory_models import (
 )
 from krelcode.storage.project_semantics import LocalProjectSemanticGraph
 from krelcode.storage.state_objects import LocalStateObjectCatalog
+from krelcode.storage.state_objects import StateObjectRequirementError
+from krelcode.storage.state_pointer_store import LocalStatePointerStore
+from krelcode.storage.derived_index_store import LocalDerivedIndexStore
+from krelcode.storage.object_references import LocalObjectReferenceRegistry
 
 
 def _manifest(
@@ -47,6 +60,15 @@ def _manifest(
     *,
     derived_from: tuple[str, ...] = (),
 ) -> StateObjectManifest:
+    consistency = (
+        StateConsistencyClass.EVENTUAL_SEARCH
+        if kind in {
+            StateObjectKind.KNOWLEDGE_DOCUMENT,
+            StateObjectKind.KNOWLEDGE_CHUNK,
+            StateObjectKind.CONTEXT_SUMMARY,
+        }
+        else StateConsistencyClass.OBJECT_VERSIONED
+    )
     return StateObjectManifest(
         object_id=object_id,
         object_kind=kind,
@@ -55,7 +77,7 @@ def _manifest(
         source="test",
         version="1",
         digest=f"digest-{object_id}",
-        consistency_class=StateConsistencyClass.OBJECT_VERSIONED,
+        consistency_class=consistency,
         physical_backend="test",
         derived_from=derived_from,
     )
@@ -79,6 +101,18 @@ def test_state_object_catalog_marks_derived_objects_stale_and_deletes_tree(
     tmp_path: Path,
 ) -> None:
     catalog = LocalStateObjectCatalog(tmp_path / "objects.json")
+    catalog.register_capabilities(StorageCapabilities(
+        backend="test",
+        transactional=True,
+        append_only=True,
+        object_versioning=True,
+        full_text_search=True,
+        vector_search=True,
+        graph_relations=True,
+        snapshot=True,
+        atomic_delete=True,
+        consistency_model="cas",
+    ))
     catalog.put(_manifest("document", StateObjectKind.KNOWLEDGE_DOCUMENT))
     catalog.put(_manifest(
         "chunk", StateObjectKind.KNOWLEDGE_CHUNK,
@@ -103,6 +137,153 @@ def test_state_object_catalog_marks_derived_objects_stale_and_deletes_tree(
     assert "chunk" in plan.affected_object_ids
     assert "summary" in plan.derived_indexes
     assert catalog.get("chunk").status.value == "quarantined"  # type: ignore[union-attr]
+
+
+def test_state_object_catalog_rejects_missing_storage_capability(
+    tmp_path: Path,
+) -> None:
+    catalog = LocalStateObjectCatalog(tmp_path / "objects.json")
+    with pytest.raises(StateObjectRequirementError):
+        catalog.put(_manifest("task", StateObjectKind.TASK_STATE))
+
+
+def test_state_pointer_is_monotonic_and_persistent(tmp_path: Path) -> None:
+    path = tmp_path / "pointers.json"
+    store = LocalStatePointerStore(path)
+    pointer = store.commit(StatePointer(
+        pointer_id="",
+        task_id="task-1",
+        state_sequence=2,
+        event_cursor=5,
+        workspace_snapshot_id="snap-1",
+    ))
+    updated = store.update(
+        "task-1",
+        state_sequence=3,
+        event_cursor=6,
+        checkpoint_id="checkpoint-1",
+    )
+    assert updated.state_sequence == 3
+    assert updated.event_cursor == 6
+    with pytest.raises(Exception, match="不能回退"):
+        store.update("task-1", state_sequence=1)
+    reloaded = LocalStatePointerStore(path)
+    assert reloaded.get("task-1") == updated
+
+
+def test_task_runtime_commits_state_pointer_through_coordinator(
+    tmp_path: Path,
+) -> None:
+    catalog = LocalStateObjectCatalog(tmp_path / "objects.json")
+    catalog.register_capabilities(StorageCapabilities(
+        backend="task_state_store",
+        transactional=True,
+        append_only=True,
+        object_versioning=True,
+        snapshot=True,
+        consistency_model="cas",
+    ))
+    pointer_store = LocalStatePointerStore(tmp_path / "pointers.json")
+
+    class Executor(RuntimeTaskExecutorPort):
+        async def execute(self, task: RuntimeTask) -> str:
+            return task.message
+
+    async def scenario() -> str:
+        runtime = LocalTaskRuntime(
+            state_object_catalog=catalog,
+            state_pointer_store=pointer_store,
+            commit_coordinator=LocalCrossStoreCommitCoordinator(),
+        )
+        handle = runtime.submit(RuntimeTask(
+            turn_id="state-pointer",
+            message="state-pointer",
+            application=ApplicationRequestFactory.from_input_source(
+                "headless",
+                goal="state-pointer",
+            ),
+        ), Executor())
+        await handle.wait()
+        pointer = pointer_store.get(handle.task_id)
+        assert pointer is not None
+        assert pointer.state_sequence > 1
+        return handle.task_id
+
+    asyncio.run(scenario())
+
+
+def test_derived_index_rebuild_and_rollback(tmp_path: Path) -> None:
+    catalog = LocalStateObjectCatalog(tmp_path / "objects.json")
+    catalog.register_capabilities(StorageCapabilities(
+        backend="index",
+        object_versioning=True,
+        full_text_search=True,
+        snapshot=True,
+        consistency_model="eventual",
+    ))
+    catalog.put(StateObjectManifest(
+        object_id="index-1",
+        object_kind=StateObjectKind.REPO_MAP_CACHE,
+        scope=StateScope.PROJECT,
+        project_id="project-1",
+        source="test",
+        consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
+        physical_backend="index",
+    ))
+    store = LocalDerivedIndexStore(
+        tmp_path / "indexes.json",
+        state_object_catalog=catalog,
+    )
+    store.start_build(
+        "repo-map",
+        source_manifest_digest="source-1",
+        builder_version="1",
+    )
+    first = store.complete_build("repo-map")
+    assert first.status is DerivedIndexStatus.FRESH
+    assert first.active_generation == 1
+
+    store.start_build(
+        "repo-map",
+        source_manifest_digest="source-2",
+        builder_version="1",
+    )
+    second = store.complete_build("repo-map")
+    assert second.active_generation == 2
+    assert second.previous_generation == 1
+
+    rolled_back = store.rollback("repo-map")
+    assert rolled_back.active_generation == 1
+    assert rolled_back.previous_generation == 2
+    reloaded = LocalDerivedIndexStore(
+        tmp_path / "indexes.json",
+        state_object_catalog=catalog,
+    )
+    assert reloaded.get("repo-map") == rolled_back
+
+
+def test_object_reference_gc_protects_strong_references(
+    tmp_path: Path,
+) -> None:
+    registry = LocalObjectReferenceRegistry(tmp_path / "references.json")
+    registry.add(ObjectReference(
+        reference_id="",
+        source_object_id="task-1",
+        target_object_id="artifact-1",
+        reference_type="task_artifact",
+        strong=True,
+    ))
+    result = registry.gc(
+        ("artifact-1", "artifact-2"),
+        collector=lambda object_id: object_id == "artifact-2",
+    )
+
+    assert result.protected_ids == ("artifact-1",)
+    assert result.collected_ids == ("artifact-2",)
+    reloaded = LocalObjectReferenceRegistry(
+        tmp_path / "references.json")
+    assert reloaded.strong_reference_count("artifact-1") == 1
+    assert reloaded.strong_reference_count("artifact-2") == 0
 
 
 def test_cross_store_commit_compensates_and_invalidates() -> None:
