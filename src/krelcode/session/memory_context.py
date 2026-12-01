@@ -21,6 +21,7 @@ from ..core.evidence import (
     evidence_record_from_memory,
     render_evidence_set,
 )
+from ..contracts.memory_governance import MemoryAccessGrant
 from .memory_base import MemoryStoreBase
 from .memory_models import (
     FRAGMENT_ID,
@@ -161,6 +162,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> str:
         content, _entries = self.context_view(
             max_entries=max_entries,
@@ -172,6 +174,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
             project_id=project_id,
             session_id=session_id,
             task_id=task_id,
+            memory_access=memory_access,
         )
         return content
 
@@ -187,6 +190,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[str, tuple[MemoryEntry, ...]]:
         """Render the injected memory block and its exact entry selection."""
         included = self._select_context_entries(
@@ -199,6 +203,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
             project_id=project_id,
             session_id=session_id,
             task_id=task_id,
+            memory_access=memory_access,
         )
         content = self._render_context_entries(included, max_chars=max_chars)
         selected = tuple(
@@ -219,6 +224,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[MemoryEntry, ...]:
         """Return the exact entries selected by ``render_context``.
 
@@ -235,6 +241,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
             project_id=project_id,
             session_id=session_id,
             task_id=task_id,
+            memory_access=memory_access,
         )
         return selected
 
@@ -250,6 +257,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[str, tuple[MemoryEntry, ...], tuple[MemoryTopic, ...]]:
         """Render the always-on index as one bounded Memory Evidence block."""
         snapshot = self.index_snapshot(
@@ -262,6 +270,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
             project_id=project_id,
             session_id=session_id,
             task_id=task_id,
+            memory_access=memory_access,
         )
         if not snapshot.entries:
             return "", (), ()
@@ -296,6 +305,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> dict[MemoryScope, list[MemoryEntry]]:
         if max_entries <= 0 or max_chars <= 0:
             return {}
@@ -311,6 +321,15 @@ class MemoryStoreContextMixin(MemoryStoreBase):
                     project_id=project_id,
                     session_id=session_id,
                     task_id=task_id,
+                )
+                and (
+                    memory_access is None
+                    or memory_access.allows(
+                        memory_id=item.id,
+                        scope=item.scope_value,
+                        memory_type=item.memory_type_value,
+                        sensitivity=item.sensitivity_value,
+                    )
                 )
             ]
             for scope in selected_scopes

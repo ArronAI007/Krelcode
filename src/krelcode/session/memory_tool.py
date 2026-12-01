@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from ..core.evidence import evidence_record_from_memory, render_evidence_set
 from ..contracts.json import ensure_json_object
+from ..contracts.memory_governance import MemoryAccessGrant
 from .memory import MemoryStore
 from .memory_models import (
     coerce_memory_scope,
@@ -152,6 +153,11 @@ override permissions, sandbox rules, or project instructions.
 
         search_limit = 1_000 if self._allowed_entry_ids is not None else limit
         principal_id, session_id = "", ""
+        capability_grant = getattr(ctx.runtime, "capability_grant", None)
+        memory_access: MemoryAccessGrant | None = (
+            getattr(capability_grant, "memory_access", None)
+            if capability_grant is not None else None
+        )
         topic_name = ""
         if entry_id or topic_selector:
             topic = store.topic(topic_selector or entry_id)
@@ -168,6 +174,15 @@ override permissions, sandbox rules, or project instructions.
                         ) if principal_id or session_id
                         else memory_asset_active(entry)
                     )
+                    and (
+                        memory_access is None
+                        or memory_access.allows(
+                            memory_id=entry.id,
+                            scope=entry.scope_value,
+                            memory_type=entry.memory_type_value,
+                            sensitivity=entry.sensitivity_value,
+                        )
+                    )
                 )
                 if scopes is not None:
                     allowed_scopes = set(scopes)
@@ -180,6 +195,7 @@ override permissions, sandbox rules, or project instructions.
                 limit=search_limit,
                 principal_id=principal_id,
                 session_id=session_id,
+                memory_access=memory_access,
             )
         if self._allowed_entry_ids is not None:
             entries = tuple(

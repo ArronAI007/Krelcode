@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import ContextManager, Iterable, Mapping, Optional
 
 from ..core.redact import SecretRedactor
+from ..contracts.memory_governance import MemoryAccessGrant
 from .memory_models import (
     MemoryEntry,
     MemoryIndexSnapshot,
@@ -150,6 +151,7 @@ class MemoryStoreBase:
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> MemoryIndexSnapshot:
         raise NotImplementedError
 

@@ -6,6 +6,7 @@ import shlex
 from typing import Iterable, Optional, Sequence, cast
 
 from ....contracts.application import RiskLevel
+from ....contracts.asset import AssetSensitivity
 from ....contracts.change_admission import (
     AdmissionDecision,
     ChangeApproval,
@@ -158,6 +159,7 @@ def _entry_lines(entries: Iterable[MemoryEntry]) -> list[str]:
         lines.append(
             f"  {entry.id} · {scope.value}/{entry.kind_value}"
             f" · type={entry.memory_type_value}{pinned}"
+            f" · sensitivity={entry.sensitivity_value}"
             f" · {entry.text}")
     return lines
 
@@ -231,7 +233,13 @@ def _parse_add(rest: str) -> tuple[str, MemoryScope, dict[str, str]]:
         raise ValueError
     scope_value = ""
     text_tokens: list[str] = []
-    options = {"memory_type": "", "why": "", "how": "", "topic": ""}
+    options = {
+        "memory_type": "",
+        "why": "",
+        "how": "",
+        "topic": "",
+        "sensitivity": "",
+    }
     index = 0
     while index < len(tokens):
         token = tokens[index]
@@ -248,6 +256,7 @@ def _parse_add(rest: str) -> tuple[str, MemoryScope, dict[str, str]]:
             "--why": "why",
             "--how": "how",
             "--topic": "topic",
+            "--sensitivity": "sensitivity",
         }
         if token in option_aliases and index + 1 < len(tokens):
             options[option_aliases[token]] = tokens[index + 1]
@@ -392,6 +401,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         return _ok(
             f"  [memory] {entry.id}",
             f"  作用域: {entry.scope_value} · 类型: {entry.memory_type_value}"
+            f" · sensitivity: {entry.sensitivity_value}"
             f" · legacy kind: {entry.kind_value}"
             f" · source: {entry.source}"
             + (" · pinned" if entry.pinned else ""),
@@ -443,6 +453,26 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             "  lineage 只记录身份、hash、scope、revision 与 action，不包含记忆正文")
         return _ok(*lines)
 
+    if operation == "access":
+        capability = (
+            getattr(ctx.tool_context.runtime, "capability_grant", None)
+            if ctx.tool_context is not None else None
+        )
+        access = getattr(capability, "memory_access", None)
+        if access is None:
+            return _ok(
+                "  [memory access] 当前 Agent 没有显式 grant；"
+                "使用本地默认 scope/identity 过滤")
+        return _ok(
+            f"  [memory access] grant={access.grant_id}"
+            f" · agent={access.agent_id or '(current)'}"
+            f" · read={str(access.read).lower()}"
+            f" · allow_all={str(access.allow_all).lower()}",
+            f"  scopes={','.join(access.scopes) or '(none)'}"
+            f" · types={','.join(access.memory_types) or '(none)'}"
+            f" · sensitivities={','.join(access.sensitivities) or '(none)'}"
+            f" · ids={len(access.memory_ids)}")
+
     if operation == "add":
         try:
             text, scope, options = _parse_add(rest)
@@ -455,6 +485,10 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 topic=options.get("topic") or "",
                 why=options.get("why") or "",
                 how_to_apply=options.get("how") or "",
+                metadata=(
+                    {"sensitivity": options["sensitivity"]}
+                    if options.get("sensitivity") else None
+                ),
             )
         except (OSError, ValueError) as exc:
             return _ok(
@@ -462,7 +496,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 + (str(exc) if str(exc) else
                    "用法: /memory add <text> [--scope user|project|session] "
                    "[--type user|feedback|project|reference] "
-                   "[--why <原因>] [--how <应用方式>] [--topic <主题>]"))
+                   "[--why <原因>] [--how <应用方式>] [--topic <主题>] "
+                   "[--sensitivity public|internal|confidential|restricted]"))
         sync_memory_fragment(ctx.loop, store)
         await _written(
             ctx, memory_id=entry.id, action="added", scope=entry.scope_value,
@@ -506,6 +541,40 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         )
         return _ok(
             f"  [memory] 已纠正: {corrected.id} · rev {corrected.revision}")
+
+    if operation == "classify":
+        tokens = _parts(rest)
+        if len(tokens) != 2:
+            return _ok(
+                "  用法: /memory classify <id> "
+                "public|internal|confidential|restricted")
+        entry_id, raw_sensitivity = tokens
+        try:
+            sensitivity = AssetSensitivity(raw_sensitivity)
+            existing = _resolve_entry(store, entry_id)
+            updated = store.set_sensitivity(
+                entry_id,
+                sensitivity,
+                scope=existing.scope if existing is not None else None,
+            )
+        except (OSError, ValueError) as exc:
+            return _ok(f"  [memory] 分级失败: {exc}")
+        if updated is None:
+            return _ok(f"  [memory] 未找到: {entry_id}")
+        sync_memory_fragment(ctx.loop, store)
+        await _governance_changed(
+            ctx,
+            memory_id=updated.id,
+            action="classified",
+            scope=updated.scope_value,
+            kind=updated.kind_value,
+            previous_revision=max(1, updated.revision - 1),
+            revision=updated.revision,
+            reason=f"sensitivity={sensitivity.value}",
+        )
+        return _ok(
+            f"  [memory] 已分级: {updated.id}"
+            f" · sensitivity={sensitivity.value}")
 
     if operation in {"revoke", "restore"}:
         tokens = _parts(rest)
@@ -824,7 +893,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             f"  {result.title}")
 
     return _ok(
-        "  用法: /memory [list [scope]|scopes|show|trace|add|correct|"
+        "  用法: /memory [list [scope]|scopes|show|trace|access|add|correct|classify|"
         "remove|forget|revoke|restore|pin|unpin|search|mode|review|"
         "migrate|dream]",
-        "  add 支持 --type user|feedback|project|reference、--why、--how、--topic")
+        "  add 支持 --type、--why、--how、--topic、--sensitivity")

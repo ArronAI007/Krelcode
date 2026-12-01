@@ -91,6 +91,8 @@ from ..contracts.runtime import (
     RuntimeIdentity,
     RuntimeSandboxBinding,
 )
+from ..contracts.isolation import TaskCapabilityGrant
+from ..contracts.memory_governance import narrow_memory_access_grant
 from ..contracts.service_ports import PromptFragmentRegistryPort
 from ..tools.registry import ToolRegistry
 from .builtin_agents import DEFAULT_BUILTIN_SUBAGENT_NAME
@@ -413,6 +415,33 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
                         f"{active.id}；请启用 isolated=true 或缩小 write_paths")
         worktree_path: Optional[Path] = None
         branch: Optional[str] = None
+        parent_capability_grant = parent_runtime.capability_grant
+        child_memory_access = narrow_memory_access_grant(
+            (
+                parent_capability_grant.memory_access
+                if parent_capability_grant is not None else None
+            ),
+            (
+                definition_obj.memory_access
+                if definition_obj is not None else None
+            ),
+        )
+        child_capability_grant = (
+            replace(
+                parent_capability_grant,
+                memory_access=child_memory_access,
+            )
+            if parent_capability_grant is not None
+            else TaskCapabilityGrant(
+                grant_id="",
+                task_id=parent_runtime.turn_id or f"subagent-{agent_id}",
+                tenant_id=str(
+                    getattr(self.tool_context.principal, "tenant_id", "") or ""),
+                memory_access=child_memory_access,
+            )
+            if child_memory_access is not None
+            else None
+        )
         child_runtime = replace(
             parent_runtime,
             run_mode=RunMode.SUBAGENT,
@@ -429,6 +458,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
                 else parent_runtime.mcp_health_known
             ),
             mcp_allowlist=effective_mcp_allowlist,
+            capability_grant=child_capability_grant,
         )
         tool_context = replace(
             self.tool_context,

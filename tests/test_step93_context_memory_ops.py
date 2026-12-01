@@ -282,6 +282,31 @@ def test_memory_trace_is_content_free_and_links_write_to_scope(tmp_path):
     assert "private memory body" not in trace
 
 
+def test_memory_sensitivity_can_be_set_and_reclassified(tmp_path):
+    loop = make_loop(tmp_path)
+    controller = SessionController(loop, workspace_root=tmp_path)
+
+    added = asyncio.run(controller.execute_command(
+        "/memory add restricted detail --scope project "
+        "--sensitivity restricted"))
+    assert "已写入" in added.output[0]
+    entry = loop.memory_store.list(scopes=(MemoryScope.PROJECT,))[0]
+    assert entry.sensitivity_value == "restricted"
+
+    shown = "\n".join(asyncio.run(controller.execute_command(
+        f"/memory show {entry.id}")).output)
+    assert "sensitivity: restricted" in shown
+
+    classified = asyncio.run(controller.execute_command(
+        f"/memory classify {entry.id} internal"))
+    assert "已分级" in classified.output[0]
+    updated = next(
+        item for item in loop.memory_store.list(limit=0)
+        if item.id == entry.id
+    )
+    assert updated.sensitivity_value == "internal"
+
+
 def test_memory_correct_revoke_restore_and_forget_emit_governance_events(
     tmp_path,
 ):

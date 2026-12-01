@@ -61,6 +61,8 @@ from .memory_models import (
     validate_memory_structure,
 )
 from .memory_lifecycle_contract import lifecycle_readable
+from ..contracts.asset import AssetSensitivity
+from ..contracts.memory_governance import MemoryAccessGrant
 from .memory_utils import (
     memory_digest,
     normalize_memory_text,
@@ -661,6 +663,41 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             ), expected_revision=expected_revision)
         return None
 
+    def set_sensitivity(
+        self,
+        entry_id: str,
+        sensitivity: AssetSensitivity | str,
+        *,
+        scope: Optional[MemoryScope | str] = None,
+        expected_revision: Optional[int] = None,
+    ) -> Optional[MemoryEntry]:
+        normalized = AssetSensitivity(sensitivity)
+        selected = (
+            (coerce_memory_scope(scope),)
+            if scope is not None else MEMORY_SCOPE_ORDER)
+        for current_scope in selected:
+            entry = next(
+                (item for item in self._load_scope(current_scope)
+                 if item.id == entry_id),
+                None,
+            )
+            if entry is None:
+                continue
+            asset = (
+                replace(entry.asset, sensitivity=normalized)
+                if entry.asset is not None else None
+            )
+            metadata = self._sanitize_metadata({
+                **dict(entry.metadata),
+                "sensitivity": normalized.value,
+            })
+            return self._replace_entry(replace(
+                entry,
+                asset=asset,
+                metadata=metadata if isinstance(metadata, dict) else {},
+            ), expected_revision=expected_revision)
+        return None
+
     def revalidate_entry(
         self,
         entry_id: str,
@@ -820,6 +857,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         session_id: str = "",
         task_id: str = "",
         now: float | None = None,
+        memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[MemoryEntry, ...]:
         return tuple(
             hit.entry for hit in self.search_explained(
@@ -836,6 +874,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 session_id=session_id,
                 task_id=task_id,
                 now=now,
+                memory_access=memory_access,
             )
         )
 
@@ -855,6 +894,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         session_id: str = "",
         task_id: str = "",
         now: float | None = None,
+        memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[MemorySearchHit, ...]:
         """Return ranked memory with an explicit score breakdown."""
         selected_scopes = self._coerce_scopes(scopes)
@@ -898,6 +938,15 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                     session_id=session_id,
                     task_id=task_id,
                 ) if identity_filter else memory_asset_active(entry)
+            )
+            and (
+                memory_access is None
+                or memory_access.allows(
+                    memory_id=entry.id,
+                    scope=entry.scope_value,
+                    memory_type=entry.memory_type_value,
+                    sensitivity=entry.sensitivity_value,
+                )
             )
         )
         if self.revalidate_on_search:

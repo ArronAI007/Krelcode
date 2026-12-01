@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Optional, Tuple
 
 from ...contracts.runtime import RuntimeIdentity
+from ...contracts.memory_governance import MemoryAccessGrant
 from ...core.messages import Message
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ class ContextRequest:
     project_id: str = ""
     session_id: str = ""
     task_id: str = ""
+    memory_access: Optional[MemoryAccessGrant] = None
 
 
 def resolve_runtime_identity(value: object) -> RuntimeIdentity:

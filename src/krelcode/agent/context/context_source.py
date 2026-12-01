@@ -28,6 +28,7 @@ from krelcode.agent.rules import RuleBundle, RuleLayer, RuleLoader, RuleScope, e
 from krelcode.core.tokens import estimate_text_tokens
 from krelcode.contracts.agent import DeliverableKind, InputKind
 from krelcode.contracts.agent_authority import ApprovalDecision
+from krelcode.contracts.memory_governance import MemoryAccessGrant
 from krelcode.contracts.knowledge import (
     KnowledgeRetrieverPort,
 )
@@ -78,6 +79,7 @@ class _MemoryStorePort(Protocol):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[str, Sequence[_MemoryViewItem], Sequence[_MemoryTopic]]: ...
 
 
@@ -549,6 +551,7 @@ class MemoryContextSource:
             project_id=request.project_id or str(request.workspace_root),
             session_id=request.session_id,
             task_id=request.task_id,
+            memory_access=request.memory_access,
         )
         if not content:
             return ()

@@ -619,6 +619,14 @@ class MemoryEntry:
         return coerce_memory_type(self.memory_type).value
 
     @property
+    def sensitivity_value(self) -> str:
+        return AssetSensitivity(
+            self.asset.sensitivity
+            if self.asset is not None
+            else self.metadata.get("sensitivity", "internal")
+        ).value
+
+    @property
     def is_structured(self) -> bool:
         memory_type = coerce_memory_type(self.memory_type)
         return (

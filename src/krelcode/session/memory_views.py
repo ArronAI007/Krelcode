@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Iterable, Optional
 
+from ..contracts.memory_governance import MemoryAccessGrant
 from .memory_base import MemoryStoreBase
 from .memory_models import (
     MAX_INDEX_CHARS,
@@ -34,6 +35,7 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> tuple[MemoryTopic, ...]:
         """Group entries into bounded, generated topic documents."""
         selected_scopes = self._coerce_scopes(scopes)
@@ -48,6 +50,15 @@ class MemoryStoreViewMixin(MemoryStoreBase):
                 project_id=project_id,
                 session_id=session_id,
                 task_id=task_id,
+            )
+            and (
+                memory_access is None
+                or memory_access.allows(
+                    memory_id=entry.id,
+                    scope=entry.scope_value,
+                    memory_type=entry.memory_type_value,
+                    sensitivity=entry.sensitivity_value,
+                )
             )
         ]
         grouped: dict[tuple[str, str, str], list[MemoryEntry]] = defaultdict(list)
@@ -109,6 +120,7 @@ class MemoryStoreViewMixin(MemoryStoreBase):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        memory_access: MemoryAccessGrant | None = None,
     ) -> MemoryIndexSnapshot:
         """Render the bounded always-on index without embedding topic bodies."""
         all_topics = self.memory_topics(
@@ -119,6 +131,7 @@ class MemoryStoreViewMixin(MemoryStoreBase):
             project_id=project_id,
             session_id=session_id,
             task_id=task_id,
+            memory_access=memory_access,
         )
         limit = max(0, min(int(max_entries), MAX_INDEX_ENTRIES))
         char_limit = max(0, min(int(max_chars), MAX_INDEX_CHARS))

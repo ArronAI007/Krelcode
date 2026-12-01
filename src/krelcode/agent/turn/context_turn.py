@@ -580,6 +580,12 @@ class ContextTurnCoordinator:
             principal=resolved_principal,
             project_id=str(deps.workspace_root),
             session_id=deps.tool_context.runtime.session_id or "",
+            task_id=deps.tool_context.runtime.turn_id or "",
+            memory_access=(
+                deps.tool_context.runtime.capability_grant.memory_access
+                if deps.tool_context.runtime.capability_grant is not None
+                else None
+            ),
         )
         reminder_selection = self.select_turn_reminders()
         prompt_plan = await deps.prompt_assembler.assemble(

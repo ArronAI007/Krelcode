@@ -14,8 +14,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
+from ..contracts.memory_governance import MemoryAccessGrant
 from ..safety.runtime import parse_permission_mode
 from ..skills.parser import SkillParseError, parse_skill_document, split_allowed_tools
 
@@ -37,6 +38,7 @@ class AgentDefinition:
     permission_mode: str = ""
     mcp_servers: Optional[Tuple[str, ...]] = None
     inherit_project_rules: bool = True
+    memory_access: MemoryAccessGrant | None = None
 
     def system_prompt_with_base(self, base: str) -> str:
         tools = ", ".join(self.allowed_tools) if self.allowed_tools else "（继承默认工具池）"
@@ -48,6 +50,16 @@ class AgentDefinition:
         if self.mcp_servers is not None:
             mcp = ", ".join(self.mcp_servers) if self.mcp_servers else "（无）"
             runtime.append(f"MCP servers: {mcp}")
+        if self.memory_access is not None:
+            access = self.memory_access
+            runtime.append(
+                "Memory access: "
+                f"read={str(access.read).lower()}, "
+                f"scopes={','.join(access.scopes) or 'none'}, "
+                f"types={','.join(access.memory_types) or 'none'}, "
+                f"sensitivities={','.join(access.sensitivities) or 'none'}, "
+                f"ids={len(access.memory_ids)}"
+            )
         if not self.inherit_project_rules:
             runtime.append("Project/user instruction files: omitted")
         runtime_text = ("\n" + "\n".join(runtime)) if runtime else ""
@@ -228,6 +240,29 @@ class AgentDefinitionManager:
             mcp_servers = ("*",)
         else:
             mcp_servers = split_allowed_tools(raw_mcp)
+        raw_memory_access = metadata.get(
+            "memory-access", metadata.get("memory_access"))
+        if isinstance(raw_memory_access, Mapping):
+            memory_access = MemoryAccessGrant.from_mapping(raw_memory_access)
+        elif any(metadata.get(name) not in (None, "") for name in (
+            "memory-scopes",
+            "memory-types",
+            "memory-sensitivities",
+            "memory-ids",
+            "memory-read",
+        )):
+            memory_access = MemoryAccessGrant(
+                read=_frontmatter_bool(
+                    metadata.get("memory-read"), default=True),
+                scopes=split_allowed_tools(metadata.get("memory-scopes")),
+                memory_types=split_allowed_tools(
+                    metadata.get("memory-types")),
+                sensitivities=split_allowed_tools(
+                    metadata.get("memory-sensitivities")),
+                memory_ids=split_allowed_tools(metadata.get("memory-ids")),
+            )
+        else:
+            memory_access = None
         inherit_project_rules = _frontmatter_bool(
             metadata.get(
                 "inherit-project-rules",
@@ -256,6 +291,7 @@ class AgentDefinitionManager:
             permission_mode=permission_mode,
             mcp_servers=mcp_servers,
             inherit_project_rules=inherit_project_rules,
+            memory_access=memory_access,
         )
 
     def get(self, name: str) -> AgentDefinition:

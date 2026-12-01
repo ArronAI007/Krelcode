@@ -246,10 +246,13 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory scopes
 /memory show <id>
 /memory trace <memory-id|candidate-id>
+/memory access
 /memory add <text> [--scope user|project|session]
              [--type user|feedback|project|reference]
              [--why <原因>] [--how <应用方式>] [--topic <主题>]
+             [--sensitivity public|internal|confidential|restricted]
 /memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]
+/memory classify <id> <public|internal|confidential|restricted>
 /memory add <user|project|session> <text>       # 旧语法仍兼容
 /memory search <query> [--scope <scope>]
 /memory pin <id>
@@ -269,6 +272,13 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 scope、kind、revision、principal、request hash 和 action，不包含记忆正文；candidate
 事件可通过接受时写入的 bridge 自动关联到最终 memory ID。lineage 文件权限目标为
 `0600`，边界为最近 20,000 条记录。
+
+Memory `AssetEnvelope.sensitivity` 现在参与真实召回过滤。无显式
+`MemoryAccessGrant` 时保留本地默认的 scope/identity 规则；存在 capability grant
+时，`scopes/memory_types/sensitivities/memory_ids` 都是 fail-closed 允许列表。
+Agent Definition 可用 `memory-read`、`memory-scopes`、`memory-types`、
+`memory-sensitivities`、`memory-ids` 声明更窄的读取范围。子代理 grant 必须被父级
+包含，不能扩大 scope、type、sensitivity 或 ID 集合。
 
 `add` 默认写入 `project`、语义类型 `reference`。ID 可填写完整值或唯一后缀；`show`、`pin`、`unpin`、
 `forget` 和 `remove` 都支持唯一后缀。`search` 只检索已审核的 MemoryEntry，不搜索待审核

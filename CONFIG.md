@@ -185,7 +185,9 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/memory scopes` | 显示各作用域条数与存储路径 |
 | `/memory show <id>` | 查看作用域、类型、source、时间、tag、token 与完整内容；ID 支持唯一后缀 |
 | `/memory trace <memory-id\|candidate-id>` | 内容无关地查看候选、写入、召回注入、固定及生命周期 lineage；不输出记忆正文 |
+| `/memory access` | 查看当前 Agent 的 Memory capability grant；无显式 grant 时显示本地默认过滤 |
 | `/memory add <text> [--scope user\|project\|session] [--type user\|feedback\|project\|reference] [--why <原因>] [--how <应用方式>] [--topic <主题>]` | 写入指定作用域，缺省 project/reference；feedback/project 强制 Why/How；兼容 `/memory add <scope> <text>` |
+| `/memory classify <id> <public\|internal\|confidential\|restricted>` | 修改敏感级别并生成新 revision；后续召回立即使用新级别过滤 |
 | `/memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]` | 原子纠正正文并生成新 revision；纠正原因进入内容无关治理事件 |
 | `/memory remove <id>` · `/memory forget <id>` | 删除指定记忆并重建 memory Fragment；两者语义相同 |
 | `/memory revoke <id> [reason]` · `/memory restore <id>` | 撤回/恢复 Memory 读取；撤权后立即从检索与 Prompt 注入中排除 |
@@ -1127,6 +1129,11 @@ allowed-tools: [read_file, grep, glob, repo_map]
 model: openai/deepseek-flash    # 可选；provider/model 或沿用父 provider 的 model
 permission-mode: read-only      # default / plan / read-only / auto-approve
 mcp-servers: [github, docs]     # 省略=继承全部；*=全部；[]=不使用 MCP
+memory-read: true       # false=拒绝该 Agent 读取 Memory
+memory-scopes: [project]       # user / project / session
+memory-types: [project, feedback]
+memory-sensitivities: [internal]
+memory-ids: []          # 非空时只允许这些精确 memory ID
 inherit-project-rules: false    # 可选；false=跳过 user/project/directory 规则
 fork-context: true     # 可选；默认 false；只记录血缘，不复制父完整 history
 isolated: false        # 可选；true=独立 git worktree
@@ -1140,6 +1147,9 @@ MCP 服务器会让该定义在 spawn 时 fail-closed。`model` 只影响该子�
 共同生效。Definition frontmatter/正文属于用户显式配置，但不会绕过审批、Sandbox、
 只读模式或子代理防递归边界。`inherit-project-rules: false`（别名
 `omit-project-rules: true`）跳过用户、项目与目录规则，但 Managed 安全策略仍然加载。
+Memory grant 同样只能缩小父级：`memory-scopes/types/sensitivities/ids` 是 fail-closed
+允许列表，子代理不能取消父级限制或扩大到更敏感的数据。Prompt Memory 注入与
+`memory_search` 共用该 grant。
 单个坏定义只记录 issue，不阻断主 Agent。
 
 内置 Agent Definition（用户/项目同名文件可覆盖）：

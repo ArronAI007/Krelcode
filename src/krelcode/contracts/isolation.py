@@ -11,6 +11,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
+from .memory_governance import MemoryAccessGrant
+
 
 class IsolationBackendKind(str, Enum):
     STATIC = "static"
@@ -360,6 +362,7 @@ class TaskCapabilityGrant:
     devices: tuple[str, ...] = ()
     read_roots: tuple[str, ...] = ()
     write_roots: tuple[str, ...] = ()
+    memory_access: MemoryAccessGrant | None = None
     require_network_enforcement: bool = False
     require_domain_acl_enforcement: bool = False
     require_secret_isolation: bool = False
@@ -393,6 +396,12 @@ class TaskCapabilityGrant:
         ):
             object.__setattr__(
                 self, name, bool(getattr(self, name)))
+        if isinstance(self.memory_access, Mapping):
+            object.__setattr__(
+                self,
+                "memory_access",
+                MemoryAccessGrant.from_mapping(self.memory_access),
+            )
         object.__setattr__(
             self, "issued_at", max(0.0, float(self.issued_at)))
         object.__setattr__(
@@ -421,6 +430,9 @@ class TaskCapabilityGrant:
             "devices": list(self.devices),
             "read_roots": list(self.read_roots),
             "write_roots": list(self.write_roots),
+            "memory_access": (
+                self.memory_access.to_dict()
+                if self.memory_access is not None else None),
             "require_network_enforcement": (
                 self.require_network_enforcement),
             "require_domain_acl_enforcement": (
@@ -449,6 +461,11 @@ class TaskCapabilityGrant:
             devices=_strings(raw.get("devices")),
             read_roots=_strings(raw.get("read_roots")),
             write_roots=_strings(raw.get("write_roots")),
+            memory_access=(
+                MemoryAccessGrant.from_mapping(
+                    raw["memory_access"])  # type: ignore[arg-type]
+                if isinstance(raw.get("memory_access"), Mapping) else None
+            ),
             require_network_enforcement=bool(
                 raw.get("require_network_enforcement", False)),
             require_domain_acl_enforcement=bool(

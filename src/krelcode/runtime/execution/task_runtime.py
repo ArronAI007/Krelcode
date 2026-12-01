@@ -61,6 +61,7 @@ from krelcode.contracts.architecture import (
     ResourceRef,
 )
 from krelcode.contracts.isolation import TaskCapabilityGrant
+from krelcode.contracts.memory_governance import MemoryAccessGrant
 from krelcode.contracts.state_objects import (
     CrossStoreCommitPlan,
     StateConsistencyClass,
@@ -3378,6 +3379,11 @@ def _capability_grant_for_task(
         required_features, (list, tuple, set, frozenset)
     ) else set()
     devices = contract.metadata.get("required_devices", ())
+    raw_memory_access = contract.metadata.get("memory_access")
+    memory_access = (
+        MemoryAccessGrant.from_mapping(raw_memory_access)
+        if isinstance(raw_memory_access, Mapping) else None
+    )
     return TaskCapabilityGrant(
         grant_id="",
         task_id=task_id,
@@ -3420,6 +3426,7 @@ def _capability_grant_for_task(
         ),
         require_minimum_isolation=str(
             contract.metadata.get("minimum_isolation") or ""),
+        memory_access=memory_access,
     )
 
 
