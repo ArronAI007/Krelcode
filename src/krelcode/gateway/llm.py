@@ -57,6 +57,19 @@ from krelcode.llm.error_policy import (
     classify_llm_error as _classify_llm_error,
 )
 from krelcode.llm.retry import RetryingProvider
+from krelcode.llm.streaming import (
+    ContentAccumulator,
+    ContentRetentionPolicy,
+    LLMStreamTruncatedError,
+    SSEParseLimits,
+    StreamDeadlineExceeded,
+    StreamIdleTimeout,
+    StreamRetentionStats,
+    StreamTermination,
+    StreamTimingEvent,
+    StreamTimingPhase,
+    controlled_stream,
+)
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .llm_support import (
     adapter_version as _adapter_version,
@@ -124,6 +137,8 @@ class LLMGateway:
         retry_base_delay_seconds: float = 0.5,
         retry_max_delay_seconds: float = 8.0,
         max_retry_after_seconds: float = 120.0,
+        sse_parse_limits: Optional[SSEParseLimits] = None,
+        content_retention_policy: Optional[ContentRetentionPolicy] = None,
         clock: Optional[Callable[[], float]] = None,
         sleep: Optional[Callable[[float], Awaitable[None]]] = None,
     ) -> None:
@@ -192,6 +207,9 @@ class LLMGateway:
         )
         self.max_retry_after_seconds = max(
             0.0, float(max_retry_after_seconds))
+        self.sse_parse_limits = sse_parse_limits or SSEParseLimits()
+        self.content_retention_policy = (
+            content_retention_policy or ContentRetentionPolicy())
         self._clock = clock or time.time
         self._sleep = sleep or asyncio.sleep
         self.context = context or GatewayContext(
@@ -235,7 +253,7 @@ class LLMGateway:
         self.context = context
 
     def route(self, request: LLMGatewayRequest) -> LLMGatewayRoute:
-        signal_at = time.monotonic()
+        signal_at = self._now()
         alias = (
             self.model_aliases.get(request.model)
             if request.model and not request.provider else None
@@ -580,7 +598,7 @@ class LLMGateway:
         route_signal_at = (
             model_route.signal_at
             if model_route is not None and model_route.signal_at > 0
-            else time.monotonic()
+            else self._now()
         )
         health_signal = getattr(self.health, "routing_signal_at", None)
         health_signal_at = 0.0
@@ -953,6 +971,17 @@ class LLMGateway:
         value = self._clock()
         return float(value)
 
+    def _empty_retention(self) -> StreamRetentionStats:
+        return StreamRetentionStats(
+            mode=self._enum_value(self.content_retention_policy.mode),
+            content_bytes_seen=0,
+            retained_content_bytes=0,
+            audit_bytes_seen=0,
+            retained_audit_bytes=0,
+            peak_buffer_bytes=0,
+            event_count=0,
+        )
+
     @staticmethod
     def _enum_value(value: object) -> str:
         return str(getattr(value, "value", value))
@@ -1019,7 +1048,13 @@ class LLMGateway:
                 {"provider": route.provider_name, "model": route.model},
             )
             raise LLMGatewayDenied(reserved.reason or "LLM 配额拒绝")
-        started_at = time.monotonic()
+        started_at = self._now()
+        response_headers_at = 0.0
+        first_byte_at = 0.0
+        first_generation_at = 0.0
+        normal_finished_at = 0.0
+        termination = ""
+        retention = self._empty_retention()
         usage: dict[str, int] = {}
         last_event_at = started_at
         first_event_at = 0.0
@@ -1108,8 +1143,8 @@ class LLMGateway:
                         adapter_version=_adapter_version(provider),
                         usage_source="missing",
                         outcome="denied",
-                        started_at=time.monotonic(),
-                        finished_at=time.monotonic(),
+                        started_at=self._now(),
+                        finished_at=self._now(),
                         error_type="QuotaDenied",
                         settlement_status="denied",
                         logical_model=routing.endpoint.logical_model,
@@ -1134,7 +1169,7 @@ class LLMGateway:
                 attempt_reservation_id = str(
                     admitted.metadata.get("reservation_id") or "")
                 emitted = False
-                attempt_started_at = time.monotonic()
+                attempt_started_at = self._now()
                 attempt_first_event_at = 0.0
                 attempt_first_token_at = 0.0
                 attempt_max_idle_ms = 0.0
@@ -1149,6 +1184,14 @@ class LLMGateway:
                 attempt_settlement_status = ""
                 attempt_input_tokens = 0
                 attempt_output_tokens = 0
+                attempt_response_headers_at = 0.0
+                attempt_first_byte_at = 0.0
+                attempt_first_generation_at = 0.0
+                attempt_normal_finished_at = 0.0
+                attempt_termination = ""
+                attempt_retention = self._empty_retention()
+                attempt_observed_retention = ContentAccumulator(
+                    self.content_retention_policy)
                 recovery: Optional[LLMRecoveryDecision] = None
                 try:
                     stream_call = (
@@ -1158,45 +1201,97 @@ class LLMGateway:
                             provider.stream, "evidence")
                         else provider.stream(messages, tools)
                     )
-                    async for event in _with_idle_timeout(
-                        stream_call,
+                    event_stream = _with_idle_timeout(
+                        controlled_stream(
+                            stream_call,
+                            deadline_at=budget.deadline_at,
+                            sse_limits=self.sse_parse_limits,
+                            retention=self.content_retention_policy,
+                        ),
                         self.stream_idle_timeout_seconds,
                         deadline_at=budget.deadline_at,
-                    ):
-                        observed_at = time.monotonic()
-                        gap_ms = max(
-                            0.0, (observed_at - last_event_at) * 1000.0,
-                        )
-                        attempt_gap_ms = max(
-                            0.0,
-                            (observed_at - (
-                                attempt_started_at
-                                if not attempt_first_event_at
-                                else last_event_at
-                            )) * 1000.0,
-                        )
-                        max_idle_ms = max(max_idle_ms, gap_ms)
-                        attempt_max_idle_ms = max(
-                            attempt_max_idle_ms, attempt_gap_ms)
-                        last_event_at = observed_at
-                        if not first_event_at:
-                            first_event_at = observed_at
-                        if not first_token_at and _is_first_token(event):
-                            first_token_at = observed_at
-                        if not attempt_first_event_at:
-                            attempt_first_event_at = observed_at
-                        if (
-                            not attempt_first_token_at
-                            and _is_first_token(event)
-                        ):
-                            attempt_first_token_at = observed_at
-                        emitted = True
-                        emitted_any = True
-                        if isinstance(event, StreamFinished):
-                            attempt_saw_finished = True
-                            attempt_usage = dict(event.usage)
-                        yield event
+                    )
+                    async for event in event_stream:
+                            if isinstance(event, StreamTimingEvent):
+                                if event.phase is (
+                                    StreamTimingPhase.RESPONSE_HEADERS
+                                ):
+                                    attempt_response_headers_at = event.at
+                                    if not response_headers_at:
+                                        response_headers_at = event.at
+                                elif event.phase is StreamTimingPhase.FIRST_BYTE:
+                                    attempt_first_byte_at = event.at
+                                    if not first_byte_at:
+                                        first_byte_at = event.at
+                                continue
+                            observed_at = self._now()
+                            gap_ms = max(
+                                0.0,
+                                (observed_at - last_event_at) * 1000.0,
+                            )
+                            attempt_gap_ms = max(
+                                0.0,
+                                (observed_at - (
+                                    attempt_started_at
+                                    if not attempt_first_event_at
+                                    else last_event_at
+                                )) * 1000.0,
+                            )
+                            max_idle_ms = max(max_idle_ms, gap_ms)
+                            attempt_max_idle_ms = max(
+                                attempt_max_idle_ms, attempt_gap_ms)
+                            last_event_at = observed_at
+                            if not first_event_at:
+                                first_event_at = observed_at
+                            if not first_token_at and _is_first_token(event):
+                                first_token_at = observed_at
+                            if (
+                                not attempt_first_token_at
+                                and _is_first_token(event)
+                            ):
+                                attempt_first_token_at = observed_at
+                            if (
+                                not attempt_first_generation_at
+                                and _is_first_token(event)
+                            ):
+                                attempt_first_generation_at = observed_at
+                                if not first_generation_at:
+                                    first_generation_at = observed_at
+                            if not attempt_first_event_at:
+                                attempt_first_event_at = observed_at
+                            if hasattr(event, "text"):
+                                attempt_observed_retention.add_text(
+                                    str(getattr(event, "text") or ""))
+                            emitted = True
+                            emitted_any = True
+                            if isinstance(event, StreamFinished):
+                                attempt_saw_finished = True
+                                attempt_normal_finished_at = self._now()
+                                normal_finished_at = (
+                                    attempt_normal_finished_at)
+                                attempt_usage = dict(event.usage)
+                                attempt_termination = self._enum_value(
+                                    event.termination)
+                                attempt_retention = (
+                                    event.retention
+                                    if (
+                                        event.retention.event_count > 0
+                                        or event.retention.content_bytes_seen > 0
+                                        or event.retention.audit_bytes_seen > 0
+                                    )
+                                    else attempt_observed_retention.stats()
+                                )
+                                termination = attempt_termination
+                                retention = attempt_retention
+                            yield event
                     attempt_outcome = "completed"
+                    if not attempt_normal_finished_at:
+                        attempt_normal_finished_at = self._now()
+                        normal_finished_at = attempt_normal_finished_at
+                    if not attempt_termination:
+                        attempt_termination = (
+                            StreamTermination.COMPLETED.value)
+                        termination = attempt_termination
                     attempt_input_tokens = int(attempt_usage.get(
                         "input_tokens",
                         request.estimated_input_tokens,
@@ -1219,7 +1314,7 @@ class LLMGateway:
                     usage_source = attempt_usage_source
                     settlement_status = attempt_settlement_status
                     outcome = "completed"
-                    attempt_finished_at = time.monotonic()
+                    attempt_finished_at = self._now()
                     if self.health is not None:
                         self.health.record_success(
                             provider_name,
@@ -1253,6 +1348,28 @@ class LLMGateway:
                         },
                     )
                     return
+                except (GeneratorExit, asyncio.CancelledError):
+                    attempt_outcome = "cancelled"
+                    attempt_error_type = "Cancelled"
+                    attempt_termination = StreamTermination.CANCELLED.value
+                    termination = attempt_termination
+                    attempt_execution_uncertain = True
+                    attempt_usage_source = "estimated"
+                    attempt_input_tokens = request.estimated_input_tokens
+                    attempt_output_tokens = 0
+                    attempt_retention = (
+                        attempt_observed_retention.stats())
+                    retention = attempt_retention
+                    attempt_settlement_status = self._settle_attempt(
+                        attempt_reservation_id,
+                        tokens=(
+                            attempt_input_tokens
+                            + request.estimated_output_tokens
+                        ),
+                        cost_usd=request.estimated_cost_usd,
+                        usage_known=False,
+                    )
+                    raise
                 except LLMGatewayBudgetExhausted as exc:
                     classification = exc.classification
                     attempt_outcome = "error"
@@ -1271,6 +1388,20 @@ class LLMGateway:
                 except Exception as exc:
                     classification = _classify_llm_error(
                         exc, committed=emitted)
+                    if isinstance(exc, StreamIdleTimeout):
+                        attempt_termination = (
+                            StreamTermination.IDLE_TIMEOUT.value)
+                    elif isinstance(exc, StreamDeadlineExceeded):
+                        attempt_termination = (
+                            StreamTermination.DEADLINE_EXCEEDED.value)
+                    elif isinstance(exc, LLMStreamTruncatedError):
+                        attempt_termination = (
+                            StreamTermination
+                            .TRANSPORT_EOF_WITHOUT_TERMINAL.value)
+                    attempt_retention = (
+                        attempt_observed_retention.stats())
+                    retention = attempt_retention
+                    termination = attempt_termination
                     attempt_error_kind = self._enum_value(
                         classification.kind)
                     attempt_outcome = "error"
@@ -1385,7 +1516,7 @@ class LLMGateway:
                                 recovery.classification) from exc
                         raise
                 finally:
-                    attempt_finished_at = time.monotonic()
+                    attempt_finished_at = self._now()
                     self._record_attempt(GatewayAttemptMetrics(
                         correlation=resolved_context.correlation(),
                         request_reservation_id=request_reservation_id,
@@ -1433,6 +1564,29 @@ class LLMGateway:
                         attempts_remaining=budget.attempts_remaining,
                         cost_remaining_usd=budget.cost_remaining_usd,
                         deadline_at=budget.deadline_at,
+                        request_started_at=attempt_started_at,
+                        response_headers_at=attempt_response_headers_at,
+                        first_byte_at=attempt_first_byte_at,
+                        first_generation_at=(
+                            attempt_first_generation_at),
+                        normal_finished_at=(
+                            attempt_normal_finished_at),
+                        termination=attempt_termination,
+                        retention_mode=attempt_retention.mode,
+                        content_bytes_seen=(
+                            attempt_retention.content_bytes_seen),
+                        retained_content_bytes=(
+                            attempt_retention.retained_content_bytes),
+                        audit_bytes_seen=(
+                            attempt_retention.audit_bytes_seen),
+                        retained_audit_bytes=(
+                            attempt_retention.retained_audit_bytes),
+                        peak_buffer_bytes=(
+                            attempt_retention.peak_buffer_bytes),
+                        content_truncated=(
+                            attempt_retention.content_truncated),
+                        audit_truncated=(
+                            attempt_retention.audit_truncated),
                     ))
                 if recovery is None or recovery.action is (
                     LLMRecoveryAction.FAIL
@@ -1467,12 +1621,12 @@ class LLMGateway:
             error_type = type(exc).__name__
             raise
         finally:
-            finished_at = time.monotonic()
+            finished_at = self._now()
             input_tokens = int(
                 usage.get("input_tokens", 0)
             )
             output_tokens = int(usage.get("output_tokens", 0))
-            if outcome == "completed" and usage_source == "estimated":
+            if usage_source != "provider" and input_tokens == 0:
                 input_tokens = max(
                     input_tokens, request.estimated_input_tokens)
             self.metrics.record_stream(GatewayStreamMetrics(
@@ -1498,6 +1652,17 @@ class LLMGateway:
                 reservation_id=attempt_reservation_id,
                 request_reservation_id=request_reservation_id,
                 attempt_ids=tuple(attempt_ids),
+                request_started_at=started_at,
+                response_headers_at=response_headers_at,
+                first_byte_at=first_byte_at,
+                first_generation_at=first_generation_at,
+                normal_finished_at=normal_finished_at,
+                termination=termination,
+                retention_mode=retention.mode,
+                content_bytes_seen=retention.content_bytes_seen,
+                retained_content_bytes=retention.retained_content_bytes,
+                peak_buffer_bytes=retention.peak_buffer_bytes,
+                content_truncated=retention.content_truncated,
             ))
             self._settle_request(
                 resolved_context,
@@ -1671,7 +1836,13 @@ class LLMGateway:
             )
             raise LLMGatewayDenied(
                 "没有满足 capability/health 的 prepared provider")
-        started_at = time.monotonic()
+        started_at = self._now()
+        response_headers_at = 0.0
+        first_byte_at = 0.0
+        first_generation_at = 0.0
+        normal_finished_at = 0.0
+        termination = ""
+        retention = self._empty_retention()
         last_event_at = started_at
         first_event_at = 0.0
         first_token_at = 0.0
@@ -1751,8 +1922,8 @@ class LLMGateway:
                         adapter_version=_adapter_version(provider),
                         usage_source="missing",
                         outcome="denied",
-                        started_at=time.monotonic(),
-                        finished_at=time.monotonic(),
+                        started_at=self._now(),
+                        finished_at=self._now(),
                         error_type="QuotaDenied",
                         settlement_status="denied",
                         logical_model=routing.endpoint.logical_model,
@@ -1778,7 +1949,7 @@ class LLMGateway:
                 attempt_reservation_id = str(
                     admitted.metadata.get("reservation_id") or "")
                 emitted = False
-                attempt_started_at = time.monotonic()
+                attempt_started_at = self._now()
                 attempt_first_event_at = 0.0
                 attempt_first_token_at = 0.0
                 attempt_max_idle_ms = 0.0
@@ -1793,46 +1964,107 @@ class LLMGateway:
                 attempt_settlement_status = ""
                 attempt_input_tokens = 0
                 attempt_output_tokens = 0
+                attempt_response_headers_at = 0.0
+                attempt_first_byte_at = 0.0
+                attempt_first_generation_at = 0.0
+                attempt_normal_finished_at = 0.0
+                attempt_termination = ""
+                attempt_retention = self._empty_retention()
+                attempt_observed_retention = ContentAccumulator(
+                    self.content_retention_policy)
                 recovery: Optional[LLMRecoveryDecision] = None
                 try:
-                    async for event in _with_idle_timeout(
-                        stream_prepared(candidate),
+                    event_stream = _with_idle_timeout(
+                        controlled_stream(
+                            stream_prepared(candidate),
+                            deadline_at=budget.deadline_at,
+                            sse_limits=self.sse_parse_limits,
+                            retention=self.content_retention_policy,
+                        ),
                         self.stream_idle_timeout_seconds,
                         deadline_at=budget.deadline_at,
-                    ):
-                        observed_at = time.monotonic()
-                        gap_ms = max(
-                            0.0, (observed_at - last_event_at) * 1000.0)
-                        attempt_gap_ms = max(
-                            0.0,
-                            (observed_at - (
-                                attempt_started_at
-                                if not attempt_first_event_at
-                                else last_event_at
-                            )) * 1000.0,
-                        )
-                        max_idle_ms = max(max_idle_ms, gap_ms)
-                        attempt_max_idle_ms = max(
-                            attempt_max_idle_ms, attempt_gap_ms)
-                        last_event_at = observed_at
-                        if not first_event_at:
-                            first_event_at = observed_at
-                        if not first_token_at and _is_first_token(event):
-                            first_token_at = observed_at
-                        if not attempt_first_event_at:
-                            attempt_first_event_at = observed_at
-                        if (
-                            not attempt_first_token_at
-                            and _is_first_token(event)
-                        ):
-                            attempt_first_token_at = observed_at
-                        emitted = True
-                        emitted_any = True
-                        if isinstance(event, StreamFinished):
-                            attempt_saw_finished = True
-                            attempt_usage = dict(event.usage)
-                        yield event
+                    )
+                    async for event in event_stream:
+                            if isinstance(event, StreamTimingEvent):
+                                if event.phase is (
+                                    StreamTimingPhase.RESPONSE_HEADERS
+                                ):
+                                    attempt_response_headers_at = event.at
+                                    if not response_headers_at:
+                                        response_headers_at = event.at
+                                elif event.phase is StreamTimingPhase.FIRST_BYTE:
+                                    attempt_first_byte_at = event.at
+                                    if not first_byte_at:
+                                        first_byte_at = event.at
+                                continue
+                            observed_at = self._now()
+                            gap_ms = max(
+                                0.0,
+                                (observed_at - last_event_at) * 1000.0,
+                            )
+                            attempt_gap_ms = max(
+                                0.0,
+                                (observed_at - (
+                                    attempt_started_at
+                                    if not attempt_first_event_at
+                                    else last_event_at
+                                )) * 1000.0,
+                            )
+                            max_idle_ms = max(max_idle_ms, gap_ms)
+                            attempt_max_idle_ms = max(
+                                attempt_max_idle_ms, attempt_gap_ms)
+                            last_event_at = observed_at
+                            if not first_event_at:
+                                first_event_at = observed_at
+                            if not first_token_at and _is_first_token(event):
+                                first_token_at = observed_at
+                            if not attempt_first_event_at:
+                                attempt_first_event_at = observed_at
+                            if (
+                                not attempt_first_token_at
+                                and _is_first_token(event)
+                            ):
+                                attempt_first_token_at = observed_at
+                            if (
+                                not attempt_first_generation_at
+                                and _is_first_token(event)
+                            ):
+                                attempt_first_generation_at = observed_at
+                                if not first_generation_at:
+                                    first_generation_at = observed_at
+                            if hasattr(event, "text"):
+                                attempt_observed_retention.add_text(
+                                    str(getattr(event, "text") or ""))
+                            emitted = True
+                            emitted_any = True
+                            if isinstance(event, StreamFinished):
+                                attempt_saw_finished = True
+                                attempt_normal_finished_at = self._now()
+                                normal_finished_at = (
+                                    attempt_normal_finished_at)
+                                attempt_usage = dict(event.usage)
+                                attempt_termination = self._enum_value(
+                                    event.termination)
+                                attempt_retention = (
+                                    event.retention
+                                    if (
+                                        event.retention.event_count > 0
+                                        or event.retention.content_bytes_seen > 0
+                                        or event.retention.audit_bytes_seen > 0
+                                    )
+                                    else attempt_observed_retention.stats()
+                                )
+                                termination = attempt_termination
+                                retention = attempt_retention
+                            yield event
                     attempt_outcome = "completed"
+                    if not attempt_normal_finished_at:
+                        attempt_normal_finished_at = self._now()
+                        normal_finished_at = attempt_normal_finished_at
+                    if not attempt_termination:
+                        attempt_termination = (
+                            StreamTermination.COMPLETED.value)
+                        termination = attempt_termination
                     attempt_input_tokens = int(attempt_usage.get(
                         "input_tokens",
                         prepared.request_body_tokens,
@@ -1854,7 +2086,7 @@ class LLMGateway:
                     usage = attempt_usage
                     usage_source = attempt_usage_source
                     outcome = "completed"
-                    attempt_finished_at = time.monotonic()
+                    attempt_finished_at = self._now()
                     if self.health is not None:
                         self.health.record_success(
                             provider_name,
@@ -1883,6 +2115,28 @@ class LLMGateway:
                         },
                     )
                     return
+                except (GeneratorExit, asyncio.CancelledError):
+                    attempt_outcome = "cancelled"
+                    attempt_error_type = "Cancelled"
+                    attempt_termination = StreamTermination.CANCELLED.value
+                    termination = attempt_termination
+                    attempt_execution_uncertain = True
+                    attempt_usage_source = "estimated"
+                    attempt_input_tokens = reserve_request.estimated_input_tokens
+                    attempt_output_tokens = 0
+                    attempt_retention = (
+                        attempt_observed_retention.stats())
+                    retention = attempt_retention
+                    attempt_settlement_status = self._settle_attempt(
+                        attempt_reservation_id,
+                        tokens=(
+                            attempt_input_tokens
+                            + reserve_request.estimated_output_tokens
+                        ),
+                        cost_usd=reserve_request.estimated_cost_usd,
+                        usage_known=False,
+                    )
+                    raise
                 except LLMGatewayBudgetExhausted as exc:
                     classification = exc.classification
                     attempt_outcome = "error"
@@ -1900,6 +2154,20 @@ class LLMGateway:
                 except Exception as exc:
                     classification = _classify_llm_error(
                         exc, committed=emitted)
+                    if isinstance(exc, StreamIdleTimeout):
+                        attempt_termination = (
+                            StreamTermination.IDLE_TIMEOUT.value)
+                    elif isinstance(exc, StreamDeadlineExceeded):
+                        attempt_termination = (
+                            StreamTermination.DEADLINE_EXCEEDED.value)
+                    elif isinstance(exc, LLMStreamTruncatedError):
+                        attempt_termination = (
+                            StreamTermination
+                            .TRANSPORT_EOF_WITHOUT_TERMINAL.value)
+                    attempt_retention = (
+                        attempt_observed_retention.stats())
+                    retention = attempt_retention
+                    termination = attempt_termination
                     attempt_error_kind = self._enum_value(
                         classification.kind)
                     attempt_outcome = "error"
@@ -2017,7 +2285,7 @@ class LLMGateway:
                                 recovery.classification) from exc
                         raise
                 finally:
-                    attempt_finished_at = time.monotonic()
+                    attempt_finished_at = self._now()
                     self._record_attempt(GatewayAttemptMetrics(
                         correlation=context.correlation(),
                         request_reservation_id=request_reservation_id,
@@ -2064,6 +2332,29 @@ class LLMGateway:
                         attempts_remaining=budget.attempts_remaining,
                         cost_remaining_usd=budget.cost_remaining_usd,
                         deadline_at=budget.deadline_at,
+                        request_started_at=attempt_started_at,
+                        response_headers_at=attempt_response_headers_at,
+                        first_byte_at=attempt_first_byte_at,
+                        first_generation_at=(
+                            attempt_first_generation_at),
+                        normal_finished_at=(
+                            attempt_normal_finished_at),
+                        termination=attempt_termination,
+                        retention_mode=attempt_retention.mode,
+                        content_bytes_seen=(
+                            attempt_retention.content_bytes_seen),
+                        retained_content_bytes=(
+                            attempt_retention.retained_content_bytes),
+                        audit_bytes_seen=(
+                            attempt_retention.audit_bytes_seen),
+                        retained_audit_bytes=(
+                            attempt_retention.retained_audit_bytes),
+                        peak_buffer_bytes=(
+                            attempt_retention.peak_buffer_bytes),
+                        content_truncated=(
+                            attempt_retention.content_truncated),
+                        audit_truncated=(
+                            attempt_retention.audit_truncated),
                     ))
                 if recovery is None or recovery.action is (
                     LLMRecoveryAction.FAIL
@@ -2101,11 +2392,11 @@ class LLMGateway:
             self._prepared_fallbacks.pop(prepared.payload_digest, None)
             self._prepared_sources.pop(prepared.payload_digest, None)
             self._prepared_model_routes.pop(prepared.payload_digest, None)
-            finished_at = time.monotonic()
+            finished_at = self._now()
             input_tokens = int(usage.get(
                 "input_tokens", 0))
             output_tokens = int(usage.get("output_tokens", 0))
-            if outcome == "completed" and usage_source == "estimated":
+            if usage_source != "provider" and input_tokens == 0:
                 input_tokens = max(
                     input_tokens, prepared.request_body_tokens)
             self.metrics.record_stream(GatewayStreamMetrics(
@@ -2129,6 +2420,17 @@ class LLMGateway:
                 reservation_id=attempt_reservation_id,
                 request_reservation_id=request_reservation_id,
                 attempt_ids=tuple(attempt_ids),
+                request_started_at=started_at,
+                response_headers_at=response_headers_at,
+                first_byte_at=first_byte_at,
+                first_generation_at=first_generation_at,
+                normal_finished_at=normal_finished_at,
+                termination=termination,
+                retention_mode=retention.mode,
+                content_bytes_seen=retention.content_bytes_seen,
+                retained_content_bytes=retention.retained_content_bytes,
+                peak_buffer_bytes=retention.peak_buffer_bytes,
+                content_truncated=retention.content_truncated,
             ))
             self._settle_request(
                 context,

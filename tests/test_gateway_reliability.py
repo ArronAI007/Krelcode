@@ -363,9 +363,11 @@ def test_attempt_budget_exhaustion_is_explicit() -> None:
 
 def test_absolute_deadline_limits_stream_wait() -> None:
     primary = ReliabilityProvider("primary", delay=0.1)
+    metrics = InMemoryGatewayMetrics()
     gateway = LLMGateway(
         {"primary": primary},
         stream_idle_timeout_seconds=10,
+        metrics=metrics,
     )
     budget = LLMCallBudget(
         call_id="call-deadline-stream",
@@ -377,6 +379,7 @@ def test_absolute_deadline_limits_stream_wait() -> None:
         asyncio.run(_drain(gateway, _context(budget=budget)))
 
     assert primary.calls == 1
+    assert metrics.attempts[0].termination == "deadline_exceeded"
 
 
 def test_cost_budget_blocks_physical_attempt() -> None:

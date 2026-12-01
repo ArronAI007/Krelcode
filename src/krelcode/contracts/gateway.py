@@ -615,11 +615,22 @@ class GatewayStreamMetrics:
     reservation_id: str = ""
     request_reservation_id: str = ""
     attempt_ids: tuple[str, ...] = ()
+    request_started_at: float = 0.0
+    response_headers_at: float = 0.0
+    first_byte_at: float = 0.0
+    first_generation_at: float = 0.0
+    normal_finished_at: float = 0.0
+    termination: str = ""
+    retention_mode: str = ""
+    content_bytes_seen: int = 0
+    retained_content_bytes: int = 0
+    peak_buffer_bytes: int = 0
+    content_truncated: bool = False
 
     def __post_init__(self) -> None:
         for name in (
             "provider", "model", "outcome", "error_type", "reservation_id",
-            "request_reservation_id",
+            "request_reservation_id", "termination", "retention_mode",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -630,13 +641,25 @@ class GatewayStreamMetrics:
             "finished_at",
             "max_stream_idle_ms",
             "total_duration_ms",
+            "request_started_at",
+            "response_headers_at",
+            "first_byte_at",
+            "first_generation_at",
+            "normal_finished_at",
         ):
             object.__setattr__(
                 self, name, max(0.0, float(getattr(self, name))))
         if self.ttft_ms is not None:
             object.__setattr__(
                 self, "ttft_ms", max(0.0, float(self.ttft_ms)))
-        for name in ("input_tokens", "output_tokens", "fallback_count"):
+        for name in (
+            "input_tokens",
+            "output_tokens",
+            "fallback_count",
+            "content_bytes_seen",
+            "retained_content_bytes",
+            "peak_buffer_bytes",
+        ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
         object.__setattr__(
@@ -648,6 +671,8 @@ class GatewayStreamMetrics:
                 if str(item).strip()
             )),
         )
+        object.__setattr__(
+            self, "content_truncated", bool(self.content_truncated))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -670,6 +695,17 @@ class GatewayStreamMetrics:
             "reservation_id": self.reservation_id,
             "request_reservation_id": self.request_reservation_id,
             "attempt_ids": list(self.attempt_ids),
+            "request_started_at": self.request_started_at,
+            "response_headers_at": self.response_headers_at,
+            "first_byte_at": self.first_byte_at,
+            "first_generation_at": self.first_generation_at,
+            "normal_finished_at": self.normal_finished_at,
+            "termination": self.termination,
+            "retention_mode": self.retention_mode,
+            "content_bytes_seen": self.content_bytes_seen,
+            "retained_content_bytes": self.retained_content_bytes,
+            "peak_buffer_bytes": self.peak_buffer_bytes,
+            "content_truncated": self.content_truncated,
         }
 
 
@@ -714,6 +750,20 @@ class GatewayAttemptMetrics:
     attempts_remaining: int = 0
     cost_remaining_usd: Optional[float] = None
     deadline_at: Optional[float] = None
+    request_started_at: float = 0.0
+    response_headers_at: float = 0.0
+    first_byte_at: float = 0.0
+    first_generation_at: float = 0.0
+    normal_finished_at: float = 0.0
+    termination: str = ""
+    retention_mode: str = ""
+    content_bytes_seen: int = 0
+    retained_content_bytes: int = 0
+    audit_bytes_seen: int = 0
+    retained_audit_bytes: int = 0
+    peak_buffer_bytes: int = 0
+    content_truncated: bool = False
+    audit_truncated: bool = False
 
     def __post_init__(self) -> None:
         for name in (
@@ -738,6 +788,8 @@ class GatewayAttemptMetrics:
             "call_id",
             "error_kind",
             "recovery_action",
+            "termination",
+            "retention_mode",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -751,13 +803,26 @@ class GatewayAttemptMetrics:
             "max_stream_idle_ms",
             "total_duration_ms",
             "signal_at",
+            "request_started_at",
+            "response_headers_at",
+            "first_byte_at",
+            "first_generation_at",
+            "normal_finished_at",
         ):
             object.__setattr__(
                 self, name, max(0.0, float(getattr(self, name))))
         if self.ttft_ms is not None:
             object.__setattr__(
                 self, "ttft_ms", max(0.0, float(self.ttft_ms)))
-        for name in ("input_tokens", "output_tokens"):
+        for name in (
+            "input_tokens",
+            "output_tokens",
+            "content_bytes_seen",
+            "retained_content_bytes",
+            "audit_bytes_seen",
+            "retained_audit_bytes",
+            "peak_buffer_bytes",
+        ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
         object.__setattr__(self, "emitted", bool(self.emitted))
@@ -779,6 +844,10 @@ class GatewayAttemptMetrics:
         if self.deadline_at is not None:
             object.__setattr__(
                 self, "deadline_at", float(self.deadline_at))
+        object.__setattr__(
+            self, "content_truncated", bool(self.content_truncated))
+        object.__setattr__(
+            self, "audit_truncated", bool(self.audit_truncated))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -821,6 +890,20 @@ class GatewayAttemptMetrics:
             "attempts_remaining": self.attempts_remaining,
             "cost_remaining_usd": self.cost_remaining_usd,
             "deadline_at": self.deadline_at,
+            "request_started_at": self.request_started_at,
+            "response_headers_at": self.response_headers_at,
+            "first_byte_at": self.first_byte_at,
+            "first_generation_at": self.first_generation_at,
+            "normal_finished_at": self.normal_finished_at,
+            "termination": self.termination,
+            "retention_mode": self.retention_mode,
+            "content_bytes_seen": self.content_bytes_seen,
+            "retained_content_bytes": self.retained_content_bytes,
+            "audit_bytes_seen": self.audit_bytes_seen,
+            "retained_audit_bytes": self.retained_audit_bytes,
+            "peak_buffer_bytes": self.peak_buffer_bytes,
+            "content_truncated": self.content_truncated,
+            "audit_truncated": self.audit_truncated,
         }
 
 

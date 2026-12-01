@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 
 from ...core.context_usage import CacheSegmentSnapshot
@@ -59,7 +60,16 @@ from ..cache_planner import (
     DEFAULT_CACHE_BREAKPOINT_PLANNER,
 )
 from ..transport import (
-    Transport, UrllibTransport, aread, asend, parse_json_event, sse_data_events,
+    Transport, UrllibTransport, aread, asend, parse_json_event,
+    sse_data_events_measured,
+)
+from ..streaming import (
+    ContentAccumulator,
+    LLMStreamTruncatedError,
+    StreamTermination,
+    StreamTimingEvent,
+    StreamTimingPhase,
+    current_stream_controls,
 )
 
 ANTHROPIC_VERSION = "2023-06-01"
@@ -546,13 +556,19 @@ class AnthropicProvider:
             self._transport, "POST", prepared.url, dict(prepared.headers),
             prepared.body, self.timeout,
         )
+        yield StreamTimingEvent(
+            StreamTimingPhase.RESPONSE_HEADERS, time.time())
+        controls = current_stream_controls()
+        accumulator = ContentAccumulator(controls.retention)
+        first_byte_reported = False
+        saw_done = False
+        saw_message_stop = False
         try:
             if resp.status != 200:
                 body = (await aread(resp)).decode("utf-8", "replace")
                 raise LLMHTTPError(resp.status, body, self.name,
                                    headers=dict(getattr(resp, "headers", {}) or {}))
 
-            content_parts: List[str] = []
             tool_blocks: Dict[int, Dict[str, str]] = {}  # tool ordinal -> {id,name,json}
             tool_ordinals: Dict[int, int] = {}  # wire block index -> tool ordinal
             ready_tools: set[int] = set()
@@ -560,7 +576,27 @@ class AnthropicProvider:
             stop_reason: Optional[str] = None
             usage: Dict[str, int] = {}
 
-            async for data in sse_data_events(resp):
+            async for sse_event in sse_data_events_measured(resp):
+                if sse_event.first_byte_only:
+                    if not first_byte_reported:
+                        first_byte_reported = True
+                        yield StreamTimingEvent(
+                            StreamTimingPhase.FIRST_BYTE,
+                            sse_event.first_byte_at,
+                        )
+                    continue
+                if not first_byte_reported:
+                    first_byte_reported = True
+                    yield StreamTimingEvent(
+                        StreamTimingPhase.FIRST_BYTE,
+                        sse_event.first_byte_at,
+                    )
+                accumulator.add_audit(sse_event.data)
+                accumulator.observe_parse_buffer(sse_event.buffered_bytes)
+                if sse_event.done:
+                    saw_done = True
+                    continue
+                data = sse_event.data
                 event = await parse_json_event(data, self.name)
                 etype = event.get("type")
 
@@ -598,7 +634,7 @@ class AnthropicProvider:
                     if dtype == "text_delta":
                         text = delta.get("text") or ""
                         if text:
-                            content_parts.append(text)
+                            accumulator.add_text(text)
                             yield TextDelta(text)
                     elif dtype == "thinking_delta":
                         thinking = delta.get("thinking") or ""
@@ -621,6 +657,8 @@ class AnthropicProvider:
                             partial_json = delta.get("partial_json") or ""
                             if partial_json:
                                 slot["json"] += partial_json
+                                accumulator.observe_parse_buffer(
+                                    len(slot["json"].encode("utf-8")))
                                 yield ToolCallArgumentsDelta(
                                     index=tool_index, partial_json=partial_json)
                 elif etype == "content_block_stop":
@@ -649,6 +687,8 @@ class AnthropicProvider:
                         if "input_tokens" in merged and "output_tokens" in merged:
                             merged["total_tokens"] = merged["input_tokens"] + merged["output_tokens"]
                         usage = merged
+                elif etype == "message_stop":
+                    saw_message_stop = True
 
             tool_calls: Optional[List[ToolCall]] = None
             if tool_blocks:
@@ -661,18 +701,31 @@ class AnthropicProvider:
                     if i not in ready_tools:
                         ready_tools.add(i)
                         yield ToolCallReady(index=i, tool_call=tool_call)
+            if not saw_message_stop and not saw_done:
+                raise LLMStreamTruncatedError(
+                    f"[{self.name}] stream ended without message_stop")
             message = Message.assistant(
-                "".join(content_parts) or None, tool_calls=tool_calls
+                accumulator.content(), tool_calls=tool_calls
             )
             if thinking_blocks:
                 # 完整块（含签名）挂到 provider_meta，随历史回传给下一轮
                 message.provider_meta = {
                     "anthropic_thinking": [thinking_blocks[i] for i in sorted(thinking_blocks)],
                 }
+            audit_events = accumulator.audit_events()
+            if audit_events:
+                metadata = dict(message.provider_meta or {})
+                metadata["stream_audit_events"] = list(audit_events)
+                message.provider_meta = metadata
             yield StreamFinished(
                 message=message,
                 finish_reason=_STOP_REASON_MAP.get(stop_reason or "", stop_reason),
                 usage=usage,
+                termination=(
+                    StreamTermination.SSE_DONE
+                    if saw_done else StreamTermination.PROTOCOL_TERMINAL
+                ),
+                retention=accumulator.stats(),
             )
         finally:
             resp.close()

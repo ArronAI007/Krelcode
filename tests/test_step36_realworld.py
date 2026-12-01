@@ -165,4 +165,5 @@ def test_generation_default_empty_no_payload_pollution():
     provider = OpenAIProvider(api_key="k")
     assert provider.generation == {}
     payload = json.loads(provider.build_request([Message.user("q")], None)["body"])
-    assert set(payload) == {"model", "messages", "stream"}
+    assert set(payload) == {
+        "model", "messages", "stream", "stream_options"}

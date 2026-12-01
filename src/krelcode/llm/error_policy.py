@@ -10,6 +10,7 @@ from ..core.errors import (
     LLMError,
     LLMHTTPError,
 )
+from .streaming import LLMStreamProtocolError, LLMStreamTruncatedError
 
 _CONTEXT_MARKERS = (
     "context length",
@@ -81,6 +82,8 @@ def budget_exhausted(
 def _base_classification(
     error: BaseException,
 ) -> LLMErrorClassification:
+    if isinstance(error, (LLMStreamProtocolError, LLMStreamTruncatedError)):
+        return _protocol_error(reason=str(error))
     if isinstance(error, LLMHTTPError):
         return _http_classification(error)
     message = str(error).lower()

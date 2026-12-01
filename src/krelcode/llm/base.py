@@ -30,6 +30,11 @@ from ..core.messages import Message, ToolCall
 from ..core.tokens import estimate_text_tokens
 from .cache import CacheCapabilities, CacheNegotiation
 from .cache_planner import CacheBreakpointPlan
+from .streaming import (
+    StreamRetentionStats,
+    StreamTermination,
+    StreamTimingEvent,
+)
 
 # 规范化 finish_reason
 FINISH_STOP = "stop"
@@ -398,6 +403,21 @@ class StreamFinished:
     message: Message
     finish_reason: Optional[str] = None
     usage: Dict[str, int] = field(default_factory=dict)
+    termination: StreamTermination | str = StreamTermination.COMPLETED
+    retention: StreamRetentionStats = field(
+        default_factory=lambda: StreamRetentionStats(
+            mode="full",
+            content_bytes_seen=0,
+            retained_content_bytes=0,
+            audit_bytes_seen=0,
+            retained_audit_bytes=0,
+            peak_buffer_bytes=0,
+            event_count=0,
+        ))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "termination", StreamTermination(self.termination))
 
 
 LLMEvent = Union[
@@ -407,6 +427,7 @@ LLMEvent = Union[
     ToolCallArgumentsDelta,
     ToolCallReady,
     StreamFinished,
+    StreamTimingEvent,
 ]
 
 
@@ -419,6 +440,7 @@ class ProviderCapabilities:
     supports_evidence_channel: bool = False
     supports_images: bool = False
     supports_reasoning: bool = False
+    supports_stream_usage: bool = False
     context_window_tokens: int = 0
     supported_models: Tuple[str, ...] = ()
     capability_tags: Tuple[str, ...] = ()

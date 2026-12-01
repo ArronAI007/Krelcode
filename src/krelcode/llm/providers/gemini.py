@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 
 from ...core.errors import ConfigError, LLMHTTPError
@@ -46,7 +47,16 @@ from ..cache import (
     CACHE_MODE_IMPLICIT, CacheCapabilities, normalize_cache_preference,
 )
 from ..transport import (
-    Transport, UrllibTransport, aread, asend, parse_json_event, sse_data_events,
+    Transport, UrllibTransport, aread, asend, parse_json_event,
+    sse_data_events_measured,
+)
+from ..streaming import (
+    ContentAccumulator,
+    LLMStreamTruncatedError,
+    StreamTermination,
+    StreamTimingEvent,
+    StreamTimingPhase,
+    current_stream_controls,
 )
 
 GEMINI_ROLE_MODEL = "model"
@@ -319,19 +329,44 @@ class GeminiProvider:
             self._transport, "POST", prepared.url, dict(prepared.headers),
             prepared.body, self.timeout,
         )
+        yield StreamTimingEvent(
+            StreamTimingPhase.RESPONSE_HEADERS, time.time())
+        controls = current_stream_controls()
+        accumulator = ContentAccumulator(controls.retention)
+        first_byte_reported = False
+        saw_done = False
         try:
             if resp.status != 200:
                 body = (await aread(resp)).decode("utf-8", "replace")
                 raise LLMHTTPError(resp.status, body, self.name,
                                    headers=dict(getattr(resp, "headers", {}) or {}))
 
-            content_parts: List[str] = []
             tool_calls: List[ToolCall] = []
             finish_reason: Optional[str] = None
             usage: Dict[str, int] = {}
             call_counter = 0
 
-            async for data in sse_data_events(resp):
+            async for sse_event in sse_data_events_measured(resp):
+                if sse_event.first_byte_only:
+                    if not first_byte_reported:
+                        first_byte_reported = True
+                        yield StreamTimingEvent(
+                            StreamTimingPhase.FIRST_BYTE,
+                            sse_event.first_byte_at,
+                        )
+                    continue
+                if not first_byte_reported:
+                    first_byte_reported = True
+                    yield StreamTimingEvent(
+                        StreamTimingPhase.FIRST_BYTE,
+                        sse_event.first_byte_at,
+                    )
+                accumulator.add_audit(sse_event.data)
+                accumulator.observe_parse_buffer(sse_event.buffered_bytes)
+                if sse_event.done:
+                    saw_done = True
+                    continue
+                data = sse_event.data
                 chunk = await parse_json_event(data, self.name)
                 meta = chunk.get("usageMetadata")
                 if meta:
@@ -347,7 +382,7 @@ class GeminiProvider:
                     for part in content.get("parts") or []:
                         text = part.get("text")
                         if text:
-                            content_parts.append(text)
+                            accumulator.add_text(text)
                             yield TextDelta(text)
                         fn_call = part.get("functionCall")
                         if fn_call:
@@ -376,6 +411,10 @@ class GeminiProvider:
                     if candidate.get("finishReason"):
                         finish_reason = candidate["finishReason"]
 
+            if finish_reason is None and not saw_done:
+                raise LLMStreamTruncatedError(
+                    f"[{self.name}] stream ended without finishReason")
+
             normalized: Optional[str]
             if tool_calls:
                 normalized = FINISH_TOOLS       # Gemini 带调用时 finishReason 也是 STOP
@@ -385,10 +424,24 @@ class GeminiProvider:
                 if normalized is None:
                     normalized = raw_finish.lower() or None
             message = Message.assistant(
-                "".join(content_parts) or None,
+                accumulator.content(),
                 tool_calls=tool_calls or None,
             )
-            yield StreamFinished(message=message, finish_reason=normalized, usage=usage)
+            audit_events = accumulator.audit_events()
+            if audit_events:
+                message.provider_meta = {
+                    "stream_audit_events": list(audit_events),
+                }
+            yield StreamFinished(
+                message=message,
+                finish_reason=normalized,
+                usage=usage,
+                termination=(
+                    StreamTermination.SSE_DONE
+                    if saw_done else StreamTermination.PROTOCOL_TERMINAL
+                ),
+                retention=accumulator.stats(),
+            )
         finally:
             resp.close()
 

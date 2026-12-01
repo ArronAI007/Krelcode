@@ -202,7 +202,8 @@ def test_stream_idle_timeout_is_observable() -> None:
     asyncio.run(run())
     metrics_value = metrics.records[0]
     assert metrics_value.outcome == "error"
-    assert metrics_value.error_type == "TimeoutError"
+    assert metrics_value.error_type == "StreamIdleTimeout"
+    assert metrics_value.termination == "idle_timeout"
     assert metrics_value.emitted_before_error is False
 
 

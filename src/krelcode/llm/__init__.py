@@ -52,6 +52,14 @@ from .cache_planner import (
     plan_cache_breakpoints,
 )
 from .error_policy import classify_llm_error
+from .streaming import (
+    ContentRetentionMode,
+    ContentRetentionPolicy,
+    SSEParseLimits,
+    StreamRetentionStats,
+    StreamTermination,
+    StreamTimingEvent,
+)
 from .providers.anthropic import AnthropicProvider
 from .providers.gemini import GeminiProvider
 from .providers.mock import MockProvider
@@ -63,7 +71,9 @@ from .transport import Transport, TransportResponse, UrllibTransport
 
 __all__ = [
     "LLMProvider", "PreparedLLMProvider", "PreparedLLMRequest",
-    "LLMEvent", "TextDelta", "StreamFinished", "ToolSpec",
+    "LLMEvent", "TextDelta", "StreamFinished", "StreamTimingEvent", "ToolSpec",
+    "SSEParseLimits", "ContentRetentionMode", "ContentRetentionPolicy",
+    "StreamRetentionStats", "StreamTermination",
     "SystemPromptBlock", "SystemPromptBlocks", "EvidenceBlock", "EvidenceChannel",
     "CacheCapabilities", "CacheNegotiation", "normalize_cache_preference",
     "CacheBreakpointCandidate", "CacheBreakpointPlan", "CacheBreakpointPlanner",

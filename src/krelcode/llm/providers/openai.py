@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from dataclasses import replace
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence
 
 from ...core.errors import ConfigError, LLMHTTPError
@@ -33,7 +35,16 @@ from ..cache import (
     CACHE_MODE_IMPLICIT, CacheCapabilities, normalize_cache_preference,
 )
 from ..transport import (
-    Transport, UrllibTransport, aread, asend, parse_json_event, sse_data_events,
+    Transport, UrllibTransport, aread, asend, parse_json_event,
+    sse_data_events_measured,
+)
+from ..streaming import (
+    ContentAccumulator,
+    LLMStreamTruncatedError,
+    StreamTermination,
+    StreamTimingEvent,
+    StreamTimingPhase,
+    current_stream_controls,
 )
 
 
@@ -184,6 +195,7 @@ class OpenAIProvider:
         supports_evidence_channel=True,
         supports_images=True,
         supports_reasoning=True,
+        supports_stream_usage=True,
         cache=CacheCapabilities(
             modes=(CACHE_MODE_IMPLICIT,),
             preferred_mode=CACHE_MODE_IMPLICIT,
@@ -194,7 +206,7 @@ class OpenAIProvider:
     DEFAULT_BASE_URL = "https://api.openai.com/v1"
     DEFAULT_MODEL = "gpt-4o-mini"
     adapter_version = "openai-compatible/1"
-    EXTRA_CONFIG_KEYS = ("prompt_cache",)
+    EXTRA_CONFIG_KEYS = ("prompt_cache", "stream_usage")
 
     def __init__(
         self,
@@ -203,6 +215,7 @@ class OpenAIProvider:
         base_url: Optional[str] = None,
         timeout: float = 120.0,
         prompt_cache: object = "auto",
+        stream_usage: Optional[bool] = None,
         generation: Optional[Dict[str, Any]] = None,
         transport: Optional[Transport] = None,
     ) -> None:
@@ -214,6 +227,15 @@ class OpenAIProvider:
         ).rstrip("/")
         self.timeout = timeout
         self.cache_preference = normalize_cache_preference(prompt_cache)
+        usage_supported = (
+            bool(stream_usage)
+            if stream_usage is not None
+            else self.base_url == self.DEFAULT_BASE_URL
+        )
+        self.capabilities = replace(
+            self.capabilities,
+            supports_stream_usage=usage_supported,
+        )
         self.cache_negotiation = self.capabilities.cache.negotiate(
             self.cache_preference)
         self.prompt_cache = self.cache_negotiation.enabled
@@ -242,6 +264,11 @@ class OpenAIProvider:
         }
         if tools:
             payload["tools"] = tool_specs_to_openai(tools)
+        if (
+            self.capabilities.supports_stream_usage
+            and "stream_options" not in payload
+        ):
+            payload["stream_options"] = {"include_usage": True}
         return {
             "url": f"{self.base_url}/chat/completions",
             "headers": {
@@ -307,20 +334,45 @@ class OpenAIProvider:
             self._transport, "POST", prepared.url, dict(prepared.headers),
             prepared.body, self.timeout,
         )
+        yield StreamTimingEvent(
+            StreamTimingPhase.RESPONSE_HEADERS, time.time())
+        controls = current_stream_controls()
+        accumulator = ContentAccumulator(controls.retention)
+        first_byte_reported = False
+        saw_done = False
         try:
             if resp.status != 200:
                 body = (await aread(resp)).decode("utf-8", "replace")
                 raise LLMHTTPError(resp.status, body, self.name,
                                    headers=dict(getattr(resp, "headers", {}) or {}))
 
-            content_parts: List[str] = []
             tool_acc: Dict[int, Dict[str, str]] = {}  # index -> {id,name,args}
             started: set[int] = set()
             ready: set[int] = set()
             finish_reason: Optional[str] = None
             usage: Dict[str, int] = {}
 
-            async for data in sse_data_events(resp):
+            async for sse_event in sse_data_events_measured(resp):
+                if sse_event.first_byte_only:
+                    if not first_byte_reported:
+                        first_byte_reported = True
+                        yield StreamTimingEvent(
+                            StreamTimingPhase.FIRST_BYTE,
+                            sse_event.first_byte_at,
+                        )
+                    continue
+                if not first_byte_reported:
+                    first_byte_reported = True
+                    yield StreamTimingEvent(
+                        StreamTimingPhase.FIRST_BYTE,
+                        sse_event.first_byte_at,
+                    )
+                accumulator.add_audit(sse_event.data)
+                accumulator.observe_parse_buffer(sse_event.buffered_bytes)
+                if sse_event.done:
+                    saw_done = True
+                    continue
+                data = sse_event.data
                 chunk = await parse_json_event(data, self.name)
                 if chunk.get("usage"):
                     usage = normalize_usage(chunk["usage"])
@@ -333,7 +385,7 @@ class OpenAIProvider:
                         yield ThinkingDelta(thinking)
                     text = delta.get("content")
                     if text:
-                        content_parts.append(text)
+                        accumulator.add_text(text)
                         yield TextDelta(text)
                     for tc in delta.get("tool_calls") or []:
                         index = int(tc.get("index", 0))
@@ -354,6 +406,8 @@ class OpenAIProvider:
                         partial_json = fn.get("arguments") or ""
                         if partial_json:
                             slot["args"] += partial_json
+                            accumulator.observe_parse_buffer(
+                                len(slot["args"].encode("utf-8")))
                             yield ToolCallArgumentsDelta(
                                 index=index, partial_json=partial_json)
                             args = _complete_arguments(slot["args"])
@@ -392,13 +446,26 @@ class OpenAIProvider:
                     if index not in ready:
                         ready.add(index)
                         yield ToolCallReady(index=index, tool_call=tool_call)
+            if not saw_done and finish_reason is None:
+                raise LLMStreamTruncatedError(
+                    f"[{self.name}] stream ended without a terminal event")
             message = Message.assistant(
-                "".join(content_parts) or None, tool_calls=tool_calls
+                accumulator.content(), tool_calls=tool_calls
             )
+            audit_events = accumulator.audit_events()
+            if audit_events:
+                message.provider_meta = {
+                    "stream_audit_events": list(audit_events),
+                }
             yield StreamFinished(
                 message=message,
                 finish_reason=_FINISH_MAP.get(finish_reason or "", finish_reason),
                 usage=usage,
+                termination=(
+                    StreamTermination.SSE_DONE
+                    if saw_done else StreamTermination.PROTOCOL_TERMINAL
+                ),
+                retention=accumulator.stats(),
             )
         finally:
             resp.close()

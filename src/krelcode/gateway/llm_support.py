@@ -32,6 +32,10 @@ from ..llm.base import (
     ToolSpec,
     supports_keyword_argument,
 )
+from ..llm.streaming import (
+    StreamDeadlineExceeded,
+    StreamIdleTimeout,
+)
 
 
 RequestPolicy = Callable[[LLMGatewayRequest], tuple[bool, str]]
@@ -454,19 +458,40 @@ async def with_idle_timeout(
                 timeout = (
                     idle_timeout_seconds
                     if idle_timeout_seconds > 0 else None)
+                deadline_limited = False
                 if deadline_at is not None:
                     remaining = deadline_at - time.time()
                     if remaining <= 0:
-                        raise TimeoutError("LLM call deadline exceeded")
-                    timeout = (
-                        remaining if timeout is None
-                        else min(timeout, remaining)
-                    )
+                        raise StreamDeadlineExceeded(
+                            "LLM call deadline exceeded")
+                    if timeout is None or remaining < timeout:
+                        timeout = remaining
+                        deadline_limited = True
                 if timeout is not None:
-                    event = await asyncio.wait_for(
-                        iterator.__anext__(),
-                        timeout=timeout,
-                    )
+                    next_task = asyncio.ensure_future(
+                        iterator.__anext__())
+                    try:
+                        done, _pending = await asyncio.wait(
+                            (next_task,), timeout=timeout)
+                    except BaseException:
+                        next_task.cancel()
+                        raise
+                    if not done:
+                        next_task.cancel()
+                        try:
+                            await next_task
+                        except asyncio.CancelledError:
+                            pass
+                        if (
+                            deadline_limited
+                            and deadline_at is not None
+                            and time.time() >= deadline_at
+                        ):
+                            raise StreamDeadlineExceeded(
+                                "LLM call deadline exceeded")
+                        raise StreamIdleTimeout(
+                            "LLM stream idle timeout")
+                    event = next_task.result()
                 else:
                     event = await iterator.__anext__()
             except StopAsyncIteration:
