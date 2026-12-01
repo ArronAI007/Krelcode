@@ -87,8 +87,19 @@ evidence, then read affected code and tests before editing.
             },
             "operation": {
                 "type": "string",
-                "enum": ["analyze", "status", "rollback"],
+                "enum": [
+                    "analyze",
+                    "status",
+                    "rollback",
+                    "schema-status",
+                    "schema-migrate",
+                    "schema-rollback",
+                ],
                 "default": "analyze",
+            },
+            "schema_version": {
+                "type": "string",
+                "description": "Target version for schema-migrate.",
             },
         },
         "additionalProperties": False,
@@ -125,15 +136,43 @@ evidence, then read affected code and tests before editing.
     ) -> ToolResult:
         root = ctx.workspace_root.resolve()
         operation = str(args.get("operation") or "analyze").strip().lower()
+        if operation == "schema-status":
+            try:
+                state = await asyncio.to_thread(
+                    self.index.schema_state, root)
+            except ValueError as exc:
+                return ToolResult(content=str(exc), is_error=True)
+            return _schema_result(state)
+        if operation == "schema-migrate":
+            target = str(args.get("schema_version") or "").strip()
+            if not target:
+                return ToolResult(
+                    content="schema-migrate requires schema_version",
+                    is_error=True,
+                )
+            try:
+                state = await asyncio.to_thread(
+                    self.index.migrate_schema, root, target)
+            except ValueError as exc:
+                return ToolResult(content=str(exc), is_error=True)
+            return _schema_result(state, migrated=True)
+        if operation == "schema-rollback":
+            try:
+                state = await asyncio.to_thread(
+                    self.index.rollback_schema, root)
+            except ValueError as exc:
+                return ToolResult(content=str(exc), is_error=True)
+            return _schema_result(state, rolled_back=True)
         if operation == "status":
             snapshot = await asyncio.to_thread(self.index.load, root)
-            return _status_result(self.index, snapshot)
+            return _status_result(self.index, snapshot, root)
         if operation == "rollback":
             try:
                 snapshot = await asyncio.to_thread(self.index.rollback, root)
             except ValueError as exc:
                 return ToolResult(content=str(exc), is_error=True)
-            return _status_result(self.index, snapshot, rolled_back=True)
+            return _status_result(
+                self.index, snapshot, root, rolled_back=True)
         try:
             raw_path = str(args.get("path") or ".").strip()
             path = resolve_in_workspace(ctx, raw_path)
@@ -219,6 +258,8 @@ evidence, then read affected code and tests before editing.
             "graph_digest": snapshot.graph_digest,
             "generation": snapshot.generation,
             "previous_generation": snapshot.previous_generation,
+            "ontology": self.index.schema_state(root),
+            "extractor_versions": list(snapshot.extractor_versions),
             "lsp_enriched": bool(lsp_records),
             "visibility": {
                 "filtered": True,
@@ -320,14 +361,17 @@ evidence, then read affected code and tests before editing.
 def _status_result(
     index: CodeGraphIndex,
     snapshot: CodeGraphSnapshot,
+    root: Path,
     *,
     rolled_back: bool = False,
 ) -> ToolResult:
     state = index.state()
+    schema = index.schema_state(root)
     content = (
         f"Code graph generation {snapshot.generation}"
         f" · previous {snapshot.previous_generation}"
         f" · status {state['status']}"
+        f" · ontology {schema['current_version']}"
     )
     return ToolResult(
         content=content,
@@ -338,7 +382,29 @@ def _status_result(
             "status": state["status"],
             "state_path": state["state_path"],
             "rolled_back": rolled_back,
+            "ontology": schema,
         }, path="code_impact.status")),
+    )
+
+
+def _schema_result(
+    state: Mapping[str, object],
+    *,
+    migrated: bool = False,
+    rolled_back: bool = False,
+) -> ToolResult:
+    content = (
+        f"Ontology schema {state.get('current_version', '-')}"
+        f" · previous {state.get('previous_version', '-')}"
+        f" · status {state.get('status', '-')}"
+    )
+    data = dict(state)
+    data["migrated"] = migrated
+    data["rolled_back"] = rolled_back
+    return ToolResult(
+        content=content,
+        data=cast(ToolExecutionData, ensure_json_object(
+            data, path="code_impact.schema")),
     )
 
 

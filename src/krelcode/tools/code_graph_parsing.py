@@ -32,6 +32,8 @@ JS_SYMBOL_RE = re.compile(
     r"\b(?:class|function|interface|type|enum|namespace)\s+([A-Za-z_$][\w$]*)"
     r"|\bconst\s+([A-Za-z_$][\w$]*)\s*=",
 )
+PYTHON_EXTRACTOR_VERSION = "python-ast-v1"
+JAVASCRIPT_REGEX_EXTRACTOR_VERSION = "javascript-regex-v1"
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class CodeGraphFile:
     relations: tuple[ProjectSemanticRelation, ...]
     imports: tuple[CodeGraphImport, ...]
     references: tuple[CodeGraphReference, ...]
+    extractor_version: str = ""
 
 
 def parse_code_file(
@@ -98,6 +101,7 @@ def parse_code_file(
         relations=parsed[1],
         imports=parsed[2],
         references=parsed[3],
+        extractor_version=parsed[4],
     )
 
 
@@ -112,11 +116,12 @@ def _python_graph(
     tuple[ProjectSemanticRelation, ...],
     tuple[CodeGraphImport, ...],
     tuple[CodeGraphReference, ...],
+    str,
 ]:
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return (), (), (), ()
+        return (), (), (), (), PYTHON_EXTRACTOR_VERSION
     entities: list[ProjectSemanticEntity] = []
     relations: dict[str, ProjectSemanticRelation] = {}
     imports: dict[str, CodeGraphImport] = {}
@@ -207,6 +212,7 @@ def _python_graph(
         tuple(relations.values()),
         tuple(sorted(imports.values(), key=lambda item: (item.line, item.target))),
         tuple(references),
+        PYTHON_EXTRACTOR_VERSION,
     )
 
 
@@ -221,13 +227,14 @@ def _javascript_graph(
     tuple[ProjectSemanticRelation, ...],
     tuple[CodeGraphImport, ...],
     tuple[CodeGraphReference, ...],
+    str,
 ]:
     from .symbols import parse_symbols
 
     entities: list[ProjectSemanticEntity] = []
     relations: dict[str, ProjectSemanticRelation] = {}
-    for _indent, line, text in parse_symbols(
-        Path(relative_path), source).symbols:
+    parsed = parse_symbols(Path(relative_path), source)
+    for _indent, line, text in parsed.symbols:
         match = JS_SYMBOL_RE.search(text)
         if match is None:
             continue
@@ -292,6 +299,11 @@ def _javascript_graph(
         tuple(relations.values()),
         imports,
         references,
+        (
+            parsed.backend
+            if parsed.backend.startswith("tree-sitter-")
+            else JAVASCRIPT_REGEX_EXTRACTOR_VERSION
+        ),
     )
 
 
@@ -403,6 +415,7 @@ __all__ = [
     "CodeGraphReference",
     "JS_EXTENSIONS",
     "PY_EXTENSIONS",
+    "PYTHON_EXTRACTOR_VERSION",
     "add_graph_relation",
     "code_entity_id",
     "dependency_name",

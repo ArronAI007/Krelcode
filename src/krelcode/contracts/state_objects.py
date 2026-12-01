@@ -84,6 +84,8 @@ class SemanticEntityType(str, Enum):
     ISSUE = "issue"
     OWNERSHIP = "ownership"
     CHANGE = "change"
+    DOCUMENT_SECTION = "document_section"
+    RULE = "rule"
 
 
 class SemanticRelationType(str, Enum):

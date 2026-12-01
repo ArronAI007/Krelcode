@@ -24,6 +24,7 @@ from krelcode.tools.code_graph_policy import (
     CodeGraphVisibilityPolicy,
     filter_code_graph,
 )
+from krelcode.tools.ontology_schema import OntologySchemaError
 
 
 def _write_fixture(root: Path) -> None:
@@ -337,3 +338,33 @@ def test_code_graph_rolls_back_to_previous_generation(
     reloaded = CodeGraphIndex()
     assert reloaded.load(tmp_path).generation == 1
     assert reloaded.rollback(tmp_path).generation == 2
+
+
+def test_ontology_schema_migration_rebuilds_graph_and_rolls_back(
+    tmp_path: Path,
+) -> None:
+    _write_fixture(tmp_path)
+    index = CodeGraphIndex()
+    first = index.build(tmp_path)
+    assert first.ontology_version == "code-ontology-v2"
+    assert "python-ast-v1" in first.extractor_versions
+
+    migrated = index.migrate_schema(tmp_path, "code-ontology-v1")
+    assert migrated["current_version"] == "code-ontology-v1"
+    assert migrated["previous_version"] == "code-ontology-v2"
+    migrated_graph = index.analyze(tmp_path)
+    assert migrated_graph.generation == first.generation + 1
+    assert migrated_graph.ontology_version == "code-ontology-v1"
+
+    rolled_back = index.rollback_schema(tmp_path)
+    assert rolled_back["current_version"] == "code-ontology-v2"
+    rebuilt = index.analyze(tmp_path)
+    assert rebuilt.generation == migrated_graph.generation + 1
+    assert rebuilt.ontology_version == "code-ontology-v2"
+
+    try:
+        index.migrate_schema(tmp_path, "unknown-ontology")
+    except ValueError as exc:
+        assert isinstance(exc, OntologySchemaError)
+    else:
+        raise AssertionError("unknown ontology schema should fail")

@@ -23,6 +23,7 @@ from ..contracts.state_objects import (
     SemanticRelationType,
     StateScope,
 )
+from ..contracts.ontology import OntologySchemaStatus
 from ..core.durable_files import atomic_write_text
 from .paths import (
     read_text_file_with_snapshot,
@@ -37,6 +38,7 @@ from .code_graph_parsing import (
     parse_code_file,
     without_source_suffix as _without_source_suffix,
 )
+from .ontology_schema import LocalOntologySchemaStore
 
 code_entity_id = _entity_id
 
@@ -52,6 +54,9 @@ class CodeGraphSnapshot:
     graph_digest: str
     generation: int = 0
     previous_generation: int = 0
+    ontology_version: str = ""
+    ontology_schema_digest: str = ""
+    extractor_versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,7 @@ class CodeGraphIndex:
         self._active: CodeGraphSnapshot | None = None
         self._previous: CodeGraphSnapshot | None = None
         self._state_path: Path | None = None
+        self._ontology_store: LocalOntologySchemaStore | None = None
         self._status = "empty"
 
     def clear(self) -> None:
@@ -102,6 +108,7 @@ class CodeGraphIndex:
             self._active = None
             self._previous = None
             self._state_path = None
+            self._ontology_store = None
             self._status = "empty"
 
     def build(self, workspace_root: Path) -> CodeGraphSnapshot:
@@ -146,6 +153,25 @@ class CodeGraphIndex:
             for relative in removed:
                 self._files.pop(relative, None)
             snapshot = self._link_files(root)
+            schema = (
+                self._ontology_store.definition()
+                if self._ontology_store is not None
+                else None
+            )
+            extractor_versions = tuple(sorted({
+                item.extractor_version
+                for item in snapshot.files
+                if item.extractor_version
+            }))
+            publication_digest = hashlib.sha256(
+                (
+                    snapshot.graph_digest
+                    + "\0"
+                    + (schema.digest if schema is not None else "")
+                    + "\0"
+                    + "\0".join(extractor_versions)
+                ).encode("utf-8")
+            ).hexdigest()
             prepared = CodeGraphSnapshot(
                 files=snapshot.files,
                 entities=snapshot.entities,
@@ -153,7 +179,12 @@ class CodeGraphIndex:
                 parsed_files=parsed,
                 reused_files=reused,
                 removed_files=len(removed),
-                graph_digest=snapshot.graph_digest,
+                graph_digest=publication_digest,
+                ontology_version=(
+                    schema.version if schema is not None else ""),
+                ontology_schema_digest=(
+                    schema.digest if schema is not None else ""),
+                extractor_versions=extractor_versions,
             )
             self._publish(root, prepared)
             return self._active or prepared
@@ -190,7 +221,71 @@ class CodeGraphIndex:
             "previous_generation": (
                 self._previous.generation if self._previous is not None else 0),
             "state_path": str(self._state_path or ""),
+            "ontology_version": (
+                self._ontology_store.state.current_version
+                if self._ontology_store is not None else ""),
+            "ontology_previous_version": (
+                self._ontology_store.state.previous_version
+                if self._ontology_store is not None else ""),
+            "ontology_schema_digest": (
+                self._ontology_store.definition().digest
+                if self._ontology_store is not None else ""),
+            "extractor_versions": (
+                list(self._active.extractor_versions)
+                if self._active is not None else []),
         }
+
+    def schema_state(self, workspace_root: Path) -> dict[str, object]:
+        with self._lock:
+            self._load_if_needed(workspace_root.resolve())
+            store = self._ontology_store
+            if store is None:
+                return {"status": "unavailable"}
+            return {
+                "current_version": store.state.current_version,
+                "previous_version": store.state.previous_version,
+                "status": OntologySchemaStatus(store.state.status).value,
+                "schema_digest": store.definition().digest,
+            }
+
+    def migrate_schema(
+        self,
+        workspace_root: Path,
+        target_version: str,
+    ) -> dict[str, object]:
+        with self._lock:
+            self._load_if_needed(workspace_root.resolve())
+            store = self._ontology_store
+            if store is None:
+                raise ValueError("ontology schema store 不可用")
+            state = store.migrate(target_version)
+            self._status = "schema_migrated"
+            self._save_state()
+            return {
+                "current_version": state.current_version,
+                "previous_version": state.previous_version,
+                "status": OntologySchemaStatus(state.status).value,
+                "schema_digest": store.definition().digest,
+            }
+
+    def rollback_schema(
+        self,
+        workspace_root: Path,
+    ) -> dict[str, object]:
+        with self._lock:
+            self._load_if_needed(workspace_root.resolve())
+            store = self._ontology_store
+            if store is None:
+                raise ValueError("ontology schema store 不可用")
+            state = store.rollback()
+            self._status = "schema_rolled_back"
+            self._save_state()
+            return {
+                "current_version": state.current_version,
+                "previous_version": state.previous_version,
+                "status": OntologySchemaStatus(state.status).value,
+                "schema_digest": store.definition().digest,
+            }
 
     def _publish(self, root: Path, candidate: CodeGraphSnapshot) -> None:
         current = self._active
@@ -218,6 +313,8 @@ class CodeGraphIndex:
         if self._state_path == state_path:
             return
         self._state_path = state_path
+        self._ontology_store = LocalOntologySchemaStore(
+            root / ".krelcode" / "semantics" / "ontology-schema.json")
         self._active = None
         self._previous = None
         self._status = "empty"
@@ -249,7 +346,7 @@ class CodeGraphIndex:
             json.dumps({
                 "version": 1,
                 "status": self._status,
-                "active": (
+            "active": (
                     _snapshot_to_dict(self._active)
                     if self._active is not None else None
                 ),
@@ -482,6 +579,9 @@ def _snapshot_to_dict(snapshot: CodeGraphSnapshot) -> dict[str, object]:
         "generation": snapshot.generation,
         "previous_generation": snapshot.previous_generation,
         "graph_digest": snapshot.graph_digest,
+        "ontology_version": snapshot.ontology_version,
+        "ontology_schema_digest": snapshot.ontology_schema_digest,
+        "extractor_versions": list(snapshot.extractor_versions),
         "entities": [item.to_dict() for item in snapshot.entities],
         "relations": [item.to_dict() for item in snapshot.relations],
     }
@@ -527,6 +627,10 @@ def _snapshot_from_dict(raw: Mapping[str, object]) -> CodeGraphSnapshot:
         graph_digest=str(raw.get("graph_digest") or ""),
         generation=max(0, _int(raw.get("generation"))),
         previous_generation=max(0, _int(raw.get("previous_generation"))),
+        ontology_version=str(raw.get("ontology_version") or ""),
+        ontology_schema_digest=str(
+            raw.get("ontology_schema_digest") or ""),
+        extractor_versions=_string_tuple(raw.get("extractor_versions")),
     )
 
 
@@ -538,6 +642,12 @@ def _mappings(value: object) -> tuple[Mapping[str, object], ...]:
 
 def _mapping(value: object) -> dict[str, object]:
     return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _string_tuple(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(item) for item in value if isinstance(item, str))
 
 
 def _int(value: object) -> int:

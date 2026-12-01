@@ -78,6 +78,9 @@ Knowledge 与 Memory 分开治理：
 - 代码图可在 `.krelcode/semantics/visibility.json` 配置路径与 principal 可见性；
   过滤发生在目标选择和关系遍历之前。`code_impact` 支持 `status` 和 `rollback`
   查看或切换已持久化的当前/上一代图。
+- Ontology Schema 与 AST/tree-sitter/LSP extractor 版本分别持久化。Schema migration
+  先校验声明的实体/关系类型，再通过 `schema-migrate` 和 `schema-rollback` 受控切换；
+  新 Schema 会在下一次分析时生成新代码图代次。
 - `knowledge.ab_eval.evaluate_knowledge_ab` 提供 coding-agent A/B：无检索基线对比
   混合召回，报告任务成功率、来源文件召回、改对文件比例、错误修改率、工具调用、
   Token 以及 P95/P99 延迟。
