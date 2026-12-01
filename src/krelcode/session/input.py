@@ -23,7 +23,7 @@ MAX_IMAGES,
 from .commands import CommandKind, CommandRegistry, builtin_command_registry
 
 _IMAGE_SUFFIX_END = re.compile(
-    r"\.(?:png|jpe?g|webp|gif)(?=\s|$)",
+    r"\.(?:png|jpe?g|webp|gif)(?![A-Za-z0-9._-])",
     re.IGNORECASE,
 )
 _ESCAPED_PATH_CHAR = re.compile(r"\\([\\ ()'\"])")

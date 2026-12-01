@@ -126,6 +126,23 @@ def test_image_path_with_trailing_question_keeps_prompt_text(tmp_path):
         f"[图片 {image_path.name} 已附件]\n\n图片内容是什么？")
 
 
+def test_image_path_immediately_followed_by_question_keeps_prompt_text(
+    tmp_path,
+):
+    image_path = tmp_path.parent / "微信图片_测试截图.jpg"
+    image_path.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg")
+    processor = InputProcessor(tmp_path)
+
+    action = asyncio.run(processor.process(
+        InputEnvelope(f"{image_path}图中的内容是什么？", source="terminal")))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.command == ""
+    assert action.images[0].source_path == str(image_path.resolve())
+    assert action.text == (
+        f"[图片 {image_path.name} 已附件]\n\n图中的内容是什么？")
+
+
 def test_quoted_image_path_with_trailing_question(tmp_path):
     image_path = tmp_path.parent / "quoted screenshot image.png"
     image_path.write_bytes(b"\x89PNG\r\n\x1a\n")
