@@ -18,6 +18,7 @@ from typing import Awaitable, Callable, Optional, Protocol, Sequence, cast
 from ..agent.turn.runtime import AgentRuntime
 from ..agent.turn.loop import AgentLoop
 from ..core.events import AgentEvent, ShellJobFinished
+from ..core.messages import ImageRef
 from ..core.redact import SecretRedactor
 from ..contracts.application import ApplicationRequestFactory
 from ..session.commands import CommandResult
@@ -308,11 +309,14 @@ class ConversationHost:
                     await action_queue.put(raw)
                     continue
                 queue_next = False
+                submission_images: tuple[ImageRef, ...] = ()
                 if isinstance(raw, TerminalSubmission):
                     queue_next = raw.queue_next
+                    submission_images = raw.images
                     raw = raw.text
                 try:
-                    action = await processor.process(InputEnvelope(raw))
+                    action = await processor.process(InputEnvelope(
+                        raw, images=submission_images))
                 except Exception as exc:
                     print(f"  （输入处理失败: {type(exc).__name__}: {exc}）")
                     action = InputAction(

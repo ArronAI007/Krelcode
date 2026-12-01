@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 termios: Optional[ModuleType]
 tty: Optional[ModuleType]
@@ -35,6 +35,9 @@ else:
     tty = _tty
 
 from .diff_review import DiffPager
+from .clipboard import read_clipboard_image
+from ..core.messages import ImageRef
+from ..session.attachments import MAX_IMAGES
 from .editor import (
     EditBuffer,
     HistorySearch,
@@ -64,7 +67,8 @@ from .prompt_writer import (
 
 RUNNING_HINT = (
     "  （任务运行中：Enter=插话，Alt+Enter=排队下一条，Esc/Ctrl-C 中止；"
-    "/thinking 展开思考，/plan 查看计划，/tool-output <编号> 展开输出，"
+    "Ctrl+V=粘贴图片；/thinking 展开思考，/plan 查看计划，"
+    "/tool-output <编号> 展开输出，"
     "/jobs 管理后台任务，/queue 管理队列，/stop 中止，/exit 退出）"
 )
 
@@ -84,6 +88,7 @@ class TerminalSubmission:
 
     text: str
     queue_next: bool = False
+    images: tuple[ImageRef, ...] = ()
 
 
 
@@ -122,6 +127,7 @@ class TerminalLineEditor:
         self._diff_pager: Optional[DiffPager] = None
         self._on_diff_pager_change = on_diff_pager_change
         self._pending_input = bytearray()
+        self._pending_images: list[ImageRef] = []
 
     def set_diff_pager(self, pager: Optional[DiffPager]) -> None:
         self._diff_pager = pager
@@ -158,10 +164,15 @@ class TerminalLineEditor:
         # 会把普通 Enter 错当成多行插入。
         editor_settings[0] &= ~getattr(termios, "ICRNL", 0)
         editor_settings[3] &= ~termios.ISIG
+        # Disable line-discipline extensions so Ctrl-V (clipboard image) and
+        # other editor control keys arrive as bytes instead of LNEXT quoting.
+        editor_settings[3] &= ~getattr(termios, "IEXTEN", 0)
         # Ctrl-O is the panel-focus key. In cbreak mode the terminal driver may
         # otherwise interpret it as VDISCARD and silently drop it.
         if hasattr(termios, "VDISCARD"):
             editor_settings[6][termios.VDISCARD] = b"\x00"
+        if hasattr(termios, "VLNEXT"):
+            editor_settings[6][termios.VLNEXT] = b"\x00"
         termios.tcsetattr(fd, termios.TCSADRAIN, editor_settings)
         self._set_bracketed_paste(fd, True)
         if self._panels is not None:
@@ -172,6 +183,7 @@ class TerminalLineEditor:
             if self._mouse_reporting:
                 self._set_mouse_reporting(fd, True)
         buffer = EditBuffer()
+        self._pending_images = []
         search: Optional[HistorySearch] = None
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._history.reset_navigation()
@@ -275,13 +287,21 @@ class TerminalLineEditor:
                         elif sequence in (b"\r", b"\n"):
                             search = None
                         else:
-                            escaped = self._apply_escape_sequence(sequence, buffer)
+                            escaped = self._apply_escape_sequence(
+                                sequence,
+                                buffer,
+                                images=tuple(self._pending_images),
+                            )
                             if escaped is not None:
                                 return escaped
                             search = None
                         self._refresh(prompt_text(), buffer)
                         continue
-                    escaped = self._apply_escape_sequence(sequence, buffer)
+                    escaped = self._apply_escape_sequence(
+                        sequence,
+                        buffer,
+                        images=tuple(self._pending_images),
+                    )
                     if escaped is not None:
                         return escaped
                     self._navigate_history(sequence, buffer)
@@ -320,7 +340,10 @@ class TerminalLineEditor:
                     self._refresh(prompt_text(), buffer, search=search)
                     continue
                 if char == "\r":
-                    return TerminalSubmission(buffer.text)
+                    return TerminalSubmission(
+                        buffer.text,
+                        images=tuple(self._pending_images),
+                    )
                 if char == "\n":               # Ctrl-J：插入换行
                     buffer.insert("\n")
                 if char in ("\x7f", "\x08"):
@@ -355,6 +378,11 @@ class TerminalLineEditor:
                 elif char == "\x0f":             # Ctrl-O
                     if self._panels is not None:
                         self._panels.handle_key("ctrl-o")
+                elif char == "\x16":             # Ctrl-V: clipboard image
+                    image = read_clipboard_image()
+                    if image is not None and len(self._pending_images) < MAX_IMAGES:
+                        self._pending_images.append(image)
+                        buffer.insert(f"[图片 {len(self._pending_images)}]")
                 elif char == "\t":
                     if (self._panels is not None
                             and self._panels.handle_key("tab")):
@@ -470,6 +498,8 @@ class TerminalLineEditor:
     def _apply_escape_sequence(
         sequence: bytes,
         buffer: EditBuffer | list[str],
+        *,
+        images: tuple[ImageRef, ...] = (),
     ) -> Optional[TerminalSubmission | ReplControl]:
         """应用光标/删除类转义键；特殊提交动作直接返回。"""
         if isinstance(buffer, list):
@@ -482,7 +512,8 @@ class TerminalLineEditor:
         if sequence == b"[Z":                  # Shift-Tab
             return ReplControl.CYCLE_PERMISSION
         if sequence in (b"\r", b"\n", b"[13;3u", b"[27;3;13~"):
-            return TerminalSubmission(state.text, queue_next=True)  # Alt+Enter
+            return TerminalSubmission(
+                state.text, queue_next=True, images=images)  # Alt+Enter
         if sequence in (b"[13;2u", b"[27;2;13~"):  # Shift+Enter
             state.insert("\n")
         elif sequence in (b"[D", b"OD"):       # Left

@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
 from ..core.messages import ImageRef
-from .attachments import IMAGE_EXTS, expand_at_files, load_image_ref
+from .attachments import (
+    IMAGE_EXTS,
+    MAX_IMAGES,
+    expand_at_files,
+    load_image_ref,
+)
 from .commands import CommandKind, CommandRegistry, builtin_command_registry
 
 
@@ -52,6 +57,7 @@ class InputEnvelope:
 
     raw_text: str
     source: str = "terminal"
+    images: tuple[ImageRef, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,12 +102,14 @@ class InputProcessor:
 
     async def process(self, envelope: InputEnvelope) -> InputAction:
         text = envelope.raw_text.strip()
-        if not text:
+        if not text and not envelope.images:
             return InputAction(
                 kind=InputKind.EMPTY,
                 raw_text=envelope.raw_text,
                 source=envelope.source,
             )
+        if not text:
+            text = "[图片已粘贴]"
 
         # Terminal-native shortcuts are classified here but executed by the
         # session/UI layer. They deliberately bypass @file expansion.
@@ -178,11 +186,21 @@ class InputProcessor:
         # 文件读取/图片编码是阻塞 IO，不占用事件循环。
         expanded, notes, images = await asyncio.to_thread(
             self._expander, text, self.workspace_root)
+        notes = list(notes)
+        combined_images = [*envelope.images, *images]
+        if envelope.images:
+            notes.append(
+                f"剪贴板图片已附加（{len(envelope.images)} 张）")
+        if len(combined_images) > MAX_IMAGES:
+            notes.append(
+                f"单条消息最多附加 {MAX_IMAGES} 张图片，"
+                f"已忽略后 {len(combined_images) - MAX_IMAGES} 张")
+            combined_images = combined_images[:MAX_IMAGES]
         action = InputAction(
             kind=InputKind.PROMPT,
             text=expanded,
             raw_text=envelope.raw_text,
-            images=tuple(images),
+            images=tuple(combined_images),
             notes=tuple(notes),
             source=envelope.source,
         )

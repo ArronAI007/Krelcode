@@ -122,6 +122,41 @@ def test_missing_absolute_image_path_does_not_become_slash_command(tmp_path):
     assert any("图片不可读" in note for note in action.notes)
 
 
+def test_clipboard_image_envelope_attaches_without_text(tmp_path):
+    image = ImageRef(
+        media_type="image/png",
+        data_b64="iVBORw0KGgo=",
+    )
+    processor = InputProcessor(tmp_path)
+
+    action = asyncio.run(processor.process(
+        InputEnvelope("", images=(image,), source="terminal")))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.has_attachments is True
+    assert action.images == (image,)
+    assert "图片已粘贴" in action.text
+    assert any("剪贴板图片" in note for note in action.notes)
+
+
+def test_clipboard_and_at_images_share_single_message_limit(tmp_path):
+    (tmp_path / "screen.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    image = ImageRef(
+        media_type="image/png",
+        data_b64="iVBORw0KGgo=",
+    )
+    processor = InputProcessor(tmp_path)
+
+    action = asyncio.run(processor.process(InputEnvelope(
+        "@screen.png",
+        images=(image, image, image, image),
+        source="terminal",
+    )))
+
+    assert len(action.images) == 4
+    assert any("最多附加 4 张" in note for note in action.notes)
+
+
 def test_hook_provider_failure_preserves_prompt(tmp_path):
     async def broken_hook(_prompt):
         raise RuntimeError("hook crashed")

@@ -18,9 +18,11 @@ from krelcode.llm.providers.openai import OpenAIProvider, to_openai_messages
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.codec import history_from_dicts, history_to_dicts
 from krelcode.session.export import render_markdown
+from krelcode.session.input import InputEnvelope, InputProcessor
 from krelcode.tools.base import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.atfiles import expand_at_files
+from tests.fakes import FakeTransport, sse
 
 PNG_1PX = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmM"
@@ -130,6 +132,40 @@ def test_loop_run_attaches_images(tmp_path):
     reply = asyncio.run(loop.run("看图", images=[img]))
     assert reply == "看到了"
     assert loop.history[1].images == [img]
+
+
+def test_clipboard_image_reaches_openai_wire_end_to_end(tmp_path):
+    transport = FakeTransport(sse({
+        "choices": [{"delta": {"content": "看到了"}}],
+    }))
+    provider = OpenAIProvider(
+        model="vision-test",
+        api_key="sk-test",
+        transport=transport,
+    )
+    loop = AgentLoop(
+        llm=provider,
+        registry=ToolRegistry(),
+        tool_context=ToolContext(workspace_root=tmp_path),
+        policy=AllowAllPolicy(),
+        system_prompt="SYS",
+    )
+    image = ImageRef("image/png", base64.b64encode(PNG_1PX).decode("ascii"))
+
+    action = asyncio.run(InputProcessor(tmp_path).process(
+        InputEnvelope("", images=(image,), source="terminal")))
+    reply = asyncio.run(loop.run(
+        action.text,
+        images=list(action.images),
+    ))
+
+    assert reply == "看到了"
+    payload = transport.last.json
+    user = next(m for m in payload["messages"] if m["role"] == "user")
+    image_block = next(
+        block for block in user["content"] if block["type"] == "image_url")
+    assert image_block["image_url"]["url"] == (
+        f"data:image/png;base64,{image.data_b64}")
 
 
 def test_codec_persists_by_path_and_reloads(ws):

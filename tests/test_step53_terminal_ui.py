@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from krelcode.core.events import (
     LLMStreamDelta, LLMThinkingDelta, RunFinished, RunStarted,
 )
+from krelcode.core.messages import ImageRef
+from krelcode.ui import repl_primitives
 from krelcode.ui import repl
 from krelcode.session.input import InputAction, InputKind
 from krelcode.ui.editor import EditBuffer, HistorySearch
@@ -370,6 +372,48 @@ def test_line_editor_readline_handles_keys_and_bracketed_paste(monkeypatch):
         writer.cancel()
         stream.close()
         os.close(master_fd)
+
+
+def test_line_editor_ctrl_v_attaches_clipboard_image(monkeypatch):
+    master_fd, slave_fd = pty.openpty()
+    stream = os.fdopen(slave_fd, "r", encoding="utf-8", buffering=1)
+    monkeypatch.setattr(repl.sys, "stdin", stream)
+    monkeypatch.setattr(
+        TerminalLineEditor, "available", property(lambda _self: True))
+    image = ImageRef(
+        media_type="image/png",
+        data_b64="iVBORw0KGgo=",
+    )
+    monkeypatch.setattr(
+        repl_primitives, "read_clipboard_image", lambda: image)
+
+    def drain_terminal_output():
+        try:
+            while os.read(master_fd, 4096):
+                pass
+        except OSError:
+            pass
+
+    threading.Thread(target=drain_terminal_output, daemon=True).start()
+    writer = threading.Timer(
+        0.05, os.write, args=(master_fd, b"\x16hello\r"))
+    writer.start()
+    try:
+        editor = TerminalLineEditor(
+            PromptWriter(enabled=False),
+            match_slash_commands,
+            color=False,
+        )
+        submission = editor.readline(lambda: IDLE_PROMPT)
+    finally:
+        writer.cancel()
+        stream.close()
+        os.close(master_fd)
+
+    assert submission == TerminalSubmission(
+        "[图片 1]hello",
+        images=(image,),
+    )
 
 
 def test_multiline_refresh_tracks_cursor_row_and_cjk_column():
