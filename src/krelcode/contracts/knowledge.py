@@ -231,6 +231,35 @@ class KnowledgeChunk:
             )
 
 
+def knowledge_chunk_display_text(chunk: KnowledgeChunk) -> str:
+    """Add bounded source context without changing the stored source fragment."""
+    parent_context = str(chunk.metadata.get("parent_context") or "").strip()
+    line_start = _metadata_int(chunk.metadata.get("line_start"))
+    line_end = _metadata_int(chunk.metadata.get("line_end"))
+    anchors: list[str] = []
+    if parent_context:
+        anchors.append(f"section: {parent_context}")
+    if line_start:
+        anchors.append(
+            f"lines: {line_start}-{line_end or line_start}")
+    if not anchors:
+        return chunk.content
+    return f"[Source context | {'; '.join(anchors)}]\n{chunk.content}"
+
+
+def _metadata_int(value: object) -> int:
+    try:
+        return max(0, int(str(value or "0")))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _metadata_strings(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item) for item in value]
+
+
 @dataclass(frozen=True)
 class KnowledgeQuery:
     query: str
@@ -286,7 +315,7 @@ class KnowledgeHit:
         asset = document.asset
         return KnowledgeEvidence(
             evidence_id=self.chunk.chunk_id,
-            content=self.chunk.content,
+            content=knowledge_chunk_display_text(self.chunk),
             source_id=document.source_id,
             document_id=document.document_id,
             version=document.version.version,
@@ -311,6 +340,19 @@ class KnowledgeHit:
                 "matched_terms": list(self.matched_terms),
                 "source_kind": document.metadata.get("source_kind", ""),
                 "tags": list(document.tags),
+                "title_path": _metadata_strings(
+                    self.chunk.metadata.get("title_path")),
+                "parent_context": self.chunk.metadata.get(
+                    "parent_context", ""),
+                "line_start": self.chunk.metadata.get("line_start", 0),
+                "line_end": self.chunk.metadata.get("line_end", 0),
+                "block_kinds": _metadata_strings(
+                    self.chunk.metadata.get("block_kinds")),
+                "code_languages": _metadata_strings(
+                    self.chunk.metadata.get("code_languages")),
+                "has_table": bool(self.chunk.metadata.get("has_table", False)),
+                "parent_chunk_id": self.chunk.metadata.get(
+                    "parent_chunk_id", ""),
             },
         )
 
@@ -650,6 +692,7 @@ __all__ = [
     "KnowledgeSourceStats",
     "KnowledgeVersion",
     "knowledge_chunk_state_object",
+    "knowledge_chunk_display_text",
     "knowledge_document_state_object",
     "knowledge_index_storage_capabilities",
     "knowledge_storage_capabilities",

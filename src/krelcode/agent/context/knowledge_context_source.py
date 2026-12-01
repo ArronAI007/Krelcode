@@ -9,6 +9,7 @@ from ...contracts.knowledge import (
     KnowledgeQuery,
     KnowledgeRetrieverPort,
     KnowledgeScope,
+    knowledge_chunk_display_text,
 )
 from ...core.evidence import (
     EvidenceRecord,
@@ -137,7 +138,7 @@ def _knowledge_evidence_record(hit: KnowledgeHit) -> EvidenceRecord:
     return EvidenceRecord(
         id=hit.chunk.chunk_id,
         source=EvidenceSource.KNOWLEDGE,
-        content=hit.chunk.content,
+        content=knowledge_chunk_display_text(hit.chunk),
         scope=KnowledgeScope(document.scope).value,
         kind="knowledge",
         trust="untrusted",

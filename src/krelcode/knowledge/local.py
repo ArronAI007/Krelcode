@@ -31,13 +31,17 @@ from krelcode.contracts.knowledge import (
     knowledge_document_state_object,
 )
 from krelcode.core.redact import SecretRedactor
+from .chunking import (
+    MAX_CHUNK_CHARS,
+    chunk_document,
+    chunk_search_text,
+)
 
 MAX_SOURCE_FILES = 500
 MAX_DOCUMENT_BYTES = 1_000_000
-MAX_CHUNK_CHARS = 1_400
 TEXT_SUFFIXES = frozenset({".md", ".mdx", ".txt", ".rst"})
 PARSER_VERSION = "local-text-v1"
-CHUNKER_VERSION = "heading-v1"
+CHUNKER_VERSION = "structured-heading-v2"
 EMBEDDING_MODEL_VERSION = "disabled"
 _TOKEN_RE = re.compile(r"[\w\u4e00-\u9fff]+", re.UNICODE)
 
@@ -273,7 +277,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                         chunks.extend(reused)
                         reused_chunks += len(reused)
                         continue
-                    built = _chunk_document(
+                    built = chunk_document(
                         document,
                         parser_version=self.parser_version,
                         chunker_version=self.chunker_version,
@@ -420,9 +424,13 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             matched_terms = tuple(
                 term for term in terms
                 if term in document.title.lower()
-                or term in chunk.content.lower()
+                or term in chunk_search_text(chunk, document).lower()
             )
-            score = _score(terms, document.title, chunk.content)
+            score = _score(
+                terms,
+                document.title,
+                chunk_search_text(chunk, document),
+            )
             score *= _authority_weight(document.authority_level)
             if score <= 0:
                 continue
@@ -663,45 +671,6 @@ def _markdown_title(text: str) -> str:
         if stripped.startswith("#"):
             return stripped.lstrip("#").strip()
     return ""
-
-
-def _chunk_document(
-    document: KnowledgeDocument,
-    *,
-    parser_version: str = PARSER_VERSION,
-    chunker_version: str = CHUNKER_VERSION,
-    embedding_model_version: str = EMBEDDING_MODEL_VERSION,
-) -> tuple[KnowledgeChunk, ...]:
-    sections = re.split(r"(?m)(?=^#{1,6}\s)", document.content)
-    chunks: list[KnowledgeChunk] = []
-    ordinal = 0
-    for section in sections:
-        section = section.strip()
-        if not section:
-            continue
-        for offset in range(0, len(section), MAX_CHUNK_CHARS):
-            content = section[offset:offset + MAX_CHUNK_CHARS].strip()
-            if not content:
-                continue
-            ordinal += 1
-            chunks.append(KnowledgeChunk(
-                chunk_id=f"{document.document_id}#{ordinal}",
-                document_id=document.document_id,
-                content=content,
-                ordinal=ordinal,
-                metadata={
-                    "title": document.title,
-                    "uri": document.uri,
-                    "scope": KnowledgeScope(document.scope).value,
-                    "version": document.version.version,
-                    "tags": document.tags,
-                    "source_digest": document.digest,
-                    "parser_version": parser_version,
-                    "chunker_version": chunker_version,
-                    "embedding_model_version": embedding_model_version,
-                },
-            ))
-    return tuple(chunks)
 
 
 def _tokens(text: str) -> tuple[str, ...]:
