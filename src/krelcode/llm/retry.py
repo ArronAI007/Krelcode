@@ -1,12 +1,12 @@
 """RetryingProvider：LLMProvider 的透明重试装饰器。
 
 策略：
-- 只重试**瞬态**错误：HTTP 408/409/425/429/5xx、网络错误、超时
-  （即 LLMHTTPError 的可重试状态码，与非 HTTP 的 LLMError）
+- 先通过统一 error policy 分类，再只重试瞬态错误
 - 不重试：401/403/400 等确定性错误、ConfigError（非 LLMError 家族）
 - **已开始产出事件后绝不重试**：TextDelta 已被消费，重放会造成重复输出；
   好在 HTTP 层错误（最常见的瞬态故障）都发生在首个事件之前
 - 指数退避：base_delay * backoff^attempt；sleep 可注入（测试零等待）
+- 被 LLMGateway 纳管时会剥离该包装，由 Gateway 统一持有重试预算
 """
 
 from __future__ import annotations
@@ -15,13 +15,13 @@ import asyncio
 from dataclasses import dataclass
 from typing import AsyncIterator, Awaitable, Callable, Optional, Sequence, cast
 
-from ..core.errors import LLMError, LLMHTTPError
 from .base import (
     EvidenceChannel, LLMEvent, LLMProvider, PreparedLLMProvider,
     PreparedLLMRequest, ProviderCapabilities, ToolSpec,
     supports_keyword_argument,
 )
 from ..core.messages import Message
+from .error_policy import classify_llm_error
 
 RETRYABLE_STATUSES = frozenset({408, 409, 425, 429})
 # Retry-After 超过该值则放弃重试（让用户等 2 分钟以上不如快速失败）
@@ -41,11 +41,7 @@ class RetryPolicy:
 
 
 def is_retryable(error: BaseException) -> bool:
-    if isinstance(error, LLMHTTPError):
-        return error.status in RETRYABLE_STATUSES or 500 <= error.status < 600
-    if isinstance(error, LLMError):
-        return True   # 网络错误/超时/流解析异常，按瞬态处理
-    return False
+    return classify_llm_error(error).retryable
 
 
 class RetryingProvider:
@@ -69,6 +65,18 @@ class RetryingProvider:
         self.name = inner.name
         self.model = str(getattr(inner, "model", "?"))
         self.capabilities = inner.capabilities
+
+    @property
+    def inner(self) -> LLMProvider:
+        return self._inner
+
+    @property
+    def retry_policy(self) -> RetryPolicy:
+        return self._policy
+
+    def without_retries(self) -> LLMProvider:
+        """Return the delegate for Gateway-owned retry and fallback."""
+        return self._inner
 
     @property
     def api_key(self) -> object:

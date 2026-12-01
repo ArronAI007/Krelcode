@@ -11,6 +11,10 @@ from .audit import (
     StrictGatewayAudit,
 )
 from .llm import LLMGateway, LLMGatewayDenied, LLMGatewayError
+from .llm_errors import (
+    LLMGatewayBudgetExhausted,
+    LLMGatewayContextLengthError,
+)
 from .health import LocalProviderHealth
 from .metrics import InMemoryGatewayMetrics, NullGatewayMetrics
 from .mcp import MCPGateway, MCPGatewayError, ToolPolicy
@@ -34,6 +38,8 @@ __all__ = [
     "InMemoryTenantQuota",
     "InMemoryGatewayMetrics",
     "LLMGateway",
+    "LLMGatewayBudgetExhausted",
+    "LLMGatewayContextLengthError",
     "LLMGatewayDenied",
     "LLMGatewayError",
     "LocalProviderHealth",

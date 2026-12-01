@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Callable, Optional, Protocol, cast
 
@@ -443,15 +444,28 @@ def _truthy_any(source: Mapping[str, object], *keys: str) -> bool:
 async def with_idle_timeout(
     events: AsyncIterator[LLMEvent],
     idle_timeout_seconds: float,
+    *,
+    deadline_at: float | None = None,
 ) -> AsyncIterator[LLMEvent]:
     iterator = events.__aiter__()
     try:
         while True:
             try:
-                if idle_timeout_seconds > 0:
+                timeout = (
+                    idle_timeout_seconds
+                    if idle_timeout_seconds > 0 else None)
+                if deadline_at is not None:
+                    remaining = deadline_at - time.time()
+                    if remaining <= 0:
+                        raise TimeoutError("LLM call deadline exceeded")
+                    timeout = (
+                        remaining if timeout is None
+                        else min(timeout, remaining)
+                    )
+                if timeout is not None:
                     event = await asyncio.wait_for(
                         iterator.__anext__(),
-                        timeout=idle_timeout_seconds,
+                        timeout=timeout,
                     )
                 else:
                     event = await iterator.__anext__()

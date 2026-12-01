@@ -51,6 +51,7 @@ from .cache_planner import (
     DEFAULT_CACHE_BREAKPOINT_PLANNER,
     plan_cache_breakpoints,
 )
+from .error_policy import classify_llm_error
 from .providers.anthropic import AnthropicProvider
 from .providers.gemini import GeminiProvider
 from .providers.mock import MockProvider
@@ -77,6 +78,7 @@ __all__ = [
     "prepare_http_request", "cache_segment", "stable_system_prefix",
     "supports_keyword_argument",
     "resolve_system_prompt_blocks",
+    "classify_llm_error",
     "FINISH_STOP", "FINISH_TOOLS", "FINISH_LENGTH",
     "OpenAIProvider", "AnthropicProvider", "GeminiProvider", "MockProvider",
     "ProviderSettings", "create_provider", "resolve_settings", "register",

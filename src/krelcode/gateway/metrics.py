@@ -7,6 +7,7 @@ from typing import Mapping
 from ..contracts.gateway import (
     GatewayAttemptMetrics,
     GatewayMetricsPort,
+    GatewayRecoveryEvent,
     GatewayStreamMetrics,
 )
 
@@ -18,12 +19,16 @@ class NullGatewayMetrics(GatewayMetricsPort):
     def record_attempt(self, metrics: GatewayAttemptMetrics) -> None:
         return None
 
+    def record_recovery(self, event: GatewayRecoveryEvent) -> None:
+        return None
+
 
 class InMemoryGatewayMetrics(GatewayMetricsPort):
     def __init__(self, limit: int = 10_000) -> None:
         self.limit = max(1, int(limit))
         self.records: list[GatewayStreamMetrics] = []
         self.attempts: list[GatewayAttemptMetrics] = []
+        self.recovery_events: list[GatewayRecoveryEvent] = []
 
     def record_stream(self, metrics: GatewayStreamMetrics) -> None:
         self.records.append(metrics)
@@ -34,6 +39,12 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         self.attempts.append(metrics)
         if len(self.attempts) > self.limit:
             del self.attempts[:len(self.attempts) - self.limit]
+
+    def record_recovery(self, event: GatewayRecoveryEvent) -> None:
+        self.recovery_events.append(event)
+        if len(self.recovery_events) > self.limit:
+            del self.recovery_events[
+                :len(self.recovery_events) - self.limit]
 
     def summary(self) -> Mapping[str, object]:
         completed = [
@@ -102,6 +113,18 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             "settlement_errors": sum(
                 1 for item in self.attempts
                 if item.settlement_status == "settlement_error"),
+            "retry_decisions": sum(
+                1 for item in self.recovery_events
+                if str(getattr(item.kind, "value", item.kind))
+                == "retry_scheduled"),
+            "fallback_decisions": sum(
+                1 for item in self.recovery_events
+                if str(getattr(item.kind, "value", item.kind))
+                == "fallback_selected"),
+            "health_removals": sum(
+                1 for item in self.recovery_events
+                if str(getattr(item.kind, "value", item.kind))
+                == "health_removed"),
             "by_provider": by_provider,
         }
 

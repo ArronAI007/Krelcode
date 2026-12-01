@@ -29,6 +29,15 @@ from .gateway_routing import (
     ModelRouteRejection,
     ModelRouteTarget,
 )
+from .gateway_reliability import (
+    GatewayRecoveryEvent,
+    GatewayRecoveryEventKind,
+    LLMCallBudget,
+    LLMErrorClassification,
+    LLMErrorKind,
+    LLMRecoveryAction,
+    LLMRecoveryDecision,
+)
 from .trace import TraceContext
 
 
@@ -66,6 +75,7 @@ class QuotaReservationDenied(Exception):
 @dataclass(frozen=True)
 class GatewayCorrelation:
     request_id: str
+    call_id: str = ""
     task_id: str = ""
     turn_id: str = ""
     trace_id: str = ""
@@ -78,6 +88,7 @@ class GatewayCorrelation:
     def __post_init__(self) -> None:
         for name in (
             "request_id",
+            "call_id",
             "task_id",
             "turn_id",
             "trace_id",
@@ -91,10 +102,13 @@ class GatewayCorrelation:
                 self, name, str(getattr(self, name) or "").strip())
         if not self.request_id:
             raise ValueError("GatewayCorrelation.request_id 不能为空")
+        if not self.call_id:
+            object.__setattr__(self, "call_id", self.request_id)
 
     def to_dict(self) -> dict[str, str]:
         return {
             "request_id": self.request_id,
+            "call_id": self.call_id,
             "task_id": self.task_id,
             "turn_id": self.turn_id,
             "trace_id": self.trace_id,
@@ -126,6 +140,7 @@ class GatewayContext:
     trace_id: str = ""
     traceparent: str = ""
     trace_state: Mapping[str, str] = field(default_factory=dict)
+    call_budget: Optional[LLMCallBudget] = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -183,6 +198,10 @@ class GatewayContext:
             "traceparent": self.traceparent,
             "trace_state": dict(self.trace_state),
             "budget": self.budget.to_dict(),
+            "call_budget": (
+                self.call_budget.to_dict()
+                if self.call_budget is not None else None
+            ),
         }
 
     def correlation(
@@ -196,6 +215,10 @@ class GatewayContext:
     ) -> GatewayCorrelation:
         return GatewayCorrelation(
             request_id=self.request_id,
+            call_id=(
+                self.call_budget.call_id
+                if self.call_budget is not None else self.request_id
+            ),
             task_id=task_id or self.task_id,
             turn_id=self.turn_id,
             trace_id=self.trace_id,
@@ -238,6 +261,7 @@ class LLMGatewayRequest:
     estimated_output_tokens: int = 0
     estimated_cost_usd: float = 0.0
     required_capabilities: tuple[str, ...] = ()
+    call_budget: Optional[LLMCallBudget] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model", str(self.model or "").strip())
@@ -682,6 +706,14 @@ class GatewayAttemptMetrics:
     selection_reason: str = ""
     signal_source: str = ""
     model_selection_reason: str = ""
+    call_id: str = ""
+    error_kind: str = ""
+    recovery_action: str = ""
+    committed: bool = False
+    execution_uncertain: bool = False
+    attempts_remaining: int = 0
+    cost_remaining_usd: Optional[float] = None
+    deadline_at: Optional[float] = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -703,6 +735,9 @@ class GatewayAttemptMetrics:
             "selection_reason",
             "signal_source",
             "model_selection_reason",
+            "call_id",
+            "error_kind",
+            "recovery_action",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -726,6 +761,24 @@ class GatewayAttemptMetrics:
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
         object.__setattr__(self, "emitted", bool(self.emitted))
+        object.__setattr__(self, "committed", bool(self.committed))
+        object.__setattr__(
+            self, "execution_uncertain",
+            bool(self.execution_uncertain),
+        )
+        object.__setattr__(
+            self, "attempts_remaining",
+            max(0, int(self.attempts_remaining)),
+        )
+        if self.cost_remaining_usd is not None:
+            object.__setattr__(
+                self,
+                "cost_remaining_usd",
+                max(0.0, float(self.cost_remaining_usd)),
+            )
+        if self.deadline_at is not None:
+            object.__setattr__(
+                self, "deadline_at", float(self.deadline_at))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -760,6 +813,14 @@ class GatewayAttemptMetrics:
             "selection_reason": self.selection_reason,
             "signal_source": self.signal_source,
             "model_selection_reason": self.model_selection_reason,
+            "call_id": self.call_id,
+            "error_kind": self.error_kind,
+            "recovery_action": self.recovery_action,
+            "committed": self.committed,
+            "execution_uncertain": self.execution_uncertain,
+            "attempts_remaining": self.attempts_remaining,
+            "cost_remaining_usd": self.cost_remaining_usd,
+            "deadline_at": self.deadline_at,
         }
 
 
@@ -767,6 +828,8 @@ class GatewayMetricsPort(Protocol):
     def record_stream(self, metrics: GatewayStreamMetrics) -> None: ...
 
     def record_attempt(self, metrics: GatewayAttemptMetrics) -> None: ...
+
+    def record_recovery(self, event: GatewayRecoveryEvent) -> None: ...
 
 
 class ProviderHealthPort(Protocol):
@@ -824,8 +887,15 @@ __all__ = [
     "GatewayLayer",
     "GatewayMetricsPort",
     "GatewayPorts",
+    "GatewayRecoveryEvent",
+    "GatewayRecoveryEventKind",
     "GatewayStreamMetrics",
     "HierarchicalQuotaPort",
+    "LLMCallBudget",
+    "LLMErrorClassification",
+    "LLMErrorKind",
+    "LLMRecoveryAction",
+    "LLMRecoveryDecision",
     "LLMGatewayPort",
     "LLMGatewayRequest",
     "LLMGatewayRoute",
