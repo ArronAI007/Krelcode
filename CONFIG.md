@@ -1519,6 +1519,7 @@ history，可重启后审计，但当前进程不会自动接管或复活旧子�
 - `repo_map` 的 Python 文件使用标准库 AST。JS/JSX/MJS/CJS/TS/TSX/MTS/CTS 在安装 optional `syntax` extra 时使用 tree-sitter，否则自动使用正则 fallback。
 - 基础包仍为零第三方运行时依赖。启用语法树解析：`pip install -e ".[syntax]"`（发行包为 `pip install "krelcode[syntax]"`）。
 - repo-map 索引只保存在当前进程内，按文件身份和元数据做增量失效；重启不会读取磁盘持久索引。删除、修改或新增文件会在下次调用时增量同步。
+- `code_impact` 使用独立的增量代码图：Python 由 AST 提取模块、符号、导入、引用和测试关系；JS/TS 使用 tree-sitter（未安装时正则 fallback）。只有明确的影响分析请求会调用该工具，配置 LSP 时会额外查询目标符号引用。
 - `grep` 结果通过 `data.backend=ripgrep|python` 暴露实际后端。`repo_map` 通过 `data.incremental.parsed_files/reused_files/removed_files` 和 `data.parser_backends` 暴露增量与解析器覆盖情况；这些字段不包含文件正文。
 
 ## 8. JSON 输出模式（`-m --output-format json`）

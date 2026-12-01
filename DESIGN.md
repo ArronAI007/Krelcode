@@ -470,6 +470,9 @@ version、commands、errors、handoff notes 或其他扩展字段。缺少字段
 - **repo_map**（tools/builtin/repo_map.py）：零依赖代码地图——Python 走 ast
   （类/函数/方法、参数签名去默认值、嵌套缩进），JS/TS 走正则；
   剪枝目录、跳过语法错误文件、20K 字符预算截断；行号可接 read_file(offset)
+- **code_impact**（tools/code_graph.py）：按文件身份增量构建代码图；AST/
+  tree-sitter 提取模块、符号、导入、引用与测试关系，LSP 只在显式影响分析目标上
+  补查引用。普通查询不启用该路径。
 - **多会话**（session/manager.py + REPL）：/sessions 按 mtime 列会话
   （轮数/消息数/首条输入预览），/resume <n|latest|path> 会话内切换，
   与 --resume 共用 restore_session；当前录制不中断

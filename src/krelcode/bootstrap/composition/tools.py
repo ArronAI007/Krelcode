@@ -13,6 +13,7 @@ from krelcode.session.media_memory import MediaMemoryService
 from krelcode.session.media_memory_tool import MediaMemoryIngestTool
 from krelcode.session.memory_tool import MemorySearchTool
 from krelcode.tools.builtin.check_syntax import CheckSyntaxTool
+from krelcode.tools.code_graph import CodeImpactTool
 from krelcode.tools.builtin.code_execute import CodeExecuteTool
 from krelcode.tools.builtin.database_migration import (
     MigrationOptions,
@@ -63,6 +64,7 @@ def default_tools(
         GrepTool(),
         GlobTool(),
         RepoMapTool(),
+        CodeImpactTool(lsp_manager),
         FindRefsTool(),
         CheckSyntaxTool(),
         AskUserTool(),

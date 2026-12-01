@@ -71,6 +71,9 @@ Knowledge 与 Memory 分开治理：
   lexical 召回并在 `/knowledge` 的索引状态中报告 degraded。
 - 最终排序使用确定性 rerank，综合 lexical/semantic/RRF、authority、freshness、
   scope、标题与路径匹配、代码块匹配及提示注入风险；命中保留逐项 feature breakdown。
+- 影响分析类请求可按需调用只读 `code_impact`：Python AST 或 JS/TS
+  tree-sitter/regex 增量抽取模块、符号、导入、引用和测试关系，配置 LSP 时再为目标
+  符号补查引用。普通知识查询不会构建或遍历代码图。
 - 命中结果通过 `[Evidence: Knowledge]` envelope 注入，携带 document/chunk ID、
   URI、version、digest、freshness 和来源，不允许升级为 instruction。
 - `/knowledge` 查看来源与索引统计，`/knowledge refresh` 重新同步，

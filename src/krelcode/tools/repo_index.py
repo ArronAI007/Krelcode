@@ -167,6 +167,11 @@ def _iter_source_files(base: Path, workspace_root: Path) -> Iterable[Path]:
             yield path
 
 
+def iter_source_files(base: Path, workspace_root: Path) -> Iterable[Path]:
+    """Yield safe parseable source files under one workspace scope."""
+    return _iter_source_files(base, workspace_root)
+
+
 def _scope_prefix(base: Path, root: Path) -> str:
     try:
         relative = base.resolve().relative_to(root).as_posix()
@@ -187,4 +192,5 @@ __all__ = [
     "MAX_FILE_BYTES",
     "RepoMapIndex",
     "RepoMapSnapshot",
+    "iter_source_files",
 ]
