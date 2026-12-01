@@ -37,6 +37,7 @@ from ..core.events import (
     InterruptAcknowledged,
     InterruptRequested,
     MemoryCandidateObserved,
+    MemoryGovernanceChanged,
     MemoryLoaded,
     MemoryWritten,
     PermissionDenied,
@@ -343,6 +344,9 @@ class SessionEventReducer:
             state.memory_last_candidate_id = event.candidate_id
             state.memory_last_candidate_status = event.status
         elif isinstance(event, MemoryWritten):
+            state.memory_last_action = event.action
+            state.memory_last_entry_id = event.memory_id
+        elif isinstance(event, MemoryGovernanceChanged):
             state.memory_last_action = event.action
             state.memory_last_entry_id = event.memory_id
         elif isinstance(event, CompactCheckpointCreated):

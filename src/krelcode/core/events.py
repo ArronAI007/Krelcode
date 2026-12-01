@@ -521,6 +521,27 @@ class MemoryWritten(AgentEvent):
 
 
 @dataclass(frozen=True)
+class MemoryGovernanceChanged(AgentEvent):
+    """A correction, revocation or deletion changed memory availability.
+
+    The event deliberately carries identities and bounded reasons only.  The
+    authoritative memory body remains in the scoped memory store.
+    """
+
+    memory_id: str
+    action: str
+    scope: str = ""
+    kind: str = ""
+    previous_revision: int = 0
+    revision: int = 0
+    tombstone_ids: Tuple[str, ...] = ()
+    affected_ids: Tuple[str, ...] = ()
+    reason: str = ""
+    policy_version: str = ""
+    operator: str = ""
+
+
+@dataclass(frozen=True)
 class CompactCheckpointCreated(AgentEvent):
     """A pre-compact handoff checkpoint was persisted."""
 

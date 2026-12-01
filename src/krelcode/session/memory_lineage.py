@@ -14,6 +14,7 @@ from typing import Mapping, Sequence, cast
 from ..core.events import (
     AgentEvent,
     MemoryCandidateObserved,
+    MemoryGovernanceChanged,
     MemoryLoaded,
     MemoryWritten,
 )
@@ -229,6 +230,25 @@ class MemoryLineageRecorder:
                 metadata={
                     "tokens": event.tokens,
                     "reason": event.reason,
+                },
+            )
+            return
+        if isinstance(event, MemoryGovernanceChanged):
+            self._append(
+                action=event.action,
+                subject_id=event.memory_id,
+                memory_id=event.memory_id,
+                scope=event.scope,
+                kind=event.kind,
+                revision=event.revision,
+                source="memory-governance",
+                principal_id=event.operator,
+                related_ids=event.affected_ids,
+                metadata={
+                    "previous_revision": event.previous_revision,
+                    "tombstone_ids": list(event.tombstone_ids),
+                    "reason": event.reason,
+                    "policy_version": event.policy_version,
                 },
             )
             return

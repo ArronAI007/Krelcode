@@ -249,12 +249,15 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory add <text> [--scope user|project|session]
              [--type user|feedback|project|reference]
              [--why <原因>] [--how <应用方式>] [--topic <主题>]
+/memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]
 /memory add <user|project|session> <text>       # 旧语法仍兼容
 /memory search <query> [--scope <scope>]
 /memory pin <id>
 /memory unpin <id>
 /memory forget <id>
 /memory remove <id>                             # forget 的兼容别名
+/memory revoke <id> [reason]
+/memory restore <id>
 /memory mode [off|suggest|auto]
 /memory review [pending|accepted|rejected|superseded|all]
 /memory review accept|reject <id>

@@ -60,6 +60,7 @@ from .memory_models import (
     memory_asset_allowed,
     validate_memory_structure,
 )
+from .memory_lifecycle_contract import lifecycle_readable
 from .memory_utils import (
     memory_digest,
     normalize_memory_text,
@@ -387,8 +388,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 for index, entry in enumerate(self._load_scope(scope)):
                     if (
                         not include_inactive
-                        and StateObjectStatus(entry.lifecycle_status)
-                        is StateObjectStatus.SUPERSEDED
+                        and not lifecycle_readable(entry.lifecycle_status)
                     ):
                         continue
                     ordered.append((
@@ -594,6 +594,72 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             except OSError:
                 pass
         return entry
+
+    def correct(
+        self,
+        entry_id: str,
+        text: str,
+        *,
+        why: Optional[str] = None,
+        how_to_apply: Optional[str] = None,
+        reason: str = "",
+        scope: Optional[MemoryScope | str] = None,
+        expected_revision: Optional[int] = None,
+    ) -> Optional[MemoryEntry]:
+        """Correct an active memory while preserving revision history."""
+        target = str(entry_id or "").strip()
+        if not target:
+            return None
+        safe_text = self._sanitize(text)
+        if not safe_text:
+            raise ValueError("纠正后的 Memory 正文不能为空")
+        selected = (
+            (coerce_memory_scope(scope),)
+            if scope is not None else MEMORY_SCOPE_ORDER)
+        for current_scope in selected:
+            entry = next(
+                (item for item in self._load_scope(current_scope)
+                 if item.id == target),
+                None,
+            )
+            if entry is None:
+                continue
+            safe_why = (
+                sanitize_memory_text(
+                    why, redactor=self.redactor, max_chars=MAX_WHY_CHARS)
+                if why is not None else entry.why
+            )
+            safe_how = (
+                sanitize_memory_text(
+                    how_to_apply,
+                    redactor=self.redactor,
+                    max_chars=MAX_WHY_CHARS,
+                )
+                if how_to_apply is not None else entry.how_to_apply
+            )
+            validate_memory_structure(
+                coerce_memory_type(entry.memory_type), safe_why, safe_how)
+            metadata = self._sanitize_metadata({
+                **dict(entry.metadata),
+                "corrected_at": datetime.now().astimezone().isoformat(
+                    timespec="seconds"),
+                "correction_count": int(
+                    str(entry.metadata.get("correction_count") or 0)) + 1,
+                "last_correction_reason": sanitize_memory_text(
+                    reason, redactor=self.redactor,
+                    max_chars=MAX_WHY_CHARS),
+            })
+            return self._replace_entry(replace(
+                entry,
+                text=safe_text,
+                why=safe_why,
+                how_to_apply=safe_how,
+                metadata=(
+                    metadata if isinstance(metadata, dict) else {}),
+                review_state=MemoryReviewState.ACTIVE,
+                lifecycle_status=StateObjectStatus.ACTIVE,
+            ), expected_revision=expected_revision)
+        return None
 
     def revalidate_entry(
         self,

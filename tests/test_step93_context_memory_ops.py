@@ -282,6 +282,63 @@ def test_memory_trace_is_content_free_and_links_write_to_scope(tmp_path):
     assert "private memory body" not in trace
 
 
+def test_memory_correct_revoke_restore_and_forget_emit_governance_events(
+    tmp_path,
+):
+    loop = make_loop(tmp_path)
+    recorder = MemoryLineageRecorder(
+        loop.memory_store.memory_dir / "lineage.jsonl")
+    loop.bus.subscribe(recorder.on_event)
+    events = []
+    loop.bus.subscribe(events.append)
+    controller = SessionController(loop, workspace_root=tmp_path)
+
+    asyncio.run(controller.execute_command(
+        "/memory add use pytest --scope project"))
+    entry = loop.memory_store.list(scopes=(MemoryScope.PROJECT,))[0]
+
+    corrected = asyncio.run(controller.execute_command(
+        f"/memory correct {entry.id} use pytest -q --reason verified"))
+    assert "已纠正" in corrected.output[0]
+    current = next(
+        (item for item in loop.memory_store.list(limit=0)
+         if item.id == entry.id),
+        None,
+    )
+    assert current is not None
+    assert current.text == "use pytest -q"
+    assert current.revision == entry.revision + 1
+
+    revoked = asyncio.run(controller.execute_command(
+        f"/memory revoke {entry.id} policy"))
+    assert "已撤权" in revoked.output[0]
+    assert all(
+        item.id != entry.id for item in loop.memory_store.list(limit=0))
+
+    restored = asyncio.run(controller.execute_command(
+        f"/memory restore {entry.id}"))
+    assert "已恢复" in restored.output[0]
+    assert any(
+        item.id == entry.id for item in loop.memory_store.list(limit=0))
+
+    forgotten = asyncio.run(controller.execute_command(
+        f"/memory forget {entry.id}"))
+    assert "已删除" in forgotten.output[0]
+
+    actions = [
+        event.action for event in events
+        if hasattr(event, "action")
+    ]
+    assert "corrected" in actions
+    assert "revoked" in actions
+    assert "restored" in actions
+    assert "deleted" in actions
+    trace = recorder.store.trace(entry.id)
+    assert {"corrected", "revoked", "restored", "deleted"} <= {
+        item.action for item in trace
+    }
+
+
 def test_memory_migration_is_backed_up_deduplicated_and_idempotent(tmp_path):
     path = tmp_path / ".krelcode" / "memory" / "entries.jsonl"
     path.parent.mkdir(parents=True)

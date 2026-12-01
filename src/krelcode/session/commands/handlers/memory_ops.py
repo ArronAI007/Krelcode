@@ -17,7 +17,12 @@ from ....contracts.change_admission import (
 )
 from ....contracts.tool import ToolContext
 from ....core.tokens import estimate_text_tokens
-from ....core.events import AgentEvent, MemoryCandidateObserved, MemoryWritten
+from ....core.events import (
+    AgentEvent,
+    MemoryCandidateObserved,
+    MemoryGovernanceChanged,
+    MemoryWritten,
+)
 from ....session.memory import MemoryStore, sync_memory_fragment
 from ....session.memory_candidates import (
     TRIGGER_LABELS,
@@ -189,6 +194,37 @@ async def _written(
     ))
 
 
+async def _governance_changed(
+    ctx: CommandContext,
+    *,
+    memory_id: str,
+    action: str,
+    scope: str = "",
+    kind: str = "",
+    previous_revision: int = 0,
+    revision: int = 0,
+    tombstone_ids: Sequence[str] = (),
+    affected_ids: Sequence[str] = (),
+    reason: str = "",
+    policy_version: str = "",
+) -> None:
+    await _emit(ctx, MemoryGovernanceChanged(
+        memory_id=memory_id,
+        action=action,
+        scope=scope,
+        kind=kind,
+        previous_revision=max(0, int(previous_revision)),
+        revision=max(0, int(revision)),
+        tombstone_ids=tuple(tombstone_ids),
+        affected_ids=tuple(affected_ids),
+        reason=str(reason or ""),
+        policy_version=str(policy_version or ""),
+        operator=str(
+            getattr(getattr(ctx.tool_context, "principal", None),
+                    "subject", "") or ""),
+    ))
+
+
 def _parse_add(rest: str) -> tuple[str, MemoryScope, dict[str, str]]:
     tokens = _parts(rest)
     if not tokens:
@@ -243,6 +279,39 @@ def _parse_add(rest: str) -> tuple[str, MemoryScope, dict[str, str]]:
     if not text:
         raise ValueError
     return text, scope, options
+
+
+def _parse_correction(
+    rest: str,
+) -> tuple[str, str, dict[str, str]]:
+    tokens = _parts(rest)
+    if len(tokens) < 2:
+        raise ValueError
+    entry_id = tokens[0]
+    text_tokens: list[str] = []
+    options = {"why": "", "how": "", "reason": ""}
+    aliases = {"--why": "why", "--how": "how", "--reason": "reason"}
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token in aliases and index + 1 < len(tokens):
+            options[aliases[token]] = tokens[index + 1]
+            index += 2
+            continue
+        matched = next(
+            (name for name in aliases if token.startswith(name + "=")),
+            "",
+        )
+        if matched:
+            options[aliases[matched]] = token.split("=", 1)[1]
+            index += 1
+            continue
+        text_tokens.append(token)
+        index += 1
+    text = " ".join(text_tokens).strip()
+    if not text:
+        raise ValueError
+    return entry_id, text, options
 
 
 async def handle_memory(ctx: CommandContext) -> CommandResult:
@@ -404,14 +473,91 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             "  feedback/project 必须同时提供 --why 和 --how；"
             "主题正文按需由 memory_search(id|topic) 读取")
 
+    if operation == "correct":
+        try:
+            entry_id, text, options = _parse_correction(rest)
+            existing = _resolve_entry(store, entry_id)
+            corrected = store.correct(
+                entry_id,
+                text,
+                why=options.get("why") or None,
+                how_to_apply=options.get("how") or None,
+                reason=options.get("reason") or "user correction",
+                scope=existing.scope if existing is not None else None,
+            )
+        except (OSError, ValueError) as exc:
+            return _ok(
+                "  [memory] 纠正失败: "
+                + (str(exc) if str(exc) else
+                   "用法: /memory correct <id> <text> "
+                   "[--why <原因>] [--how <应用方式>] [--reason <说明>]"))
+        if corrected is None:
+            return _ok(f"  [memory] 未找到: {entry_id}")
+        sync_memory_fragment(ctx.loop, store)
+        await _governance_changed(
+            ctx,
+            memory_id=corrected.id,
+            action="corrected",
+            scope=corrected.scope_value,
+            kind=corrected.kind_value,
+            previous_revision=max(1, corrected.revision - 1),
+            revision=corrected.revision,
+            reason=options.get("reason") or "user correction",
+        )
+        return _ok(
+            f"  [memory] 已纠正: {corrected.id} · rev {corrected.revision}")
+
+    if operation in {"revoke", "restore"}:
+        tokens = _parts(rest)
+        entry_id = tokens[0] if tokens else ""
+        reason = " ".join(tokens[1:]).strip()
+        if not entry_id:
+            return _ok(f"  用法: /memory {operation} <id> [reason]")
+        existing = _resolve_entry(store, entry_id)
+        try:
+            if operation == "revoke":
+                updated = store.apply_lifecycle(
+                    entry_id,
+                    mode="block_reads",
+                    reason=reason or "memory access revoked",
+                )
+            else:
+                updated = store.restore(
+                    entry_id,
+                    scope=existing.scope if existing is not None else None,
+                )
+        except (OSError, ValueError) as exc:
+            return _ok(f"  [memory] {operation} 失败: {exc}")
+        if updated is None:
+            return _ok(f"  [memory] 未找到: {entry_id}")
+        sync_memory_fragment(ctx.loop, store)
+        await _governance_changed(
+            ctx,
+            memory_id=updated.id,
+            action="revoked" if operation == "revoke" else "restored",
+            scope=updated.scope_value,
+            kind=updated.kind_value,
+            previous_revision=max(1, updated.revision - 1),
+            revision=updated.revision,
+            reason=reason or (
+                "memory access revoked"
+                if operation == "revoke" else "memory restored"),
+        )
+        state = "已撤权" if operation == "revoke" else "已恢复"
+        return _ok(f"  [memory] {state}: {updated.id}")
+
     if operation in {"remove", "forget"}:
         entry_id = rest.split(maxsplit=1)[0] if rest else ""
         if not entry_id:
             return _ok(f"  用法: /memory {operation} <id>")
         try:
+            deletion_report = (
+                store.forget(entry_id)
+                if operation == "forget" else None
+            )
             removed = (
-                store.forget(entry_id).removed
-                if operation == "forget" else store.remove(entry_id)
+                deletion_report.removed
+                if deletion_report is not None else store.remove(entry_id)
             )
         except OSError as exc:
             return _ok(f"  [memory] 删除失败: {exc}")
@@ -421,6 +567,21 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         await _written(
             ctx, memory_id=removed.id, action="removed",
             scope=removed.scope_value, kind=removed.kind_value)
+        await _governance_changed(
+            ctx,
+            memory_id=removed.id,
+            action="deleted",
+            scope=removed.scope_value,
+            kind=removed.kind_value,
+            previous_revision=removed.revision,
+            tombstone_ids=(
+                deletion_report.tombstone_ids
+                if deletion_report is not None else ()),
+            affected_ids=(
+                deletion_report.removed_ids
+                if deletion_report is not None else (removed.id,)),
+            reason="user forget" if operation == "forget" else "user remove",
+        )
         return _ok(f"  [memory] 已删除: {removed.id}")
 
     if operation in {"pin", "unpin"}:
@@ -663,6 +824,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             f"  {result.title}")
 
     return _ok(
-        "  用法: /memory [list [scope]|scopes|show|trace|add|remove|forget|"
-        "pin|unpin|search|mode|review|migrate|dream]",
+        "  用法: /memory [list [scope]|scopes|show|trace|add|correct|"
+        "remove|forget|revoke|restore|pin|unpin|search|mode|review|"
+        "migrate|dream]",
         "  add 支持 --type user|feedback|project|reference、--why、--how、--topic")

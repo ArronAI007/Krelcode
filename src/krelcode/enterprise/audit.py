@@ -35,6 +35,7 @@ from ..core.events import (
     ErrorOccurred,
     InterruptAcknowledged,
     InterruptRequested,
+    MemoryGovernanceChanged,
     PermissionDenied,
     RunCancelled,
     RunFinished,
@@ -529,6 +530,20 @@ def _event_audit_record(
             "plan_revision_id": event.plan_revision_id,
             "requires_reapproval": bool(event.requires_reapproval),
             "evidence": _redact_value(dict(event.evidence), redactor),
+        }
+    if isinstance(event, MemoryGovernanceChanged):
+        return "memory_governance_changed", {
+            "memory_id": event.memory_id,
+            "action": event.action,
+            "scope": event.scope,
+            "kind": event.kind,
+            "previous_revision": event.previous_revision,
+            "revision": event.revision,
+            "tombstone_ids": list(event.tombstone_ids),
+            "affected_ids": list(event.affected_ids),
+            "reason": _safe_text(event.reason, redactor=redactor),
+            "policy_version": event.policy_version,
+            "operator": event.operator,
         }
     if isinstance(event, SideEffectConfirmationRequired):
         return "side_effect_confirmation_required", {

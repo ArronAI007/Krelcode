@@ -637,6 +637,28 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
             ),
         ))
 
+    def restore(
+        self,
+        entry_id: str,
+        *,
+        scope: Optional[MemoryScope | str] = None,
+        expected_revision: Optional[int] = None,
+    ) -> Optional[MemoryEntry]:
+        """Restore a non-deleted memory to active readability."""
+        entry, _scope = self._find_entry(entry_id, scope)
+        if entry is None:
+            return None
+        asset = entry.asset
+        if asset is not None and asset.status is not AssetStatus.ACTIVE:
+            asset = asset.with_status(
+                AssetStatus.ACTIVE, reason="memory restored")
+        return self._replace_entry(replace(
+            entry,
+            lifecycle_status=StateObjectStatus.ACTIVE,
+            review_state=MemoryReviewState.ACTIVE,
+            asset=asset,
+        ), expected_revision=expected_revision)
+
 
 __all__ = [
     "MemoryLifecycleAction",

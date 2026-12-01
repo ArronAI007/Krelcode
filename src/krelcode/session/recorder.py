@@ -46,6 +46,7 @@ from ..core.events import (
     LoopPhaseChanged,
     MiddlewareEvaluated,
     MemoryCandidateObserved,
+    MemoryGovernanceChanged,
     MemoryLoaded,
     MemoryWritten,
     ObservationRecorded,
@@ -533,6 +534,22 @@ class SessionRecorder:
                 "candidate_id": event.candidate_id,
                 "previous_memory_id": event.previous_memory_id,
                 "reason": event.reason,
+            }
+        if isinstance(event, MemoryGovernanceChanged):
+            return {
+                "type": "memory_governance_changed",
+                "ts": ts,
+                "memory_id": event.memory_id,
+                "action": event.action,
+                "scope": event.scope,
+                "kind": event.kind,
+                "previous_revision": event.previous_revision,
+                "revision": event.revision,
+                "tombstone_ids": list(event.tombstone_ids),
+                "affected_ids": list(event.affected_ids),
+                "reason": event.reason,
+                "policy_version": event.policy_version,
+                "operator": event.operator,
             }
         if isinstance(event, ContextMicrocompacted):
             return {

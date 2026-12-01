@@ -46,6 +46,7 @@ from .events import (
     LoopPhaseChanged,
     MiddlewareEvaluated,
     MemoryCandidateObserved,
+    MemoryGovernanceChanged,
     MemoryLoaded,
     MemoryWritten,
     ObservationRecorded,
@@ -150,6 +151,7 @@ SessionEventPayload: TypeAlias = (
     | MemoryLoaded
     | KnowledgeLoaded
     | MemoryCandidateObserved
+    | MemoryGovernanceChanged
     | MemoryWritten
     | CompactCheckpointCreated
     | CompactionRehydrated
@@ -216,6 +218,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     MemoryLoaded: SessionEventKind.MEMORY,
     KnowledgeLoaded: SessionEventKind.KNOWLEDGE,
     MemoryCandidateObserved: SessionEventKind.MEMORY,
+    MemoryGovernanceChanged: SessionEventKind.MEMORY,
     MemoryWritten: SessionEventKind.MEMORY,
     CompactCheckpointCreated: SessionEventKind.COMPACT,
     CompactionRehydrated: SessionEventKind.COMPACT,

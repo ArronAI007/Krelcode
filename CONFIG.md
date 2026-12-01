@@ -186,7 +186,9 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/memory show <id>` | 查看作用域、类型、source、时间、tag、token 与完整内容；ID 支持唯一后缀 |
 | `/memory trace <memory-id\|candidate-id>` | 内容无关地查看候选、写入、召回注入、固定及生命周期 lineage；不输出记忆正文 |
 | `/memory add <text> [--scope user\|project\|session] [--type user\|feedback\|project\|reference] [--why <原因>] [--how <应用方式>] [--topic <主题>]` | 写入指定作用域，缺省 project/reference；feedback/project 强制 Why/How；兼容 `/memory add <scope> <text>` |
+| `/memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]` | 原子纠正正文并生成新 revision；纠正原因进入内容无关治理事件 |
 | `/memory remove <id>` · `/memory forget <id>` | 删除指定记忆并重建 memory Fragment；两者语义相同 |
+| `/memory revoke <id> [reason]` · `/memory restore <id>` | 撤回/恢复 Memory 读取；撤权后立即从检索与 Prompt 注入中排除 |
 | `/memory pin\|unpin <id>` | 固定/取消固定记忆；固定项在搜索和 Prompt 注入中优先 |
 | `/memory search <关键词> [--scope <scope>]` | 在有界作用域内按相关度搜索已审核记忆，不搜索待审核候选 |
 | `/memory mode [off\|suggest\|auto]` | 查看或切换当前进程的 Auto Memory 模式 |
@@ -1427,6 +1429,7 @@ MCP stdio 子进程默认同样剥离宿主密钥，但 `[mcp_servers.*].env` �
 `ContextDropped`(content-free source ids) · `MemoryLoaded`(entry ids/scope/token) ·
 `MemoryCandidateObserved`(candidate id/status/trigger/confidence/digest) ·
 `MemoryWritten`(id/action/scope/kind/token) ·
+`MemoryGovernanceChanged`(correct/revoke/restore/delete、revision、tombstone) ·
 `ContextCompressed`(before/after、strategy、summary source/generation、高/低水位、来源节省量、checkpoint ID) ·
 `CompactCheckpointCreated`(checkpoint/generation/before/after/summary digest/source savings) ·
 `HookTriggered` · `SubagentSpawned` · `SubagentFeedUpdated` · `SubagentStateChanged` · `SubagentFinished` ·
@@ -1435,7 +1438,7 @@ MCP stdio 子进程默认同样剥离宿主密钥，但 `[mcp_servers.*].env` �
 
 JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_denied`
 `hook_triggered` `context_assembled` `context_dropped` `memory_loaded` `memory_candidate`
-`memory_written` `compact_checkpoint` `context_compressed`(含 Structured Compact 元数据) `subagent_spawned` `subagent_feed` `subagent_state`
+`memory_written` `memory_governance_changed` `compact_checkpoint` `context_compressed`(含 Structured Compact 元数据) `subagent_spawned` `subagent_feed` `subagent_state`
 `subagent_finished`
 `shell_job_started` `shell_job_finished` `user_steered`
 `run_finished` `history`(快照)。

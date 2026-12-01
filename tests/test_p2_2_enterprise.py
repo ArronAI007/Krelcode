@@ -22,7 +22,7 @@ from krelcode.app import (
     resolve_permission_mode,
 )
 from krelcode.config import load_config_layers, load_managed_config
-from krelcode.core.events import EventBus, RunStarted
+from krelcode.core.events import EventBus, MemoryGovernanceChanged, RunStarted
 from krelcode.core.messages import ToolCall
 from krelcode.enterprise.audit import (
     AuditConfig,
@@ -249,6 +249,36 @@ def test_audit_events_include_identity_and_never_store_user_secret(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "sk-abcdefgh1234567890" not in text
     assert "subject-1" in text and "turn-1" in text
+
+
+def test_audit_records_memory_governance_without_body(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    auditor = ComplianceAuditor(
+        path, organization="example", principal="subject-1",
+        session_id="session-1", enabled=True, required=True)
+    bus = EventBus()
+    auditor.attach(bus)
+
+    asyncio.run(bus.emit(MemoryGovernanceChanged(
+        memory_id="memory-1",
+        action="revoked",
+        scope="project",
+        kind="knowledge",
+        previous_revision=2,
+        revision=3,
+        tombstone_ids=("tombstone-1",),
+        affected_ids=("memory-1",),
+        reason="user revoked access",
+        policy_version="policy-1",
+        operator="subject-1",
+    )))
+
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+    assert record["type"] == "memory_governance_changed"
+    assert record["data"]["memory_id"] == "memory-1"
+    assert record["data"]["revision"] == 3
+    assert record["data"]["tombstone_ids"] == ["tombstone-1"]
+    assert "memory body" not in path.read_text(encoding="utf-8")
 
 
 # --- SSO / OIDC ------------------------------------------------------------
