@@ -12,7 +12,7 @@ import hashlib
 import json
 import threading
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -32,6 +32,7 @@ from .paths import (
 from .repo_index import IndexFingerprint, iter_source_files
 from .code_graph_parsing import (
     CodeGraphFile,
+    CodeGraphIssue,
     add_graph_relation as _add_relation,
     code_entity_id as _entity_id,
     dependency_name as _dependency_name,
@@ -41,6 +42,68 @@ from .code_graph_parsing import (
 from .ontology_schema import LocalOntologySchemaStore
 
 code_entity_id = _entity_id
+
+
+@dataclass(frozen=True)
+class CodeGraphCoverage:
+    files_seen: int = 0
+    files_indexed: int = 0
+    parse_failures: int = 0
+    entities: int = 0
+    relations: int = 0
+    imports_total: int = 0
+    imports_resolved: int = 0
+    imports_external: int = 0
+    imports_unresolved: int = 0
+    references_total: int = 0
+    references_resolved: int = 0
+    references_ambiguous: int = 0
+    references_unresolved: int = 0
+    tests_total: int = 0
+    tests_linked: int = 0
+    orphan_entities: int = 0
+    edged_evidence_complete: int = 0
+    edged_evidence_incomplete: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "files_seen": self.files_seen,
+            "files_indexed": self.files_indexed,
+            "parse_failures": self.parse_failures,
+            "entities": self.entities,
+            "relations": self.relations,
+            "imports_total": self.imports_total,
+            "imports_resolved": self.imports_resolved,
+            "imports_external": self.imports_external,
+            "imports_unresolved": self.imports_unresolved,
+            "references_total": self.references_total,
+            "references_resolved": self.references_resolved,
+            "references_ambiguous": self.references_ambiguous,
+            "references_unresolved": self.references_unresolved,
+            "tests_total": self.tests_total,
+            "tests_linked": self.tests_linked,
+            "orphan_entities": self.orphan_entities,
+            "edged_evidence_complete": self.edged_evidence_complete,
+            "edged_evidence_incomplete": self.edged_evidence_incomplete,
+            "import_resolution_rate": _rate(
+                self.imports_resolved,
+                self.imports_resolved
+                + self.imports_unresolved,
+            ),
+            "reference_resolution_rate": _rate(
+                self.references_resolved,
+                self.references_resolved
+                + self.references_ambiguous
+                + self.references_unresolved,
+            ),
+            "test_link_rate": _rate(self.tests_linked, self.tests_total),
+            "orphan_rate": _rate(self.orphan_entities, self.entities),
+            "edge_evidence_rate": _rate(
+                self.edged_evidence_complete,
+                self.edged_evidence_complete
+                + self.edged_evidence_incomplete,
+            ),
+        }
 
 
 @dataclass(frozen=True)
@@ -57,6 +120,8 @@ class CodeGraphSnapshot:
     ontology_version: str = ""
     ontology_schema_digest: str = ""
     extractor_versions: tuple[str, ...] = ()
+    coverage: CodeGraphCoverage = field(default_factory=CodeGraphCoverage)
+    issues: tuple[CodeGraphIssue, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -115,15 +180,22 @@ class CodeGraphIndex:
         root = workspace_root.resolve()
         parsed = 0
         reused = 0
+        files_seen = 0
+        issues: list[CodeGraphIssue] = []
         seen: set[str] = set()
         with self._lock:
             self._load_if_needed(root)
             for path in iter_source_files(root, root):
+                files_seen += 1
                 try:
                     resolved = path.resolve(strict=True)
                     before = IndexFingerprint.from_stat(resolved.stat())
                     relative = resolved.relative_to(root).as_posix()
                 except (OSError, RuntimeError, ValueError):
+                    issues.append(CodeGraphIssue(
+                        code="file-identity-failed",
+                        path=str(path),
+                    ))
                     continue
                 cached = self._files.get(relative)
                 if cached is not None and cached.fingerprint == before:
@@ -134,8 +206,22 @@ class CodeGraphIndex:
                     source, _ = read_text_file_with_snapshot(resolved)
                     after = IndexFingerprint.from_stat(resolved.stat())
                 except (OSError, RuntimeError, ValueError):
+                    if cached is not None:
+                        seen.add(relative)
+                        reused += 1
+                    issues.append(CodeGraphIssue(
+                        code="file-read-failed",
+                        path=relative,
+                    ))
                     continue
                 if before != after or not safe_file_in_workspace(resolved, root):
+                    if cached is not None:
+                        seen.add(relative)
+                        reused += 1
+                    issues.append(CodeGraphIssue(
+                        code="file-changed-during-read",
+                        path=relative,
+                    ))
                     continue
                 parsed_file = parse_code_file(
                     relative_path=relative,
@@ -144,6 +230,7 @@ class CodeGraphIndex:
                     fingerprint=after,
                 )
                 self._files[relative] = parsed_file
+                issues.extend(parsed_file.issues)
                 seen.add(relative)
                 parsed += 1
             removed = tuple(
@@ -152,7 +239,11 @@ class CodeGraphIndex:
             )
             for relative in removed:
                 self._files.pop(relative, None)
-            snapshot = self._link_files(root)
+            snapshot = self._link_files(
+                root,
+                files_seen=files_seen,
+                issues=tuple(issues),
+            )
             schema = (
                 self._ontology_store.definition()
                 if self._ontology_store is not None
@@ -185,6 +276,8 @@ class CodeGraphIndex:
                 ontology_schema_digest=(
                     schema.digest if schema is not None else ""),
                 extractor_versions=extractor_versions,
+                coverage=snapshot.coverage,
+                issues=snapshot.issues,
             )
             self._publish(root, prepared)
             return self._active or prepared
@@ -357,7 +450,13 @@ class CodeGraphIndex:
             }, ensure_ascii=False, sort_keys=True, default=str) + "\n",
         )
 
-    def _link_files(self, root: Path) -> CodeGraphSnapshot:
+    def _link_files(
+        self,
+        root: Path,
+        *,
+        files_seen: int,
+        issues: tuple[CodeGraphIssue, ...],
+    ) -> CodeGraphSnapshot:
         files = tuple(sorted(self._files.values(), key=lambda item: item.relative_path))
         repository = ProjectSemanticEntity(
             entity_id=_entity_id("repository", root.name),
@@ -379,6 +478,10 @@ class CodeGraphIndex:
                 repository.entity_id,
                 item.module.entity_id,
                 SemanticRelationType.CONTAINS,
+                source_path=item.relative_path,
+                line=1,
+                digest=item.digest,
+                backend="module",
             )
             for entity in item.entities:
                 entities[entity.entity_id] = entity
@@ -403,10 +506,14 @@ class CodeGraphIndex:
                 symbol_index.setdefault(entity.name, []).append(entity)
 
         dependency_entities: dict[str, ProjectSemanticEntity] = {}
+        imports_resolved = 0
+        imports_external = 0
+        imports_unresolved = 0
         for item in files:
             for imported in item.imports:
                 target = _resolve_import(imported.target, module_index)
                 if target:
+                    imports_resolved += 1
                     _add_relation(
                         relations,
                         item.module.entity_id,
@@ -418,9 +525,14 @@ class CodeGraphIndex:
                         backend="imports",
                     )
                     continue
+                if imported.internal:
+                    imports_unresolved += 1
+                    continue
                 dependency_name = _dependency_name(imported.target)
                 if not dependency_name:
+                    imports_unresolved += 1
                     continue
+                imports_external += 1
                 dependency = dependency_entities.get(dependency_name)
                 if dependency is None:
                     dependency = ProjectSemanticEntity(
@@ -444,14 +556,25 @@ class CodeGraphIndex:
                 )
         entities.update(dependency_entities)
 
+        references_resolved = 0
+        references_ambiguous = 0
+        references_unresolved = 0
+        tests_linked = 0
+        tests_total = 0
         for item in files:
             for reference in item.references:
-                target = _resolve_symbol(
+                target, resolution = _resolve_symbol_status(
                     reference.name,
                     reference.source_id,
                     symbol_index,
                     entities,
                 )
+                if resolution == "resolved":
+                    references_resolved += 1
+                elif resolution == "ambiguous":
+                    references_ambiguous += 1
+                else:
+                    references_unresolved += 1
                 if target and target != reference.source_id:
                     _add_relation(
                         relations,
@@ -467,10 +590,12 @@ class CodeGraphIndex:
             for entity in item.entities:
                 if entity.entity_type is not SemanticEntityType.TEST:
                     continue
+                tests_total += 1
                 target_name = entity.name[5:] if entity.name.startswith("test_") else ""
-                target = _resolve_symbol(
+                target, _ = _resolve_symbol_status(
                     target_name, entity.entity_id, symbol_index, entities)
                 if target and target != entity.entity_id:
+                    tests_linked += 1
                     _add_relation(
                         relations,
                         entity.entity_id,
@@ -487,6 +612,45 @@ class CodeGraphIndex:
             entities.values(), key=lambda item: item.entity_id))
         ordered_relations = tuple(sorted(
             relations.values(), key=lambda item: item.relation_id))
+        linked_ids = {
+            item.source_entity_id for item in ordered_relations
+        } | {
+            item.target_entity_id for item in ordered_relations
+        }
+        orphan_entities = sum(
+            1 for item in ordered_entities
+            if item.entity_id not in linked_ids
+        )
+        evidence_complete = sum(
+            1 for item in ordered_relations
+            if (
+                str(item.metadata.get("path") or "")
+                and _metadata_int(item.metadata.get("line")) > 0
+                and bool(item.digest)
+            )
+        )
+        evidence_incomplete = len(ordered_relations) - evidence_complete
+        coverage = CodeGraphCoverage(
+            files_seen=files_seen,
+            files_indexed=len(files),
+            parse_failures=sum(
+                1 for item in issues if item.code == "parse-error"),
+            entities=len(ordered_entities),
+            relations=len(ordered_relations),
+            imports_total=sum(len(item.imports) for item in files),
+            imports_resolved=imports_resolved,
+            imports_external=imports_external,
+            imports_unresolved=imports_unresolved,
+            references_total=sum(len(item.references) for item in files),
+            references_resolved=references_resolved,
+            references_ambiguous=references_ambiguous,
+            references_unresolved=references_unresolved,
+            tests_total=tests_total,
+            tests_linked=tests_linked,
+            orphan_entities=orphan_entities,
+            edged_evidence_complete=evidence_complete,
+            edged_evidence_incomplete=evidence_incomplete,
+        )
         digest = hashlib.sha256()
         for entity_item in ordered_entities:
             digest.update(
@@ -504,6 +668,8 @@ class CodeGraphIndex:
             reused_files=0,
             removed_files=0,
             graph_digest=digest.hexdigest(),
+            coverage=coverage,
+            issues=issues,
         )
 
 
@@ -582,6 +748,15 @@ def _snapshot_to_dict(snapshot: CodeGraphSnapshot) -> dict[str, object]:
         "ontology_version": snapshot.ontology_version,
         "ontology_schema_digest": snapshot.ontology_schema_digest,
         "extractor_versions": list(snapshot.extractor_versions),
+        "coverage": snapshot.coverage.to_dict(),
+        "issues": [
+            {
+                "code": item.code,
+                "path": item.path,
+                "detail": item.detail,
+            }
+            for item in snapshot.issues
+        ],
         "entities": [item.to_dict() for item in snapshot.entities],
         "relations": [item.to_dict() for item in snapshot.relations],
     }
@@ -631,6 +806,15 @@ def _snapshot_from_dict(raw: Mapping[str, object]) -> CodeGraphSnapshot:
         ontology_schema_digest=str(
             raw.get("ontology_schema_digest") or ""),
         extractor_versions=_string_tuple(raw.get("extractor_versions")),
+        coverage=_coverage_from_dict(raw.get("coverage")),
+        issues=tuple(
+            CodeGraphIssue(
+                code=str(item.get("code") or "unknown"),
+                path=str(item.get("path") or ""),
+                detail=str(item.get("detail") or ""),
+            )
+            for item in _mappings(raw.get("issues"))
+        ),
     )
 
 
@@ -650,6 +834,30 @@ def _string_tuple(value: object) -> tuple[str, ...]:
     return tuple(str(item) for item in value if isinstance(item, str))
 
 
+def _coverage_from_dict(value: object) -> CodeGraphCoverage:
+    raw = value if isinstance(value, Mapping) else {}
+    return CodeGraphCoverage(
+        files_seen=_int(raw.get("files_seen")),
+        files_indexed=_int(raw.get("files_indexed")),
+        parse_failures=_int(raw.get("parse_failures")),
+        entities=_int(raw.get("entities")),
+        relations=_int(raw.get("relations")),
+        imports_total=_int(raw.get("imports_total")),
+        imports_resolved=_int(raw.get("imports_resolved")),
+        imports_external=_int(raw.get("imports_external")),
+        imports_unresolved=_int(raw.get("imports_unresolved")),
+        references_total=_int(raw.get("references_total")),
+        references_resolved=_int(raw.get("references_resolved")),
+        references_ambiguous=_int(raw.get("references_ambiguous")),
+        references_unresolved=_int(raw.get("references_unresolved")),
+        tests_total=_int(raw.get("tests_total")),
+        tests_linked=_int(raw.get("tests_linked")),
+        orphan_entities=_int(raw.get("orphan_entities")),
+        edged_evidence_complete=_int(raw.get("edged_evidence_complete")),
+        edged_evidence_incomplete=_int(raw.get("edged_evidence_incomplete")),
+    )
+
+
 def _int(value: object) -> int:
     try:
         return int(str(value or "0"))
@@ -662,6 +870,13 @@ def _float(value: object, default: float) -> float:
         return float(str(value))
     except (TypeError, ValueError):
         return default
+
+
+def _rate(numerator: int, denominator: int) -> float:
+    return round(
+        numerator / denominator if denominator > 0 else 1.0,
+        4,
+    )
 
 
 def _resolve_import(
@@ -695,24 +910,26 @@ def _impact_path_step(
     )
 
 
-def _resolve_symbol(
+def _resolve_symbol_status(
     name: str,
     source_id: str,
     index: Mapping[str, Sequence[ProjectSemanticEntity]],
     entities: Mapping[str, ProjectSemanticEntity],
-) -> str:
+) -> tuple[str, str]:
     if not name:
-        return ""
+        return "", "unresolved"
     candidates = tuple(index.get(name, ()))
     if not candidates:
-        return ""
+        return "", "unresolved"
     source = entities.get(source_id)
     if source is not None:
         same_file = tuple(
             item for item in candidates if item.source == source.source)
         if len(same_file) == 1:
-            return same_file[0].entity_id
-    return candidates[0].entity_id if len(candidates) == 1 else ""
+            return same_file[0].entity_id, "resolved"
+    if len(candidates) == 1:
+        return candidates[0].entity_id, "resolved"
+    return "", "ambiguous"
 
 
 def impact_targets(

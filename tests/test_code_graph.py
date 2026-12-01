@@ -76,6 +76,14 @@ def test_code_graph_is_incremental_and_links_imports_references_and_tests(
     assert second.parsed_files == 0
     assert second.reused_files == 4
     assert second.graph_digest == first.graph_digest
+    assert first.coverage.files_seen == 4
+    assert first.coverage.files_indexed == 4
+    assert first.coverage.imports_total == 2
+    assert first.coverage.imports_resolved == 2
+    assert first.coverage.imports_unresolved == 0
+    assert first.coverage.tests_total == 1
+    assert first.coverage.tests_linked == 1
+    assert first.coverage.to_dict()["edge_evidence_rate"] == 1.0
 
     (tmp_path / "src" / "service.py").write_text(
         "from .util import helper\n\n"
@@ -87,6 +95,29 @@ def test_code_graph_is_incremental_and_links_imports_references_and_tests(
     third = index.build(tmp_path)
     assert third.parsed_files == 1
     assert third.reused_files == 3
+
+
+def test_code_graph_reports_parse_failures_and_unresolved_imports(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "bad.py").write_text(
+        "def broken(:\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "consumer.py").write_text(
+        "from .missing import missing\n",
+        encoding="utf-8",
+    )
+
+    snapshot = CodeGraphIndex().build(tmp_path)
+
+    assert snapshot.coverage.files_seen == 2
+    assert snapshot.coverage.parse_failures == 1
+    assert snapshot.coverage.imports_unresolved == 1
+    assert any(
+        issue.code == "parse-error" and issue.path == "bad.py"
+        for issue in snapshot.issues
+    )
 
 
 def test_impact_analysis_reaches_importers_from_syntax_only(tmp_path: Path) -> None:

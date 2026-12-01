@@ -81,6 +81,8 @@ Knowledge 与 Memory 分开治理：
 - Ontology Schema 与 AST/tree-sitter/LSP extractor 版本分别持久化。Schema migration
   先校验声明的实体/关系类型，再通过 `schema-migrate` 和 `schema-rollback` 受控切换；
   新 Schema 会在下一次分析时生成新代码图代次。
+- 每次代码图分析同时返回覆盖率和失败明细，包括文件索引、内部 import、引用、测试关联、
+  孤儿节点、边 Evidence 完整率，以及有界 parse/read/race issue 列表。
 - `knowledge.ab_eval.evaluate_knowledge_ab` 提供 coding-agent A/B：无检索基线对比
   混合召回，报告任务成功率、来源文件召回、改对文件比例、错误修改率、工具调用、
   Token 以及 P95/P99 延迟。

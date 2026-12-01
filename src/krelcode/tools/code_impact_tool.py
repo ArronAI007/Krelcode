@@ -260,6 +260,15 @@ evidence, then read affected code and tests before editing.
             "previous_generation": snapshot.previous_generation,
             "ontology": self.index.schema_state(root),
             "extractor_versions": list(snapshot.extractor_versions),
+            "coverage": snapshot.coverage.to_dict(),
+            "parse_issues": [
+                {
+                    "code": item.code,
+                    "path": item.path,
+                    "detail": item.detail,
+                }
+                for item in snapshot.issues[:100]
+            ],
             "lsp_enriched": bool(lsp_records),
             "visibility": {
                 "filtered": True,

@@ -40,6 +40,7 @@ JAVASCRIPT_REGEX_EXTRACTOR_VERSION = "javascript-regex-v1"
 class CodeGraphImport:
     target: str
     line: int
+    internal: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,13 @@ class CodeGraphReference:
     source_id: str
     name: str
     line: int
+
+
+@dataclass(frozen=True)
+class CodeGraphIssue:
+    code: str
+    path: str
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,7 @@ class CodeGraphFile:
     imports: tuple[CodeGraphImport, ...]
     references: tuple[CodeGraphReference, ...]
     extractor_version: str = ""
+    issues: tuple[CodeGraphIssue, ...] = ()
 
 
 def parse_code_file(
@@ -102,6 +111,14 @@ def parse_code_file(
         imports=parsed[2],
         references=parsed[3],
         extractor_version=parsed[4],
+        issues=(
+            (CodeGraphIssue(
+                code="parse-error",
+                path=relative_path,
+                detail=parsed[5],
+            ),)
+            if parsed[5] else ()
+        ),
     )
 
 
@@ -117,11 +134,12 @@ def _python_graph(
     tuple[CodeGraphImport, ...],
     tuple[CodeGraphReference, ...],
     str,
+    str,
 ]:
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return (), (), (), (), PYTHON_EXTRACTOR_VERSION
+        return (), (), (), (), PYTHON_EXTRACTOR_VERSION, "syntax-error"
     entities: list[ProjectSemanticEntity] = []
     relations: dict[str, ProjectSemanticRelation] = {}
     imports: dict[str, CodeGraphImport] = {}
@@ -133,6 +151,7 @@ def _python_graph(
                 imports.setdefault(alias.name, CodeGraphImport(
                     target=alias.name,
                     line=max(1, int(getattr(node, "lineno", 1))),
+                    internal=False,
                 ))
         elif isinstance(node, ast.ImportFrom):
             base = python_import_module(
@@ -141,6 +160,7 @@ def _python_graph(
                 imports.setdefault(base, CodeGraphImport(
                     target=base,
                     line=max(1, int(getattr(node, "lineno", 1))),
+                    internal=bool(node.level),
                 ))
 
     def visit(
@@ -213,6 +233,7 @@ def _python_graph(
         tuple(sorted(imports.values(), key=lambda item: (item.line, item.target))),
         tuple(references),
         PYTHON_EXTRACTOR_VERSION,
+        "",
     )
 
 
@@ -227,6 +248,7 @@ def _javascript_graph(
     tuple[ProjectSemanticRelation, ...],
     tuple[CodeGraphImport, ...],
     tuple[CodeGraphReference, ...],
+    str,
     str,
 ]:
     from .symbols import parse_symbols
@@ -280,6 +302,9 @@ def _javascript_graph(
             target=_resolve_javascript_import(relative_path, next(
                 value for value in match.groups() if value)),
             line=source.count("\n", 0, match.start()) + 1,
+            internal=next(
+                value for value in match.groups() if value
+            ).startswith("."),
         )
         for match in JS_IMPORT_RE.finditer(source)
     )
@@ -304,6 +329,7 @@ def _javascript_graph(
             if parsed.backend.startswith("tree-sitter-")
             else JAVASCRIPT_REGEX_EXTRACTOR_VERSION
         ),
+        "",
     )
 
 
@@ -412,6 +438,7 @@ def _python_node_kind(
 __all__ = [
     "CodeGraphFile",
     "CodeGraphImport",
+    "CodeGraphIssue",
     "CodeGraphReference",
     "JS_EXTENSIONS",
     "PY_EXTENSIONS",
