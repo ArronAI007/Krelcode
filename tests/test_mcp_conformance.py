@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from krelcode.mcp.conformance import (
+    STATUS_UNVERIFIED,
     STATUS_NOT_APPLICABLE,
     STATUS_PARTIAL,
     STATUS_SUPPORTED,
@@ -46,6 +47,16 @@ def test_report_is_executable_and_does_not_overclaim():
             assert report.check("reverse:elicitation").status == STATUS_SUPPORTED
             assert report.check("spec:completion").status == STATUS_UNSUPPORTED
             assert report.check("robustness:oversized_payload").status == STATUS_PARTIAL
+            assert report.matrix_entry(
+                "transport:streamable-http").status == STATUS_SUPPORTED
+            assert report.matrix_entry(
+                "extension:tasks").status == STATUS_UNVERIFIED
+            assert report.matrix_entry(
+                "discovery:server-discover").status == STATUS_UNVERIFIED
+            assert report.matrix_entry(
+                "subscription:resources").status == STATUS_UNSUPPORTED
+            assert report.matrix_entry(
+                "reverse:elicitation").status == STATUS_SUPPORTED
             assert dict(report.loaded)["tools"] >= 1
         finally:
             await supervisor.close_all()
@@ -98,6 +109,9 @@ def test_conformance_formatter_is_content_light():
             assert "[mcp:conformance] stub" in output
             assert "reverse:elicitation" in output
             assert "spec:completion" in output
+            assert "extension:tasks" in output
+            assert "discovery:server-discover" in output
+            assert "bridge:modern-to-legacy" in output
             assert "content-light=true" in output
             assert "inputSchema" not in output
         finally:

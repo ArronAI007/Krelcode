@@ -73,6 +73,27 @@ def test_sync_idempotent_same_config_keeps_client():
     run(go())
 
 
+def test_enterprise_mode_requires_gateway_for_managed_clients():
+    async def go():
+        sup, _registry, _ = make_sup()
+        await sup.sync({"stub": STUB_SPEC})
+        try:
+            tokens = sup.require_gateway_execution()
+            client = sup.clients["stub"]
+            assert client.gateway_execution_required
+            with pytest.raises(Exception, match="MCPGateway"):
+                await client.call_tool("echo", {"text": "direct"})
+            allowed = await client.call_tool(
+                "echo",
+                {"text": "gateway"},
+                gateway_token=tokens["stub"],
+            )
+            assert allowed["content"][0]["text"] == "gateway"
+        finally:
+            await sup.close_all()
+    run(go())
+
+
 def test_sync_remove_unregisters_tools_and_closes():
     async def go():
         sup, registry, logs = make_sup()

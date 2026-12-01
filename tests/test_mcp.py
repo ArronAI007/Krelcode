@@ -51,6 +51,26 @@ def test_initialize_handshake():
     run(go)
 
 
+def test_known_but_unverified_protocol_fails_closed():
+    async def go():
+        client = MCPClient(make_config(
+            env={"KRELCODE_STUB_PROTOCOL_VERSION": "2026-07-28"}))
+        with pytest.raises(MCPError, match="未验证"):
+            await client.start()
+        await client.close()
+    asyncio.run(go())
+
+
+def test_unknown_protocol_fails_closed():
+    async def go():
+        client = MCPClient(make_config(
+            env={"KRELCODE_STUB_PROTOCOL_VERSION": "2099-01-01"}))
+        with pytest.raises(MCPError, match="不支持"):
+            await client.start()
+        await client.close()
+    asyncio.run(go())
+
+
 def test_list_tools():
     async def go(client):
         tools = await client.list_tools()
@@ -128,12 +148,43 @@ def test_mcp_tool_adapter_maps_spec_and_executes():
         assert "原样返回 text" in tool.description
         assert "[/untrusted-mcp-tool-metadata]" in tool.description
         assert tool.parameters == specs[0]["inputSchema"]
-        result = await tool.execute({"text": "适配成功"}, ToolContext(workspace_root=Path(".")))
+        result = await tool.execute(
+            {"text": "适配成功"},
+            ToolContext(workspace_root=Path(".")),
+        )
         assert not result.is_error and result.content == "适配成功"
         # isError 透传
         boom = MCPTool(client, specs[2])
-        r2 = await boom.execute({}, ToolContext(workspace_root=Path(".")))
+        r2 = await boom.execute(
+            {}, ToolContext(workspace_root=Path(".")))
         assert r2.is_error and "boom" in r2.content
+    run(go)
+
+
+def test_enterprise_gateway_lease_blocks_direct_tool_calls():
+    async def go(client):
+        specs = await client.call_tool("echo", {"text": "warmup"})
+        assert specs["content"][0]["text"] == "warmup"
+        token = client.require_gateway_execution()
+        with pytest.raises(MCPError, match="MCPGateway"):
+            await client.call_tool("echo", {"text": "blocked"})
+        allowed = await client.call_tool(
+            "echo",
+            {"text": "gateway"},
+            gateway_token=token,
+        )
+        assert allowed["content"][0]["text"] == "gateway"
+    run(go)
+
+
+def test_mcp_tool_adapter_fails_closed_without_gateway_lease():
+    async def go(client):
+        specs = await client.list_tools()
+        tool = MCPTool(client, specs[0])
+        client.require_gateway_execution()
+        result = await tool.execute({"text": "blocked"}, None)
+        assert result.is_error
+        assert "MCPGateway" in result.content
     run(go)
 
 

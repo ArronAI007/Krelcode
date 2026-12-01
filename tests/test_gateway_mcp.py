@@ -24,6 +24,19 @@ class FakeClient:
         return {"name": name, "arguments": arguments, "isError": False}
 
 
+class GatedClient(FakeClient):
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, object],
+        *,
+        gateway_token: str = "",
+    ) -> Mapping[str, object]:
+        if gateway_token != "gateway-secret":
+            raise RuntimeError("gateway token required")
+        return await super().call_tool(name, arguments)
+
+
 class FakeSupervisor:
     def __init__(self) -> None:
         self.clients = {"github": FakeClient()}
@@ -34,6 +47,15 @@ class FakeSupervisor:
 
     def status(self) -> Sequence[Mapping[str, object]]:
         return ({"name": "github", "alive": True},)
+
+
+class GatedSupervisor(FakeSupervisor):
+    def __init__(self) -> None:
+        self.clients = {"github": GatedClient()}
+
+    def gateway_execution_token(self, name: str) -> str:
+        assert name == "github"
+        return "gateway-secret"
 
 
 def test_mcp_gateway_executes_allowed_tool_and_audits() -> None:
@@ -93,3 +115,15 @@ def test_mcp_request_quota_does_not_consume_llm_tokens() -> None:
     assert result.allowed
     assert quota.snapshot("tenant", layer=GatewayLayer.MCP)[
         "tokens_in_window"] == 0
+
+
+def test_gateway_passes_enterprise_execution_lease() -> None:
+    gateway = MCPGateway(GatedSupervisor())
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=GatewayContext(request_id="req-lease", tenant_id="tenant"),
+        server="github",
+        tool="search",
+    )))
+
+    assert result.allowed
+    assert result.succeeded

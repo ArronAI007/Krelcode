@@ -9,11 +9,12 @@ url → StreamableHTTPTransport（默认，2025-06-18）或 SSETransport（旧�
 from __future__ import annotations
 
 import asyncio
+import secrets
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, NoReturn, Optional
 
 from .. import __version__
 from ..contracts.prompt_surface import (
@@ -50,6 +51,7 @@ TRANSPORT_SSE = "sse"
 
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+KNOWN_UNVERIFIED_PROTOCOL_VERSIONS = ("2025-11-25", "2026-07-28")
 ELICITATION_MIN_PROTOCOL_VERSION = "2025-06-18"
 MAX_LIST_PAGES = 100
 MAX_ELICITATION_REQUESTS_PER_MINUTE = 10
@@ -192,6 +194,8 @@ class MCPClient:
         self.server_protocol_version: Optional[str] = None
         self.requested_protocol_version = PROTOCOL_VERSION
         self.client_capabilities: JsonObject = {}
+        self.gateway_execution_required = False
+        self._gateway_execution_token = ""
         self.oauth: Optional[OAuthTokenManager] = None
         if self.config.url and self.config.oauth:
             candidate = OAuthTokenManager(
@@ -235,11 +239,31 @@ class MCPClient:
             self.server_protocol_version = (
                 protocol_version
                 if isinstance(protocol_version, str) else None)
+            await self._validate_protocol_version()
             # 后续 HTTP 请求用协商版本填充 MCP-Protocol-Version（streamable）
             setter = getattr(self._transport, "set_protocol_version", None)
             if setter is not None and self.server_protocol_version:
                 setter(self.server_protocol_version)
+        else:
+            await self._reject_protocol(
+                "initialize 返回结果不是 JSON object")
         await self._notify("notifications/initialized")
+
+    async def _validate_protocol_version(self) -> None:
+        version = self.server_protocol_version or ""
+        if version in SUPPORTED_PROTOCOL_VERSIONS:
+            return
+        if version in KNOWN_UNVERIFIED_PROTOCOL_VERSIONS:
+            await self._reject_protocol(
+                f"服务端请求已知但未验证的 MCP 协议版本 {version}")
+        await self._reject_protocol(
+            f"服务端返回不支持或未声明的 MCP 协议版本 "
+            f"{version or 'missing'}")
+
+    async def _reject_protocol(self, reason: str) -> NoReturn:
+        self._started = False
+        await self._transport.close()
+        raise MCPError(reason)
 
     async def close(self) -> None:
         if self._closed:
@@ -255,6 +279,13 @@ class MCPClient:
     def supports(self, capability: str) -> bool:
         """服务器在 initialize 中声明的能力（tools/resources/prompts）。"""
         return capability in self.capabilities
+
+    def require_gateway_execution(self) -> str:
+        """Require the MCP gateway lease for tools/call in enterprise mode."""
+        if not self._gateway_execution_token:
+            self._gateway_execution_token = secrets.token_urlsafe(32)
+        self.gateway_execution_required = True
+        return self._gateway_execution_token
 
     def set_roots(self, roots: List[JsonObject]) -> None:
         self._roots = list(roots)
@@ -569,8 +600,18 @@ class MCPClient:
         return await self._list_paginated("tools/list", "tools")
 
     async def call_tool(
-        self, name: str, arguments: JsonObject,
+        self,
+        name: str,
+        arguments: JsonObject,
+        *,
+        gateway_token: str = "",
     ) -> JsonObject:
+        if self.gateway_execution_required and not secrets.compare_digest(
+            str(gateway_token or ""),
+            self._gateway_execution_token,
+        ):
+            raise MCPError(
+                "企业模式要求 MCP tools/call 经 MCPGateway 执行")
         result = await self._request("tools/call", {"name": name, "arguments": arguments})
         if not isinstance(result, dict):
             raise MCPError(f"MCP 服务器 {self.name!r} 返回了非法 tools/call 结果")

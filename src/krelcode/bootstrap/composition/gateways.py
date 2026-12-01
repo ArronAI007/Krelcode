@@ -49,11 +49,14 @@ def install_mcp_gateway(
     Gateway admission and audit are therefore a production-path boundary, not
     an optional parallel API.
     """
+    resolved_mode = GatewayDependencyMode(dependency_mode)
+    if resolved_mode is GatewayDependencyMode.STRICT:
+        supervisor.require_gateway_execution()
     gateway = MCPGateway(
         supervisor,
         quota=quota,
         audit=audit,
-        dependency_mode=dependency_mode,
+        dependency_mode=resolved_mode,
     )
     resolver = resolver_from_registry(loop.registry)
     router = ExecutionRuntimeRouter(

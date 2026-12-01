@@ -18,16 +18,23 @@ from .security import safe_label
 
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+KNOWN_UNVERIFIED_PROTOCOL_VERSIONS = ("2025-11-25", "2026-07-28")
+KNOWN_PROTOCOL_VERSIONS = (
+    *SUPPORTED_PROTOCOL_VERSIONS,
+    *KNOWN_UNVERIFIED_PROTOCOL_VERSIONS,
+)
 ELICITATION_PROTOCOL_VERSION = "2025-06-18"
 
 STATUS_SUPPORTED = "supported"
 STATUS_PARTIAL = "partial"
 STATUS_UNSUPPORTED = "unsupported"
+STATUS_UNVERIFIED = "unverified"
 STATUS_NOT_APPLICABLE = "not_applicable"
 STATUS_ORDER = (
     STATUS_SUPPORTED,
     STATUS_PARTIAL,
     STATUS_UNSUPPORTED,
+    STATUS_UNVERIFIED,
     STATUS_NOT_APPLICABLE,
 )
 
@@ -37,6 +44,16 @@ class ConformanceCheck:
     id: str
     category: str
     status: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class MCPFeatureMatrixEntry:
+    id: str
+    group: str
+    status: str
+    protocol_versions: Tuple[str, ...]
+    transports: Tuple[str, ...]
     detail: str
 
 
@@ -51,6 +68,7 @@ class MCPConformanceReport:
     server_capabilities: Tuple[str, ...]
     loaded: Tuple[Tuple[str, int], ...]
     checks: Tuple[ConformanceCheck, ...]
+    matrix: Tuple[MCPFeatureMatrixEntry, ...]
 
     def counts(self) -> Dict[str, int]:
         result = {status: 0 for status in STATUS_ORDER}
@@ -60,6 +78,9 @@ class MCPConformanceReport:
 
     def check(self, check_id: str) -> Optional[ConformanceCheck]:
         return next((item for item in self.checks if item.id == check_id), None)
+
+    def matrix_entry(self, entry_id: str) -> Optional[MCPFeatureMatrixEntry]:
+        return next((item for item in self.matrix if item.id == entry_id), None)
 
 
 def build_conformance_report(
@@ -226,6 +247,10 @@ def build_conformance_report(
         "progressToken 与 notifications/progress 未接入")
     add("spec:resources_subscribe", "spec_feature", STATUS_UNSUPPORTED,
         "resources/subscribe 未实现")
+    matrix = _feature_matrix(
+        client_capabilities=local_caps,
+        version=safe_version,
+    )
 
     info = safe_label(
         (getattr(client, "server_info", {}) or {}).get("name", ""),
@@ -243,6 +268,7 @@ def build_conformance_report(
         server_capabilities=caps,
         loaded=loaded,
         checks=tuple(checks),
+        matrix=matrix,
     )
 
 
@@ -268,10 +294,170 @@ def format_conformance_report(report: MCPConformanceReport) -> List[str]:
     for check in report.checks:
         lines.append(
             f"  [{check.status}] {check.id} · {check.detail}")
+    lines.append("  protocol feature matrix:")
+    for item in report.matrix:
+        versions = ",".join(item.protocol_versions) or "all"
+        transports = ",".join(item.transports) or "all"
+        lines.append(
+            f"  [{item.status}] {item.id} · versions={versions}"
+            f" · transports={transports} · {item.detail}")
     lines.append(
         "  content-light=true · 未执行 tools/call、resources/read、"
         "OAuth 或 elicitation")
     return lines
+
+
+def _feature_matrix(
+    *,
+    client_capabilities: Tuple[str, ...],
+    version: str,
+) -> Tuple[MCPFeatureMatrixEntry, ...]:
+    all_transports = ("stdio", "streamable-http", "sse")
+    modern_transports = ("streamable-http",)
+
+    def entry(
+        entry_id: str,
+        group: str,
+        status: str,
+        versions: Tuple[str, ...],
+        transports: Tuple[str, ...],
+        detail: str,
+    ) -> MCPFeatureMatrixEntry:
+        return MCPFeatureMatrixEntry(
+            id=entry_id,
+            group=group,
+            status=status,
+            protocol_versions=versions,
+            transports=transports,
+            detail=detail,
+        )
+
+    sampling = (
+        STATUS_SUPPORTED if "sampling" in client_capabilities
+        else STATUS_NOT_APPLICABLE)
+    roots = (
+        STATUS_SUPPORTED if "roots" in client_capabilities
+        else STATUS_NOT_APPLICABLE)
+    elicitation = (
+        STATUS_SUPPORTED
+        if "elicitation" in client_capabilities
+        and _version_at_least(version, ELICITATION_PROTOCOL_VERSION)
+        else STATUS_NOT_APPLICABLE
+    )
+    return (
+        entry(
+            "lifecycle:initialize",
+            "lifecycle",
+            STATUS_SUPPORTED,
+            SUPPORTED_PROTOCOL_VERSIONS,
+            all_transports,
+            "Legacy initialize + notifications/initialized",
+        ),
+        entry(
+            "transport:stdio",
+            "transport",
+            STATUS_SUPPORTED,
+            SUPPORTED_PROTOCOL_VERSIONS,
+            ("stdio",),
+            "子进程换行分隔 JSON-RPC",
+        ),
+        entry(
+            "transport:legacy-sse",
+            "transport",
+            STATUS_PARTIAL,
+            ("2024-11-05",),
+            ("sse",),
+            "旧版 GET SSE + POST 兼容路径",
+        ),
+        entry(
+            "transport:streamable-http",
+            "transport",
+            STATUS_SUPPORTED,
+            ("2025-03-26", "2025-06-18"),
+            modern_transports,
+            "单端点 POST/SSE、session、resume 与 DELETE",
+        ),
+        entry(
+            "discovery:initialize-capabilities",
+            "discovery",
+            STATUS_SUPPORTED,
+            SUPPORTED_PROTOCOL_VERSIONS,
+            all_transports,
+            "发现来自 initialize capability 与分页 list 接口",
+        ),
+        entry(
+            "discovery:server-discover",
+            "discovery",
+            STATUS_UNVERIFIED,
+            ("2026-07-28",),
+            modern_transports,
+            "server/discover 尚未实现，只登记已知规范能力",
+        ),
+        entry(
+            "lifecycle:per-request-metadata",
+            "lifecycle",
+            STATUS_UNVERIFIED,
+            ("2026-07-28",),
+            modern_transports,
+            "逐请求元数据尚未实现",
+        ),
+        entry(
+            "extension:tasks",
+            "extension",
+            STATUS_UNVERIFIED,
+            ("2025-11-25", "2026-07-28"),
+            modern_transports,
+            "Tasks 尚未实现；不得因 tools/call 成功而声明支持",
+        ),
+        entry(
+            "extension:progress",
+            "extension",
+            STATUS_UNSUPPORTED,
+            SUPPORTED_PROTOCOL_VERSIONS,
+            all_transports,
+            "progressToken 与 notifications/progress 未接入",
+        ),
+        entry(
+            "subscription:resources",
+            "subscription",
+            STATUS_UNSUPPORTED,
+            SUPPORTED_PROTOCOL_VERSIONS,
+            all_transports,
+            "resources/subscribe 与取消订阅未实现",
+        ),
+        entry(
+            "reverse:sampling",
+            "reverse_request",
+            sampling,
+            SUPPORTED_PROTOCOL_VERSIONS,
+            all_transports,
+            "sampling/createMessage 反向请求",
+        ),
+        entry(
+            "reverse:roots",
+            "reverse_request",
+            roots,
+            SUPPORTED_PROTOCOL_VERSIONS,
+            all_transports,
+            "roots/list 反向请求",
+        ),
+        entry(
+            "reverse:elicitation",
+            "reverse_request",
+            elicitation,
+            ("2025-06-18",),
+            all_transports,
+            "elicitation/create 反向请求",
+        ),
+        entry(
+            "bridge:modern-to-legacy",
+            "bridge",
+            STATUS_UNSUPPORTED,
+            KNOWN_PROTOCOL_VERSIONS,
+            ("streamable-http", "sse", "stdio"),
+            "双端点适配不等于跨协议 bridge",
+        ),
+    )
 
 
 def _version_at_least(version: str, minimum: str) -> bool:
@@ -286,12 +472,16 @@ def _version_at_least(version: str, minimum: str) -> bool:
 __all__ = [
     "ConformanceCheck",
     "ELICITATION_PROTOCOL_VERSION",
+    "KNOWN_PROTOCOL_VERSIONS",
+    "KNOWN_UNVERIFIED_PROTOCOL_VERSIONS",
+    "MCPFeatureMatrixEntry",
     "MCPConformanceReport",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "STATUS_NOT_APPLICABLE",
     "STATUS_PARTIAL",
     "STATUS_SUPPORTED",
     "STATUS_UNSUPPORTED",
+    "STATUS_UNVERIFIED",
     "build_conformance_report",
     "format_conformance_report",
 ]

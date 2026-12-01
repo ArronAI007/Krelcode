@@ -151,6 +151,23 @@ class MCPSupervisor:
         self.resource_templates: Dict[str, tuple[JsonObject, ...]] = {}
         self.on_prompts_changed: Optional[Callable[[], Any]] = None
         self._refresh_locks: Dict[str, asyncio.Lock] = {}
+        self._gateway_execution_required = False
+
+    def require_gateway_execution(self) -> Dict[str, str]:
+        """Make managed MCP clients reject direct tools/call execution."""
+        self._gateway_execution_required = True
+        return {
+            name: client.require_gateway_execution()
+            for name, client in self.clients.items()
+        }
+
+    def gateway_execution_token(self, name: str) -> str:
+        if not self._gateway_execution_required:
+            return ""
+        client = self.clients.get(name)
+        if client is None or not client.gateway_execution_required:
+            return ""
+        return client.require_gateway_execution()
 
     # -- 配置同步 -------------------------------------------------------------------
 
@@ -225,6 +242,8 @@ class MCPSupervisor:
             prompt_surface_registry=self._prompt_surface_registry,
             prompt_surface_executor=self._prompt_surface_executor,
         )
+        if self._gateway_execution_required:
+            client.require_gateway_execution()
         try:
             await client.start()
             tools = await discover_tools(client)

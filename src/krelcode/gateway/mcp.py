@@ -30,6 +30,8 @@ class _MCPClientPort(Protocol):
         self,
         name: str,
         arguments: dict[str, object],
+        *,
+        gateway_token: str = "",
     ) -> Mapping[str, object]: ...
 
 
@@ -40,6 +42,8 @@ class _MCPSupervisorPort(Protocol):
     async def authorize(self, name: str) -> None: ...
 
     def status(self) -> Sequence[Mapping[str, object]]: ...
+
+    def gateway_execution_token(self, name: str) -> str: ...
 
 
 ToolPolicy = Callable[[MCPGatewayRequest], bool]
@@ -172,7 +176,9 @@ class MCPGateway(MCPGatewayPort):
             )
         started_at = time.monotonic()
         try:
-            result = await client.call_tool(
+            result = await self._call_tool(
+                request.server,
+                client,
                 request.remote_tool or request.tool,
                 dict(request.arguments),
             )
@@ -229,6 +235,24 @@ class MCPGateway(MCPGatewayPort):
                     tokens=0,
                     cost_usd=0.0,
                 )
+
+    async def _call_tool(
+        self,
+        server: str,
+        client: _MCPClientPort,
+        tool: str,
+        arguments: dict[str, object],
+    ) -> Mapping[str, object]:
+        token_provider = getattr(
+            self.supervisor, "gateway_execution_token", None)
+        token = (
+            str(token_provider(server) or "")
+            if callable(token_provider) else ""
+        )
+        if token:
+            return await client.call_tool(
+                tool, arguments, gateway_token=token)
+        return await client.call_tool(tool, arguments)
 
     def _authorize(
         self,

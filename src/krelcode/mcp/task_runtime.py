@@ -176,6 +176,10 @@ class TaskMCPRuntime:
             prompt_surface_executor=getattr(
                 self.supervisor, "_prompt_surface_executor", None),
         )
+        if bool(getattr(
+            self.supervisor, "_gateway_execution_required", False
+        )):
+            client.require_gateway_execution()
         try:
             await client.start()
         except Exception:
