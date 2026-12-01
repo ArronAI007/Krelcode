@@ -32,6 +32,7 @@ class AssetRetention(str, Enum):
     PROJECT = "project"
     ORGANIZATION = "organization"
     PERMANENT = "permanent"
+    LEGAL_HOLD = "legal_hold"
 
 
 class AssetStatus(str, Enum):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import threading
 import uuid
 from contextlib import nullcontext
@@ -15,6 +14,7 @@ from typing import ContextManager, Iterable, List, Mapping, Optional
 
 from ..core.redact import MASK, SecretRedactor
 from ..core.file_lock import InterProcessFileLock
+from ..contracts.state_objects import StateObjectStatus
 from .memory_record_codec import MemoryStoreRecordMixin
 from .memory_metadata_index import LocalMemoryMetadataIndex
 from .memory_retrieval import (
@@ -65,8 +65,12 @@ from .memory_utils import (
     normalize_memory_text,
     sanitize_memory_text,
 )
-
-
+from .memory_store_guards import (
+    assert_memory_writable,
+    copy_session_memory,
+    memory_is_tombstoned,
+)
+from .memory_tombstones import LocalMemoryTombstoneRegistry
 def _adapter_scores(
     adapter: object | None,
     query: str,
@@ -86,7 +90,6 @@ def _adapter_scores(
         for key, value in result.items()
     }
 
-
 class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
     """Manage user/project/session memory with common bounds and redaction."""
 
@@ -101,6 +104,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         metadata_index: LocalMemoryMetadataIndex | None = None,
         retrieval_adapters: MemoryRetrievalAdapters | None = None,
         revalidate_on_search: bool = False,
+        tombstone_registry: LocalMemoryTombstoneRegistry | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root)
         self.project_path = Path(path) if path is not None else (
@@ -110,6 +114,11 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         self.user_path = (
             Path(user_path).expanduser()
             if user_path is not None else default_user_memory_path())
+        self.tombstone_registry = tombstone_registry or (
+            LocalMemoryTombstoneRegistry(
+                self.project_path,
+                user_path=self.user_path,
+            ))
         self.metadata_index = metadata_index or LocalMemoryMetadataIndex(
             self.project_path.parent / "memory-index.sqlite3")
         self.retrieval_adapters = retrieval_adapters or MemoryRetrievalAdapters(
@@ -174,11 +183,13 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             sessions = self.project_path.parent / "sessions"
             if sessions.is_dir():
                 paths.extend(sorted(sessions.glob("*.jsonl")))
-            rebuild(tuple(paths))
+            rebuild(tuple(paths), tombstone_registry=self.tombstone_registry)
         except Exception:
             pass
 
     def _index_entry(self, entry: MemoryEntry) -> None:
+        if memory_is_tombstoned(self.tombstone_registry, entry):
+            return
         upsert = getattr(self.metadata_index, "upsert", None)
         if callable(upsert):
             try:
@@ -193,6 +204,9 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 delete(entry_id)
             except Exception:
                 pass
+
+    def _is_tombstoned(self, entry: MemoryEntry) -> bool:
+        return memory_is_tombstoned(self.tombstone_registry, entry)
 
     def revision(self, scope: MemoryScope | str = MemoryScope.PROJECT) -> int:
         normalized = coerce_memory_scope(scope)
@@ -269,35 +283,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
 
     def copy_session(self, source_session_id: str, target_session_id: str) -> bool:
         """Copy session-scoped memory into a fork without sharing future writes."""
-        source = _SAFE_SESSION_ID_RE.sub(
-            "_", str(source_session_id).strip())[:128]
-        target = _SAFE_SESSION_ID_RE.sub(
-            "_", str(target_session_id).strip())[:128]
-        if not source or not target or source == target:
-            return False
-        source_path = self.project_path.parent / "sessions" / f"{source}.jsonl"
-        target_path = self.project_path.parent / "sessions" / f"{target}.jsonl"
-        if (
-            not self._safe_scope_path(MemoryScope.SESSION, source_path)
-            or not self._safe_scope_path(MemoryScope.SESSION, target_path)
-        ):
-            return False
-        if not source_path.is_file():
-            return False
-        if target_path.exists():
-            return True
-        try:
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source_path, target_path)
-        except OSError:
-            return False
-        upsert_file = getattr(self.metadata_index, "upsert_file", None)
-        if callable(upsert_file):
-            try:
-                upsert_file(target_path)
-            except Exception:
-                pass
-        return True
+        return copy_session_memory(
+            self, source_session_id, target_session_id)
 
     def scope_path(self, scope: MemoryScope | str) -> Optional[Path]:
         normalized = coerce_memory_scope(scope)
@@ -390,6 +377,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         *,
         limit: int = INJECT_ENTRIES,
         scopes: Optional[Iterable[MemoryScope | str]] = None,
+        include_inactive: bool = False,
     ) -> tuple[MemoryEntry, ...]:
         """Return merged entries in chronological order (oldest first)."""
         selected = self._coerce_scopes(scopes)
@@ -397,6 +385,12 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             ordered: list[tuple[str, int, int, MemoryEntry]] = []
             for scope_rank, scope in enumerate(selected):
                 for index, entry in enumerate(self._load_scope(scope)):
+                    if (
+                        not include_inactive
+                        and StateObjectStatus(entry.lifecycle_status)
+                        is StateObjectStatus.SUPERSEDED
+                    ):
+                        continue
                     ordered.append((
                         entry.created_at, scope_rank, index, entry))
         ordered.sort(key=lambda item: item[:3])
@@ -406,6 +400,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         return tuple(entries)
 
     def _append_entry(self, entry: MemoryEntry) -> None:
+        assert_memory_writable(self.tombstone_registry, entry)
         scope = coerce_memory_scope(entry.scope)
         path = self.scope_path(scope)
         if path is None:
@@ -450,6 +445,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         supersedes: Iterable[str] = (),
         review_state: MemoryReviewState | str = MemoryReviewState.ACTIVE,
         last_outcome: str = "",
+        lifecycle_status: StateObjectStatus | str = StateObjectStatus.ACTIVE,
     ) -> MemoryEntry:
         normalized_scope = coerce_memory_scope(scope)
         normalized_type = coerce_memory_type(memory_type)
@@ -526,11 +522,13 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             conflict_ids=tuple(conflict_ids),
             supersedes=tuple(supersedes),
             review_state=review_state,
+            lifecycle_status=lifecycle_status,
             last_outcome=last_outcome,
         )
         with self._lock, self._scope_lock(normalized_scope):
             current_revision = self._assert_revision(
                 normalized_scope, expected_revision)
+            assert_memory_writable(self.tombstone_registry, entry)
             if deduplicate:
                 digest = memory_digest(safe_text)
                 for existing in self._load_scope(normalized_scope):
@@ -713,6 +711,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 conflict_ids=entry.conflict_ids,
                 supersedes=entry.supersedes,
                 review_state=entry.review_state,
+                lifecycle_status=entry.lifecycle_status,
                 asset=entry.asset,
             ), expected_revision=expected_revision)
         return None
@@ -817,7 +816,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             entries = self.list(limit=0, scopes=selected_scopes)
         entries = tuple(
             entry for entry in entries
-            if entry.review_state is not MemoryReviewState.QUARANTINED
+            if not self._is_tombstoned(entry)
+            and entry.review_state is not MemoryReviewState.QUARANTINED
             and (
                 not raw_types
                 or coerce_memory_type(entry.memory_type) in raw_types

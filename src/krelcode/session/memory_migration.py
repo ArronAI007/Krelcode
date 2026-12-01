@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
+from ..contracts.state_objects import StateObjectStatus
 from .memory_base import MemoryStoreBase
 from .memory_models import (
     MEMORY_SCOPE_ORDER,
@@ -77,6 +78,31 @@ class MemoryStoreMigrationMixin(MemoryStoreBase):
                     ordered.append(entry)
                     continue
                 duplicates += 1
+                if (
+                    StateObjectStatus(entry.lifecycle_status)
+                    is StateObjectStatus.ACTIVE
+                    and StateObjectStatus(previous.lifecycle_status)
+                    is not StateObjectStatus.ACTIVE
+                ):
+                    replacement = replace(
+                        entry,
+                        tags=tuple(dict.fromkeys(
+                            (*previous.tags, *entry.tags))),
+                        updated_at=max(previous.updated_at, entry.updated_at),
+                        metadata={**previous.metadata, **entry.metadata},
+                        pinned=entry.pinned or previous.pinned,
+                    )
+                    index = ordered.index(previous)
+                    ordered[index] = replacement
+                    by_digest[digest] = replacement
+                    continue
+                if (
+                    StateObjectStatus(previous.lifecycle_status)
+                    is StateObjectStatus.ACTIVE
+                    and StateObjectStatus(entry.lifecycle_status)
+                    is not StateObjectStatus.ACTIVE
+                ):
+                    continue
                 if entry.pinned and not previous.pinned:
                     replacement = replace(
                         previous,
@@ -119,7 +145,11 @@ class MemoryStoreMigrationMixin(MemoryStoreBase):
                     upsert_file = getattr(
                         metadata_index, "upsert_file", None)
                     if callable(upsert_file):
-                        upsert_file(path)
+                        upsert_file(
+                            path,
+                            tombstone_registry=getattr(
+                                self, "tombstone_registry", None),
+                        )
                     self._set_revision(
                         normalized_scope, current_revision + 1)
                     if normalized_scope is MemoryScope.PROJECT:

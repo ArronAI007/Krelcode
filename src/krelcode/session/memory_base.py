@@ -85,8 +85,16 @@ class MemoryStoreBase:
     ) -> tuple[MemoryScope, ...]:
         raise NotImplementedError
 
-    def _load_scope(self, scope: MemoryScope) -> list[MemoryEntry]:
+    def _load_scope(
+        self,
+        scope: MemoryScope,
+        *,
+        include_tombstoned: bool = False,
+    ) -> list[MemoryEntry]:
         raise NotImplementedError
+
+    def _is_tombstoned(self, entry: MemoryEntry) -> bool:
+        return False
 
     def _sanitize(self, text: str) -> str:
         raise NotImplementedError
@@ -102,6 +110,7 @@ class MemoryStoreBase:
         *,
         limit: int = 20,
         scopes: Optional[Iterable[MemoryScope | str]] = None,
+        include_inactive: bool = False,
     ) -> tuple[MemoryEntry, ...]:
         raise NotImplementedError
 

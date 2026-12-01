@@ -26,6 +26,7 @@ from ..contracts.state_objects import (
     StorageCapabilities,
 )
 from ..contracts.architecture import ResourceKind, ResourceRef
+from .memory_lifecycle_contract import lifecycle_penalty, lifecycle_readable
 
 MAX_ENTRY_CHARS = 2_000
 MAX_ENTRIES = 200
@@ -433,6 +434,7 @@ class MemoryEntry:
     conflict_ids: tuple[str, ...] = ()
     supersedes: tuple[str, ...] = ()
     review_state: MemoryReviewState | str = MemoryReviewState.ACTIVE
+    lifecycle_status: StateObjectStatus | str = StateObjectStatus.ACTIVE
     asset: Optional[AssetEnvelope] = None
 
     def __post_init__(self) -> None:
@@ -560,6 +562,7 @@ class MemoryEntry:
         )
         object.__setattr__(
             self, "review_state", MemoryReviewState(self.review_state))
+        object.__setattr__(self, "lifecycle_status", StateObjectStatus(self.lifecycle_status))
         if self.asset is None:
             object.__setattr__(self, "asset", AssetEnvelope(
                 asset_id=self.id,
@@ -658,9 +661,9 @@ class MemoryEntry:
             "conflict_ids": list(self.conflict_ids),
             "supersedes": list(self.supersedes),
             "review_state": MemoryReviewState(self.review_state).value,
+            "lifecycle_status": StateObjectStatus(self.lifecycle_status).value,
             "asset": self.asset.to_dict() if self.asset is not None else {},
         }
-
 
 @dataclass(frozen=True)
 class MemoryTopic:
@@ -683,7 +686,6 @@ class MemoryTopic:
     def ids(self) -> tuple[str, ...]:
         return tuple(entry.id for entry in self.entries)
 
-
 @dataclass(frozen=True)
 class MemoryIndexSnapshot:
     """Bounded MEMORY.md content plus the exact entries represented by it."""
@@ -692,7 +694,6 @@ class MemoryIndexSnapshot:
     topics: tuple[MemoryTopic, ...]
     entries: tuple[MemoryEntry, ...]
     truncated: int = 0
-
 
 @dataclass(frozen=True)
 class MemoryStoreSnapshot:
@@ -726,6 +727,7 @@ class MemoryDeletionReport:
     index_refreshed: bool = False
     removed_ids: tuple[str, ...] = ()
     quarantined_ids: tuple[str, ...] = ()
+    tombstone_ids: tuple[str, ...] = ()
 
 
 def _optional_float(value: object) -> float | None:
@@ -802,11 +804,7 @@ def memory_lifecycle_score(
             recency = max(0.0, 1.0 - min(age_days / 180.0, 1.0))
         except (TypeError, ValueError):
             recency = 0.0
-    review_penalty = (
-        0.75 if entry.review_state is MemoryReviewState.NEEDS_REVIEW
-        else 2.0 if entry.review_state is MemoryReviewState.QUARANTINED
-        else 0.0
-    )
+    review_penalty = lifecycle_penalty(entry.review_state, entry.lifecycle_status)
     return (
         confidence
         + success_rate
@@ -818,6 +816,8 @@ def memory_lifecycle_score(
 
 
 def memory_asset_active(entry: MemoryEntry, *, now: float | None = None) -> bool:
+    if not lifecycle_readable(entry.lifecycle_status):
+        return False
     asset = entry.asset
     status = (
         getattr(asset.status, "value", asset.status) if asset is not None else ""
@@ -877,7 +877,7 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
         source=entry.source,
         version=str(entry.revision),
         digest=str(asset.content_digest if asset is not None else ""),
-        status=StateObjectStatus.ACTIVE,
+        status=StateObjectStatus(entry.lifecycle_status),
         sensitivity=str(
             asset.sensitivity if asset is not None else "internal"),
         retention=str(asset.retention if asset is not None else ""),

@@ -33,7 +33,6 @@ class StateObjectKind(str, Enum):
     SKILL = "skill"
     TEMPLATE = "template"
 
-
 class StateScope(str, Enum):
     GLOBAL = "global"
     TENANT = "tenant"
@@ -43,7 +42,6 @@ class StateScope(str, Enum):
     SESSION = "session"
     TASK = "task"
 
-
 class StateConsistencyClass(str, Enum):
     TRANSACTIONAL = "transactional"
     CAS = "cas"
@@ -52,19 +50,21 @@ class StateConsistencyClass(str, Enum):
     EVENTUAL_SEARCH = "eventual_search"
     RELATIONAL = "relational"
 
-
 class StateObjectStatus(str, Enum):
     DRAFT = "draft"
     ACTIVE = "active"
     STALE = "stale"
+    ARCHIVED = "archived"
+    SUPERSEDED = "superseded"
     READ_BLOCKED = "read_blocked"
     QUARANTINED = "quarantined"
     DELETED = "deleted"
     LEGAL_HOLD = "legal_hold"
 
-
 class DeletionMode(str, Enum):
     DECAY = "decay"
+    ARCHIVE = "archive"
+    SUPERSEDE = "supersede"
     BLOCK_READS = "block_reads"
     QUARANTINE = "quarantine"
     PURGE = "purge"

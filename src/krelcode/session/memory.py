@@ -20,7 +20,14 @@ from ..agent.context import CONTEXT_ENGINE_V3
 from ..agent.prompt.fragments import PromptFragment, refresh_registry_snapshot
 from ..core.redact import MASK, SecretRedactor, redact_obvious_secrets
 from .memory_context import MemoryStoreContextMixin
-from .memory_lifecycle import MemoryStoreLifecycleMixin
+from .memory_lifecycle import (
+    MemoryLifecycleAction,
+    MemoryLifecycleDecision,
+    MemoryLifecyclePolicy,
+    MemoryLifecycleReapResult,
+    MemoryLifecycleReaper,
+    MemoryStoreLifecycleMixin,
+)
 from .memory_migration import MemoryStoreMigrationMixin
 from .memory_models import (
     FRAGMENT_ID,
@@ -84,6 +91,11 @@ from .memory_utils import (
     sanitize_memory_text,
 )
 from .memory_views import MemoryStoreViewMixin
+from .memory_tombstones import (
+    LocalMemoryTombstoneRegistry,
+    MemoryTombstone,
+    MemoryTombstoneBlocked,
+)
 
 if TYPE_CHECKING:
     from ..agent.turn.runtime_services import AgentServices
@@ -156,6 +168,14 @@ __all__ = [
     "MemoryRevisionConflict",
     "MemoryClass",
     "MemoryDeletionReport",
+    "MemoryLifecycleAction",
+    "MemoryLifecycleDecision",
+    "MemoryLifecyclePolicy",
+    "MemoryLifecycleReapResult",
+    "MemoryLifecycleReaper",
+    "MemoryTombstone",
+    "MemoryTombstoneBlocked",
+    "LocalMemoryTombstoneRegistry",
     "MemoryBoundaryPolicy",
     "MemoryOrigin",
     "MemoryReviewState",

@@ -192,6 +192,10 @@ class LocalStateObjectCatalog:
                             if resolved_mode is DeletionMode.LEGAL_HOLD
                             else StateObjectStatus.STALE
                             if resolved_mode is DeletionMode.DECAY
+                            else StateObjectStatus.ARCHIVED
+                            if resolved_mode is DeletionMode.ARCHIVE
+                            else StateObjectStatus.SUPERSEDED
+                            if resolved_mode is DeletionMode.SUPERSEDE
                             else StateObjectStatus.READ_BLOCKED
                             if resolved_mode is DeletionMode.BLOCK_READS
                             else StateObjectStatus.QUARANTINED

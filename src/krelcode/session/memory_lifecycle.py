@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import time
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Optional
+from enum import Enum
+from typing import Iterable, Optional, Protocol
 
 from ..contracts.asset import (
     AssetDeletionMode,
     AssetDeletionPlan,
+    AssetRetention,
     AssetStatus,
 )
+from ..contracts.state_objects import DeletionMode, StateObjectStatus
 from ..governance.asset_registry import AssetDependencyGraph
 from .memory_base import MemoryStoreBase
 from .memory_models import (
@@ -20,8 +24,319 @@ from .memory_models import (
     MemoryEntry,
     MemoryReviewState,
     MemoryScope,
+    MemoryStabilityLayer,
     coerce_memory_scope,
 )
+from .memory_tombstones import (
+    MemoryTombstoneBlocked,
+)
+
+
+class MemoryLifecycleAction(str, Enum):
+    KEEP = "keep"
+    DECAY = "decay"
+    ARCHIVE = "archive"
+    BLOCK_READS = "block_reads"
+    QUARANTINE = "quarantine"
+    DELETE = "delete"
+    LEGAL_HOLD = "legal_hold"
+
+
+@dataclass(frozen=True)
+class MemoryLifecycleDecision:
+    action: MemoryLifecycleAction | str
+    reason: str = ""
+    deletion_mode: DeletionMode | str = DeletionMode.DECAY
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "action", MemoryLifecycleAction(self.action))
+        object.__setattr__(self, "deletion_mode", DeletionMode(
+            self.deletion_mode))
+        object.__setattr__(self, "reason", str(self.reason or ""))
+
+
+@dataclass(frozen=True)
+class MemoryLifecyclePolicy:
+    """Memory retention rules with different decay for coding-memory layers.
+
+    Project policy and user profile memory are deliberately not aged out by
+    default. Code facts should be invalidated by revalidation; time-only
+    deletion is reserved for episodic/event-preference memory or an explicit
+    expiry configured by the caller.
+    """
+
+    event_preference_decay_after_seconds: float = 30 * 24 * 60 * 60
+    event_preference_archive_after_seconds: float = 90 * 24 * 60 * 60
+    event_preference_delete_after_seconds: float | None = None
+    unspecified_decay_after_seconds: float = 30 * 24 * 60 * 60
+    unspecified_archive_after_seconds: float = 180 * 24 * 60 * 60
+    unspecified_delete_after_seconds: float | None = None
+    quarantine_after_failures: int = 3
+    hard_delete_requires_confirmation: bool = True
+
+    def __post_init__(self) -> None:
+        for name in (
+            "event_preference_decay_after_seconds",
+            "event_preference_archive_after_seconds",
+            "unspecified_decay_after_seconds",
+            "unspecified_archive_after_seconds",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        for name in (
+            "event_preference_delete_after_seconds",
+            "unspecified_delete_after_seconds",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, max(0.0, float(value)))
+        object.__setattr__(
+            self, "quarantine_after_failures",
+            max(1, int(self.quarantine_after_failures)))
+        object.__setattr__(
+            self, "hard_delete_requires_confirmation",
+            bool(self.hard_delete_requires_confirmation))
+
+    def decide(
+        self,
+        entry: MemoryEntry,
+        *,
+        now: float | None = None,
+    ) -> MemoryLifecycleDecision:
+        status = StateObjectStatus(entry.lifecycle_status)
+        if status in {
+            StateObjectStatus.DELETED,
+            StateObjectStatus.LEGAL_HOLD,
+            StateObjectStatus.ARCHIVED,
+            StateObjectStatus.SUPERSEDED,
+            StateObjectStatus.READ_BLOCKED,
+            StateObjectStatus.QUARANTINED,
+        }:
+            return MemoryLifecycleDecision(
+                MemoryLifecycleAction.KEEP,
+                reason=f"lifecycle already {status.value}",
+            )
+        asset = entry.asset
+        if (
+            entry.metadata.get("legal_hold") is True
+            or (
+                asset is not None
+                and AssetRetention(asset.retention).value == "legal_hold"
+            )
+        ):
+            return MemoryLifecycleDecision(
+                MemoryLifecycleAction.LEGAL_HOLD,
+                reason="legal hold",
+                deletion_mode=DeletionMode.LEGAL_HOLD,
+            )
+        if entry.failure_count >= self.quarantine_after_failures:
+            return MemoryLifecycleDecision(
+                MemoryLifecycleAction.QUARANTINE,
+                reason="repeated failed retrieval outcomes",
+                deletion_mode=DeletionMode.QUARANTINE,
+            )
+        current = time.time() if now is None else float(now)
+        age = max(0.0, current - _entry_timestamp(entry))
+        layer = MemoryStabilityLayer(entry.stability_layer)
+        if layer is MemoryStabilityLayer.EVENT_PREFERENCE:
+            decay_after = self.event_preference_decay_after_seconds
+            archive_after = self.event_preference_archive_after_seconds
+            delete_after = self.event_preference_delete_after_seconds
+        elif layer in {
+            MemoryStabilityLayer.PROJECT_POLICY,
+            MemoryStabilityLayer.PROFILE,
+        }:
+            decay_after = None
+            archive_after = None
+            delete_after = None
+        else:
+            decay_after = self.unspecified_decay_after_seconds
+            archive_after = self.unspecified_archive_after_seconds
+            delete_after = self.unspecified_delete_after_seconds
+        expires_at = asset.expires_at if asset is not None else None
+        if expires_at is not None and current >= float(expires_at):
+            return MemoryLifecycleDecision(
+                MemoryLifecycleAction.ARCHIVE,
+                reason="asset retention expired",
+                deletion_mode=DeletionMode.ARCHIVE,
+            )
+        if (
+            delete_after is not None
+            and age >= delete_after
+        ):
+            return MemoryLifecycleDecision(
+                MemoryLifecycleAction.DELETE,
+                reason="retention delete threshold reached",
+                deletion_mode=DeletionMode.TOMBSTONE,
+            )
+        if archive_after is not None and age >= archive_after:
+            return MemoryLifecycleDecision(
+                MemoryLifecycleAction.ARCHIVE,
+                reason="retention archive threshold reached",
+                deletion_mode=DeletionMode.ARCHIVE,
+            )
+        if decay_after is not None and age >= decay_after:
+            return MemoryLifecycleDecision(
+                MemoryLifecycleAction.DECAY,
+                reason="retention decay threshold reached",
+                deletion_mode=DeletionMode.DECAY,
+            )
+        return MemoryLifecycleDecision(
+            MemoryLifecycleAction.KEEP,
+            reason="within active retention window",
+        )
+
+
+@dataclass(frozen=True)
+class MemoryLifecycleReapResult:
+    processed: int = 0
+    decayed: tuple[str, ...] = ()
+    archived: tuple[str, ...] = ()
+    read_blocked: tuple[str, ...] = ()
+    quarantined: tuple[str, ...] = ()
+    deleted: tuple[str, ...] = ()
+    legal_hold: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+    dry_run: bool = False
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "processed": self.processed,
+            "decayed": list(self.decayed),
+            "archived": list(self.archived),
+            "read_blocked": list(self.read_blocked),
+            "quarantined": list(self.quarantined),
+            "deleted": list(self.deleted),
+            "legal_hold": list(self.legal_hold),
+            "kept": list(self.kept),
+            "errors": list(self.errors),
+            "dry_run": self.dry_run,
+        }
+
+
+class _MemoryLifecycleStorePort(Protocol):
+    def list(
+        self,
+        *,
+        limit: int = 20,
+        scopes: Iterable[MemoryScope | str] | None = None,
+        include_inactive: bool = False,
+    ) -> tuple[MemoryEntry, ...]: ...
+
+    def apply_lifecycle(
+        self,
+        entry_id: str,
+        *,
+        mode: DeletionMode | str,
+        reason: str = "",
+        policy_version: str = "",
+    ) -> MemoryEntry | None: ...
+
+
+class MemoryLifecycleReaper:
+    """Apply MemoryLifecyclePolicy to active and already-decayed entries."""
+
+    def __init__(
+        self,
+        store: _MemoryLifecycleStorePort,
+        *,
+        policy: MemoryLifecyclePolicy | None = None,
+    ) -> None:
+        self.store = store
+        self.policy = policy or MemoryLifecyclePolicy()
+
+    def reap(
+        self,
+        *,
+        now: float | None = None,
+        scopes: Iterable[MemoryScope | str] | None = None,
+        dry_run: bool = False,
+        allow_hard_delete: bool = False,
+        confirm_hard_delete: bool = False,
+    ) -> MemoryLifecycleReapResult:
+        entries = self.store.list(
+            limit=0,
+            scopes=scopes,
+            include_inactive=True,
+        )
+        decayed: list[str] = []
+        archived: list[str] = []
+        read_blocked: list[str] = []
+        quarantined: list[str] = []
+        deleted: list[str] = []
+        legal_hold: list[str] = []
+        kept: list[str] = []
+        errors: list[str] = []
+        for entry in entries:
+            decision = self.policy.decide(entry, now=now)
+            action = MemoryLifecycleAction(decision.action)
+            if action is MemoryLifecycleAction.KEEP:
+                kept.append(entry.id)
+                continue
+            if action is MemoryLifecycleAction.LEGAL_HOLD:
+                legal_hold.append(entry.id)
+            elif action is MemoryLifecycleAction.DELETE:
+                if not allow_hard_delete:
+                    kept.append(entry.id)
+                    continue
+                if (
+                    self.policy.hard_delete_requires_confirmation
+                    and not confirm_hard_delete
+                ):
+                    errors.append(
+                        f"{entry.id}: hard delete requires confirmation")
+                    continue
+                deleted.append(entry.id)
+            elif action is MemoryLifecycleAction.DECAY:
+                decayed.append(entry.id)
+            elif action is MemoryLifecycleAction.ARCHIVE:
+                archived.append(entry.id)
+            elif action is MemoryLifecycleAction.BLOCK_READS:
+                read_blocked.append(entry.id)
+            elif action is MemoryLifecycleAction.QUARANTINE:
+                quarantined.append(entry.id)
+            if not dry_run:
+                apply = getattr(self.store, "apply_lifecycle", None)
+                if not callable(apply):
+                    errors.append(f"{entry.id}: apply_lifecycle unavailable")
+                    continue
+                try:
+                    apply(
+                        entry.id,
+                        mode=decision.deletion_mode,
+                        reason=decision.reason,
+                    )
+                except Exception as exc:
+                    errors.append(f"{entry.id}: {type(exc).__name__}: {exc}")
+        return MemoryLifecycleReapResult(
+            processed=len(entries),
+            decayed=tuple(decayed),
+            archived=tuple(archived),
+            read_blocked=tuple(read_blocked),
+            quarantined=tuple(quarantined),
+            deleted=tuple(deleted),
+            legal_hold=tuple(legal_hold),
+            kept=tuple(kept),
+            errors=tuple(errors),
+            dry_run=bool(dry_run),
+        )
+
+
+def _entry_timestamp(entry: MemoryEntry) -> float:
+    for value in (
+        entry.last_used_at,
+        entry.last_verified_at,
+        entry.updated_at,
+        entry.created_at,
+    ):
+        if not value:
+            continue
+        try:
+            return datetime.fromisoformat(value).timestamp()
+        except (TypeError, ValueError):
+            continue
+    return 0.0
 
 
 class MemoryStoreLifecycleMixin(MemoryStoreBase):
@@ -32,6 +347,21 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         expected_revision: Optional[int] = None,
     ) -> MemoryEntry:
         raise NotImplementedError
+
+    def assert_not_tombstoned(
+        self,
+        entry: MemoryEntry,
+    ) -> None:
+        registry = getattr(self, "tombstone_registry", None)
+        if registry is None:
+            return
+        blocking = registry.find_blocking(entry)
+        if blocking:
+            raise MemoryTombstoneBlocked(
+                entry.id,
+                scope=entry.scope_value,
+                tombstone_ids=tuple(item.tombstone_id for item in blocking),
+            )
 
     def record_use(
         self,
@@ -99,6 +429,8 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         scope: Optional[MemoryScope | str] = None,
         expected_revision: Optional[int] = None,
         mode: AssetDeletionMode | str = AssetDeletionMode.HARD_DELETE,
+        reason: str = "",
+        policy_version: str = "",
     ) -> MemoryDeletionReport:
         target = str(entry_id or "").strip()
         plan = self.deletion_plan(target, mode=mode)
@@ -123,6 +455,7 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                         entry,
                         asset=asset,
                         review_state=MemoryReviewState.QUARANTINED,
+                        lifecycle_status=StateObjectStatus.QUARANTINED,
                     ),
                     expected_revision=(
                         expected_revision
@@ -134,15 +467,30 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                 target,
                 scope=scope,
                 expected_revision=expected_revision,
+                reason=reason,
+                policy_version=policy_version,
             )
             if removed is not None:
                 removed_ids.append(removed.id)
             for affected_id in plan.affected_asset_ids:
                 if affected_id == target:
                     continue
-                derived = self.remove(affected_id)
+                derived = self.remove(
+                    affected_id,
+                    reason=reason,
+                    policy_version=policy_version,
+                )
                 if derived is not None:
                     removed_ids.append(derived.id)
+        registry = getattr(self, "tombstone_registry", None)
+        tombstone_ids = (
+            tuple(
+                item.tombstone_id
+                for item in registry.records()
+                if item.memory_id in set(removed_ids)
+            )
+            if registry is not None else ()
+        )
         return MemoryDeletionReport(
             entry_id=target,
             removed=removed,
@@ -150,6 +498,7 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
             index_refreshed=bool(removed_ids or quarantined),
             removed_ids=tuple(removed_ids),
             quarantined_ids=tuple(quarantined),
+            tombstone_ids=tombstone_ids,
         )
 
     def _find_entry(
@@ -176,6 +525,10 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         *,
         scope: Optional[MemoryScope | str] = None,
         expected_revision: Optional[int] = None,
+        tombstone_mode: DeletionMode | str = DeletionMode.TOMBSTONE,
+        reason: str = "",
+        policy_version: str = "",
+        derived_ids: tuple[str, ...] = (),
     ) -> Optional[MemoryEntry]:
         """Remove one entry and refresh its derived Markdown views."""
         target = str(entry_id).strip()
@@ -191,18 +544,34 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                 stack.enter_context(self._scope_lock(selected_scope))
             for current_scope in selected:
                 self._assert_revision(current_scope, expected_revision)
-                entries = self._load_scope(current_scope)
+                entries = self._load_scope(
+                    current_scope, include_tombstoned=True)
                 removed = next(
                     (entry for entry in entries if entry.id == target), None)
                 if removed is None:
                     continue
+                registry = getattr(self, "tombstone_registry", None)
+                if registry is None:
+                    raise RuntimeError(
+                        "Memory Tombstone Registry 不可用，删除已拒绝")
+                registry.register_entry(
+                    removed,
+                    mode=tombstone_mode,
+                    reason=reason,
+                    policy_version=policy_version,
+                    derived_ids=derived_ids,
+                )
                 path = self.scope_path(current_scope)
                 if path is None:
                     self._session_entries = [
-                        entry for entry in entries if entry.id != target]
+                        entry for entry in entries
+                        if entry.id != target
+                        and not self._is_tombstoned(entry)]
                 else:
                     self._write_scope(path, (
-                        entry for entry in entries if entry.id != target))
+                        entry for entry in entries
+                        if entry.id != target
+                        and not self._is_tombstoned(entry)))
                 index = getattr(self, "metadata_index", None)
                 delete_index = getattr(index, "delete", None)
                 if callable(delete_index):
@@ -219,5 +588,61 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                 return removed
         return None
 
+    def apply_lifecycle(
+        self,
+        entry_id: str,
+        *,
+        mode: DeletionMode | str,
+        reason: str = "",
+        policy_version: str = "",
+    ) -> Optional[MemoryEntry]:
+        """Apply one lifecycle mode to a memory without silently purging it."""
+        normalized = DeletionMode(mode)
+        if normalized in {
+            DeletionMode.TOMBSTONE,
+            DeletionMode.PURGE,
+        }:
+            self.remove(
+                entry_id,
+                tombstone_mode=DeletionMode.TOMBSTONE,
+                reason=reason,
+                policy_version=policy_version,
+            )
+            return None
+        entry, _scope = self._find_entry(entry_id, None)
+        if entry is None:
+            return None
+        status = {
+            DeletionMode.DECAY: StateObjectStatus.STALE,
+            DeletionMode.ARCHIVE: StateObjectStatus.ARCHIVED,
+            DeletionMode.SUPERSEDE: StateObjectStatus.SUPERSEDED,
+            DeletionMode.BLOCK_READS: StateObjectStatus.READ_BLOCKED,
+            DeletionMode.QUARANTINE: StateObjectStatus.QUARANTINED,
+            DeletionMode.LEGAL_HOLD: StateObjectStatus.LEGAL_HOLD,
+        }[normalized]
+        asset = entry.asset
+        if normalized is DeletionMode.QUARANTINE and asset is not None:
+            asset = asset.with_status(
+                AssetStatus.QUARANTINED,
+                reason=reason or "memory lifecycle quarantine",
+            )
+        return self._replace_entry(replace(
+            entry,
+            lifecycle_status=status,
+            asset=asset,
+            review_state=(
+                MemoryReviewState.QUARANTINED
+                if normalized is DeletionMode.QUARANTINE
+                else entry.review_state
+            ),
+        ))
 
-__all__ = ["MemoryStoreLifecycleMixin"]
+
+__all__ = [
+    "MemoryLifecycleAction",
+    "MemoryLifecycleDecision",
+    "MemoryLifecyclePolicy",
+    "MemoryLifecycleReapResult",
+    "MemoryLifecycleReaper",
+    "MemoryStoreLifecycleMixin",
+]

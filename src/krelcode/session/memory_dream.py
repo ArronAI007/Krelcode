@@ -21,6 +21,7 @@ from ..core.events import (
     RunFinished,
     RunStarted,
 )
+from ..contracts.state_objects import DeletionMode
 from .memory import MemoryStore
 from .memory_models import (
     MemoryEntry,
@@ -30,6 +31,7 @@ from .memory_models import (
     MemoryStabilityLayer,
 )
 from .memory_utils import memory_digest, memory_texts_conflict
+from .memory_tombstones import MemoryTombstoneBlocked
 from ..core.file_lock import InterProcessFileLock
 
 
@@ -338,18 +340,37 @@ class MemoryDreamCoordinator:
             limit=0, scopes=(MemoryScope.PROJECT,))
         return self.dream_store.merge(self.planner.plan(entries))
 
-    def accept(self, proposal_id: str) -> Optional[MemoryDreamProposal]:
+    def accept(
+        self,
+        proposal_id: str,
+        *,
+        hard_delete: bool = False,
+        confirm_hard_delete: bool = False,
+    ) -> Optional[MemoryDreamProposal]:
         proposal = next(
             (item for item in self.dream_store.list(limit=0)
              if item.id == proposal_id), None)
         if proposal is None or proposal.status is not DreamStatus.PENDING:
             return proposal
+        if hard_delete and not confirm_hard_delete:
+            raise ValueError(
+                "Dream Merge 的 Hard Delete 需要明确确认")
         if proposal.kind is DreamKind.MERGE_DUPLICATES:
             entries = [
                 entry for entry in self.store.list(
-                    limit=0, scopes=(MemoryScope.PROJECT,))
+                    limit=0,
+                    scopes=(MemoryScope.PROJECT,),
+                    include_inactive=True,
+                )
                 if entry.id in proposal.memory_ids
             ]
+            registry = getattr(self.store, "tombstone_registry", None)
+            for memory_id in proposal.memory_ids:
+                if registry is not None and registry.contains_id(memory_id):
+                    raise MemoryTombstoneBlocked(
+                        memory_id,
+                        scope=MemoryScope.PROJECT.value,
+                    )
             if entries:
                 representative = entries[0]
                 merged = self.store.add(
@@ -365,11 +386,33 @@ class MemoryDreamCoordinator:
                     tags=("auto-dream", "merged"),
                     source="auto-dream",
                     pinned=any(item.pinned for item in entries),
-                    deduplicate=True,
+                    deduplicate=False,
+                    source_event_id=representative.source_event_id,
+                    supersedes=tuple(
+                        entry.id for entry in entries),
+                    metadata={
+                        "derived_from": [
+                            entry.id for entry in entries
+                        ],
+                        "dream_proposal_id": proposal.id,
+                        "merge_mode": "supersede",
+                    },
                 )
                 for entry in entries:
-                    if entry.id != merged.id:
-                        self.store.remove(entry.id, scope=entry.scope)
+                    if entry.id == merged.id:
+                        continue
+                    self.store.apply_lifecycle(
+                        entry.id,
+                        mode=DeletionMode.SUPERSEDE,
+                        reason=f"superseded by dream merge {proposal.id}",
+                    )
+                    if hard_delete:
+                        self.store.forget(
+                            entry.id,
+                            scope=entry.scope,
+                            mode="hard_delete",
+                            reason=f"approved dream merge {proposal.id}",
+                        )
         return self.dream_store.set_status(proposal_id, DreamStatus.ACCEPTED)
 
     def reject(self, proposal_id: str) -> Optional[MemoryDreamProposal]:

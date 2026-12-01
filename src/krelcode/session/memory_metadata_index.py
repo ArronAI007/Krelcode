@@ -154,21 +154,41 @@ class LocalMemoryMetadataIndex:
             if (entry := _entry_from_payload(row[0])) is not None
         )
 
-    def rebuild(self, entries: Iterable[MemoryEntry]) -> int:
+    def rebuild(
+        self,
+        entries: Iterable[MemoryEntry],
+        *,
+        tombstone_registry: object | None = None,
+    ) -> int:
         count = 0
         with self._lock, self._connection() as connection:
             connection.execute("DELETE FROM memories")
         for entry in entries:
+            if _tombstoned(entry, tombstone_registry):
+                continue
             self.upsert(entry)
             count += 1
         return count
 
-    def rebuild_from_files(self, paths: Iterable[Path]) -> int:
-        entries = self._entries_from_files(paths)
-        return self.rebuild(entries)
+    def rebuild_from_files(
+        self,
+        paths: Iterable[Path],
+        *,
+        tombstone_registry: object | None = None,
+    ) -> int:
+        entries = self._entries_from_files(
+            paths, tombstone_registry=tombstone_registry)
+        return self.rebuild(
+            entries, tombstone_registry=tombstone_registry)
 
-    def upsert_file(self, path: Path) -> int:
-        entries = self._entries_from_files((Path(path),))
+    def upsert_file(
+        self,
+        path: Path,
+        *,
+        tombstone_registry: object | None = None,
+    ) -> int:
+        entries = self._entries_from_files(
+            (Path(path),), tombstone_registry=tombstone_registry)
         for entry in entries:
             self.upsert(entry)
         return len(entries)
@@ -176,6 +196,8 @@ class LocalMemoryMetadataIndex:
     def _entries_from_files(
         self,
         paths: Iterable[Path],
+        *,
+        tombstone_registry: object | None = None,
     ) -> tuple[MemoryEntry, ...]:
         entries: list[MemoryEntry] = []
         for path in paths:
@@ -187,7 +209,10 @@ class LocalMemoryMetadataIndex:
                 try:
                     raw = json.loads(line)
                     entry = _entry_from_payload(raw)
-                    if entry is not None:
+                    if (
+                        entry is not None
+                        and not _tombstoned(entry, tombstone_registry)
+                    ):
                         entries.append(entry)
                 except json.JSONDecodeError:
                     continue
@@ -312,6 +337,7 @@ def _entry_from_payload(payload: object) -> MemoryEntry | None:
                 if str(item).strip()
             ) if isinstance(raw.get("supersedes"), (list, tuple)) else (),
             review_state=str(raw.get("review_state") or "active"),
+            lifecycle_status=str(raw.get("lifecycle_status") or "active"),
             asset=(
                 AssetEnvelope.from_dict(asset)
                 if isinstance(asset, Mapping) else None
@@ -329,6 +355,21 @@ def _timestamp(value: str) -> float:
         return parsed.timestamp()
     except (TypeError, ValueError):
         return 0.0
+
+
+def _tombstoned(
+    entry: MemoryEntry,
+    registry: object | None,
+) -> bool:
+    contains = getattr(registry, "contains", None)
+    if not callable(contains):
+        return False
+    try:
+        return bool(contains(entry))
+    except Exception:
+        # A broken deletion gate must not allow a rebuild to resurrect
+        # deleted content.
+        return True
 
 
 __all__ = ["LocalMemoryMetadataIndex", "MemoryMetadataIndexError"]

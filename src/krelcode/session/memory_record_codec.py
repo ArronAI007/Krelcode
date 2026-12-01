@@ -6,6 +6,7 @@ import json
 from typing import Mapping
 
 from ..contracts.asset import AssetEnvelope
+from ..contracts.state_objects import StateObjectStatus
 from ..core.redact import SecretRedactor
 from .memory_base import MemoryStoreBase
 from .memory_models import (
@@ -22,7 +23,12 @@ from .memory_utils import sanitize_memory_text
 
 
 class MemoryStoreRecordMixin(MemoryStoreBase):
-    def _load_scope(self, scope: MemoryScope) -> list[MemoryEntry]:
+    def _load_scope(
+        self,
+        scope: MemoryScope,
+        *,
+        include_tombstoned: bool = False,
+    ) -> list[MemoryEntry]:
         path = self.scope_path(scope)
         if path is None:
             return list(self._session_entries)
@@ -136,9 +142,14 @@ class MemoryStoreRecordMixin(MemoryStoreBase):
                     supersedes=_strings(raw_supersedes),
                     review_state=str(
                         payload.get("review_state") or "active"),
+                    lifecycle_status=str(
+                        payload.get("lifecycle_status")
+                        or StateObjectStatus.ACTIVE.value),
                     asset=asset,
                 )
             except (TypeError, ValueError):
+                continue
+            if not include_tombstoned and self._is_tombstoned(entry):
                 continue
             entries.append(entry)
         return entries
