@@ -237,6 +237,20 @@ def test_code_impact_tool_uses_lsp_only_for_explicit_target(
     assert isinstance(path, list)
     first_step = cast(JsonObject, path[0])
     assert first_step["evidence_source"] == "src/lsp_consumer.py"
+    rules = result.data["ontology_rules"]
+    evidence = result.data["evidence"]
+    assert isinstance(rules, list) and rules
+    assert isinstance(evidence, list) and evidence
+    assert any(
+        isinstance(item, dict)
+        and item.get("kind") == "relation-path"
+        for item in evidence
+    )
+    assert any(
+        isinstance(item, dict)
+        and item.get("kind") == "rule-result"
+        for item in evidence
+    )
 
 
 def test_visibility_filters_nodes_and_edges_before_traversal(

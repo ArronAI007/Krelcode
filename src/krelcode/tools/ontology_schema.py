@@ -54,7 +54,7 @@ ONTOLOGY_SCHEMAS: dict[str, OntologySchemaDefinition] = {
         "code-ontology-v2",
         tuple(SemanticEntityType),
         tuple(SemanticRelationType),
-        "Adds document-section and rule anchors for unified semantic evidence.",
+        "Adds governed anchors and rule/Evidence contracts over the same graph types.",
     ),
 }
 DEFAULT_ONTOLOGY_VERSION = "code-ontology-v2"

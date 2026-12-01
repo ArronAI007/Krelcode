@@ -8,6 +8,7 @@ from typing import Mapping, Protocol, Sequence, cast
 from urllib.parse import unquote, urlparse
 
 from ..contracts.json import JsonObject, ToolExecutionData, ensure_json_object
+from ..contracts.ontology import OntologyRuleStatus
 from ..contracts.state_objects import ProjectSemanticEntity, SemanticEntityType
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from .code_graph import (
@@ -27,6 +28,11 @@ from .code_graph_policy import (
 )
 from .paths import PathOutsideWorkspaceError, resolve_in_workspace
 from .prompt import ToolPromptExample
+from .ontology_rules import (
+    DEFAULT_ONTOLOGY_RULES,
+    build_ontology_evidence,
+    evaluate_ontology_rules,
+)
 
 
 class LSPManagerPort(Protocol):
@@ -218,6 +224,14 @@ evidence, then read affected code and tests before editing.
                 for prior in impacted
             )
         ]
+        rule_results = evaluate_ontology_rules(
+            snapshot, targets, merged, rules=DEFAULT_ONTOLOGY_RULES)
+        ontology_evidence = build_ontology_evidence(
+            targets,
+            merged,
+            DEFAULT_ONTOLOGY_RULES,
+            rule_results,
+        )
         lines = [
             "Code impact graph",
             f"targets: {', '.join(item.name for item in targets)}",
@@ -236,6 +250,11 @@ evidence, then read affected code and tests before editing.
                 f"- {SemanticEntityType(entity.entity_type).value} {entity.name}"
                 f"{(' ' + location) if location else ''}"
                 f" · depth {record.depth} · {record.relation_type}")
+        for result in rule_results:
+            lines.append(
+                f"- rule {result.rule_id}: "
+                f"{OntologyRuleStatus(result.status).value}"
+                f" · {result.statement}")
         if not merged:
             lines.append("- no visible incoming impact paths found")
         data = {
@@ -269,6 +288,8 @@ evidence, then read affected code and tests before editing.
                 }
                 for item in snapshot.issues[:100]
             ],
+            "ontology_rules": [item.to_dict() for item in rule_results],
+            "evidence": [item.to_dict() for item in ontology_evidence],
             "lsp_enriched": bool(lsp_records),
             "visibility": {
                 "filtered": True,

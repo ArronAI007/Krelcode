@@ -1525,6 +1525,10 @@ history，可重启后审计，但当前进程不会自动接管或复活旧子�
 - Knowledge sidecar 和 Memory metadata 可用 `code_entities` 声明代码锚点，例如
   `"symbol:src/auth.py#login"`、`"module:src/auth.py"`，或带
   `entity_type/source/qualified_name/confidence` 的对象。锚点使用代码图相同的稳定 ID。
+- `code_impact` 当前运行三条确定性规则：`impact-path-evidence`、
+  `changed-symbol-has-test`、`internal-imports-resolve`。`data.ontology_rules`
+  给出 pass/fail/unknown，`data.evidence` 将关系路径与规则结果统一为可引用的
+  Evidence（source、line、digest、relation IDs、confidence）。
 - 可选 `.krelcode/semantics/visibility.json` 在节点选择和关系遍历之前执行路径/principal 权限过滤。示例：
 
 ```json

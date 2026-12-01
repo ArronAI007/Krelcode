@@ -86,6 +86,9 @@ Knowledge 与 Memory 分开治理：
 - Knowledge `.meta.json` 和 Memory `metadata` 可声明 `code_entities` 锚点；
   chunk/Memory/Evidence 都保留相同稳定实体 ID。支持 `module:path`、
   `symbol:path#qualified_name` 简写和结构化对象，不在本体中复制正文。
+- Ontology Rule Contract 使用固定规则 ID、版本、owner 和 source。当前检查影响
+  路径 Evidence 完整性、公共符号的测试关联，以及内部 import 解析；规则结果和关系
+  路径共享统一 Evidence 输出，并保留 evidence ID、文件、行号、digest 与关系链。
 - `knowledge.ab_eval.evaluate_knowledge_ab` 提供 coding-agent A/B：无检索基线对比
   混合召回，报告任务成功率、来源文件召回、改对文件比例、错误修改率、工具调用、
   Token 以及 P95/P99 延迟。
