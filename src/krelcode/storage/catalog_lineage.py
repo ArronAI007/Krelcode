@@ -34,6 +34,7 @@ class LocalCatalogLineageStore:
         task_id: str = "",
         execution_id: str = "",
         source: str = "",
+        source_system: str = "",
         source_version: str = "",
         source_digest: str = "",
         metadata: Mapping[str, object] | None = None,
@@ -51,6 +52,7 @@ class LocalCatalogLineageStore:
             task_id=task_id,
             execution_id=execution_id,
             source=source,
+            source_system=source_system,
             source_version=source_version,
             source_digest=source_digest,
             at=time.time(),
@@ -112,7 +114,38 @@ class LocalCatalogLineageStore:
             if event.action in {
                 CatalogLineageAction.RETRIEVED,
                 CatalogLineageAction.USED,
+                CatalogLineageAction.USED_BY,
             }
+        )
+
+    def used_by(
+        self,
+        object_id: str,
+        *,
+        limit: int = 200,
+    ) -> tuple[CatalogLineageEvent, ...]:
+        target = str(object_id or "").strip()
+        return tuple(
+            event for event in self.trace(target, limit=limit)
+            if (
+                event.subject_id == target
+                and event.action is CatalogLineageAction.USED_BY
+            )
+        )
+
+    def derived_from(
+        self,
+        object_id: str,
+        *,
+        limit: int = 200,
+    ) -> tuple[CatalogLineageEvent, ...]:
+        target = str(object_id or "").strip()
+        return tuple(
+            event for event in self.trace(target, limit=limit)
+            if (
+                event.subject_id == target
+                and event.action is CatalogLineageAction.DERIVED_FROM
+            )
         )
 
     def _trim(self) -> None:
@@ -156,6 +189,7 @@ def _event_from_dict(raw: Mapping[str, object]) -> CatalogLineageEvent:
         task_id=str(raw.get("task_id") or ""),
         execution_id=str(raw.get("execution_id") or ""),
         source=str(raw.get("source") or ""),
+        source_system=str(raw.get("source_system") or ""),
         source_version=str(raw.get("source_version") or ""),
         source_digest=str(raw.get("source_digest") or ""),
         at=float(str(raw.get("at") or 0.0)),

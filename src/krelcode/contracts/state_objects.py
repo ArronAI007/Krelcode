@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
-from typing import Mapping, Protocol, Sequence
+from typing import Iterable, Mapping, Protocol, Sequence
 
 from .architecture import ResourceKind, ResourceRef
 from .catalog import MetadataVisibility, PolicyRef
@@ -158,6 +158,7 @@ class StateObjectManifest:
     task_id: str = ""
     owner: str = ""
     source: str = ""
+    source_system: str = ""
     version: str = ""
     generation: int = 0
     digest: str = ""
@@ -171,6 +172,7 @@ class StateObjectManifest:
     derived_objects: tuple[str, ...] = ()
     access_policy: StateAccessPolicy = field(default_factory=StateAccessPolicy)
     policy_ref: PolicyRef | None = None
+    policy_refs: tuple[PolicyRef, ...] = ()
     resource_ref: ResourceRef | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -192,11 +194,18 @@ class StateObjectManifest:
         for name in (
             "object_id", "tenant_id", "principal_id", "project_id",
             "workspace_id", "agent_id", "execution_id",
-            "session_id", "task_id", "owner", "source", "version",
+            "session_id", "task_id", "owner", "source", "source_system",
+            "version",
             "digest", "sensitivity", "retention", "physical_backend",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
+        if not self.source_system:
+            object.__setattr__(
+                self,
+                "source_system",
+                self.physical_backend or "krelcode",
+            )
         object.__setattr__(
             self, "generation", max(0, int(self.generation)))
         object.__setattr__(
@@ -236,20 +245,25 @@ class StateObjectManifest:
             max(0.0, float(self.last_verified_at)),
         )
         policy_ref = self.policy_ref
+        policy_refs = _normalize_policy_refs(self.policy_refs)
         if policy_ref is None:
-            policy_ref = PolicyRef(
-                policy_id="state-object-default",
-                sensitivity=self.sensitivity or "internal",
-                visibility=_default_metadata_visibility(
-                    StateScope(self.scope)),
-                retention=self.retention,
+            policy_ref = (
+                policy_refs[0]
+                if policy_refs else PolicyRef(
+                    policy_id="state-object-default",
+                    sensitivity=self.sensitivity or "internal",
+                    visibility=_default_metadata_visibility(
+                        StateScope(self.scope)),
+                    retention=self.retention,
+                )
             )
         elif not isinstance(policy_ref, PolicyRef):
             raise ValueError("policy_ref 必须是 PolicyRef")
+        policy_refs = _normalize_policy_refs((policy_ref, *policy_refs))
         sensitivity = _maximum_sensitivity(
             self.sensitivity,
-            policy_ref.sensitivity,
             self.access_policy.sensitivity,
+            *(item.sensitivity for item in policy_refs),
         )
         if policy_ref.sensitivity != sensitivity:
             policy_ref = replace(policy_ref, sensitivity=sensitivity)
@@ -260,6 +274,7 @@ class StateObjectManifest:
                 replace(self.access_policy, sensitivity=sensitivity),
             )
         object.__setattr__(self, "policy_ref", policy_ref)
+        object.__setattr__(self, "policy_refs", policy_refs)
         object.__setattr__(
             self,
             "sensitivity",
@@ -283,8 +298,10 @@ class StateObjectManifest:
 
     @property
     def metadata_visibility(self) -> MetadataVisibility:
-        assert self.policy_ref is not None
-        return MetadataVisibility(self.policy_ref.visibility)
+        return _strictest_visibility(
+            MetadataVisibility(item.visibility)
+            for item in self.policy_refs
+        )
 
     def record_access(self, *, at: float | None = None) -> "StateObjectManifest":
         observed = time.time() if at is None else float(at)
@@ -313,6 +330,7 @@ class StateObjectManifest:
             "task_id": self.task_id,
             "owner": self.owner,
             "source": self.source,
+            "source_system": self.source_system,
             "version": self.version,
             "generation": self.generation,
             "digest": self.digest,
@@ -328,6 +346,9 @@ class StateObjectManifest:
             "policy_ref": (
                 self.policy_ref.to_dict()
                 if self.policy_ref is not None else None),
+            "policy_refs": [
+                item.to_dict() for item in self.policy_refs
+            ],
             "resource_ref": (
                 self.resource_ref.to_dict()
                 if self.resource_ref is not None else None),
@@ -1081,6 +1102,35 @@ def _default_metadata_visibility(scope: StateScope) -> MetadataVisibility:
         StateScope.SESSION: MetadataVisibility.PRIVATE,
         StateScope.TASK: MetadataVisibility.PRIVATE,
     }[scope]
+
+
+def _normalize_policy_refs(
+    values: Sequence[PolicyRef],
+) -> tuple[PolicyRef, ...]:
+    output: dict[tuple[str, str], PolicyRef] = {}
+    for item in values:
+        if not isinstance(item, PolicyRef):
+            raise ValueError("policy_refs 只能包含 PolicyRef")
+        output.setdefault((item.policy_id, item.version), item)
+    return tuple(output.values())
+
+
+def _strictest_visibility(
+    values: Iterable[MetadataVisibility],
+) -> MetadataVisibility:
+    order = {
+        MetadataVisibility.PUBLIC: 0,
+        MetadataVisibility.TENANT: 1,
+        MetadataVisibility.ORGANIZATION: 2,
+        MetadataVisibility.PROJECT: 3,
+        MetadataVisibility.PRIVATE: 4,
+        MetadataVisibility.SYSTEM: 5,
+    }
+    candidates = tuple(values)
+    return max(
+        candidates or (MetadataVisibility.PRIVATE,),
+        key=lambda item: order[MetadataVisibility(item)],
+    )
 
 
 def _maximum_sensitivity(*values: str) -> str:

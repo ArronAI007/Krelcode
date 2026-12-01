@@ -20,6 +20,8 @@ def query_catalog(
     kinds = set(query.kinds)
     statuses = set(query.statuses)
     sensitivities = set(query.sensitivity)
+    source_systems = set(query.source_systems)
+    policy_ids = set(query.policy_ids)
     tags = set(query.tags)
     selected: list[StateObjectManifest] = []
     for item in manifests:
@@ -32,6 +34,12 @@ def query_catalog(
         if not query.include_expired and item.expired:
             continue
         if sensitivities and item.sensitivity not in sensitivities:
+            continue
+        if source_systems and item.source_system not in source_systems:
+            continue
+        if policy_ids and not policy_ids.intersection(
+            policy.policy_id for policy in item.policy_refs
+        ):
             continue
         item_tags = item.metadata.get("tags", ())
         item_tag_set = {

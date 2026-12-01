@@ -8,7 +8,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, cast
 
 from ..contracts.state_objects import (
     DeletionMode,
@@ -23,10 +23,13 @@ from ..contracts.state_objects import (
 )
 from ..contracts.architecture import ResourceRef
 from ..contracts.catalog import (
+    CatalogInvalidationReport,
+    CatalogInvalidationStatus,
     CatalogLineageAction,
     CatalogQuery,
     PolicyRef,
 )
+from .catalog_invalidation import LocalCatalogInvalidationStore
 from .catalog_lineage import LocalCatalogLineageStore
 from .catalog_query import query_catalog
 
@@ -41,10 +44,16 @@ class LocalStateObjectCatalog:
         path: Path,
         *,
         lineage_store: object | None = None,
+        invalidation_store: object | None = None,
     ) -> None:
         self.path = Path(path)
         self.lineage_store = lineage_store or LocalCatalogLineageStore(
             self.path.with_name("lineage.jsonl"))
+        self.invalidation_store = (
+            invalidation_store
+            or LocalCatalogInvalidationStore(
+                self.path.with_name("invalidations.jsonl"))
+        )
         self._lock = threading.RLock()
         self._objects: dict[str, StateObjectManifest] = {}
         self._capabilities: dict[str, StorageCapabilities] = {}
@@ -139,6 +148,8 @@ class LocalStateObjectCatalog:
         agent_id: str = "",
         task_id: str = "",
         execution_id: str = "",
+        used_by_id: str = "",
+        operation: str = "",
         at: float | None = None,
     ) -> StateObjectManifest:
         with self._lock:
@@ -148,16 +159,43 @@ class LocalStateObjectCatalog:
             updated = current.record_access(at=at)
             self._objects[updated.object_id] = updated
             self._save()
+            consumer_id = str(
+                used_by_id or task_id or execution_id or agent_id
+            ).strip()
+            if consumer_id == updated.object_id:
+                consumer_id = ""
             self._append_lineage(
-                CatalogLineageAction.RETRIEVED,
+                (
+                    CatalogLineageAction.USED_BY
+                    if consumer_id else CatalogLineageAction.RETRIEVED
+                ),
                 updated,
+                related_ids=(consumer_id,) if consumer_id else (),
                 principal_id=principal_id,
                 workspace_id=workspace_id,
                 agent_id=agent_id,
                 task_id=task_id,
                 execution_id=execution_id,
+                metadata={
+                    "operation": str(operation or "access"),
+                    "access_count": updated.access_count,
+                },
             )
             return updated
+
+    def used_by(
+        self,
+        object_id: str,
+    ) -> tuple[object, ...]:
+        method = getattr(self.lineage_store, "used_by", None)
+        return tuple(method(object_id)) if callable(method) else ()
+
+    def derived_from(
+        self,
+        object_id: str,
+    ) -> tuple[object, ...]:
+        method = getattr(self.lineage_store, "derived_from", None)
+        return tuple(method(object_id)) if callable(method) else ()
 
     def find(
         self,
@@ -224,12 +262,37 @@ class LocalStateObjectCatalog:
             )
 
     def mark_derived_stale(self, root_object_id: str) -> tuple[str, ...]:
+        return self.propagate_staleness(root_object_id).affected_object_ids
+
+    def propagate_staleness(
+        self,
+        root_object_id: str,
+    ) -> CatalogInvalidationReport:
         with self._lock:
+            append_report = getattr(
+                self.invalidation_store, "append", None)
+            if not callable(append_report):
+                raise RuntimeError("Catalog invalidation store unavailable")
+            started_at = time.time()
+            pending = append_report(
+                root_object_id=root_object_id,
+                status=CatalogInvalidationStatus.PENDING,
+                source_system="state-object-catalog",
+                started_at=started_at,
+            )
             affected = self._descendants(root_object_id)
             observed = time.time()
+            invalidated: list[str] = []
+            failed: list[str] = []
+            missing: list[str] = []
+            skip_reasons: dict[str, str] = {}
             for object_id in affected:
                 current = self._objects.get(object_id)
-                if current is not None:
+                if current is None:
+                    missing.append(object_id)
+                    skip_reasons[object_id] = "missing-manifest"
+                    continue
+                try:
                     self._objects[object_id] = replace(
                         current,
                         status=StateObjectStatus.STALE,
@@ -239,17 +302,99 @@ class LocalStateObjectCatalog:
                         ))),
                         updated_at=observed,
                     )
-            if affected:
-                self._save()
-                for object_id in affected:
-                    current = self._objects.get(object_id)
-                    if current is not None:
-                        self._append_lineage(
-                            CatalogLineageAction.INVALIDATED,
-                            current,
-                            related_ids=(root_object_id,),
-                        )
-            return affected
+                except (TypeError, ValueError) as exc:
+                    failed.append(object_id)
+                    skip_reasons[object_id] = (
+                        f"manifest-update-failed:{type(exc).__name__}")
+                    continue
+                invalidated.append(object_id)
+            try:
+                if invalidated:
+                    self._save()
+            except Exception as exc:
+                append_report(
+                    root_object_id=root_object_id,
+                    report_id=pending.report_id,
+                    status=CatalogInvalidationStatus.FAILED,
+                    source_system="state-object-catalog",
+                    started_at=started_at,
+                    completed_at=time.time(),
+                    affected_object_ids=affected,
+                    invalidated_object_ids=tuple(invalidated),
+                    failed_object_ids=tuple(failed),
+                    missing_object_ids=tuple(missing),
+                    skip_reasons=skip_reasons,
+                    metadata={"error_type": type(exc).__name__},
+                )
+                raise
+            for object_id in invalidated:
+                current = self._objects.get(object_id)
+                if current is None:
+                    continue
+                if not self._append_lineage(
+                    CatalogLineageAction.INVALIDATED,
+                    current,
+                    related_ids=(root_object_id,),
+                    metadata={"propagation_report_id": pending.report_id},
+                ):
+                    failed.append(object_id)
+                    skip_reasons[object_id] = "lineage-append-failed"
+            status = (
+                CatalogInvalidationStatus.INCOMPLETE
+                if failed or missing
+                else CatalogInvalidationStatus.COMPLETED
+            )
+            return cast(CatalogInvalidationReport, append_report(
+                root_object_id=root_object_id,
+                report_id=pending.report_id,
+                status=status,
+                source_system="state-object-catalog",
+                started_at=started_at,
+                completed_at=time.time(),
+                affected_object_ids=affected,
+                invalidated_object_ids=tuple(invalidated),
+                failed_object_ids=tuple(failed),
+                missing_object_ids=tuple(missing),
+                skip_reasons=skip_reasons,
+            ))
+
+    def invalidation_report(
+        self,
+        report_id: str,
+    ) -> CatalogInvalidationReport | None:
+        method = getattr(self.invalidation_store, "get", None)
+        return method(report_id) if callable(method) else None
+
+    def incomplete_invalidations(
+        self,
+    ) -> tuple[CatalogInvalidationReport, ...]:
+        method = getattr(self.invalidation_store, "incomplete", None)
+        return tuple(method()) if callable(method) else ()
+
+    def invalidation_reports(
+        self,
+        *,
+        root_object_id: str = "",
+        statuses: tuple[CatalogInvalidationStatus | str, ...] = (),
+        limit: int = 100,
+    ) -> tuple[CatalogInvalidationReport, ...]:
+        latest = getattr(self.invalidation_store, "latest", None)
+        reports = tuple(latest()) if callable(latest) else ()
+        selected_statuses = {
+            CatalogInvalidationStatus(item) for item in statuses
+        }
+        selected = tuple(
+            item for item in reports
+            if (
+                not root_object_id
+                or item.root_object_id == str(root_object_id)
+            )
+            and (
+                not selected_statuses
+                or item.status in selected_statuses
+            )
+        )
+        return selected[-max(1, int(limit)):]
 
     def delete(
         self,
@@ -349,10 +494,10 @@ class LocalStateObjectCatalog:
         task_id: str = "",
         execution_id: str = "",
         metadata: Mapping[str, object] | None = None,
-    ) -> None:
+    ) -> bool:
         append = getattr(self.lineage_store, "append", None)
         if not callable(append):
-            return
+            return False
         try:
             append(
                 action,
@@ -366,12 +511,14 @@ class LocalStateObjectCatalog:
                 task_id=task_id or manifest.task_id,
                 execution_id=execution_id or manifest.execution_id,
                 source=manifest.source,
+                source_system=manifest.source_system,
                 source_version=manifest.version,
                 source_digest=manifest.digest,
                 metadata=metadata or {},
             )
+            return True
         except Exception:
-            pass
+            return False
 
     def _descendants(self, root_object_id: str) -> tuple[str, ...]:
         output: list[str] = []
@@ -477,6 +624,7 @@ def _manifest(raw: Mapping[str, object]) -> StateObjectManifest | None:
             task_id=str(raw.get("task_id") or ""),
             owner=str(raw.get("owner") or ""),
             source=str(raw.get("source") or ""),
+            source_system=str(raw.get("source_system") or ""),
             version=str(raw.get("version") or ""),
             generation=int(str(raw.get("generation") or 0)),
             digest=str(raw.get("digest") or ""),
@@ -495,6 +643,7 @@ def _manifest(raw: Mapping[str, object]) -> StateObjectManifest | None:
                 PolicyRef.from_dict(_mapping(raw["policy_ref"]))
                 if isinstance(raw.get("policy_ref"), Mapping) else None
             ),
+            policy_refs=_policy_refs(raw.get("policy_refs")),
             resource_ref=_resource_ref(raw.get("resource_ref")),
             created_at=float(str(raw.get("created_at") or 0.0)),
             updated_at=float(str(raw.get("updated_at") or 0.0)),
@@ -535,6 +684,14 @@ def _access_policy(value: object) -> StateAccessPolicy:
                 raw.get("allowed_principal_ids"))),
         sensitivity=str(raw.get("sensitivity") or "internal"),
         metadata=_mapping(raw.get("metadata")),
+    )
+
+
+def _policy_refs(value: object) -> tuple[PolicyRef, ...]:
+    return tuple(
+        PolicyRef.from_dict(item)
+        for item in _sequence(value)
+        if isinstance(item, Mapping)
     )
 
 

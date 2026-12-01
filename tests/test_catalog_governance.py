@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import cast
 
 from krelcode.contracts.catalog import (
+    CatalogInvalidationStatus,
     CatalogLineageAction,
     CatalogLineageEvent,
     CatalogQuery,
@@ -115,7 +116,9 @@ def test_catalog_query_filters_private_metadata_and_records_usage(
     trace = catalog.trace(private.object_id, usage_only=True)
     assert trace
     last = cast(CatalogLineageEvent, trace[-1])
-    assert CatalogLineageAction(last.action).value == "retrieved"
+    assert CatalogLineageAction(last.action).value == "used_by"
+    assert cast(CatalogLineageEvent, trace[-1]).related_ids == ("task-1",)
+    assert catalog.used_by(private.object_id) == trace[-1:]
 
 
 def test_derivation_staleness_and_legal_hold_remain_auditable(
@@ -142,9 +145,14 @@ def test_derivation_staleness_and_legal_hold_remain_auditable(
     catalog.put(parent)
     catalog.put(child)
     catalog.add_derivation(parent.object_id, child.object_id)
-    stale = catalog.mark_derived_stale(parent.object_id)
+    report = catalog.propagate_staleness(parent.object_id)
+    stale = report.affected_object_ids
 
     assert stale == (parent.object_id, child.object_id)
+    assert report.status is CatalogInvalidationStatus.COMPLETED
+    assert report.invalidated_object_ids == stale
+    assert catalog.invalidation_report(report.report_id) == report
+    assert not catalog.incomplete_invalidations()
     child_manifest = catalog.get(child.object_id)
     assert child_manifest is not None
     assert child_manifest.status is StateObjectStatus.STALE
@@ -159,6 +167,94 @@ def test_derivation_staleness_and_legal_hold_remain_auditable(
         CatalogLineageAction(item.action) is CatalogLineageAction.INVALIDATED
         for item in events
     )
+    assert catalog.derived_from(child.object_id)
+
+
+def test_incomplete_invalidation_and_multi_policy_metadata_are_auditable(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    primary = PolicyRef(
+        policy_id="visibility",
+        visibility=MetadataVisibility.PUBLIC,
+    )
+    private = PolicyRef(
+        policy_id="project-private",
+        sensitivity="restricted",
+        visibility=MetadataVisibility.PRIVATE,
+    )
+    parent = StateObjectManifest(
+        object_id="parent",
+        object_kind=StateObjectKind.ARTIFACT,
+        scope=StateScope.PROJECT,
+        principal_id="alice",
+        project_id="project-a",
+        workspace_id="workspace-a",
+        owner="alice",
+        physical_backend="artifact_store",
+        source_system="test-runtime",
+        policy_ref=primary,
+        policy_refs=(primary, private),
+        derived_objects=("missing-child",),
+    )
+    catalog.put(parent)
+
+    assert parent.source_system == "test-runtime"
+    assert len(parent.policy_refs) == 2
+    assert parent.sensitivity == "restricted"
+    assert parent.metadata_visibility is MetadataVisibility.PRIVATE
+    assert catalog.query(CatalogQuery(
+        project_id="project-a",
+        workspace_id="workspace-a",
+        principal_id="alice",
+        source_systems=("test-runtime",),
+        policy_ids=("project-private",),
+    )) == (parent,)
+    assert catalog.query(CatalogQuery(
+        project_id="project-a",
+        workspace_id="workspace-a",
+        principal_id="bob",
+        policy_ids=("project-private",),
+    )) == ()
+
+    report = catalog.propagate_staleness(parent.object_id)
+
+    assert report.status is CatalogInvalidationStatus.INCOMPLETE
+    assert report.missing_object_ids == ("missing-child",)
+    assert report.skip_reasons["missing-child"] == "missing-manifest"
+    assert catalog.incomplete_invalidations() == (report,)
+    reloaded = LocalStateObjectCatalog(catalog.path)
+    assert reloaded.incomplete_invalidations() == (report,)
+    reloaded_parent = reloaded.get(parent.object_id)
+    assert reloaded_parent is not None
+    assert reloaded_parent.source_system == "test-runtime"
+    assert len(reloaded_parent.policy_refs) == 2
+
+
+def test_lineage_append_failure_is_left_as_incomplete_report(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    parent = StateObjectManifest(
+        object_id="parent",
+        object_kind=StateObjectKind.ARTIFACT,
+        scope=StateScope.PROJECT,
+        project_id="project-a",
+        physical_backend="artifact_store",
+    )
+    catalog.put(parent)
+
+    class BrokenLineage:
+        def append(self, *_args: object, **_kwargs: object) -> None:
+            raise OSError("audit unavailable")
+
+    catalog.lineage_store = BrokenLineage()
+    failed = catalog.propagate_staleness(parent.object_id)
+
+    assert failed.status is CatalogInvalidationStatus.INCOMPLETE
+    assert failed.failed_object_ids == (parent.object_id,)
+    assert failed.skip_reasons[parent.object_id] == "lineage-append-failed"
+    assert catalog.incomplete_invalidations() == (failed,)
 
 
 def test_artifact_and_memory_writes_register_automatically(
@@ -330,6 +426,8 @@ def test_catalog_tool_returns_metadata_not_content_and_traces_usage(
     first = cast(JsonObject, objects[0])
     assert "content" not in first
     assert first["access_count"] == 1
+    assert first["source_system"] == "workspace-runtime"
+    assert isinstance(first["policy_refs"], list) and first["policy_refs"]
 
     traced = asyncio.run(tool.execute(
         {
@@ -345,3 +443,22 @@ def test_catalog_tool_returns_metadata_not_content_and_traces_usage(
     assert traced.is_error is False
     events = traced.data["events"]
     assert isinstance(events, list) and events
+
+    catalog.put(replace(
+        workspace,
+        derived_objects=("missing-workspace-child",),
+    ))
+    report = catalog.propagate_staleness(workspace.object_id)
+    invalidation = asyncio.run(tool.execute(
+        {"action": "invalidations"},
+        ToolContext(
+            workspace_root=tmp_path,
+            principal=SimpleNamespace(subject="alice"),
+        ),
+    ))
+    assert invalidation.is_error is False
+    reports = invalidation.data["reports"]
+    assert isinstance(reports, list) and reports
+    first_report = cast(JsonObject, reports[0])
+    assert first_report["report_id"] == report.report_id
+    assert first_report["status"] == "incomplete"

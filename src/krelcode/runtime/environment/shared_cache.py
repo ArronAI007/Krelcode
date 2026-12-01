@@ -539,6 +539,7 @@ class LocalWorkspaceSharedCache:
             task_id=str(metadata.get("task_id") or ""),
             owner=str(metadata.get("principal_id") or ""),
             source=f"shared-cache:{entry.cache_key}",
+            source_system="shared-cache",
             version=entry.version,
             digest=entry.digest,
             status=StateObjectStatus.ACTIVE,

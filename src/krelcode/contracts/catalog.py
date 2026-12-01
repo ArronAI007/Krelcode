@@ -25,9 +25,17 @@ class CatalogLineageAction(str, Enum):
     INDEXED = "indexed"
     RETRIEVED = "retrieved"
     USED = "used"
+    USED_BY = "used_by"
     INVALIDATED = "invalidated"
     DELETED = "deleted"
     REVOKED = "revoked"
+
+
+class CatalogInvalidationStatus(str, Enum):
+    PENDING = "pending"
+    COMPLETED = "completed"
+    INCOMPLETE = "incomplete"
+    FAILED = "failed"
 
 
 @dataclass(frozen=True)
@@ -101,6 +109,7 @@ class CatalogLineageEvent:
     task_id: str = ""
     execution_id: str = ""
     source: str = ""
+    source_system: str = ""
     source_version: str = ""
     source_digest: str = ""
     at: float = 0.0
@@ -118,6 +127,7 @@ class CatalogLineageEvent:
             "task_id",
             "execution_id",
             "source",
+            "source_system",
             "source_version",
             "source_digest",
         ):
@@ -151,6 +161,7 @@ class CatalogLineageEvent:
             "task_id": self.task_id,
             "execution_id": self.execution_id,
             "source": self.source,
+            "source_system": self.source_system,
             "source_version": self.source_version,
             "source_digest": self.source_digest,
             "at": self.at,
@@ -172,6 +183,8 @@ class CatalogQuery:
     task_id: str = ""
     execution_id: str = ""
     sensitivity: tuple[str, ...] = ()
+    source_systems: tuple[str, ...] = ()
+    policy_ids: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
     include_expired: bool = False
     limit: int = 50
@@ -179,7 +192,8 @@ class CatalogQuery:
 
     def __post_init__(self) -> None:
         for name in (
-            "object_ids", "kinds", "statuses", "sensitivity", "tags",
+            "object_ids", "kinds", "statuses", "sensitivity",
+            "source_systems", "policy_ids", "tags",
         ):
             object.__setattr__(
                 self,
@@ -206,7 +220,127 @@ class CatalogQuery:
         object.__setattr__(self, "include_expired", bool(self.include_expired))
 
 
+@dataclass(frozen=True)
+class CatalogInvalidationReport:
+    """Auditable result of propagating one source invalidation."""
+
+    report_id: str
+    root_object_id: str
+    status: CatalogInvalidationStatus | str
+    started_at: float
+    completed_at: float = 0.0
+    affected_object_ids: tuple[str, ...] = ()
+    invalidated_object_ids: tuple[str, ...] = ()
+    failed_object_ids: tuple[str, ...] = ()
+    missing_object_ids: tuple[str, ...] = ()
+    skip_reasons: Mapping[str, str] = field(default_factory=dict)
+    source_system: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "report_id",
+            "root_object_id",
+            "source_system",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.report_id or not self.root_object_id:
+            raise ValueError(
+                "CatalogInvalidationReport 缺少 report_id/root_object_id")
+        object.__setattr__(self, "status", CatalogInvalidationStatus(self.status))
+        for name in (
+            "affected_object_ids",
+            "invalidated_object_ids",
+            "failed_object_ids",
+            "missing_object_ids",
+        ):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip()
+                    for item in getattr(self, name)
+                    if str(item).strip()
+                )),
+            )
+        object.__setattr__(
+            self, "started_at", max(0.0, float(self.started_at)))
+        object.__setattr__(
+            self, "completed_at", max(0.0, float(self.completed_at)))
+        object.__setattr__(
+            self,
+            "skip_reasons",
+            MappingProxyType({
+                str(key): str(value)
+                for key, value in self.skip_reasons.items()
+            }),
+        )
+        object.__setattr__(
+            self,
+            "metadata",
+            MappingProxyType(dict(self.metadata)),
+        )
+
+    @property
+    def complete(self) -> bool:
+        return (
+            CatalogInvalidationStatus(self.status)
+            is CatalogInvalidationStatus.COMPLETED
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "report_id": self.report_id,
+            "root_object_id": self.root_object_id,
+            "status": CatalogInvalidationStatus(self.status).value,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
+            "affected_object_ids": list(self.affected_object_ids),
+            "invalidated_object_ids": list(self.invalidated_object_ids),
+            "failed_object_ids": list(self.failed_object_ids),
+            "missing_object_ids": list(self.missing_object_ids),
+            "skip_reasons": dict(self.skip_reasons),
+            "source_system": self.source_system,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "CatalogInvalidationReport":
+        def values(name: str) -> tuple[str, ...]:
+            value = raw.get(name)
+            return tuple(
+                str(item) for item in value
+            ) if isinstance(value, list) else ()
+
+        reasons = raw.get("skip_reasons")
+        metadata = raw.get("metadata")
+        return cls(
+            report_id=str(raw.get("report_id") or ""),
+            root_object_id=str(raw.get("root_object_id") or ""),
+            status=str(raw.get("status") or "pending"),
+            started_at=float(str(raw.get("started_at") or 0.0)),
+            completed_at=float(str(raw.get("completed_at") or 0.0)),
+            affected_object_ids=values("affected_object_ids"),
+            invalidated_object_ids=values("invalidated_object_ids"),
+            failed_object_ids=values("failed_object_ids"),
+            missing_object_ids=values("missing_object_ids"),
+            skip_reasons=(
+                dict(reasons) if isinstance(reasons, Mapping) else {}
+            ),
+            source_system=str(raw.get("source_system") or ""),
+            metadata=(
+                dict(metadata) if isinstance(metadata, Mapping) else {}
+            ),
+        )
+
+
 __all__ = [
+    "CatalogInvalidationReport",
+    "CatalogInvalidationStatus",
     "CatalogLineageAction",
     "CatalogLineageEvent",
     "CatalogQuery",

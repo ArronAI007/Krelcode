@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Mapping
 
 from ..contracts.catalog import CatalogQuery
 from ..contracts.json import ensure_json_object
@@ -50,14 +50,17 @@ or document content; use the originating read/search tool for authorized data.
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["list", "trace"],
+                "enum": ["list", "trace", "invalidations"],
                 "default": "list",
             },
             "object_id": {"type": "string"},
+            "report_id": {"type": "string"},
             "usage_only": {"type": "boolean", "default": False},
             "kinds": {"type": "array", "items": {"type": "string"}},
             "statuses": {"type": "array", "items": {"type": "string"}},
             "sensitivity": {"type": "array", "items": {"type": "string"}},
+            "source_systems": {"type": "array", "items": {"type": "string"}},
+            "policy_ids": {"type": "array", "items": {"type": "string"}},
             "tags": {"type": "array", "items": {"type": "string"}},
             "include_expired": {"type": "boolean", "default": False},
             "limit": {"type": "integer", "minimum": 1, "maximum": 200},
@@ -71,6 +74,7 @@ or document content; use the originating read/search tool for authorized data.
 
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
         capability = getattr(ctx.runtime, "capability_grant", None)
+        capability_metadata = getattr(capability, "metadata", {})
         principal_id = (
             str(ctx.principal.subject)
             if ctx.principal is not None else "local"
@@ -79,9 +83,8 @@ or document content; use the originating read/search tool for authorized data.
             "tenant_id": str(
                 getattr(capability, "tenant_id", "") or ""),
             "organization_id": str(
-                getattr(capability, "metadata", {}).get(
-                    "organization_id", "")
-                if capability is not None else ""),
+                capability_metadata.get("organization_id", "")
+                if isinstance(capability_metadata, Mapping) else ""),
             "project_id": str(ctx.workspace_root.resolve()),
             "workspace_id": str(ctx.runtime.workspace_id or ""),
             "agent_id": str(getattr(capability, "agent_id", "") or ""),
@@ -90,6 +93,42 @@ or document content; use the originating read/search tool for authorized data.
             "execution_id": str(ctx.runtime.turn_id or ""),
         }
         action = str(args.get("action") or "list").strip().lower()
+        if action == "invalidations":
+            report_id = str(args.get("report_id") or "").strip()
+            if report_id:
+                get_report = getattr(
+                    self.catalog, "invalidation_report", None)
+                reports = (
+                    (get_report(report_id),)
+                    if callable(get_report) else ()
+                )
+            else:
+                incomplete = getattr(
+                    self.catalog, "incomplete_invalidations", None)
+                reports = tuple(incomplete()) if callable(incomplete) else ()
+            visible_reports = [
+                item for item in reports
+                if item is not None
+                and self._visible_object(
+                    str(getattr(item, "root_object_id", "")),
+                    identity,
+                ) is not None
+            ]
+            return ToolResult(
+                content="\n".join(
+                    f"- {item.status.value}: {item.root_object_id}"
+                    f" · invalidated={len(item.invalidated_object_ids)}"
+                    f" · failed={len(item.failed_object_ids)}"
+                    for item in visible_reports
+                ) or "No incomplete invalidations.",
+                data=ensure_json_object({
+                    "count": len(visible_reports),
+                    "reports": [
+                        self._visible_report(item, identity)
+                        for item in visible_reports
+                    ],
+                }, path="asset_catalog.data"),
+            )
         if action == "trace":
             object_id = str(args.get("object_id") or "").strip()
             if not object_id:
@@ -138,6 +177,8 @@ or document content; use the originating read/search tool for authorized data.
             kinds=_strings(args.get("kinds")),
             statuses=_strings(args.get("statuses")),
             sensitivity=_strings(args.get("sensitivity")),
+            source_systems=_strings(args.get("source_systems")),
+            policy_ids=_strings(args.get("policy_ids")),
             tags=_strings(args.get("tags")),
             include_expired=bool(args.get("include_expired", False)),
             limit=int(args.get("limit") or 50),
@@ -193,6 +234,43 @@ or document content; use the originating read/search tool for authorized data.
             None,
         )
 
+    def _visible_report(
+        self,
+        report: object,
+        identity: Dict[str, str],
+    ) -> dict[str, object]:
+        def visible(values: object) -> list[str]:
+            return [
+                item for item in values
+                if isinstance(item, str)
+                and self._visible_object(item, identity) is not None
+            ] if isinstance(values, tuple) else []
+
+        reasons = getattr(report, "skip_reasons", {})
+        return {
+            "report_id": str(getattr(report, "report_id", "")),
+            "root_object_id": str(getattr(report, "root_object_id", "")),
+            "status": str(getattr(
+                getattr(report, "status", ""), "value", "")),
+            "started_at": float(getattr(report, "started_at", 0) or 0),
+            "completed_at": float(getattr(report, "completed_at", 0) or 0),
+            "affected_object_ids": visible(
+                getattr(report, "affected_object_ids", ())),
+            "invalidated_object_ids": visible(
+                getattr(report, "invalidated_object_ids", ())),
+            "failed_object_ids": visible(
+                getattr(report, "failed_object_ids", ())),
+            "missing_object_ids": visible(
+                getattr(report, "missing_object_ids", ())),
+            "skip_reasons": {
+                key: str(value)
+                for key, value in reasons.items()
+                if self._visible_object(key, identity) is not None
+            } if hasattr(reasons, "items") else {},
+            "source_system": str(
+                getattr(report, "source_system", "")),
+        }
+
 
 def _catalog_record(item: object) -> dict[str, object]:
     return {
@@ -208,6 +286,7 @@ def _catalog_record(item: object) -> dict[str, object]:
         "task_id": str(getattr(item, "task_id", "")),
         "execution_id": str(getattr(item, "execution_id", "")),
         "source": str(getattr(item, "source", "")),
+        "source_system": str(getattr(item, "source_system", "")),
         "version": str(getattr(item, "version", "")),
         "generation": int(getattr(item, "generation", 0) or 0),
         "digest": str(getattr(item, "digest", "")),
@@ -223,6 +302,7 @@ def _catalog_record(item: object) -> dict[str, object]:
             getattr(item, "metadata_visibility", ""), "value", "")),
         "stale_source": list(getattr(item, "stale_source", ()) or ()),
         "policy_ref": _policy_ref(item),
+        "policy_refs": _policy_refs(item),
     }
 
 
@@ -232,6 +312,15 @@ def _policy_ref(item: object) -> object:
     if callable(to_dict):
         return to_dict()
     return None
+
+
+def _policy_refs(item: object) -> list[object]:
+    policies = getattr(item, "policy_refs", ())
+    return [
+        policy.to_dict()
+        for policy in policies
+        if hasattr(policy, "to_dict")
+    ]
 
 
 def _strings(value: object) -> tuple[str, ...]:

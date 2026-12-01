@@ -208,6 +208,7 @@ class LocalDerivedIndexStore:
             object_kind=StateObjectKind.DERIVED_VIEW,
             scope=StateScope.PROJECT,
             source="derived-index",
+            source_system="derived-index-runtime",
             version=str(state.active_generation),
             generation=state.active_generation,
             digest=state.source_manifest_digest,

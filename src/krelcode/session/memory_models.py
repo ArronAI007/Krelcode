@@ -921,6 +921,7 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
         session_id=str(asset.session_id if asset is not None else ""),
         owner=str(asset.owner if asset is not None else ""),
         source=entry.source,
+        source_system="memory-runtime",
         version=str(entry.revision),
         digest=str(asset.content_digest if asset is not None else ""),
         status=StateObjectStatus(entry.lifecycle_status),
