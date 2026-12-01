@@ -49,7 +49,11 @@ from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import Tool, ToolDescriptor, ToolSource
 from krelcode.enterprise.policy import EnterprisePolicy
 from krelcode.extensions import ExtensionRegistry, replace_runtime_extensions
-from krelcode.knowledge import KnowledgeSearchTool, LocalKnowledgeBase
+from krelcode.knowledge import (
+    KnowledgeSearchTool,
+    LocalKnowledgeBase,
+    openai_embedding_from_config,
+)
 from krelcode.llm.base import LLMProvider
 from krelcode.output_styles import OutputStyleConfig, OutputStyleManager
 from krelcode.safety.policy import Approver
@@ -160,6 +164,9 @@ async def build_loop(
             workspace_root,
             organization_root=organization_root,
             redactor=redactor,
+            embedding_model=openai_embedding_from_config(knowledge_config),
+            rrf_rank_constant=int(
+                knowledge_config.get("rrf_rank_constant") or 60),
         )
         if knowledge_enabled else None
     )

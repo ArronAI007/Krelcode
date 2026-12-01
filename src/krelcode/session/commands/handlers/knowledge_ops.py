@@ -58,6 +58,7 @@ def _stats_lines(service: KnowledgeServicePort) -> list[str]:
         f"  [knowledge] index · {KnowledgeIndexStatus(state.status).value}"
         f" · generation {state.generation}"
         f" · documents {state.documents} · chunks {state.chunks}"
+        f" · embedded {state.embedded_chunks}"
         f" · parser {state.parser_version or '-'}"
         f" · chunker {state.chunker_version or '-'}"
         f" · embedding {state.embedding_model_version or '-'}")

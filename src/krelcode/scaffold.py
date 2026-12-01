@@ -88,6 +88,16 @@ api_key_env = "GEMINI_API_KEY"
 # enabled = true                    # false 等价 --no-skills
 # paths = ["./team-skills"]        # 额外目录；相对路径基于工作区
 
+# ---- 版本化 Knowledge 检索 ----
+# [knowledge]
+# organization_path = "./team-knowledge"  # 可选组织知识目录
+# embedding_model = "text-embedding-3-small"  # 可选；配置后启用 semantic recall
+# embedding_base_url = "https://api.openai.com/v1"
+# embedding_api_key_env = "OPENAI_API_KEY"
+# embedding_batch_size = 64
+# embedding_timeout = 30
+# rrf_rank_constant = 60            # BM25 与 semantic 候选的 RRF 融合参数
+
 # ---- 本地目录插件（plugin.toml；仅可信代码）----
 # [plugins]
 # enabled = true                    # false 等价 --no-plugins

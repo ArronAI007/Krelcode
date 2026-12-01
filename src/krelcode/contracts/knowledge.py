@@ -480,6 +480,7 @@ class KnowledgeIndexState:
     embedding_model_version: str = ""
     documents: int = 0
     chunks: int = 0
+    embedded_chunks: int = 0
     added_documents: int = 0
     updated_documents: int = 0
     removed_documents: int = 0
@@ -502,6 +503,7 @@ class KnowledgeIndexState:
         for name in (
             "documents",
             "chunks",
+            "embedded_chunks",
             "added_documents",
             "updated_documents",
             "removed_documents",
@@ -524,6 +526,7 @@ class KnowledgeIndexState:
             "embedding_model_version": self.embedding_model_version,
             "documents": self.documents,
             "chunks": self.chunks,
+            "embedded_chunks": self.embedded_chunks,
             "added_documents": self.added_documents,
             "updated_documents": self.updated_documents,
             "removed_documents": self.removed_documents,
@@ -549,6 +552,16 @@ class KnowledgeSourcePort(Protocol):
 
 class KnowledgeRetrieverPort(Protocol):
     def search(self, query: KnowledgeQuery) -> KnowledgeSearchResult: ...
+
+
+class SemanticEmbeddingPort(Protocol):
+    @property
+    def model_version(self) -> str: ...
+
+    def embed_texts(
+        self,
+        texts: Sequence[str],
+    ) -> tuple[tuple[float, ...], ...]: ...
 
 
 class KnowledgeServicePort(KnowledgeRetrieverPort, Protocol):
@@ -656,7 +669,7 @@ def knowledge_index_storage_capabilities() -> StorageCapabilities:
         append_only=False,
         object_versioning=True,
         full_text_search=True,
-        vector_search=False,
+        vector_search=True,
         graph_relations=False,
         snapshot=True,
         atomic_delete=True,
@@ -686,6 +699,7 @@ __all__ = [
     "KnowledgeRetrieverPort",
     "KnowledgeScope",
     "KnowledgeSearchResult",
+    "SemanticEmbeddingPort",
     "KnowledgeServicePort",
     "KnowledgeSourceKind",
     "KnowledgeSourcePort",

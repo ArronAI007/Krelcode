@@ -64,6 +64,11 @@ Knowledge 与 Memory 分开治理：
 - 每个文档可用同名 `*.meta.json` sidecar 声明 `title`、`version`、`tags`、`acl`、
   `expires_at`、`updated_at` 等元数据。
 - 检索前执行 scope、ACL、tag 和 freshness 过滤；过期文档默认不注入。
+- chunk 保留标题路径、父级上下文、源代码行号、代码块语言和表格标记；未变文档复用
+  chunk，parser/chunker/embedding 版本变化会使对应派生索引失效。
+- 配置 `[knowledge].embedding_model` 后，可用 OpenAI-compatible `/embeddings`
+  端点建立 semantic 向量；BM25 与 semantic 候选通过 RRF 融合。embedding 失败时保留
+  lexical 召回并在 `/knowledge` 的索引状态中报告 degraded。
 - 命中结果通过 `[Evidence: Knowledge]` envelope 注入，携带 document/chunk ID、
   URI、version、digest、freshness 和来源，不允许升级为 instruction。
 - `/knowledge` 查看来源与索引统计，`/knowledge refresh` 重新同步，

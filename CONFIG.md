@@ -554,6 +554,12 @@ dream_idle_seconds = 30              # turn 完成后等待多久运行 AutoDrea
 [knowledge]                          # 版本化组织/项目知识，独立于 Memory
 enabled = true
 # organization_path = "../shared-knowledge"  # 相对 workspace 或绝对路径
+# embedding_model = "text-embedding-3-small" # 可选；启用 semantic hybrid recall
+# embedding_base_url = "https://api.openai.com/v1"
+# embedding_api_key_env = "OPENAI_API_KEY"
+# embedding_batch_size = 64
+# embedding_timeout = 30
+# rrf_rank_constant = 60
 
 ### Observability / 消融实验 CLI
 

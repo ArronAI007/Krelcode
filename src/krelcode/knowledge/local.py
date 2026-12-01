@@ -27,22 +27,36 @@ from krelcode.contracts.knowledge import (
     KnowledgeSourceKind,
     KnowledgeSourceStats,
     KnowledgeVersion,
+    SemanticEmbeddingPort,
+    knowledge_chunk_display_text,
     knowledge_chunk_state_object,
     knowledge_document_state_object,
 )
 from krelcode.core.redact import SecretRedactor
+from .adapters import reciprocal_rank_fusion
 from .chunking import (
     MAX_CHUNK_CHARS,
     chunk_document,
     chunk_search_text,
 )
+from .index_state import (
+    CHUNKER_VERSION,
+    EMBEDDING_MODEL_VERSION,
+    PARSER_VERSION,
+    KnowledgeCandidate as _KnowledgeCandidate,
+    KnowledgeSnapshot as _KnowledgeSnapshot,
+    chunks_by_document as _chunks_by_document,
+    deduplicate_chunks as _deduplicate_chunks,
+    deduplicate_documents as _deduplicate_documents,
+    document_changes as _document_changes,
+    documents_by_source as _documents_by_source,
+    normalized_vector as _normalized_vector,
+    source_watermark as _source_watermark,
+)
 
 MAX_SOURCE_FILES = 500
 MAX_DOCUMENT_BYTES = 1_000_000
 TEXT_SUFFIXES = frozenset({".md", ".mdx", ".txt", ".rst"})
-PARSER_VERSION = "local-text-v1"
-CHUNKER_VERSION = "structured-heading-v2"
-EMBEDDING_MODEL_VERSION = "disabled"
 _TOKEN_RE = re.compile(r"[\w\u4e00-\u9fff]+", re.UNICODE)
 
 
@@ -52,30 +66,6 @@ class _SourceRoot:
     kind: KnowledgeSourceKind
     scope: KnowledgeScope
     root: Path
-
-
-@dataclass(frozen=True)
-class _KnowledgeSnapshot:
-    documents: tuple[KnowledgeDocument, ...]
-    chunks: tuple[KnowledgeChunk, ...]
-    document_by_id: Mapping[str, KnowledgeDocument]
-    chunks_by_document_id: Mapping[str, tuple[KnowledgeChunk, ...]]
-    state: KnowledgeIndexState
-
-    @classmethod
-    def empty(cls) -> "_KnowledgeSnapshot":
-        return cls(
-            documents=(),
-            chunks=(),
-            document_by_id=MappingProxyType({}),
-            chunks_by_document_id=MappingProxyType({}),
-            state=KnowledgeIndexState(
-                status=KnowledgeIndexStatus.EMPTY,
-                parser_version=PARSER_VERSION,
-                chunker_version=CHUNKER_VERSION,
-                embedding_model_version=EMBEDDING_MODEL_VERSION,
-            ),
-        )
 
 
 class LocalKnowledgeSource:
@@ -212,6 +202,8 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         parser_version: str = PARSER_VERSION,
         chunker_version: str = CHUNKER_VERSION,
         embedding_model_version: str = EMBEDDING_MODEL_VERSION,
+        embedding_model: SemanticEmbeddingPort | None = None,
+        rrf_rank_constant: int = 60,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.home = (
@@ -222,8 +214,13 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         self.state_object_catalog = state_object_catalog
         self.parser_version = str(parser_version or PARSER_VERSION)
         self.chunker_version = str(chunker_version or CHUNKER_VERSION)
-        self.embedding_model_version = str(
-            embedding_model_version or EMBEDDING_MODEL_VERSION)
+        self.embedding_model = embedding_model
+        self.embedding_model_version = (
+            str(embedding_model.model_version)
+            if embedding_model is not None
+            else str(embedding_model_version or EMBEDDING_MODEL_VERSION)
+        )
+        self.rrf_rank_constant = max(1, int(rrf_rank_constant))
         self._lock = threading.RLock()
         self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources(
             organization_root)
@@ -268,14 +265,23 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                         and previous_document.digest == document.digest
                         and previous.state.parser_version == self.parser_version
                         and previous.state.chunker_version == self.chunker_version
-                        and previous.state.embedding_model_version
-                        == self.embedding_model_version
                     )
                     if can_reuse:
                         reused = previous.chunks_by_document_id.get(
                             document.document_id, ())
-                        chunks.extend(reused)
-                        reused_chunks += len(reused)
+                        rebound = tuple(
+                            replace(
+                                chunk,
+                                metadata={
+                                    **dict(chunk.metadata),
+                                    "embedding_model_version": (
+                                        self.embedding_model_version),
+                                },
+                            )
+                            for chunk in reused
+                        )
+                        chunks.extend(rebound)
+                        reused_chunks += len(rebound)
                         continue
                     built = chunk_document(
                         document,
@@ -295,6 +301,12 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 for document in document_tuple
             }
             chunks_by_document_id = _chunks_by_document(chunk_tuple)
+            vectors_by_chunk_id = self._build_vectors(
+                previous,
+                chunk_tuple,
+                document_by_id,
+                issues,
+            )
             watermark = _source_watermark(
                 document_tuple,
                 parser_version=self.parser_version,
@@ -321,6 +333,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 embedding_model_version=self.embedding_model_version,
                 documents=len(document_tuple),
                 chunks=len(chunk_tuple),
+                embedded_chunks=len(vectors_by_chunk_id),
                 added_documents=counts[0],
                 updated_documents=counts[1],
                 removed_documents=counts[2],
@@ -334,6 +347,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 chunks=chunk_tuple,
                 document_by_id=MappingProxyType(document_by_id),
                 chunks_by_document_id=MappingProxyType(chunks_by_document_id),
+                vectors_by_chunk_id=MappingProxyType(vectors_by_chunk_id),
                 state=state,
             )
             self._invalidate_removed_documents(
@@ -380,11 +394,9 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         if not query.project_id:
             query = replace(query, project_id=str(self.workspace_root))
         terms = _tokens(query.query)
-        if not terms:
-            return KnowledgeSearchResult(query=query, issues=("empty-query",))
         allowed_scopes = set(query.scopes)
         required_tags = set(query.tags)
-        candidates: list[tuple[KnowledgeHit, int]] = []
+        candidates: list[_KnowledgeCandidate] = []
         issues: list[str] = []
         now = time.time()
         query_trace = _query_trace(query)
@@ -432,32 +444,94 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 chunk_search_text(chunk, document),
             )
             score *= _authority_weight(document.authority_level)
-            if score <= 0:
+            candidates.append(_KnowledgeCandidate(
+                document=document,
+                chunk=chunk,
+                freshness=freshness,
+                access_reason=(
+                    f"scope={KnowledgeScope(document.scope).value};"
+                    "acl=allowed;asset-scope=allowed"
+                ),
+                lexical_score=score,
+                matched_terms=matched_terms,
+                instruction_risk=_instruction_risk(chunk.content),
+                query_trace=query_trace,
+            ))
+        lexical_ranking = tuple(
+            item.chunk.chunk_id
+            for item in sorted(
+                (
+                    item for item in candidates
+                    if item.lexical_score > 0
+                ),
+                key=lambda item: (
+                    -item.lexical_score,
+                    item.chunk.chunk_id,
+                ),
+            )
+        )
+        semantic_scores, semantic_issue = self._semantic_scores(
+            snapshot,
+            query.query,
+            candidates,
+        )
+        if semantic_issue:
+            issues.append(semantic_issue)
+        semantic_ranking = tuple(
+            object_id for object_id, _score_value in sorted(
+                semantic_scores.items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+        )
+        fused = reciprocal_rank_fusion(
+            (lexical_ranking, semantic_ranking),
+            rank_constant=self.rrf_rank_constant,
+        )
+        candidate_by_id = {
+            item.chunk.chunk_id: item for item in candidates
+        }
+        lexical_ids = set(lexical_ranking)
+        semantic_ids = set(semantic_ranking)
+        ranked_hits: list[tuple[KnowledgeHit, int]] = []
+        for chunk_id, score in fused.items():
+            candidate = candidate_by_id.get(chunk_id)
+            if candidate is None:
                 continue
-            candidates.append((
+            reasons = []
+            if chunk_id in lexical_ids:
+                reasons.append("lexical")
+            if chunk_id in semantic_ids:
+                reasons.append("semantic")
+            reason_prefix = (
+                "matched:" + ",".join(candidate.matched_terms)
+                if candidate.matched_terms else
+                "semantic-similarity"
+                if chunk_id in semantic_ids else
+                "authority-weighted relevance"
+            )
+            ranked_hits.append((
                 KnowledgeHit(
-                    document=document,
-                    chunk=chunk,
+                    document=candidate.document,
+                    chunk=candidate.chunk,
                     score=score,
-                    freshness=freshness,
-                    access_reason=(
-                        f"scope={KnowledgeScope(document.scope).value};"
-                        "acl=allowed;asset-scope=allowed"
-                    ),
+                    freshness=candidate.freshness,
+                    access_reason=candidate.access_reason,
                     retrieval_reason=(
-                        "matched:" + ",".join(matched_terms)
-                        if matched_terms else "authority-weighted relevance"
+                        f"{reason_prefix};rrf:" + "+".join(reasons)
+                        if reasons else reason_prefix
                     ),
-                    matched_terms=matched_terms,
-                    instruction_risk=_instruction_risk(chunk.content),
+                    matched_terms=candidate.matched_terms,
+                    instruction_risk=candidate.instruction_risk,
                     query_trace=query_trace,
                 ),
-                _estimate_tokens(chunk.content),
+                _estimate_tokens(knowledge_chunk_display_text(
+                    candidate.chunk)),
             ))
-        candidates.sort(key=lambda item: (-item[0].score, item[0].chunk.chunk_id))
+        ranked_hits.sort(
+            key=lambda item: (-item[0].score, item[0].chunk.chunk_id))
         hits: list[KnowledgeHit] = []
         used_tokens = 0
-        for hit, tokens in candidates:
+        for hit, tokens in ranked_hits:
             if used_tokens + tokens > query.max_tokens and hits:
                 break
             used_tokens += tokens
@@ -470,6 +544,83 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             issues=tuple(issues + list(snapshot.state.issues)),
             source_count=len({item.document.source_id for item in hits}),
         )
+
+    def _build_vectors(
+        self,
+        previous: _KnowledgeSnapshot,
+        chunks: Sequence[KnowledgeChunk],
+        document_by_id: Mapping[str, KnowledgeDocument],
+        issues: list[str],
+    ) -> dict[str, tuple[float, ...]]:
+        vectors: dict[str, tuple[float, ...]] = {}
+        pending: list[KnowledgeChunk] = []
+        can_reuse = (
+            previous.state.embedding_model_version
+            == self.embedding_model_version
+        )
+        for chunk in chunks:
+            previous_vector = previous.vectors_by_chunk_id.get(chunk.chunk_id)
+            if can_reuse and previous_vector:
+                vectors[chunk.chunk_id] = previous_vector
+            else:
+                pending.append(chunk)
+        if self.embedding_model is None or not pending:
+            return vectors
+        try:
+            embedded = self.embedding_model.embed_texts(tuple(
+                chunk_search_text(chunk, document_by_id[chunk.document_id])
+                for chunk in pending
+            ))
+        except Exception as exc:
+            issues.append(
+                f"embedding:{type(exc).__name__}")
+            return vectors
+        if len(embedded) != len(pending):
+            issues.append("embedding:response-count-mismatch")
+            return vectors
+        dimension = 0
+        for chunk, raw_vector in zip(pending, embedded):
+            vector = _normalized_vector(raw_vector)
+            if not vector:
+                issues.append("embedding:invalid-vector")
+                continue
+            if dimension and len(vector) != dimension:
+                issues.append("embedding:inconsistent-dimension")
+                continue
+            dimension = len(vector)
+            vectors[chunk.chunk_id] = vector
+        return vectors
+
+    def _semantic_scores(
+        self,
+        snapshot: _KnowledgeSnapshot,
+        query: str,
+        candidates: Sequence[_KnowledgeCandidate],
+    ) -> tuple[dict[str, float], str]:
+        if self.embedding_model is None or not candidates:
+            return {}, ""
+        try:
+            embedded = self.embedding_model.embed_texts((query,))
+        except Exception as exc:
+            return {}, f"embedding-query:{type(exc).__name__}"
+        if len(embedded) != 1:
+            return {}, "embedding-query:response-count-mismatch"
+        query_vector = _normalized_vector(embedded[0])
+        if not query_vector:
+            return {}, "embedding-query:invalid-vector"
+        scores: dict[str, float] = {}
+        for candidate in candidates:
+            vector = snapshot.vectors_by_chunk_id.get(
+                candidate.chunk.chunk_id)
+            if not vector or len(vector) != len(query_vector):
+                continue
+            score = sum(
+                left * right
+                for left, right in zip(query_vector, vector)
+            )
+            if score > 0:
+                scores[candidate.chunk.chunk_id] = min(1.0, score)
+        return scores, ""
 
     def _invalidate_removed_documents(
         self,
@@ -548,121 +699,6 @@ def _sidecar_metadata(path: Path) -> dict[str, object]:
     except (OSError, json.JSONDecodeError):
         return {}
     return dict(raw) if isinstance(raw, dict) else {}
-
-
-def _documents_by_source(
-    documents: Sequence[KnowledgeDocument],
-) -> dict[str, tuple[KnowledgeDocument, ...]]:
-    grouped: dict[str, list[KnowledgeDocument]] = {}
-    for document in documents:
-        grouped.setdefault(document.source_id, []).append(document)
-    return {
-        source_id: tuple(items)
-        for source_id, items in grouped.items()
-    }
-
-
-def _deduplicate_documents(
-    documents: Sequence[KnowledgeDocument],
-) -> tuple[
-    tuple[KnowledgeDocument, ...],
-    frozenset[str],
-]:
-    selected: dict[str, KnowledgeDocument] = {}
-    for document in documents:
-        selected.setdefault(document.document_id, document)
-    ordered = tuple(sorted(
-        selected.values(),
-        key=lambda item: (
-            item.source_id,
-            item.uri,
-            item.document_id,
-        ),
-    ))
-    return ordered, frozenset(selected)
-
-
-def _deduplicate_chunks(
-    chunks: Sequence[KnowledgeChunk],
-    document_ids: set[str] | frozenset[str],
-) -> tuple[KnowledgeChunk, ...]:
-    selected: dict[str, KnowledgeChunk] = {}
-    for chunk in chunks:
-        if chunk.document_id not in document_ids:
-            continue
-        selected.setdefault(chunk.chunk_id, chunk)
-    return tuple(sorted(
-        selected.values(),
-        key=lambda item: (item.document_id, item.ordinal, item.chunk_id),
-    ))
-
-
-def _chunks_by_document(
-    chunks: Sequence[KnowledgeChunk],
-) -> dict[str, tuple[KnowledgeChunk, ...]]:
-    grouped: dict[str, list[KnowledgeChunk]] = {}
-    for chunk in chunks:
-        grouped.setdefault(chunk.document_id, []).append(chunk)
-    return {
-        document_id: tuple(items)
-        for document_id, items in grouped.items()
-    }
-
-
-def _source_watermark(
-    documents: Sequence[KnowledgeDocument],
-    *,
-    parser_version: str,
-    chunker_version: str,
-    embedding_model_version: str,
-) -> str:
-    digest = hashlib.sha256()
-    digest.update(
-        f"parser={parser_version}\n"
-        f"chunker={chunker_version}\n"
-        f"embedding={embedding_model_version}\n".encode("utf-8")
-    )
-    for document in sorted(
-        documents,
-        key=lambda item: (
-            item.source_id,
-            item.uri,
-            item.document_id,
-        ),
-    ):
-        digest.update(
-            f"{document.source_id}\0{document.uri}\0"
-            f"{document.digest}\0{document.version.version}\n".encode("utf-8")
-        )
-    return digest.hexdigest()
-
-
-def _document_changes(
-    previous: Sequence[KnowledgeDocument],
-    current: Sequence[KnowledgeDocument],
-) -> tuple[int, int, int]:
-    previous_by_uri = {
-        document.uri: document for document in previous
-    }
-    current_by_uri = {
-        document.uri: document for document in current
-    }
-    added = sum(
-        1 for uri in current_by_uri
-        if uri not in previous_by_uri
-    )
-    removed = sum(
-        1 for uri in previous_by_uri
-        if uri not in current_by_uri
-    )
-    updated = sum(
-        1 for uri, document in current_by_uri.items()
-        if (
-            (old := previous_by_uri.get(uri)) is not None
-            and old.digest != document.digest
-        )
-    )
-    return added, updated, removed
 
 
 def _markdown_title(text: str) -> str:

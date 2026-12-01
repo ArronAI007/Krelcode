@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from ..contracts.state_objects import (
     HybridSearchPort,
@@ -102,17 +102,29 @@ class LocalHybridSearchAdapter(HybridSearchPort):
                 query, limit=limit, filters=filters)
             if self.vector_index is not None else ()
         )
-        scores: dict[str, float] = {}
+        lexical_ids = tuple(
+            object_id
+            for item in lexical
+            if (object_id := str(
+                item.get("object_id") or item.get("id") or ""))
+        )
+        vector_ids = tuple(
+            object_id
+            for item in vector
+            if (object_id := str(item.get("object_id") or ""))
+        )
+        scores = reciprocal_rank_fusion(
+            (lexical_ids, vector_ids),
+            rank_constant=60,
+        )
         records: dict[str, Mapping[str, object]] = {}
-        for rank, item in enumerate(lexical, 1):
+        for item in lexical:
             object_id = str(item.get("object_id") or item.get("id") or "")
             if object_id:
-                scores[object_id] = scores.get(object_id, 0.0) + 1 / (60 + rank)
                 records[object_id] = item
-        for rank, item in enumerate(vector, 1):
+        for item in vector:
             object_id = str(item.get("object_id") or "")
             if object_id:
-                scores[object_id] = scores.get(object_id, 0.0) + 1 / (60 + rank)
                 records.setdefault(object_id, item)
         return tuple(
             {**records[object_id], "hybrid_score": score}
@@ -120,6 +132,25 @@ class LocalHybridSearchAdapter(HybridSearchPort):
                 scores.items(), key=lambda item: -item[1]
             )[:max(1, int(limit))]
         )
+
+
+def reciprocal_rank_fusion(
+    rankings: Sequence[Sequence[str]],
+    *,
+    rank_constant: int = 60,
+) -> dict[str, float]:
+    """Fuse ordered candidate IDs without comparing heterogeneous scores."""
+    offset = max(1, int(rank_constant))
+    scores: dict[str, float] = {}
+    for ranking in rankings:
+        seen: set[str] = set()
+        for rank, object_id in enumerate(ranking, start=1):
+            if not object_id or object_id in seen:
+                continue
+            seen.add(object_id)
+            scores[object_id] = scores.get(object_id, 0.0) + 1.0 / (
+                offset + rank)
+    return scores
 
 
 def _tokens(text: str) -> set[str]:
@@ -150,4 +181,5 @@ def _float_value(value: object) -> float:
 __all__ = [
     "LocalDeterministicVectorIndex",
     "LocalHybridSearchAdapter",
+    "reciprocal_rank_fusion",
 ]
