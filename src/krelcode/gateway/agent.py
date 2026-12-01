@@ -17,6 +17,7 @@ from krelcode.contracts.gateway import (
     AgentGatewayPort,
     AgentGatewayRequest,
     AgentGatewayResult,
+    GatewayDependencyMode,
     GatewayAuditPort,
     GatewayDecision,
     GatewayLayer,
@@ -66,10 +67,12 @@ class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
         executor: RuntimeTaskExecutorPort,
         quota: Optional[TenantQuotaPort],
         tenant_id: str,
+        reservation_id: str = "",
     ) -> None:
         self.executor = executor
         self.quota = quota
         self.tenant_id = tenant_id
+        self.reservation_id = reservation_id
         self._released = False
 
     async def execute(self, task: RuntimeTask) -> str:
@@ -82,6 +85,18 @@ class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
         if self.quota is None or self._released:
             return
         self._released = True
+        settle = getattr(self.quota, "settle", None)
+        if self.reservation_id and callable(settle):
+            try:
+                settle(
+                    self.reservation_id,
+                    tokens=0,
+                    cost_usd=None,
+                    usage_known=False,
+                )
+                return
+            except KeyError:
+                pass
         release = getattr(self.quota, "release", None)
         if not callable(release):
             return
@@ -114,6 +129,8 @@ class AgentGateway(AgentGatewayPort):
         harness_release: Optional[HarnessReleaseIdentity] = None,
         retry_policy: Optional[RuntimeRetryPolicy] = None,
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
+        dependency_mode: GatewayDependencyMode | str = (
+            GatewayDependencyMode.BEST_EFFORT),
     ) -> None:
         self.runtime = runtime
         self.default_executor = default_executor
@@ -138,11 +155,26 @@ class AgentGateway(AgentGatewayPort):
         self.harness_release = harness_release or HarnessReleaseIdentity()
         self.retry_policy = retry_policy or RuntimeRetryPolicy()
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
+        self.dependency_mode = GatewayDependencyMode(dependency_mode)
 
     async def submit(
         self,
         request: AgentGatewayRequest,
     ) -> AgentGatewayResult:
+        dependency = self._dependency_reason(request)
+        if dependency:
+            decision = GatewayDecision(
+                layer=GatewayLayer.AGENT,
+                allowed=False,
+                reason=dependency,
+                route=request.route_key or request.agent_definition,
+            )
+            return AgentGatewayResult(
+                accepted=False,
+                route=decision.route,
+                reason=decision.reason,
+                decision=decision,
+            )
         route = self._resolve_route(request)
         if route is None:
             decision = GatewayDecision(
@@ -317,6 +349,8 @@ class AgentGateway(AgentGatewayPort):
             route.executor,
             self.quota,
             request.context.tenant_id,
+            reservation_id=str(
+                reserved.metadata.get("reservation_id") or ""),
         )
         try:
             handle = self.runtime.submit(task, executor)
@@ -451,14 +485,42 @@ class AgentGateway(AgentGatewayPort):
                 tokens=0,
                 cost_usd=max(0.0, float(budget.max_cost_usd or 0.0)),
                 layer=GatewayLayer.AGENT,
+                task_id=(
+                    request.context.task_id
+                    or request.context.request_id
+                ),
             )
         except TypeError:
             decision = reserve(
                 request.context.tenant_id,
                 tokens=0,
                 cost_usd=max(0.0, float(budget.max_cost_usd or 0.0)),
+                task_id=(
+                    request.context.task_id
+                    or request.context.request_id
+                ),
             )
         return normalize_quota_decision(decision, GatewayLayer.AGENT)
+
+    def _dependency_reason(
+        self,
+        request: AgentGatewayRequest,
+    ) -> str:
+        if self.dependency_mode is not GatewayDependencyMode.STRICT:
+            return ""
+        if not bool(getattr(self.audit, "available", True)):
+            return "strict gateway dependency unavailable: audit"
+        if self.quota is None or not callable(
+            getattr(self.quota, "reserve", None)
+        ) or not callable(getattr(self.quota, "settle", None)):
+            return "strict gateway dependency unavailable: quota"
+        if (
+            self.allowed_agents is None
+            and not _string_values(
+                request.context.metadata.get("agent_allowlist"))
+        ):
+            return "strict gateway dependency unavailable: agent policy"
+        return ""
 
     def _audit(
         self,
@@ -473,6 +535,13 @@ class AgentGateway(AgentGatewayPort):
             action,
             decision,
             metadata,
+            correlation=request.context.correlation(
+                task_id=str(metadata.get("task_id") or ""),
+                agent_id=(
+                    request.agent_definition
+                    or str(metadata.get("agent_definition") or "")
+                ),
+            ),
         )
 
 

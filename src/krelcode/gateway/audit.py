@@ -9,6 +9,7 @@ from krelcode.contracts.event_log import EventLogPort
 from krelcode.contracts.gateway import (
     GatewayAuditPort,
     GatewayContext,
+    GatewayCorrelation,
     GatewayDecision,
     GatewayLayer,
 )
@@ -24,6 +25,7 @@ class GatewayAuditRecord:
     allowed: bool
     reason: str
     route: str
+    correlation: GatewayCorrelation
     metadata: Mapping[str, object]
 
     def as_dict(self) -> dict[str, object]:
@@ -37,11 +39,16 @@ class GatewayAuditRecord:
             "allowed": self.allowed,
             "reason": self.reason,
             "route": self.route,
+            "correlation": self.correlation.to_dict(),
             "metadata": dict(self.metadata),
         }
 
 
 class NullGatewayAudit(GatewayAuditPort):
+    @property
+    def available(self) -> bool:
+        return False
+
     def record(
         self,
         layer: GatewayLayer,
@@ -49,6 +56,8 @@ class NullGatewayAudit(GatewayAuditPort):
         action: str,
         decision: GatewayDecision,
         metadata: Mapping[str, object],
+        *,
+        correlation: GatewayCorrelation | None = None,
     ) -> None:
         return None
 
@@ -60,6 +69,10 @@ class InMemoryGatewayAudit(GatewayAuditPort):
         self.limit = max(1, int(limit))
         self.records: list[GatewayAuditRecord] = []
 
+    @property
+    def available(self) -> bool:
+        return True
+
     def record(
         self,
         layer: GatewayLayer,
@@ -67,6 +80,8 @@ class InMemoryGatewayAudit(GatewayAuditPort):
         action: str,
         decision: GatewayDecision,
         metadata: Mapping[str, object],
+        *,
+        correlation: GatewayCorrelation | None = None,
     ) -> None:
         self.records.append(GatewayAuditRecord(
             layer=GatewayLayer(layer),
@@ -77,6 +92,7 @@ class InMemoryGatewayAudit(GatewayAuditPort):
             allowed=decision.allowed,
             reason=decision.reason,
             route=decision.route,
+            correlation=correlation or context.correlation(),
             metadata=dict(metadata),
         ))
         if len(self.records) > self.limit:
@@ -95,6 +111,10 @@ class EventLogGatewayAudit(GatewayAuditPort):
         self.event_log = event_log
         self.fallback = fallback
 
+    @property
+    def available(self) -> bool:
+        return True
+
     def record(
         self,
         layer: GatewayLayer,
@@ -102,6 +122,8 @@ class EventLogGatewayAudit(GatewayAuditPort):
         action: str,
         decision: GatewayDecision,
         metadata: Mapping[str, object],
+        *,
+        correlation: GatewayCorrelation | None = None,
     ) -> None:
         record = GatewayAuditRecord(
             layer=GatewayLayer(layer),
@@ -112,6 +134,7 @@ class EventLogGatewayAudit(GatewayAuditPort):
             allowed=decision.allowed,
             reason=decision.reason,
             route=decision.route,
+            correlation=correlation or context.correlation(),
             metadata=dict(metadata),
         )
         try:
@@ -124,12 +147,25 @@ class EventLogGatewayAudit(GatewayAuditPort):
         except (OSError, TypeError, ValueError):
             if self.fallback is not None:
                 self.fallback.record(
-                    layer, context, action, decision, metadata)
+                    layer,
+                    context,
+                    action,
+                    decision,
+                    metadata,
+                    correlation=correlation,
+                )
 
 
 class CompositeGatewayAudit(GatewayAuditPort):
     def __init__(self, *sinks: GatewayAuditPort) -> None:
         self.sinks = tuple(sinks)
+
+    @property
+    def available(self) -> bool:
+        return bool(self.sinks) and any(
+            bool(getattr(sink, "available", True))
+            for sink in self.sinks
+        )
 
     def record(
         self,
@@ -138,9 +174,18 @@ class CompositeGatewayAudit(GatewayAuditPort):
         action: str,
         decision: GatewayDecision,
         metadata: Mapping[str, object],
+        *,
+        correlation: GatewayCorrelation | None = None,
     ) -> None:
         for sink in self.sinks:
-            sink.record(layer, context, action, decision, metadata)
+            sink.record(
+                layer,
+                context,
+                action,
+                decision,
+                metadata,
+                correlation=correlation,
+            )
 
 
 __all__ = [

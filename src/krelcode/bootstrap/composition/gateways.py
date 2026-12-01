@@ -7,7 +7,11 @@ from typing import Mapping, Optional, Sequence
 from ...agent.turn.loop import AgentLoop
 from ...agent.turn.query_executor import LoopTurnExecutor
 from ...agent.turn.runtime_adapter import as_turn_control
-from ...contracts.gateway import GatewayAuditPort, TenantQuotaPort
+from ...contracts.gateway import (
+    GatewayAuditPort,
+    GatewayDependencyMode,
+    TenantQuotaPort,
+)
 from ...contracts.runtime import (
     HarnessReleaseIdentity,
     RuntimeIdentity,
@@ -36,6 +40,8 @@ def install_mcp_gateway(
     *,
     quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
+    dependency_mode: GatewayDependencyMode | str = (
+        GatewayDependencyMode.BEST_EFFORT),
 ) -> MCPGateway:
     """Route every MCP tool call through the MCP gateway.
 
@@ -47,6 +53,7 @@ def install_mcp_gateway(
         supervisor,
         quota=quota,
         audit=audit,
+        dependency_mode=dependency_mode,
     )
     resolver = resolver_from_registry(loop.registry)
     router = ExecutionRuntimeRouter(
@@ -80,6 +87,8 @@ def install_agent_gateway(
     allowed_agents: Optional[Sequence[str]] = None,
     quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
+    dependency_mode: GatewayDependencyMode | str = (
+        GatewayDependencyMode.BEST_EFFORT),
 ) -> AgentGateway:
     """Expose the production task-admission gateway in the runtime graph."""
     return AgentGateway(
@@ -93,6 +102,7 @@ def install_agent_gateway(
         harness_release=harness_release,
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
+        dependency_mode=dependency_mode,
     )
 
 

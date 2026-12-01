@@ -417,11 +417,62 @@ class ProviderCapabilities:
     supports_tools: bool = True
     supports_streaming: bool = True
     supports_evidence_channel: bool = False
+    context_window_tokens: int = 0
+    supported_models: Tuple[str, ...] = ()
+    capability_tags: Tuple[str, ...] = ()
+    regions: Tuple[str, ...] = ()
+    cost_class: str = "standard"
     cache: CacheCapabilities = field(default_factory=CacheCapabilities)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "context_window_tokens",
+            max(0, int(self.context_window_tokens)),
+        )
+        for name in ("supported_models", "capability_tags", "regions"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip()
+                    for item in getattr(self, name)
+                    if str(item).strip()
+                )),
+            )
+        object.__setattr__(
+            self, "cost_class", str(self.cost_class or "standard").strip())
 
     @property
     def supports_prompt_cache(self) -> bool:
         return self.cache.supports_cache
+
+    def supports_request(
+        self,
+        *,
+        model: str,
+        estimated_tokens: int,
+        required_tags: Sequence[str] = (),
+        region: str = "",
+    ) -> bool:
+        if (
+            self.supported_models
+            and "*" not in self.supported_models
+            and model not in self.supported_models
+        ):
+            return False
+        if (
+            self.context_window_tokens > 0
+            and estimated_tokens > self.context_window_tokens
+        ):
+            return False
+        if required_tags and not set(required_tags).issubset(
+            self.capability_tags
+        ):
+            return False
+        if region and self.regions and region not in self.regions:
+            return False
+        return True
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,8 @@ from .audit import (
     NullGatewayAudit,
 )
 from .llm import LLMGateway, LLMGatewayDenied, LLMGatewayError
+from .health import LocalProviderHealth
+from .metrics import InMemoryGatewayMetrics, NullGatewayMetrics
 from .mcp import MCPGateway, MCPGatewayError, ToolPolicy
 from .quota import InMemoryTenantQuota
 from .remote_agent import (
@@ -27,12 +29,15 @@ __all__ = [
     "GatewayAuditRecord",
     "InMemoryGatewayAudit",
     "InMemoryTenantQuota",
+    "InMemoryGatewayMetrics",
     "LLMGateway",
     "LLMGatewayDenied",
     "LLMGatewayError",
+    "LocalProviderHealth",
     "MCPGateway",
     "MCPGatewayError",
     "NullGatewayAudit",
+    "NullGatewayMetrics",
     "RemoteAgentDispatchError",
     "RemoteAgentTaskExecutor",
     "ToolPolicy",

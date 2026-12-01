@@ -9,6 +9,7 @@ from typing import Optional, Protocol, cast
 
 from krelcode.contracts.gateway import (
     GatewayAuditPort,
+    GatewayDependencyMode,
     GatewayDecision,
     GatewayLayer,
     MCPGatewayPort,
@@ -62,12 +63,15 @@ class MCPGateway(MCPGatewayPort):
         tool_policy: Optional[ToolPolicy] = None,
         quota: Optional[TenantQuotaPort] = None,
         audit: Optional[GatewayAuditPort] = None,
+        dependency_mode: GatewayDependencyMode | str = (
+            GatewayDependencyMode.BEST_EFFORT),
     ) -> None:
         self.supervisor = cast(_MCPSupervisorPort, supervisor)
         self.allowed_tools = allowed_tools
         self.tool_policy = tool_policy
         self.quota = quota
         self.audit = audit or NullGatewayAudit()
+        self.dependency_mode = GatewayDependencyMode(dependency_mode)
 
     @property
     def server_registry(self) -> tuple[Mapping[str, object], ...]:
@@ -84,6 +88,22 @@ class MCPGateway(MCPGatewayPort):
 
     async def execute(self, request: MCPGatewayRequest) -> MCPGatewayResult:
         audit_id = f"mcp-{uuid.uuid4().hex}"
+        dependency_reason = self._dependency_reason()
+        if dependency_reason:
+            decision = GatewayDecision(
+                layer=GatewayLayer.MCP,
+                allowed=False,
+                reason=dependency_reason,
+                route=f"mcp:{request.server}/{request.tool}",
+                metadata={"audit_id": audit_id},
+            )
+            return MCPGatewayResult(
+                allowed=False,
+                succeeded=False,
+                reason=dependency_reason,
+                audit_id=audit_id,
+                decision=decision,
+            )
         decision = self._authorize(request, audit_id)
         if not decision.allowed:
             self._audit(
@@ -130,7 +150,12 @@ class MCPGateway(MCPGatewayPort):
                 {"audit_id": audit_id},
             )
             if self.quota is not None:
-                _release_quota(self.quota, request.context.tenant_id)
+                _settle_quota(
+                    self.quota,
+                    request.context.tenant_id,
+                    str(reserved.metadata.get("reservation_id") or ""),
+                    usage_known=False,
+                )
             return MCPGatewayResult(
                 allowed=False,
                 succeeded=False,
@@ -190,7 +215,13 @@ class MCPGateway(MCPGatewayPort):
             )
         finally:
             if self.quota is not None:
-                _release_quota(self.quota, request.context.tenant_id)
+                _settle_quota(
+                    self.quota,
+                    request.context.tenant_id,
+                    str(reserved.metadata.get("reservation_id") or ""),
+                    tokens=0,
+                    cost_usd=0.0,
+                )
 
     def _authorize(
         self,
@@ -273,14 +304,29 @@ class MCPGateway(MCPGatewayPort):
                 tokens=0,
                 cost_usd=0.0,
                 layer=GatewayLayer.MCP,
+                task_id=request.context.task_id,
             )
         except TypeError:
             decision = reserve(
                 request.context.tenant_id,
                 tokens=0,
                 cost_usd=0.0,
+                task_id=request.context.task_id,
             )
         return normalize_quota_decision(decision, GatewayLayer.MCP)
+
+    def _dependency_reason(self) -> str:
+        if self.dependency_mode is not GatewayDependencyMode.STRICT:
+            return ""
+        if not bool(getattr(self.audit, "available", True)):
+            return "strict gateway dependency unavailable: audit"
+        if self.quota is None or not callable(
+            getattr(self.quota, "reserve", None)
+        ) or not callable(getattr(self.quota, "settle", None)):
+            return "strict gateway dependency unavailable: quota"
+        if self.allowed_tools is None and self.tool_policy is None:
+            return "strict gateway dependency unavailable: tool policy"
+        return ""
 
     def _audit(
         self,
@@ -295,6 +341,9 @@ class MCPGateway(MCPGatewayPort):
             action,
             decision,
             metadata,
+            correlation=request.context.correlation(
+                tool_call_id=request.tool_call_id,
+            ),
         )
 
 
@@ -328,6 +377,30 @@ def _release_quota(
         release(tenant_id, layer=GatewayLayer.MCP)
     except TypeError:
         release(tenant_id)
+
+
+def _settle_quota(
+    quota: TenantQuotaPort,
+    tenant_id: str,
+    reservation_id: str,
+    *,
+    tokens: int | None = None,
+    cost_usd: float | None = None,
+    usage_known: bool = True,
+) -> None:
+    settle = getattr(quota, "settle", None)
+    if reservation_id and callable(settle):
+        try:
+            settle(
+                reservation_id,
+                tokens=tokens,
+                cost_usd=cost_usd,
+                usage_known=usage_known,
+            )
+            return
+        except KeyError:
+            pass
+    _release_quota(quota, tenant_id)
 
 
 __all__ = ["MCPGateway", "MCPGatewayError", "ToolPolicy"]

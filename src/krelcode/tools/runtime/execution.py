@@ -256,12 +256,30 @@ class MCPRuntime(_BaseToolRuntime):
                 tenant_id=action.tenant_id if action is not None else "",
                 principal_id=action.actor_id if action is not None else "",
                 trace_id=str(intent.context.runtime.turn_id or ""),
+                turn_id=str(intent.context.runtime.turn_id or ""),
+                task_id=(
+                    action.task_id if action is not None else ""),
+                execution_id=(
+                    f"execution:{action.task_id}:"
+                    f"{intent.context.runtime.execution_epoch}"
+                    if action is not None and action.task_id else ""
+                ),
+                workspace_id=str(
+                    intent.context.runtime.workspace_id or ""),
+                agent_id=str(
+                    intent.context.runtime.capability_grant.metadata.get(
+                        "agent_id", "")
+                    if intent.context.runtime.capability_grant is not None
+                    else ""
+                ),
+                tool_call_id=str(intent.call.id or ""),
                 metadata=metadata,
             ),
             server=str(intent.descriptor.mcp_server or ""),
             tool=intent.call.name,
             arguments=arguments,
             remote_tool=remote_name,
+            tool_call_id=str(intent.call.id or ""),
         ))
         if not gateway_result.allowed:
             return self._error(

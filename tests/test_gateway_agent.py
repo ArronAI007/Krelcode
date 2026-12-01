@@ -7,6 +7,7 @@ import asyncio
 from krelcode.contracts.gateway import (
     AgentGatewayRequest,
     GatewayContext,
+    GatewayDependencyMode,
     GatewayLayer,
     TenantQuota,
 )
@@ -20,6 +21,7 @@ from krelcode.contracts.runtime import (
     RuntimeTaskStatus,
 )
 from krelcode.gateway.agent import AgentGateway
+from krelcode.gateway.audit import InMemoryGatewayAudit
 from krelcode.gateway.quota import InMemoryTenantQuota
 
 
@@ -109,11 +111,13 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
         max_requests_per_minute=10,
         max_tokens_per_minute=10,
     ))
+    audit = InMemoryGatewayAudit()
     gateway = AgentGateway(
         runtime,
         default_executor=FakeExecutor(),
         allowed_agents=("default",),
         quota=quota,
+        audit=audit,
     )
 
     async def run() -> None:
@@ -121,6 +125,9 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
             context=GatewayContext(
                 request_id="req-1",
                 tenant_id="tenant",
+                turn_id="turn-1",
+                workspace_id="workspace-1",
+                agent_id="default",
             ),
             message="implement",
             session_id="session-1",
@@ -137,6 +144,12 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
         assert await runtime.executor.execute(runtime.task) == "done:implement"
         assert quota.snapshot(
             "tenant", layer=GatewayLayer.AGENT)["active"] == 0
+        submitted = next(
+            item for item in audit.records if item.action == "agent.submit")
+        assert submitted.correlation.request_id == "req-1"
+        assert submitted.correlation.task_id == "task-1"
+        assert submitted.correlation.turn_id == "turn-1"
+        assert submitted.correlation.workspace_id == "workspace-1"
 
     asyncio.run(run())
 
@@ -156,3 +169,22 @@ def test_agent_gateway_rejects_disallowed_definition() -> None:
 
     assert not result.accepted
     assert "允许列表" in result.reason
+
+
+def test_agent_gateway_strict_mode_requires_policy_and_dependencies() -> None:
+    gateway = AgentGateway(
+        FakeRuntime(),
+        default_executor=FakeExecutor(),
+        quota=InMemoryTenantQuota(),
+        audit=InMemoryGatewayAudit(),
+        dependency_mode=GatewayDependencyMode.STRICT,
+    )
+
+    result = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(request_id="req-strict"),
+        message="implement",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="implement"),
+    )))
+    assert result.accepted is False
+    assert "agent policy" in result.reason

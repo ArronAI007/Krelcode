@@ -30,6 +30,61 @@ class GatewayLayer(str, Enum):
     AGENT = "agent"
 
 
+class GatewayDependencyMode(str, Enum):
+    BEST_EFFORT = "best_effort"
+    STRICT = "strict"
+
+
+class QuotaReservationStatus(str, Enum):
+    RESERVED = "reserved"
+    SETTLED = "settled"
+    RELEASED = "released"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class GatewayCorrelation:
+    request_id: str
+    task_id: str = ""
+    turn_id: str = ""
+    trace_id: str = ""
+    agent_id: str = ""
+    tool_call_id: str = ""
+    session_id: str = ""
+    execution_id: str = ""
+    workspace_id: str = ""
+
+    def __post_init__(self) -> None:
+        for name in (
+            "request_id",
+            "task_id",
+            "turn_id",
+            "trace_id",
+            "agent_id",
+            "tool_call_id",
+            "session_id",
+            "execution_id",
+            "workspace_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.request_id:
+            raise ValueError("GatewayCorrelation.request_id 不能为空")
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "request_id": self.request_id,
+            "task_id": self.task_id,
+            "turn_id": self.turn_id,
+            "trace_id": self.trace_id,
+            "agent_id": self.agent_id,
+            "tool_call_id": self.tool_call_id,
+            "session_id": self.session_id,
+            "execution_id": self.execution_id,
+            "workspace_id": self.workspace_id,
+        }
+
+
 @dataclass(frozen=True)
 class GatewayContext:
     """Identity, tenant and budget shared by every gateway layer."""
@@ -41,6 +96,12 @@ class GatewayContext:
     metadata: Mapping[str, object] = field(default_factory=dict)
     session_id: str = ""
     turn_id: str = ""
+    task_id: str = ""
+    execution_id: str = ""
+    workspace_id: str = ""
+    agent_id: str = ""
+    tool_call_id: str = ""
+    project_id: str = ""
     trace_id: str = ""
     traceparent: str = ""
     trace_state: Mapping[str, str] = field(default_factory=dict)
@@ -52,6 +113,12 @@ class GatewayContext:
             "principal_id",
             "session_id",
             "turn_id",
+            "task_id",
+            "execution_id",
+            "workspace_id",
+            "agent_id",
+            "tool_call_id",
+            "project_id",
             "trace_id",
         ):
             object.__setattr__(
@@ -85,11 +152,38 @@ class GatewayContext:
             "principal_id": self.principal_id,
             "session_id": self.session_id,
             "turn_id": self.turn_id,
+            "task_id": self.task_id,
+            "execution_id": self.execution_id,
+            "workspace_id": self.workspace_id,
+            "agent_id": self.agent_id,
+            "tool_call_id": self.tool_call_id,
+            "project_id": self.project_id,
             "trace_id": self.trace_id,
             "traceparent": self.traceparent,
             "trace_state": dict(self.trace_state),
             "budget": self.budget.to_dict(),
         }
+
+    def correlation(
+        self,
+        *,
+        task_id: str = "",
+        agent_id: str = "",
+        tool_call_id: str = "",
+        execution_id: str = "",
+        workspace_id: str = "",
+    ) -> GatewayCorrelation:
+        return GatewayCorrelation(
+            request_id=self.request_id,
+            task_id=task_id or self.task_id,
+            turn_id=self.turn_id,
+            trace_id=self.trace_id,
+            agent_id=agent_id or self.agent_id,
+            tool_call_id=tool_call_id or self.tool_call_id,
+            session_id=self.session_id,
+            execution_id=execution_id or self.execution_id,
+            workspace_id=workspace_id or self.workspace_id,
+        )
 
 
 @dataclass(frozen=True)
@@ -176,6 +270,7 @@ class MCPGatewayRequest:
     tool: str
     arguments: Mapping[str, object] = field(default_factory=dict)
     remote_tool: str = ""
+    tool_call_id: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "server", str(self.server or "").strip())
@@ -186,6 +281,10 @@ class MCPGatewayRequest:
             raise ValueError("MCPGatewayRequest.tool 不能为空")
         object.__setattr__(
             self, "remote_tool", str(self.remote_tool or "").strip())
+        object.__setattr__(
+            self, "tool_call_id", str(
+                self.tool_call_id or self.context.tool_call_id or ""
+            ).strip())
         object.__setattr__(
             self, "arguments", MappingProxyType(dict(self.arguments)))
 
@@ -326,9 +425,136 @@ class TenantQuotaPort(Protocol):
         *,
         tokens: int = 0,
         cost_usd: float = 0.0,
+        task_id: str = "",
     ) -> GatewayDecision: ...
 
     def release(self, tenant_id: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class QuotaReservation:
+    reservation_id: str
+    tenant_id: str
+    layer: GatewayLayer
+    estimated_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    actual_tokens: int = 0
+    actual_cost_usd: float = 0.0
+    status: QuotaReservationStatus | str = QuotaReservationStatus.RESERVED
+    started_at: float = 0.0
+    settled_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("reservation_id", "tenant_id"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.reservation_id:
+            raise ValueError("QuotaReservation.reservation_id 不能为空")
+        object.__setattr__(self, "layer", GatewayLayer(self.layer))
+        object.__setattr__(
+            self, "status", QuotaReservationStatus(self.status))
+        for name in ("estimated_tokens", "actual_tokens"):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        for name in (
+            "estimated_cost_usd",
+            "actual_cost_usd",
+            "started_at",
+            "settled_at",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+
+class ReservationQuotaPort(TenantQuotaPort, Protocol):
+    def settle(
+        self,
+        reservation_id: str,
+        *,
+        tokens: int | None = None,
+        cost_usd: float | None = None,
+        usage_known: bool = True,
+    ) -> QuotaReservation: ...
+
+
+@dataclass(frozen=True)
+class GatewayStreamMetrics:
+    correlation: GatewayCorrelation
+    provider: str
+    model: str
+    outcome: str
+    started_at: float
+    first_event_at: float = 0.0
+    first_token_at: float = 0.0
+    finished_at: float = 0.0
+    ttft_ms: float | None = None
+    max_stream_idle_ms: float = 0.0
+    total_duration_ms: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    fallback_count: int = 0
+    emitted_before_error: bool = False
+    error_type: str = ""
+    reservation_id: str = ""
+
+    def __post_init__(self) -> None:
+        for name in (
+            "provider", "model", "outcome", "error_type", "reservation_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        for name in (
+            "started_at",
+            "first_event_at",
+            "first_token_at",
+            "finished_at",
+            "max_stream_idle_ms",
+            "total_duration_ms",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        if self.ttft_ms is not None:
+            object.__setattr__(
+                self, "ttft_ms", max(0.0, float(self.ttft_ms)))
+        for name in ("input_tokens", "output_tokens", "fallback_count"):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "correlation": self.correlation.to_dict(),
+            "provider": self.provider,
+            "model": self.model,
+            "outcome": self.outcome,
+            "started_at": self.started_at,
+            "first_event_at": self.first_event_at,
+            "first_token_at": self.first_token_at,
+            "finished_at": self.finished_at,
+            "ttft_ms": self.ttft_ms,
+            "max_stream_idle_ms": self.max_stream_idle_ms,
+            "total_duration_ms": self.total_duration_ms,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "fallback_count": self.fallback_count,
+            "emitted_before_error": self.emitted_before_error,
+            "error_type": self.error_type,
+            "reservation_id": self.reservation_id,
+        }
+
+
+class GatewayMetricsPort(Protocol):
+    def record_stream(self, metrics: GatewayStreamMetrics) -> None: ...
+
+
+class ProviderHealthPort(Protocol):
+    def is_available(self, provider: str) -> bool: ...
+
+    def record_success(self, provider: str) -> None: ...
+
+    def record_failure(self, provider: str, error: BaseException) -> None: ...
 
 
 class GatewayAuditPort(Protocol):
@@ -339,6 +565,8 @@ class GatewayAuditPort(Protocol):
         action: str,
         decision: GatewayDecision,
         metadata: Mapping[str, object],
+        *,
+        correlation: GatewayCorrelation | None = None,
     ) -> None: ...
 
 
@@ -360,16 +588,24 @@ __all__ = [
     "AgentGatewayRequest",
     "AgentGatewayResult",
     "GatewayAuditPort",
+    "GatewayCorrelation",
     "GatewayContext",
+    "GatewayDependencyMode",
     "GatewayDecision",
     "GatewayLayer",
+    "GatewayMetricsPort",
     "GatewayPorts",
+    "GatewayStreamMetrics",
     "LLMGatewayPort",
     "LLMGatewayRequest",
     "LLMGatewayRoute",
     "MCPGatewayPort",
     "MCPGatewayRequest",
     "MCPGatewayResult",
+    "ProviderHealthPort",
+    "QuotaReservation",
+    "QuotaReservationStatus",
+    "ReservationQuotaPort",
     "TenantQuota",
     "TenantQuotaPort",
 ]

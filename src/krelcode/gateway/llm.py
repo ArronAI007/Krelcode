@@ -2,25 +2,27 @@
 
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from collections.abc import Mapping, Sequence
-from typing import AsyncIterator, Optional, Protocol, cast
+from typing import AsyncIterator, Optional
 
 from krelcode.contracts.application import TaskBudget
 from krelcode.contracts.gateway import (
     GatewayAuditPort,
     GatewayContext,
     GatewayDecision,
+    GatewayDependencyMode,
     GatewayLayer,
+    GatewayMetricsPort,
+    GatewayStreamMetrics,
     LLMGatewayRequest,
     LLMGatewayRoute,
+    ProviderHealthPort,
     TenantQuota,
     TenantQuotaPort,
 )
 from krelcode.core.messages import Message
-from krelcode.core.tokens import estimate_text_tokens
 from krelcode.llm.base import (
     EvidenceChannel,
     LLMEvent,
@@ -32,30 +34,21 @@ from krelcode.llm.base import (
     supports_keyword_argument,
 )
 from .audit import NullGatewayAudit
+from .llm_support import (
+    eligible_candidates,
+    estimate_input_tokens as _estimate_input_tokens,
+    estimated_output_tokens as _estimated_output_tokens,
+    fallback_names,
+    is_first_token as _is_first_token,
+    prepare_provider,
+    RequestPolicy,
+    settle_quota as _settle_quota,
+    ttft_ms as _ttft_ms,
+    with_idle_timeout as _with_idle_timeout,
+)
+from .llm_errors import LLMGatewayDenied, LLMGatewayError
+from .metrics import NullGatewayMetrics
 from .quota import InMemoryTenantQuota, normalize_quota_decision
-
-
-class LLMGatewayError(RuntimeError):
-    """Base error for model gateway execution."""
-
-
-class LLMGatewayDenied(LLMGatewayError):
-    """A model call was rejected by gateway admission policy."""
-
-
-class _PreparedProvider(Protocol):
-    def prepare_request(
-        self,
-        messages: Sequence[Message],
-        tools: Optional[Sequence[ToolSpec]] = None,
-        *,
-        evidence: Optional[EvidenceChannel] = None,
-    ) -> PreparedLLMRequest: ...
-
-    def stream_prepared(
-        self,
-        prepared: PreparedLLMRequest,
-    ) -> AsyncIterator[LLMEvent]: ...
 
 
 class LLMGateway:
@@ -80,6 +73,12 @@ class LLMGateway:
         quota_policy: Optional[TenantQuota] = None,
         audit: Optional[GatewayAuditPort] = None,
         context: Optional[GatewayContext] = None,
+        metrics: Optional[GatewayMetricsPort] = None,
+        health: Optional[ProviderHealthPort] = None,
+        dependency_mode: GatewayDependencyMode | str = (
+            GatewayDependencyMode.BEST_EFFORT),
+        request_policy: Optional[RequestPolicy] = None,
+        stream_idle_timeout_seconds: float = 120.0,
     ) -> None:
         if isinstance(providers, Mapping):
             if not providers:
@@ -105,6 +104,12 @@ class LLMGateway:
         if self.quota is None and quota_policy is not None:
             self.quota = InMemoryTenantQuota(quota_policy)
         self.audit = audit or NullGatewayAudit()
+        self.metrics = metrics or NullGatewayMetrics()
+        self.health = health
+        self.dependency_mode = GatewayDependencyMode(dependency_mode)
+        self.request_policy = request_policy
+        self.stream_idle_timeout_seconds = max(
+            0.0, float(stream_idle_timeout_seconds))
         self.context = context or GatewayContext(
             request_id=f"llm-{uuid.uuid4().hex}",
             budget=TaskBudget(),
@@ -163,7 +168,8 @@ class LLMGateway:
             )
         model = request.model or provider.model
         fallbacks = tuple(
-            name for name in self._fallbacks_for(provider_name)
+            name for name in fallback_names(
+                self._fallback_config, provider_name)
             if name != provider_name and name in self.providers
         )
         decision = GatewayDecision(
@@ -210,7 +216,19 @@ class LLMGateway:
             provider=str(
                 resolved_context.metadata.get("provider") or ""),
             estimated_input_tokens=_estimate_input_tokens(messages, tools),
+            estimated_output_tokens=_estimated_output_tokens(
+                resolved_context),
         )
+        self._require_strict_dependencies(request)
+        policy_allowed, policy_reason = self._policy_decision(request)
+        if not policy_allowed:
+            decision = GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=False,
+                reason=policy_reason,
+            )
+            self._audit(resolved_context, "llm.deny", decision, {})
+            raise LLMGatewayDenied(policy_reason)
         route = self.route(request)
         decision = route.decision or GatewayDecision(
             layer=GatewayLayer.LLM,
@@ -230,17 +248,32 @@ class LLMGateway:
             raise LLMGatewayDenied(reserved.reason or "LLM 配额拒绝")
         started_at = time.monotonic()
         usage: dict[str, int] = {}
+        last_event_at = started_at
+        first_event_at = 0.0
+        first_token_at = 0.0
+        max_idle_ms = 0.0
+        emitted_any = False
+        fallback_count = 0
+        observed_provider = route.provider_name
+        observed_model = route.model
+        outcome = "error"
+        error_type = ""
+        reservation_id = str(
+            reserved.metadata.get("reservation_id") or "")
         try:
-            candidates = (
-                route.provider_name,
-                *route.fallback_providers,
-            )
+            candidates = self._eligible_candidates(route, request)
+            if not candidates:
+                raise LLMGatewayDenied(
+                    "没有满足 capability/health 的 LLM provider")
             last_error: Optional[BaseException] = None
             for index, provider_name in enumerate(candidates):
                 provider = self.providers.get(provider_name)
                 if provider is None:
                     continue
                 emitted = False
+                observed_provider = provider_name
+                observed_model = route.model or getattr(
+                    provider, "model", "")
                 try:
                     stream_call = (
                         provider.stream(
@@ -249,11 +282,27 @@ class LLMGateway:
                             provider.stream, "evidence")
                         else provider.stream(messages, tools)
                     )
-                    async for event in stream_call:
+                    async for event in _with_idle_timeout(
+                        stream_call,
+                        self.stream_idle_timeout_seconds,
+                    ):
+                        observed_at = time.monotonic()
+                        gap_ms = max(
+                            0.0, (observed_at - last_event_at) * 1000.0)
+                        max_idle_ms = max(max_idle_ms, gap_ms)
+                        last_event_at = observed_at
+                        if not first_event_at:
+                            first_event_at = observed_at
+                        if not first_token_at and _is_first_token(event):
+                            first_token_at = observed_at
                         emitted = True
+                        emitted_any = True
                         if isinstance(event, StreamFinished):
                             usage = dict(event.usage)
                         yield event
+                    outcome = "completed"
+                    if self.health is not None:
+                        self.health.record_success(provider_name)
                     self._audit(
                         resolved_context,
                         "llm.complete",
@@ -268,12 +317,20 @@ class LLMGateway:
                                 usage.get("input_tokens", 0)),
                             "output_tokens": int(
                                 usage.get("output_tokens", 0)),
+                            "ttft_ms": _ttft_ms(
+                                started_at, first_token_at),
+                            "max_stream_idle_ms": round(
+                                max_idle_ms, 3),
                         },
                     )
                     return
                 except Exception as exc:
+                    if self.health is not None:
+                        self.health.record_failure(provider_name, exc)
                     last_error = exc
                     if emitted or index == len(candidates) - 1:
+                        outcome = "error"
+                        error_type = type(exc).__name__
                         self._audit(
                             resolved_context,
                             "llm.error",
@@ -283,9 +340,14 @@ class LLMGateway:
                                 "model": route.model,
                                 "error_type": type(exc).__name__,
                                 "emitted_before_error": emitted,
+                                "ttft_ms": _ttft_ms(
+                                    started_at, first_token_at),
+                                "max_stream_idle_ms": round(
+                                    max_idle_ms, 3),
                             },
                         )
                         raise
+                    fallback_count += 1
                     self._audit(
                         resolved_context,
                         "llm.fallback",
@@ -296,14 +358,58 @@ class LLMGateway:
                             "next_provider": candidates[index + 1],
                         },
                     )
+            outcome = "error"
+            error_type = type(last_error).__name__ if last_error else "unknown"
             raise LLMGatewayError(
                 f"所有 LLM provider 均不可用: "
                 f"{type(last_error).__name__ if last_error else 'unknown'}"
             ) from last_error
         finally:
+            finished_at = time.monotonic()
+            input_tokens = int(
+                usage.get(
+                    "input_tokens",
+                    request.estimated_input_tokens,
+                )
+            )
+            output_tokens = int(usage.get("output_tokens", 0))
+            self.metrics.record_stream(GatewayStreamMetrics(
+                correlation=resolved_context.correlation(
+                    agent_id=resolved_context.agent_id or "",
+                ),
+                provider=observed_provider,
+                model=observed_model,
+                outcome=outcome,
+                started_at=started_at,
+                first_event_at=first_event_at,
+                first_token_at=first_token_at,
+                finished_at=finished_at,
+                ttft_ms=_ttft_ms(started_at, first_token_at),
+                max_stream_idle_ms=max_idle_ms,
+                total_duration_ms=(finished_at - started_at) * 1000.0,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                fallback_count=fallback_count,
+                emitted_before_error=(
+                    outcome == "error" and emitted_any),
+                error_type=error_type,
+                reservation_id=reservation_id,
+            ))
             if self.quota is not None:
-                _release_quota(
-                    self.quota, resolved_context.tenant_id)
+                _settle_quota(
+                    self.quota,
+                    resolved_context.tenant_id,
+                    reservation_id,
+                    tokens=(
+                        input_tokens + output_tokens
+                        if outcome == "completed" else None
+                    ),
+                    cost_usd=(
+                        request.estimated_cost_usd
+                        if outcome == "completed" else None
+                    ),
+                    usage_known=outcome == "completed",
+                )
 
     def prepare_request(
         self,
@@ -314,34 +420,44 @@ class LLMGateway:
         context: Optional[GatewayContext] = None,
     ) -> PreparedLLMRequest:
         resolved_context = context or self.context
-        route = self.route(LLMGatewayRequest(
+        gateway_request = LLMGatewayRequest(
             context=resolved_context,
             model=str(resolved_context.metadata.get("model") or ""),
             provider=str(
                 resolved_context.metadata.get("provider") or ""),
             estimated_input_tokens=_estimate_input_tokens(messages, tools),
-        ))
+            estimated_output_tokens=_estimated_output_tokens(
+                resolved_context),
+        )
+        self._require_strict_dependencies(gateway_request)
+        policy_allowed, policy_reason = self._policy_decision(gateway_request)
+        if not policy_allowed:
+            raise LLMGatewayDenied(policy_reason)
+        route = self.route(gateway_request)
         decision = route.decision
         if decision is None or not decision.allowed:
             raise LLMGatewayDenied(
                 decision.reason if decision is not None else "LLM 路由失败")
         prepared_by_provider: dict[str, PreparedLLMRequest] = {}
-        for provider_name in (
-            route.provider_name,
-            *route.fallback_providers,
-        ):
+        candidates = self._eligible_candidates(route, gateway_request)
+        if not candidates:
+            raise LLMGatewayDenied(
+                "没有满足 capability/health 的 LLM provider")
+        for provider_name in candidates:
             provider = self.providers.get(provider_name)
             if provider is None:
                 continue
             try:
-                prepared = self._prepare_provider(
+                prepared = prepare_provider(
                     provider, messages, tools, evidence)
-            except LLMGatewayError:
-                if provider_name == route.provider_name:
-                    raise
+            except (LLMGatewayError, ValueError) as exc:
+                if provider_name == candidates[0]:
+                    if isinstance(exc, LLMGatewayError):
+                        raise
+                    raise LLMGatewayError(str(exc)) from exc
                 continue
             prepared_by_provider[provider_name] = prepared
-        primary = prepared_by_provider.get(route.provider_name)
+        primary = prepared_by_provider.get(candidates[0])
         if primary is None:
             raise LLMGatewayError(
                 f"provider 不支持 prepare_request: {route.provider_name}")
@@ -359,7 +475,12 @@ class LLMGateway:
             provider=prepared.provider,
             model=prepared.model,
             estimated_input_tokens=prepared.request_body_tokens,
+            estimated_output_tokens=prepared.output_limit_tokens,
         )
+        self._require_strict_dependencies(reserve_request)
+        policy_allowed, policy_reason = self._policy_decision(reserve_request)
+        if not policy_allowed:
+            raise LLMGatewayDenied(policy_reason)
         reserved = self._reserve(context, reserve_request)
         if not reserved.allowed:
             self._audit(
@@ -378,23 +499,81 @@ class LLMGateway:
         )
         ordered = dict(candidates)
         ordered.setdefault(prepared.provider, prepared)
+        prepared_route = LLMGatewayRoute(
+            provider_name=prepared.provider,
+            model=prepared.model,
+            fallback_providers=tuple(
+                name for name in ordered if name != prepared.provider),
+        )
+        names = tuple(
+            name for name in eligible_candidates(
+                prepared_route,
+                reserve_request,
+                providers=self.providers,
+                health=self.health,
+            )
+            if name in ordered
+        )
+        if not names:
+            if self.quota is not None:
+                _settle_quota(
+                    self.quota,
+                    context.tenant_id,
+                    str(reserved.metadata.get("reservation_id") or ""),
+                    usage_known=False,
+                )
+            raise LLMGatewayDenied(
+                "没有满足 capability/health 的 prepared provider")
+        started_at = time.monotonic()
+        last_event_at = started_at
+        first_event_at = 0.0
+        first_token_at = 0.0
+        max_idle_ms = 0.0
+        emitted_any = False
+        fallback_count = 0
+        usage: dict[str, int] = {}
+        observed_provider = names[0]
+        observed_model = ordered[names[0]].model
+        outcome = "error"
+        error_type = ""
+        reservation_id = str(
+            reserved.metadata.get("reservation_id") or "")
         try:
             last_error: Optional[BaseException] = None
-            names = tuple(ordered)
             for index, provider_name in enumerate(names):
                 provider = self.providers.get(provider_name)
                 candidate = ordered[provider_name]
                 if provider is None:
                     continue
+                observed_provider = provider_name
+                observed_model = candidate.model
                 stream_prepared = getattr(
                     provider, "stream_prepared", None)
                 if not callable(stream_prepared):
                     continue
                 emitted = False
                 try:
-                    async for event in stream_prepared(candidate):
+                    async for event in _with_idle_timeout(
+                        stream_prepared(candidate),
+                        self.stream_idle_timeout_seconds,
+                    ):
+                        observed_at = time.monotonic()
+                        gap_ms = max(
+                            0.0, (observed_at - last_event_at) * 1000.0)
+                        max_idle_ms = max(max_idle_ms, gap_ms)
+                        last_event_at = observed_at
+                        if not first_event_at:
+                            first_event_at = observed_at
+                        if not first_token_at and _is_first_token(event):
+                            first_token_at = observed_at
                         emitted = True
+                        emitted_any = True
+                        if isinstance(event, StreamFinished):
+                            usage = dict(event.usage)
                         yield event
+                    outcome = "completed"
+                    if self.health is not None:
+                        self.health.record_success(provider_name)
                     self._audit(
                         context,
                         "llm.complete",
@@ -404,13 +583,36 @@ class LLMGateway:
                             "model": candidate.model,
                             "fallback_index": index,
                             "prepared_digest": candidate.payload_digest,
+                            "ttft_ms": _ttft_ms(
+                                started_at, first_token_at),
+                            "max_stream_idle_ms": round(
+                                max_idle_ms, 3),
                         },
                     )
                     return
                 except Exception as exc:
+                    if self.health is not None:
+                        self.health.record_failure(provider_name, exc)
                     last_error = exc
                     if emitted or index == len(names) - 1:
+                        error_type = type(exc).__name__
+                        self._audit(
+                            context,
+                            "llm.error",
+                            reserved,
+                            {
+                                "provider": provider_name,
+                                "model": candidate.model,
+                                "error_type": error_type,
+                                "emitted_before_error": emitted,
+                                "ttft_ms": _ttft_ms(
+                                    started_at, first_token_at),
+                                "max_stream_idle_ms": round(
+                                    max_idle_ms, 3),
+                            },
+                        )
                         raise
+                    fallback_count += 1
                     self._audit(
                         context,
                         "llm.fallback",
@@ -421,36 +623,52 @@ class LLMGateway:
                             "next_provider": names[index + 1],
                         },
                     )
+            error_type = (
+                type(last_error).__name__ if last_error else "unknown")
             raise LLMGatewayError(
                 "所有 prepared LLM provider 均不可用"
             ) from last_error
         finally:
             self._prepared_fallbacks.pop(prepared.payload_digest, None)
+            finished_at = time.monotonic()
+            input_tokens = int(usage.get(
+                "input_tokens", prepared.request_body_tokens))
+            output_tokens = int(usage.get("output_tokens", 0))
+            self.metrics.record_stream(GatewayStreamMetrics(
+                correlation=context.correlation(),
+                provider=observed_provider,
+                model=observed_model,
+                outcome=outcome,
+                started_at=started_at,
+                first_event_at=first_event_at,
+                first_token_at=first_token_at,
+                finished_at=finished_at,
+                ttft_ms=_ttft_ms(started_at, first_token_at),
+                max_stream_idle_ms=max_idle_ms,
+                total_duration_ms=(finished_at - started_at) * 1000.0,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                fallback_count=fallback_count,
+                emitted_before_error=(
+                    outcome == "error" and emitted_any),
+                error_type=error_type,
+                reservation_id=reservation_id,
+            ))
             if self.quota is not None:
-                _release_quota(self.quota, context.tenant_id)
-
-    def _prepare_provider(
-        self,
-        provider: LLMProvider,
-        messages: Sequence[Message],
-        tools: Optional[Sequence[ToolSpec]],
-        evidence: Optional[EvidenceChannel],
-    ) -> PreparedLLMRequest:
-        prepare = getattr(provider, "prepare_request", None)
-        if not callable(prepare):
-            raise LLMGatewayError(
-                f"provider 不支持 prepare_request: "
-                f"{getattr(provider, 'name', '?')}")
-        prepared_provider = cast(_PreparedProvider, provider)
-        if supports_keyword_argument(
-            prepared_provider.prepare_request, "evidence"
-        ):
-            return prepared_provider.prepare_request(
-                messages,
-                tools,
-                evidence=evidence,
-            )
-        return prepared_provider.prepare_request(messages, tools)
+                _settle_quota(
+                    self.quota,
+                    context.tenant_id,
+                    reservation_id,
+                    tokens=(
+                        input_tokens + output_tokens
+                        if outcome == "completed" else None
+                    ),
+                    cost_usd=(
+                        reserve_request.estimated_cost_usd
+                        if outcome == "completed" else None
+                    ),
+                    usage_known=outcome == "completed",
+                )
 
     def _reserve(
         self,
@@ -458,6 +676,14 @@ class LLMGateway:
         request: LLMGatewayRequest,
     ) -> GatewayDecision:
         if self.quota is None:
+            if self.dependency_mode is GatewayDependencyMode.STRICT:
+                return GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason=(
+                        "strict gateway dependency unavailable: quota"),
+                    route="quota:unavailable",
+                )
             return GatewayDecision(
                 layer=GatewayLayer.LLM,
                 allowed=True,
@@ -465,6 +691,14 @@ class LLMGateway:
             )
         reserve = getattr(self.quota, "reserve", None)
         if not callable(reserve):
+            if self.dependency_mode is GatewayDependencyMode.STRICT:
+                return GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason=(
+                        "strict gateway dependency unavailable: quota"),
+                    route="quota:unavailable",
+                )
             return GatewayDecision(
                 layer=GatewayLayer.LLM,
                 allowed=True,
@@ -479,6 +713,7 @@ class LLMGateway:
                 ),
                 cost_usd=request.estimated_cost_usd,
                 layer=GatewayLayer.LLM,
+                task_id=context.task_id,
             )
         except TypeError:
             decision = reserve(
@@ -488,19 +723,55 @@ class LLMGateway:
                     + request.estimated_output_tokens
                 ),
                 cost_usd=request.estimated_cost_usd,
+                task_id=context.task_id,
             )
         return normalize_quota_decision(decision, GatewayLayer.LLM)
 
-    def _fallbacks_for(self, provider_name: str) -> tuple[str, ...]:
-        raw = self._fallback_config
-        if isinstance(raw, Mapping):
-            values = raw.get(provider_name, ())
-            if isinstance(values, str):
-                return (values,)
-            return tuple(str(item) for item in values)
-        if isinstance(raw, str):
-            return (raw,)
-        return tuple(str(item) for item in (raw or ()))
+    def _require_strict_dependencies(
+        self,
+        request: LLMGatewayRequest,
+    ) -> None:
+        if self.dependency_mode is not GatewayDependencyMode.STRICT:
+            return
+        if not bool(getattr(self.audit, "available", True)):
+            raise LLMGatewayDenied(
+                "strict gateway dependency unavailable: audit")
+        if self.quota is None or not callable(
+            getattr(self.quota, "reserve", None)
+        ) or not callable(getattr(self.quota, "settle", None)):
+            raise LLMGatewayDenied(
+                "strict gateway dependency unavailable: quota")
+        if self.request_policy is None:
+            raise LLMGatewayDenied(
+                "strict gateway dependency unavailable: policy")
+
+    def _policy_decision(
+        self,
+        request: LLMGatewayRequest,
+    ) -> tuple[bool, str]:
+        if self.request_policy is None:
+            return True, ""
+        try:
+            allowed, reason = self.request_policy(request)
+        except Exception as exc:
+            if self.dependency_mode is GatewayDependencyMode.STRICT:
+                return False, (
+                    "gateway policy failed: "
+                    f"{type(exc).__name__}")
+            return True, ""
+        return bool(allowed), str(reason or "LLM gateway policy denied")
+
+    def _eligible_candidates(
+        self,
+        route: LLMGatewayRoute,
+        request: LLMGatewayRequest,
+    ) -> tuple[str, ...]:
+        return eligible_candidates(
+            route,
+            request,
+            providers=self.providers,
+            health=self.health,
+        )
 
     def _audit(
         self,
@@ -515,39 +786,8 @@ class LLMGateway:
             action,
             decision,
             metadata,
+            correlation=context.correlation(),
         )
-
-
-def _estimate_input_tokens(
-    messages: Sequence[Message],
-    tools: Optional[Sequence[ToolSpec]],
-) -> int:
-    text_chars = sum(
-        estimate_text_tokens(message.content or "")
-        for message in messages
-    )
-    return text_chars + estimate_text_tokens(
-        json.dumps(
-            list(tools or ()),
-            ensure_ascii=False,
-            sort_keys=True,
-            default=str,
-        )
-    )
-
-
-def _release_quota(
-    quota: TenantQuotaPort,
-    tenant_id: str,
-) -> None:
-    release = getattr(quota, "release", None)
-    if not callable(release):
-        return
-    try:
-        release(tenant_id, layer=GatewayLayer.LLM)
-    except TypeError:
-        release(tenant_id)
-
 
 __all__ = [
     "LLMGateway",
