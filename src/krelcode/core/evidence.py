@@ -357,6 +357,10 @@ def evidence_record_from_memory(
         "last_outcome": str(getattr(entry, "last_outcome", "") or ""),
         "conflict_ids": tuple(
             str(item) for item in getattr(entry, "conflict_ids", ()) or ()),
+        "code_entities": [
+            item.to_dict()
+            for item in getattr(entry, "code_entities", ()) or ()
+        ],
         "entry_metadata": entry_metadata,
     }
     return EvidenceRecord(

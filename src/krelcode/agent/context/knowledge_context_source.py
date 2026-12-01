@@ -82,6 +82,9 @@ class KnowledgeContextSource:
                     "rerank_score": hit.rerank_score,
                     "rerank_features": dict(hit.rerank_features),
                     "rerank_reasons": list(hit.rerank_reasons),
+                    "code_entities": [
+                        item.to_dict() for item in hit.chunk.anchors
+                    ],
                     "retrieval_reason": hit.retrieval_reason,
                     "matched_terms": list(hit.matched_terms),
                     "instruction_risk": hit.instruction_risk,

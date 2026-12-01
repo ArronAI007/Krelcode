@@ -83,6 +83,9 @@ Knowledge 与 Memory 分开治理：
   新 Schema 会在下一次分析时生成新代码图代次。
 - 每次代码图分析同时返回覆盖率和失败明细，包括文件索引、内部 import、引用、测试关联、
   孤儿节点、边 Evidence 完整率，以及有界 parse/read/race issue 列表。
+- Knowledge `.meta.json` 和 Memory `metadata` 可声明 `code_entities` 锚点；
+  chunk/Memory/Evidence 都保留相同稳定实体 ID。支持 `module:path`、
+  `symbol:path#qualified_name` 简写和结构化对象，不在本体中复制正文。
 - `knowledge.ab_eval.evaluate_knowledge_ab` 提供 coding-agent A/B：无检索基线对比
   混合召回，报告任务成功率、来源文件召回、改对文件比例、错误修改率、工具调用、
   Token 以及 P95/P99 延迟。

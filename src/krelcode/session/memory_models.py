@@ -26,6 +26,11 @@ from ..contracts.state_objects import (
     StorageCapabilities,
 )
 from ..contracts.architecture import ResourceKind, ResourceRef
+from ..contracts.ontology import CodeEntityAnchor
+from ..tools.code_entity_anchor import (
+    anchors_from_metadata,
+    parse_code_entity_anchors,
+)
 from .memory_lifecycle_contract import lifecycle_penalty, lifecycle_readable
 
 MAX_ENTRY_CHARS = 2_000
@@ -436,6 +441,7 @@ class MemoryEntry:
     review_state: MemoryReviewState | str = MemoryReviewState.ACTIVE
     lifecycle_status: StateObjectStatus | str = StateObjectStatus.ACTIVE
     asset: Optional[AssetEnvelope] = None
+    code_entities: tuple[CodeEntityAnchor, ...] = ()
 
     def __post_init__(self) -> None:
         if not str(self.id).strip():
@@ -451,6 +457,16 @@ class MemoryEntry:
             if tag and tag not in tags:
                 tags.append(tag[:MAX_TAG_CHARS])
         metadata = dict(self.metadata) if isinstance(self.metadata, Mapping) else {}
+        anchors: dict[str, CodeEntityAnchor] = {
+            item.entity_id: item
+            for item in (
+                *parse_code_entity_anchors(self.code_entities),
+                *anchors_from_metadata(metadata),
+            )
+        }
+        metadata["code_entities"] = [
+            item.to_dict() for item in anchors.values()
+        ]
         why = " ".join(str(self.why or "").split())[:MAX_WHY_CHARS]
         how_to_apply = " ".join(
             str(self.how_to_apply or "").split())[:MAX_WHY_CHARS]
@@ -563,6 +579,14 @@ class MemoryEntry:
         object.__setattr__(
             self, "review_state", MemoryReviewState(self.review_state))
         object.__setattr__(self, "lifecycle_status", StateObjectStatus(self.lifecycle_status))
+        object.__setattr__(
+            self,
+            "code_entities",
+            tuple(sorted(
+                anchors.values(),
+                key=lambda item: item.entity_id,
+            )),
+        )
         if self.asset is None:
             object.__setattr__(self, "asset", AssetEnvelope(
                 asset_id=self.id,
@@ -646,6 +670,9 @@ class MemoryEntry:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "metadata": dict(self.metadata),
+            "code_entities": [
+                item.to_dict() for item in self.code_entities
+            ],
             "pinned": self.pinned,
             "memory_type": self.memory_type_value,
             "origin": MemoryOrigin(self.origin).value,
@@ -920,6 +947,9 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
             "memory_stability_layer": MemoryStabilityLayer(
                 entry.stability_layer).value,
             "confidence": entry.confidence,
+            "code_entities": [
+                item.to_dict() for item in entry.code_entities
+            ],
         },
     )
 

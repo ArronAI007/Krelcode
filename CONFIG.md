@@ -1522,6 +1522,9 @@ history，可重启后审计，但当前进程不会自动接管或复活旧子�
 - `code_impact` 使用独立的增量代码图：Python 由 AST 提取模块、符号、导入、引用和测试关系；JS/TS 使用 tree-sitter（未安装时正则 fallback）。只有明确的影响分析请求会调用该工具，配置 LSP 时会额外查询目标符号引用。`operation=status|rollback` 可查看或切换到上一代码图代次；影响结果包含完整关系路径、来源文件、行号和 digest。
 - Ontology Schema 独立于代码抽取器版本，状态保存在 `.krelcode/semantics/ontology-schema.json`。`code_impact` 的 `schema-status`、`schema-migrate`（配合 `schema_version`）和 `schema-rollback` 提供受控迁移；Schema 变化会生成新的代码图代次并保留上一代。
 - `code_impact` 的 `data.coverage` 汇报文件/实体/关系覆盖、内部 import 解析率、引用解析率、测试关联率、孤儿节点和边证据完整率；`data.parse_issues` 有界列出语法/读取/竞态失败。
+- Knowledge sidecar 和 Memory metadata 可用 `code_entities` 声明代码锚点，例如
+  `"symbol:src/auth.py#login"`、`"module:src/auth.py"`，或带
+  `entity_type/source/qualified_name/confidence` 的对象。锚点使用代码图相同的稳定 ID。
 - 可选 `.krelcode/semantics/visibility.json` 在节点选择和关系遍历之前执行路径/principal 权限过滤。示例：
 
 ```json

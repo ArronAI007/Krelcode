@@ -13,6 +13,10 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from ..contracts.knowledge import KnowledgeChunk, KnowledgeDocument, KnowledgeScope
+from ..tools.code_entity_anchor import (
+    anchors_from_metadata,
+    anchors_to_dicts,
+)
 
 MAX_CHUNK_CHARS = 1_400
 
@@ -61,6 +65,7 @@ def chunk_document(
             start=1,
         )
     )
+    anchors = anchors_from_metadata(document.metadata)
     chunks: list[KnowledgeChunk] = []
     ordinal = 0
     for section in _sections(lines, document.title):
@@ -97,6 +102,7 @@ def chunk_document(
                 content=content,
                 ordinal=ordinal_for_piece,
                 digest=digest,
+                anchors=anchors,
                 metadata={
                     "title": document.title,
                     "uri": document.uri,
@@ -123,6 +129,7 @@ def chunk_document(
                         if piece_index > 0
                         else ""
                     ),
+                    "code_entities": anchors_to_dicts(anchors),
                 },
             ))
     return tuple(chunks)

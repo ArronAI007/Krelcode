@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
 from .asset import AssetEnvelope, AssetRetention, AssetScope
+from .ontology import CodeEntityAnchor
 from .state_objects import (
     StateConsistencyClass,
     StateObjectKind,
@@ -212,6 +213,7 @@ class KnowledgeChunk:
     ordinal: int = 0
     digest: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
+    anchors: tuple[CodeEntityAnchor, ...] = ()
 
     def __post_init__(self) -> None:
         content = str(self.content or "")
@@ -219,6 +221,22 @@ class KnowledgeChunk:
         object.__setattr__(self, "document_id", str(self.document_id or "").strip())
         object.__setattr__(self, "content", content)
         object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self,
+            "anchors",
+            tuple(
+                item if isinstance(item, CodeEntityAnchor)
+                else CodeEntityAnchor(
+                    entity_id=str(getattr(item, "entity_id", "")),
+                    entity_type=str(getattr(item, "entity_type", "")),
+                    source=str(getattr(item, "source", "")),
+                    line=int(getattr(item, "line", 0) or 0),
+                    confidence=float(getattr(item, "confidence", 1.0)),
+                    basis=str(getattr(item, "basis", "declared")),
+                )
+                for item in self.anchors
+            ),
+        )
         if not self.chunk_id or not self.document_id:
             raise ValueError("knowledge chunk_id/document_id 不能为空")
         if not content.strip():
@@ -375,6 +393,9 @@ class KnowledgeHit:
                 "rerank_score": self.rerank_score,
                 "rerank_features": dict(self.rerank_features),
                 "rerank_reasons": list(self.rerank_reasons),
+                "code_entities": [
+                    item.to_dict() for item in self.chunk.anchors
+                ],
             },
         )
 
@@ -667,7 +688,12 @@ def knowledge_chunk_state_object(
             storage_backend="knowledge_index",
         ),
         derived_from=(document.document_id,),
-        metadata=dict(chunk.metadata),
+        metadata={
+            **dict(chunk.metadata),
+            "code_entities": [
+                item.to_dict() for item in chunk.anchors
+            ],
+        },
     )
 
 
