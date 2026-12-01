@@ -18,6 +18,7 @@ from ..contracts.asset import (
     AssetSensitivity,
 )
 from ..contracts.state_objects import (
+    RebuildCostClass,
     StateConsistencyClass,
     StateAccessPolicy,
     StateObjectKind,
@@ -924,6 +925,13 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
         source_system="memory-runtime",
         version=str(entry.revision),
         digest=str(asset.content_digest if asset is not None else ""),
+        size_bytes=len(entry.text.encode("utf-8")),
+        rebuildable=False,
+        rebuild_cost_class=RebuildCostClass.NONE,
+        retention_rule_id=(
+            "memory:"
+            f"{coerce_memory_stability_layer(entry.stability_layer).value}"
+        ),
         status=StateObjectStatus(entry.lifecycle_status),
         sensitivity=str(
             asset.sensitivity if asset is not None else "internal"),

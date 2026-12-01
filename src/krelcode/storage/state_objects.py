@@ -12,6 +12,7 @@ from typing import Mapping, cast
 
 from ..contracts.state_objects import (
     DeletionMode,
+    RebuildCostClass,
     StateObjectDeletionPlan,
     StateObjectKind,
     StateObjectManifest,
@@ -123,6 +124,18 @@ class LocalStateObjectCatalog:
         with self._lock:
             manifests = tuple(self._objects.values())
         return query_catalog(manifests, query)
+
+    def lifecycle_candidates(
+        self,
+        *,
+        limit: int = 100_000,
+    ) -> tuple[StateObjectManifest, ...]:
+        """Return manifests for trusted lifecycle planning, without content."""
+        with self._lock:
+            return tuple(sorted(
+                self._objects.values(),
+                key=lambda item: item.object_id,
+            ))[:max(1, int(limit))]
 
     def trace(
         self,
@@ -628,6 +641,13 @@ def _manifest(raw: Mapping[str, object]) -> StateObjectManifest | None:
             version=str(raw.get("version") or ""),
             generation=int(str(raw.get("generation") or 0)),
             digest=str(raw.get("digest") or ""),
+            size_bytes=int(str(raw.get("size_bytes") or 0)),
+            rebuildable=bool(raw.get("rebuildable", False)),
+            rebuild_cost_class=str(
+                raw.get("rebuild_cost_class")
+                or RebuildCostClass.NONE.value),
+            retention_rule_id=str(
+                raw.get("retention_rule_id") or ""),
             status=str(raw.get("status") or "active"),
             sensitivity=str(raw.get("sensitivity") or "internal"),
             retention=str(raw.get("retention") or ""),

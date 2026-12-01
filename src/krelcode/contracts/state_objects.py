@@ -53,6 +53,14 @@ class StateConsistencyClass(str, Enum):
     EVENTUAL_SEARCH = "eventual_search"
     RELATIONAL = "relational"
 
+
+class RebuildCostClass(str, Enum):
+    NONE = "none"
+    CHEAP = "cheap"
+    MODERATE = "moderate"
+    EXPENSIVE = "expensive"
+
+
 class StateObjectStatus(str, Enum):
     DRAFT = "draft"
     ACTIVE = "active"
@@ -162,6 +170,10 @@ class StateObjectManifest:
     version: str = ""
     generation: int = 0
     digest: str = ""
+    size_bytes: int = 0
+    rebuildable: bool = False
+    rebuild_cost_class: RebuildCostClass | str = RebuildCostClass.NONE
+    retention_rule_id: str = ""
     status: StateObjectStatus | str = StateObjectStatus.ACTIVE
     sensitivity: str = "internal"
     retention: str = ""
@@ -197,6 +209,7 @@ class StateObjectManifest:
             "session_id", "task_id", "owner", "source", "source_system",
             "version",
             "digest", "sensitivity", "retention", "physical_backend",
+            "retention_rule_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -208,6 +221,29 @@ class StateObjectManifest:
             )
         object.__setattr__(
             self, "generation", max(0, int(self.generation)))
+        object.__setattr__(
+            self, "size_bytes", max(0, int(self.size_bytes)))
+        object.__setattr__(self, "rebuildable", bool(self.rebuildable))
+        object.__setattr__(
+            self,
+            "rebuild_cost_class",
+            RebuildCostClass(self.rebuild_cost_class),
+        )
+        if self.rebuildable and (
+            RebuildCostClass(self.rebuild_cost_class)
+            is RebuildCostClass.NONE
+        ):
+            object.__setattr__(
+                self,
+                "rebuild_cost_class",
+                RebuildCostClass.MODERATE,
+            )
+        if not self.rebuildable:
+            object.__setattr__(
+                self,
+                "rebuild_cost_class",
+                RebuildCostClass.NONE,
+            )
         object.__setattr__(
             self, "status", StateObjectStatus(self.status))
         object.__setattr__(
@@ -285,6 +321,15 @@ class StateObjectManifest:
             "retention",
             self.retention or policy_ref.retention,
         )
+        if not self.retention_rule_id:
+            object.__setattr__(
+                self,
+                "retention_rule_id",
+                (
+                    f"{StateObjectKind(self.object_kind).value}:"
+                    f"{self.retention or StateScope(self.scope).value}"
+                ),
+            )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -334,6 +379,11 @@ class StateObjectManifest:
             "version": self.version,
             "generation": self.generation,
             "digest": self.digest,
+            "size_bytes": self.size_bytes,
+            "rebuildable": self.rebuildable,
+            "rebuild_cost_class": RebuildCostClass(
+                self.rebuild_cost_class).value,
+            "retention_rule_id": self.retention_rule_id,
             "status": StateObjectStatus(self.status).value,
             "sensitivity": self.sensitivity,
             "retention": self.retention,
@@ -1167,6 +1217,7 @@ __all__ = [
     "ObjectReference",
     "ProjectSemanticEntity",
     "ProjectSemanticRelation",
+    "RebuildCostClass",
     "SemanticEntityType",
     "SemanticRelationType",
     "StateAccessPolicy",

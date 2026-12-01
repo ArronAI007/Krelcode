@@ -14,6 +14,7 @@ from krelcode.contracts.knowledge import (
 from krelcode.contracts.state_objects import StateObjectStatus
 from krelcode.knowledge.local import LocalKnowledgeBase
 from krelcode.storage.state_objects import LocalStateObjectCatalog
+from krelcode.observability.cost_governance import LocalCostLedger
 
 
 def _write_doc(root: Path, name: str, text: str) -> None:
@@ -139,6 +140,24 @@ def test_knowledge_retrieval_records_document_and_chunk_usage(
     assert chunk is not None and chunk.access_count == 1
     assert catalog.trace(
         hit.chunk.chunk_id, usage_only=True)
+
+
+def test_knowledge_refresh_records_rebuild_amplification(
+    tmp_path: Path,
+) -> None:
+    ledger = LocalCostLedger(tmp_path / "cost-ledger.jsonl")
+    _write_doc(tmp_path, "runbook.md", "# Runbook\n\nrollback safely")
+    base = LocalKnowledgeBase(
+        tmp_path,
+        home=tmp_path / "home",
+        cost_ledger=ledger,
+    )
+
+    report = ledger.rollup()
+    index = report.aggregates[0]
+    assert index.index_cost_usd == 0.0
+    assert index.rebuild_items > 0
+    assert index.rebuild_bytes > 0
 
 
 def test_source_failure_retains_previous_snapshot_and_degrades_state(

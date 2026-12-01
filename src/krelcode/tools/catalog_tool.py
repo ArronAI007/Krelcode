@@ -6,6 +6,7 @@ from typing import Any, Dict, Mapping
 
 from ..contracts.catalog import CatalogQuery
 from ..contracts.json import ensure_json_object
+from ..contracts.state_objects import StateObjectManifest
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from .prompt import ToolPromptExample
 
@@ -50,7 +51,12 @@ or document content; use the originating read/search tool for authorized data.
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["list", "trace", "invalidations"],
+                "enum": [
+                    "list",
+                    "trace",
+                    "invalidations",
+                    "lifecycle_plan",
+                ],
                 "default": "list",
             },
             "object_id": {"type": "string"},
@@ -69,8 +75,14 @@ or document content; use the originating read/search tool for authorized data.
         "additionalProperties": False,
     }
 
-    def __init__(self, catalog: object) -> None:
+    def __init__(
+        self,
+        catalog: object,
+        *,
+        lifecycle_planner: object | None = None,
+    ) -> None:
         self.catalog = catalog
+        self.lifecycle_planner = lifecycle_planner
 
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
         capability = getattr(ctx.runtime, "capability_grant", None)
@@ -93,6 +105,26 @@ or document content; use the originating read/search tool for authorized data.
             "execution_id": str(ctx.runtime.turn_id or ""),
         }
         action = str(args.get("action") or "list").strip().lower()
+        if action == "lifecycle_plan":
+            manifests = self._visible_manifests(identity)
+            plan_method = getattr(self.lifecycle_planner, "plan", None)
+            if not callable(plan_method):
+                return ToolResult(
+                    content="catalog lifecycle planner unavailable",
+                    is_error=True,
+                )
+            plan = plan_method(manifests=manifests)
+            return ToolResult(
+                content=(
+                    f"Lifecycle dry-run: {len(plan.decisions)} objects"
+                    f" · {plan.total_bytes} bytes"
+                    f" · actions={dict(plan.action_counts)}"
+                ),
+                data=ensure_json_object(
+                    plan.to_dict(),
+                    path="asset_catalog.data",
+                ),
+            )
         if action == "invalidations":
             report_id = str(args.get("report_id") or "").strip()
             if report_id:
@@ -234,6 +266,37 @@ or document content; use the originating read/search tool for authorized data.
             None,
         )
 
+    def _visible_manifests(
+        self,
+        identity: Dict[str, str],
+    ) -> tuple[StateObjectManifest, ...]:
+        query = getattr(self.catalog, "query", None)
+        if not callable(query):
+            return ()
+        output: list[StateObjectManifest] = []
+        offset = 0
+        while True:
+            page = tuple(query(CatalogQuery(
+                limit=200,
+                offset=offset,
+                tenant_id=identity["tenant_id"],
+                organization_id=identity["organization_id"],
+                project_id=identity["project_id"],
+                workspace_id=identity["workspace_id"],
+                agent_id=identity["agent_id"],
+                principal_id=identity["principal_id"],
+                task_id=identity["task_id"],
+                execution_id=identity["execution_id"],
+            )))
+            output.extend(
+                item for item in page
+                if isinstance(item, StateObjectManifest)
+            )
+            if len(page) < 200:
+                break
+            offset += len(page)
+        return tuple(output)
+
     def _visible_report(
         self,
         report: object,
@@ -290,6 +353,12 @@ def _catalog_record(item: object) -> dict[str, object]:
         "version": str(getattr(item, "version", "")),
         "generation": int(getattr(item, "generation", 0) or 0),
         "digest": str(getattr(item, "digest", "")),
+        "size_bytes": int(getattr(item, "size_bytes", 0) or 0),
+        "rebuildable": bool(getattr(item, "rebuildable", False)),
+        "rebuild_cost_class": str(getattr(
+            getattr(item, "rebuild_cost_class", ""), "value", "")),
+        "retention_rule_id": str(
+            getattr(item, "retention_rule_id", "")),
         "sensitivity": str(getattr(item, "sensitivity", "")),
         "retention": str(getattr(item, "retention", "")),
         "created_at": float(getattr(item, "created_at", 0) or 0),

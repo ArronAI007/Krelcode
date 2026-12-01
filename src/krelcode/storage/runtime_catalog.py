@@ -13,6 +13,7 @@ from ..contracts.catalog import MetadataVisibility, PolicyRef
 from ..contracts.derived_view import DerivedViewKind, DerivedViewWatermark
 from ..contracts.runtime import RuntimeTaskState, RuntimeTaskStatus
 from ..contracts.state_objects import (
+    RebuildCostClass,
     StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
@@ -49,6 +50,10 @@ def register_workspace(
         source_system="workspace-runtime",
         version="1",
         digest=hashlib.sha256(str(root).encode("utf-8")).hexdigest(),
+        size_bytes=0,
+        rebuildable=False,
+        rebuild_cost_class=RebuildCostClass.NONE,
+        retention_rule_id="workspace:project",
         status=StateObjectStatus.ACTIVE,
         sensitivity=(
             policy_ref.sensitivity if policy_ref is not None else "internal"),
@@ -82,12 +87,13 @@ def register_task_runtime_objects(
             task.workspace_id or workspace_id or str(Path(workspace_root)))
         grant = task.capability_grant
         tenant_id = str(getattr(grant, "tenant_id", "") or "")
-        digest = hashlib.sha256(json.dumps(
+        encoded = json.dumps(
             task.to_dict() if hasattr(task, "to_dict") else str(task),
             ensure_ascii=False,
             sort_keys=True,
             default=str,
-        ).encode("utf-8")).hexdigest()
+        ).encode("utf-8")
+        digest = hashlib.sha256(encoded).hexdigest()
         task_manifest = StateObjectManifest(
             object_id=task.task_id,
             object_kind=StateObjectKind.TASK_STATE,
@@ -105,6 +111,10 @@ def register_task_runtime_objects(
             version=str(task.sequence),
             generation=task.sequence,
             digest=digest,
+            size_bytes=len(encoded),
+            rebuildable=False,
+            rebuild_cost_class=RebuildCostClass.NONE,
+            retention_rule_id="task:runtime",
             status=_task_status(task),
             sensitivity="internal",
             retention="task",
@@ -140,6 +150,10 @@ def register_task_runtime_objects(
             version=str(task.execution_epoch),
             generation=max(1, task.execution_epoch),
             digest=digest,
+            size_bytes=len(encoded),
+            rebuildable=False,
+            rebuild_cost_class=RebuildCostClass.NONE,
+            retention_rule_id="execution:task",
             status=_task_status(task),
             sensitivity="internal",
             retention="task",
@@ -176,6 +190,13 @@ def register_derived_view(
         version=str(watermark.generation),
         generation=watermark.generation,
         digest=watermark.source_digest,
+        size_bytes=0,
+        rebuildable=True,
+        rebuild_cost_class=RebuildCostClass.MODERATE,
+        retention_rule_id=(
+            "derived-view:"
+            f"{str(getattr(watermark.kind, 'value', watermark.kind))}"
+        ),
         status=_derived_status(watermark),
         sensitivity=str(watermark.metadata.get("sensitivity") or "internal"),
         retention="project",
@@ -300,6 +321,10 @@ def artifact_manifest(
         source_system="artifact-runtime",
         version=str(getattr(artifact, "version", "") or ""),
         digest=str(getattr(artifact, "digest", "") or ""),
+        size_bytes=int(getattr(artifact, "size", 0) or 0),
+        rebuildable=False,
+        rebuild_cost_class=RebuildCostClass.NONE,
+        retention_rule_id=f"artifact:{retention or 'task'}",
         status=object_status,
         sensitivity=sensitivity,
         retention=retention,

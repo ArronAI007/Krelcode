@@ -141,6 +141,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     storage_lifecycle_registry: Optional[object] = None
     storage_lifecycle_reaper: Optional[object] = None
     storage_lifecycle_metrics_store: Optional[object] = None
+    cost_ledger: Optional[object] = None
 
     def __init__(
         self,

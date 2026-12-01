@@ -13,6 +13,7 @@ from ..contracts.catalog import MetadataVisibility, PolicyRef
 from ..contracts.state_objects import (
     DerivedIndexState,
     DerivedIndexStatus,
+    RebuildCostClass,
     StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
@@ -212,6 +213,10 @@ class LocalDerivedIndexStore:
             version=str(state.active_generation),
             generation=state.active_generation,
             digest=state.source_manifest_digest,
+            size_bytes=0,
+            rebuildable=True,
+            rebuild_cost_class=RebuildCostClass.MODERATE,
+            retention_rule_id="derived-index:project",
             status=status,
             consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
             physical_backend="derived_index",

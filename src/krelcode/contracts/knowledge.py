@@ -21,6 +21,7 @@ from .derived_view import (
 from .ontology import CodeEntityAnchor
 from .catalog import MetadataVisibility, PolicyRef
 from .state_objects import (
+    RebuildCostClass,
     StateAccessPolicy,
     StateConsistencyClass,
     StateObjectKind,
@@ -677,6 +678,13 @@ def knowledge_document_state_object(
         source_system="knowledge-runtime",
         version=document.version.version,
         digest=document.digest,
+        size_bytes=len(document.content.encode("utf-8")),
+        rebuildable=False,
+        rebuild_cost_class=RebuildCostClass.NONE,
+        retention_rule_id=(
+            "knowledge-document:"
+            f"{asset.retention if asset is not None else document.metadata.get('retention', 'project')}"
+        ),
         status=StateObjectStatus.ACTIVE,
         retention=str(
             asset.retention if asset is not None else document.metadata.get(
@@ -737,6 +745,12 @@ def knowledge_chunk_state_object(
         source_system="knowledge-runtime",
         version=str(chunk.ordinal),
         digest=chunk.digest,
+        size_bytes=len(chunk.content.encode("utf-8")),
+        rebuildable=True,
+        rebuild_cost_class=RebuildCostClass.CHEAP,
+        retention_rule_id=(
+            f"knowledge-chunk:{document.access.policy_version or '1'}"
+        ),
         status=StateObjectStatus.ACTIVE,
         retention=document_manifest.retention,
         consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,

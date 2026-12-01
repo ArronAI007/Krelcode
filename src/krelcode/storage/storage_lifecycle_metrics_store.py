@@ -86,6 +86,10 @@ class LocalStorageLifecycleMetricsStore:
                 if item.event_type is StorageLifecycleEventType.CONTAMINATION),
         )
 
+    def events(self) -> tuple[StorageLifecycleEvent, ...]:
+        with self._lock:
+            return tuple(self._events)
+
     def _load(self) -> None:
         try:
             text = self.path.read_text(encoding="utf-8")

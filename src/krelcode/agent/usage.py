@@ -8,8 +8,9 @@ input_tokens/output_tokens/total_tokens；provider 拿不到时为空 dict，
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional, Protocol
 
+from ..contracts.cost_governance import CostDimensions
 from ..core.events import AgentEvent, EventBus, LLMResponseReceived, RunStarted
 from .pricing import estimate_cost, match_pricing
 
@@ -40,11 +41,40 @@ class UsageTotals:
         return base
 
 
+class ModelCostLedgerPort(Protocol):
+    def record_model_usage(
+        self,
+        *,
+        tokens: int,
+        amount_usd: float,
+        dimensions: CostDimensions,
+        source_system: str = ...,
+        object_id: str = ...,
+        metadata: Dict[str, object] | None = ...,
+    ) -> object: ...
+
+
 class UsageTracker:
-    def __init__(self, model: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        model: Optional[str] = None,
+        *,
+        cost_ledger: ModelCostLedgerPort | None = None,
+        dimensions_provider: Callable[[], CostDimensions] | None = None,
+    ) -> None:
         self.model = model             # 用于成本估算；None/未知 → 不算钱
         self.session = UsageTotals()   # 进程内累计
         self.turn = UsageTotals()      # 当前/最近一轮
+        self.cost_ledger = cost_ledger
+        self.dimensions_provider = dimensions_provider
+
+    def attach_cost_ledger(
+        self,
+        ledger: ModelCostLedgerPort,
+        dimensions_provider: Callable[[], CostDimensions],
+    ) -> None:
+        self.cost_ledger = ledger
+        self.dimensions_provider = dimensions_provider
 
     def attach(self, bus: EventBus) -> None:
         bus.subscribe(self.on_event)
@@ -59,6 +89,25 @@ class UsageTracker:
             if cost is not None:
                 self.session.cost += cost
                 self.turn.cost += cost
+            if (
+                self.cost_ledger is not None
+                and self.dimensions_provider is not None
+            ):
+                tokens = int(event.usage.get(
+                    "total_tokens",
+                    int(event.usage.get("input_tokens", 0) or 0)
+                    + int(event.usage.get("output_tokens", 0) or 0),
+                ) or 0)
+                self.cost_ledger.record_model_usage(
+                    tokens=tokens,
+                    amount_usd=0.0 if cost is None else cost,
+                    dimensions=self.dimensions_provider(),
+                    source_system="usage-tracker",
+                    metadata={
+                        "model": str(self.model or ""),
+                        "cost_estimated": cost is not None,
+                    },
+                )
 
     @property
     def cost_usd(self) -> Optional[float]:

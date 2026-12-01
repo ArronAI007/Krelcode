@@ -18,6 +18,7 @@ from krelcode.contracts.catalog import (
 )
 from krelcode.contracts.json import JsonObject
 from krelcode.contracts.state_objects import (
+    RebuildCostClass,
     StateAccessPolicy,
     StateConsistencyClass,
     StateObjectKind,
@@ -33,6 +34,7 @@ from krelcode.storage.artifact_store import LocalArtifactStore
 from krelcode.storage.evidence_store import LocalEvidenceStore
 from krelcode.storage.runtime_catalog import register_workspace
 from krelcode.storage.state_objects import LocalStateObjectCatalog
+from krelcode.storage.catalog_lifecycle import LocalCatalogLifecyclePlanner
 from krelcode.tools.catalog_tool import AssetCatalogTool
 
 
@@ -193,6 +195,10 @@ def test_incomplete_invalidation_and_multi_policy_metadata_are_auditable(
         owner="alice",
         physical_backend="artifact_store",
         source_system="test-runtime",
+        size_bytes=4_096,
+        rebuildable=True,
+        rebuild_cost_class=RebuildCostClass.CHEAP,
+        retention_rule_id="test-retention",
         policy_ref=primary,
         policy_refs=(primary, private),
         derived_objects=("missing-child",),
@@ -229,6 +235,10 @@ def test_incomplete_invalidation_and_multi_policy_metadata_are_auditable(
     assert reloaded_parent is not None
     assert reloaded_parent.source_system == "test-runtime"
     assert len(reloaded_parent.policy_refs) == 2
+    assert reloaded_parent.size_bytes == 4_096
+    assert reloaded_parent.rebuildable is True
+    assert reloaded_parent.rebuild_cost_class is RebuildCostClass.CHEAP
+    assert reloaded_parent.retention_rule_id == "test-retention"
 
 
 def test_lineage_append_failure_is_left_as_incomplete_report(
@@ -270,7 +280,11 @@ def test_artifact_and_memory_writes_register_automatically(
         project_id="project-a",
         metadata={"workspace_id": "workspace-a"},
     )
-    assert catalog.get(ref.artifact_id) is not None
+    artifact_manifest = catalog.get(ref.artifact_id)
+    assert artifact_manifest is not None
+    assert artifact_manifest.size_bytes == len(b"artifact data")
+    assert artifact_manifest.rebuildable is False
+    assert artifact_manifest.retention_rule_id.startswith("artifact:")
 
     store = MemoryStore(tmp_path, user_path=tmp_path / "memory.jsonl")
     store.state_object_catalog = catalog
@@ -410,7 +424,10 @@ def test_catalog_tool_returns_metadata_not_content_and_traces_usage(
         principal_id="alice",
         workspace_id=workspace.workspace_id,
     )
-    tool = AssetCatalogTool(catalog)
+    tool = AssetCatalogTool(
+        catalog,
+        lifecycle_planner=LocalCatalogLifecyclePlanner(catalog),
+    )
 
     listed = asyncio.run(tool.execute(
         {"kinds": ["workspace"]},
@@ -428,6 +445,9 @@ def test_catalog_tool_returns_metadata_not_content_and_traces_usage(
     assert first["access_count"] == 1
     assert first["source_system"] == "workspace-runtime"
     assert isinstance(first["policy_refs"], list) and first["policy_refs"]
+    assert first["size_bytes"] == 0
+    assert first["rebuildable"] is False
+    assert first["retention_rule_id"] == "workspace:project"
 
     traced = asyncio.run(tool.execute(
         {
@@ -443,6 +463,17 @@ def test_catalog_tool_returns_metadata_not_content_and_traces_usage(
     assert traced.is_error is False
     events = traced.data["events"]
     assert isinstance(events, list) and events
+
+    lifecycle = asyncio.run(tool.execute(
+        {"action": "lifecycle_plan"},
+        ToolContext(
+            workspace_root=tmp_path,
+            principal=SimpleNamespace(subject="alice"),
+        ),
+    ))
+    assert lifecycle.is_error is False
+    assert lifecycle.data["dry_run"] is True
+    assert lifecycle.data["total_objects"] >= 1
 
     catalog.put(replace(
         workspace,

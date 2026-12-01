@@ -39,6 +39,7 @@ class StorageLifecycleAction(str, Enum):
     KEEP_HOT = "keep_hot"
     MOVE_WARM = "move_warm"
     ARCHIVE_COLD = "archive_cold"
+    REBUILD = "rebuild"
     QUARANTINE = "quarantine"
     DELETE = "delete"
 

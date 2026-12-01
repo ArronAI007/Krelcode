@@ -65,6 +65,7 @@ from krelcode.contracts.memory_governance import MemoryAccessGrant
 from krelcode.contracts.catalog import MetadataVisibility, PolicyRef
 from krelcode.contracts.state_objects import (
     CrossStoreCommitPlan,
+    RebuildCostClass,
     StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
@@ -1338,6 +1339,12 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         put = getattr(catalog, "put", None)
         if not callable(put):
             return None
+        encoded = json.dumps(
+            state_to_mapping(state),
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
         manifest = StateObjectManifest(
             object_id=object_id or f"{state.task_id}:state:{state.sequence}",
             object_kind=kind,
@@ -1354,14 +1361,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             source_system="task-runtime",
             version=str(state.sequence),
             generation=state.execution_epoch,
-            digest=hashlib.sha256(
-                json.dumps(
-                    state_to_mapping(state),
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    default=str,
-                ).encode("utf-8")
-            ).hexdigest(),
+            digest=hashlib.sha256(encoded).hexdigest(),
+            size_bytes=len(encoded),
+            rebuildable=False,
+            rebuild_cost_class=RebuildCostClass.NONE,
+            retention_rule_id="task:state",
             status=StateObjectStatus.ACTIVE,
             consistency_class=StateConsistencyClass.CAS,
             physical_backend="task_state_store",
@@ -1398,12 +1402,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             or task.workspace_id
             or ""
         )
-        digest = hashlib.sha256(json.dumps(
+        encoded = json.dumps(
             state_to_mapping(state),
             ensure_ascii=False,
             sort_keys=True,
             default=str,
-        ).encode("utf-8")).hexdigest()
+        ).encode("utf-8")
+        digest = hashlib.sha256(encoded).hexdigest()
         task_manifest = StateObjectManifest(
             object_id=task.task_id,
             object_kind=StateObjectKind.TASK_STATE,
@@ -1421,6 +1426,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             version=str(state.sequence),
             generation=state.execution_epoch,
             digest=digest,
+            size_bytes=len(encoded),
+            rebuildable=False,
+            rebuild_cost_class=RebuildCostClass.NONE,
+            retention_rule_id="task:runtime",
             status=StateObjectStatus.ACTIVE,
             consistency_class=StateConsistencyClass.CAS,
             physical_backend="task_state_store",
@@ -1452,6 +1461,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             version=str(state.execution_epoch),
             generation=max(1, state.execution_epoch),
             digest=digest,
+            size_bytes=len(encoded),
+            rebuildable=False,
+            rebuild_cost_class=RebuildCostClass.NONE,
+            retention_rule_id="execution:task",
             status=StateObjectStatus.ACTIVE,
             consistency_class=StateConsistencyClass.CAS,
             physical_backend="task_state_store",
@@ -1490,6 +1503,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             version=checkpoint.kind,
             generation=state.execution_epoch,
             digest=checkpoint.digest,
+            size_bytes=max(
+                0,
+                int(str(checkpoint.metadata.get("size_bytes") or 0)),
+            ),
+            rebuildable=False,
+            rebuild_cost_class=RebuildCostClass.NONE,
+            retention_rule_id="checkpoint:task",
             consistency_class=StateConsistencyClass.CAS,
             physical_backend="checkpoint_store",
             resource_ref=ResourceRef(

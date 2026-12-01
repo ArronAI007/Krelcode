@@ -253,6 +253,7 @@ class LocalStorageLifecycleReaper:
         cost_model: StorageCostModel | None = None,
         interval_seconds: float = 3600.0,
         reference_count_provider: Callable[[str], int] | None = None,
+        cost_ledger: object | None = None,
     ) -> None:
         self.registry = registry
         self.policy = policy or StorageLifecyclePolicy()
@@ -264,6 +265,7 @@ class LocalStorageLifecycleReaper:
         self.cost_model = cost_model or StorageCostModel()
         self.interval_seconds = max(1.0, float(interval_seconds))
         self.reference_count_provider = reference_count_provider
+        self.cost_ledger = cost_ledger
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
@@ -458,28 +460,34 @@ class LocalStorageLifecycleReaper:
         metadata: Mapping[str, object] | None = None,
     ) -> None:
         recorder = getattr(self.metrics_store, "record", None)
-        if not callable(recorder):
-            return
         estimate = self.cost_model.estimate(
             size_bytes=record.size_bytes,
             restore_required=event_type
             is StorageLifecycleEventType.RESTORED,
         )
-        try:
-            recorder(StorageLifecycleEvent(
-                event_type=event_type,
-                object_kind=record.object_kind,
-                object_id=record.object_id,
-                tenant_id=record.scope.tenant_id,
-                size_bytes=record.size_bytes,
-                cost=estimate.total,
-                metadata={
-                    "project_id": record.scope.project_id,
-                    **dict(metadata or {}),
-                },
-            ))
-        except Exception:
-            pass
+        lifecycle_event = StorageLifecycleEvent(
+            event_type=event_type,
+            object_kind=record.object_kind,
+            object_id=record.object_id,
+            tenant_id=record.scope.tenant_id,
+            size_bytes=record.size_bytes,
+            cost=estimate.total,
+            metadata={
+                "project_id": record.scope.project_id,
+                **dict(metadata or {}),
+            },
+        )
+        if callable(recorder):
+            try:
+                recorder(lifecycle_event)
+            except Exception:
+                pass
+        record_cost = getattr(self.cost_ledger, "record_storage_event", None)
+        if callable(record_cost):
+            try:
+                record_cost(lifecycle_event)
+            except Exception:
+                pass
 
 
 def _record_from_payload(payload: object) -> StorageLifecycleRecord | None:

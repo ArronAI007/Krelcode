@@ -28,6 +28,11 @@ from .environment_template_store import (
 from .dependency_delta_store import LocalDependencyDeltaStore
 from .data_plane import DataPlaneCatalogError, LocalDataPlaneCatalog
 from .state_objects import LocalStateObjectCatalog
+from .catalog_lifecycle import (
+    CatalogLifecyclePolicyResolver,
+    LocalCatalogLifecyclePlanner,
+)
+from .catalog_invalidation import LocalCatalogInvalidationStore
 from .project_semantics import LocalProjectSemanticGraph
 from .state_pointer_store import (
     LocalPartitionedStatePointerStore,
@@ -136,6 +141,9 @@ __all__ = [
     "LocalDataPlaneCatalog",
     "DataPlaneCatalogError",
     "LocalStateObjectCatalog",
+    "CatalogLifecyclePolicyResolver",
+    "LocalCatalogLifecyclePlanner",
+    "LocalCatalogInvalidationStore",
     "LocalProjectSemanticGraph",
     "LocalStatePointerStore",
     "LocalPartitionedStatePointerStore",

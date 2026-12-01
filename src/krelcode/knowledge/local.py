@@ -33,6 +33,7 @@ from krelcode.contracts.knowledge import (
     knowledge_document_state_object,
 )
 from krelcode.contracts.derived_view import DerivedViewWatermark
+from krelcode.contracts.cost_governance import CostDimensions
 from krelcode.contracts.derived_view import (
     EvidenceAuthorityKind,
     ReadConsistencyMode,
@@ -225,6 +226,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         embedding_model: SemanticEmbeddingPort | None = None,
         rrf_rank_constant: int = 60,
         view_runtime: object | None = None,
+        cost_ledger: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.home = (
@@ -244,6 +246,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         self.rrf_rank_constant = max(1, int(rrf_rank_constant))
         self.reranker = DeterministicKnowledgeReranker()
         self.view_runtime = view_runtime
+        self.cost_ledger = cost_ledger
         self._lock = threading.RLock()
         self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources(
             organization_root)
@@ -274,6 +277,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             issues: list[str] = []
             reused_chunks = 0
             rebuilt_chunks = 0
+            rebuilt_chunk_bytes = 0
             for source in self._sources:
                 previous_documents = previous_by_source.get(
                     source.source_id, ())
@@ -317,6 +321,10 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                     )
                     chunks.extend(built)
                     rebuilt_chunks += len(built)
+                    rebuilt_chunk_bytes += sum(
+                        len(chunk.content.encode("utf-8"))
+                        for chunk in built
+                    )
 
             document_tuple, deduped_documents = _deduplicate_documents(
                 tuple(documents))
@@ -395,6 +403,29 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                     view_id=f"knowledge:{self.workspace_root}",
                 ),
             )
+            record_index = getattr(
+                self.cost_ledger, "record_index_cost", None)
+            if callable(record_index):
+                manifest = (
+                    knowledge_document_state_object(document_tuple[0])
+                    if document_tuple else None
+                )
+                record_index(
+                    object_id=f"knowledge:{self.workspace_root}",
+                    source_bytes=sum(
+                        len(document.content.encode("utf-8"))
+                        for document in document_tuple
+                    ),
+                    rebuilt_bytes=rebuilt_chunk_bytes,
+                    rebuilt_items=rebuilt_chunks,
+                    dimensions=(
+                        None if manifest is not None else CostDimensions(
+                            project_id=str(self.workspace_root),
+                        )
+                    ),
+                    manifest=manifest,
+                    source_system="knowledge-runtime",
+                )
             finish_derived_job(
                 self.view_runtime,
                 runtime_job,

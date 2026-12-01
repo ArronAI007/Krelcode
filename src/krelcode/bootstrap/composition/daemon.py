@@ -51,6 +51,8 @@ from ...storage.environment_template_store import (
 from ...storage.dependency_delta_store import LocalDependencyDeltaStore
 from ...storage.data_plane import LocalDataPlaneCatalog
 from ...storage.state_objects import LocalStateObjectCatalog
+from ...storage.catalog_lifecycle import LocalCatalogLifecyclePlanner
+from ...observability.cost_governance import LocalCostLedger
 from ...storage.runtime_catalog import (
     register_existing_artifacts,
     register_existing_evidence,
@@ -544,6 +546,11 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "state-objects" / "catalog.json"
     )
+    agent_runtime.cost_ledger = LocalCostLedger(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "cost-ledger.jsonl",
+        catalog=state_object_catalog,
+    )
     for capability in (
         StorageCapabilities(
             backend="task_state_store",
@@ -645,7 +652,9 @@ async def build_daemon_agent_runtime(
         workspace_id=workspace_manifest.workspace_id,
     )
     loop.services.core.registry.register(AssetCatalogTool(
-        state_object_catalog))
+        state_object_catalog,
+        lifecycle_planner=LocalCatalogLifecyclePlanner(state_object_catalog),
+    ))
     state_pointer_store = LocalPartitionedStatePointerStore(
         runtime_state_path.with_suffix("")
     )
@@ -717,6 +726,7 @@ async def build_daemon_agent_runtime(
     )
     if knowledge_service is not None:
         knowledge_service.state_object_catalog = state_object_catalog
+        knowledge_service.cost_ledger = agent_runtime.cost_ledger
         refresh = getattr(knowledge_service, "refresh", None)
         if callable(refresh):
             refresh()
@@ -914,6 +924,7 @@ async def build_daemon_agent_runtime(
             "strong_reference_count",
             None,
         ),
+        cost_ledger=agent_runtime.cost_ledger,
     )
     agent_runtime.storage_lifecycle_registry = storage_lifecycle_registry
     agent_runtime.storage_lifecycle_reaper = storage_lifecycle_reaper

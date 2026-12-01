@@ -13,6 +13,7 @@ from typing import Mapping
 
 from ...contracts.catalog import MetadataVisibility, PolicyRef
 from ...contracts.state_objects import (
+    RebuildCostClass,
     StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
@@ -542,6 +543,10 @@ class LocalWorkspaceSharedCache:
             source_system="shared-cache",
             version=entry.version,
             digest=entry.digest,
+            size_bytes=entry.size_bytes,
+            rebuildable=True,
+            rebuild_cost_class=RebuildCostClass.CHEAP,
+            retention_rule_id="cache:content-addressed",
             status=StateObjectStatus.ACTIVE,
             consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
             physical_backend="shared_cache",
