@@ -10,7 +10,10 @@ from ..contracts.gateway import ProviderHealthPort
 
 @dataclass
 class _ProviderState:
-    failures: int = 0
+    consecutive_failures: int = 0
+    attempts: int = 0
+    successes: int = 0
+    total_latency_ms: float = 0.0
     unavailable_until: float = 0.0
 
 
@@ -36,9 +39,20 @@ class LocalProviderHealth(ProviderHealthPort):
                 return True
             return self._now() >= state.unavailable_until
 
-    def record_success(self, provider: str) -> None:
+    def record_success(
+        self,
+        provider: str,
+        *,
+        latency_ms: float = 0.0,
+    ) -> None:
         with self._lock:
-            self._states[str(provider or "").strip()] = _ProviderState()
+            state = self._states.setdefault(
+                str(provider or "").strip(), _ProviderState())
+            state.consecutive_failures = 0
+            state.attempts += 1
+            state.successes += 1
+            state.total_latency_ms += max(0.0, float(latency_ms))
+            state.unavailable_until = 0.0
 
     def record_failure(
         self,
@@ -48,10 +62,25 @@ class LocalProviderHealth(ProviderHealthPort):
         name = str(provider or "").strip()
         with self._lock:
             state = self._states.setdefault(name, _ProviderState())
-            state.failures += 1
-            if state.failures >= self.failure_threshold:
+            state.consecutive_failures += 1
+            state.attempts += 1
+            if state.consecutive_failures >= self.failure_threshold:
                 state.unavailable_until = (
                     self._now() + self.cooldown_seconds)
+
+    def routing_score(self, provider: str) -> tuple[float, float, float]:
+        name = str(provider or "").strip()
+        with self._lock:
+            state = self._states.get(name)
+            if state is None or state.attempts <= 0:
+                return (1.0, 0.0, 0.0)
+            success_rate = state.successes / state.attempts
+            latency = (
+                state.total_latency_ms / state.successes
+                if state.successes else 0.0
+            )
+            failures = float(state.attempts - state.successes)
+            return (success_rate, latency, failures)
 
     def _now(self) -> float:
         if callable(self._clock):

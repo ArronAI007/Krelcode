@@ -194,11 +194,14 @@ class GeminiProvider:
         supports_tools=True,
         supports_streaming=True,
         supports_evidence_channel=True,
+        supports_images=True,
+        supports_reasoning=True,
     )
     EXTRA_CONFIG_KEYS = ("prompt_cache",)
 
     DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
     DEFAULT_MODEL = "gemini-2.5-flash"
+    adapter_version = "gemini-generate-content/1"
 
     def __init__(
         self,

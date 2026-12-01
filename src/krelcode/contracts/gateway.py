@@ -42,6 +42,19 @@ class QuotaReservationStatus(str, Enum):
     UNKNOWN = "unknown"
 
 
+class QuotaReservationScope(str, Enum):
+    REQUEST = "request"
+    ATTEMPT = "attempt"
+
+
+class QuotaReservationDenied(Exception):
+    """Atomic request admission was refused by a quota implementation."""
+
+    def __init__(self, decision: GatewayDecision) -> None:
+        self.decision = decision
+        super().__init__(decision.reason or "quota request denied")
+
+
 @dataclass(frozen=True)
 class GatewayCorrelation:
     request_id: str
@@ -216,6 +229,7 @@ class LLMGatewayRequest:
     metadata: Mapping[str, object] = field(default_factory=dict)
     estimated_output_tokens: int = 0
     estimated_cost_usd: float = 0.0
+    required_capabilities: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model", str(self.model or "").strip())
@@ -234,6 +248,15 @@ class LLMGatewayRequest:
             self,
             "estimated_cost_usd",
             max(0.0, float(self.estimated_cost_usd)),
+        )
+        object.__setattr__(
+            self,
+            "required_capabilities",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.required_capabilities
+                if str(item).strip()
+            )),
         )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -441,6 +464,12 @@ class QuotaReservation:
     actual_tokens: int = 0
     actual_cost_usd: float = 0.0
     status: QuotaReservationStatus | str = QuotaReservationStatus.RESERVED
+    scope: QuotaReservationScope | str = QuotaReservationScope.ATTEMPT
+    parent_reservation_id: str = ""
+    attempt_id: str = ""
+    attempt_index: int = 0
+    provider: str = ""
+    model: str = ""
     started_at: float = 0.0
     settled_at: float = 0.0
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -454,6 +483,18 @@ class QuotaReservation:
         object.__setattr__(self, "layer", GatewayLayer(self.layer))
         object.__setattr__(
             self, "status", QuotaReservationStatus(self.status))
+        object.__setattr__(
+            self, "scope", QuotaReservationScope(self.scope))
+        for name in (
+            "parent_reservation_id",
+            "attempt_id",
+            "provider",
+            "model",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "attempt_index", max(0, int(self.attempt_index)))
         for name in ("estimated_tokens", "actual_tokens"):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -480,6 +521,46 @@ class ReservationQuotaPort(TenantQuotaPort, Protocol):
     ) -> QuotaReservation: ...
 
 
+class HierarchicalQuotaPort(ReservationQuotaPort, Protocol):
+    def begin_request(
+        self,
+        tenant_id: str,
+        *,
+        request_id: str,
+        task_id: str = "",
+        estimated_tokens: int = 0,
+        estimated_cost_usd: float = 0.0,
+    ) -> QuotaReservation: ...
+
+    def begin_attempt(
+        self,
+        parent_reservation_id: str,
+        tenant_id: str,
+        *,
+        attempt_id: str,
+        attempt_index: int,
+        task_id: str = "",
+        provider: str = "",
+        model: str = "",
+        estimated_tokens: int = 0,
+        estimated_cost_usd: float = 0.0,
+    ) -> GatewayDecision: ...
+
+    def settle_attempt(
+        self,
+        attempt_reservation_id: str,
+        *,
+        tokens: int | None = None,
+        cost_usd: float | None = None,
+        usage_known: bool = True,
+    ) -> QuotaReservation: ...
+
+    def settle_request(
+        self,
+        request_reservation_id: str,
+    ) -> QuotaReservation: ...
+
+
 @dataclass(frozen=True)
 class GatewayStreamMetrics:
     correlation: GatewayCorrelation
@@ -499,10 +580,13 @@ class GatewayStreamMetrics:
     emitted_before_error: bool = False
     error_type: str = ""
     reservation_id: str = ""
+    request_reservation_id: str = ""
+    attempt_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in (
             "provider", "model", "outcome", "error_type", "reservation_id",
+            "request_reservation_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -522,6 +606,15 @@ class GatewayStreamMetrics:
         for name in ("input_tokens", "output_tokens", "fallback_count"):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
+        object.__setattr__(
+            self,
+            "attempt_ids",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.attempt_ids
+                if str(item).strip()
+            )),
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -542,19 +635,120 @@ class GatewayStreamMetrics:
             "emitted_before_error": self.emitted_before_error,
             "error_type": self.error_type,
             "reservation_id": self.reservation_id,
+            "request_reservation_id": self.request_reservation_id,
+            "attempt_ids": list(self.attempt_ids),
+        }
+
+
+@dataclass(frozen=True)
+class GatewayAttemptMetrics:
+    correlation: GatewayCorrelation
+    request_reservation_id: str
+    attempt_id: str
+    attempt_index: int
+    requested_model: str
+    provider: str
+    model: str
+    adapter_version: str
+    usage_source: str
+    outcome: str
+    started_at: float
+    finished_at: float = 0.0
+    first_event_at: float = 0.0
+    first_token_at: float = 0.0
+    ttft_ms: float | None = None
+    max_stream_idle_ms: float = 0.0
+    total_duration_ms: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    emitted: bool = False
+    error_type: str = ""
+    attempt_reservation_id: str = ""
+    settlement_status: str = ""
+
+    def __post_init__(self) -> None:
+        for name in (
+            "request_reservation_id",
+            "attempt_id",
+            "requested_model",
+            "provider",
+            "model",
+            "adapter_version",
+            "usage_source",
+            "outcome",
+            "error_type",
+            "attempt_reservation_id",
+            "settlement_status",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "attempt_index", max(0, int(self.attempt_index)))
+        for name in (
+            "started_at",
+            "finished_at",
+            "first_event_at",
+            "first_token_at",
+            "max_stream_idle_ms",
+            "total_duration_ms",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        if self.ttft_ms is not None:
+            object.__setattr__(
+                self, "ttft_ms", max(0.0, float(self.ttft_ms)))
+        for name in ("input_tokens", "output_tokens"):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        object.__setattr__(self, "emitted", bool(self.emitted))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "correlation": self.correlation.to_dict(),
+            "request_reservation_id": self.request_reservation_id,
+            "attempt_id": self.attempt_id,
+            "attempt_index": self.attempt_index,
+            "requested_model": self.requested_model,
+            "provider": self.provider,
+            "model": self.model,
+            "adapter_version": self.adapter_version,
+            "usage_source": self.usage_source,
+            "outcome": self.outcome,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "first_event_at": self.first_event_at,
+            "first_token_at": self.first_token_at,
+            "ttft_ms": self.ttft_ms,
+            "max_stream_idle_ms": self.max_stream_idle_ms,
+            "total_duration_ms": self.total_duration_ms,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "emitted": self.emitted,
+            "error_type": self.error_type,
+            "attempt_reservation_id": self.attempt_reservation_id,
+            "settlement_status": self.settlement_status,
         }
 
 
 class GatewayMetricsPort(Protocol):
     def record_stream(self, metrics: GatewayStreamMetrics) -> None: ...
 
+    def record_attempt(self, metrics: GatewayAttemptMetrics) -> None: ...
+
 
 class ProviderHealthPort(Protocol):
     def is_available(self, provider: str) -> bool: ...
 
-    def record_success(self, provider: str) -> None: ...
+    def record_success(
+        self,
+        provider: str,
+        *,
+        latency_ms: float = 0.0,
+    ) -> None: ...
 
     def record_failure(self, provider: str, error: BaseException) -> None: ...
+
+    def routing_score(self, provider: str) -> tuple[float, float, float]: ...
 
 
 class GatewayAuditPort(Protocol):
@@ -588,6 +782,7 @@ __all__ = [
     "AgentGatewayRequest",
     "AgentGatewayResult",
     "GatewayAuditPort",
+    "GatewayAttemptMetrics",
     "GatewayCorrelation",
     "GatewayContext",
     "GatewayDependencyMode",
@@ -596,6 +791,7 @@ __all__ = [
     "GatewayMetricsPort",
     "GatewayPorts",
     "GatewayStreamMetrics",
+    "HierarchicalQuotaPort",
     "LLMGatewayPort",
     "LLMGatewayRequest",
     "LLMGatewayRoute",
@@ -604,6 +800,8 @@ __all__ = [
     "MCPGatewayResult",
     "ProviderHealthPort",
     "QuotaReservation",
+    "QuotaReservationDenied",
+    "QuotaReservationScope",
     "QuotaReservationStatus",
     "ReservationQuotaPort",
     "TenantQuota",

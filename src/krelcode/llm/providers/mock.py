@@ -24,10 +24,12 @@ ScriptItem = Union[str, Message]
 
 class MockProvider:
     name = "mock"
+    adapter_version = "mock/1"
     capabilities = ProviderCapabilities(
         supports_tools=True,
         supports_streaming=True,
         supports_evidence_channel=True,
+        supports_images=True,
     )
     # mock 不接收 model/api_key/base_url/timeout/generation 等标准 wire 配置
     STANDARD_CONFIG = False

@@ -16,7 +16,7 @@ from ..contracts.gateway import (
     TenantQuotaPort,
 )
 from ..core.tokens import estimate_text_tokens
-from ..core.messages import Message
+from ..core.messages import ImageBlock, Message
 from ..llm.base import (
     EvidenceChannel,
     LLMEvent,
@@ -33,6 +33,26 @@ from ..llm.base import (
 
 
 RequestPolicy = Callable[[LLMGatewayRequest], tuple[bool, str]]
+
+_COST_CLASS_ORDER = {
+    "free": 0,
+    "economy": 1,
+    "low": 1,
+    "standard": 2,
+    "premium": 3,
+    "frontier": 4,
+}
+_CAPABILITY_ALIASES = {
+    "image": "images",
+    "vision": "images",
+    "image_input": "images",
+    "tool": "tools",
+    "tool_calls": "tools",
+    "thinking": "reasoning",
+    "reasoning_content": "reasoning",
+    "prompt_cache": "cache",
+    "caching": "cache",
+}
 
 
 class PreparedProvider(Protocol):
@@ -124,45 +144,238 @@ def eligible_candidates(
     *,
     providers: Mapping[str, LLMProvider],
     health: ProviderHealthPort | None,
+    messages: Sequence[Message] = (),
+    tools: Optional[Sequence[ToolSpec]] = None,
+    evidence: Optional[EvidenceChannel] = None,
 ) -> tuple[str, ...]:
-    output: list[str] = []
+    output: list[tuple[int, str, int, float, float, float]] = []
     estimated_tokens = (
         request.estimated_input_tokens + request.estimated_output_tokens)
-    for name in (route.provider_name, *route.fallback_providers):
+    required_tags = request_capabilities(
+        request,
+        messages=messages,
+        tools=tools,
+        evidence=evidence,
+    )
+    for order, name in enumerate(
+        (route.provider_name, *route.fallback_providers)
+    ):
         provider = providers.get(name)
         if provider is None:
             continue
         if health is not None and not health.is_available(name):
             continue
-        model = (
-            request.model
-            if request.provider
-            else str(getattr(provider, "model", request.model))
-        )
-        required_tags = string_values(
-            request.context.metadata.get(
-                "required_provider_capabilities"))
+        model = candidate_model(provider, request)
         region = str(
             request.context.metadata.get("provider_region") or "")
-        supports = getattr(provider.capabilities, "supports_request", None)
-        if callable(supports):
+        if not provider_supports_request(
+            provider,
+            request,
+            model=model,
+            estimated_tokens=estimated_tokens,
+            required_tags=required_tags,
+            region=region,
+            messages=messages,
+            tools=tools,
+            evidence=evidence,
+        ):
+            continue
+        cost_order = cost_class_order(
+            str(getattr(
+                provider.capabilities, "cost_class", "standard")))
+        historical = _routing_score(health, name)
+        output.append((
+            order,
+            name,
+            cost_order,
+            -historical[0],
+            historical[1],
+            historical[2],
+        ))
+    output.sort(key=lambda item: item[2:])
+    return tuple(item[1] for item in output)
+
+
+def request_capabilities(
+    request: LLMGatewayRequest,
+    *,
+    messages: Sequence[Message] = (),
+    tools: Optional[Sequence[ToolSpec]] = None,
+    evidence: Optional[EvidenceChannel] = None,
+) -> tuple[str, ...]:
+    values = (
+        *request.required_capabilities,
+        *string_values(request.metadata.get(
+            "required_provider_capabilities")),
+        *string_values(request.context.metadata.get(
+            "required_provider_capabilities")),
+    )
+    capabilities = {
+        _CAPABILITY_ALIASES.get(item.strip().lower(), item.strip().lower())
+        for item in values
+        if item.strip()
+    }
+    if tools:
+        capabilities.add("tools")
+    capabilities.add("streaming")
+    if any(_has_images(message) for message in messages):
+        capabilities.add("images")
+    if evidence is not None and evidence.enabled:
+        capabilities.add("evidence")
+    for source in (request.metadata, request.context.metadata):
+        if _truthy_any(
+            source,
+            "reasoning",
+            "enable_reasoning",
+            "thinking",
+            "enable_thinking",
+        ):
+            capabilities.add("reasoning")
+        if _truthy_any(
+            source,
+            "prompt_cache",
+            "cache",
+            "enable_cache",
+        ):
+            capabilities.add("cache")
+    return tuple(sorted(capabilities))
+
+
+def provider_supports_request(
+    provider: LLMProvider,
+    request: LLMGatewayRequest,
+    *,
+    model: str,
+    estimated_tokens: int,
+    required_tags: Sequence[str],
+    region: str,
+    messages: Sequence[Message] = (),
+    tools: Optional[Sequence[ToolSpec]] = None,
+    evidence: Optional[EvidenceChannel] = None,
+) -> bool:
+    capabilities = provider.capabilities
+    supports = getattr(capabilities, "supports_request", None)
+    if callable(supports):
+        try:
             if not supports(
                 model=model,
                 estimated_tokens=estimated_tokens,
-                required_tags=required_tags,
+                required_tags=(),
                 region=region,
             ):
-                continue
-        elif (
-            required_tags
-            and not set(required_tags).issubset(
-                string_values(getattr(
-                    provider.capabilities, "capability_tags", ()))
-            )
+                return False
+        except TypeError:
+            return False
+    tags = set(required_tags)
+    tag_capabilities = set(string_values(
+        getattr(capabilities, "capability_tags", ())))
+    for capability in tags:
+        supported = {
+            "tools": bool(getattr(
+                capabilities, "supports_tools", False)),
+            "streaming": bool(getattr(
+                capabilities, "supports_streaming", False)),
+            "images": (
+                bool(getattr(capabilities, "supports_images", False))
+                or "images" in tag_capabilities
+                or "vision" in tag_capabilities
+            ),
+            "reasoning": (
+                bool(getattr(
+                    capabilities, "supports_reasoning", False))
+                or "reasoning" in tag_capabilities
+                or "thinking" in tag_capabilities
+            ),
+            "cache": (
+                bool(getattr(
+                    capabilities, "supports_prompt_cache", False))
+                or "cache" in tag_capabilities
+                or "prompt_cache" in tag_capabilities
+            ),
+            "evidence": (
+                not (evidence is not None and evidence.enabled)
+                or bool(getattr(
+                    capabilities, "supports_evidence_channel", False))
+            ),
+        }.get(capability, capability in tag_capabilities)
+        if not supported:
+            return False
+    return True
+
+
+def candidate_model(provider: LLMProvider, request: LLMGatewayRequest) -> str:
+    if request.provider:
+        return (
+            request.model
+            or str(getattr(provider, "model", "") or "")
+        )
+    return str(
+        getattr(provider, "model", "")
+        or request.model
+        or ""
+    )
+
+
+def adapter_version(provider: object) -> str:
+    value = str(
+        getattr(provider, "adapter_version", "")
+        or getattr(provider, "wire_version", "")
+        or ""
+    ).strip()
+    if value:
+        return value
+    try:
+        from .. import __version__
+    except ImportError:
+        return "unversioned"
+    return f"krelcode/{__version__}"
+
+
+def cost_class_order(value: str) -> int:
+    normalized = str(value or "standard").strip().lower()
+    return _COST_CLASS_ORDER.get(normalized, _COST_CLASS_ORDER["standard"])
+
+
+def _routing_score(
+    health: ProviderHealthPort | None,
+    provider: str,
+) -> tuple[float, float, float]:
+    if health is None:
+        return (0.0, 0.0, 0.0)
+    score = getattr(health, "routing_score", None)
+    if not callable(score):
+        return (0.0, 0.0, 0.0)
+    try:
+        values = tuple(float(item) for item in score(provider))
+    except (TypeError, ValueError):
+        return (0.0, 0.0, 0.0)
+    if len(values) != 3:
+        return (0.0, 0.0, 0.0)
+    return values
+
+
+def _has_images(message: Message) -> bool:
+    if message.images:
+        return True
+    return any(
+        isinstance(block, ImageBlock)
+        for block in (message.tool_blocks or ())
+    )
+
+
+def _truthy_any(source: Mapping[str, object], *keys: str) -> bool:
+    for key in keys:
+        value = source.get(key)
+        if isinstance(value, bool) and value:
+            return True
+        if isinstance(value, str) and value.strip().lower() not in (
+            "", "0", "false", "off", "none", "disabled"
         ):
-            continue
-        output.append(name)
-    return tuple(dict.fromkeys(output))
+            return True
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if value > 0:
+                return True
+    return False
 
 
 async def with_idle_timeout(
@@ -260,13 +473,18 @@ def string_values(value: object) -> tuple[str, ...]:
 __all__ = [
     "PreparedProvider",
     "RequestPolicy",
+    "adapter_version",
+    "candidate_model",
+    "cost_class_order",
     "eligible_candidates",
     "estimate_input_tokens",
     "estimated_output_tokens",
     "fallback_names",
     "is_first_token",
     "prepare_provider",
+    "provider_supports_request",
     "release_quota",
+    "request_capabilities",
     "settle_quota",
     "string_values",
     "ttft_ms",

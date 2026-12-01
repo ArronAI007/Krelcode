@@ -417,6 +417,8 @@ class ProviderCapabilities:
     supports_tools: bool = True
     supports_streaming: bool = True
     supports_evidence_channel: bool = False
+    supports_images: bool = False
+    supports_reasoning: bool = False
     context_window_tokens: int = 0
     supported_models: Tuple[str, ...] = ()
     capability_tags: Tuple[str, ...] = ()

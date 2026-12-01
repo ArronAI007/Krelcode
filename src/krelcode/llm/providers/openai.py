@@ -182,6 +182,8 @@ class OpenAIProvider:
         supports_tools=True,
         supports_streaming=True,
         supports_evidence_channel=True,
+        supports_images=True,
+        supports_reasoning=True,
         cache=CacheCapabilities(
             modes=(CACHE_MODE_IMPLICIT,),
             preferred_mode=CACHE_MODE_IMPLICIT,
@@ -191,6 +193,7 @@ class OpenAIProvider:
 
     DEFAULT_BASE_URL = "https://api.openai.com/v1"
     DEFAULT_MODEL = "gpt-4o-mini"
+    adapter_version = "openai-compatible/1"
     EXTRA_CONFIG_KEYS = ("prompt_cache",)
 
     def __init__(

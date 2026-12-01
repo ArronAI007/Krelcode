@@ -372,6 +372,8 @@ class AnthropicProvider:
         supports_tools=True,
         supports_streaming=True,
         supports_evidence_channel=True,
+        supports_images=True,
+        supports_reasoning=True,
         cache=CacheCapabilities(
             modes=(CACHE_MODE_EXPLICIT,),
             preferred_mode=CACHE_MODE_EXPLICIT,
@@ -388,6 +390,7 @@ class AnthropicProvider:
     DEFAULT_BASE_URL = "https://api.anthropic.com"
     DEFAULT_MODEL = "claude-sonnet-4-5"
     DEFAULT_MAX_TOKENS = 4096
+    adapter_version = "anthropic-messages/2023-06-01"
 
     def __init__(
         self,

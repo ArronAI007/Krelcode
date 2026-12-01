@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from typing import Mapping
 
-from ..contracts.gateway import GatewayMetricsPort, GatewayStreamMetrics
+from ..contracts.gateway import (
+    GatewayAttemptMetrics,
+    GatewayMetricsPort,
+    GatewayStreamMetrics,
+)
 
 
 class NullGatewayMetrics(GatewayMetricsPort):
     def record_stream(self, metrics: GatewayStreamMetrics) -> None:
+        return None
+
+    def record_attempt(self, metrics: GatewayAttemptMetrics) -> None:
         return None
 
 
@@ -16,11 +23,17 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
     def __init__(self, limit: int = 10_000) -> None:
         self.limit = max(1, int(limit))
         self.records: list[GatewayStreamMetrics] = []
+        self.attempts: list[GatewayAttemptMetrics] = []
 
     def record_stream(self, metrics: GatewayStreamMetrics) -> None:
         self.records.append(metrics)
         if len(self.records) > self.limit:
             del self.records[:len(self.records) - self.limit]
+
+    def record_attempt(self, metrics: GatewayAttemptMetrics) -> None:
+        self.attempts.append(metrics)
+        if len(self.attempts) > self.limit:
+            del self.attempts[:len(self.attempts) - self.limit]
 
     def summary(self) -> Mapping[str, object]:
         completed = [
@@ -31,6 +44,38 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             item.ttft_ms for item in completed
             if item.ttft_ms is not None
         ]
+        attempt_ttfts = [
+            item.ttft_ms for item in self.attempts
+            if item.outcome == "completed" and item.ttft_ms is not None
+        ]
+        by_provider: dict[str, dict[str, int | float | None]] = {}
+        for item in self.attempts:
+            provider = by_provider.setdefault(
+                item.provider,
+                {
+                    "attempts": 0,
+                    "errors": 0,
+                    "average_ttft_ms": None,
+                    "_ttft_total": 0.0,
+                    "_ttft_count": 0,
+                },
+            )
+            provider["attempts"] = int(provider["attempts"] or 0) + 1
+            if item.outcome != "completed":
+                provider["errors"] = int(provider["errors"] or 0) + 1
+            if item.ttft_ms is not None:
+                provider["_ttft_total"] = (
+                    float(provider["_ttft_total"] or 0.0)
+                    + item.ttft_ms
+                )
+                provider["_ttft_count"] = (
+                    int(provider["_ttft_count"] or 0) + 1
+                )
+        for provider in by_provider.values():
+            count = int(provider.pop("_ttft_count") or 0)
+            total = float(provider.pop("_ttft_total") or 0.0)
+            provider["average_ttft_ms"] = (
+                round(total / count, 3) if count else None)
         return {
             "requests": len(self.records),
             "completed": len(completed),
@@ -44,6 +89,20 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             ),
             "fallbacks": sum(
                 item.fallback_count for item in self.records),
+            "attempts": len(self.attempts),
+            "attempt_errors": sum(
+                1 for item in self.attempts if item.outcome != "completed"),
+            "attempt_average_ttft_ms": (
+                round(sum(attempt_ttfts) / len(attempt_ttfts), 3)
+                if attempt_ttfts else None
+            ),
+            "usage_unknown": sum(
+                1 for item in self.attempts
+                if item.usage_source != "provider"),
+            "settlement_errors": sum(
+                1 for item in self.attempts
+                if item.settlement_status == "settlement_error"),
+            "by_provider": by_provider,
         }
 
 

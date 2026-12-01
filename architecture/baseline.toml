@@ -31,14 +31,15 @@ max_unlisted_lines = 800
 "benchmarks/behavior_runner.py" = 1278
 "benchmarks/behavior_models.py" = 920
 "contracts/evaluation_control.py" = 854
-"contracts/__init__.py" = 1203
+"contracts/__init__.py" = 1211
+"contracts/gateway.py" = 809
 "contracts/state_objects.py" = 1237
 "contracts/knowledge.py" = 840
 "contracts/runtime.py" = 1254
 "contracts/task_lifecycle.py" = 1059
 "contracts/workspace_runtime.py" = 889
 "enterprise/auth.py" = 847
-"llm/base.py" = 867
+"llm/base.py" = 869
 "safety/sandbox_audit.py" = 899
 "safety/sandbox.py" = 833
 "runtime/execution/task_runtime.py" = 3546
@@ -56,6 +57,7 @@ max_unlisted_lines = 800
 "tools/code_graph.py" = 818
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 919
+"gateway/llm.py" = 1385
 
 [loop_dynamic_access]
 limits = {}
