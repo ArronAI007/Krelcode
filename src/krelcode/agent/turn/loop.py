@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from itertools import count
 from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Protocol, Sequence, cast
@@ -87,6 +86,8 @@ from krelcode.agent.turn.runtime_ports import (
 )
 from krelcode.agent.turn.runtime_state import AgentRuntimeState, RuntimeStateHost
 from krelcode.agent.turn.runtime_composition import build_agent_services
+from krelcode.agent.turn.runtime_services import MediaMemoryServicePort
+from krelcode.agent.turn.media_turn import ingest_user_images
 from krelcode.agent.context.working_context import WorkingContextSnapshot, WorkingContextStore
 from krelcode.agent.context.working_context_source import WorkingContextSource
 from krelcode.agent.turn.workflows import TaskWorkflowSelection, select_task_workflow
@@ -148,6 +149,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         reminder_catalog: Optional[ReminderCatalog] = None,
         execution_runtime: Optional[ExecutionRuntimePort] = None,
         artifact_store: Optional[ArtifactStorePort] = None,
+        media_memory: Optional[MediaMemoryServicePort] = None,
         external_events: Optional[ExternalEventPort] = None,
         middleware_pipeline: Optional[LoopMiddlewarePort] = None,
         verification_ports: Optional[Mapping[VerificationLevel | str, VerifierPort]] = None,
@@ -183,6 +185,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             execution_runtime=execution_runtime,
             artifact_store=artifact_store,
         )
+        self.services.session.media_memory = media_memory
 
         # Non-service executor dependencies remain explicit attributes.
         self.max_steps = max_steps
@@ -228,6 +231,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             user_input_port=self.services.core.user_input_port,
             step_gate=self.step_gate,
             artifact_store=artifact_store,
+            media_memory=media_memory,
             middleware_pipeline=self.middleware_pipeline,
             verification_ports=self.verification_ports,
             today_provider=today_provider,
@@ -253,7 +257,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
 
     async def _emit(self, event: AgentEvent) -> None:
         await self.services.core.bus.emit(event)
-
     def reset(self) -> None:
         """Clear history while preserving the system prompt."""
         self.history = (
@@ -267,7 +270,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.last_reminder_selection = None
         self.context_coordinator.reset()
         self.services.context.working_context.clear()
-
     def rebuild_working_context(self) -> WorkingContextSnapshot:
         """Rebuild session-scoped working facts after resume/fork/rewind."""
         snapshot = self.services.context.working_context.rebuild_from_history(
@@ -275,10 +277,8 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         if self.services.context.manager is not None:
             self.services.context.manager.rebuild_state(self.history)
         return snapshot
-
     async def refresh_workspace_context(self) -> WorkspaceContext:
         return await self.context_coordinator.refresh_workspace_context()
-
     def sync_context_attachments(
         self,
         *,
@@ -295,10 +295,8 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             include_contract=include_contract,
             include_reminders=include_reminders,
         )
-
     def _sync_mode_permission_contract(self) -> None:
         self.context_coordinator.sync_mode_permission_contract()
-
     def _sync_catalog_attachment(
         self,
         kind: ContextAttachmentKind,
@@ -423,6 +421,17 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         # ``previous_context_snapshot`` so /context cache can compare stable
         # prefixes across turn boundaries as well as across tool steps.
         self.history.append(Message.user(user_input, images=images or None))
+        media_error = await ingest_user_images(
+            self.dependencies.media_memory,
+            images or (),
+            user_input=user_input,
+            task_id=self.current_task_id,
+            turn_id=self._current_turn_id,
+            tool_context=self._turn_tool_context,
+        )
+        if media_error:
+            await self._emit(ErrorOccurred(
+                media_error, "media_memory.ingest_user_image"))
         self._failure_counts, self._token_total = {}, 0
         max_steps, token_budget = effective_turn_limits(self.application_request, self.max_steps, self.token_budget)
         self._turn_intent = infer_turn_intent(

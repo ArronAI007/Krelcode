@@ -35,6 +35,7 @@ from krelcode.agent.turn.runtime_ports import (
     ToolMicrocompactorPort,
     WorkingContextPort,
 )
+from krelcode.agent.turn.runtime_services import MediaMemoryServicePort
 
 
 @dataclass
@@ -67,6 +68,7 @@ class AgentDependencies:
     max_steps: int = 64
     token_budget: Optional[int] = None
     artifact_store: Optional[ArtifactStorePort] = None
+    media_memory: Optional[MediaMemoryServicePort] = None
     middleware_pipeline: Optional[LoopMiddlewarePort] = None
     verification_ports: Mapping[VerificationLevel | str, VerifierPort] = field(
         default_factory=dict)

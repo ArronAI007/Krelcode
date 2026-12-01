@@ -234,6 +234,26 @@ def render_memory_evidence_set(
         if how_to_apply:
             lines.append(
                 f"how_to_apply: {html.escape(how_to_apply, quote=False)}")
+        entry_metadata = record.metadata.get("entry_metadata")
+        if isinstance(entry_metadata, Mapping) and entry_metadata.get(
+            "media_memory"
+        ):
+            for key, label in (
+                ("modality", "modality"),
+                ("artifact_id", "artifact"),
+                ("media_type", "media_type"),
+                ("source_kind", "media_source"),
+                ("git_revision", "git_revision"),
+                ("file_refs", "media_files"),
+                ("symbol_refs", "media_symbols"),
+                ("keyframe_artifact_ids", "keyframes"),
+            ):
+                value = entry_metadata.get(key)
+                if isinstance(value, (list, tuple)):
+                    value = ", ".join(str(item) for item in value)
+                if value:
+                    lines.append(
+                        f"{label}: {html.escape(str(value), quote=False)}")
         lines.extend(("", html.escape(record.content, quote=False)))
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)

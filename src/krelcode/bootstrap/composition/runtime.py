@@ -54,6 +54,7 @@ from krelcode.llm.base import LLMProvider
 from krelcode.output_styles import OutputStyleConfig, OutputStyleManager
 from krelcode.safety.policy import Approver
 from krelcode.session.compact_checkpoint import CompactCheckpointStore
+from krelcode.session.media_memory import MediaMemoryService
 from krelcode.session.memory import sync_memory_fragment
 from krelcode.session.memory_candidates import AutoMemoryCoordinator
 from krelcode.session.memory_dream import (
@@ -135,6 +136,11 @@ async def build_loop(
     prompt_calibrations = foundation.prompt_calibrations
     prompt_profile_resolution = foundation.prompt_profile_resolution
     memory_store = foundation.memory_store
+    media_memory = MediaMemoryService(
+        artifact_store,
+        memory_store,
+        workspace_root=workspace_root,
+    )
     raw_knowledge_config = config.get("knowledge")
     knowledge_config: Dict[str, Any] = (
         dict(raw_knowledge_config)
@@ -206,6 +212,7 @@ async def build_loop(
         browser_runtime=browser_runtime,
         notebook_options=notebook_options,
         migration_options=migration_options,
+        media_memory=media_memory,
     )
     if knowledge_base is not None and any(
             stat.documents for stat in knowledge_base.stats()):
@@ -224,6 +231,7 @@ async def build_loop(
                 browser_runtime=browser_runtime,
                 notebook_options=notebook_options,
                 migration_options=migration_options,
+                media_memory=media_memory,
             )
             + skill_tools
             + (
@@ -445,6 +453,7 @@ async def build_loop(
         compact_checkpoint_store=compact_checkpoint_store,
         knowledge=knowledge_base,
         artifact_store=artifact_store,
+        media_memory=media_memory,
         external_events=external_event_broker,
     )
     loop.services.core.workspace_store = workspace_store

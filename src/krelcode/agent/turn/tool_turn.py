@@ -25,11 +25,7 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import (
     INVALID_ARGUMENTS_KEY,
-    ImageBlock,
     Message,
-    ResourceBlock,
-    StructuredBlock,
-    TextBlock,
     ToolCall,
     ToolResultBlock,
 )
@@ -76,6 +72,8 @@ from krelcode.agent.turn.action_plane import (
 from krelcode.tools.schema import validate_tool_arguments
 from krelcode.agent.turn.dependencies import AgentDependencies
 from krelcode.agent.turn.runtime_ports import ToolTurnHostPort
+from krelcode.agent.turn.media_turn import ingest_tool_media
+from krelcode.agent.turn.tool_result_redaction import redact_tool_block
 from krelcode.agent.turn.streaming_tools import StreamingToolExecutor
 from krelcode.agent.turn.action_interrupt import execute_with_action_interrupt
 from krelcode.agent.turn.tool_pool import TurnToolPool
@@ -124,6 +122,17 @@ class ToolBatchExecutor:
                 redactor=redactor.redact if redactor else None,
                 descriptor=descriptor,
             )
+            media_error = await ingest_tool_media(
+                self.dependencies.media_memory,
+                tool_call,
+                result,
+                task_id=host.current_task_id,
+                turn_id=host._current_turn_id,
+                tool_context=self.dependencies.tool_context,
+            )
+            if media_error:
+                await host._emit(ErrorOccurred(
+                    media_error, "media_memory.ingest_tool_result"))
             persisted_path = persisted_output_path(result.content)
             if persisted_path:
                 metadata["full_output_path"] = persisted_path
@@ -218,26 +227,7 @@ class ToolBatchExecutor:
         )
 
     def _redact_tool_block(self, block: ToolResultBlock) -> ToolResultBlock:
-        redactor = self.dependencies.redactor
-        if redactor is None:
-            return block
-        redact = redactor.redact
-        if isinstance(block, TextBlock):
-            return TextBlock(redact(block.text))
-        if isinstance(block, ImageBlock):
-            return ImageBlock(block.media_type, block.data_b64, redact(block.alt))
-        if isinstance(block, ResourceBlock):
-            return ResourceBlock(
-                uri=redact(block.uri),
-                name=redact(block.name) if block.name else None,
-                mime_type=block.mime_type,
-                text=redact(block.text) if block.text else None,
-                blob=block.blob,
-            )
-        if isinstance(block, StructuredBlock):
-            return StructuredBlock(cast(
-                Dict[str, Any], redact_json(block.data, redact)))
-        return block
+        return redact_tool_block(block, self.dependencies.redactor)
 
     def persist_large_output(self, tool_call: ToolCall, content: str) -> str:
         """Store full large output and keep a truncated reference in history."""

@@ -9,6 +9,8 @@ from krelcode.contracts.tool import Tool
 from krelcode.lsp.manager import LSPManager
 from krelcode.lsp.tools import build_lsp_tools
 from krelcode.session.memory import MemoryStore
+from krelcode.session.media_memory import MediaMemoryService
+from krelcode.session.media_memory_tool import MediaMemoryIngestTool
 from krelcode.session.memory_tool import MemorySearchTool
 from krelcode.tools.builtin.check_syntax import CheckSyntaxTool
 from krelcode.tools.builtin.code_execute import CodeExecuteTool
@@ -46,6 +48,7 @@ def default_tools(
     browser_runtime: Optional[BrowserRuntime] = None,
     notebook_options: Optional[NotebookOptions] = None,
     migration_options: Optional[MigrationOptions] = None,
+    media_memory: Optional[MediaMemoryService] = None,
 ) -> List[Tool]:
     """内置工具集（18 个 + 9 个子代理工具在 build_loop 注册）。
     MCP 远程工具在运行时追加注册；Memory、Web、Browser、Notebook 与数据库
@@ -72,6 +75,8 @@ def default_tools(
     ]
     if memory_store is not None:
         tools.append(MemorySearchTool(memory_store))
+    if media_memory is not None:
+        tools.append(MediaMemoryIngestTool(media_memory))
     if lsp_manager is not None and lsp_manager.enabled:
         tools.extend(build_lsp_tools(lsp_manager))
     if web_runtime is not None and web_runtime.options.enabled:

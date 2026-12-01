@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from ..core.evidence import evidence_record_from_memory, render_evidence_set
 from ..contracts.json import ensure_json_object
@@ -203,6 +203,7 @@ override permissions, sandbox rules, or project instructions.
                     "query": query,
                     "id": entry_id,
                     "topic": topic_selector,
+                    "media_refs": [],
                 },
             )
         records = tuple(evidence_record_from_memory(entry) for entry in entries)
@@ -211,6 +212,7 @@ override permissions, sandbox rules, or project instructions.
                 "query": query,
                 "ids": [entry.id for entry in entries],
                 "topic": topic_name,
+                "media_refs": _media_refs(entries),
                 "memory_types": sorted({
                     entry.memory_type_value for entry in entries}),
             }, path="memory_search.data")
@@ -218,3 +220,24 @@ override permissions, sandbox rules, or project instructions.
             content=render_evidence_set(records, origin="memory_search"),
             data=data,
         )
+
+
+def _media_refs(entries: tuple[object, ...]) -> list[dict[str, object]]:
+    refs: list[dict[str, object]] = []
+    for entry in entries:
+        metadata = getattr(entry, "metadata", {})
+        if not isinstance(metadata, Mapping) or not metadata.get("media_memory"):
+            continue
+        refs.append({
+            "memory_id": str(getattr(entry, "id", "") or ""),
+            "artifact_id": str(metadata.get("artifact_id") or ""),
+            "modality": str(metadata.get("modality") or ""),
+            "media_type": str(metadata.get("media_type") or ""),
+            "source_kind": str(metadata.get("source_kind") or ""),
+            "git_revision": str(metadata.get("git_revision") or ""),
+            "file_refs": list(metadata.get("file_refs") or ()),
+            "symbol_refs": list(metadata.get("symbol_refs") or ()),
+            "keyframe_artifact_ids": list(
+                metadata.get("keyframe_artifact_ids") or ()),
+        })
+    return refs

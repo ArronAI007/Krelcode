@@ -51,8 +51,9 @@ if TYPE_CHECKING:
     from krelcode.core.redact import SecretRedactor
     from krelcode.contracts.service_ports import EnterprisePolicyPort, PrincipalPort
     from krelcode.contracts.knowledge import KnowledgeServicePort
-    from krelcode.contracts.tool import RuntimeSnapshot, ToolContext
+    from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult
     from krelcode.contracts.artifact import ArtifactStorePort
+    from krelcode.core.messages import ImageRef
     from krelcode.contracts.workspace import WorkspaceStorePort
     from krelcode.contracts.governance import ControlPlanePort
     from krelcode.contracts.tool_execution import ExecutionRuntimePort
@@ -88,6 +89,37 @@ class MemoryServicePort(Protocol):
         *,
         limit: int = 8,
     ) -> Sequence[MemoryEntryServicePort]: ...
+
+
+class MediaMemoryServicePort(Protocol):
+    """Artifact-backed media ingestion used at turn/tool boundaries."""
+
+    def ingest_image_refs(
+        self,
+        images: Sequence["ImageRef"],
+        *,
+        related_text: str = "",
+        task_id: str = "",
+        turn_id: str = "",
+        session_id: str = "",
+        project_id: str = "",
+        tenant_id: str = "",
+        principal_id: str = "",
+    ) -> tuple[object, ...]: ...
+
+    def ingest_tool_result(
+        self,
+        result: "ToolResult",
+        *,
+        tool_name: str = "",
+        task_id: str = "",
+        turn_id: str = "",
+        tool_call_id: str = "",
+        session_id: str = "",
+        project_id: str = "",
+        tenant_id: str = "",
+        principal_id: str = "",
+    ) -> tuple[object, ...]: ...
 
 
 class SessionRecorderPort(Protocol):
@@ -379,6 +411,7 @@ class SessionRuntimeServices:
     """Session persistence and authorization services."""
 
     memory: Optional[MemoryServicePort] = None
+    media_memory: Optional[MediaMemoryServicePort] = None
     recorder: Optional[SessionRecorderPort] = None
     principal: Optional["PrincipalPort"] = None
     enterprise_policy: Optional["EnterprisePolicyPort"] = None
@@ -411,6 +444,7 @@ __all__ = [
     "MCPServicePort",
     "MemoryEntryServicePort",
     "MemoryServicePort",
+    "MediaMemoryServicePort",
     "PluginServicePort",
     "RuntimeServiceBinderPort",
     "OutputStyleEntryServicePort",
