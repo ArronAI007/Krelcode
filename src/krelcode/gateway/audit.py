@@ -15,6 +15,10 @@ from krelcode.contracts.gateway import (
 )
 
 
+class GatewayAuditUnavailable(RuntimeError):
+    """A strict gateway could not persist an admission decision."""
+
+
 @dataclass(frozen=True)
 class GatewayAuditRecord:
     layer: GatewayLayer
@@ -107,9 +111,11 @@ class EventLogGatewayAudit(GatewayAuditPort):
         event_log: EventLogPort,
         *,
         fallback: Optional[GatewayAuditPort] = None,
+        fail_closed: bool = False,
     ) -> None:
         self.event_log = event_log
         self.fallback = fallback
+        self.fail_closed = bool(fail_closed)
 
     @property
     def available(self) -> bool:
@@ -154,6 +160,9 @@ class EventLogGatewayAudit(GatewayAuditPort):
                     metadata,
                     correlation=correlation,
                 )
+            elif self.fail_closed:
+                raise GatewayAuditUnavailable(
+                    "gateway audit event log append failed")
 
 
 class CompositeGatewayAudit(GatewayAuditPort):
@@ -188,10 +197,46 @@ class CompositeGatewayAudit(GatewayAuditPort):
             )
 
 
+class StrictGatewayAudit(GatewayAuditPort):
+    def __init__(self, sink: GatewayAuditPort) -> None:
+        self.sink = sink
+        if hasattr(sink, "fail_closed"):
+            setattr(sink, "fail_closed", True)
+
+    @property
+    def available(self) -> bool:
+        return bool(getattr(self.sink, "available", True))
+
+    def record(
+        self,
+        layer: GatewayLayer,
+        context: GatewayContext,
+        action: str,
+        decision: GatewayDecision,
+        metadata: Mapping[str, object],
+        *,
+        correlation: GatewayCorrelation | None = None,
+    ) -> None:
+        try:
+            self.sink.record(
+                layer,
+                context,
+                action,
+                decision,
+                metadata,
+                correlation=correlation,
+            )
+        except Exception as exc:
+            raise GatewayAuditUnavailable(
+                f"gateway audit unavailable: {type(exc).__name__}") from exc
+
+
 __all__ = [
     "CompositeGatewayAudit",
     "EventLogGatewayAudit",
+    "GatewayAuditUnavailable",
     "GatewayAuditRecord",
     "InMemoryGatewayAudit",
     "NullGatewayAudit",
+    "StrictGatewayAudit",
 ]

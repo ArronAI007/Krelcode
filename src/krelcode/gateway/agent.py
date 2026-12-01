@@ -33,7 +33,7 @@ from krelcode.contracts.runtime import (
     RuntimeTaskState,
     RuntimeSandboxBinding,
 )
-from .audit import NullGatewayAudit
+from .audit import NullGatewayAudit, StrictGatewayAudit
 from .quota import normalize_quota_decision
 
 
@@ -150,12 +150,17 @@ class AgentGateway(AgentGatewayPort):
             if allowed_agents is not None else None
         )
         self.quota = quota
-        self.audit = audit or NullGatewayAudit()
+        self.dependency_mode = GatewayDependencyMode(dependency_mode)
+        resolved_audit = audit or NullGatewayAudit()
+        self.audit = (
+            StrictGatewayAudit(resolved_audit)
+            if self.dependency_mode is GatewayDependencyMode.STRICT
+            else resolved_audit
+        )
         self.identity = identity or RuntimeIdentity()
         self.harness_release = harness_release or HarnessReleaseIdentity()
         self.retry_policy = retry_policy or RuntimeRetryPolicy()
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
-        self.dependency_mode = GatewayDependencyMode(dependency_mode)
 
     async def submit(
         self,

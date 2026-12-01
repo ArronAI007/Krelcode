@@ -33,7 +33,7 @@ from krelcode.llm.base import (
     ToolSpec,
     supports_keyword_argument,
 )
-from .audit import NullGatewayAudit
+from .audit import NullGatewayAudit, StrictGatewayAudit
 from .llm_support import (
     eligible_candidates,
     estimate_input_tokens as _estimate_input_tokens,
@@ -103,10 +103,15 @@ class LLMGateway:
         self.quota = quota
         if self.quota is None and quota_policy is not None:
             self.quota = InMemoryTenantQuota(quota_policy)
-        self.audit = audit or NullGatewayAudit()
+        self.dependency_mode = GatewayDependencyMode(dependency_mode)
+        resolved_audit = audit or NullGatewayAudit()
+        self.audit = (
+            StrictGatewayAudit(resolved_audit)
+            if self.dependency_mode is GatewayDependencyMode.STRICT
+            else resolved_audit
+        )
         self.metrics = metrics or NullGatewayMetrics()
         self.health = health
-        self.dependency_mode = GatewayDependencyMode(dependency_mode)
         self.request_policy = request_policy
         self.stream_idle_timeout_seconds = max(
             0.0, float(stream_idle_timeout_seconds))
@@ -788,7 +793,6 @@ class LLMGateway:
             metadata,
             correlation=context.correlation(),
         )
-
 __all__ = [
     "LLMGateway",
     "LLMGatewayDenied",

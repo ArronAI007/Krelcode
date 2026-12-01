@@ -15,7 +15,11 @@ from krelcode.contracts.gateway import (
     TenantQuota,
 )
 from krelcode.core.messages import Message
-from krelcode.gateway.audit import InMemoryGatewayAudit, NullGatewayAudit
+from krelcode.gateway.audit import (
+    GatewayAuditUnavailable,
+    InMemoryGatewayAudit,
+    NullGatewayAudit,
+)
 from krelcode.gateway.health import LocalProviderHealth
 from krelcode.gateway.llm import LLMGateway, LLMGatewayDenied
 from krelcode.gateway.mcp import MCPGateway
@@ -317,6 +321,29 @@ def test_strict_mode_fails_closed_for_missing_dependencies() -> None:
     )))
     assert result.allowed is False
     assert "tool policy" in result.reason
+
+
+def test_strict_mode_propagates_audit_write_failure_before_provider() -> None:
+    class BrokenAudit:
+        @property
+        def available(self) -> bool:
+            return True
+
+        def record(self, *_args: object, **_kwargs: object) -> None:
+            raise OSError("audit disk unavailable")
+
+    provider = GatewayProvider("primary")
+    gateway = LLMGateway(
+        {"primary": provider},
+        audit=BrokenAudit(),  # type: ignore[arg-type]
+        quota=InMemoryTenantQuota(),
+        request_policy=lambda _request: (True, ""),
+        dependency_mode=GatewayDependencyMode.STRICT,
+    )
+
+    with pytest.raises(GatewayAuditUnavailable):
+        asyncio.run(_drain(gateway, _context()))
+    assert provider.calls == 0
 
 
 def test_mcp_audit_uses_tool_call_correlation() -> None:

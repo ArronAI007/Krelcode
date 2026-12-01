@@ -4,9 +4,11 @@ from .agent import AgentGateway, AgentGatewayError, AgentRoute
 from .audit import (
     CompositeGatewayAudit,
     EventLogGatewayAudit,
+    GatewayAuditUnavailable,
     GatewayAuditRecord,
     InMemoryGatewayAudit,
     NullGatewayAudit,
+    StrictGatewayAudit,
 )
 from .llm import LLMGateway, LLMGatewayDenied, LLMGatewayError
 from .health import LocalProviderHealth
@@ -27,6 +29,7 @@ __all__ = [
     "CompositeGatewayAudit",
     "EventLogGatewayAudit",
     "GatewayAuditRecord",
+    "GatewayAuditUnavailable",
     "InMemoryGatewayAudit",
     "InMemoryTenantQuota",
     "InMemoryGatewayMetrics",
@@ -38,6 +41,7 @@ __all__ = [
     "MCPGatewayError",
     "NullGatewayAudit",
     "NullGatewayMetrics",
+    "StrictGatewayAudit",
     "RemoteAgentDispatchError",
     "RemoteAgentTaskExecutor",
     "ToolPolicy",

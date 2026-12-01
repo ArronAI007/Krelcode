@@ -17,7 +17,7 @@ from krelcode.contracts.gateway import (
     MCPGatewayResult,
     TenantQuotaPort,
 )
-from .audit import NullGatewayAudit
+from .audit import NullGatewayAudit, StrictGatewayAudit
 from .quota import normalize_quota_decision
 
 
@@ -70,8 +70,13 @@ class MCPGateway(MCPGatewayPort):
         self.allowed_tools = allowed_tools
         self.tool_policy = tool_policy
         self.quota = quota
-        self.audit = audit or NullGatewayAudit()
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
+        resolved_audit = audit or NullGatewayAudit()
+        self.audit = (
+            StrictGatewayAudit(resolved_audit)
+            if self.dependency_mode is GatewayDependencyMode.STRICT
+            else resolved_audit
+        )
 
     @property
     def server_registry(self) -> tuple[Mapping[str, object], ...]:
