@@ -228,15 +228,18 @@ def test_missing_provider_usage_is_estimated_not_claimed_as_actual() -> None:
 
     attempt = metrics.attempts[0]
     assert attempt.usage_source == "estimated"
-    assert attempt.settlement_status == "unknown"
+    assert attempt.settlement_status == "unknown_hold"
     request = quota.reservation(
         metrics.records[0].request_reservation_id)
     quota_reservation = quota.reservation(
         attempt.attempt_reservation_id)
-    assert request is not None and request.status is QuotaReservationStatus.UNKNOWN
+    assert (
+        request is not None
+        and request.status is QuotaReservationStatus.UNKNOWN_HOLD
+    )
     assert (
         quota_reservation is not None
-        and quota_reservation.status is QuotaReservationStatus.UNKNOWN
+        and quota_reservation.status is QuotaReservationStatus.UNKNOWN_HOLD
     )
 
 

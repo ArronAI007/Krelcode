@@ -6,8 +6,13 @@ import threading
 import time
 import uuid
 from collections import deque
-from dataclasses import dataclass
 
+from krelcode.contracts.budget import (
+    BudgetGrant,
+    BudgetGuarantee,
+    BudgetScopeRef,
+    PriceVersion,
+)
 from krelcode.contracts.gateway import (
     GatewayDecision,
     GatewayLayer,
@@ -18,32 +23,20 @@ from krelcode.contracts.gateway import (
     TenantQuota,
     TenantQuotaPort,
 )
+from .quota_models import (
+    _TenantWindow,
+    _UsageSample,
+    _WindowSnapshot,
+)
+from .quota_scopes import _QuotaScopeMixin
+from .quota_settlement import _QuotaSettlementMixin
 
 
-@dataclass(frozen=True)
-class _UsageSample:
-    at: float
-    requests: int
-    tokens: int
-    cost_usd: float
-    task_id: str = ""
-    reservation_id: str = ""
-
-
-@dataclass
-class _TenantWindow:
-    active: int = 0
-    samples: deque[_UsageSample] | None = None
-    reservations: dict[str, QuotaReservation] | None = None
-
-    def __post_init__(self) -> None:
-        if self.samples is None:
-            self.samples = deque()
-        if self.reservations is None:
-            self.reservations = {}
-
-
-class InMemoryTenantQuota(TenantQuotaPort):
+class InMemoryTenantQuota(
+    _QuotaSettlementMixin,
+    _QuotaScopeMixin,
+    TenantQuotaPort,
+):
     """Bounded per-tenant concurrency, request, token and cost admission.
 
     One instance can be shared by a gateway plane.  Separate LLM and MCP
@@ -55,6 +48,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
         self,
         quota: TenantQuota | None = None,
         *,
+        grants: tuple[BudgetGrant, ...] | list[BudgetGrant] = (),
         window_seconds: float = 60.0,
         clock: object | None = None,
     ) -> None:
@@ -63,6 +57,10 @@ class InMemoryTenantQuota(TenantQuotaPort):
         self._clock = clock
         self._windows: dict[tuple[str, GatewayLayer], _TenantWindow] = {}
         self._task_costs: dict[tuple[str, GatewayLayer, str], float] = {}
+        self._grants = {
+            grant.scope.key: grant for grant in grants
+        }
+        self._scope_totals: dict[str, tuple[int, float]] = {}
         self._lock = threading.RLock()
 
     def reserve(
@@ -73,10 +71,59 @@ class InMemoryTenantQuota(TenantQuotaPort):
         cost_usd: float = 0.0,
         layer: GatewayLayer | str = GatewayLayer.LLM,
         task_id: str = "",
+        max_billable_tokens: int | None = None,
+        max_billable_cost_usd: float | None = None,
+        guarantee: BudgetGuarantee | str | None = None,
+        price_version: PriceVersion | None = None,
     ) -> GatewayDecision:
         tenant = str(tenant_id or "local").strip() or "local"
-        requested_tokens = max(0, int(tokens))
-        requested_cost = max(0.0, float(cost_usd))
+        reserved_guarantee = (
+            BudgetGuarantee(guarantee)
+            if guarantee is not None
+            else BudgetGuarantee(self.quota.guarantee)
+        )
+        if reserved_guarantee in (
+            BudgetGuarantee.BOUNDED_HARD_BUDGET,
+            BudgetGuarantee.STRICT_BUDGET,
+        ) and (
+            max_billable_tokens is None
+            or max_billable_cost_usd is None
+        ):
+            return self._deny(
+                GatewayLayer(layer),
+                tenant,
+                "严格预算缺少 max_billable_tokens/max_billable_cost",
+                remaining=None,
+                guarantee=reserved_guarantee,
+            )
+        if (
+            reserved_guarantee is BudgetGuarantee.STRICT_BUDGET
+            and price_version is None
+        ):
+            return self._deny(
+                GatewayLayer(layer),
+                tenant,
+                "严格预算缺少价格版本",
+                remaining=None,
+                guarantee=reserved_guarantee,
+            )
+        billable_tokens = (
+            max(0, int(max_billable_tokens))
+            if max_billable_tokens is not None else max(0, int(tokens))
+        )
+        billable_cost = (
+            max(0.0, float(max_billable_cost_usd))
+            if max_billable_cost_usd is not None else max(0.0, float(cost_usd))
+        )
+        ceilings_apply = self._uses_billable_ceiling(
+            reserved_guarantee)
+        bounded_tokens, bounded_cost = self._bounded_limits(
+            reserved_guarantee,
+            billable_tokens if ceilings_apply else max(0, int(tokens)),
+            billable_cost if ceilings_apply else max(0.0, float(cost_usd)),
+        )
+        requested_tokens = bounded_tokens
+        requested_cost = bounded_cost
         resolved_task_id = str(task_id or "").strip()
         resolved_layer = GatewayLayer(layer)
         now = self._now()
@@ -94,6 +141,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
                     tenant,
                     "租户并发配额已耗尽",
                     remaining=0,
+                    guarantee=reserved_guarantee,
                 )
             if requests + 1 > self.quota.max_requests_per_minute:
                 return self._deny(
@@ -101,6 +149,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
                     tenant,
                     "租户请求速率配额已耗尽",
                     remaining=0,
+                    guarantee=reserved_guarantee,
                 )
             if used_tokens + requested_tokens > (
                 self.quota.max_tokens_per_minute
@@ -113,6 +162,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
                         0,
                         self.quota.max_tokens_per_minute - used_tokens,
                     ),
+                    guarantee=reserved_guarantee,
                 )
             if (
                 requested_cost > 0
@@ -133,6 +183,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
                         tenant,
                         "单任务成本预算已耗尽",
                         remaining=None,
+                        guarantee=reserved_guarantee,
                     )
             reservation_id = f"quota-{uuid.uuid4().hex[:16]}"
             window.active += 1
@@ -152,6 +203,18 @@ class InMemoryTenantQuota(TenantQuotaPort):
                 layer=resolved_layer,
                 estimated_tokens=requested_tokens,
                 estimated_cost_usd=requested_cost,
+                max_billable_tokens=(
+                    billable_tokens if ceilings_apply else 0),
+                max_billable_cost_usd=(
+                    billable_cost if ceilings_apply else 0.0),
+                bounded_overage_ratio=(
+                    self.quota.bounded_overage_ratio
+                    if reserved_guarantee
+                    is BudgetGuarantee.BOUNDED_HARD_BUDGET else 0.0
+                ),
+                guarantee=reserved_guarantee,
+                guarantee_after=reserved_guarantee,
+                price_version=price_version,
                 status=QuotaReservationStatus.RESERVED,
                 started_at=now,
                 metadata={"task_id": resolved_task_id},
@@ -176,6 +239,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
                 allowed=True,
                 route=f"tenant:{tenant}",
                 quota_remaining=remaining,
+                budget_guarantee=reserved_guarantee,
                 metadata={
                     "tenant_id": tenant,
                     "active": window.active,
@@ -184,6 +248,16 @@ class InMemoryTenantQuota(TenantQuotaPort):
                     "tokens_in_window": used_tokens + requested_tokens,
                     "reservation_id": reservation_id,
                     "task_id": resolved_task_id,
+                    "budget_guarantee": reserved_guarantee.value,
+                    "max_billable_tokens": (
+                        billable_tokens if ceilings_apply else 0),
+                    "max_billable_cost_usd": (
+                        billable_cost if ceilings_apply else 0.0),
+                    "bounded_overage_ratio": (
+                        self.quota.bounded_overage_ratio
+                        if reserved_guarantee
+                        is BudgetGuarantee.BOUNDED_HARD_BUDGET else 0.0
+                    ),
                 },
             )
 
@@ -194,6 +268,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
         tokens: int | None = None,
         cost_usd: float | None = None,
         usage_known: bool = True,
+        price_version: PriceVersion | None = None,
     ) -> QuotaReservation:
         target = str(reservation_id or "").strip()
         if not target:
@@ -208,7 +283,15 @@ class InMemoryTenantQuota(TenantQuotaPort):
                     current.scope is QuotaReservationScope.REQUEST
                     and bool(current.metadata.get("hierarchical"))
                 ):
-                    return self._settle_request_locked(window, current)
+                    return self._settle_request_locked(
+                        window,
+                        current,
+                        tokens=tokens,
+                        cost_usd=cost_usd,
+                        usage_known=usage_known,
+                        price_version=price_version,
+                        prefer_supplied=True,
+                    )
                 if (
                     current.scope is QuotaReservationScope.ATTEMPT
                     and bool(current.metadata.get("hierarchical"))
@@ -218,64 +301,19 @@ class InMemoryTenantQuota(TenantQuotaPort):
                         tokens=tokens,
                         cost_usd=cost_usd,
                         usage_known=usage_known,
+                        price_version=price_version,
                     )
-                if current.status is not QuotaReservationStatus.RESERVED:
-                    return current
-                samples = window.samples
-                assert samples is not None
-                actual_tokens = (
-                    max(0, int(tokens))
-                    if tokens is not None else current.estimated_tokens
+                return self._finalize_root_locked(
+                    window,
+                    current,
+                    tokens=tokens,
+                    cost_usd=cost_usd,
+                    usage_known=usage_known,
+                    price_version=price_version,
+                    include_children=False,
+                    prefer_supplied=True,
+                    allow_reconcile=False,
                 )
-                actual_cost = (
-                    max(0.0, float(cost_usd))
-                    if cost_usd is not None else current.estimated_cost_usd
-                )
-                status = (
-                    QuotaReservationStatus.SETTLED
-                    if usage_known else QuotaReservationStatus.UNKNOWN
-                )
-                for index, sample in enumerate(samples):
-                    if sample.reservation_id != target:
-                        continue
-                    samples[index] = _UsageSample(
-                        at=sample.at,
-                        requests=sample.requests,
-                        tokens=actual_tokens,
-                        cost_usd=actual_cost,
-                        task_id=sample.task_id,
-                        reservation_id=sample.reservation_id,
-                    )
-                    break
-                settled = QuotaReservation(
-                    reservation_id=current.reservation_id,
-                    tenant_id=current.tenant_id,
-                    layer=current.layer,
-                    estimated_tokens=current.estimated_tokens,
-                    estimated_cost_usd=current.estimated_cost_usd,
-                    actual_tokens=actual_tokens,
-                    actual_cost_usd=actual_cost,
-                    status=status,
-                    started_at=current.started_at,
-                    settled_at=self._now(),
-                    metadata=current.metadata,
-                )
-                reservations[target] = settled
-                if current.metadata.get("task_id"):
-                    task_key = (
-                        current.tenant_id,
-                        current.layer,
-                        str(current.metadata["task_id"]),
-                    )
-                    self._task_costs[task_key] = max(
-                        0.0,
-                        self._task_costs.get(task_key, 0.0)
-                        - current.estimated_cost_usd
-                        + actual_cost,
-                    )
-                if window.active > 0:
-                    window.active -= 1
-                return settled
         raise KeyError(f"未知 quota reservation: {target}")
 
     def begin_request(
@@ -286,46 +324,173 @@ class InMemoryTenantQuota(TenantQuotaPort):
         task_id: str = "",
         estimated_tokens: int = 0,
         estimated_cost_usd: float = 0.0,
+        max_billable_tokens: int | None = None,
+        max_billable_cost_usd: float | None = None,
+        guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET,
+        scopes: tuple[BudgetScopeRef, ...] = (),
+        price_version: PriceVersion | None = None,
     ) -> QuotaReservation:
-        decision = self.reserve(
-            tenant_id,
-            tokens=estimated_tokens,
-            cost_usd=estimated_cost_usd,
-            layer=GatewayLayer.LLM,
-            task_id=task_id,
-        )
-        if not decision.allowed:
-            raise QuotaReservationDenied(decision)
-        reservation_id = str(decision.metadata.get("reservation_id") or "")
         tenant = str(tenant_id or "local").strip() or "local"
+        resolved_guarantee = BudgetGuarantee(guarantee)
+        if resolved_guarantee in (
+            BudgetGuarantee.BOUNDED_HARD_BUDGET,
+            BudgetGuarantee.STRICT_BUDGET,
+        ) and (
+            max_billable_tokens is None
+            or max_billable_cost_usd is None
+        ):
+            raise QuotaReservationDenied(GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=False,
+                reason=(
+                    "严格预算缺少 max_billable_tokens/"
+                    "max_billable_cost_usd"
+                ),
+                route="quota:request",
+                budget_guarantee=resolved_guarantee,
+            ))
+        if (
+            resolved_guarantee is BudgetGuarantee.STRICT_BUDGET
+            and price_version is None
+        ):
+            raise QuotaReservationDenied(GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=False,
+                reason="严格预算缺少价格版本",
+                route="quota:request",
+                budget_guarantee=resolved_guarantee,
+            ))
+        normalized_scopes = tuple(dict.fromkeys(
+            scope for scope in scopes if scope))
+        billed_tokens = (
+            max(0, int(max_billable_tokens))
+            if max_billable_tokens is not None
+            else max(0, int(estimated_tokens))
+        )
+        billed_cost = (
+            max(0.0, float(max_billable_cost_usd))
+            if max_billable_cost_usd is not None
+            else max(0.0, float(estimated_cost_usd))
+        )
+        ceilings_apply = self._uses_billable_ceiling(resolved_guarantee)
+        proposed_tokens = billed_tokens if ceilings_apply else max(
+            0, int(estimated_tokens))
+        proposed_cost = billed_cost if ceilings_apply else max(
+            0.0, float(estimated_cost_usd))
+        reserved_tokens, reserved_cost = self._bounded_limits(
+            resolved_guarantee, proposed_tokens, proposed_cost)
         with self._lock:
-            window = self._windows.get((tenant, GatewayLayer.LLM))
-            current = (
-                (window.reservations or {}).get(reservation_id)
+            window_key = (tenant, GatewayLayer.LLM)
+            window = self._windows.get(window_key)
+            window_state = (
+                _WindowSnapshot(
+                    active=window.active,
+                    samples=tuple(window.samples or ()),
+                    reservations=dict(window.reservations or {}),
+                )
                 if window is not None else None
             )
-            if current is None or window is None:
-                raise RuntimeError(
-                    "quota request reservation 创建后不可见")
-            request = QuotaReservation(
-                reservation_id=current.reservation_id,
-                tenant_id=current.tenant_id,
-                layer=current.layer,
-                estimated_tokens=current.estimated_tokens,
-                estimated_cost_usd=current.estimated_cost_usd,
-                status=current.status,
-                scope=QuotaReservationScope.REQUEST,
-                started_at=current.started_at,
-                metadata={
-                    **dict(current.metadata),
-                    "request_id": str(request_id or ""),
-                    "task_id": str(task_id or ""),
-                    "hierarchical": True,
-                },
+            task_costs = dict(self._task_costs)
+            scope_totals = dict(self._scope_totals)
+            scope_reason = self._check_scope_capacity_locked(
+                normalized_scopes,
+                tokens=reserved_tokens,
+                cost_usd=reserved_cost,
+                guarantee=resolved_guarantee,
             )
-            assert window.reservations is not None
-            window.reservations[reservation_id] = request
-            return request
+            if scope_reason:
+                raise QuotaReservationDenied(GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason=scope_reason,
+                    route="quota:scope",
+                    budget_guarantee=resolved_guarantee,
+                    metadata={
+                        "scopes": [
+                            scope.key for scope in normalized_scopes
+                        ],
+                    },
+                ))
+            try:
+                decision = self.reserve(
+                    tenant,
+                    tokens=reserved_tokens,
+                    cost_usd=reserved_cost,
+                    layer=GatewayLayer.LLM,
+                    task_id=task_id,
+                    max_billable_tokens=billed_tokens,
+                    max_billable_cost_usd=billed_cost,
+                    guarantee=resolved_guarantee,
+                    price_version=price_version,
+                )
+                if not decision.allowed:
+                    raise QuotaReservationDenied(decision)
+                reservation_id = str(
+                    decision.metadata.get("reservation_id") or "")
+                window = self._windows.get(window_key)
+                current = (
+                    (window.reservations or {}).get(reservation_id)
+                    if window is not None else None
+                )
+                if current is None or window is None:
+                    raise RuntimeError(
+                        "quota request reservation 创建后不可见")
+                request = QuotaReservation(
+                    reservation_id=current.reservation_id,
+                    tenant_id=current.tenant_id,
+                    layer=current.layer,
+                    estimated_tokens=current.estimated_tokens,
+                    estimated_cost_usd=current.estimated_cost_usd,
+                    max_billable_tokens=(
+                        billed_tokens if ceilings_apply
+                        else current.max_billable_tokens),
+                    max_billable_cost_usd=(
+                        billed_cost if ceilings_apply
+                        else current.max_billable_cost_usd),
+                    bounded_overage_ratio=(
+                        self.quota.bounded_overage_ratio
+                        if resolved_guarantee
+                        is BudgetGuarantee.BOUNDED_HARD_BUDGET else 0.0
+                    ),
+                    guarantee=resolved_guarantee,
+                    guarantee_after=resolved_guarantee,
+                    status=current.status,
+                    scope=QuotaReservationScope.REQUEST,
+                    started_at=current.started_at,
+                    scopes=normalized_scopes,
+                    price_version=price_version,
+                    metadata={
+                        **dict(current.metadata),
+                        "request_id": str(request_id or ""),
+                        "task_id": str(task_id or ""),
+                        "hierarchical": True,
+                        "budget_guarantee": resolved_guarantee.value,
+                        "accounted": False,
+                        "scopes": [
+                            scope.key for scope in normalized_scopes
+                        ],
+                    },
+                )
+                assert window.reservations is not None
+                window.reservations[reservation_id] = request
+                self._commit_scope_reservation_locked(
+                    normalized_scopes,
+                    tokens=reserved_tokens,
+                    cost_usd=reserved_cost,
+                )
+                return request
+            except BaseException:
+                if window_state is None:
+                    self._windows.pop(window_key, None)
+                else:
+                    window = self._windows[window_key]
+                    window.active = window_state.active
+                    window.samples = deque(window_state.samples)
+                    window.reservations = dict(
+                        window_state.reservations)
+                self._task_costs = task_costs
+                self._scope_totals = scope_totals
+                raise
 
     def begin_attempt(
         self,
@@ -339,11 +504,12 @@ class InMemoryTenantQuota(TenantQuotaPort):
         model: str = "",
         estimated_tokens: int = 0,
         estimated_cost_usd: float = 0.0,
+        max_billable_tokens: int | None = None,
+        max_billable_cost_usd: float | None = None,
+        price_version: PriceVersion | None = None,
     ) -> GatewayDecision:
         parent_id = str(parent_reservation_id or "").strip()
         tenant = str(tenant_id or "local").strip() or "local"
-        requested_tokens = max(0, int(estimated_tokens))
-        requested_cost = max(0.0, float(estimated_cost_usd))
         with self._lock:
             parent, window = self._find_locked(parent_id)
             if (
@@ -371,27 +537,44 @@ class InMemoryTenantQuota(TenantQuotaPort):
                     reason="request 配额预留已结算",
                     route="quota:attempt",
                 )
+            ceilings_apply = self._uses_billable_ceiling(parent.guarantee)
+            requested_tokens = (
+                max(0, int(max_billable_tokens))
+                if ceilings_apply and max_billable_tokens is not None
+                else max(0, int(estimated_tokens))
+            )
+            requested_cost = (
+                max(0.0, float(max_billable_cost_usd))
+                if ceilings_apply and max_billable_cost_usd is not None
+                else max(0.0, float(estimated_cost_usd))
+            )
+            base_tokens = requested_tokens
+            base_cost = requested_cost
+            requested_tokens, requested_cost = self._bounded_limits(
+                parent.guarantee, requested_tokens, requested_cost)
             reservations = window.reservations or {}
             children = [
                 item for item in reservations.values()
                 if item.parent_reservation_id == parent_id
             ]
             committed_tokens = sum(
-                item.actual_tokens
-                if item.status is not QuotaReservationStatus.RESERVED
-                else item.estimated_tokens
+                self._reserved_token_limit(item)
+                if item.status is QuotaReservationStatus.RESERVED
+                else item.actual_tokens
                 for item in children
             )
             committed_cost = sum(
-                item.actual_cost_usd
-                if item.status is not QuotaReservationStatus.RESERVED
-                else item.estimated_cost_usd
+                self._reserved_cost_limit(item)
+                if item.status is QuotaReservationStatus.RESERVED
+                else item.actual_cost_usd
                 for item in children
             )
+            parent_token_limit = self._reserved_token_limit(parent)
+            parent_cost_limit = self._reserved_cost_limit(parent)
             if (
-                parent.estimated_tokens > 0
+                parent_token_limit > 0
                 and committed_tokens + requested_tokens
-                > parent.estimated_tokens
+                > parent_token_limit
             ):
                 return GatewayDecision(
                     layer=GatewayLayer.LLM,
@@ -399,13 +582,13 @@ class InMemoryTenantQuota(TenantQuotaPort):
                     reason="request token 预算不足以启动新 attempt",
                     route="quota:attempt",
                     quota_remaining=max(
-                        0, parent.estimated_tokens - committed_tokens),
+                        0, parent_token_limit - committed_tokens),
                     metadata={"parent_reservation_id": parent_id},
                 )
             if (
-                parent.estimated_cost_usd > 0
+                parent_cost_limit > 0
                 and committed_cost + requested_cost
-                > parent.estimated_cost_usd
+                > parent_cost_limit
             ):
                 return GatewayDecision(
                     layer=GatewayLayer.LLM,
@@ -416,12 +599,24 @@ class InMemoryTenantQuota(TenantQuotaPort):
                 )
             reservation_id = f"quota-{uuid.uuid4().hex[:16]}"
             now = self._now()
+            resolved_price = price_version or parent.price_version
             attempt = QuotaReservation(
                 reservation_id=reservation_id,
                 tenant_id=tenant,
                 layer=parent.layer,
                 estimated_tokens=requested_tokens,
                 estimated_cost_usd=requested_cost,
+                max_billable_tokens=(
+                    base_tokens if ceilings_apply else 0),
+                max_billable_cost_usd=(
+                    base_cost if ceilings_apply else 0.0),
+                bounded_overage_ratio=(
+                    self.quota.bounded_overage_ratio
+                    if BudgetGuarantee(parent.guarantee)
+                    is BudgetGuarantee.BOUNDED_HARD_BUDGET else 0.0
+                ),
+                guarantee=parent.guarantee,
+                guarantee_after=parent.guarantee_after,
                 status=QuotaReservationStatus.RESERVED,
                 scope=QuotaReservationScope.ATTEMPT,
                 parent_reservation_id=parent_id,
@@ -430,12 +625,20 @@ class InMemoryTenantQuota(TenantQuotaPort):
                 provider=str(provider or ""),
                 model=str(model or ""),
                 started_at=now,
+                scopes=parent.scopes,
+                price_version=resolved_price,
                 metadata={
                     "task_id": str(task_id or parent.metadata.get(
                         "task_id") or ""),
                     "request_id": str(parent.metadata.get(
                         "request_id") or ""),
                     "hierarchical": True,
+                    "budget_guarantee": BudgetGuarantee(
+                        parent.guarantee).value,
+                    "price_version": (
+                        resolved_price.version
+                        if resolved_price is not None else ""
+                    ),
                 },
             )
             assert window.reservations is not None
@@ -444,9 +647,10 @@ class InMemoryTenantQuota(TenantQuotaPort):
                 layer=GatewayLayer.LLM,
                 allowed=True,
                 route=f"attempt:{attempt_index}:{provider}/{model}",
+                budget_guarantee=parent.guarantee,
                 quota_remaining=max(
                     0,
-                    parent.estimated_tokens
+                    parent_token_limit
                     - committed_tokens
                     - requested_tokens,
                 ),
@@ -457,168 +661,16 @@ class InMemoryTenantQuota(TenantQuotaPort):
                     "attempt_index": max(0, int(attempt_index)),
                     "provider": str(provider or ""),
                     "model": str(model or ""),
+                    "max_billable_tokens": (
+                        base_tokens if ceilings_apply else 0),
+                    "max_billable_cost_usd": (
+                        base_cost if ceilings_apply else 0.0),
+                    "reserved_tokens": requested_tokens,
+                    "reserved_cost_usd": requested_cost,
+                    "budget_guarantee": BudgetGuarantee(
+                        parent.guarantee).value,
                 },
             )
-
-    def settle_attempt(
-        self,
-        attempt_reservation_id: str,
-        *,
-        tokens: int | None = None,
-        cost_usd: float | None = None,
-        usage_known: bool = True,
-    ) -> QuotaReservation:
-        target = str(attempt_reservation_id or "").strip()
-        if not target:
-            raise KeyError("quota attempt_reservation_id 不能为空")
-        with self._lock:
-            current, _window = self._find_locked(target)
-            if current is None:
-                raise KeyError(f"未知 quota reservation: {target}")
-            if current.scope is not QuotaReservationScope.ATTEMPT:
-                raise ValueError(f"quota reservation 不是 attempt: {target}")
-            return self._settle_attempt_locked(
-                current,
-                tokens=tokens,
-                cost_usd=cost_usd,
-                usage_known=usage_known,
-            )
-
-    def settle_request(
-        self,
-        request_reservation_id: str,
-    ) -> QuotaReservation:
-        target = str(request_reservation_id or "").strip()
-        if not target:
-            raise KeyError("quota request_reservation_id 不能为空")
-        with self._lock:
-            current, window = self._find_locked(target)
-            if current is None or window is None:
-                raise KeyError(f"未知 quota reservation: {target}")
-            if current.scope is not QuotaReservationScope.REQUEST:
-                raise ValueError(f"quota reservation 不是 request: {target}")
-            return self._settle_request_locked(window, current)
-
-    def _settle_attempt_locked(
-        self,
-        current: QuotaReservation,
-        *,
-        tokens: int | None,
-        cost_usd: float | None,
-        usage_known: bool,
-    ) -> QuotaReservation:
-        if current.status is not QuotaReservationStatus.RESERVED:
-            return current
-        actual_tokens = (
-            max(0, int(tokens))
-            if tokens is not None else current.estimated_tokens
-        )
-        actual_cost = (
-            max(0.0, float(cost_usd))
-            if cost_usd is not None else current.estimated_cost_usd
-        )
-        settled = QuotaReservation(
-            reservation_id=current.reservation_id,
-            tenant_id=current.tenant_id,
-            layer=current.layer,
-            estimated_tokens=current.estimated_tokens,
-            estimated_cost_usd=current.estimated_cost_usd,
-            actual_tokens=actual_tokens,
-            actual_cost_usd=actual_cost,
-            status=(
-                QuotaReservationStatus.SETTLED
-                if usage_known else QuotaReservationStatus.UNKNOWN
-            ),
-            scope=current.scope,
-            parent_reservation_id=current.parent_reservation_id,
-            attempt_id=current.attempt_id,
-            attempt_index=current.attempt_index,
-            provider=current.provider,
-            model=current.model,
-            started_at=current.started_at,
-            settled_at=self._now(),
-            metadata=current.metadata,
-        )
-        _parent, window = self._find_locked(
-            current.parent_reservation_id)
-        if window is not None:
-            assert window.reservations is not None
-            window.reservations[current.reservation_id] = settled
-        return settled
-
-    def _settle_request_locked(
-        self,
-        window: _TenantWindow,
-        current: QuotaReservation,
-    ) -> QuotaReservation:
-        if current.status is not QuotaReservationStatus.RESERVED:
-            return current
-        reservations = window.reservations or {}
-        children: list[QuotaReservation] = []
-        for child in reservations.values():
-            if child.parent_reservation_id != current.reservation_id:
-                continue
-            if child.status is QuotaReservationStatus.RESERVED:
-                child = self._settle_attempt_locked(
-                    child,
-                    tokens=None,
-                    cost_usd=None,
-                    usage_known=False,
-                )
-            children.append(child)
-        actual_tokens = sum(item.actual_tokens for item in children)
-        actual_cost = sum(item.actual_cost_usd for item in children)
-        all_known = bool(children) and all(
-            item.status is QuotaReservationStatus.SETTLED
-            for item in children
-        )
-        settled = QuotaReservation(
-            reservation_id=current.reservation_id,
-            tenant_id=current.tenant_id,
-            layer=current.layer,
-            estimated_tokens=current.estimated_tokens,
-            estimated_cost_usd=current.estimated_cost_usd,
-            actual_tokens=actual_tokens,
-            actual_cost_usd=actual_cost,
-            status=(
-                QuotaReservationStatus.SETTLED
-                if all_known else QuotaReservationStatus.UNKNOWN
-            ),
-            scope=current.scope,
-            started_at=current.started_at,
-            settled_at=self._now(),
-            metadata=current.metadata,
-        )
-        reservations[current.reservation_id] = settled
-        samples = window.samples
-        assert samples is not None
-        for index, sample in enumerate(samples):
-            if sample.reservation_id != current.reservation_id:
-                continue
-            samples[index] = _UsageSample(
-                at=sample.at,
-                requests=sample.requests,
-                tokens=actual_tokens,
-                cost_usd=actual_cost,
-                task_id=sample.task_id,
-                reservation_id=sample.reservation_id,
-            )
-            break
-        if current.metadata.get("task_id"):
-            task_key = (
-                current.tenant_id,
-                current.layer,
-                str(current.metadata["task_id"]),
-            )
-            self._task_costs[task_key] = max(
-                0.0,
-                self._task_costs.get(task_key, 0.0)
-                - current.estimated_cost_usd
-                + actual_cost,
-            )
-        if window.active > 0:
-            window.active -= 1
-        return settled
 
     def _find_locked(
         self,
@@ -706,6 +758,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
         reason: str,
         *,
         remaining: int | None,
+        guarantee: BudgetGuarantee = BudgetGuarantee.SOFT_BUDGET,
     ) -> GatewayDecision:
         return GatewayDecision(
             layer=layer,
@@ -713,6 +766,7 @@ class InMemoryTenantQuota(TenantQuotaPort):
             reason=reason,
             route=f"tenant:{tenant}",
             quota_remaining=remaining,
+            budget_guarantee=guarantee,
             metadata={"tenant_id": tenant},
         )
 
@@ -734,6 +788,7 @@ def normalize_quota_decision(
         route=decision.route,
         quota_remaining=decision.quota_remaining,
         metadata=decision.metadata,
+        budget_guarantee=decision.budget_guarantee,
     )
 
 

@@ -91,8 +91,8 @@ class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
                 settle(
                     self.reservation_id,
                     tokens=0,
-                    cost_usd=None,
-                    usage_known=False,
+                    cost_usd=0.0,
+                    usage_known=True,
                 )
                 return
             except KeyError:

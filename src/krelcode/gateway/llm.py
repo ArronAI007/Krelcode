@@ -10,6 +10,14 @@ from dataclasses import dataclass, replace
 from typing import AsyncIterator, Optional
 
 from krelcode.contracts.application import TaskBudget
+from krelcode.contracts.budget import (
+    BillingEstimate,
+    BudgetGuarantee,
+    BudgetReconciliationRecord,
+    BudgetScopeKind,
+    BudgetScopeRef,
+    PriceVersion,
+)
 from krelcode.contracts.gateway import (
     EndpointRouteDecision,
     GatewayAuditPort,
@@ -42,6 +50,7 @@ from krelcode.contracts.gateway import (
     TenantQuotaPort,
 )
 from krelcode.core.messages import Message
+from krelcode.core.pricing import price_quote as _price_quote
 from krelcode.llm.base import (
     EvidenceChannel,
     LLMEvent,
@@ -696,6 +705,131 @@ class LLMGateway:
         except (TypeError, ValueError):
             return 0.0
 
+    def _budget_guarantee(self, context: GatewayContext) -> BudgetGuarantee:
+        value = context.metadata.get("budget_guarantee")
+        if value is not None:
+            if isinstance(value, BudgetGuarantee):
+                return value
+            return BudgetGuarantee(str(value))
+        policy = getattr(self.quota, "quota", None)
+        if policy is not None:
+            return BudgetGuarantee(policy.guarantee)
+        return BudgetGuarantee.SOFT_BUDGET
+
+    @staticmethod
+    def _explicit_price_version(
+        context: GatewayContext,
+    ) -> Optional[PriceVersion]:
+        value = context.metadata.get("price_version")
+        return value if isinstance(value, PriceVersion) else None
+
+    def _price_for_model(
+        self,
+        context: GatewayContext,
+        model: str,
+    ) -> Optional[PriceVersion]:
+        explicit = self._explicit_price_version(context)
+        if explicit is not None and (
+            not model or explicit.model == model
+        ):
+            return explicit
+        return _catalog_price_version(model)
+
+    def _billing_estimate(
+        self,
+        context: GatewayContext,
+        *,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+    ) -> Optional[BillingEstimate]:
+        normalized_input = max(0, int(input_tokens))
+        normalized_output = max(0, int(output_tokens))
+        if normalized_output <= 0:
+            return None
+        cache_read = self._metadata_int(
+            context, "cache_read_tokens")
+        cache_creation = self._metadata_int(
+            context, "cache_creation_tokens")
+        max_tokens = (
+            normalized_input
+            + normalized_output
+            + cache_read
+            + cache_creation
+        )
+        raw_cost = context.metadata.get("max_billable_cost_usd")
+        if raw_cost is None:
+            raw_cost = context.metadata.get("estimated_cost_usd")
+        price = self._price_for_model(context, model)
+        derived_cost = 0.0
+        if price is not None:
+            derived_cost = (
+                normalized_input * price.input_per_million
+                + normalized_output * price.output_per_million
+                + cache_read * price.input_per_million
+                * price.cache_read_factor
+                + cache_creation * price.input_per_million
+                * price.cache_creation_factor
+            ) / 1_000_000
+        try:
+            max_cost = max(
+                derived_cost,
+                max(0.0, float(str(raw_cost or 0.0))),
+            )
+        except (TypeError, ValueError):
+            max_cost = derived_cost
+        declared_tokens = self._metadata_int(
+            context, "max_billable_tokens")
+        max_tokens = max(max_tokens, declared_tokens)
+        return BillingEstimate(
+            max_billable_tokens=max_tokens,
+            max_billable_cost_usd=max_cost,
+            price_version=price,
+            input_tokens=normalized_input,
+            max_output_tokens=normalized_output,
+            cache_read_tokens=cache_read,
+            cache_creation_tokens=cache_creation,
+        )
+
+    @staticmethod
+    def _metadata_int(context: GatewayContext, key: str) -> int:
+        try:
+            return max(0, int(str(context.metadata.get(key, 0))))
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _value_int(value: object) -> int:
+        try:
+            return max(0, int(str(value or 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _value_float(value: object) -> float:
+        try:
+            return max(0.0, float(str(value or 0.0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _budget_scopes(context: GatewayContext) -> tuple[BudgetScopeRef, ...]:
+        scopes: list[BudgetScopeRef] = []
+        organization_id = str(
+            context.metadata.get("organization_id") or "").strip()
+        if organization_id:
+            scopes.append(BudgetScopeRef(
+                BudgetScopeKind.ORGANIZATION, organization_id))
+        if context.project_id:
+            scopes.append(BudgetScopeRef(
+                BudgetScopeKind.PROJECT, context.project_id))
+        if context.task_id:
+            scopes.append(BudgetScopeRef(
+                BudgetScopeKind.TASK, context.task_id))
+        scopes.append(BudgetScopeRef(
+            BudgetScopeKind.REQUEST, context.request_id))
+        return tuple(scopes)
+
     def _consume_attempt_budget(
         self,
         budget: LLMCallBudget,
@@ -982,6 +1116,111 @@ class LLMGateway:
             event_count=0,
         )
 
+    def _quota_reservation(
+        self,
+        reservation_id: str,
+    ) -> Optional[QuotaReservation]:
+        lookup = getattr(self.quota, "reservation", None)
+        if not reservation_id or not callable(lookup):
+            return None
+        value = lookup(reservation_id)
+        return value if isinstance(value, QuotaReservation) else None
+
+    def _attempt_price_version(
+        self,
+        reservation_id: str,
+    ) -> Optional[PriceVersion]:
+        reservation = self._quota_reservation(reservation_id)
+        return (
+            reservation.price_version
+            if reservation is not None else None
+        )
+
+    def _attempt_actual_cost(
+        self,
+        reservation_id: str,
+        usage: Mapping[str, int],
+        fallback: float,
+    ) -> float:
+        price = self._attempt_price_version(reservation_id)
+        if price is None or (
+            "input_tokens" not in usage
+            and "output_tokens" not in usage
+        ):
+            return max(0.0, float(fallback))
+        return max(0.0, _cost_for_usage(price, usage))
+
+    @staticmethod
+    def _billable_tokens(usage: Mapping[str, int]) -> int:
+        return sum(
+            max(0, int(usage.get(name, 0) or 0))
+            for name in (
+                "input_tokens",
+                "output_tokens",
+                "cache_read",
+                "cache_creation",
+            )
+        )
+
+    def _record_budget_event(
+        self,
+        *,
+        kind: GatewayRecoveryEventKind,
+        context: GatewayContext,
+        attempt_id: str,
+        provider: str,
+        model: str,
+        reservation: QuotaReservation,
+        committed: bool,
+    ) -> None:
+        event = GatewayRecoveryEvent(
+            kind=kind,
+            call_id=(
+                context.call_budget.call_id
+                if context.call_budget is not None
+                else context.request_id
+            ),
+            attempt_id=attempt_id,
+            provider=provider,
+            model=model,
+            occurred_at=self._now(),
+            committed=committed,
+            execution_uncertain=reservation.unknown_hold,
+            reason=(
+                "unknown usage hold retained"
+                if kind is GatewayRecoveryEventKind.UNKNOWN_HOLD_RETAINED
+                else "actual usage exceeded authorized reservation"
+            ),
+            metadata={
+                "reservation_id": reservation.reservation_id,
+                "budget_guarantee": self._enum_value(
+                    reservation.guarantee),
+                "budget_guarantee_after": self._enum_value(
+                    reservation.guarantee_after),
+                "overage_tokens": reservation.overage_tokens,
+                "overage_cost_usd": reservation.overage_cost_usd,
+                "price_version": (
+                    reservation.price_version.version
+                    if reservation.price_version is not None else ""
+                ),
+            },
+        )
+        recorder = getattr(self.metrics, "record_recovery", None)
+        if callable(recorder):
+            recorder(event)
+        self._audit(
+            context,
+            f"llm.{self._enum_value(event.kind)}",
+            GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=True,
+                reason=event.reason,
+                route=f"{provider}/{model}",
+                budget_guarantee=reservation.guarantee_after,
+            ),
+            event.to_dict(),
+        )
+
     @staticmethod
     def _enum_value(value: object) -> str:
         return str(getattr(value, "value", value))
@@ -997,20 +1236,39 @@ class LLMGateway:
         if not messages:
             raise LLMGatewayError("LLM 请求不能没有消息")
         resolved_context = context or self.context
+        estimated_input = _estimate_input_tokens(messages, tools)
+        estimated_output = _estimated_output_tokens(resolved_context)
+        requested_model = str(
+            resolved_context.metadata.get("model")
+            or getattr(self._primary, "model", "")
+            or ""
+        )
+        billing = self._billing_estimate(
+            resolved_context,
+            model=requested_model,
+            input_tokens=estimated_input,
+            output_tokens=estimated_output,
+        )
         base_request = LLMGatewayRequest(
             context=resolved_context,
-            model=str(
-                resolved_context.metadata.get("model")
-                or getattr(self._primary, "model", "")
-                or ""
-            ),
+            model=requested_model,
             provider=str(
                 resolved_context.metadata.get("provider") or ""),
-            estimated_input_tokens=_estimate_input_tokens(messages, tools),
-            estimated_output_tokens=_estimated_output_tokens(
-                resolved_context),
+            estimated_input_tokens=estimated_input,
+            estimated_output_tokens=estimated_output,
             call_budget=self._call_budget(resolved_context),
             estimated_cost_usd=self._estimated_cost(resolved_context),
+            max_billable_tokens=(
+                billing.max_billable_tokens
+                if billing is not None else None
+            ),
+            max_billable_cost_usd=(
+                billing.max_billable_cost_usd
+                if billing is not None else None
+            ),
+            budget_guarantee=self._budget_guarantee(resolved_context),
+            budget_scopes=self._budget_scopes(resolved_context),
+            billing_estimate=billing,
         )
         request = replace(
             base_request,
@@ -1055,6 +1313,15 @@ class LLMGateway:
         normal_finished_at = 0.0
         termination = ""
         retention = self._empty_retention()
+        stream_budget_guarantee = self._enum_value(
+            request.budget_guarantee)
+        stream_budget_after = stream_budget_guarantee
+        stream_max_billable_tokens = request.max_billable_tokens or 0
+        stream_max_billable_cost = (
+            request.max_billable_cost_usd or 0.0)
+        stream_overage_tokens = 0
+        stream_overage_cost = 0.0
+        stream_unknown_hold = False
         usage: dict[str, int] = {}
         last_event_at = started_at
         first_event_at = 0.0
@@ -1164,10 +1431,38 @@ class LLMGateway:
                         attempts_remaining=budget.attempts_remaining,
                         cost_remaining_usd=budget.cost_remaining_usd,
                         deadline_at=budget.deadline_at,
+                        budget_guarantee=(
+                            self._enum_value(
+                                admitted.budget_guarantee)),
+                        budget_guarantee_after=(
+                            self._enum_value(
+                                admitted.budget_guarantee)),
+                        max_billable_tokens=self._value_int(
+                            admitted.metadata.get(
+                                "max_billable_tokens")),
+                        max_billable_cost_usd=self._value_float(
+                            admitted.metadata.get(
+                                "max_billable_cost_usd")),
+                        price_version=str(
+                            admitted.metadata.get(
+                                "price_version", "") or ""),
                     ))
                     raise LLMGatewayBudgetExhausted(classification)
                 attempt_reservation_id = str(
                     admitted.metadata.get("reservation_id") or "")
+                attempt_budget_guarantee = (
+                    self._enum_value(admitted.budget_guarantee))
+                attempt_budget_after = attempt_budget_guarantee
+                attempt_max_billable_tokens = self._value_int(
+                    admitted.metadata.get("max_billable_tokens"))
+                attempt_max_billable_cost = self._value_float(
+                    admitted.metadata.get(
+                        "max_billable_cost_usd"))
+                attempt_price_version = str(
+                    admitted.metadata.get("price_version", "") or "")
+                attempt_overage_tokens = 0
+                attempt_overage_cost = 0.0
+                attempt_unknown_hold = False
                 emitted = False
                 attempt_started_at = self._now()
                 attempt_first_event_at = 0.0
@@ -1304,11 +1599,18 @@ class LLMGateway:
                         estimated=attempt_saw_finished,
                     )
                     usage_known = attempt_usage_source == "provider"
+                    attempt_actual_cost = self._attempt_actual_cost(
+                        attempt_reservation_id,
+                        attempt_usage,
+                        request.estimated_cost_usd,
+                    )
                     attempt_settlement_status = self._settle_attempt(
                         attempt_reservation_id,
-                        tokens=attempt_input_tokens + attempt_output_tokens,
-                        cost_usd=request.estimated_cost_usd,
+                        tokens=self._billable_tokens(attempt_usage),
+                        cost_usd=attempt_actual_cost,
                         usage_known=usage_known,
+                        price_version=self._attempt_price_version(
+                            attempt_reservation_id),
                     )
                     usage = attempt_usage
                     usage_source = attempt_usage_source
@@ -1368,6 +1670,8 @@ class LLMGateway:
                         ),
                         cost_usd=request.estimated_cost_usd,
                         usage_known=False,
+                        price_version=self._attempt_price_version(
+                            attempt_reservation_id),
                     )
                     raise
                 except LLMGatewayBudgetExhausted as exc:
@@ -1418,15 +1722,20 @@ class LLMGateway:
                     attempt_settlement_status = self._settle_attempt(
                         attempt_reservation_id,
                         tokens=(
-                            attempt_input_tokens
-                            + attempt_output_tokens
+                            self._billable_tokens(attempt_usage)
                             if emitted else 0
                         ),
-                        cost_usd=(
-                            request.estimated_cost_usd
-                            if emitted else 0.0
+                        cost_usd=self._attempt_actual_cost(
+                            attempt_reservation_id,
+                            attempt_usage,
+                            (
+                                request.estimated_cost_usd
+                                if emitted else 0.0
+                            ),
                         ),
                         usage_known=False,
+                        price_version=self._attempt_price_version(
+                            attempt_reservation_id),
                     )
                     usage = attempt_usage
                     usage_source = attempt_usage_source
@@ -1517,6 +1826,48 @@ class LLMGateway:
                         raise
                 finally:
                     attempt_finished_at = self._now()
+                    settled_reservation = self._quota_reservation(
+                        attempt_reservation_id)
+                    if settled_reservation is not None:
+                        attempt_budget_after = (
+                            self._enum_value(
+                                settled_reservation.guarantee_after))
+                        attempt_overage_tokens = (
+                            settled_reservation.overage_tokens)
+                        attempt_overage_cost = (
+                            settled_reservation.overage_cost_usd)
+                        attempt_unknown_hold = (
+                            settled_reservation.unknown_hold)
+                        if settled_reservation.price_version is not None:
+                            attempt_price_version = (
+                                settled_reservation.price_version.version)
+                        if (
+                            attempt_overage_tokens > 0
+                            or attempt_overage_cost > 0
+                        ):
+                            self._record_budget_event(
+                                kind=(
+                                    GatewayRecoveryEventKind
+                                    .BUDGET_OVERAGE),
+                                context=resolved_context,
+                                attempt_id=attempt_id,
+                                provider=provider_name,
+                                model=observed_model,
+                                reservation=settled_reservation,
+                                committed=emitted,
+                            )
+                        elif attempt_unknown_hold:
+                            self._record_budget_event(
+                                kind=(
+                                    GatewayRecoveryEventKind
+                                    .UNKNOWN_HOLD_RETAINED),
+                                context=resolved_context,
+                                attempt_id=attempt_id,
+                                provider=provider_name,
+                                model=observed_model,
+                                reservation=settled_reservation,
+                                committed=emitted,
+                            )
                     self._record_attempt(GatewayAttemptMetrics(
                         correlation=resolved_context.correlation(),
                         request_reservation_id=request_reservation_id,
@@ -1587,6 +1938,16 @@ class LLMGateway:
                             attempt_retention.content_truncated),
                         audit_truncated=(
                             attempt_retention.audit_truncated),
+                        budget_guarantee=attempt_budget_guarantee,
+                        budget_guarantee_after=attempt_budget_after,
+                        max_billable_tokens=(
+                            attempt_max_billable_tokens),
+                        max_billable_cost_usd=(
+                            attempt_max_billable_cost),
+                        overage_tokens=attempt_overage_tokens,
+                        overage_cost_usd=attempt_overage_cost,
+                        unknown_hold=attempt_unknown_hold,
+                        price_version=attempt_price_version,
                     ))
                 if recovery is None or recovery.action is (
                     LLMRecoveryAction.FAIL
@@ -1629,6 +1990,26 @@ class LLMGateway:
             if usage_source != "provider" and input_tokens == 0:
                 input_tokens = max(
                     input_tokens, request.estimated_input_tokens)
+            self._settle_request(
+                resolved_context,
+                request,
+                request_reservation_id,
+                tokens=self._billable_tokens(usage),
+                usage=usage,
+                usage_known=(
+                    outcome == "completed"
+                    and usage_source == "provider"
+                ),
+            )
+            request_reservation = self._quota_reservation(
+                request_reservation_id)
+            if request_reservation is not None:
+                stream_budget_after = (
+                    self._enum_value(
+                        request_reservation.guarantee_after))
+                stream_overage_tokens = request_reservation.overage_tokens
+                stream_overage_cost = request_reservation.overage_cost_usd
+                stream_unknown_hold = request_reservation.unknown_hold
             self.metrics.record_stream(GatewayStreamMetrics(
                 correlation=resolved_context.correlation(
                     agent_id=resolved_context.agent_id or "",
@@ -1663,17 +2044,14 @@ class LLMGateway:
                 retained_content_bytes=retention.retained_content_bytes,
                 peak_buffer_bytes=retention.peak_buffer_bytes,
                 content_truncated=retention.content_truncated,
+                budget_guarantee=stream_budget_guarantee,
+                budget_guarantee_after=stream_budget_after,
+                max_billable_tokens=stream_max_billable_tokens,
+                max_billable_cost_usd=stream_max_billable_cost,
+                overage_tokens=stream_overage_tokens,
+                overage_cost_usd=stream_overage_cost,
+                unknown_hold=stream_unknown_hold,
             ))
-            self._settle_request(
-                resolved_context,
-                request,
-                request_reservation_id,
-                tokens=input_tokens + output_tokens,
-                usage_known=(
-                    outcome == "completed"
-                    and usage_source == "provider"
-                ),
-            )
 
     def prepare_request(
         self,
@@ -1684,16 +2062,36 @@ class LLMGateway:
         context: Optional[GatewayContext] = None,
     ) -> PreparedLLMRequest:
         resolved_context = context or self.context
+        estimated_input = _estimate_input_tokens(messages, tools)
+        estimated_output = _estimated_output_tokens(resolved_context)
+        requested_model = str(
+            resolved_context.metadata.get("model") or "")
+        billing = self._billing_estimate(
+            resolved_context,
+            model=requested_model,
+            input_tokens=estimated_input,
+            output_tokens=estimated_output,
+        )
         base_request = LLMGatewayRequest(
             context=resolved_context,
-            model=str(resolved_context.metadata.get("model") or ""),
+            model=requested_model,
             provider=str(
                 resolved_context.metadata.get("provider") or ""),
-            estimated_input_tokens=_estimate_input_tokens(messages, tools),
-            estimated_output_tokens=_estimated_output_tokens(
-                resolved_context),
+            estimated_input_tokens=estimated_input,
+            estimated_output_tokens=estimated_output,
             call_budget=self._call_budget(resolved_context),
             estimated_cost_usd=self._estimated_cost(resolved_context),
+            max_billable_tokens=(
+                billing.max_billable_tokens
+                if billing is not None else None
+            ),
+            max_billable_cost_usd=(
+                billing.max_billable_cost_usd
+                if billing is not None else None
+            ),
+            budget_guarantee=self._budget_guarantee(resolved_context),
+            budget_scopes=self._budget_scopes(resolved_context),
+            billing_estimate=billing,
         )
         gateway_request = replace(
             base_request,
@@ -1763,6 +2161,12 @@ class LLMGateway:
         )
         model_route = self._prepared_model_routes.get(
             prepared.payload_digest)
+        billing = self._billing_estimate(
+            context,
+            model=prepared.model,
+            input_tokens=prepared.request_body_tokens,
+            output_tokens=prepared.output_limit_tokens,
+        )
         base_request = LLMGatewayRequest(
             context=context,
             provider=prepared.provider,
@@ -1775,6 +2179,17 @@ class LLMGateway:
             estimated_output_tokens=prepared.output_limit_tokens,
             call_budget=self._call_budget(context),
             estimated_cost_usd=self._estimated_cost(context),
+            max_billable_tokens=(
+                billing.max_billable_tokens
+                if billing is not None else None
+            ),
+            max_billable_cost_usd=(
+                billing.max_billable_cost_usd
+                if billing is not None else None
+            ),
+            budget_guarantee=self._budget_guarantee(context),
+            budget_scopes=self._budget_scopes(context),
+            billing_estimate=billing,
         )
         reserve_request = replace(
             base_request,
@@ -1843,6 +2258,16 @@ class LLMGateway:
         normal_finished_at = 0.0
         termination = ""
         retention = self._empty_retention()
+        stream_budget_guarantee = self._enum_value(
+            reserve_request.budget_guarantee)
+        stream_budget_after = stream_budget_guarantee
+        stream_max_billable_tokens = (
+            reserve_request.max_billable_tokens or 0)
+        stream_max_billable_cost = (
+            reserve_request.max_billable_cost_usd or 0.0)
+        stream_overage_tokens = 0
+        stream_overage_cost = 0.0
+        stream_unknown_hold = False
         last_event_at = started_at
         first_event_at = 0.0
         first_token_at = 0.0
@@ -1948,6 +2373,19 @@ class LLMGateway:
                         admitted.reason or "attempt 配额拒绝"))
                 attempt_reservation_id = str(
                     admitted.metadata.get("reservation_id") or "")
+                attempt_budget_guarantee = (
+                    self._enum_value(admitted.budget_guarantee))
+                attempt_budget_after = attempt_budget_guarantee
+                attempt_max_billable_tokens = self._value_int(
+                    admitted.metadata.get("max_billable_tokens"))
+                attempt_max_billable_cost = self._value_float(
+                    admitted.metadata.get(
+                        "max_billable_cost_usd"))
+                attempt_price_version = str(
+                    admitted.metadata.get("price_version", "") or "")
+                attempt_overage_tokens = 0
+                attempt_overage_cost = 0.0
+                attempt_unknown_hold = False
                 emitted = False
                 attempt_started_at = self._now()
                 attempt_first_event_at = 0.0
@@ -2077,11 +2515,18 @@ class LLMGateway:
                         estimated=attempt_saw_finished,
                     )
                     usage_known = attempt_usage_source == "provider"
+                    attempt_actual_cost = self._attempt_actual_cost(
+                        attempt_reservation_id,
+                        attempt_usage,
+                        reserve_request.estimated_cost_usd,
+                    )
                     attempt_settlement_status = self._settle_attempt(
                         attempt_reservation_id,
-                        tokens=attempt_input_tokens + attempt_output_tokens,
-                        cost_usd=reserve_request.estimated_cost_usd,
+                        tokens=self._billable_tokens(attempt_usage),
+                        cost_usd=attempt_actual_cost,
                         usage_known=usage_known,
+                        price_version=self._attempt_price_version(
+                            attempt_reservation_id),
                     )
                     usage = attempt_usage
                     usage_source = attempt_usage_source
@@ -2135,6 +2580,8 @@ class LLMGateway:
                         ),
                         cost_usd=reserve_request.estimated_cost_usd,
                         usage_known=False,
+                        price_version=self._attempt_price_version(
+                            attempt_reservation_id),
                     )
                     raise
                 except LLMGatewayBudgetExhausted as exc:
@@ -2184,15 +2631,20 @@ class LLMGateway:
                     attempt_settlement_status = self._settle_attempt(
                         attempt_reservation_id,
                         tokens=(
-                            attempt_input_tokens
-                            + attempt_output_tokens
+                            self._billable_tokens(attempt_usage)
                             if emitted else 0
                         ),
-                        cost_usd=(
-                            reserve_request.estimated_cost_usd
-                            if emitted else 0.0
+                        cost_usd=self._attempt_actual_cost(
+                            attempt_reservation_id,
+                            attempt_usage,
+                            (
+                                reserve_request.estimated_cost_usd
+                                if emitted else 0.0
+                            ),
                         ),
                         usage_known=False,
+                        price_version=self._attempt_price_version(
+                            attempt_reservation_id),
                     )
                     usage = attempt_usage
                     usage_source = attempt_usage_source
@@ -2286,6 +2738,48 @@ class LLMGateway:
                         raise
                 finally:
                     attempt_finished_at = self._now()
+                    settled_reservation = self._quota_reservation(
+                        attempt_reservation_id)
+                    if settled_reservation is not None:
+                        attempt_budget_after = (
+                            self._enum_value(
+                                settled_reservation.guarantee_after))
+                        attempt_overage_tokens = (
+                            settled_reservation.overage_tokens)
+                        attempt_overage_cost = (
+                            settled_reservation.overage_cost_usd)
+                        attempt_unknown_hold = (
+                            settled_reservation.unknown_hold)
+                        if settled_reservation.price_version is not None:
+                            attempt_price_version = (
+                                settled_reservation.price_version.version)
+                        if (
+                            attempt_overage_tokens > 0
+                            or attempt_overage_cost > 0
+                        ):
+                            self._record_budget_event(
+                                kind=(
+                                    GatewayRecoveryEventKind
+                                    .BUDGET_OVERAGE),
+                                context=context,
+                                attempt_id=attempt_id,
+                                provider=provider_name,
+                                model=observed_model,
+                                reservation=settled_reservation,
+                                committed=emitted,
+                            )
+                        elif attempt_unknown_hold:
+                            self._record_budget_event(
+                                kind=(
+                                    GatewayRecoveryEventKind
+                                    .UNKNOWN_HOLD_RETAINED),
+                                context=context,
+                                attempt_id=attempt_id,
+                                provider=provider_name,
+                                model=observed_model,
+                                reservation=settled_reservation,
+                                committed=emitted,
+                            )
                     self._record_attempt(GatewayAttemptMetrics(
                         correlation=context.correlation(),
                         request_reservation_id=request_reservation_id,
@@ -2355,6 +2849,16 @@ class LLMGateway:
                             attempt_retention.content_truncated),
                         audit_truncated=(
                             attempt_retention.audit_truncated),
+                        budget_guarantee=attempt_budget_guarantee,
+                        budget_guarantee_after=attempt_budget_after,
+                        max_billable_tokens=(
+                            attempt_max_billable_tokens),
+                        max_billable_cost_usd=(
+                            attempt_max_billable_cost),
+                        overage_tokens=attempt_overage_tokens,
+                        overage_cost_usd=attempt_overage_cost,
+                        unknown_hold=attempt_unknown_hold,
+                        price_version=attempt_price_version,
                     ))
                 if recovery is None or recovery.action is (
                     LLMRecoveryAction.FAIL
@@ -2399,6 +2903,26 @@ class LLMGateway:
             if usage_source != "provider" and input_tokens == 0:
                 input_tokens = max(
                     input_tokens, prepared.request_body_tokens)
+            self._settle_request(
+                context,
+                reserve_request,
+                request_reservation_id,
+                tokens=self._billable_tokens(usage),
+                usage=usage,
+                usage_known=(
+                    outcome == "completed"
+                    and usage_source == "provider"
+                ),
+            )
+            request_reservation = self._quota_reservation(
+                request_reservation_id)
+            if request_reservation is not None:
+                stream_budget_after = (
+                    self._enum_value(
+                        request_reservation.guarantee_after))
+                stream_overage_tokens = request_reservation.overage_tokens
+                stream_overage_cost = request_reservation.overage_cost_usd
+                stream_unknown_hold = request_reservation.unknown_hold
             self.metrics.record_stream(GatewayStreamMetrics(
                 correlation=context.correlation(),
                 provider=observed_provider,
@@ -2431,17 +2955,14 @@ class LLMGateway:
                 retained_content_bytes=retention.retained_content_bytes,
                 peak_buffer_bytes=retention.peak_buffer_bytes,
                 content_truncated=retention.content_truncated,
+                budget_guarantee=stream_budget_guarantee,
+                budget_guarantee_after=stream_budget_after,
+                max_billable_tokens=stream_max_billable_tokens,
+                max_billable_cost_usd=stream_max_billable_cost,
+                overage_tokens=stream_overage_tokens,
+                overage_cost_usd=stream_overage_cost,
+                unknown_hold=stream_unknown_hold,
             ))
-            self._settle_request(
-                context,
-                reserve_request,
-                request_reservation_id,
-                tokens=input_tokens + output_tokens,
-                usage_known=(
-                    outcome == "completed"
-                    and usage_source == "provider"
-                ),
-            )
 
     def _reserve_request(
         self,
@@ -2450,6 +2971,17 @@ class LLMGateway:
     ) -> GatewayDecision:
         begin_request = getattr(self.quota, "begin_request", None)
         if self.quota is None or not callable(begin_request):
+            if request.budget_guarantee is BudgetGuarantee.STRICT_BUDGET:
+                return GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason=(
+                        "strict budget requires hierarchical quota "
+                        "begin_request"
+                    ),
+                    route="quota:request",
+                    budget_guarantee=request.budget_guarantee,
+                )
             return self._reserve(context, request)
         try:
             reservation = begin_request(
@@ -2461,6 +2993,14 @@ class LLMGateway:
                     + request.estimated_output_tokens
                 ),
                 estimated_cost_usd=request.estimated_cost_usd,
+                max_billable_tokens=request.max_billable_tokens,
+                max_billable_cost_usd=request.max_billable_cost_usd,
+                guarantee=request.budget_guarantee,
+                scopes=request.budget_scopes,
+                price_version=(
+                    request.billing_estimate.price_version
+                    if request.billing_estimate is not None else None
+                ),
             )
         except QuotaReservationDenied as exc:
             return normalize_quota_decision(
@@ -2500,7 +3040,13 @@ class LLMGateway:
                 "reservation_id": reservation.reservation_id,
                 "scope": str(getattr(
                     reservation.scope, "value", reservation.scope)),
+                "budget_guarantee": self._enum_value(
+                    reservation.guarantee),
+                "max_billable_tokens": reservation.max_billable_tokens,
+                "max_billable_cost_usd": (
+                    reservation.max_billable_cost_usd),
             },
+            budget_guarantee=reservation.guarantee,
         )
 
     def _begin_attempt(
@@ -2524,7 +3070,68 @@ class LLMGateway:
                 layer=GatewayLayer.LLM,
                 allowed=True,
                 route="quota:attempt:unmanaged",
+                budget_guarantee=request.budget_guarantee,
+                metadata={
+                    "budget_guarantee": self._enum_value(
+                        request.budget_guarantee),
+                    "max_billable_tokens": request.max_billable_tokens,
+                    "max_billable_cost_usd": (
+                        request.max_billable_cost_usd),
+                },
             )
+        attempt_billing = self._billing_estimate(
+            context,
+            model=model,
+            input_tokens=request.estimated_input_tokens,
+            output_tokens=request.estimated_output_tokens,
+        )
+        attempt_guarantee = request.budget_guarantee
+        if attempt_guarantee in (
+            BudgetGuarantee.BOUNDED_HARD_BUDGET,
+            BudgetGuarantee.STRICT_BUDGET,
+        ):
+            if attempt_billing is None:
+                return GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason=(
+                        "attempt cannot calculate max_billable tokens/cost"
+                    ),
+                    route="quota:attempt",
+                    budget_guarantee=attempt_guarantee,
+                )
+            if (
+                attempt_guarantee is BudgetGuarantee.STRICT_BUDGET
+                and attempt_billing.price_version is None
+            ):
+                return GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason="strict attempt has no price version",
+                    route="quota:attempt",
+                    budget_guarantee=attempt_guarantee,
+                )
+        attempt_max_tokens = (
+            attempt_billing.max_billable_tokens
+            if attempt_billing is not None
+            else request.max_billable_tokens
+        )
+        attempt_max_cost = (
+            attempt_billing.max_billable_cost_usd
+            if attempt_billing is not None
+            else request.max_billable_cost_usd
+        )
+        attempt_estimated_cost = (
+            attempt_billing.max_billable_cost_usd
+            if (
+                attempt_billing is not None
+                and attempt_guarantee in (
+                    BudgetGuarantee.BOUNDED_HARD_BUDGET,
+                    BudgetGuarantee.STRICT_BUDGET,
+                )
+            )
+            else request.estimated_cost_usd
+        )
         try:
             decision = begin_attempt(
                 request_reservation_id,
@@ -2538,7 +3145,13 @@ class LLMGateway:
                     request.estimated_input_tokens
                     + request.estimated_output_tokens
                 ),
-                estimated_cost_usd=request.estimated_cost_usd,
+                estimated_cost_usd=attempt_estimated_cost,
+                max_billable_tokens=attempt_max_tokens,
+                max_billable_cost_usd=attempt_max_cost,
+                price_version=(
+                    attempt_billing.price_version
+                    if attempt_billing is not None else None
+                ),
             )
             return normalize_quota_decision(decision, GatewayLayer.LLM)
         except Exception as exc:
@@ -2565,6 +3178,7 @@ class LLMGateway:
         tokens: int,
         cost_usd: float,
         usage_known: bool,
+        price_version: Optional[PriceVersion] = None,
     ) -> str:
         if not reservation_id or self.quota is None:
             return "unreserved"
@@ -2572,15 +3186,18 @@ class LLMGateway:
         if not callable(settle_attempt):
             return "request_only"
         try:
-            reservation = settle_attempt(
-                reservation_id,
-                tokens=max(0, int(tokens)),
-                cost_usd=max(0.0, float(cost_usd)),
-                usage_known=usage_known,
-            )
+            kwargs: dict[str, object] = {
+                "tokens": max(0, int(tokens)),
+                "cost_usd": max(0.0, float(cost_usd)),
+                "usage_known": usage_known,
+            }
+            if supports_keyword_argument(settle_attempt, "price_version"):
+                kwargs["price_version"] = price_version
+            reservation = settle_attempt(reservation_id, **kwargs)
         except Exception:
             return "settlement_error"
-        status = getattr(reservation, "status", QuotaReservationStatus.UNKNOWN)
+        status = getattr(
+            reservation, "status", QuotaReservationStatus.UNKNOWN_HOLD)
         return str(getattr(status, "value", status) or "unknown")
 
     def _settle_request(
@@ -2590,6 +3207,7 @@ class LLMGateway:
         reservation_id: str,
         *,
         tokens: int,
+        usage: Optional[Mapping[str, int]] = None,
         usage_known: bool,
     ) -> None:
         if not reservation_id or self.quota is None:
@@ -2597,7 +3215,23 @@ class LLMGateway:
         settle_request = getattr(self.quota, "settle_request", None)
         try:
             if callable(settle_request):
-                settle_request(reservation_id)
+                price = (
+                    request.billing_estimate.price_version
+                    if request.billing_estimate is not None else None
+                )
+                actual_cost = request.estimated_cost_usd
+                if price is not None and usage:
+                    actual_cost = _cost_for_usage(price, usage)
+                kwargs: dict[str, object] = {
+                    "tokens": max(0, int(tokens)),
+                    "cost_usd": max(0.0, actual_cost),
+                    "usage_known": usage_known,
+                }
+                if supports_keyword_argument(
+                    settle_request, "price_version"
+                ):
+                    kwargs["price_version"] = price
+                settle_request(reservation_id, **kwargs)
                 return
             _settle_quota(
                 self.quota,
@@ -2632,6 +3266,20 @@ class LLMGateway:
         if finished and estimated:
             return "estimated"
         return "missing"
+
+    def reconcile_budget(
+        self,
+        record: BudgetReconciliationRecord,
+    ) -> QuotaReservation:
+        reconcile = getattr(self.quota, "reconcile", None)
+        if self.quota is None or not callable(reconcile):
+            raise LLMGatewayError(
+                "quota provider does not support budget reconciliation")
+        result = reconcile(record)
+        if not isinstance(result, QuotaReservation):
+            raise LLMGatewayError(
+                "quota reconciliation returned an invalid reservation")
+        return result
 
     def _reserve(
         self,
@@ -2677,6 +3325,13 @@ class LLMGateway:
                 cost_usd=request.estimated_cost_usd,
                 layer=GatewayLayer.LLM,
                 task_id=context.task_id,
+                max_billable_tokens=request.max_billable_tokens,
+                max_billable_cost_usd=request.max_billable_cost_usd,
+                guarantee=request.budget_guarantee,
+                price_version=(
+                    request.billing_estimate.price_version
+                    if request.billing_estimate is not None else None
+                ),
             )
         except TypeError:
             decision = reserve(
@@ -2758,6 +3413,42 @@ class LLMGateway:
             metadata,
             correlation=context.correlation(),
         )
+
+
+def _catalog_price_version(model: str) -> Optional[PriceVersion]:
+    quote = _price_quote(model)
+    if quote is None:
+        return None
+    return PriceVersion(
+        catalog_id=quote.catalog_id,
+        version=quote.version,
+        model=quote.model,
+        input_per_million=quote.input_per_million,
+        output_per_million=quote.output_per_million,
+        cache_read_factor=quote.cache_read_factor,
+        cache_creation_factor=quote.cache_creation_factor,
+        source_digest=quote.source_digest,
+    )
+
+
+def _cost_for_usage(
+    version: PriceVersion,
+    usage: Mapping[str, int],
+) -> float:
+    input_tokens = max(0, int(usage.get("input_tokens", 0) or 0))
+    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
+    cache_read = max(0, int(usage.get("cache_read", 0) or 0))
+    cache_creation = max(0, int(usage.get("cache_creation", 0) or 0))
+    return (
+        input_tokens * version.input_per_million
+        + output_tokens * version.output_per_million
+        + cache_read * version.input_per_million
+        * version.cache_read_factor
+        + cache_creation * version.input_per_million
+        * version.cache_creation_factor
+    ) / 1_000_000
+
+
 __all__ = [
     "LLMGateway",
     "LLMGatewayDenied",

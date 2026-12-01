@@ -13,7 +13,10 @@ from krelcode.contracts.budget import (
     BudgetDimensionState,
     BudgetLevel,
     BudgetSnapshot,
+    BudgetGuarantee,
+    PriceVersion,
 )
+from krelcode.agent.pricing import price_version
 
 
 class BudgetLedger:
@@ -23,9 +26,12 @@ class BudgetLedger:
         *,
         model: str = "",
         started_at: Optional[float] = None,
+        guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET,
     ) -> None:
         self.budget = budget
         self.model = model
+        self.guarantee = BudgetGuarantee(guarantee)
+        self.price_versions: dict[str, str] = {}
         self.started_at = (
             float(started_at) if started_at is not None else time.monotonic())
         self.usage: dict[BudgetDimension, float] = {
@@ -59,6 +65,9 @@ class BudgetLedger:
         usage: Mapping[str, int],
     ) -> Optional[float]:
         cost = estimate_cost(self.model, dict(usage))
+        version = price_version(self.model)
+        if version is not None:
+            self.price_versions[version.version] = version.catalog_id
         if cost is not None:
             self.usage[BudgetDimension.COST_USD] += cost
         return cost
@@ -163,6 +172,7 @@ class BudgetLedger:
             convergence_mode=self.convergence_mode,
             delegation_blocked=self.delegation_blocked,
             extensions_used=self.extensions_used,
+            guarantee=self.guarantee,
         )
 
     def enable_convergence(self, *, block_delegation: bool = True) -> None:

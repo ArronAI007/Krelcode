@@ -125,6 +125,14 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
                 1 for item in self.recovery_events
                 if str(getattr(item.kind, "value", item.kind))
                 == "health_removed"),
+            "budget_overages": sum(
+                1 for item in self.recovery_events
+                if str(getattr(item.kind, "value", item.kind))
+                == "budget_overage"),
+            "unknown_holds": sum(
+                1 for item in self.recovery_events
+                if str(getattr(item.kind, "value", item.kind))
+                == "unknown_hold_retained"),
             "by_provider": by_provider,
         }
 

@@ -159,7 +159,9 @@ class MCPGateway(MCPGatewayPort):
                     self.quota,
                     request.context.tenant_id,
                     str(reserved.metadata.get("reservation_id") or ""),
-                    usage_known=False,
+                    tokens=0,
+                    cost_usd=0.0,
+                    usage_known=True,
                 )
             return MCPGatewayResult(
                 allowed=False,

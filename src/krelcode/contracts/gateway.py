@@ -21,6 +21,16 @@ from typing import Mapping, Optional, Protocol
 from ..core.messages import ImageRef
 from .application import ApplicationRequest, TaskBudget
 from .agent import AgentContract
+from .budget import (
+    BillingEstimate,
+    BudgetGrant,
+    BudgetGuarantee,
+    BudgetOverage,
+    BudgetReconciliationPort,
+    BudgetReconciliationRecord,
+    BudgetScopeRef,
+    PriceVersion,
+)
 from .gateway_routing import (
     EndpointRouteDecision,
     ModelAlias,
@@ -57,6 +67,7 @@ class QuotaReservationStatus(str, Enum):
     SETTLED = "settled"
     RELEASED = "released"
     UNKNOWN = "unknown"
+    UNKNOWN_HOLD = "unknown_hold"
 
 
 class QuotaReservationScope(str, Enum):
@@ -238,6 +249,7 @@ class GatewayDecision:
     route: str = ""
     quota_remaining: Optional[int] = None
     metadata: Mapping[str, object] = field(default_factory=dict)
+    budget_guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "layer", GatewayLayer(self.layer))
@@ -249,6 +261,11 @@ class GatewayDecision:
                 self, "quota_remaining", max(0, int(self.quota_remaining)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self,
+            "budget_guarantee",
+            BudgetGuarantee(self.budget_guarantee),
+        )
 
 
 @dataclass(frozen=True)
@@ -262,6 +279,11 @@ class LLMGatewayRequest:
     estimated_cost_usd: float = 0.0
     required_capabilities: tuple[str, ...] = ()
     call_budget: Optional[LLMCallBudget] = None
+    max_billable_tokens: Optional[int] = None
+    max_billable_cost_usd: Optional[float] = None
+    budget_guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET
+    budget_scopes: tuple[BudgetScopeRef, ...] = ()
+    billing_estimate: Optional[BillingEstimate] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model", str(self.model or "").strip())
@@ -292,6 +314,25 @@ class LLMGatewayRequest:
         )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self,
+            "budget_guarantee",
+            BudgetGuarantee(self.budget_guarantee),
+        )
+        if self.max_billable_tokens is not None:
+            object.__setattr__(
+                self,
+                "max_billable_tokens",
+                max(0, int(self.max_billable_tokens)),
+            )
+        if self.max_billable_cost_usd is not None:
+            object.__setattr__(
+                self,
+                "max_billable_cost_usd",
+                max(0.0, float(self.max_billable_cost_usd)),
+            )
+        object.__setattr__(
+            self, "budget_scopes", tuple(self.budget_scopes))
 
 
 @dataclass(frozen=True)
@@ -452,6 +493,8 @@ class TenantQuota:
     max_requests_per_minute: int = 60
     max_tokens_per_minute: int = 200_000
     max_cost_usd_per_task: Optional[float] = None
+    guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET
+    bounded_overage_ratio: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -472,6 +515,13 @@ class TenantQuota:
                 "max_cost_usd_per_task",
                 max(0.0, float(self.max_cost_usd_per_task)),
             )
+        object.__setattr__(
+            self, "guarantee", BudgetGuarantee(self.guarantee))
+        object.__setattr__(
+            self,
+            "bounded_overage_ratio",
+            max(0.0, float(self.bounded_overage_ratio)),
+        )
 
 
 class TenantQuotaPort(Protocol):
@@ -481,10 +531,20 @@ class TenantQuotaPort(Protocol):
         *,
         tokens: int = 0,
         cost_usd: float = 0.0,
+        layer: GatewayLayer | str = GatewayLayer.LLM,
         task_id: str = "",
+        max_billable_tokens: int | None = None,
+        max_billable_cost_usd: float | None = None,
+        guarantee: BudgetGuarantee | str | None = None,
+        price_version: PriceVersion | None = None,
     ) -> GatewayDecision: ...
 
-    def release(self, tenant_id: str) -> None: ...
+    def release(
+        self,
+        tenant_id: str,
+        *,
+        layer: GatewayLayer | str = GatewayLayer.LLM,
+    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -505,6 +565,20 @@ class QuotaReservation:
     model: str = ""
     started_at: float = 0.0
     settled_at: float = 0.0
+    max_billable_tokens: int = 0
+    max_billable_cost_usd: float = 0.0
+    bounded_overage_ratio: float = 0.0
+    guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET
+    guarantee_after: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET
+    overage_tokens: int = 0
+    overage_cost_usd: float = 0.0
+    unknown_hold: bool = False
+    scopes: tuple[BudgetScopeRef, ...] = ()
+    price_version: Optional[PriceVersion] = None
+    reconciliation_source: str = ""
+    reconciled_at: float = 0.0
+    reconciliation_variance_tokens: int = 0
+    reconciliation_variance_cost_usd: float = 0.0
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -523,6 +597,7 @@ class QuotaReservation:
             "attempt_id",
             "provider",
             "model",
+            "reconciliation_source",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -536,9 +611,35 @@ class QuotaReservation:
             "actual_cost_usd",
             "started_at",
             "settled_at",
+            "reconciled_at",
         ):
             object.__setattr__(
                 self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(
+            self, "guarantee", BudgetGuarantee(self.guarantee))
+        object.__setattr__(
+            self,
+            "guarantee_after",
+            BudgetGuarantee(self.guarantee_after),
+        )
+        for name in (
+            "max_billable_tokens",
+            "overage_tokens",
+            "reconciliation_variance_tokens",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        for name in (
+            "max_billable_cost_usd",
+            "bounded_overage_ratio",
+            "overage_cost_usd",
+            "reconciliation_variance_cost_usd",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(
+            self, "unknown_hold", bool(self.unknown_hold))
+        object.__setattr__(self, "scopes", tuple(self.scopes))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -551,10 +652,13 @@ class ReservationQuotaPort(TenantQuotaPort, Protocol):
         tokens: int | None = None,
         cost_usd: float | None = None,
         usage_known: bool = True,
+        price_version: PriceVersion | None = None,
     ) -> QuotaReservation: ...
 
 
-class HierarchicalQuotaPort(ReservationQuotaPort, Protocol):
+class HierarchicalQuotaPort(
+    ReservationQuotaPort, BudgetReconciliationPort, Protocol
+):
     def begin_request(
         self,
         tenant_id: str,
@@ -563,6 +667,11 @@ class HierarchicalQuotaPort(ReservationQuotaPort, Protocol):
         task_id: str = "",
         estimated_tokens: int = 0,
         estimated_cost_usd: float = 0.0,
+        max_billable_tokens: int | None = None,
+        max_billable_cost_usd: float | None = None,
+        guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET,
+        scopes: tuple[BudgetScopeRef, ...] = (),
+        price_version: PriceVersion | None = None,
     ) -> QuotaReservation: ...
 
     def begin_attempt(
@@ -577,6 +686,9 @@ class HierarchicalQuotaPort(ReservationQuotaPort, Protocol):
         model: str = "",
         estimated_tokens: int = 0,
         estimated_cost_usd: float = 0.0,
+        max_billable_tokens: int | None = None,
+        max_billable_cost_usd: float | None = None,
+        price_version: PriceVersion | None = None,
     ) -> GatewayDecision: ...
 
     def settle_attempt(
@@ -586,11 +698,17 @@ class HierarchicalQuotaPort(ReservationQuotaPort, Protocol):
         tokens: int | None = None,
         cost_usd: float | None = None,
         usage_known: bool = True,
+        price_version: PriceVersion | None = None,
     ) -> QuotaReservation: ...
 
     def settle_request(
         self,
         request_reservation_id: str,
+        *,
+        tokens: int | None = None,
+        cost_usd: float | None = None,
+        usage_known: bool = True,
+        price_version: PriceVersion | None = None,
     ) -> QuotaReservation: ...
 
 
@@ -626,11 +744,19 @@ class GatewayStreamMetrics:
     retained_content_bytes: int = 0
     peak_buffer_bytes: int = 0
     content_truncated: bool = False
+    budget_guarantee: str = ""
+    budget_guarantee_after: str = ""
+    max_billable_tokens: int = 0
+    max_billable_cost_usd: float = 0.0
+    overage_tokens: int = 0
+    overage_cost_usd: float = 0.0
+    unknown_hold: bool = False
 
     def __post_init__(self) -> None:
         for name in (
             "provider", "model", "outcome", "error_type", "reservation_id",
             "request_reservation_id", "termination", "retention_mode",
+            "budget_guarantee", "budget_guarantee_after",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -659,6 +785,8 @@ class GatewayStreamMetrics:
             "content_bytes_seen",
             "retained_content_bytes",
             "peak_buffer_bytes",
+            "max_billable_tokens",
+            "overage_tokens",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -673,6 +801,11 @@ class GatewayStreamMetrics:
         )
         object.__setattr__(
             self, "content_truncated", bool(self.content_truncated))
+        for name in ("max_billable_cost_usd", "overage_cost_usd"):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(
+            self, "unknown_hold", bool(self.unknown_hold))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -706,6 +839,13 @@ class GatewayStreamMetrics:
             "retained_content_bytes": self.retained_content_bytes,
             "peak_buffer_bytes": self.peak_buffer_bytes,
             "content_truncated": self.content_truncated,
+            "budget_guarantee": self.budget_guarantee,
+            "budget_guarantee_after": self.budget_guarantee_after,
+            "max_billable_tokens": self.max_billable_tokens,
+            "max_billable_cost_usd": self.max_billable_cost_usd,
+            "overage_tokens": self.overage_tokens,
+            "overage_cost_usd": self.overage_cost_usd,
+            "unknown_hold": self.unknown_hold,
         }
 
 
@@ -764,6 +904,14 @@ class GatewayAttemptMetrics:
     peak_buffer_bytes: int = 0
     content_truncated: bool = False
     audit_truncated: bool = False
+    budget_guarantee: str = ""
+    budget_guarantee_after: str = ""
+    max_billable_tokens: int = 0
+    max_billable_cost_usd: float = 0.0
+    overage_tokens: int = 0
+    overage_cost_usd: float = 0.0
+    unknown_hold: bool = False
+    price_version: str = ""
 
     def __post_init__(self) -> None:
         for name in (
@@ -790,6 +938,9 @@ class GatewayAttemptMetrics:
             "recovery_action",
             "termination",
             "retention_mode",
+            "budget_guarantee",
+            "budget_guarantee_after",
+            "price_version",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -822,6 +973,8 @@ class GatewayAttemptMetrics:
             "audit_bytes_seen",
             "retained_audit_bytes",
             "peak_buffer_bytes",
+            "max_billable_tokens",
+            "overage_tokens",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -848,6 +1001,11 @@ class GatewayAttemptMetrics:
             self, "content_truncated", bool(self.content_truncated))
         object.__setattr__(
             self, "audit_truncated", bool(self.audit_truncated))
+        for name in ("max_billable_cost_usd", "overage_cost_usd"):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(
+            self, "unknown_hold", bool(self.unknown_hold))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -904,6 +1062,14 @@ class GatewayAttemptMetrics:
             "peak_buffer_bytes": self.peak_buffer_bytes,
             "content_truncated": self.content_truncated,
             "audit_truncated": self.audit_truncated,
+            "budget_guarantee": self.budget_guarantee,
+            "budget_guarantee_after": self.budget_guarantee_after,
+            "max_billable_tokens": self.max_billable_tokens,
+            "max_billable_cost_usd": self.max_billable_cost_usd,
+            "overage_tokens": self.overage_tokens,
+            "overage_cost_usd": self.overage_cost_usd,
+            "unknown_hold": self.unknown_hold,
+            "price_version": self.price_version,
         }
 
 
@@ -960,6 +1126,13 @@ __all__ = [
     "AgentGatewayPort",
     "AgentGatewayRequest",
     "AgentGatewayResult",
+    "BillingEstimate",
+    "BudgetGrant",
+    "BudgetGuarantee",
+    "BudgetOverage",
+    "BudgetReconciliationPort",
+    "BudgetReconciliationRecord",
+    "BudgetScopeRef",
     "EndpointRouteDecision",
     "GatewayAuditPort",
     "GatewayAttemptMetrics",
@@ -991,6 +1164,7 @@ __all__ = [
     "ModelRouteRejection",
     "ModelRouteTarget",
     "ProviderHealthPort",
+    "PriceVersion",
     "QuotaReservation",
     "QuotaReservationDenied",
     "QuotaReservationScope",

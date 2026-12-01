@@ -20,6 +20,8 @@ class GatewayRecoveryEventKind(str, Enum):
     FALLBACK_SELECTED = "fallback_selected"
     HEALTH_REMOVED = "health_removed"
     TERMINAL_FAILURE = "terminal_failure"
+    BUDGET_OVERAGE = "budget_overage"
+    UNKNOWN_HOLD_RETAINED = "unknown_hold_retained"
 
 
 @dataclass(frozen=True)

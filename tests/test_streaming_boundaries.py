@@ -287,7 +287,7 @@ def test_client_cancellation_keeps_usage_unknown_and_execution_uncertain() -> No
     assert attempt.usage_source == "estimated"
     assert attempt.committed is True
     assert attempt.execution_uncertain is True
-    assert attempt.settlement_status == "unknown"
+    assert attempt.settlement_status == "unknown_hold"
     assert metrics.records[0].input_tokens > 0
 
 
