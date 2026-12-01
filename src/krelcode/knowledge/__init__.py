@@ -11,6 +11,13 @@ from .adapters import (
     LocalHybridSearchAdapter,
     reciprocal_rank_fusion,
 )
+from .ab_eval import (
+    KnowledgeABComparisonReport,
+    KnowledgeABObservation,
+    KnowledgeABTaskCase,
+    coding_agent_knowledge_ab_suite,
+    evaluate_knowledge_ab,
+)
 from .chunking import chunk_document, chunk_search_text
 from .embeddings import (
     EmbeddingError,
@@ -36,4 +43,9 @@ __all__ = [
     "OpenAICompatibleEmbeddingModel",
     "openai_embedding_from_config",
     "DeterministicKnowledgeReranker",
+    "KnowledgeABComparisonReport",
+    "KnowledgeABObservation",
+    "KnowledgeABTaskCase",
+    "coding_agent_knowledge_ab_suite",
+    "evaluate_knowledge_ab",
 ]

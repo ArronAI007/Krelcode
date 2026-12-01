@@ -32,6 +32,7 @@ from .paths import (
     resolve_in_workspace,
     safe_file_in_workspace,
 )
+from .prompt import ToolPromptExample
 from .repo_index import IndexFingerprint, iter_source_files
 from .code_graph_parsing import (
     CodeGraphFile,
@@ -121,6 +122,21 @@ then read affected code and tests before editing.
         },
         "additionalProperties": False,
     }
+    prompt_examples = (
+        ToolPromptExample(
+            title="Trace callers before changing a shared symbol",
+            input={
+                "path": "src/service.py",
+                "symbol": "handle_request",
+                "max_depth": 2,
+            },
+            description=(
+                "Find importing modules and likely verification tests before "
+                "changing the selected implementation."
+            ),
+        ),
+    )
+    prompt_version = "1"
 
     def __init__(self, lsp_manager: object | None = None) -> None:
         self.index = CodeGraphIndex()
