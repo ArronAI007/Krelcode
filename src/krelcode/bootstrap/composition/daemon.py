@@ -106,6 +106,7 @@ from ...contracts.storage_lifecycle import (
     StorageLifecycleAction,
     StorageObjectKind,
 )
+from ...session.memory_retrieval import ProjectSemanticGraphMemoryAdapter
 from ...storage.wake_store import LocalWakeInbox
 from ...runtime.environment.events import (
     EnvironmentAuditLog,
@@ -650,6 +651,18 @@ async def build_daemon_agent_runtime(
         / ".krelcode" / "semantics" / "project-graph.json",
         state_object_catalog=state_object_catalog,
     )
+    memory_store = getattr(
+        getattr(loop.services, "session", None), "memory", None)
+    if memory_store is not None and getattr(
+        memory_store, "retrieval_adapters", None
+    ) is not None:
+        adapters = memory_store.retrieval_adapters
+        if getattr(adapters, "relation", None) is not None:
+            memory_store.retrieval_adapters = replace(
+                adapters,
+                relation=ProjectSemanticGraphMemoryAdapter(
+                    agent_runtime.project_semantic_graph),
+            )
     shared_cache_config = request.config.get("shared_cache") or {}
     if not isinstance(shared_cache_config, dict):
         shared_cache_config = {}

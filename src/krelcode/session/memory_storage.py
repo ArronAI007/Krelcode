@@ -100,6 +100,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         session_id: Optional[str] = None,
         metadata_index: LocalMemoryMetadataIndex | None = None,
         retrieval_adapters: MemoryRetrievalAdapters | None = None,
+        revalidate_on_search: bool = False,
     ) -> None:
         self.workspace_root = Path(workspace_root)
         self.project_path = Path(path) if path is not None else (
@@ -116,6 +117,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             vector=None,
             relation=LocalEntityRelationMemoryAdapter(),
         )
+        self.revalidate_on_search = bool(revalidate_on_search)
         self.redactor = redactor
         self.writer_id = f"memory-{uuid.uuid4().hex[:12]}"
         self._session_id: Optional[str] = None
@@ -595,6 +597,67 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 pass
         return entry
 
+    def revalidate_entry(
+        self,
+        entry_id: str,
+        *,
+        scope: Optional[MemoryScope | str] = None,
+        context: object | None = None,
+    ) -> object | None:
+        from .memory_revalidation import (
+            MemoryValidationContext,
+            MemoryRevalidationStatus,
+            build_memory_validation_context,
+            revalidate_memory_entry,
+        )
+
+        selected = (
+            (coerce_memory_scope(scope),)
+            if scope is not None else MEMORY_SCOPE_ORDER
+        )
+        target = str(entry_id or "").strip()
+        for current_scope in selected:
+            entry = next(
+                (item for item in self._load_scope(current_scope)
+                 if item.id == target),
+                None,
+            )
+            if entry is None:
+                continue
+            validation_context = (
+                context
+                if isinstance(context, MemoryValidationContext)
+                else build_memory_validation_context(self.workspace_root)
+            )
+            if not isinstance(validation_context, MemoryValidationContext):
+                return None
+            report = revalidate_memory_entry(entry, validation_context)
+            metadata = {
+                **dict(entry.metadata),
+                "last_revalidation": report.to_dict(),
+            }
+            if report.status is MemoryRevalidationStatus.STALE:
+                confidence = max(0.0, entry.confidence - 0.15)
+                review_state = MemoryReviewState.NEEDS_REVIEW
+            else:
+                confidence = entry.confidence
+                review_state = MemoryReviewState(entry.review_state)
+            from datetime import datetime
+            self._replace_entry(replace(
+                entry,
+                metadata=metadata,
+                confidence=confidence,
+                review_state=review_state,
+                last_verified_at=(
+                    datetime.now().astimezone().isoformat(
+                        timespec="seconds")
+                    if report.status is MemoryRevalidationStatus.FRESH
+                    else entry.last_verified_at
+                ),
+            ))
+            return report
+        return None
+
     def set_pinned(
         self,
         entry_id: str,
@@ -771,6 +834,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 ) if identity_filter else memory_asset_active(entry)
             )
         )
+        if self.revalidate_on_search:
+            entries = self._revalidate_search_entries(entries)
         adapters = self.retrieval_adapters
         bm25_scores = _adapter_scores(adapters.bm25, query, entries)
         vector_scores = _adapter_scores(adapters.vector, query, entries)
@@ -807,6 +872,56 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         if limit > 0:
             limited = limited[:limit]
         return tuple(limited)
+
+    def _revalidate_search_entries(
+        self,
+        entries: tuple[MemoryEntry, ...],
+    ) -> tuple[MemoryEntry, ...]:
+        validation_entries = tuple(
+            entry for entry in entries
+            if any(key in entry.metadata for key in (
+                "validated_git_revision",
+                "validated_files",
+                "validated_symbols",
+                "validated_dependency_lock_digest",
+            ))
+        )
+        if not validation_entries:
+            return entries
+        try:
+            from .memory_revalidation import (
+                MemoryRevalidationStatus,
+                build_memory_validation_context,
+                revalidate_memory_entry,
+            )
+
+            context = build_memory_validation_context(self.workspace_root)
+        except Exception:
+            return entries
+        updated_by_id: dict[str, MemoryEntry] = {}
+        for entry in validation_entries:
+            try:
+                report = revalidate_memory_entry(entry, context)
+            except Exception:
+                continue
+            if report.status is not MemoryRevalidationStatus.STALE:
+                continue
+            updated = replace(
+                entry,
+                review_state=MemoryReviewState.NEEDS_REVIEW,
+                confidence=max(0.0, entry.confidence - 0.15),
+                metadata={
+                    **dict(entry.metadata),
+                    "last_revalidation": report.to_dict(),
+                },
+            )
+            try:
+                updated = self._replace_entry(updated)
+                updated_by_id[updated.id] = updated
+            except Exception:
+                continue
+        return tuple(
+            updated_by_id.get(entry.id, entry) for entry in entries)
 
     def _write_scope(self, path: Path, entries: Iterable[MemoryEntry]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

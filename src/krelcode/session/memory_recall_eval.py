@@ -102,6 +102,22 @@ class MemoryRecallEvaluationReport:
 
 
 @dataclass(frozen=True)
+class MemoryRetrievalRecommendation:
+    enable_vector: bool
+    enable_reranker: bool
+    reason: str
+    metrics: Mapping[str, object] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "enable_vector": self.enable_vector,
+            "enable_reranker": self.enable_reranker,
+            "reason": self.reason,
+            "metrics": dict(self.metrics),
+        }
+
+
+@dataclass(frozen=True)
 class MemoryRecallEvaluationSuite:
     cases: tuple[MemoryRecallCase, ...] = ()
     version: str = "1"
@@ -144,6 +160,75 @@ class MemoryRecallEvaluationSuite:
                 limit=int(str(item.get("limit") or 8)),
             ))
         return cls(cases=tuple(output), version=str(raw.get("version") or "1"))
+
+
+def coding_agent_recall_suite(
+    memory_ids: Mapping[str, str],
+) -> MemoryRecallEvaluationSuite:
+    """Build the default Coding Agent recall suite from logical memory IDs."""
+    definitions = (
+        (
+            "release-verification",
+            "how should I verify a release",
+            "release_verification",
+            ("frontend_style",),
+        ),
+        (
+            "package-manager",
+            "which package manager does this project use",
+            "package_manager",
+            (),
+        ),
+        (
+            "docker-failure",
+            "why did docker build fail and how was it fixed",
+            "docker_failure_fix",
+            ("frontend_style",),
+        ),
+        (
+            "auth-refresh",
+            "where is the auth token refreshed",
+            "auth_refresh_location",
+            (),
+        ),
+        (
+            "module-ownership",
+            "which module owns the payment API",
+            "payment_ownership",
+            (),
+        ),
+        (
+            "user-preference",
+            "what coding style do I prefer",
+            "coding_style",
+            (),
+        ),
+    )
+    cases: list[MemoryRecallCase] = []
+    for case_id, query, expected_key, forbidden_keys in definitions:
+        expected = memory_ids.get(expected_key, "")
+        if not expected:
+            continue
+        cases.append(MemoryRecallCase(
+            case_id=case_id,
+            query=query,
+            expected_ids=(expected,),
+            forbidden_ids=tuple(
+                memory_ids[key] for key in forbidden_keys
+                if memory_ids.get(key)
+            ),
+            limit=3,
+        ))
+    return MemoryRecallEvaluationSuite(
+        cases=tuple(cases or (
+            MemoryRecallCase(
+                case_id="placeholder",
+                query="coding project memory",
+                expected_ids=("no-memory",),
+            ),
+        )),
+        version="coding-agent-v1",
+    )
 
 
 def evaluate_memory_recall(
@@ -226,6 +311,37 @@ def evaluate_memory_recall(
     )
 
 
+def recommend_memory_retrieval(
+    report: MemoryRecallEvaluationReport,
+    *,
+    minimum_recall: float = 0.8,
+    minimum_precision: float = 0.7,
+    maximum_contamination: float = 0.05,
+) -> MemoryRetrievalRecommendation:
+    enable_vector = report.recall < max(0.0, float(minimum_recall))
+    enable_reranker = (
+        report.precision < max(0.0, float(minimum_precision))
+        or report.contamination_rate
+        > max(0.0, float(maximum_contamination))
+    )
+    reasons: list[str] = []
+    if enable_vector:
+        reasons.append("recall_below_threshold")
+    if enable_reranker:
+        reasons.append("precision_or_contamination_below_threshold")
+    return MemoryRetrievalRecommendation(
+        enable_vector=enable_vector,
+        enable_reranker=enable_reranker,
+        reason=", ".join(reasons) or "current_hybrid_recall_sufficient",
+        metrics={
+            "recall": report.recall,
+            "precision": report.precision,
+            "contamination_rate": report.contamination_rate,
+            "average_latency_ms": report.average_latency_ms,
+        },
+    )
+
+
 def _strings(value: object) -> tuple[str, ...]:
     values: tuple[object, ...]
     if isinstance(value, str):
@@ -247,5 +363,8 @@ __all__ = [
     "MemoryRecallCaseResult",
     "MemoryRecallEvaluationReport",
     "MemoryRecallEvaluationSuite",
+    "MemoryRetrievalRecommendation",
+    "coding_agent_recall_suite",
     "evaluate_memory_recall",
+    "recommend_memory_retrieval",
 ]

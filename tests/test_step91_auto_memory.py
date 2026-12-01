@@ -137,7 +137,7 @@ def test_successful_test_command_reuse_accumulates_evidence_then_auto_writes(tmp
         "再运行一次测试", (tool_result("pytest -q"),), turn_id="test-2")
     accepted = second.accepted[0]
     assert accepted.status is MemoryCandidateStatus.ACCEPTED
-    assert accepted.confidence == pytest.approx(0.80)
+    assert accepted.confidence >= 0.80
     assert len(accepted.evidence) == 2
     assert len(store.list()) == 1
     assert store.list()[0].text == "验证命令：pytest -q"

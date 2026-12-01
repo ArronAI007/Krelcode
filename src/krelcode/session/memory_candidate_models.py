@@ -34,6 +34,35 @@ class AutoMemoryMode(str, Enum):
     AUTO = "auto"
 
 
+class MemoryEvidenceReliability(str, Enum):
+    UNSPECIFIED = "unspecified"
+    USER_EXPLICIT = "user_explicit"
+    USER_CORRECTION = "user_correction"
+    VERIFIED_TEST = "verified_test"
+    RECONFIRMED_OBSERVATION = "reconfirmed_observation"
+    TOOL_OBSERVATION = "tool_observation"
+    TASK_COMPLETION = "task_completion"
+
+    @property
+    def weight(self) -> float:
+        return {
+            MemoryEvidenceReliability.USER_EXPLICIT: 1.0,
+            MemoryEvidenceReliability.USER_CORRECTION: 0.95,
+            MemoryEvidenceReliability.VERIFIED_TEST: 0.9,
+            MemoryEvidenceReliability.RECONFIRMED_OBSERVATION: 0.8,
+            MemoryEvidenceReliability.TOOL_OBSERVATION: 0.6,
+            MemoryEvidenceReliability.TASK_COMPLETION: 0.7,
+            MemoryEvidenceReliability.UNSPECIFIED: 0.5,
+        }[self]
+
+
+class MemoryConflictDecision(str, Enum):
+    SUPERSEDE = "supersede"
+    KEEP_BOTH = "keep_both"
+    REVIEW = "review"
+    QUARANTINE = "quarantine"
+
+
 class MemoryCandidateStatus(str, Enum):
     PENDING = "pending"
     ACCEPTED = "accepted"
@@ -106,6 +135,8 @@ class MemoryEvidence:
     tool_name: str = ""
     command: str = ""
     exit_code: Optional[int] = None
+    reliability: MemoryEvidenceReliability | str = (
+        MemoryEvidenceReliability.UNSPECIFIED)
     created_at: str = field(default_factory=_now)
 
     def __post_init__(self) -> None:
@@ -115,6 +146,12 @@ class MemoryEvidence:
         object.__setattr__(self, "excerpt", str(self.excerpt or "")[:MAX_EVIDENCE_CHARS])
         object.__setattr__(self, "tool_name", str(self.tool_name or "")[:120])
         object.__setattr__(self, "command", str(self.command or "")[:MAX_EVIDENCE_CHARS])
+        object.__setattr__(
+            self,
+            "reliability",
+            _coerce_evidence_reliability(
+                self.reliability, kind=self.kind),
+        )
         object.__setattr__(self, "created_at", str(self.created_at or _now()))
 
     @property
@@ -130,6 +167,22 @@ class MemoryEvidence:
         }, ensure_ascii=False, sort_keys=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
+    @property
+    def independence_key(self) -> str:
+        payload = json.dumps({
+            "kind": self.kind,
+            "session_id": self.session_id,
+            "turn_id": self.turn_id,
+            "tool_name": self.tool_name,
+            "command": normalize_memory_text(self.command),
+            "excerpt": normalize_memory_text(self.excerpt),
+        }, ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @property
+    def source_weight(self) -> float:
+        return MemoryEvidenceReliability(self.reliability).weight
+
     def as_record(self) -> dict[str, object]:
         return {
             "kind": self.kind,
@@ -139,6 +192,8 @@ class MemoryEvidence:
             "tool_name": self.tool_name,
             "command": self.command,
             "exit_code": self.exit_code,
+            "reliability": MemoryEvidenceReliability(
+                self.reliability).value,
             "created_at": self.created_at,
         }
 
@@ -154,6 +209,8 @@ class MemoryEvidence:
             tool_name=str(payload.get("tool_name") or ""),
             command=str(payload.get("command") or ""),
             exit_code=exit_code,
+            reliability=str(
+                payload.get("reliability") or "unspecified"),
             created_at=str(payload.get("created_at") or _now()),
         )
 
@@ -227,6 +284,9 @@ class MemoryCandidate:
     applicability: str = ""
     outcome: str = ""
     source_event_id: str = ""
+    conflict_decision: MemoryConflictDecision | str = (
+        MemoryConflictDecision.REVIEW)
+    conflict_reason: str = ""
 
     def __post_init__(self) -> None:
         trigger = MemoryCandidateTrigger(self.trigger)
@@ -271,6 +331,16 @@ class MemoryCandidate:
             self, "outcome", str(self.outcome or "").strip()[:80])
         object.__setattr__(
             self, "source_event_id", str(self.source_event_id or "").strip())
+        object.__setattr__(
+            self,
+            "conflict_decision",
+            MemoryConflictDecision(self.conflict_decision),
+        )
+        object.__setattr__(
+            self,
+            "conflict_reason",
+            " ".join(str(self.conflict_reason or "").split())[:600],
+        )
 
     @property
     def trigger_value(self) -> str:
@@ -293,6 +363,22 @@ class MemoryCandidate:
             return True
         return bool(self.why and self.how_to_apply)
 
+    @property
+    def independent_evidence_count(self) -> int:
+        return len({
+            item.independence_key for item in self.evidence
+        })
+
+    @property
+    def source_reliability_score(self) -> float:
+        unique: dict[str, float] = {}
+        for item in self.evidence:
+            unique[item.independence_key] = max(
+                unique.get(item.independence_key, 0.0),
+                item.source_weight,
+            )
+        return sum(unique.values()) / len(unique) if unique else 0.0
+
     def as_record(self) -> dict[str, object]:
         return {
             "id": self.id,
@@ -312,11 +398,52 @@ class MemoryCandidate:
             "applicability": self.applicability,
             "outcome": self.outcome,
             "source_event_id": self.source_event_id,
+            "conflict_decision": MemoryConflictDecision(
+                self.conflict_decision).value,
+            "conflict_reason": self.conflict_reason,
             "status": self.status_value,
             "topic": self.topic,
             "evidence": [item.as_record() for item in self.evidence],
             "conflict_ids": list(self.conflict_ids),
             "existing_memory_id": self.existing_memory_id,
+        }
+
+
+@dataclass(frozen=True)
+class MemorySemanticMergeSuggestion:
+    suggestion_id: str
+    candidate_ids: tuple[str, ...]
+    similarity: float
+    proposed_text: str
+    reasons: tuple[str, ...] = ()
+    requires_review: bool = True
+    created_at: str = field(default_factory=_now)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "suggestion_id",
+            str(self.suggestion_id or f"merge-{hashlib.sha256(
+                '|'.join(self.candidate_ids).encode()).hexdigest()[:12]}"))
+        object.__setattr__(
+            self, "candidate_ids",
+            tuple(dict.fromkeys(self.candidate_ids)))
+        object.__setattr__(
+            self, "similarity",
+            round(max(0.0, min(float(self.similarity), 1.0)), 4))
+        object.__setattr__(
+            self, "proposed_text", str(self.proposed_text or "").strip())
+        object.__setattr__(self, "reasons", tuple(self.reasons))
+        object.__setattr__(self, "requires_review", True)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "suggestion_id": self.suggestion_id,
+            "candidate_ids": list(self.candidate_ids),
+            "similarity": self.similarity,
+            "proposed_text": self.proposed_text,
+            "reasons": list(self.reasons),
+            "requires_review": self.requires_review,
+            "created_at": self.created_at,
         }
 
 
@@ -333,6 +460,49 @@ __all__ = [
     "MemoryCandidateDraft",
     "MemoryCandidateStatus",
     "MemoryCandidateTrigger",
+    "MemoryConflictDecision",
     "MemoryEvidence",
+    "MemoryEvidenceReliability",
+    "MemorySemanticMergeSuggestion",
     "coerce_auto_memory_mode",
 ]
+
+
+def _coerce_evidence_reliability(
+    value: MemoryEvidenceReliability | str,
+    *,
+    kind: str,
+) -> MemoryEvidenceReliability:
+    if (
+        isinstance(value, MemoryEvidenceReliability)
+        and value is not MemoryEvidenceReliability.UNSPECIFIED
+    ):
+        return value
+    normalized = (
+        value.value
+        if isinstance(value, MemoryEvidenceReliability)
+        else str(value or "unspecified").strip().lower()
+    )
+    if normalized != "unspecified":
+        try:
+            return MemoryEvidenceReliability(normalized)
+        except ValueError:
+            return MemoryEvidenceReliability.UNSPECIFIED
+    kind_value = str(kind or "").strip().lower()
+    if kind_value in {"explicit_user_request", "explicit_remember"}:
+        return MemoryEvidenceReliability.USER_EXPLICIT
+    if kind_value == "user_correction":
+        return MemoryEvidenceReliability.USER_CORRECTION
+    if kind_value in {
+        "successful_test_result",
+        "successful_test_command",
+        "verified_test",
+    }:
+        return MemoryEvidenceReliability.VERIFIED_TEST
+    if kind_value == "architecture_confirmation":
+        return MemoryEvidenceReliability.RECONFIRMED_OBSERVATION
+    if kind_value == "task_completion":
+        return MemoryEvidenceReliability.TASK_COMPLETION
+    if kind_value in {"tool_result", "tool_observation", "observation"}:
+        return MemoryEvidenceReliability.TOOL_OBSERVATION
+    return MemoryEvidenceReliability.UNSPECIFIED

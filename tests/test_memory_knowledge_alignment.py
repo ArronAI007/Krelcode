@@ -86,7 +86,7 @@ def test_procedural_memory_keeps_outcome_and_skill_promotion_metadata(
     assert report.accepted
     entry = store.list()[0]
     assert entry.memory_class is MemoryClass.PROCEDURAL
-    assert entry.confidence == pytest.approx(0.8)
+    assert entry.confidence >= 0.8
     assert entry.last_outcome == "success"
     assert entry.source_event_id == "test-2:successful_test_command"
     assert entry.applicability

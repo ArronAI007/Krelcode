@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import uuid
 from dataclasses import replace
@@ -18,9 +19,11 @@ from .memory_candidate_models import (
     EVIDENCE_CONFIDENCE_BOOST,
     MemoryCandidate,
     MemoryCandidateDraft,
+    MemoryConflictDecision,
     MemoryCandidateStatus,
     MemoryCandidateTrigger,
     MemoryEvidence,
+    MemorySemanticMergeSuggestion,
     _meaningful_candidate_text,
     _now,
     _project_id,
@@ -105,6 +108,7 @@ class MemoryCandidateQueue:
             tool_name=self._sanitize_text(evidence.tool_name, 120),
             command=self._sanitize_text(evidence.command, MAX_EVIDENCE_CHARS),
             exit_code=evidence.exit_code,
+            reliability=evidence.reliability,
             created_at=evidence.created_at,
         )
 
@@ -150,6 +154,9 @@ class MemoryCandidateQueue:
                 applicability=str(payload.get("applicability") or ""),
                 outcome=str(payload.get("outcome") or ""),
                 source_event_id=str(payload.get("source_event_id") or ""),
+                conflict_decision=str(
+                    payload.get("conflict_decision") or "review"),
+                conflict_reason=str(payload.get("conflict_reason") or ""),
                 evidence=tuple(evidence),
                 conflict_ids=conflicts,
                 existing_memory_id=str(payload.get("existing_memory_id") or ""),
@@ -222,6 +229,52 @@ class MemoryCandidateQueue:
     def pending_count(self) -> int:
         return len(self.list(status=MemoryCandidateStatus.PENDING, limit=0))
 
+    def semantic_merge_suggestions(
+        self,
+        *,
+        threshold: float = 0.82,
+        limit: int = 20,
+    ) -> tuple[MemorySemanticMergeSuggestion, ...]:
+        """Generate reviewable merge suggestions without mutating candidates."""
+        minimum = max(0.0, min(float(threshold), 1.0))
+        records = self.list(
+            status=MemoryCandidateStatus.PENDING, limit=0)
+        suggestions: list[MemorySemanticMergeSuggestion] = []
+        for index, first in enumerate(records):
+            first_tokens = _memory_tokens(first.text)
+            for second in records[index + 1:]:
+                if first.digest == second.digest:
+                    continue
+                second_tokens = _memory_tokens(second.text)
+                union = first_tokens | second_tokens
+                if not union:
+                    continue
+                similarity = len(first_tokens & second_tokens) / len(union)
+                if similarity < minimum:
+                    continue
+                representative = max(
+                    (first, second),
+                    key=lambda item: (
+                        item.independent_evidence_count,
+                        item.source_reliability_score,
+                        len(item.text),
+                    ),
+                )
+                suggestions.append(MemorySemanticMergeSuggestion(
+                    suggestion_id="",
+                    candidate_ids=(first.id, second.id),
+                    similarity=similarity,
+                    proposed_text=representative.text,
+                    reasons=(
+                        "high normalized token overlap",
+                        f"similarity={similarity:.3f}",
+                        "review_required",
+                    ),
+                ))
+        suggestions.sort(
+            key=lambda item: item.similarity, reverse=True)
+        return tuple(suggestions[:max(1, int(limit))])
+
     def merge(
         self,
         draft: MemoryCandidateDraft,
@@ -281,9 +334,22 @@ class MemoryCandidateQueue:
             reopen = rejected and draft.trigger is MemoryCandidateTrigger.EXPLICIT_REMEMBER
             if rejected and not reopen:
                 return existing, False
-            confidence = max(existing.confidence, draft.confidence)
-            if new_evidence and not rejected:
-                confidence = min(0.99, confidence + EVIDENCE_CONFIDENCE_BOOST)
+            combined_evidence = (*existing.evidence, *new_evidence)
+            unique_weights: dict[str, float] = {}
+            for item in combined_evidence:
+                unique_weights[item.independence_key] = max(
+                    unique_weights.get(item.independence_key, 0.0),
+                    item.source_weight,
+                )
+            evidence_confidence = min(
+                0.99,
+                0.5 + sum(unique_weights.values()) * 0.17,
+            )
+            confidence = max(
+                existing.confidence,
+                draft.confidence,
+                evidence_confidence if new_evidence else 0.0,
+            )
             status = (
                 MemoryCandidateStatus.PENDING
                 if reopen else existing.status
@@ -292,7 +358,7 @@ class MemoryCandidateQueue:
                 existing,
                 text=text,
                 confidence=confidence,
-                evidence=(*existing.evidence, *new_evidence),
+                evidence=combined_evidence,
                 status=status,
                 trigger=draft.trigger if reopen else existing.trigger,
                 topic=draft.topic or existing.topic,
@@ -322,6 +388,8 @@ class MemoryCandidateQueue:
             for item in records
             if item.status is not MemoryCandidateStatus.REJECTED
         }
+        decisions: dict[str, MemoryConflictDecision] = {}
+        reasons: dict[str, str] = {}
         active = [
             item for item in records
             if item.status is not MemoryCandidateStatus.REJECTED
@@ -339,6 +407,18 @@ class MemoryCandidateQueue:
                     continue
                 conflicts[first.id].add(second.id)
                 conflicts[second.id].add(first.id)
+                first_decision, first_reason = decide_memory_conflict(
+                    first, second)
+                second_decision, second_reason = decide_memory_conflict(
+                    second, first)
+                for item_id, decision, reason in (
+                    (first.id, first_decision, first_reason),
+                    (second.id, second_decision, second_reason),
+                ):
+                    current = decisions.get(item_id, MemoryConflictDecision.REVIEW)
+                    if _conflict_priority(decision) > _conflict_priority(current):
+                        decisions[item_id] = decision
+                        reasons[item_id] = reason
         result: list[MemoryCandidate] = []
         for item in records:
             active_ids = conflicts.get(item.id)
@@ -355,6 +435,10 @@ class MemoryCandidateQueue:
             result.append(replace(
                 item,
                 conflict_ids=tuple(sorted(related)),
+                conflict_decision=decisions.get(
+                    item.id, MemoryConflictDecision.REVIEW),
+                conflict_reason=reasons.get(
+                    item.id, "conflicting candidate memory"),
                 updated_at=_now() if related != set(item.conflict_ids) else item.updated_at,
             ))
         return result
@@ -385,7 +469,14 @@ class MemoryCandidateQueue:
             if merged == candidate.conflict_ids:
                 return candidate
             updated = replace(
-                candidate, conflict_ids=merged, updated_at=_now())
+                candidate,
+                conflict_ids=merged,
+                conflict_decision=MemoryConflictDecision.REVIEW,
+                conflict_reason=(
+                    "candidate conflicts with permanent memory"
+                    if merged else ""),
+                updated_at=_now(),
+            )
             self._write([
                 updated if item.id == target else item for item in records])
             self._set_revision(current_revision + 1)
@@ -420,7 +511,70 @@ class MemoryCandidateQueue:
             return next((item for item in records if item.id == target), None)
 
 
+def decide_memory_conflict(
+    candidate: MemoryCandidate,
+    other: MemoryCandidate,
+) -> tuple[MemoryConflictDecision, str]:
+    if (
+        candidate.applicability
+        and other.applicability
+        and candidate.applicability != other.applicability
+    ):
+        return (
+            MemoryConflictDecision.KEEP_BOTH,
+            "both memories have different explicit applicability scopes",
+        )
+    newest = max(
+        (candidate, other),
+        key=lambda item: (item.updated_at, item.created_at, item.id),
+    )
+    if newest.id == candidate.id:
+        if candidate.trigger is MemoryCandidateTrigger.USER_CORRECTION:
+            return (
+                MemoryConflictDecision.SUPERSEDE,
+                "newer user correction supersedes conflicting candidate",
+            )
+        if (
+            candidate.source_reliability_score >= 0.85
+            and candidate.independent_evidence_count
+            > other.independent_evidence_count
+        ):
+            return (
+                MemoryConflictDecision.SUPERSEDE,
+                "candidate has stronger independent verified evidence",
+            )
+    if candidate.confidence < 0.35 and other.confidence < 0.35:
+        return (
+            MemoryConflictDecision.QUARANTINE,
+            "both conflicting candidates have low confidence",
+        )
+    return (
+        MemoryConflictDecision.REVIEW,
+        "conflict requires source, revision or user review",
+    )
+
+
+def _memory_tokens(text: str) -> set[str]:
+    return {
+        token.casefold()
+        for token in re.findall(
+            r"[a-z0-9_.:/-]{2,}|[\u4e00-\u9fff]{2,}",
+            normalize_memory_text(text),
+        )
+    }
+
+
+def _conflict_priority(decision: MemoryConflictDecision) -> int:
+    return {
+        MemoryConflictDecision.KEEP_BOTH: 1,
+        MemoryConflictDecision.SUPERSEDE: 2,
+        MemoryConflictDecision.REVIEW: 3,
+        MemoryConflictDecision.QUARANTINE: 4,
+    }[MemoryConflictDecision(decision)]
+
+
 __all__ = [
     "MemoryCandidateQueue",
     "MemoryCandidateRevisionConflict",
+    "decide_memory_conflict",
 ]

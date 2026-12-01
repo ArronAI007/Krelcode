@@ -149,6 +149,60 @@ class LocalEntityRelationMemoryAdapter:
         return output
 
 
+class ProjectSemanticGraphMemoryAdapter:
+    """Use project entities and relations to expand memory candidates."""
+
+    def __init__(self, graph: object) -> None:
+        self.graph = graph
+
+    def score(
+        self,
+        query: str,
+        entries: Sequence[MemoryEntry],
+    ) -> Mapping[str, float]:
+        query_terms = set(_tokens(query))
+        if not query_terms:
+            return {}
+        entities_method = getattr(self.graph, "entities", None)
+        neighbors_method = getattr(self.graph, "neighbors", None)
+        if not callable(entities_method):
+            return {}
+        try:
+            entities = tuple(entities_method())
+        except Exception:
+            return {}
+        matched_entities = [
+            entity for entity in entities
+            if set(_tokens(str(getattr(entity, "name", "")))) & query_terms
+        ]
+        related = list(matched_entities)
+        if callable(neighbors_method):
+            for entity in matched_entities:
+                try:
+                    related.extend(neighbors_method(
+                        str(getattr(entity, "entity_id", "")),
+                        depth=2,
+                    ))
+                except Exception:
+                    continue
+        related_terms: set[str] = set()
+        for entity in related:
+            related_terms.update(_tokens(str(
+                getattr(entity, "name", ""))))
+        if not related_terms:
+            return {}
+        output: dict[str, float] = {}
+        for entry in entries:
+            entry_terms = set(_tokens(_entry_search_text(entry)))
+            overlap = entry_terms & related_terms
+            if overlap:
+                output[entry.id] = min(
+                    1.0,
+                    len(overlap) / max(1, len(related_terms)),
+                )
+        return output
+
+
 @dataclass(frozen=True)
 class MemoryScoreBreakdown:
     lexical_score: float = 0.0
@@ -331,6 +385,7 @@ __all__ = [
     "LocalBm25MemoryAdapter",
     "LocalEntityRelationMemoryAdapter",
     "LocalTokenVectorMemoryAdapter",
+    "ProjectSemanticGraphMemoryAdapter",
     "MemoryBm25Port",
     "MemoryRelationPort",
     "MemoryRetrievalAdapters",

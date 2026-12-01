@@ -23,6 +23,7 @@ from .memory_candidate_models import (
     DEFAULT_SUGGEST_THRESHOLD,
     AutoMemoryMode,
     MemoryCandidate,
+    MemoryConflictDecision,
     MemoryCandidateStatus,
     coerce_auto_memory_mode,
 )
@@ -37,12 +38,14 @@ from .memory_models import (
     validate_memory_structure,
 )
 from .memory_utils import memory_texts_conflict
+from .memory_revalidation import capture_memory_validation_context
 
 
 @dataclass(frozen=True)
 class AutoMemoryReport:
     extracted: tuple[MemoryCandidate, ...] = ()
     accepted: tuple[MemoryCandidate, ...] = ()
+    merge_suggestions: tuple[object, ...] = ()
     skipped: int = 0
 
     @property
@@ -179,6 +182,7 @@ class AutoMemoryCoordinator:
         return AutoMemoryReport(
             extracted=tuple(queued),
             accepted=tuple(accepted),
+            merge_suggestions=self.queue.semantic_merge_suggestions(),
             skipped=max(0, len(all_drafts) - len(drafted)),
         )
 
@@ -223,9 +227,23 @@ class AutoMemoryCoordinator:
             applicability=candidate.applicability,
             source_event_id=candidate.source_event_id,
             conflict_ids=candidate.conflict_ids,
+            supersedes=(
+                candidate.conflict_ids
+                if candidate.conflict_decision is MemoryConflictDecision.SUPERSEDE
+                else ()
+            ),
             last_outcome=candidate.outcome,
             review_state=(
-                "needs_review" if candidate.conflict_ids else "active"),
+                "quarantined"
+                if candidate.conflict_decision is MemoryConflictDecision.QUARANTINE
+                else "active"
+                if candidate.conflict_decision in {
+                    MemoryConflictDecision.KEEP_BOTH,
+                    MemoryConflictDecision.SUPERSEDE,
+                }
+                else "needs_review"
+                if candidate.conflict_ids else "active"
+            ),
             tags=("auto-memory", candidate.trigger_value),
             source="auto-memory:review",
             metadata={
@@ -236,7 +254,18 @@ class AutoMemoryCoordinator:
                 "project_id": candidate.project_id,
                 "evidence_count": len(candidate.evidence),
                 "conflict_count": len(candidate.conflict_ids),
+                "conflict_decision": MemoryConflictDecision(
+                    candidate.conflict_decision).value,
+                "conflict_reason": candidate.conflict_reason,
+                "independent_evidence_count": (
+                    candidate.independent_evidence_count),
+                "source_reliability_score": (
+                    candidate.source_reliability_score),
                 "memory_class": MemoryClass(candidate.memory_class).value,
+                **capture_memory_validation_context(
+                    self.store.workspace_root,
+                    text=candidate.text,
+                ),
             },
             deduplicate=True,
         )

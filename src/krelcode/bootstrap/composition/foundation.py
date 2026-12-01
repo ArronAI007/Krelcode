@@ -184,6 +184,8 @@ async def build_runtime_foundation(
                 else None
             ),
         ),
+        revalidate_on_search=bool(
+            memory_config.get("revalidate_on_search", True)),
     )
     base_skill_paths = configured_skill_paths(args, config)
     custom_commands = build_custom_command_manager(config, workspace_root)
