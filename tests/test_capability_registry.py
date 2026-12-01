@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from krelcode.capabilities import CapabilityRegistry
 from krelcode.contracts.capability import CapabilityHealth, CapabilityKind
 from krelcode.contracts.remote_task import RemoteAgentDescriptor
-from krelcode.contracts.tool import ToolResult
+from krelcode.contracts.tool import ToolDescriptor, ToolResult, ToolSource
 from krelcode.tools.registry import ToolRegistry
 
 
@@ -106,3 +106,39 @@ def test_registry_marks_unavailable_and_degraded_capabilities() -> None:
         CapabilityHealth.UNAVAILABLE)
     assert items[(CapabilityKind.SKILL, "old")].health is (
         CapabilityHealth.DEGRADED)
+
+
+def test_mcp_tool_health_inherits_server_health() -> None:
+    class RemoteTool:
+        name = "srv__read"
+        description = "remote read"
+        parameters = {"type": "object", "properties": {}}
+
+        async def execute(self, args, ctx):
+            return ToolResult(content="ok")
+
+    tools = ToolRegistry()
+    tools.register(
+        RemoteTool(),
+        ToolDescriptor(source=ToolSource.MCP, mcp_server="srv"),
+    )
+    capability_registry = CapabilityRegistry(
+        tools=tools,
+        mcp_servers=lambda: ({
+            "name": "srv",
+            "alive": False,
+            "health_status": "unavailable",
+            "source": "plugin:demo@1",
+        },),
+    )
+
+    items = {
+        (CapabilityKind(item.kind), item.capability_id): item
+        for item in capability_registry.snapshot()
+    }
+
+    assert items[(CapabilityKind.TOOL, "srv__read")].health is (
+        CapabilityHealth.UNAVAILABLE)
+    server = items[(CapabilityKind.MCP_SERVER, "srv")]
+    assert server.health is CapabilityHealth.UNAVAILABLE
+    assert server.provenance == "plugin:demo@1"

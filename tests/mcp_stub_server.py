@@ -54,6 +54,7 @@ TOOLS = [
         "name": "probe_ping",
         "description": "向客户端发起 ping",
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
     },
     {
         "name": "probe_unknown",

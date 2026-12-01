@@ -8,6 +8,10 @@ import pytest
 
 from krelcode.mcp.supervisor import MCPSupervisor, config_from_spec
 from krelcode.mcp.tools import server_prefix
+from krelcode.contracts.mcp_context import (
+    MCPHealthLayerKind,
+    MCPHealthStatus,
+)
 from krelcode.tools.base import ToolSource
 from krelcode.tools.registry import ToolRegistry
 
@@ -33,6 +37,20 @@ def test_config_from_spec_stdio_and_url_and_invalid():
     assert cfg.command == "x" and cfg.args == ["1"] and cfg.url is None
     cfg2 = config_from_spec("b", {"url": "http://h/sse", "headers": {"K": "V"}})
     assert cfg2.url == "http://h/sse" and cfg2.headers == {"K": "V"}
+    cfg3 = config_from_spec("p", {
+        "command": "x",
+        "_plugin": "demo",
+        "_plugin_version": "1.2",
+        "_source": "plugin:demo@1.2",
+        "owner": "team-a",
+        "health_probe": {"tool": "ping", "ttl_seconds": 20},
+    })
+    assert cfg3 is not None
+    assert cfg3.source == "plugin:demo@1.2"
+    assert cfg3.owner == "team-a"
+    assert cfg3.declared_version == "1.2"
+    assert cfg3.health_probe_tool == "ping"
+    assert cfg3.health_probe_ttl_seconds == 20
     assert config_from_spec("c", {}) is None
     assert config_from_spec("d", "not a dict") is None
 
@@ -60,6 +78,85 @@ def test_sync_add_registers_tools_and_status():
         finally:
             await sup.close_all()
     run(go())
+
+
+def test_health_snapshot_layers_and_explicit_read_only_probe():
+    async def go():
+        sup, _registry, _logs = make_sup()
+        spec = dict(
+            STUB_SPEC,
+            owner="platform",
+            version="2.1",
+            health_probe={
+                "tool": "probe_ping",
+                "ttl_seconds": 30,
+                "timeout_seconds": 5,
+            },
+        )
+        await sup.sync({"stub": spec})
+        try:
+            snapshot = sup.health_snapshot("stub")
+            assert snapshot is not None
+            assert snapshot.layer(
+                MCPHealthLayerKind.CONNECTION).status is (
+                    MCPHealthStatus.HEALTHY)
+            assert snapshot.layer(
+                MCPHealthLayerKind.PROTOCOL).status is (
+                    MCPHealthStatus.HEALTHY)
+            assert snapshot.layer(
+                MCPHealthLayerKind.AUTHENTICATION).status is (
+                    MCPHealthStatus.NOT_APPLICABLE)
+            dependency = snapshot.layer(MCPHealthLayerKind.DEPENDENCY)
+            assert dependency.status is MCPHealthStatus.HEALTHY
+            assert dependency.evidence_digest
+            status = sup.status()[0]
+            assert status["health_status"] == "healthy"
+            assert status["source"] == "project_config"
+            assert status["owner"] == "platform"
+            assert status["declared_version"] == "2.1"
+        finally:
+            await sup.close_all()
+    run(go())
+
+
+def test_health_probe_refuses_non_read_only_tool():
+    async def go():
+        sup, _registry, _logs = make_sup()
+        await sup.sync({
+            "stub": dict(STUB_SPEC, health_probe_tool="echo"),
+        })
+        try:
+            snapshot = sup.health_snapshot("stub")
+            assert snapshot is not None
+            dependency = snapshot.layer(MCPHealthLayerKind.DEPENDENCY)
+            assert dependency.status is MCPHealthStatus.DEGRADED
+            assert "非只读" in dependency.detail
+            assert snapshot.aggregate_status is MCPHealthStatus.DEGRADED
+        finally:
+            await sup.close_all()
+    run(go())
+
+
+def test_unstarted_server_reports_unavailable_connection_layer():
+    sup, _registry, _logs = make_sup()
+    cfg = config_from_spec("offline", {"command": "missing-server"})
+    assert cfg is not None
+    sup.configs[cfg.name] = cfg
+
+    snapshot = sup.health_snapshot("offline")
+    assert snapshot is not None
+    assert snapshot.aggregate_status is MCPHealthStatus.UNAVAILABLE
+    assert snapshot.layer(
+        MCPHealthLayerKind.CONNECTION).status is (
+            MCPHealthStatus.UNAVAILABLE)
+    assert snapshot.layer(
+        MCPHealthLayerKind.PROTOCOL).status is MCPHealthStatus.UNKNOWN
+    assert snapshot.layer(
+        MCPHealthLayerKind.DEPENDENCY).status is (
+            MCPHealthStatus.NOT_APPLICABLE)
+    status = sup.status()[0]
+    assert status["health_status"] == "unavailable"
+    assert status["health"]["layers"]
 
 
 def test_sync_idempotent_same_config_keeps_client():

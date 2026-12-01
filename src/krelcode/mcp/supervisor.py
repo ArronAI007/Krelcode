@@ -18,13 +18,17 @@ import os
 import re
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..contracts.prompt_surface import (
     MCP_INSTRUCTIONS_SURFACE_CONTRACT,
     PromptSurfaceExecutorPort,
 )
 from ..contracts.json import JsonObject
+from ..contracts.mcp_context import (
+    MCPHealthLayer,
+    MCPHealthStatus,
+)
 from ..contracts.tool import ToolDescriptor, ToolSource
 from ..tools.registry import ToolRegistry
 from .client import MCPClient, MCPServerConfig
@@ -33,6 +37,7 @@ from .conformance import (
     build_conformance_report,
     format_conformance_report,
 )
+from .health import MCPHealthMixin, build_mcp_health_snapshot
 from .security import harden_untrusted_text, safe_label
 from .tools import discover_tools, sanitize, server_prefix
 
@@ -81,6 +86,24 @@ def config_from_spec(name: str, spec: Any) -> Optional[MCPServerConfig]:
         allowed_read_roots = (allowed_read_roots,)
     elif not isinstance(allowed_read_roots, (list, tuple, set)):
         allowed_read_roots = ()
+    health_probe = spec.get("health_probe")
+    health_probe = health_probe if isinstance(health_probe, dict) else {}
+    probe_tool = (
+        spec.get("health_probe_tool")
+        or runtime.get("health_probe_tool")
+        or health_probe.get("tool")
+        or ""
+    )
+    probe_arguments = health_probe.get(
+        "arguments", spec.get("health_probe_arguments", {}))
+    probe_arguments = (
+        dict(probe_arguments)
+        if isinstance(probe_arguments, dict) else {}
+    )
+    source = str(
+        spec.get("_source")
+        or ("plugin" if spec.get("_plugin") else "project_config")
+    ).strip()
     return MCPServerConfig(
         name=name,
         command=str(command) if command else None,
@@ -119,10 +142,37 @@ def config_from_spec(name: str, spec: Any) -> Optional[MCPServerConfig]:
         ),
         allowed_read_roots=tuple(
             str(item) for item in allowed_read_roots),
+        health_probe_tool=str(probe_tool),
+        health_probe_arguments=probe_arguments,
+        health_probe_ttl_seconds=float(
+            health_probe.get(
+                "ttl_seconds",
+                spec.get("health_probe_ttl_seconds", 300.0),
+            )
+        ),
+        health_probe_timeout_seconds=float(
+            health_probe.get(
+                "timeout_seconds",
+                spec.get("health_probe_timeout_seconds", 15.0),
+            )
+        ),
+        source=source,
+        source_path=str(spec.get("_source_path") or ""),
+        owner=str(
+            spec.get("owner")
+            or spec.get("_plugin")
+            or ("user" if source == "project_config" else "")),
+        plugin_name=str(spec.get("_plugin") or ""),
+        plugin_version=str(spec.get("_plugin_version") or ""),
+        declared_version=str(
+            spec.get("version")
+            or spec.get("_plugin_version")
+            or "1"),
+        config_revision=str(spec.get("_config_revision") or ""),
     )
 
 
-class MCPSupervisor:
+class MCPSupervisor(MCPHealthMixin):
     def __init__(
         self,
         registry: ToolRegistry,
@@ -152,6 +202,7 @@ class MCPSupervisor:
         self.on_prompts_changed: Optional[Callable[[], Any]] = None
         self._refresh_locks: Dict[str, asyncio.Lock] = {}
         self._gateway_execution_required = False
+        self._dependency_health: Dict[str, MCPHealthLayer] = {}
 
     def require_gateway_execution(self) -> Dict[str, str]:
         """Make managed MCP clients reject direct tools/call execution."""
@@ -250,6 +301,7 @@ class MCPSupervisor:
             prompts = await self._load_prompts(name, client)
             resources = await self._load_resources(name, client)
             templates = await self._load_resource_templates(name, client)
+            await self._run_health_probe(name, cfg, client, tools)
         except Exception as e:
             self._log(f"[mcp] 服务器 {name} 启动失败，已跳过: {type(e).__name__}: {e}")
             await client.close()
@@ -276,6 +328,7 @@ class MCPSupervisor:
         self.resources.pop(name, None)
         self.resource_templates.pop(name, None)
         self._refresh_locks.pop(name, None)
+        self._dependency_health.pop(name, None)
         removed = self.registry.unregister_prefix(server_prefix(name))
         if client is not None:
             await client.close()
@@ -503,6 +556,7 @@ class MCPSupervisor:
                 if client is not None else
                 (cfg.transport or ("sse" if cfg.url else "stdio"))
             )
+            health = self.health_snapshot(name)
             out.append({
                 "name": name,
                 "transport": transport_name,
@@ -519,6 +573,20 @@ class MCPSupervisor:
                 "instructions": bool(
                     client is not None and client.instructions.strip()),
                 "lifecycle": "global",
+                "health_status": (
+                    MCPHealthStatus(health.aggregate_status).value
+                    if health is not None else "unknown"),
+                "health": health.to_dict() if health is not None else {},
+                "protocol_version": (
+                    client.server_protocol_version
+                    if client is not None else ""),
+                "source": cfg.source,
+                "source_path": cfg.source_path,
+                "owner": cfg.owner,
+                "plugin": cfg.plugin_name,
+                "plugin_version": cfg.plugin_version,
+                "declared_version": cfg.declared_version,
+                "config_revision": cfg.config_revision,
             })
         if self.task_runtime is not None:
             status = getattr(self.task_runtime, "status", None)
@@ -531,6 +599,12 @@ class MCPSupervisor:
         for name, cfg in sorted(self.task_configs.items()):
             if name in seen:
                 continue
+            health = build_mcp_health_snapshot(
+                name,
+                cfg,
+                None,
+                redactor=self._redactor,
+            )
             out.append({
                 "name": name,
                 "transport": cfg.transport or (
@@ -545,6 +619,17 @@ class MCPSupervisor:
                 "instructions": False,
                 "lifecycle": "task",
                 "environment": cfg.environment_template,
+                "health_status": MCPHealthStatus(
+                    health.aggregate_status).value,
+                "health": health.to_dict(),
+                "protocol_version": "",
+                "source": cfg.source,
+                "source_path": cfg.source_path,
+                "owner": cfg.owner,
+                "plugin": cfg.plugin_name,
+                "plugin_version": cfg.plugin_version,
+                "declared_version": cfg.declared_version,
+                "config_revision": cfg.config_revision,
             })
         return out
 

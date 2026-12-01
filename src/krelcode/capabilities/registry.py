@@ -40,10 +40,18 @@ class CapabilityRegistry(CapabilityRegistryPort):
 
     def snapshot(self) -> tuple[CapabilityDescriptor, ...]:
         items: list[CapabilityDescriptor] = []
+        mcp_rows = (
+            tuple(self.mcp_servers()) if self.mcp_servers is not None else ())
+        mcp_health = {
+            str(item.get("name") or ""): _capability_health(item)
+            for item in mcp_rows
+            if str(item.get("name") or "")
+        }
         if self.tools is not None:
-            items.extend(_tool_capabilities(self.tools))
-        if self.mcp_servers is not None:
-            items.extend(_mcp_capabilities(self.mcp_servers()))
+            items.extend(_tool_capabilities(
+                self.tools, mcp_health=mcp_health))
+        if mcp_rows:
+            items.extend(_mcp_capabilities(mcp_rows))
         if self.skills is not None:
             items.extend(_skill_capabilities(self.skills()))
         if self.agent_definitions is not None:
@@ -115,10 +123,20 @@ class CapabilityRegistry(CapabilityRegistryPort):
         return tuple(rows)
 
 
-def _tool_capabilities(registry: ToolRegistry) -> list[CapabilityDescriptor]:
+def _tool_capabilities(
+    registry: ToolRegistry,
+    *,
+    mcp_health: Mapping[str, CapabilityHealth],
+) -> list[CapabilityDescriptor]:
     rows: list[CapabilityDescriptor] = []
     for tool, descriptor in registry.entries():
         source = ToolSource(descriptor.source)
+        health = (
+            mcp_health.get(
+                descriptor.mcp_server or "", CapabilityHealth.UNKNOWN)
+            if source is ToolSource.MCP
+            else CapabilityHealth.HEALTHY
+        )
         rows.append(CapabilityDescriptor(
             capability_id=tool.name,
             kind=CapabilityKind.TOOL,
@@ -133,7 +151,7 @@ def _tool_capabilities(registry: ToolRegistry) -> list[CapabilityDescriptor]:
             description=str(getattr(tool, "description", "") or ""),
             gateway_layer=(
                 "mcp" if source is ToolSource.MCP else "tool"),
-            health=CapabilityHealth.HEALTHY,
+            health=health,
             auth_mode=(
                 "delegated" if source is ToolSource.MCP else "local"),
             provenance=source.value,
@@ -162,31 +180,50 @@ def _mcp_capabilities(
         name = str(raw.get("name") or "").strip()
         if not name:
             continue
-        alive = bool(raw.get("alive", False))
+        health = _capability_health(raw)
+        source = str(raw.get("source") or "mcp")
         rows.append(CapabilityDescriptor(
             capability_id=name,
             kind=CapabilityKind.MCP_SERVER,
             name=name,
-            version="1",
-            owner="mcp",
+            version=str(raw.get("declared_version") or "1"),
+            owner=str(raw.get("owner") or "mcp"),
             scope="project",
             description=str(raw.get("server") or name),
             gateway_layer="mcp",
-            health=(
-                CapabilityHealth.HEALTHY
-                if alive else CapabilityHealth.UNAVAILABLE
-            ),
+            health=health,
             auth_mode="oauth" if raw.get("oauth") else "server",
-            provenance="mcp",
+            provenance=source,
             metadata={
                 "transport": str(raw.get("transport") or ""),
                 "tools": _int(raw.get("tools")),
                 "prompts": _int(raw.get("prompts")),
                 "resources": _int(raw.get("resources")),
                 "resource_templates": _int(raw.get("resource_templates")),
+                "health": raw.get("health") or {},
+                "lifecycle": str(raw.get("lifecycle") or ""),
+                "source_path": str(raw.get("source_path") or ""),
+                "plugin": str(raw.get("plugin") or ""),
+                "plugin_version": str(raw.get("plugin_version") or ""),
+                "config_revision": str(
+                    raw.get("config_revision") or ""),
             },
         ))
     return rows
+
+
+def _capability_health(raw: Mapping[str, object]) -> CapabilityHealth:
+    value = str(raw.get("health_status") or "").strip()
+    if value:
+        try:
+            return CapabilityHealth(value)
+        except ValueError:
+            return CapabilityHealth.UNKNOWN
+    return (
+        CapabilityHealth.HEALTHY
+        if bool(raw.get("alive", False))
+        else CapabilityHealth.UNAVAILABLE
+    )
 
 
 def _skill_capabilities(

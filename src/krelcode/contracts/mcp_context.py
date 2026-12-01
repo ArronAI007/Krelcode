@@ -17,6 +17,21 @@ class MCPProtocolGeneration(str, Enum):
     UNKNOWN = "unknown"
 
 
+class MCPHealthLayerKind(str, Enum):
+    CONNECTION = "connection"
+    PROTOCOL = "protocol"
+    AUTHENTICATION = "authentication"
+    DEPENDENCY = "dependency"
+
+
+class MCPHealthStatus(str, Enum):
+    HEALTHY = "healthy"
+    DEGRADED = "degraded"
+    UNAVAILABLE = "unavailable"
+    UNKNOWN = "unknown"
+    NOT_APPLICABLE = "not_applicable"
+
+
 def _digest(value: object) -> str:
     payload = json.dumps(
         value,
@@ -289,10 +304,120 @@ class MCPDiscoverySnapshot:
         }
 
 
+@dataclass(frozen=True)
+class MCPHealthLayer:
+    kind: MCPHealthLayerKind | str
+    status: MCPHealthStatus | str
+    detail: str = ""
+    observed_at: float = field(default_factory=time.time)
+    expires_at: float = 0.0
+    evidence_digest: str = ""
+    probe_id: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "kind", MCPHealthLayerKind(self.kind))
+        object.__setattr__(
+            self, "status", MCPHealthStatus(self.status))
+        for name in ("detail", "evidence_digest", "probe_id"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "observed_at", max(0.0, float(self.observed_at)))
+        object.__setattr__(
+            self, "expires_at", max(0.0, float(self.expires_at)))
+
+    def is_fresh(self, now: float | None = None) -> bool:
+        if self.expires_at <= 0:
+            return True
+        return (time.time() if now is None else float(now)) <= self.expires_at
+
+    def to_dict(self, *, now: float | None = None) -> dict[str, object]:
+        return {
+            "kind": MCPHealthLayerKind(self.kind).value,
+            "status": MCPHealthStatus(self.status).value,
+            "detail": self.detail,
+            "observed_at": self.observed_at,
+            "expires_at": self.expires_at,
+            "fresh": self.is_fresh(now),
+            "evidence_digest": self.evidence_digest,
+            "probe_id": self.probe_id,
+        }
+
+
+@dataclass(frozen=True)
+class MCPHealthSnapshot:
+    server: str
+    layers: tuple[MCPHealthLayer, ...]
+    aggregate_status: MCPHealthStatus | str
+    observed_at: float = field(default_factory=time.time)
+    digest: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "server", str(self.server or "").strip())
+        if not self.server:
+            raise ValueError("MCPHealthSnapshot.server 不能为空")
+        object.__setattr__(self, "layers", tuple(self.layers))
+        object.__setattr__(
+            self,
+            "aggregate_status",
+            MCPHealthStatus(self.aggregate_status),
+        )
+        object.__setattr__(
+            self, "observed_at", max(0.0, float(self.observed_at)))
+        if not self.digest:
+            object.__setattr__(self, "digest", _digest({
+                "server": self.server,
+                "aggregate_status": MCPHealthStatus(
+                    self.aggregate_status).value,
+                "layers": [
+                    item.to_dict(now=self.observed_at)
+                    for item in self.layers
+                ],
+            }))
+
+    def layer(self, kind: MCPHealthLayerKind | str) -> MCPHealthLayer | None:
+        expected = MCPHealthLayerKind(kind)
+        return next((
+            item for item in self.layers if item.kind is expected
+        ), None)
+
+    def to_dict(self, *, now: float | None = None) -> dict[str, object]:
+        return {
+            "server": self.server,
+            "aggregate_status": MCPHealthStatus(
+                self.aggregate_status).value,
+            "observed_at": self.observed_at,
+            "digest": self.digest,
+            "layers": [
+                item.to_dict(now=now) for item in self.layers
+            ],
+        }
+
+
+def aggregate_health_status(
+    layers: tuple[MCPHealthLayer, ...],
+) -> MCPHealthStatus:
+    states = {MCPHealthStatus(item.status) for item in layers}
+    if MCPHealthStatus.UNAVAILABLE in states:
+        return MCPHealthStatus.UNAVAILABLE
+    if MCPHealthStatus.UNKNOWN in states:
+        return MCPHealthStatus.UNKNOWN
+    if MCPHealthStatus.DEGRADED in states:
+        return MCPHealthStatus.DEGRADED
+    return MCPHealthStatus.HEALTHY
+
+
 __all__ = [
+    "MCPHealthLayer",
+    "MCPHealthLayerKind",
+    "MCPHealthSnapshot",
+    "MCPHealthStatus",
     "CallerIdentity",
     "MCPDiscoverySnapshot",
     "MCPForwardingPlan",
     "MCPProtocolContext",
     "MCPProtocolGeneration",
+    "aggregate_health_status",
 ]

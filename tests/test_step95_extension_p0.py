@@ -223,13 +223,22 @@ def test_plugin_components_merge_with_explicit_config(tmp_path):
             "user": {"command": "user-server"},
         }},
         {
-            "plugin__demo__remote": {"url": "https://plugin.example/mcp"},
-            "plugin__demo__local": {"command": "plugin-server"},
+            "plugin__demo__remote": {
+                "url": "https://plugin.example/mcp",
+                "_source": "plugin:demo@1.0.0",
+            },
+            "plugin__demo__local": {
+                "command": "plugin-server",
+                "_source": "plugin:demo@1.0.0",
+            },
         },
     )
     assert merged["plugin__demo__remote"]["url"] == "https://user.example/mcp"
     assert merged["plugin__demo__local"]["command"] == "plugin-server"
     assert merged["user"]["command"] == "user-server"
+    assert merged["user"]["_source"] == "project_config"
+    assert merged["plugin__demo__local"]["_source"] == (
+        "plugin:demo@1.0.0")
 
 
 def test_doctor_reports_layered_config_error(tmp_path):

@@ -104,6 +104,8 @@ def test_task_mcp_binds_environment_roots_and_unregisters_on_cleanup(
             "args": [str(STUB)],
             "lifecycle": "task",
             "environment": "code",
+            "owner": "task-platform",
+            "version": "3.0",
             "runtime": {
                 "required_features": ["code_execution"],
                 "allowed_read_roots": [str(STUB.parent)],
@@ -121,6 +123,15 @@ def test_task_mcp_binds_environment_roots_and_unregisters_on_cleanup(
             item["name"] == "stub" and item["alive"]
             for item in supervisor.status()
         )
+        status = next(
+            item for item in supervisor.status()
+            if item["name"] == "stub")
+        assert status["health_status"] == "healthy"
+        assert status["health"]["layers"]
+        assert status["lifecycle"] == "task"
+        assert status["owner"] == "task-platform"
+        assert status["declared_version"] == "3.0"
+        assert status["source"] == "project_config"
         await resources.close_environment(instance.instance_id)
         assert "stub__echo" not in registry.names()
         await supervisor.close_all()

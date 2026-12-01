@@ -14,6 +14,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Callable, Dict, List, NoReturn, Optional
 
 from .. import __version__
@@ -83,6 +84,18 @@ class MCPServerConfig:
     required_features: tuple[str, ...] = ()
     workspace_access: str = "read_write"
     allowed_read_roots: tuple[str, ...] = ()
+    health_probe_tool: str = ""
+    health_probe_arguments: Dict[str, Any] = field(
+        default_factory=dict, repr=False)
+    health_probe_ttl_seconds: float = 300.0
+    health_probe_timeout_seconds: float = 15.0
+    source: str = "config"
+    source_path: str = ""
+    owner: str = ""
+    plugin_name: str = ""
+    plugin_version: str = ""
+    declared_version: str = "1"
+    config_revision: str = ""
 
     def __post_init__(self) -> None:
         lifecycle = str(self.lifecycle or "global").strip().lower()
@@ -119,6 +132,37 @@ class MCPServerConfig:
                 if str(item).strip()
             )),
         )
+        object.__setattr__(
+            self,
+            "health_probe_tool",
+            str(self.health_probe_tool or "").strip(),
+        )
+        object.__setattr__(
+            self,
+            "health_probe_arguments",
+            MappingProxyType(dict(self.health_probe_arguments)),
+        )
+        object.__setattr__(
+            self,
+            "health_probe_ttl_seconds",
+            max(1.0, float(self.health_probe_ttl_seconds)),
+        )
+        object.__setattr__(
+            self,
+            "health_probe_timeout_seconds",
+            max(0.1, float(self.health_probe_timeout_seconds)),
+        )
+        for name in (
+            "source",
+            "source_path",
+            "owner",
+            "plugin_name",
+            "plugin_version",
+            "declared_version",
+            "config_revision",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
         workspace_access = str(
             self.workspace_access or "read_write").strip().lower()
         if workspace_access not in {"read_only", "read_write"}:

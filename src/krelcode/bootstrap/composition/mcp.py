@@ -62,5 +62,11 @@ def compose_mcp_config(
     merged = dict(plugin_servers)
     configured = config.get("mcp_servers") or {}
     if isinstance(configured, dict):
-        merged.update(configured)
+        for name, value in configured.items():
+            if isinstance(value, dict):
+                item = dict(value)
+                item.setdefault("_source", "project_config")
+                merged[name] = item
+            else:
+                merged[name] = value
     return merged

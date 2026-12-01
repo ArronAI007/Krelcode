@@ -219,5 +219,7 @@ def load_mcp_servers(manifest: PluginManifest) -> Dict[str, Dict[str, Any]]:
             value.setdefault("_plugin", manifest.name)
             value.setdefault("_plugin_version", manifest.version)
             value.setdefault("_source_path", str(path))
+            value.setdefault(
+                "_source", f"plugin:{manifest.name}@{manifest.version}")
             servers[namespaced] = value
     return servers

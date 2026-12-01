@@ -9,9 +9,11 @@ from typing import Any, Callable, Optional, Protocol, cast
 from ..contracts.json import JsonObject
 from ..contracts.environment import EnvironmentInstance
 from ..contracts.environment_models import EnvironmentContract
+from ..contracts.mcp_context import MCPHealthStatus
 from ..contracts.tool import ToolDescriptor, ToolSource
 from ..tools.registry import ToolRegistry
 from .client import MCPClient, MCPServerConfig
+from .health import build_mcp_health_snapshot
 from .security import harden_untrusted_text
 from .stdio_transport import StdioTransport
 from .tools import discover_tools, server_prefix
@@ -200,6 +202,12 @@ class TaskMCPRuntime:
         output: list[dict[str, object]] = []
         for scope in self._scopes.values():
             for instance in scope.instances:
+                health = build_mcp_health_snapshot(
+                    instance.name,
+                    instance.config,
+                    instance.client,
+                    redactor=getattr(self.supervisor, "_redactor", None),
+                )
                 output.append({
                     "name": instance.name,
                     "transport": (
@@ -218,6 +226,18 @@ class TaskMCPRuntime:
                     "server": instance.client.server_info.get("name", ""),
                     "instructions": bool(instance.instructions.strip()),
                     "lifecycle": "task",
+                    "health_status": MCPHealthStatus(
+                        health.aggregate_status).value,
+                    "health": health.to_dict(),
+                    "protocol_version": (
+                        instance.client.server_protocol_version),
+                    "source": instance.config.source,
+                    "source_path": instance.config.source_path,
+                    "owner": instance.config.owner,
+                    "plugin": instance.config.plugin_name,
+                    "plugin_version": instance.config.plugin_version,
+                    "declared_version": instance.config.declared_version,
+                    "config_revision": instance.config.config_revision,
                     "environment_id": instance.environment_id,
                     "environment": instance.config.environment_template,
                 })
