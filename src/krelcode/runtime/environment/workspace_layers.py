@@ -45,11 +45,20 @@ def workspace_layer_metadata(
 ) -> dict[str, object]:
     source = Path(source_root).resolve()
     writable = Path(workspace_root).resolve()
+    same_workspace = source == writable
     base_commit = _git_commit(source)
-    base_digest = _tree_digest(source) if source.is_dir() else ""
+    # Local, non-isolated environments use the source workspace in place.
+    # Hashing the same tree twice here scans .git, caches and virtualenvs before
+    # every first token. Explicit snapshots still compute and verify digests.
+    base_digest = (
+        "" if same_workspace
+        else _tree_digest(source) if source.is_dir()
+        else ""
+    )
     base = WorkspaceLayerRef(
         layer_id=(
             f"git:{base_commit}" if base_commit
+            else "base:local" if same_workspace
             else f"base:{base_digest[:24]}"
         ),
         layer_type=WorkspaceLayerType.BASE,
@@ -80,7 +89,11 @@ def workspace_layer_metadata(
         layer_type=WorkspaceLayerType.WRITABLE,
         backend="local-filesystem",
         uri=str(writable),
-        digest=_tree_digest(writable) if writable.exists() else "",
+        digest=(
+            "" if same_workspace
+            else _tree_digest(writable) if writable.exists()
+            else ""
+        ),
         read_only=False,
         metadata={"copy_strategy": WorkspaceCopyStrategy(
             copy_strategy).value},

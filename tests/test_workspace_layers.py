@@ -42,6 +42,7 @@ from krelcode.runtime.environment.mounts import (
 from krelcode.runtime.environment.shared_cache import (
     LocalWorkspaceSharedCache,
 )
+from krelcode.runtime.environment import workspace_layers
 from krelcode.runtime.environment.workspace_storage import (
     LocalWorkspaceMaterializer,
     WorkspaceMaterializationError,
@@ -58,6 +59,21 @@ from krelcode.storage.project_workspace_store import (
     LocalPartitionedProjectWorkspaceStore,
 )
 from krelcode.storage.workspace_store import LocalWorkspaceStore
+
+
+def test_local_same_workspace_skips_redundant_tree_digest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_digest(_path: Path) -> str:
+        raise AssertionError("local in-place workspace must not be hashed")
+
+    monkeypatch.setattr(workspace_layers, "_tree_digest", unexpected_digest)
+
+    metadata = workspace_layers.workspace_layer_metadata(tmp_path, tmp_path)
+
+    assert metadata["base_layer"]["digest"] == ""
+    assert metadata["writable_layer"]["digest"] == ""
 
 
 def _instance(workspace: Path) -> EnvironmentInstance:
