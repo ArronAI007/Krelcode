@@ -132,6 +132,7 @@ from ...ui.approval import ApprovalBroker
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
 from .gateways import install_agent_gateway, install_mcp_gateway
+from .gateways import install_enterprise_mcp_gateway
 from .runtime import build_loop
 
 if TYPE_CHECKING:
@@ -199,6 +200,15 @@ async def build_daemon_agent_runtime(
         user_input_port=input_broker,
     )
     redactor = loop.services.core.redactor or SecretRedactor()
+    from ...config import load_managed_config
+    from ...enterprise.policy import load_enterprise_policy
+    enterprise_policy = load_enterprise_policy(
+        load_managed_config(request.workspace_root))
+    mcp_egress = request.config.get("mcp_egress")
+    mcp_egress = mcp_egress if isinstance(mcp_egress, dict) else {}
+    egress_allowed_domains = mcp_egress.get("allowed_domains") or ()
+    if isinstance(egress_allowed_domains, str):
+        egress_allowed_domains = (egress_allowed_domains,)
     supervisor = None
     if not args.no_mcp:
         supervisor = MCPSupervisor(
@@ -209,6 +219,11 @@ async def build_daemon_agent_runtime(
             redactor=redactor,
             prompt_surface_registry=loop.services.prompt.surface_registry,
             prompt_surface_executor=PromptSurfaceExecutor(),
+            require_http_egress_proxy=enterprise_policy.enabled,
+            require_secret_refs=enterprise_policy.enabled,
+            default_egress_proxy_url=str(
+                mcp_egress.get("proxy_url") or ""),
+            default_egress_allowed_domains=egress_allowed_domains,
         )
         plugins = loop.services.extensions.plugins
         if plugins is None:
@@ -218,7 +233,14 @@ async def build_daemon_agent_runtime(
         )
         loop.mcp_supervisor = cast(MCPServicePort, supervisor)
         loop.sync_context_attachments(include_mcp=True)
-        install_mcp_gateway(loop, supervisor)
+        if enterprise_policy.enabled:
+            install_enterprise_mcp_gateway(
+                loop,
+                supervisor,
+                enterprise_policy,
+            )
+        else:
+            install_mcp_gateway(loop, supervisor)
     resources = LocalRuntimeResourceRegistry()
     resources.register(RuntimeResourceAdapter(
         "subagents",

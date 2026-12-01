@@ -11,10 +11,26 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 
+class SSEParseLimitError(ValueError):
+    """An SSE event exceeds a configured parser boundary."""
+
+
 class SSEEventParser:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        max_event_bytes: int = 4 * 1024 * 1024,
+        max_buffer_bytes: int = 8 * 1024 * 1024,
+        max_event_lines: int = 100_000,
+    ) -> None:
+        self.max_event_bytes = max(1, int(max_event_bytes))
+        self.max_buffer_bytes = max(
+            self.max_event_bytes, int(max_buffer_bytes))
+        self.max_event_lines = max(1, int(max_event_lines))
         self._event = ""
         self._data: List[str] = []
+        self._event_bytes = 0
+        self._event_lines = 0
         # SSE 规范：id 字段出现即更新 last event ID（跨事件保留）
         self.last_event_id: Optional[str] = None
         # 服务器建议的重连间隔（毫秒）；None = 未下发
@@ -25,12 +41,27 @@ class SSEEventParser:
         if line == "":
             if not self._data:
                 self._event = ""
+                self._event_bytes = 0
+                self._event_lines = 0
                 return None
             data = "\n".join(self._data)
             event = self._event or "message"
             self._event = ""
             self._data = []
+            self._event_bytes = 0
+            self._event_lines = 0
             return event, data
+        self._event_lines += 1
+        self._event_bytes += len(line.encode("utf-8")) + 1
+        if self._event_lines > self.max_event_lines:
+            raise SSEParseLimitError(
+                "SSE event 超过 max_sse_event_lines")
+        if self._event_bytes > self.max_event_bytes:
+            raise SSEParseLimitError(
+                "SSE event 超过 max_sse_event_bytes")
+        if self._event_bytes > self.max_buffer_bytes:
+            raise SSEParseLimitError(
+                "SSE parser buffer 超过 max_sse_buffer_bytes")
         if line.startswith(":"):
             return None  # 注释/心跳
         if line.startswith("event:"):

@@ -15,12 +15,18 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, Iterator, Optional, Protocol, Tuple
 
 from ..contracts.json import JsonObject, JsonValueError, ensure_json_object
+from .http_policy import (
+    MCPHTTPPolicy,
+    MCPHTTPPolicyError,
+    build_http_opener,
+)
 from .sseparse import SSEEventParser
 from .transport import MCPAuthRequired, MCPError
 
@@ -48,9 +54,11 @@ class SSEConnector(Protocol):
 class UrllibSSEConnector:
     """默认连接器：标准库 urllib。"""
 
-    def __init__(self) -> None:
+    def __init__(self, policy: Optional[MCPHTTPPolicy] = None) -> None:
+        self.policy = policy or MCPHTTPPolicy()
         self._resp: Optional[Any] = None
         self._lock = threading.Lock()
+        self._opener = build_http_opener(self.policy)
 
     def open_stream(
         self,
@@ -58,11 +66,17 @@ class UrllibSSEConnector:
         headers: Headers,
         timeout: float,
     ) -> Tuple[int, Headers, Iterator[bytes]]:
-        req = urllib.request.Request(url, headers={**headers, "Accept": "text/event-stream"})
         try:
-            resp = urllib.request.urlopen(req, timeout=timeout)
+            self.policy.authorize_url(url)
+            req = urllib.request.Request(
+                url, headers={**headers, "Accept": "text/event-stream"})
+            resp = self._opener.open(req, timeout=timeout)
+        except MCPHTTPPolicyError as e:
+            raise MCPError(str(e)) from e
         except urllib.error.HTTPError as e:
-            return e.code, {}, iter([e.read()])
+            body = e.read(self.policy.max_response_bytes + 1)
+            self.policy.validate_response_size(len(body))
+            return e.code, {}, iter([body])
         except urllib.error.URLError as e:
             raise MCPError(f"SSE 连接失败: {e.reason}") from e
         with self._lock:
@@ -77,16 +91,24 @@ class UrllibSSEConnector:
         body: bytes,
         timeout: float,
     ) -> Tuple[int, bytes]:
-        req = urllib.request.Request(
-            url, data=body,
-            headers={**headers, "Content-Type": "application/json"},
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return int(resp.status), bytes(resp.read())
+            self.policy.authorize_url(url)
+            self.policy.validate_request_size(len(body))
+            req = urllib.request.Request(
+                url, data=body,
+                headers={**headers, "Content-Type": "application/json"},
+                method="POST",
+            )
+            with self._opener.open(req, timeout=timeout) as resp:
+                raw = bytes(resp.read(self.policy.max_response_bytes + 1))
+                self.policy.validate_response_size(len(raw))
+                return int(resp.status), raw
         except urllib.error.HTTPError as e:
-            return int(e.code), bytes(e.read())
+            raw = bytes(e.read(self.policy.max_response_bytes + 1))
+            self.policy.validate_response_size(len(raw))
+            return int(e.code), raw
+        except MCPHTTPPolicyError as e:
+            raise MCPError(str(e)) from e
         except urllib.error.URLError as e:
             raise MCPError(f"SSE POST 失败: {e.reason}") from e
 
@@ -109,11 +131,13 @@ class SSETransport:
         headers: Optional[Headers] = None,
         timeout: float = 30.0,
         connector: Optional[Any] = None,
+        policy: Optional[MCPHTTPPolicy] = None,
     ) -> None:
         self.url = url
         self.headers = dict(headers or {})
         self.timeout = timeout
-        self._connector = connector or UrllibSSEConnector()
+        self.policy = policy or MCPHTTPPolicy()
+        self._connector = connector or UrllibSSEConnector(self.policy)
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._reader_thread: Optional[threading.Thread] = None
         self._endpoint: Optional[str] = None
@@ -130,13 +154,18 @@ class SSETransport:
         on_disconnect: Callable[[str], None],
     ) -> None:
         self._loop = asyncio.get_running_loop()
-        status, _, lines = await asyncio.to_thread(
+        status, headers, lines = await asyncio.to_thread(
             self._connector.open_stream, self.url, self.headers, self.timeout)
         if status != 200:
             if status in (401, 403):
                 raise MCPAuthRequired(
                     f"SSE 连接需要 OAuth（HTTP {status}）", status=status)
             raise MCPError(f"SSE 连接被拒绝: HTTP {status}")
+        content_type = str(
+            headers.get("content-type") or "").lower()
+        if "text/event-stream" not in content_type:
+            raise MCPError(
+                "SSE 连接 Content-Type 必须是 text/event-stream")
         self._reader_thread = threading.Thread(
             target=self._reader, args=(lines, on_message, on_disconnect),
             daemon=True, name="krelcode-sse-reader")
@@ -149,6 +178,8 @@ class SSETransport:
             raise MCPError("SSE 服务器未下发 endpoint 事件（等待超时）")
         assert self._endpoint is not None
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.policy.validate_request_size(len(body))
+        self.policy.authorize_url(self._endpoint)
         status, resp_body = await asyncio.to_thread(
             self._connector.post, self._endpoint, self.headers, body, self.timeout)
         if status not in (200, 202, 204):
@@ -182,11 +213,21 @@ class SSETransport:
         on_message: Callable[[JsonObject], None],
         on_disconnect: Callable[[str], None],
     ) -> None:
-        parser = SSEEventParser()
+        parser = SSEEventParser(
+            max_event_bytes=self.policy.max_sse_event_bytes,
+            max_buffer_bytes=self.policy.max_sse_buffer_bytes,
+            max_event_lines=self.policy.max_sse_event_lines,
+        )
+        started = time.monotonic()
         try:
             for raw in lines:
                 if self._closed:
                     break
+                if (
+                    time.monotonic() - started
+                    > self.policy.max_sse_parse_seconds
+                ):
+                    raise MCPError("SSE 解析超过 max_sse_parse_seconds")
                 line = raw.decode("utf-8", "replace").rstrip("\r\n")
                 event = parser.feed(line)
                 if event is not None:
@@ -210,6 +251,7 @@ class SSETransport:
     ) -> None:
         if event_name == "endpoint":
             self._endpoint = urllib.parse.urljoin(self.url, data.strip())
+            self.policy.authorize_url(self._endpoint)
             self._endpoint_ready.set()
             return
         # message（或无 event 字段）事件：JSON-RPC 消息
@@ -222,8 +264,8 @@ class SSETransport:
                 ]
             else:
                 messages = [ensure_json_object(decoded, path="sse.message")]
-        except (json.JSONDecodeError, JsonValueError):
-            return
+        except (json.JSONDecodeError, JsonValueError) as exc:
+            raise MCPError("SSE message 事件包含非法 JSON-RPC") from exc
         if self._loop is not None:
             for msg in messages:
                 self._safe_call(on_message, msg)

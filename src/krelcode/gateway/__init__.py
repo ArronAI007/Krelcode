@@ -3,6 +3,7 @@
 from ..contracts.gateway import MCPCallerAuthenticatorPort
 from .agent import AgentGateway, AgentGatewayError, AgentRoute
 from .audit import (
+    ComplianceAuditGatewayAdapter,
     CompositeGatewayAudit,
     EventLogGatewayAudit,
     GatewayAuditUnavailable,
@@ -19,6 +20,12 @@ from .llm_errors import (
 from .health import LocalProviderHealth
 from .metrics import InMemoryGatewayMetrics, NullGatewayMetrics
 from .mcp import MCPGateway, MCPGatewayError, ToolPolicy
+from .mcp_auth import (
+    MCPCallerAuthConfig,
+    MCPCallerAuthError,
+    MCPCallerTokenAuthenticator,
+)
+from .mcp_policy import MCPParameterPolicy
 from .quota import InMemoryTenantQuota
 from .remote_agent import (
     RemoteAgentDispatchError,
@@ -32,6 +39,7 @@ __all__ = [
     "AgentGatewayError",
     "AgentRoute",
     "CompositeGatewayAudit",
+    "ComplianceAuditGatewayAdapter",
     "EventLogGatewayAudit",
     "GatewayAuditRecord",
     "GatewayAuditUnavailable",
@@ -46,6 +54,10 @@ __all__ = [
     "LocalProviderHealth",
     "MCPGateway",
     "MCPGatewayError",
+    "MCPCallerAuthConfig",
+    "MCPCallerAuthError",
+    "MCPCallerTokenAuthenticator",
+    "MCPParameterPolicy",
     "MCPCallerAuthenticatorPort",
     "NullGatewayAudit",
     "NullGatewayMetrics",

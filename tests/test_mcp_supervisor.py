@@ -43,13 +43,18 @@ def test_config_from_spec_stdio_and_url_and_invalid():
         "_plugin_version": "1.2",
         "_source": "plugin:demo@1.2",
         "owner": "team-a",
-        "health_probe": {"tool": "ping", "ttl_seconds": 20},
+        "health_probe": {
+            "tool": "ping",
+            "read_only": True,
+            "ttl_seconds": 20,
+        },
     })
     assert cfg3 is not None
     assert cfg3.source == "plugin:demo@1.2"
     assert cfg3.owner == "team-a"
     assert cfg3.declared_version == "1.2"
     assert cfg3.health_probe_tool == "ping"
+    assert cfg3.health_probe_read_only is True
     assert cfg3.health_probe_ttl_seconds == 20
     assert config_from_spec("c", {}) is None
     assert config_from_spec("d", "not a dict") is None
@@ -89,6 +94,7 @@ def test_health_snapshot_layers_and_explicit_read_only_probe():
             version="2.1",
             health_probe={
                 "tool": "probe_ping",
+                "read_only": True,
                 "ttl_seconds": 30,
                 "timeout_seconds": 5,
             },
@@ -130,8 +136,25 @@ def test_health_probe_refuses_non_read_only_tool():
             assert snapshot is not None
             dependency = snapshot.layer(MCPHealthLayerKind.DEPENDENCY)
             assert dependency.status is MCPHealthStatus.DEGRADED
-            assert "非只读" in dependency.detail
+            assert "均为只读" in dependency.detail
             assert snapshot.aggregate_status is MCPHealthStatus.DEGRADED
+        finally:
+            await sup.close_all()
+    run(go())
+
+
+def test_health_probe_rejects_untrusted_remote_read_only_hint():
+    async def go():
+        sup, _registry, _logs = make_sup()
+        await sup.sync({
+            "stub": dict(STUB_SPEC, health_probe_tool="probe_ping"),
+        })
+        try:
+            snapshot = sup.health_snapshot("stub")
+            assert snapshot is not None
+            dependency = snapshot.layer(MCPHealthLayerKind.DEPENDENCY)
+            assert dependency.status is MCPHealthStatus.DEGRADED
+            assert "均为只读" in dependency.detail
         finally:
             await sup.close_all()
     run(go())

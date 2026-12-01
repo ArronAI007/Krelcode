@@ -39,6 +39,7 @@ from ...enterprise.audit import AuditError, ComplianceAuditor
 from ...enterprise.auth import AuthError
 from ...enterprise.policy import EnterprisePolicyError, PolicyViolation
 from ...gateway.agent import AgentGateway
+from ...gateway.audit import ComplianceAuditGatewayAdapter
 from ...observability import ObservabilitySink, RunManifest
 from ...observability.models import stable_hash
 from ...observability.settings import ObservabilityOptions
@@ -170,6 +171,7 @@ from ..composition import (
     build_mcp_sampler,
     build_runtime_release_manifest,
     install_agent_gateway,
+    install_enterprise_mcp_gateway,
     install_mcp_gateway,
 )
 from ..composition.model_switcher import SubagentManagerPort
@@ -265,6 +267,18 @@ async def build_core_services(
         )
         if interactions.input_broker is not None else None
     )
+    mcp_egress = context.config.get("mcp_egress")
+    mcp_egress = mcp_egress if isinstance(mcp_egress, dict) else {}
+    environment_config = context.config.get("environment")
+    environment_config = (
+        environment_config if isinstance(environment_config, dict) else {})
+    egress_proxy_url = str(
+        mcp_egress.get("proxy_url")
+        or environment_config.get("egress_proxy_url")
+        or "")
+    egress_allowed_domains = mcp_egress.get("allowed_domains") or ()
+    if isinstance(egress_allowed_domains, str):
+        egress_allowed_domains = (egress_allowed_domains,)
     supervisor = MCPSupervisor(
         loop.registry,
         log=context.note,
@@ -274,13 +288,28 @@ async def build_core_services(
         redactor=redactor,
         prompt_surface_registry=loop.prompt_surface_registry,
         prompt_surface_executor=PromptSurfaceExecutor(),
+        require_http_egress_proxy=context.enterprise_policy.enabled,
+        default_egress_proxy_url=egress_proxy_url,
+        default_egress_allowed_domains=egress_allowed_domains,
+        require_secret_refs=context.enterprise_policy.enabled,
     )
     loop.mcp_supervisor = cast(MCPServicePort, supervisor)
     composer = RuntimeConfigComposer(loop, context.config)
     if not context.args.no_mcp:
         await supervisor.sync(composer.merged_mcp_config())
         loop.sync_context_attachments(include_mcp=True)
-    install_mcp_gateway(loop, supervisor)
+    if context.enterprise_policy.enabled:
+        install_enterprise_mcp_gateway(
+            loop,
+            supervisor,
+            context.enterprise_policy,
+            audit=(
+                ComplianceAuditGatewayAdapter(auditor)
+                if auditor is not None else None
+            ),
+        )
+    else:
+        install_mcp_gateway(loop, supervisor)
 
     async def reload_mcp() -> Sequence[str]:
         """Reload layered MCP config, synchronize servers, then refresh prompts."""

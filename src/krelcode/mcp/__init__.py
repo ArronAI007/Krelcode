@@ -6,6 +6,8 @@ MCPSupervisor 负责配置同步与崩溃热重启。
 """
 
 from .client import MCPClient, MCPServerConfig
+from .http_policy import MCPHTTPPolicy, MCPHTTPPolicyError
+from .secrets import MCPSecretConfigError
 from .stdio_transport import StdioTransport
 from .sse_transport import SSETransport
 from .streamable import StreamableHTTPTransport
@@ -20,4 +22,7 @@ __all__ = [
     "MCPTool", "discover_tools", "sanitize_tool_name", "server_prefix",
     "MCPSupervisor",
     "TaskMCPRuntime",
+    "MCPHTTPPolicy",
+    "MCPHTTPPolicyError",
+    "MCPSecretConfigError",
 ]

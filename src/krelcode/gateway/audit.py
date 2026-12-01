@@ -197,6 +197,45 @@ class CompositeGatewayAudit(GatewayAuditPort):
             )
 
 
+class ComplianceAuditGatewayAdapter(GatewayAuditPort):
+    """Map content-free gateway decisions into the managed audit chain."""
+
+    def __init__(self, auditor: object) -> None:
+        self.auditor = auditor
+
+    @property
+    def available(self) -> bool:
+        return bool(getattr(self.auditor, "enabled", False))
+
+    def record(
+        self,
+        layer: GatewayLayer,
+        context: GatewayContext,
+        action: str,
+        decision: GatewayDecision,
+        metadata: Mapping[str, object],
+        *,
+        correlation: GatewayCorrelation | None = None,
+    ) -> None:
+        record = GatewayAuditRecord(
+            layer=GatewayLayer(layer),
+            action=str(action or ""),
+            request_id=context.request_id,
+            tenant_id=context.tenant_id,
+            principal_id=context.principal_id,
+            allowed=decision.allowed,
+            reason=decision.reason,
+            route=decision.route,
+            correlation=correlation or context.correlation(),
+            metadata=dict(metadata),
+        )
+        recorder = getattr(self.auditor, "record", None)
+        if not callable(recorder):
+            raise GatewayAuditUnavailable(
+                "managed auditor does not expose record()")
+        recorder("gateway_decision", record.as_dict())
+
+
 class StrictGatewayAudit(GatewayAuditPort):
     def __init__(self, sink: GatewayAuditPort) -> None:
         self.sink = sink

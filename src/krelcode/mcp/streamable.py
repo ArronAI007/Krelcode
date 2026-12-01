@@ -28,7 +28,12 @@ from typing import Callable, Dict, Optional
 
 from ..contracts.json import JsonObject, JsonValueError, ensure_json_object
 from .http_connector import HTTPConnector, HTTPResponse, UrllibHTTPConnector
-from .sseparse import SSEEventParser
+from .http_policy import (
+    MCPHTTPPolicy,
+    MCPHTTPPolicyError,
+    read_bounded,
+)
+from .sseparse import SSEEventParser, SSEParseLimitError
 from .transport import MCPAuthRequired, MCPError
 
 ACCEPT_BOTH = "application/json, text/event-stream"
@@ -46,11 +51,13 @@ class StreamableHTTPTransport:
         protocol_version: str = "2025-06-18",
         listener_retries: int = 3,
         listener_retry_delay: float = 1.0,
+        policy: Optional[MCPHTTPPolicy] = None,
     ) -> None:
         self.url = url
         self.headers = dict(headers or {})
         self.timeout = timeout
-        self._connector = connector or UrllibHTTPConnector()
+        self.policy = policy or MCPHTTPPolicy()
+        self._connector = connector or UrllibHTTPConnector(self.policy)
         self.protocol_version = protocol_version
         # GET 监听流断线重连：次数与基础退避（秒），测试可注入更小值
         self.listener_retries = max(0, int(listener_retries))
@@ -127,6 +134,10 @@ class StreamableHTTPTransport:
         is_notification = "id" not in payload
         headers = self._request_headers(accept=ACCEPT_BOTH)
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        try:
+            self.policy.validate_request_size(len(body))
+        except MCPHTTPPolicyError as exc:
+            raise MCPError(str(exc)) from exc
         resp = self._connector.request("POST", self.url, headers, body, self.timeout)
         try:
             self._capture_session(resp.headers)
@@ -141,7 +152,8 @@ class StreamableHTTPTransport:
             if status == 202 or (is_notification and 200 <= status < 300):
                 return  # 通知：无响应体
             if not 200 <= status < 300:
-                err = resp.read().decode("utf-8", "replace")
+                err = _bounded_bytes(
+                    resp, self.policy).decode("utf-8", "replace")
                 if status in (401, 403):
                     raise MCPAuthRequired(
                         f"streamable-http POST 需要 OAuth（HTTP {status}）: {err[:300]}",
@@ -153,13 +165,17 @@ class StreamableHTTPTransport:
             ctype = (resp.headers.get("content-type") or "").lower()
             if "text/event-stream" in ctype:
                 self._consume_sse(resp)
-            else:
-                raw = resp.read()
+            elif "application/json" in ctype:
+                raw = _bounded_bytes(resp, self.policy)
                 try:
                     msg = json.loads(raw.decode("utf-8", "replace"))
                 except json.JSONDecodeError as e:
                     raise MCPError(f"streamable-http 响应非法 JSON: {e}") from e
                 self._dispatch_incoming(msg)
+            else:
+                raise MCPError(
+                    "streamable-http 响应 Content-Type 必须是 "
+                    "application/json 或 text/event-stream")
         finally:
             try:
                 resp.close()
@@ -168,16 +184,29 @@ class StreamableHTTPTransport:
             self._maybe_start_listener()
 
     def _consume_sse(self, resp: HTTPResponse) -> None:
-        parser = SSEEventParser()
+        parser = SSEEventParser(
+            max_event_bytes=self.policy.max_sse_event_bytes,
+            max_buffer_bytes=self.policy.max_sse_buffer_bytes,
+            max_event_lines=self.policy.max_sse_event_lines,
+        )
+        started = time.monotonic()
         for raw in resp.iter_lines():
             if self._closed:
                 return
+            if time.monotonic() - started > self.policy.max_sse_parse_seconds:
+                raise MCPError("SSE 解析超过 max_sse_parse_seconds")
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
-            event = parser.feed(line)
+            try:
+                event = parser.feed(line)
+            except SSEParseLimitError as exc:
+                raise MCPError(str(exc)) from exc
             if event is not None:
                 self._track_event(parser)
                 self._handle_sse_event(event[0], event[1])
-        tail = parser.flush()
+        try:
+            tail = parser.flush()
+        except SSEParseLimitError as exc:
+            raise MCPError(str(exc)) from exc
         if tail is not None:
             self._track_event(parser)
             self._handle_sse_event(tail[0], tail[1])
@@ -194,8 +223,8 @@ class StreamableHTTPTransport:
             return
         try:
             msg = json.loads(data)
-        except json.JSONDecodeError:
-            return  # 忽略非法事件
+        except json.JSONDecodeError as exc:
+            raise MCPError("SSE message 事件包含非法 JSON") from exc
         self._dispatch_incoming(msg)
 
     # -- 消息分发与服务器请求应答 ----------------------------------------------------------
@@ -320,10 +349,21 @@ class StreamableHTTPTransport:
                 continue
             attempt = 0
             try:
-                parser = SSEEventParser()
+                parser = SSEEventParser(
+                    max_event_bytes=self.policy.max_sse_event_bytes,
+                    max_buffer_bytes=self.policy.max_sse_buffer_bytes,
+                    max_event_lines=self.policy.max_sse_event_lines,
+                )
+                started = time.monotonic()
                 for raw in resp.iter_lines():
                     if self._closed:
                         return
+                    if (
+                        time.monotonic() - started
+                        > self.policy.max_sse_parse_seconds
+                    ):
+                        raise MCPError(
+                            "SSE 解析超过 max_sse_parse_seconds")
                     line = raw.decode("utf-8", "replace").rstrip("\r\n")
                     event = parser.feed(line)
                     if event is not None:
@@ -356,3 +396,17 @@ class StreamableHTTPTransport:
         while not self._closed and time.monotonic() < deadline:
             time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
         return self._closed
+
+
+def _bounded_bytes(
+    response: HTTPResponse,
+    policy: MCPHTTPPolicy,
+) -> bytes:
+    try:
+        return read_bounded(
+            response,
+            policy.max_response_bytes,
+            policy=policy,
+        )
+    except MCPHTTPPolicyError as exc:
+        raise MCPError(str(exc)) from exc

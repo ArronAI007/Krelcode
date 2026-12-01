@@ -14,8 +14,6 @@ AgentLoop 无需感知服务器的来去。单服务器失败只告警，不阻�
 from __future__ import annotations
 
 import asyncio
-import os
-import re
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -32,6 +30,11 @@ from ..contracts.mcp_context import (
 from ..contracts.tool import ToolDescriptor, ToolSource
 from ..tools.registry import ToolRegistry
 from .client import MCPClient, MCPServerConfig
+from .config import (
+    config_from_spec,
+    http_limit_rows,
+    secret_reference_rows,
+)
 from .conformance import (
     MCPConformanceReport,
     build_conformance_report,
@@ -40,136 +43,6 @@ from .conformance import (
 from .health import MCPHealthMixin, build_mcp_health_snapshot
 from .security import harden_untrusted_text, safe_label
 from .tools import discover_tools, sanitize, server_prefix
-
-
-_ENV_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
-
-
-def _expand_env(value: Any) -> Any:
-    if isinstance(value, str):
-        return _ENV_VARIABLE.sub(
-            lambda match: os.environ.get(match.group(1), ""), value)
-    if isinstance(value, list):
-        return [_expand_env(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_expand_env(item) for item in value)
-    if isinstance(value, dict):
-        return {str(key): _expand_env(item) for key, item in value.items()}
-    return value
-
-
-def config_from_spec(name: str, spec: Any) -> Optional[MCPServerConfig]:
-    """TOML [mcp_servers.<name>] → MCPServerConfig；非法配置返回 None。"""
-    if not isinstance(spec, dict):
-        return None
-    command = spec.get("command")
-    url = spec.get("url")
-    if not command and not url:
-        return None
-    runtime = spec.get("runtime")
-    runtime = runtime if isinstance(runtime, dict) else {}
-    required_features = (
-        runtime.get("required_features")
-        or spec.get("required_features")
-        or ()
-    )
-    if isinstance(required_features, str):
-        required_features = (required_features,)
-    elif not isinstance(required_features, (list, tuple, set)):
-        required_features = ()
-    allowed_read_roots = (
-        runtime.get("allowed_read_roots")
-        or spec.get("allowed_read_roots")
-        or ()
-    )
-    if isinstance(allowed_read_roots, str):
-        allowed_read_roots = (allowed_read_roots,)
-    elif not isinstance(allowed_read_roots, (list, tuple, set)):
-        allowed_read_roots = ()
-    health_probe = spec.get("health_probe")
-    health_probe = health_probe if isinstance(health_probe, dict) else {}
-    probe_tool = (
-        spec.get("health_probe_tool")
-        or runtime.get("health_probe_tool")
-        or health_probe.get("tool")
-        or ""
-    )
-    probe_arguments = health_probe.get(
-        "arguments", spec.get("health_probe_arguments", {}))
-    probe_arguments = (
-        dict(probe_arguments)
-        if isinstance(probe_arguments, dict) else {}
-    )
-    source = str(
-        spec.get("_source")
-        or ("plugin" if spec.get("_plugin") else "project_config")
-    ).strip()
-    return MCPServerConfig(
-        name=name,
-        command=str(command) if command else None,
-        args=[str(a) for a in spec.get("args", [])],
-        env=dict(spec.get("env") or {}),
-        url=str(url) if url else None,
-        headers=dict(_expand_env(spec.get("headers") or {})),
-        oauth=dict(_expand_env(spec.get("oauth") or {})),
-        transport=spec.get("transport"),
-        listener_retries=int(spec.get("listener_retries", 3)),
-        listener_retry_delay=float(spec.get("listener_retry_delay", 1.0)),
-        timeout=float(spec.get("timeout", 30.0)),
-        lifecycle=str(
-            spec.get("lifecycle") or runtime.get("lifecycle") or "global"),
-        environment_template=str(
-            spec.get("environment")
-            or runtime.get("environment")
-            or runtime.get("environment_template")
-            or ""
-        ),
-        idle_ttl_seconds=float(
-            spec.get("idle_ttl_seconds")
-            or runtime.get("idle_ttl_seconds")
-            or 300.0
-        ),
-        max_instances=int(
-            spec.get("max_instances")
-            or runtime.get("max_instances")
-            or 1
-        ),
-        required_features=tuple(str(item) for item in required_features),
-        workspace_access=str(
-            runtime.get("workspace_access")
-            or spec.get("workspace_access")
-            or "read_write"
-        ),
-        allowed_read_roots=tuple(
-            str(item) for item in allowed_read_roots),
-        health_probe_tool=str(probe_tool),
-        health_probe_arguments=probe_arguments,
-        health_probe_ttl_seconds=float(
-            health_probe.get(
-                "ttl_seconds",
-                spec.get("health_probe_ttl_seconds", 300.0),
-            )
-        ),
-        health_probe_timeout_seconds=float(
-            health_probe.get(
-                "timeout_seconds",
-                spec.get("health_probe_timeout_seconds", 15.0),
-            )
-        ),
-        source=source,
-        source_path=str(spec.get("_source_path") or ""),
-        owner=str(
-            spec.get("owner")
-            or spec.get("_plugin")
-            or ("user" if source == "project_config" else "")),
-        plugin_name=str(spec.get("_plugin") or ""),
-        plugin_version=str(spec.get("_plugin_version") or ""),
-        declared_version=str(
-            spec.get("version")
-            or spec.get("_plugin_version")
-            or "1"),
-        config_revision=str(spec.get("_config_revision") or ""),
-    )
 
 
 class MCPSupervisor(MCPHealthMixin):
@@ -183,6 +56,10 @@ class MCPSupervisor(MCPHealthMixin):
         redactor: Optional[Any] = None,
         prompt_surface_registry: Optional[Any] = None,
         prompt_surface_executor: Optional[PromptSurfaceExecutorPort] = None,
+        require_http_egress_proxy: bool = False,
+        default_egress_proxy_url: str = "",
+        default_egress_allowed_domains: Sequence[str] = (),
+        require_secret_refs: bool = False,
     ) -> None:
         self.registry = registry
         self._log = log
@@ -192,6 +69,12 @@ class MCPSupervisor(MCPHealthMixin):
         self._redactor = redactor
         self._prompt_surface_registry = prompt_surface_registry
         self._prompt_surface_executor = prompt_surface_executor
+        self._require_http_egress_proxy = bool(require_http_egress_proxy)
+        self._default_egress_proxy_url = str(
+            default_egress_proxy_url or "")
+        self._default_egress_allowed_domains = tuple(
+            str(item) for item in default_egress_allowed_domains)
+        self._require_secret_refs = bool(require_secret_refs)
         self.clients: Dict[str, MCPClient] = {}
         self.configs: Dict[str, MCPServerConfig] = {}
         self.task_configs: Dict[str, MCPServerConfig] = {}
@@ -220,16 +103,33 @@ class MCPSupervisor(MCPHealthMixin):
             return ""
         return client.require_gateway_execution()
 
+    def _register_secrets(self, values: Sequence[str]) -> None:
+        add = getattr(self._redactor, "add", None)
+        if not callable(add):
+            return
+        for value in values:
+            if value:
+                add(value)
+
     # -- 配置同步 -------------------------------------------------------------------
 
     async def sync(self, servers: Optional[Dict[str, Any]]) -> None:
         desired: Dict[str, MCPServerConfig] = {}
         task_desired: Dict[str, MCPServerConfig] = {}
         for name, spec in (servers or {}).items():
-            cfg = config_from_spec(name, spec)
+            cfg = config_from_spec(
+                name,
+                spec,
+                default_egress_proxy_url=self._default_egress_proxy_url,
+                default_egress_allowed_domains=(
+                    self._default_egress_allowed_domains),
+                require_egress_proxy=self._require_http_egress_proxy,
+                require_secret_refs=self._require_secret_refs,
+            )
             if cfg is None:
                 self._log(f"[mcp] 跳过 {name}: 配置需要 command 或 url")
                 continue
+            self._register_secrets(cfg.resolved_secrets)
             if cfg.lifecycle == "task":
                 task_desired[name] = cfg
             else:
@@ -587,6 +487,14 @@ class MCPSupervisor(MCPHealthMixin):
                 "plugin_version": cfg.plugin_version,
                 "declared_version": cfg.declared_version,
                 "config_revision": cfg.config_revision,
+                "secret_references": (
+                    secret_reference_rows(cfg)),
+                "egress": {
+                    "proxy_configured": bool(cfg.egress_proxy_url),
+                    "required": cfg.require_egress_proxy,
+                    "allowed_domains": list(cfg.egress_allowed_domains),
+                },
+                "http_limits": http_limit_rows(cfg),
             })
         if self.task_runtime is not None:
             status = getattr(self.task_runtime, "status", None)
@@ -630,6 +538,13 @@ class MCPSupervisor(MCPHealthMixin):
                 "plugin_version": cfg.plugin_version,
                 "declared_version": cfg.declared_version,
                 "config_revision": cfg.config_revision,
+                "secret_references": secret_reference_rows(cfg),
+                "egress": {
+                    "proxy_configured": bool(cfg.egress_proxy_url),
+                    "required": cfg.require_egress_proxy,
+                    "allowed_domains": list(cfg.egress_allowed_domains),
+                },
+                "http_limits": http_limit_rows(cfg),
             })
         return out
 

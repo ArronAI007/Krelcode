@@ -85,11 +85,13 @@ class MCPHealthMixin:
             )
             self._dependency_health[name] = layer
             return layer
-        if not bool(getattr(tool, "read_only", False)):
+        if not cfg.health_probe_read_only or not bool(
+                getattr(tool, "read_only", False)):
             layer = MCPHealthLayer(
                 kind=MCPHealthLayerKind.DEPENDENCY,
                 status=MCPHealthStatus.DEGRADED,
-                detail="拒绝使用非只读工具执行健康探针",
+                detail=(
+                    "拒绝执行健康探针：需要配置与工具声明均为只读"),
                 observed_at=now,
                 expires_at=now + cfg.health_probe_ttl_seconds,
                 probe_id=tool_name,

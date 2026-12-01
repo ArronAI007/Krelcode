@@ -127,6 +127,8 @@ class EnterprisePolicy:
     source: str = ""
     raw_audit: Mapping[str, Any] = field(default_factory=dict, repr=False)
     raw_sso: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    raw_mcp_gateway: Mapping[str, Any] = field(
+        default_factory=dict, repr=False)
 
     @classmethod
     def from_mapping(
@@ -149,6 +151,8 @@ class EnterprisePolicy:
             max_mode = PermissionMode.DEFAULT
         audit = _mapping(raw.get("audit"), field_name="audit")
         sso = _mapping(raw.get("sso"), field_name="sso")
+        mcp_gateway = _mapping(
+            raw.get("mcp_gateway"), field_name="mcp_gateway")
         policy = cls(
             enabled=True,
             organization=str(raw.get("organization", "") or "").strip(),
@@ -173,6 +177,7 @@ class EnterprisePolicy:
             source=source,
             raw_audit=dict(audit),
             raw_sso=dict(sso),
+            raw_mcp_gateway=dict(mcp_gateway),
         )
         policy._validate()
         return policy
@@ -216,6 +221,10 @@ class EnterprisePolicy:
     @property
     def sso(self) -> Mapping[str, Any]:
         return self.raw_sso
+
+    @property
+    def mcp_gateway(self) -> Mapping[str, Any]:
+        return self.raw_mcp_gateway
 
     def _tool_allowed(self, name: str) -> bool:
         if self.allowed_tools and not any(
@@ -305,6 +314,7 @@ class EnterprisePolicy:
             "allow_no_sandbox": self.allow_no_sandbox,
             "allow_telemetry": self.allow_telemetry,
             "source": self.source,
+            "mcp_gateway": dict(self.raw_mcp_gateway),
         }
 
 

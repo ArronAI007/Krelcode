@@ -11,6 +11,11 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, Optional, Protocol
 
+from .http_policy import (
+    MCPHTTPPolicy,
+    MCPHTTPPolicyError,
+    build_http_opener,
+)
 from .transport import MCPError
 
 Headers = Dict[str, str]
@@ -59,8 +64,10 @@ class BytesHTTPResponse:
 class UrllibHTTPConnector:
     """默认实现：标准库 urllib；4xx/5xx 也作为响应返回（可读到错误体）。"""
 
-    def __init__(self) -> None:
+    def __init__(self, policy: Optional[MCPHTTPPolicy] = None) -> None:
+        self.policy = policy or MCPHTTPPolicy()
         self._open: Optional[Any] = None
+        self._opener = build_http_opener(self.policy)
 
     def request(
         self,
@@ -70,14 +77,25 @@ class UrllibHTTPConnector:
         body: Optional[bytes],
         timeout: float,
     ) -> HTTPResponse:
-        req = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            resp = urllib.request.urlopen(req, timeout=timeout)
+            self.policy.authorize_url(url)
+            if body is not None:
+                self.policy.validate_request_size(len(body))
+            req = urllib.request.Request(
+                url, data=body, headers=headers, method=method)
+            resp = self._opener.open(req, timeout=timeout)
+        except MCPHTTPPolicyError as e:
+            raise MCPError(str(e)) from e
         except urllib.error.HTTPError as e:
             try:
-                err_body = e.read()
+                err_body = bytes(
+                    e.read(self.policy.max_response_bytes + 1))
             except Exception:
                 err_body = b""
+            try:
+                self.policy.validate_response_size(len(err_body))
+            except MCPHTTPPolicyError as policy_error:
+                raise MCPError(str(policy_error)) from policy_error
             return BytesHTTPResponse(
                 e.code, _lower(getattr(e, "headers", None)), err_body)
         except urllib.error.URLError as e:
@@ -86,7 +104,7 @@ class UrllibHTTPConnector:
             raise MCPError("HTTP 请求超时") from e
         if method == "GET":
             self._open = resp  # 监听流：留引用供 close_stream
-        return _UrllibResponse(resp)
+        return _UrllibResponse(resp, policy=self.policy)
 
     def close_stream(self) -> None:
         resp, self._open = self._open, None
@@ -100,6 +118,7 @@ class UrllibHTTPConnector:
 @dataclass
 class _UrllibResponse:
     _resp: Any = field(repr=False)
+    policy: MCPHTTPPolicy = field(repr=False)
 
     @property
     def status(self) -> int:
@@ -114,6 +133,16 @@ class _UrllibResponse:
             return bytes(self._resp.read())
         finally:
             self.close()
+
+    def read_bounded(self, limit: int) -> bytes:
+        try:
+            raw = bytes(self._resp.read(int(limit) + 1))
+        finally:
+            self.close()
+        if len(raw) > int(limit):
+            raise MCPHTTPPolicyError(
+                "MCP HTTP response 超过 max_response_bytes")
+        return raw
 
     def iter_lines(self) -> Iterator[bytes]:
         return iter(self._resp.readline, b"")

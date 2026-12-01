@@ -12,9 +12,7 @@ import asyncio
 import secrets
 import time
 from collections import deque
-from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Callable, Dict, List, NoReturn, Optional
 
 from .. import __version__
@@ -33,9 +31,6 @@ from ..contracts.json import (
     ensure_json_object,
     ensure_json_value,
 )
-from .stdio_transport import StdioTransport
-from .sse_transport import SSETransport
-from .streamable import StreamableHTTPTransport
 from .elicitation import (
     ElicitationValidationError,
     Elicitor,
@@ -43,150 +38,17 @@ from .elicitation import (
     parse_elicitation_request,
 )
 from .oauth import MCPOAuthRequired, OAuthTokenManager
+from .server_config import MCPServerConfig, policy_oauth_request
 from .transport import MCPAuthRequired, MCPError, MCPTransport
 from .security import sanitize_mcp_prompt_result
 
 # url 型服务器的传输选择（config: transport = "..."）
-TRANSPORT_STREAMABLE = "streamable-http"
-TRANSPORT_SSE = "sse"
-
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 KNOWN_UNVERIFIED_PROTOCOL_VERSIONS = ("2025-11-25", "2026-07-28")
 ELICITATION_MIN_PROTOCOL_VERSION = "2025-06-18"
 MAX_LIST_PAGES = 100
 MAX_ELICITATION_REQUESTS_PER_MINUTE = 10
-
-
-@dataclass(frozen=True)
-class MCPServerConfig:
-    name: str
-    # stdio 传输
-    command: Optional[str] = None
-    args: List[str] = field(default_factory=list)
-    env: Dict[str, str] = field(default_factory=dict, repr=False)
-    # HTTP 传输（url 优先于 command）
-    url: Optional[str] = None
-    headers: Dict[str, str] = field(default_factory=dict, repr=False)
-    oauth: Dict[str, Any] = field(default_factory=dict, repr=False)
-    # "streamable-http"（默认，2025-06-18 规范）或 "sse"（旧 2024-11-05 规范）
-    transport: Optional[str] = None
-    # streamable-http GET 监听流重连（0 = 不重连）
-    listener_retries: int = 3
-    listener_retry_delay: float = 1.0
-    # 通用
-    timeout: float = 30.0
-    # Task-scoped stdio runtime
-    lifecycle: str = "global"
-    environment_template: str = ""
-    idle_ttl_seconds: float = 300.0
-    max_instances: int = 1
-    required_features: tuple[str, ...] = ()
-    workspace_access: str = "read_write"
-    allowed_read_roots: tuple[str, ...] = ()
-    health_probe_tool: str = ""
-    health_probe_arguments: Dict[str, Any] = field(
-        default_factory=dict, repr=False)
-    health_probe_ttl_seconds: float = 300.0
-    health_probe_timeout_seconds: float = 15.0
-    source: str = "config"
-    source_path: str = ""
-    owner: str = ""
-    plugin_name: str = ""
-    plugin_version: str = ""
-    declared_version: str = "1"
-    config_revision: str = ""
-
-    def __post_init__(self) -> None:
-        lifecycle = str(self.lifecycle or "global").strip().lower()
-        if lifecycle not in {"global", "task"}:
-            raise ValueError("MCP lifecycle 必须是 global 或 task")
-        object.__setattr__(self, "lifecycle", lifecycle)
-        object.__setattr__(
-            self,
-            "environment_template",
-            str(self.environment_template or "").strip().lower(),
-        )
-        object.__setattr__(
-            self,
-            "idle_ttl_seconds",
-            max(1.0, float(self.idle_ttl_seconds)),
-        )
-        object.__setattr__(
-            self, "max_instances", max(1, int(self.max_instances)))
-        object.__setattr__(
-            self,
-            "required_features",
-            tuple(dict.fromkeys(
-                str(item).strip()
-                for item in self.required_features
-                if str(item).strip()
-            )),
-        )
-        object.__setattr__(
-            self,
-            "allowed_read_roots",
-            tuple(dict.fromkeys(
-                str(item).strip()
-                for item in self.allowed_read_roots
-                if str(item).strip()
-            )),
-        )
-        object.__setattr__(
-            self,
-            "health_probe_tool",
-            str(self.health_probe_tool or "").strip(),
-        )
-        object.__setattr__(
-            self,
-            "health_probe_arguments",
-            MappingProxyType(dict(self.health_probe_arguments)),
-        )
-        object.__setattr__(
-            self,
-            "health_probe_ttl_seconds",
-            max(1.0, float(self.health_probe_ttl_seconds)),
-        )
-        object.__setattr__(
-            self,
-            "health_probe_timeout_seconds",
-            max(0.1, float(self.health_probe_timeout_seconds)),
-        )
-        for name in (
-            "source",
-            "source_path",
-            "owner",
-            "plugin_name",
-            "plugin_version",
-            "declared_version",
-            "config_revision",
-        ):
-            object.__setattr__(
-                self, name, str(getattr(self, name) or "").strip())
-        workspace_access = str(
-            self.workspace_access or "read_write").strip().lower()
-        if workspace_access not in {"read_only", "read_write"}:
-            raise ValueError(
-                "MCP workspace_access 必须是 read_only 或 read_write")
-        object.__setattr__(self, "workspace_access", workspace_access)
-
-    def create_transport(self) -> MCPTransport:
-        if self.url:
-            kind = (self.transport or TRANSPORT_STREAMABLE).lower()
-            if kind in (TRANSTREAMABLE_ALIASES := ("streamable-http", "http", "streamable", "auto")):
-                return StreamableHTTPTransport(
-                    self.url, self.headers, self.timeout,
-                    listener_retries=self.listener_retries,
-                    listener_retry_delay=self.listener_retry_delay,
-                )
-            if kind == TRANSPORT_SSE:
-                return SSETransport(self.url, self.headers, self.timeout)
-            raise MCPError(
-                f"MCP 服务器 {self.name!r} 未知 transport: {self.transport!r}"
-                f"（可选: {', '.join(TRANSTREAMABLE_ALIASES + (TRANSPORT_SSE,))}）")
-        if self.command:
-            return StdioTransport(self.command, self.args, self.env)
-        raise MCPError(f"MCP 服务器 {self.name!r} 配置缺少 url 或 command")
 
 
 class MCPClient:
@@ -248,6 +110,7 @@ class MCPClient:
                 self.config.oauth,
                 token_path=oauth_token_path,
                 log=self._log,
+                request=policy_oauth_request(self.config.http_policy()),
             )
             if candidate.config.configured:
                 self.oauth = candidate
@@ -748,3 +611,14 @@ def _as_list(value: object, server: str, what: str) -> List[JsonObject]:
                 f"MCP 服务器 {server!r} 返回了非法 {what}[{index}] 条目: {exc}"
             ) from exc
     return output
+
+
+__all__ = [
+    "MCPAuthRequired",
+    "MCPClient",
+    "MCPError",
+    "MCPOAuthRequired",
+    "MCPServerConfig",
+    "PROTOCOL_VERSION",
+    "SUPPORTED_PROTOCOL_VERSIONS",
+]

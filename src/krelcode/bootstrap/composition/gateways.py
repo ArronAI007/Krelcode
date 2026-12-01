@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Optional, Sequence
+from typing import Callable, Mapping, Optional, Sequence
 
 from ...agent.turn.loop import AgentLoop
 from ...agent.turn.query_executor import LoopTurnExecutor
@@ -12,7 +12,10 @@ from ...contracts.gateway import (
     GatewayDependencyMode,
     MCPCallerAuthenticatorPort,
     TenantQuotaPort,
+    MCPGatewayRequest,
 )
+from ...core.messages import ToolCall
+from ...enterprise.policy import EnterprisePolicy
 from ...contracts.runtime import (
     HarnessReleaseIdentity,
     RuntimeIdentity,
@@ -24,6 +27,12 @@ from ...contracts.runtime import (
 from ...contracts.tool import ToolExecutionRuntime
 from ...gateway.agent import AgentGateway, AgentRoute
 from ...gateway.mcp import MCPGateway
+from ...gateway.mcp_auth import (
+    MCPCallerAuthConfig,
+    MCPCallerTokenAuthenticator,
+)
+from ...gateway.mcp_policy import MCPParameterPolicy
+from ...gateway.quota import InMemoryTenantQuota
 from ...mcp.supervisor import MCPSupervisor
 from ...tools.runtime.execution import (
     LocalToolRuntime,
@@ -41,6 +50,8 @@ def install_mcp_gateway(
     *,
     quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
+    allowed_tools: Optional[Mapping[str, object] | Sequence[str]] = None,
+    tool_policy: Optional[Callable[[MCPGatewayRequest], bool]] = None,
     caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
     require_caller_auth: bool = False,
     dependency_mode: GatewayDependencyMode | str = (
@@ -59,6 +70,8 @@ def install_mcp_gateway(
         supervisor,
         quota=quota,
         audit=audit,
+        allowed_tools=allowed_tools,
+        tool_policy=tool_policy,
         caller_authenticator=caller_authenticator,
         require_caller_auth=require_caller_auth,
         dependency_mode=resolved_mode,
@@ -79,6 +92,75 @@ def install_mcp_gateway(
     loop.services.core.execution_runtime = router
     loop.dependencies.execution_runtime = router
     return gateway
+
+
+def install_enterprise_mcp_gateway(
+    loop: AgentLoop,
+    supervisor: MCPSupervisor,
+    policy: EnterprisePolicy,
+    *,
+    audit: Optional[GatewayAuditPort] = None,
+    caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
+) -> MCPGateway:
+    """Install the mandatory MCP boundary for managed enterprise mode."""
+
+    parameter_policy = MCPParameterPolicy.from_mapping(
+        policy.mcp_gateway,
+        workspace_root=loop.tool_context.workspace_root,
+        fallback_allowed_tools=policy.allowed_tools,
+        fallback_denied_paths=policy.denied_paths,
+    )
+
+    def managed_tool_policy(request: MCPGatewayRequest) -> bool:
+        name = str(getattr(request, "tool", "") or "")
+        arguments = getattr(request, "arguments", {}) or {}
+        reason = policy.deny_tool_reason(
+            ToolCall(
+                id=str(getattr(request, "tool_call_id", "") or "mcp"),
+                name=name,
+                arguments=dict(arguments),
+            ),
+            loop.tool_context.workspace_root,
+        )
+        if reason is not None:
+            return False
+        return not parameter_policy.rejection_reason(request)
+
+    auth_raw = policy.mcp_gateway.get("caller_auth")
+    auth_config = (
+        MCPCallerAuthConfig(
+            issuer=str(auth_raw.get("issuer") or ""),
+            jwks_uri=str(auth_raw.get("jwks_uri") or ""),
+            audience=str(auth_raw.get("audience") or ""),
+            required_scopes={
+                str(key): tuple(str(item) for item in (
+                    (values,) if isinstance(values, str) else values))
+                for key, values in dict(
+                    auth_raw.get("required_scopes") or {}).items()
+                if isinstance(values, (str, list, tuple, set))
+            },
+            allow_delegation=bool(
+                auth_raw.get("allow_delegation", False)),
+            require_delegation=bool(
+                auth_raw.get("require_delegation", False)),
+        )
+        if isinstance(auth_raw, Mapping) and auth_raw else None
+    )
+    resolved_authenticator = caller_authenticator or (
+        MCPCallerTokenAuthenticator(auth_config)
+        if auth_config is not None else None
+    )
+
+    return install_mcp_gateway(
+        loop,
+        supervisor,
+        quota=InMemoryTenantQuota(),
+        audit=audit,
+        caller_authenticator=resolved_authenticator,
+        require_caller_auth=resolved_authenticator is not None,
+        dependency_mode=GatewayDependencyMode.STRICT,
+        tool_policy=managed_tool_policy,
+    )
 
 
 def install_agent_gateway(

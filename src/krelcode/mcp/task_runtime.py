@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional, Protocol, cast
 
 from ..contracts.json import JsonObject
 from ..contracts.environment import EnvironmentInstance
-from ..contracts.environment_models import EnvironmentContract
+from ..contracts.environment_models import EnvironmentContract, SecretDelivery
 from ..contracts.mcp_context import MCPHealthStatus
 from ..contracts.tool import ToolDescriptor, ToolSource
 from ..tools.registry import ToolRegistry
@@ -238,6 +238,21 @@ class TaskMCPRuntime:
                     "plugin_version": instance.config.plugin_version,
                     "declared_version": instance.config.declared_version,
                     "config_revision": instance.config.config_revision,
+                    "secret_references": [
+                        {
+                            "name": item.name,
+                            "reference": item.reference,
+                            "delivery": SecretDelivery(item.delivery).value,
+                        }
+                        for item in instance.config.secret_references
+                    ],
+                    "egress": {
+                        "proxy_configured": bool(
+                            instance.config.egress_proxy_url),
+                        "required": instance.config.require_egress_proxy,
+                        "allowed_domains": list(
+                            instance.config.egress_allowed_domains),
+                    },
                     "environment_id": instance.environment_id,
                     "environment": instance.config.environment_template,
                 })
