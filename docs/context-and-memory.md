@@ -69,6 +69,8 @@ Knowledge 与 Memory 分开治理：
 - 配置 `[knowledge].embedding_model` 后，可用 OpenAI-compatible `/embeddings`
   端点建立 semantic 向量；BM25 与 semantic 候选通过 RRF 融合。embedding 失败时保留
   lexical 召回并在 `/knowledge` 的索引状态中报告 degraded。
+- 最终排序使用确定性 rerank，综合 lexical/semantic/RRF、authority、freshness、
+  scope、标题与路径匹配、代码块匹配及提示注入风险；命中保留逐项 feature breakdown。
 - 命中结果通过 `[Evidence: Knowledge]` envelope 注入，携带 document/chunk ID、
   URI、version、digest、freshness 和来源，不允许升级为 instruction。
 - `/knowledge` 查看来源与索引统计，`/knowledge refresh` 重新同步，

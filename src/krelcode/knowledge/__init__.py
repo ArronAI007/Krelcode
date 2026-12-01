@@ -17,6 +17,7 @@ from .embeddings import (
     OpenAICompatibleEmbeddingModel,
     openai_embedding_from_config,
 )
+from .rerank import DeterministicKnowledgeReranker
 from .tools import KnowledgeSearchTool
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "EmbeddingError",
     "OpenAICompatibleEmbeddingModel",
     "openai_embedding_from_config",
+    "DeterministicKnowledgeReranker",
 ]

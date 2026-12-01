@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import Iterable, Mapping, Optional, Sequence
+from typing import Iterable, Optional, Sequence
 
 from krelcode.contracts.knowledge import (
     KnowledgeAccessPolicy,
@@ -50,8 +50,13 @@ from .index_state import (
     deduplicate_documents as _deduplicate_documents,
     document_changes as _document_changes,
     documents_by_source as _documents_by_source,
-    normalized_vector as _normalized_vector,
     source_watermark as _source_watermark,
+)
+from .rerank import DeterministicKnowledgeReranker
+from .semantic_search import (
+    bind_embedding_version,
+    build_chunk_vectors,
+    semantic_scores,
 )
 
 MAX_SOURCE_FILES = 500
@@ -221,6 +226,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             else str(embedding_model_version or EMBEDDING_MODEL_VERSION)
         )
         self.rrf_rank_constant = max(1, int(rrf_rank_constant))
+        self.reranker = DeterministicKnowledgeReranker()
         self._lock = threading.RLock()
         self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources(
             organization_root)
@@ -270,14 +276,8 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                         reused = previous.chunks_by_document_id.get(
                             document.document_id, ())
                         rebound = tuple(
-                            replace(
-                                chunk,
-                                metadata={
-                                    **dict(chunk.metadata),
-                                    "embedding_model_version": (
-                                        self.embedding_model_version),
-                                },
-                            )
+                            bind_embedding_version(
+                                chunk, self.embedding_model_version)
                             for chunk in reused
                         )
                         chunks.extend(rebound)
@@ -301,11 +301,14 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 for document in document_tuple
             }
             chunks_by_document_id = _chunks_by_document(chunk_tuple)
-            vectors_by_chunk_id = self._build_vectors(
-                previous,
-                chunk_tuple,
-                document_by_id,
-                issues,
+            vectors_by_chunk_id = build_chunk_vectors(
+                previous_state=previous.state,
+                previous_vectors=previous.vectors_by_chunk_id,
+                chunks=chunk_tuple,
+                document_by_id=document_by_id,
+                model=self.embedding_model,
+                model_version=self.embedding_model_version,
+                issues=issues,
             )
             watermark = _source_watermark(
                 document_tuple,
@@ -470,16 +473,17 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 ),
             )
         )
-        semantic_scores, semantic_issue = self._semantic_scores(
-            snapshot,
-            query.query,
-            candidates,
+        semantic_candidate_scores, semantic_issue = semantic_scores(
+            model=self.embedding_model,
+            query=query.query,
+            candidates=candidates,
+            vectors_by_chunk_id=snapshot.vectors_by_chunk_id,
         )
         if semantic_issue:
             issues.append(semantic_issue)
         semantic_ranking = tuple(
             object_id for object_id, _score_value in sorted(
-                semantic_scores.items(),
+                semantic_candidate_scores.items(),
                 key=lambda item: (-item[1], item[0]),
             )
         )
@@ -492,11 +496,31 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         }
         lexical_ids = set(lexical_ranking)
         semantic_ids = set(semantic_ranking)
+        maximum_lexical = max(
+            (item.lexical_score for item in candidates),
+            default=0.0,
+        ) or 1.0
+        maximum_fused = max(fused.values(), default=0.0) or 1.0
+        semantic_available = (
+            self.embedding_model is not None and not semantic_issue)
         ranked_hits: list[tuple[KnowledgeHit, int]] = []
         for chunk_id, score in fused.items():
             candidate = candidate_by_id.get(chunk_id)
             if candidate is None:
                 continue
+            reranked = self.reranker.score(
+                query.query,
+                candidate.document,
+                candidate.chunk,
+                freshness=candidate.freshness,
+                lexical_score=(
+                    candidate.lexical_score / maximum_lexical
+                ),
+                semantic_score=semantic_candidate_scores.get(chunk_id, 0.0),
+                rrf_score=score / maximum_fused,
+                semantic_available=semantic_available,
+                instruction_risk=candidate.instruction_risk,
+            )
             reasons = []
             if chunk_id in lexical_ids:
                 reasons.append("lexical")
@@ -513,16 +537,22 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                 KnowledgeHit(
                     document=candidate.document,
                     chunk=candidate.chunk,
-                    score=score,
+                    score=reranked.score,
                     freshness=candidate.freshness,
                     access_reason=candidate.access_reason,
                     retrieval_reason=(
                         f"{reason_prefix};rrf:" + "+".join(reasons)
                         if reasons else reason_prefix
+                    ) + (
+                        ";rerank:" + "+".join(reranked.reasons)
+                        if reranked.reasons else ""
                     ),
                     matched_terms=candidate.matched_terms,
                     instruction_risk=candidate.instruction_risk,
                     query_trace=query_trace,
+                    rerank_score=reranked.score,
+                    rerank_features=reranked.features,
+                    rerank_reasons=reranked.reasons,
                 ),
                 _estimate_tokens(knowledge_chunk_display_text(
                     candidate.chunk)),
@@ -544,83 +574,6 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             issues=tuple(issues + list(snapshot.state.issues)),
             source_count=len({item.document.source_id for item in hits}),
         )
-
-    def _build_vectors(
-        self,
-        previous: _KnowledgeSnapshot,
-        chunks: Sequence[KnowledgeChunk],
-        document_by_id: Mapping[str, KnowledgeDocument],
-        issues: list[str],
-    ) -> dict[str, tuple[float, ...]]:
-        vectors: dict[str, tuple[float, ...]] = {}
-        pending: list[KnowledgeChunk] = []
-        can_reuse = (
-            previous.state.embedding_model_version
-            == self.embedding_model_version
-        )
-        for chunk in chunks:
-            previous_vector = previous.vectors_by_chunk_id.get(chunk.chunk_id)
-            if can_reuse and previous_vector:
-                vectors[chunk.chunk_id] = previous_vector
-            else:
-                pending.append(chunk)
-        if self.embedding_model is None or not pending:
-            return vectors
-        try:
-            embedded = self.embedding_model.embed_texts(tuple(
-                chunk_search_text(chunk, document_by_id[chunk.document_id])
-                for chunk in pending
-            ))
-        except Exception as exc:
-            issues.append(
-                f"embedding:{type(exc).__name__}")
-            return vectors
-        if len(embedded) != len(pending):
-            issues.append("embedding:response-count-mismatch")
-            return vectors
-        dimension = 0
-        for chunk, raw_vector in zip(pending, embedded):
-            vector = _normalized_vector(raw_vector)
-            if not vector:
-                issues.append("embedding:invalid-vector")
-                continue
-            if dimension and len(vector) != dimension:
-                issues.append("embedding:inconsistent-dimension")
-                continue
-            dimension = len(vector)
-            vectors[chunk.chunk_id] = vector
-        return vectors
-
-    def _semantic_scores(
-        self,
-        snapshot: _KnowledgeSnapshot,
-        query: str,
-        candidates: Sequence[_KnowledgeCandidate],
-    ) -> tuple[dict[str, float], str]:
-        if self.embedding_model is None or not candidates:
-            return {}, ""
-        try:
-            embedded = self.embedding_model.embed_texts((query,))
-        except Exception as exc:
-            return {}, f"embedding-query:{type(exc).__name__}"
-        if len(embedded) != 1:
-            return {}, "embedding-query:response-count-mismatch"
-        query_vector = _normalized_vector(embedded[0])
-        if not query_vector:
-            return {}, "embedding-query:invalid-vector"
-        scores: dict[str, float] = {}
-        for candidate in candidates:
-            vector = snapshot.vectors_by_chunk_id.get(
-                candidate.chunk.chunk_id)
-            if not vector or len(vector) != len(query_vector):
-                continue
-            score = sum(
-                left * right
-                for left, right in zip(query_vector, vector)
-            )
-            if score > 0:
-                scores[candidate.chunk.chunk_id] = min(1.0, score)
-        return scores, ""
 
     def _invalidate_removed_documents(
         self,

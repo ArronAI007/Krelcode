@@ -309,6 +309,25 @@ class KnowledgeHit:
     matched_terms: tuple[str, ...] = ()
     instruction_risk: bool = False
     query_trace: str = ""
+    rerank_score: float = 0.0
+    rerank_features: Mapping[str, float] = field(default_factory=dict)
+    rerank_reasons: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rerank_score", max(0.0, float(self.rerank_score)))
+        object.__setattr__(
+            self,
+            "rerank_features",
+            MappingProxyType({
+                str(key): float(value)
+                for key, value in self.rerank_features.items()
+            }),
+        )
+        object.__setattr__(
+            self,
+            "rerank_reasons",
+            tuple(item for item in self.rerank_reasons if item),
+        )
 
     def to_evidence(self) -> "KnowledgeEvidence":
         document = self.document
@@ -353,6 +372,9 @@ class KnowledgeHit:
                 "has_table": bool(self.chunk.metadata.get("has_table", False)),
                 "parent_chunk_id": self.chunk.metadata.get(
                     "parent_chunk_id", ""),
+                "rerank_score": self.rerank_score,
+                "rerank_features": dict(self.rerank_features),
+                "rerank_reasons": list(self.rerank_reasons),
             },
         )
 
