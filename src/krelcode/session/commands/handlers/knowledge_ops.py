@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ....contracts.knowledge import (
+    KnowledgeIndexStatus,
     KnowledgeQuery,
     KnowledgeScope,
     KnowledgeServicePort,
@@ -52,6 +53,14 @@ def _stats_lines(service: KnowledgeServicePort) -> list[str]:
             f"  {stat.source_id} · {KnowledgeScope(stat.scope).value}"
             f" · documents {stat.documents} · chunks {stat.chunks}"
             f" · version {stat.version or '-'}")
+    state = service.index_state()
+    lines.append(
+        f"  [knowledge] index · {KnowledgeIndexStatus(state.status).value}"
+        f" · generation {state.generation}"
+        f" · documents {state.documents} · chunks {state.chunks}"
+        f" · parser {state.parser_version or '-'}"
+        f" · chunker {state.chunker_version or '-'}"
+        f" · embedding {state.embedding_model_version or '-'}")
     return lines
 
 

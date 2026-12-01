@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Iterable, Mapping, Optional, Sequence
 
 from krelcode.contracts.knowledge import (
@@ -16,6 +18,8 @@ from krelcode.contracts.knowledge import (
     KnowledgeDocument,
     KnowledgeFreshness,
     KnowledgeHit,
+    KnowledgeIndexState,
+    KnowledgeIndexStatus,
     KnowledgeQuery,
     KnowledgeScope,
     KnowledgeSearchResult,
@@ -32,6 +36,9 @@ MAX_SOURCE_FILES = 500
 MAX_DOCUMENT_BYTES = 1_000_000
 MAX_CHUNK_CHARS = 1_400
 TEXT_SUFFIXES = frozenset({".md", ".mdx", ".txt", ".rst"})
+PARSER_VERSION = "local-text-v1"
+CHUNKER_VERSION = "heading-v1"
+EMBEDDING_MODEL_VERSION = "disabled"
 _TOKEN_RE = re.compile(r"[\w\u4e00-\u9fff]+", re.UNICODE)
 
 
@@ -41,6 +48,30 @@ class _SourceRoot:
     kind: KnowledgeSourceKind
     scope: KnowledgeScope
     root: Path
+
+
+@dataclass(frozen=True)
+class _KnowledgeSnapshot:
+    documents: tuple[KnowledgeDocument, ...]
+    chunks: tuple[KnowledgeChunk, ...]
+    document_by_id: Mapping[str, KnowledgeDocument]
+    chunks_by_document_id: Mapping[str, tuple[KnowledgeChunk, ...]]
+    state: KnowledgeIndexState
+
+    @classmethod
+    def empty(cls) -> "_KnowledgeSnapshot":
+        return cls(
+            documents=(),
+            chunks=(),
+            document_by_id=MappingProxyType({}),
+            chunks_by_document_id=MappingProxyType({}),
+            state=KnowledgeIndexState(
+                status=KnowledgeIndexStatus.EMPTY,
+                parser_version=PARSER_VERSION,
+                chunker_version=CHUNKER_VERSION,
+                embedding_model_version=EMBEDDING_MODEL_VERSION,
+            ),
+        )
 
 
 class LocalKnowledgeSource:
@@ -174,6 +205,9 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         redactor: Optional[SecretRedactor] = None,
         auto_refresh: bool = True,
         state_object_catalog: object | None = None,
+        parser_version: str = PARSER_VERSION,
+        chunker_version: str = CHUNKER_VERSION,
+        embedding_model_version: str = EMBEDDING_MODEL_VERSION,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.home = (
@@ -182,11 +216,14 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         )
         self.redactor = redactor
         self.state_object_catalog = state_object_catalog
+        self.parser_version = str(parser_version or PARSER_VERSION)
+        self.chunker_version = str(chunker_version or CHUNKER_VERSION)
+        self.embedding_model_version = str(
+            embedding_model_version or EMBEDDING_MODEL_VERSION)
+        self._lock = threading.RLock()
         self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources(
             organization_root)
-        self._documents: tuple[KnowledgeDocument, ...] = ()
-        self._chunks: tuple[KnowledgeChunk, ...] = ()
-        self._document_by_id: dict[str, KnowledgeDocument] = {}
+        self._snapshot = _KnowledgeSnapshot.empty()
         self.last_issues: tuple[str, ...] = ()
         if auto_refresh:
             self.refresh()
@@ -196,46 +233,127 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         return tuple(source.source_id for source in self._sources)
 
     def refresh(self) -> tuple[str, ...]:
-        documents: list[KnowledgeDocument] = []
-        chunks: list[KnowledgeChunk] = []
-        issues: list[str] = []
-        for source in self._sources:
-            try:
-                collected = source.collect()
-            except Exception as exc:
-                issues.append(f"{source.source_id}: {type(exc).__name__}")
-                continue
-            documents.extend(collected)
-            for document in collected:
-                chunks.extend(_chunk_document(document))
-        self._documents = tuple(documents)
-        self._chunks = tuple(chunks)
-        self._document_by_id = {
-            document.document_id: document for document in self._documents}
-        put = getattr(self.state_object_catalog, "put", None)
-        add_derivation = getattr(
-            self.state_object_catalog, "add_derivation", None)
-        if callable(put):
-            for document in documents:
-                put(knowledge_document_state_object(document))
-            for chunk in chunks:
-                put(knowledge_chunk_state_object(
-                    chunk, self._document_by_id[chunk.document_id]))
-                if callable(add_derivation):
-                    add_derivation(chunk.document_id, chunk.chunk_id)
-        self.last_issues = tuple(issues)
-        return self.last_issues
+        with self._lock:
+            previous = self._snapshot
+            previous_by_source = _documents_by_source(previous.documents)
+            documents: list[KnowledgeDocument] = []
+            chunks: list[KnowledgeChunk] = []
+            issues: list[str] = []
+            reused_chunks = 0
+            rebuilt_chunks = 0
+            for source in self._sources:
+                previous_documents = previous_by_source.get(
+                    source.source_id, ())
+                try:
+                    collected = tuple(source.collect())
+                except Exception as exc:
+                    issues.append(f"{source.source_id}: {type(exc).__name__}")
+                    documents.extend(previous_documents)
+                    for document in previous_documents:
+                        previous_chunks = previous.chunks_by_document_id.get(
+                            document.document_id, ())
+                        chunks.extend(previous_chunks)
+                        reused_chunks += len(previous_chunks)
+                    continue
+                for document in collected:
+                    documents.append(document)
+                    previous_document = previous.document_by_id.get(
+                        document.document_id)
+                    can_reuse = (
+                        previous_document is not None
+                        and previous_document.digest == document.digest
+                        and previous.state.parser_version == self.parser_version
+                        and previous.state.chunker_version == self.chunker_version
+                        and previous.state.embedding_model_version
+                        == self.embedding_model_version
+                    )
+                    if can_reuse:
+                        reused = previous.chunks_by_document_id.get(
+                            document.document_id, ())
+                        chunks.extend(reused)
+                        reused_chunks += len(reused)
+                        continue
+                    built = _chunk_document(
+                        document,
+                        parser_version=self.parser_version,
+                        chunker_version=self.chunker_version,
+                        embedding_model_version=self.embedding_model_version,
+                    )
+                    chunks.extend(built)
+                    rebuilt_chunks += len(built)
+
+            document_tuple, deduped_documents = _deduplicate_documents(
+                tuple(documents))
+            chunk_tuple = _deduplicate_chunks(
+                tuple(chunks), set(deduped_documents))
+            document_by_id = {
+                document.document_id: document
+                for document in document_tuple
+            }
+            chunks_by_document_id = _chunks_by_document(chunk_tuple)
+            watermark = _source_watermark(
+                document_tuple,
+                parser_version=self.parser_version,
+                chunker_version=self.chunker_version,
+                embedding_model_version=self.embedding_model_version,
+            )
+            counts = _document_changes(
+                previous.documents,
+                document_tuple,
+            )
+            status = (
+                KnowledgeIndexStatus.DEGRADED
+                if issues else
+                KnowledgeIndexStatus.READY
+                if document_tuple else
+                KnowledgeIndexStatus.EMPTY
+            )
+            state = KnowledgeIndexState(
+                generation=previous.state.generation + 1,
+                status=status,
+                source_watermark=watermark,
+                parser_version=self.parser_version,
+                chunker_version=self.chunker_version,
+                embedding_model_version=self.embedding_model_version,
+                documents=len(document_tuple),
+                chunks=len(chunk_tuple),
+                added_documents=counts[0],
+                updated_documents=counts[1],
+                removed_documents=counts[2],
+                reused_chunks=reused_chunks,
+                rebuilt_chunks=rebuilt_chunks,
+                updated_at=time.time(),
+                issues=tuple(issues),
+            )
+            next_snapshot = _KnowledgeSnapshot(
+                documents=document_tuple,
+                chunks=chunk_tuple,
+                document_by_id=MappingProxyType(document_by_id),
+                chunks_by_document_id=MappingProxyType(chunks_by_document_id),
+                state=state,
+            )
+            self._invalidate_removed_documents(
+                previous.documents,
+                document_tuple,
+            )
+            self._publish_state_objects(next_snapshot)
+            # Publish document, chunk, and lifecycle metadata as one reference.
+            self._snapshot = next_snapshot
+            self.last_issues = state.issues
+            return self.last_issues
 
     def stats(self) -> tuple[KnowledgeSourceStats, ...]:
+        snapshot = self._snapshot
         results: list[KnowledgeSourceStats] = []
         for source in self._sources:
             documents = tuple(
-                document for document in self._documents
+                document for document in snapshot.documents
                 if document.source_id == source.source_id
             )
             document_ids = {document.document_id for document in documents}
             chunks = sum(
-                1 for chunk in self._chunks if chunk.document_id in document_ids)
+                1 for chunk in snapshot.chunks
+                if chunk.document_id in document_ids)
             version = documents[0].version.version if documents else ""
             updated_at = max(
                 (document.updated_at for document in documents), default=0.0)
@@ -250,7 +368,11 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             ))
         return tuple(results)
 
+    def index_state(self) -> KnowledgeIndexState:
+        return self._snapshot.state
+
     def search(self, query: KnowledgeQuery) -> KnowledgeSearchResult:
+        snapshot = self._snapshot
         if not query.project_id:
             query = replace(query, project_id=str(self.workspace_root))
         terms = _tokens(query.query)
@@ -262,8 +384,8 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         issues: list[str] = []
         now = time.time()
         query_trace = _query_trace(query)
-        for chunk in self._chunks:
-            document = self._document_by_id.get(chunk.document_id)
+        for chunk in snapshot.chunks:
+            document = snapshot.document_by_id.get(chunk.document_id)
             if document is None:
                 continue
             if allowed_scopes and document.scope not in allowed_scopes:
@@ -337,9 +459,48 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         return KnowledgeSearchResult(
             query=query,
             hits=tuple(hits),
-            issues=tuple(issues + list(self.last_issues)),
+            issues=tuple(issues + list(snapshot.state.issues)),
             source_count=len({item.document.source_id for item in hits}),
         )
+
+    def _invalidate_removed_documents(
+        self,
+        previous: Sequence[KnowledgeDocument],
+        current: Sequence[KnowledgeDocument],
+    ) -> None:
+        mark_stale = getattr(
+            self.state_object_catalog, "mark_derived_stale", None)
+        get_object = getattr(self.state_object_catalog, "get", None)
+        if not callable(mark_stale):
+            return
+        current_by_uri = {
+            document.uri: document for document in current
+        }
+        for document in previous:
+            replacement = current_by_uri.get(document.uri)
+            if replacement is not None and replacement.digest == document.digest:
+                continue
+            if callable(get_object) and get_object(document.document_id) is None:
+                continue
+            try:
+                mark_stale(document.document_id)
+            except KeyError:
+                # The catalog can be attached after the first local refresh.
+                continue
+
+    def _publish_state_objects(self, snapshot: _KnowledgeSnapshot) -> None:
+        put = getattr(self.state_object_catalog, "put", None)
+        add_derivation = getattr(
+            self.state_object_catalog, "add_derivation", None)
+        if not callable(put):
+            return
+        for document in snapshot.documents:
+            put(knowledge_document_state_object(document))
+        for chunk in snapshot.chunks:
+            document = snapshot.document_by_id[chunk.document_id]
+            put(knowledge_chunk_state_object(chunk, document))
+            if callable(add_derivation):
+                add_derivation(document.document_id, chunk.chunk_id)
 
     def _build_sources(
         self,
@@ -381,6 +542,121 @@ def _sidecar_metadata(path: Path) -> dict[str, object]:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
+def _documents_by_source(
+    documents: Sequence[KnowledgeDocument],
+) -> dict[str, tuple[KnowledgeDocument, ...]]:
+    grouped: dict[str, list[KnowledgeDocument]] = {}
+    for document in documents:
+        grouped.setdefault(document.source_id, []).append(document)
+    return {
+        source_id: tuple(items)
+        for source_id, items in grouped.items()
+    }
+
+
+def _deduplicate_documents(
+    documents: Sequence[KnowledgeDocument],
+) -> tuple[
+    tuple[KnowledgeDocument, ...],
+    frozenset[str],
+]:
+    selected: dict[str, KnowledgeDocument] = {}
+    for document in documents:
+        selected.setdefault(document.document_id, document)
+    ordered = tuple(sorted(
+        selected.values(),
+        key=lambda item: (
+            item.source_id,
+            item.uri,
+            item.document_id,
+        ),
+    ))
+    return ordered, frozenset(selected)
+
+
+def _deduplicate_chunks(
+    chunks: Sequence[KnowledgeChunk],
+    document_ids: set[str] | frozenset[str],
+) -> tuple[KnowledgeChunk, ...]:
+    selected: dict[str, KnowledgeChunk] = {}
+    for chunk in chunks:
+        if chunk.document_id not in document_ids:
+            continue
+        selected.setdefault(chunk.chunk_id, chunk)
+    return tuple(sorted(
+        selected.values(),
+        key=lambda item: (item.document_id, item.ordinal, item.chunk_id),
+    ))
+
+
+def _chunks_by_document(
+    chunks: Sequence[KnowledgeChunk],
+) -> dict[str, tuple[KnowledgeChunk, ...]]:
+    grouped: dict[str, list[KnowledgeChunk]] = {}
+    for chunk in chunks:
+        grouped.setdefault(chunk.document_id, []).append(chunk)
+    return {
+        document_id: tuple(items)
+        for document_id, items in grouped.items()
+    }
+
+
+def _source_watermark(
+    documents: Sequence[KnowledgeDocument],
+    *,
+    parser_version: str,
+    chunker_version: str,
+    embedding_model_version: str,
+) -> str:
+    digest = hashlib.sha256()
+    digest.update(
+        f"parser={parser_version}\n"
+        f"chunker={chunker_version}\n"
+        f"embedding={embedding_model_version}\n".encode("utf-8")
+    )
+    for document in sorted(
+        documents,
+        key=lambda item: (
+            item.source_id,
+            item.uri,
+            item.document_id,
+        ),
+    ):
+        digest.update(
+            f"{document.source_id}\0{document.uri}\0"
+            f"{document.digest}\0{document.version.version}\n".encode("utf-8")
+        )
+    return digest.hexdigest()
+
+
+def _document_changes(
+    previous: Sequence[KnowledgeDocument],
+    current: Sequence[KnowledgeDocument],
+) -> tuple[int, int, int]:
+    previous_by_uri = {
+        document.uri: document for document in previous
+    }
+    current_by_uri = {
+        document.uri: document for document in current
+    }
+    added = sum(
+        1 for uri in current_by_uri
+        if uri not in previous_by_uri
+    )
+    removed = sum(
+        1 for uri in previous_by_uri
+        if uri not in current_by_uri
+    )
+    updated = sum(
+        1 for uri, document in current_by_uri.items()
+        if (
+            (old := previous_by_uri.get(uri)) is not None
+            and old.digest != document.digest
+        )
+    )
+    return added, updated, removed
+
+
 def _markdown_title(text: str) -> str:
     for line in text.splitlines():
         stripped = line.strip()
@@ -389,7 +665,13 @@ def _markdown_title(text: str) -> str:
     return ""
 
 
-def _chunk_document(document: KnowledgeDocument) -> tuple[KnowledgeChunk, ...]:
+def _chunk_document(
+    document: KnowledgeDocument,
+    *,
+    parser_version: str = PARSER_VERSION,
+    chunker_version: str = CHUNKER_VERSION,
+    embedding_model_version: str = EMBEDDING_MODEL_VERSION,
+) -> tuple[KnowledgeChunk, ...]:
     sections = re.split(r"(?m)(?=^#{1,6}\s)", document.content)
     chunks: list[KnowledgeChunk] = []
     ordinal = 0
@@ -413,6 +695,10 @@ def _chunk_document(document: KnowledgeDocument) -> tuple[KnowledgeChunk, ...]:
                     "scope": KnowledgeScope(document.scope).value,
                     "version": document.version.version,
                     "tags": document.tags,
+                    "source_digest": document.digest,
+                    "parser_version": parser_version,
+                    "chunker_version": chunker_version,
+                    "embedding_model_version": embedding_model_version,
                 },
             ))
     return tuple(chunks)
