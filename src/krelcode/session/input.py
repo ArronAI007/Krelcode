@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -15,11 +16,17 @@ from typing import Awaitable, Callable, Optional
 from ..core.messages import ImageRef
 from .attachments import (
     IMAGE_EXTS,
-    MAX_IMAGES,
+MAX_IMAGES,
     expand_at_files,
     load_image_ref,
 )
 from .commands import CommandKind, CommandRegistry, builtin_command_registry
+
+_IMAGE_SUFFIX_END = re.compile(
+    r"\.(?:png|jpe?g|webp|gif)(?=\s|$)",
+    re.IGNORECASE,
+)
+_ESCAPED_PATH_CHAR = re.compile(r"\\([\\ ()'\"])")
 
 
 class InputKind(str, Enum):
@@ -139,22 +146,28 @@ class InputProcessor:
             _direct_image_path, text, self.workspace_root)
         if direct_image is not None:
             try:
-                image = await asyncio.to_thread(load_image_ref, direct_image)
+                image = await asyncio.to_thread(load_image_ref, direct_image.path)
             except (OSError, ValueError) as exc:
                 return InputAction(
                     kind=InputKind.PROMPT,
                     text=text,
                     raw_text=envelope.raw_text,
-                    notes=(f"{direct_image}: 图片不可读（{exc}）",),
+                    notes=(f"{direct_image.path}: 图片不可读（{exc}）",),
                     source=envelope.source,
                 )
+            attachment = f"[图片 {direct_image.path.name} 已附件]"
+            prompt_text = (
+                f"{attachment}\n\n{direct_image.remaining}"
+                if direct_image.remaining else attachment
+            )
             action = InputAction(
                 kind=InputKind.PROMPT,
-                text=f"[图片 {direct_image.name} 已附件]",
+                text=prompt_text,
                 raw_text=envelope.raw_text,
                 images=(image,),
                 notes=(
-                    f"{direct_image}: 已附加图片（{len(image.data_b64)} 字符 base64）",
+                    f"{direct_image.path}: 已附加图片"
+                    f"（{len(image.data_b64)} 字符 base64）",
                 ),
                 source=envelope.source,
             )
@@ -226,13 +239,47 @@ class InputProcessor:
         return replace(action, text=text, hook_context=context)
 
 
-def _direct_image_path(text: str, workspace_root: Path) -> Optional[Path]:
-    """Treat a complete image path as an attachment before slash-command parsing."""
-    candidate = str(text or "").strip()
-    if len(candidate) >= 2 and candidate[0] == candidate[-1] and candidate[0] in "\"'":
-        candidate = candidate[1:-1].strip()
-    if not candidate:
+@dataclass(frozen=True)
+class _DirectImage:
+    path: Path
+    remaining: str
+
+
+def _direct_image_path(
+    text: str,
+    workspace_root: Path,
+) -> Optional[_DirectImage]:
+    """Parse a leading image path while preserving any trailing user prompt."""
+    source = str(text or "").strip()
+    if not source:
         return None
+
+    candidate = ""
+    remaining = ""
+    if source[0] in "\"'":
+        quote = source[0]
+        escaped = False
+        for index in range(1, len(source)):
+            char = source[index]
+            if char == quote and not escaped:
+                candidate = source[1:index]
+                remaining = source[index + 1:].strip()
+                break
+            escaped = char == "\\" and not escaped
+            if char != "\\":
+                escaped = False
+        if not candidate:
+            return None
+    else:
+        matches = list(_IMAGE_SUFFIX_END.finditer(source))
+        if not matches:
+            return None
+        candidate = source[:matches[-1].end()]
+        remaining = source[matches[-1].end():].strip()
+
+    candidate = _ESCAPED_PATH_CHAR.sub(r"\1", candidate.strip())
+    if candidate.lower().startswith("file://"):
+        candidate = candidate[7:]
     path = Path(candidate).expanduser()
     suffix = path.suffix.lower()
     if suffix not in IMAGE_EXTS:
@@ -241,13 +288,13 @@ def _direct_image_path(text: str, workspace_root: Path) -> Optional[Path]:
         path = Path(workspace_root) / path
     path = path.resolve(strict=False)
     if path.is_file():
-        return path
+        return _DirectImage(path=path, remaining=remaining)
     # A clearly path-shaped absolute/relative image should produce an attachment
     # error instead of being routed to an unknown slash command.
     if (
-        str(text).lstrip().startswith(("/", "~"))
+        source.startswith(("/", "~", "file://"))
         or "/" in candidate
         or "\\" in candidate
     ):
-        return path
+        return _DirectImage(path=path, remaining=remaining)
     return None

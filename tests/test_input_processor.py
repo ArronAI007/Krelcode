@@ -110,11 +110,67 @@ def test_absolute_image_path_is_attachment_not_unknown_command(tmp_path):
     assert "已附件" in action.text
 
 
+def test_image_path_with_trailing_question_keeps_prompt_text(tmp_path):
+    image_path = tmp_path.parent / "微信图片_测试 截图.jpg"
+    image_path.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg")
+    processor = InputProcessor(tmp_path)
+
+    action = asyncio.run(processor.process(
+        InputEnvelope(f"{image_path} 图片内容是什么？", source="terminal")))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.command == ""
+    assert action.has_attachments is True
+    assert action.images[0].source_path == str(image_path.resolve())
+    assert action.text == (
+        f"[图片 {image_path.name} 已附件]\n\n图片内容是什么？")
+
+
+def test_quoted_image_path_with_trailing_question(tmp_path):
+    image_path = tmp_path.parent / "quoted screenshot image.png"
+    image_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    processor = InputProcessor(tmp_path)
+
+    action = asyncio.run(processor.process(
+        InputEnvelope(f'"{image_path}" 描述这张图', source="terminal")))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.images[0].source_path == str(image_path.resolve())
+    assert action.text.endswith("\n\n描述这张图")
+
+
+def test_escaped_image_path_with_trailing_question(tmp_path):
+    image_path = tmp_path.parent / "escaped screenshot image.png"
+    image_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    escaped_path = str(image_path).replace(" ", r"\ ")
+    processor = InputProcessor(tmp_path)
+
+    action = asyncio.run(processor.process(
+        InputEnvelope(f"{escaped_path} 描述这张图", source="terminal")))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.images[0].source_path == str(image_path.resolve())
+    assert action.text.endswith("\n\n描述这张图")
+
+
 def test_missing_absolute_image_path_does_not_become_slash_command(tmp_path):
     processor = InputProcessor(tmp_path)
     missing = tmp_path / "missing.png"
 
     action = asyncio.run(processor.process(InputEnvelope(str(missing))))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.command == ""
+    assert action.has_attachments is False
+    assert any("图片不可读" in note for note in action.notes)
+
+
+def test_missing_image_path_with_trailing_question_is_not_a_command(tmp_path):
+    processor = InputProcessor(tmp_path)
+    missing = tmp_path / "missing.png"
+
+    action = asyncio.run(processor.process(
+        InputEnvelope(f"{missing} 图片内容是什么？")))
 
     assert action.kind is InputKind.PROMPT
     assert action.command == ""
