@@ -27,6 +27,56 @@ _HIGH_RISK_PATTERNS = (
 
 
 @dataclass(frozen=True)
+class MCPArgumentRule:
+    tool_patterns: tuple[str, ...]
+    field: str
+    allowed_values: tuple[str, ...] = ()
+    denied_values: tuple[str, ...] = ()
+    required: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "tool_patterns",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.tool_patterns
+                if str(item).strip()
+            )),
+        )
+        object.__setattr__(
+            self, "field", str(self.field or "").strip())
+        for name in ("allowed_values", "denied_values"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip()
+                    for item in getattr(self, name)
+                    if str(item).strip()
+                )),
+            )
+        object.__setattr__(self, "required", bool(self.required))
+        if not self.tool_patterns or not self.field:
+            raise ValueError(
+                "MCPArgumentRule 需要 tool_patterns 与 field")
+
+    @classmethod
+    def from_mapping(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "MCPArgumentRule":
+        return cls(
+            tool_patterns=_strings(
+                raw.get("tools") or raw.get("tool") or ()),
+            field=str(raw.get("field") or ""),
+            allowed_values=_strings(raw.get("allowed_values")),
+            denied_values=_strings(raw.get("denied_values")),
+            required=bool(raw.get("required", False)),
+        )
+
+
+@dataclass(frozen=True)
 class MCPParameterPolicy:
     workspace_root: Path
     allowed_tools: tuple[str, ...] = ()
@@ -35,6 +85,7 @@ class MCPParameterPolicy:
     denied_paths: tuple[str, ...] = ()
     network_allowed: bool = False
     allowed_domains: tuple[str, ...] = ()
+    argument_rules: tuple[MCPArgumentRule, ...] = ()
     metadata: Mapping[str, object] = MappingProxyType({})
 
     def __post_init__(self) -> None:
@@ -59,6 +110,8 @@ class MCPParameterPolicy:
         object.__setattr__(
             self, "network_allowed", bool(self.network_allowed))
         object.__setattr__(
+            self, "argument_rules", tuple(self.argument_rules))
+        object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
     @classmethod
@@ -81,6 +134,18 @@ class MCPParameterPolicy:
             if "denied_paths" in value
             else _strings(fallback_denied_paths)
         )
+        raw_rules = value.get("argument_rules") or ()
+        if not isinstance(raw_rules, Sequence) or isinstance(
+                raw_rules, (str, bytes, bytearray)):
+            raise ValueError("mcp_gateway.argument_rules 必须是数组")
+        rules = tuple(
+            MCPArgumentRule.from_mapping(item)
+            for item in raw_rules
+            if isinstance(item, Mapping)
+        )
+        if len(rules) != len(raw_rules):
+            raise ValueError(
+                "mcp_gateway.argument_rules 每项必须是 table")
         return cls(
             workspace_root=Path(workspace_root),
             allowed_tools=allowed,
@@ -89,11 +154,13 @@ class MCPParameterPolicy:
             denied_paths=denied_paths,
             network_allowed=bool(value.get("network_allowed", False)),
             allowed_domains=_strings(value.get("allowed_domains")),
+            argument_rules=rules,
             metadata={
                 key: item for key, item in value.items()
                 if key not in {
                     "allowed_tools", "denied_tools", "allowed_paths",
                     "denied_paths", "network_allowed", "allowed_domains",
+                    "argument_rules",
                 }
             },
         )
@@ -120,6 +187,13 @@ class MCPParameterPolicy:
                 return reason
         for raw in urls:
             reason = self._network_reason(raw)
+            if reason:
+                return reason
+        for rule in self.argument_rules:
+            if not any(_matches(name, rule.tool_patterns) for name in names):
+                continue
+            reason = _argument_rule_reason(
+                request.arguments, rule)
             if reason:
                 return reason
         return ""
@@ -197,6 +271,43 @@ def _parameter_targets(arguments: Mapping[str, Any]) -> tuple[set[str], set[str]
     return paths, urls
 
 
+def _argument_rule_reason(
+    arguments: Mapping[str, Any],
+    rule: MCPArgumentRule,
+) -> str:
+    values = _argument_values(arguments, rule.field)
+    if not values:
+        return (
+            f"MCP 参数缺少必需字段: {rule.field}"
+            if rule.required else ""
+        )
+    for value in values:
+        if _matches(value, rule.denied_values):
+            return (
+                f"MCP 参数 {rule.field} 命中禁止值: {value}")
+        if rule.allowed_values and not _matches(
+                value, rule.allowed_values):
+            return (
+                f"MCP 参数 {rule.field} 不在允许值范围: {value}")
+    return ""
+
+
+def _argument_values(
+    arguments: Mapping[str, Any],
+    field: str,
+) -> tuple[str, ...]:
+    current: object = arguments
+    for part in field.split("."):
+        if not isinstance(current, Mapping):
+            return ()
+        current = current.get(part)
+        if current is None:
+            return ()
+    if isinstance(current, (list, tuple, set, frozenset)):
+        return tuple(str(item) for item in current)
+    return (str(current),)
+
+
 def _strings(value: object) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,)
@@ -221,4 +332,4 @@ def _domain_matches(domain: str, pattern: str) -> bool:
     return domain == normalized
 
 
-__all__ = ["MCPParameterPolicy"]
+__all__ = ["MCPArgumentRule", "MCPParameterPolicy"]

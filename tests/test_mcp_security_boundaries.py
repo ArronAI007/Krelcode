@@ -17,7 +17,7 @@ from krelcode.bootstrap.composition.gateways import (
     install_enterprise_mcp_gateway,
 )
 from krelcode.contracts.gateway import GatewayDependencyMode
-from krelcode.enterprise.policy import EnterprisePolicy
+from krelcode.enterprise.policy import EnterprisePolicy, PolicyViolation
 from krelcode.gateway.mcp_auth import (
     MCPCallerAuthConfig,
     MCPCallerAuthError,
@@ -161,6 +161,52 @@ def test_parameter_policy_denies_unlisted_tools_and_path_escape(
     ))
 
 
+def test_parameter_policy_applies_structured_operation_rules(
+    tmp_path: Path,
+):
+    policy = MCPParameterPolicy.from_mapping(
+        {
+            "allowed_tools": ["srv__deploy"],
+            "argument_rules": [
+                {
+                    "tool": "srv__deploy",
+                    "field": "environment",
+                    "allowed_values": ["dev", "staging"],
+                    "required": True,
+                },
+                {
+                    "tool": "srv__deploy",
+                    "field": "options.force",
+                    "denied_values": ["true"],
+                },
+            ],
+        },
+        workspace_root=tmp_path,
+    )
+
+    def request(arguments):
+        return MCPGatewayRequest(
+            context=GatewayContext(request_id="rule"),
+            server="srv",
+            tool="srv__deploy",
+            remote_tool="deploy",
+            arguments=arguments,
+        )
+
+    assert policy.rejection_reason(request({
+        "environment": "staging",
+        "options": {"force": "false"},
+    })) == ""
+    assert "不在允许值范围" in policy.rejection_reason(request({
+        "environment": "production",
+    }))
+    assert "缺少必需字段" in policy.rejection_reason(request({}))
+    assert "命中禁止值" in policy.rejection_reason(request({
+        "environment": "staging",
+        "options": {"force": "true"},
+    }))
+
+
 def test_enterprise_install_uses_strict_gateway_and_execution_lease(
     tmp_path: Path,
 ):
@@ -202,6 +248,16 @@ def test_enterprise_install_uses_strict_gateway_and_execution_lease(
     )
     assert gateway.dependency_mode is GatewayDependencyMode.STRICT
     assert supervisor.lease_requested
+    with pytest.raises(PolicyViolation, match="bridge adapter"):
+        install_enterprise_mcp_gateway(
+            loop,
+            supervisor,
+            EnterprisePolicy.from_mapping({
+                "enabled": True,
+                "organization": "acme",
+                "mcp_gateway": {"bridge": {"enabled": True}},
+            }),
+        )
 
 
 _ISSUER = "https://id.example.com"

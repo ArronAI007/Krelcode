@@ -334,6 +334,14 @@ from .mcp_context import (
     MCPProtocolGeneration,
     aggregate_health_status,
 )
+from .mcp_bridge import (
+    MCPBridgeCapability,
+    MCPBridgeConformanceEntry,
+    MCPBridgeDirection,
+    MCPBridgePolicy,
+    MCPBridgeSessionMode,
+    MCPBridgeSupportStatus,
+)
 from .governance import (
     AuditCorrelation,
     ControlPlanePort,
@@ -853,6 +861,12 @@ __all__ = [
     "MCPHealthLayerKind",
     "MCPHealthSnapshot",
     "MCPHealthStatus",
+    "MCPBridgeCapability",
+    "MCPBridgeConformanceEntry",
+    "MCPBridgeDirection",
+    "MCPBridgePolicy",
+    "MCPBridgeSessionMode",
+    "MCPBridgeSupportStatus",
     "MCPProtocolContext",
     "MCPProtocolGeneration",
     "aggregate_health_status",

@@ -22,12 +22,52 @@ allowed_paths = ["src/*", "tests/*"]
 denied_paths = [".env", "secrets/*"]
 network_allowed = false
 allowed_domains = []
+
+[[enterprise.mcp_gateway.argument_rules]]
+tool = "srv__deploy"
+field = "environment"
+allowed_values = ["dev", "staging"]
+required = true
+
+[[enterprise.mcp_gateway.argument_rules]]
+tool = "srv__deploy"
+field = "options.force"
+denied_values = ["true"]
 ```
 
 Path arguments are resolved against the workspace and may not escape it.
 Network URL arguments are rejected unless network use and the destination
-domain are explicitly allowed. The service still performs its own resource
-authorization.
+domain are explicitly allowed. Structured argument rules can constrain nested
+operation fields, required values and denied values. The service still
+performs its own resource authorization.
+
+## Protocol bridge
+
+Protocol bridging is not enabled. The bridge policy is default-disabled and
+currently declares only the prerequisites for a possible
+`modern_to_legacy` adapter:
+
+- `tools/list` and `tools/call` only;
+- one-shot upstream handshake by default;
+- explicit persistent-session TTL if session reuse is later enabled;
+- no implicit support for Tasks, subscriptions or server requests;
+- reverse `legacy_to_modern` bridging remains unsupported.
+
+```toml
+[enterprise.mcp_gateway.bridge]
+enabled = false
+direction = "modern_to_legacy"
+capabilities = ["tools/list", "tools/call"]
+session_mode = "one_shot"
+authorization_mode = "upstream_managed"
+forward_header_names = []
+```
+
+Even when a bridge policy is enabled, conformance reports
+`not_implemented` until a bridge adapter is explicitly installed. Upstream
+headers are rebuilt from protocol semantics. Cookies, authorization,
+`Mcp-Session-Id`, `Last-Event-ID`, forwarding headers and internal routes are
+never copied automatically.
 
 ## Caller token validation
 
@@ -96,3 +136,7 @@ not an inbound HTTP service. Origin validation, ingress client authentication,
 inbound `Content-Type`/`Accept` enforcement and listener limits must be added
 with that service, rather than being inferred from the current outbound MCP
 client checks.
+
+REST-to-MCP template adapters and content-risk detection are not enabled.
+They can be added when a concrete integration requires them, but cannot
+replace resource authorization, Sandbox policy or tool-result trust handling.

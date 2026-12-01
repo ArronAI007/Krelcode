@@ -14,8 +14,9 @@ from ...contracts.gateway import (
     TenantQuotaPort,
     MCPGatewayRequest,
 )
+from ...contracts.mcp_bridge import MCPBridgePolicy
 from ...core.messages import ToolCall
-from ...enterprise.policy import EnterprisePolicy
+from ...enterprise.policy import EnterprisePolicy, PolicyViolation
 from ...contracts.runtime import (
     HarnessReleaseIdentity,
     RuntimeIdentity,
@@ -104,6 +105,14 @@ def install_enterprise_mcp_gateway(
 ) -> MCPGateway:
     """Install the mandatory MCP boundary for managed enterprise mode."""
 
+    bridge_raw = policy.mcp_gateway.get("bridge")
+    if bridge_raw is not None and not isinstance(bridge_raw, Mapping):
+        raise PolicyViolation("enterprise.mcp_gateway.bridge 必须是 table")
+    bridge_policy = MCPBridgePolicy.from_mapping(bridge_raw)
+    if bridge_policy.enabled:
+        raise PolicyViolation(
+            "MCP bridge 已配置，但当前未安装 bridge adapter；"
+            "请保持 bridge.enabled=false")
     parameter_policy = MCPParameterPolicy.from_mapping(
         policy.mcp_gateway,
         workspace_root=loop.tool_context.workspace_root,

@@ -25,6 +25,11 @@ from .mcp_auth import (
     MCPCallerAuthError,
     MCPCallerTokenAuthenticator,
 )
+from .mcp_bridge import (
+    bridge_conformance,
+    bridge_header_policy_summary,
+    rebuild_upstream_headers,
+)
 from .mcp_policy import MCPParameterPolicy
 from .quota import InMemoryTenantQuota
 from .remote_agent import (
@@ -54,6 +59,9 @@ __all__ = [
     "LocalProviderHealth",
     "MCPGateway",
     "MCPGatewayError",
+    "bridge_conformance",
+    "bridge_header_policy_summary",
+    "rebuild_upstream_headers",
     "MCPCallerAuthConfig",
     "MCPCallerAuthError",
     "MCPCallerTokenAuthenticator",
