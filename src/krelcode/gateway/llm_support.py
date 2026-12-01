@@ -12,6 +12,7 @@ from ..contracts.gateway import (
     GatewayLayer,
     LLMGatewayRequest,
     LLMGatewayRoute,
+    ModelRouteCandidate,
     ProviderHealthPort,
     TenantQuotaPort,
 )
@@ -148,7 +149,7 @@ def eligible_candidates(
     tools: Optional[Sequence[ToolSpec]] = None,
     evidence: Optional[EvidenceChannel] = None,
 ) -> tuple[str, ...]:
-    output: list[tuple[int, str, int, float, float, float]] = []
+    output: list[tuple[int, float, float, float, int, int, str]] = []
     estimated_tokens = (
         request.estimated_input_tokens + request.estimated_output_tokens)
     required_tags = request_capabilities(
@@ -165,7 +166,12 @@ def eligible_candidates(
             continue
         if health is not None and not health.is_available(name):
             continue
-        model = candidate_model(provider, request)
+        route_candidate = _route_candidate(route, name)
+        model = (
+            route_candidate.model
+            if route_candidate is not None and route_candidate.model
+            else candidate_model(provider, request)
+        )
         region = str(
             request.context.metadata.get("provider_region") or "")
         if not provider_supports_request(
@@ -180,20 +186,56 @@ def eligible_candidates(
             evidence=evidence,
         ):
             continue
+        quality_score = (
+            route_candidate.quality_score
+            if route_candidate is not None
+            else _provider_quality_score(provider)
+        )
+        if quality_score < requested_quality_floor(request, route):
+            continue
         cost_order = cost_class_order(
-            str(getattr(
-                provider.capabilities, "cost_class", "standard")))
+            route_candidate.cost_class
+            if route_candidate is not None
+            else str(getattr(
+                provider.capabilities, "cost_class", "standard"))
+        )
+        weight = (
+            route_candidate.weight
+            if route_candidate is not None
+            else max(1, int(getattr(provider, "route_weight", 1)))
+        )
         historical = _routing_score(health, name)
         output.append((
-            order,
-            name,
             cost_order,
             -historical[0],
             historical[1],
             historical[2],
+            -weight,
+            order,
+            name,
         ))
-    output.sort(key=lambda item: item[2:])
-    return tuple(item[1] for item in output)
+    output.sort(key=lambda item: item[:-1])
+    return tuple(item[-1] for item in output)
+
+
+def requested_quality_floor(
+    request: LLMGatewayRequest,
+    route: LLMGatewayRoute | None = None,
+) -> float:
+    floor = (
+        route.model_route.quality_floor
+        if route is not None and route.model_route is not None else 0.0
+    )
+    for source in (request.metadata, request.context.metadata):
+        for key in ("minimum_quality_score", "minimum_model_quality"):
+            value = source.get(key)
+            if value is None:
+                continue
+            try:
+                floor = max(floor, float(str(value)))
+            except (TypeError, ValueError):
+                continue
+    return min(1.0, max(0.0, floor))
 
 
 def request_capabilities(
@@ -334,6 +376,26 @@ def adapter_version(provider: object) -> str:
 def cost_class_order(value: str) -> int:
     normalized = str(value or "standard").strip().lower()
     return _COST_CLASS_ORDER.get(normalized, _COST_CLASS_ORDER["standard"])
+
+
+def _route_candidate(
+    route: LLMGatewayRoute,
+    provider: str,
+) -> ModelRouteCandidate | None:
+    if route.model_route is None:
+        return None
+    for candidate in route.model_route.candidates:
+        if candidate.provider == provider:
+            return candidate
+    return None
+
+
+def _provider_quality_score(provider: LLMProvider) -> float:
+    try:
+        return min(1.0, max(
+            0.0, float(getattr(provider, "quality_score", 0.0))))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _routing_score(
@@ -483,6 +545,7 @@ __all__ = [
     "is_first_token",
     "prepare_provider",
     "provider_supports_request",
+    "requested_quality_floor",
     "release_quota",
     "request_capabilities",
     "settle_quota",

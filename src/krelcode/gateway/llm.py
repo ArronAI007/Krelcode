@@ -5,10 +5,12 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import AsyncIterator, Optional
 
 from krelcode.contracts.application import TaskBudget
 from krelcode.contracts.gateway import (
+    EndpointRouteDecision,
     GatewayAuditPort,
     GatewayContext,
     GatewayDecision,
@@ -19,6 +21,11 @@ from krelcode.contracts.gateway import (
     GatewayStreamMetrics,
     LLMGatewayRequest,
     LLMGatewayRoute,
+    ModelAlias,
+    ModelRouteCandidate,
+    ModelRouteDecision,
+    ModelRouteRejection,
+    ModelRouteTarget,
     ProviderHealthPort,
     QuotaReservation,
     QuotaReservationDenied,
@@ -40,7 +47,6 @@ from krelcode.llm.base import (
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .llm_support import (
     adapter_version as _adapter_version,
-    candidate_model as _candidate_model,
     eligible_candidates,
     estimate_input_tokens as _estimate_input_tokens,
     estimated_output_tokens as _estimated_output_tokens,
@@ -48,6 +54,8 @@ from .llm_support import (
     is_first_token as _is_first_token,
     prepare_provider,
     RequestPolicy,
+    request_capabilities,
+    requested_quality_floor,
     settle_quota as _settle_quota,
     ttft_ms as _ttft_ms,
     with_idle_timeout as _with_idle_timeout,
@@ -55,6 +63,12 @@ from .llm_support import (
 from .llm_errors import LLMGatewayDenied, LLMGatewayError
 from .metrics import NullGatewayMetrics
 from .quota import InMemoryTenantQuota, normalize_quota_decision
+
+
+@dataclass(frozen=True)
+class _AttemptRouting:
+    candidate: ModelRouteCandidate
+    endpoint: EndpointRouteDecision
 
 
 class LLMGateway:
@@ -72,6 +86,7 @@ class LLMGateway:
         *,
         default_provider: str = "",
         routes: Optional[Mapping[str, str]] = None,
+        model_aliases: Optional[Mapping[str, ModelAlias]] = None,
         fallback_providers: (
             Mapping[str, Sequence[str]] | Sequence[str] | None
         ) = None,
@@ -105,6 +120,8 @@ class LLMGateway:
             for key, value in (routes or {}).items()
             if str(key) and str(value)
         }
+        self.model_aliases = dict(model_aliases or {})
+        self._validate_model_aliases()
         self._fallback_config = fallback_providers
         self.quota = quota
         if self.quota is None and quota_policy is not None:
@@ -135,6 +152,8 @@ class LLMGateway:
                 Optional[EvidenceChannel],
             ],
         ] = {}
+        self._prepared_model_routes: dict[
+            str, ModelRouteDecision] = {}
 
     @property
     def name(self) -> str:
@@ -160,6 +179,235 @@ class LLMGateway:
         self.context = context
 
     def route(self, request: LLMGatewayRequest) -> LLMGatewayRoute:
+        signal_at = time.monotonic()
+        alias = (
+            self.model_aliases.get(request.model)
+            if request.model and not request.provider else None
+        )
+        targets, rejections, logical_model, logical_version = (
+            self._model_route_targets(request, alias)
+        )
+        candidates = tuple(
+            self._model_route_candidate(target)
+            for target in targets
+            if target.enabled and target.provider in self.providers
+        )
+        quality_floor = requested_quality_floor(request)
+        if alias is not None:
+            quality_floor = max(
+                quality_floor, alias.minimum_quality_score)
+        if not candidates:
+            provider_name = (
+                targets[0].provider if targets else request.provider)
+            model_route = ModelRouteDecision(
+                requested_model=request.model,
+                logical_model=logical_model,
+                logical_version=logical_version,
+                candidates=candidates,
+                rejected_candidates=tuple(rejections),
+                quality_floor=quality_floor,
+                selection_reason="no_model_candidate",
+                signal_at=signal_at,
+                alias_applied=alias is not None,
+            )
+            decision = GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=False,
+                reason="没有可用的逻辑模型候选",
+                route=f"model:{logical_model}@{logical_version}",
+            )
+            self._audit(
+                request.context,
+                "llm.route",
+                decision,
+                {"model_route": model_route.to_dict()},
+            )
+            return LLMGatewayRoute(
+                provider_name=provider_name,
+                model="",
+                decision=decision,
+                model_route=model_route,
+            )
+
+        candidate_by_provider = {
+            item.provider: item for item in candidates
+        }
+        initial = candidates[0]
+        initial_route = LLMGatewayRoute(
+            provider_name=initial.provider,
+            model=initial.model,
+            fallback_providers=tuple(
+                item.provider for item in candidates[1:]),
+            model_route=ModelRouteDecision(
+                requested_model=request.model,
+                logical_model=logical_model,
+                logical_version=logical_version,
+                candidates=candidates,
+                rejected_candidates=tuple(rejections),
+                quality_floor=quality_floor,
+                selection_reason="pending_capability_quality_gate",
+                signal_at=signal_at,
+                alias_applied=alias is not None,
+            ),
+        )
+        eligible = self._eligible_candidates(initial_route, request)
+        eligible_set = set(eligible)
+        gate_rejections = tuple(
+            ModelRouteRejection(
+                provider=item.provider,
+                model=item.model,
+                reason=(
+                    "did_not_pass_capability_health_or_quality_gate"),
+            )
+            for item in candidates
+            if item.provider not in eligible_set
+        )
+        all_rejections = (*rejections, *gate_rejections)
+        ordered = tuple(
+            candidate_by_provider[name]
+            for name in eligible
+            if name in candidate_by_provider
+        )
+        if not ordered:
+            model_route = ModelRouteDecision(
+                requested_model=request.model,
+                logical_model=logical_model,
+                logical_version=logical_version,
+                rejected_candidates=all_rejections,
+                quality_floor=quality_floor,
+                selection_reason=(
+                    "rejected_by_capability_health_or_quality"),
+                signal_at=signal_at,
+                alias_applied=alias is not None,
+            )
+            decision = GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=False,
+                reason="没有满足 capability、健康或质量门槛的模型候选",
+                route=f"model:{logical_model}@{logical_version}",
+            )
+            self._audit(
+                request.context,
+                "llm.route",
+                decision,
+                {"model_route": model_route.to_dict()},
+            )
+            return LLMGatewayRoute(
+                provider_name=initial.provider,
+                model=initial.model,
+                decision=decision,
+                model_route=model_route,
+            )
+
+        selected = ordered[0]
+        selection_reason = (
+            "static_alias_then_capability_quality_cost_history"
+            if alias is not None
+            else "static_provider_then_capability_quality_cost_history"
+        )
+        model_route = ModelRouteDecision(
+            requested_model=request.model,
+            logical_model=logical_model,
+            logical_version=logical_version,
+            selected_provider=selected.provider,
+            selected_model=selected.model,
+            selected_model_version=selected.model_version,
+            candidates=ordered,
+            rejected_candidates=all_rejections,
+            quality_floor=quality_floor,
+            selection_reason=selection_reason,
+            signal_at=signal_at,
+            alias_applied=alias is not None,
+            fallback_chain=tuple(
+                item.route_id for item in ordered[1:]),
+            metadata={"router": "static_model_alias"},
+        )
+        fallbacks = tuple(
+            item.provider for item in ordered[1:])
+        decision = GatewayDecision(
+            layer=GatewayLayer.LLM,
+            allowed=True,
+            route=(
+                f"{selected.provider}/{selected.model_version}"
+                if selected.model_version else
+                f"{selected.provider}/{selected.model}"
+            ),
+            metadata={
+                "provider": selected.provider,
+                "model": selected.model,
+                "fallback_providers": list(fallbacks),
+                "logical_model": logical_model,
+                "logical_version": logical_version,
+                "selection_reason": selection_reason,
+            },
+        )
+        self._audit(
+            request.context,
+            "llm.route",
+            decision,
+            {"model_route": model_route.to_dict()},
+        )
+        return LLMGatewayRoute(
+            provider_name=selected.provider,
+            model=selected.model,
+            fallback_providers=fallbacks,
+            decision=decision,
+            model_route=model_route,
+        )
+
+    def _validate_model_aliases(self) -> None:
+        for key, alias in self.model_aliases.items():
+            if key != alias.alias:
+                raise ValueError(
+                    "model_aliases key 必须与 ModelAlias.alias 一致: "
+                    f"{key!r} != {alias.alias!r}")
+            for target in alias.targets:
+                provider = self.providers.get(target.provider)
+                if provider is None:
+                    raise ValueError(
+                        "ModelAlias 引用了未知 provider: "
+                        f"{alias.alias} -> {target.provider}")
+                if (
+                    target.model
+                    and target.model != str(getattr(
+                        provider, "model", "") or "")
+                ):
+                    raise ValueError(
+                        "ModelAlias target.model 与 Provider 实际模型不一致: "
+                        f"{target.provider} {target.model!r} != "
+                        f"{getattr(provider, 'model', '')!r}")
+
+    def _model_route_targets(
+        self,
+        request: LLMGatewayRequest,
+        alias: Optional[ModelAlias],
+    ) -> tuple[
+        tuple[ModelRouteTarget, ...],
+        tuple[ModelRouteRejection, ...],
+        str,
+        str,
+    ]:
+        if alias is not None:
+            alias_rejections = tuple(
+                ModelRouteRejection(
+                    provider=target.provider,
+                    model=target.model,
+                    reason=(
+                        "disabled"
+                        if not target.enabled
+                        else "unknown_provider"
+                    ),
+                )
+                for target in alias.targets
+                if not target.enabled
+                or target.provider not in self.providers
+            )
+            return (
+                alias.targets,
+                alias_rejections,
+                alias.alias,
+                alias.version,
+            )
         provider_name = (
             request.provider
             or self.routes.get(request.model)
@@ -168,51 +416,156 @@ class LLMGateway:
         )
         provider = self.providers.get(provider_name)
         if provider is None:
-            decision = GatewayDecision(
-                layer=GatewayLayer.LLM,
-                allowed=False,
-                reason=f"未知 provider: {provider_name}",
-                route=provider_name,
+            return (
+                (),
+                (ModelRouteRejection(
+                    provider=provider_name,
+                    model=request.model,
+                    reason="unknown_provider",
+                ),),
+                request.model or provider_name,
+                "",
             )
-            self._audit(
-                request.context,
-                "llm.route",
-                decision,
-                {"provider": provider_name, "model": request.model},
-            )
-            return LLMGatewayRoute(
-                provider_name=provider_name,
-                model=request.model,
-                decision=decision,
-            )
-        model = request.model or provider.model
-        fallbacks = tuple(
-            name for name in fallback_names(
-                self._fallback_config, provider_name)
-            if name != provider_name and name in self.providers
+        names = (
+            provider_name,
+            *(
+                name for name in fallback_names(
+                    self._fallback_config, provider_name)
+                if name != provider_name and name in self.providers
+            ),
         )
-        decision = GatewayDecision(
-            layer=GatewayLayer.LLM,
-            allowed=True,
-            route=f"{provider_name}/{model}",
-            metadata={
-                "provider": provider_name,
-                "model": model,
-                "fallback_providers": list(fallbacks),
-            },
+        targets: list[ModelRouteTarget] = []
+        rejections: list[ModelRouteRejection] = []
+        for name in names:
+            candidate_provider = self.providers.get(name)
+            if candidate_provider is None:
+                rejections.append(ModelRouteRejection(
+                    provider=name,
+                    reason="unknown_provider",
+                ))
+                continue
+            model = str(getattr(
+                candidate_provider, "model", "") or "")
+            targets.append(ModelRouteTarget(
+                provider=name,
+                model=model,
+                model_version=str(getattr(
+                    candidate_provider, "model_version", "") or model),
+                quality_score=self._provider_quality(candidate_provider),
+                weight=max(1, int(getattr(
+                    candidate_provider, "route_weight", 1))),
+            ))
+        primary = self.providers[provider_name]
+        logical_model = request.model or str(
+            getattr(primary, "model", "") or "")
+        logical_version = str(
+            getattr(primary, "model_version", "")
+            or getattr(primary, "model", "")
+            or ""
         )
-        self._audit(
-            request.context,
-            "llm.route",
-            decision,
-            {"provider": provider_name, "model": model},
+        return (
+            tuple(targets),
+            tuple(rejections),
+            logical_model,
+            logical_version,
         )
-        return LLMGatewayRoute(
-            provider_name=provider_name,
+
+    def _model_route_candidate(
+        self,
+        target: ModelRouteTarget,
+    ) -> ModelRouteCandidate:
+        provider = self.providers[target.provider]
+        model = target.model or str(
+            getattr(provider, "model", "") or "")
+        version = target.model_version or str(
+            getattr(provider, "model_version", "") or model)
+        return ModelRouteCandidate(
+            provider=target.provider,
             model=model,
-            fallback_providers=fallbacks,
-            decision=decision,
+            model_version=version,
+            quality_score=target.quality_score,
+            weight=target.weight,
+            cost_class=str(getattr(
+                provider.capabilities, "cost_class", "standard")),
         )
+
+    def _attempt_routing(
+        self,
+        model_route: Optional[ModelRouteDecision],
+        provider_name: str,
+        provider: LLMProvider,
+        *,
+        fallback: bool,
+    ) -> _AttemptRouting:
+        candidate = (
+            next(
+                (
+                    item for item in model_route.candidates
+                    if item.provider == provider_name
+                ),
+                None,
+            )
+            if model_route is not None else None
+        )
+        if candidate is None:
+            model = str(getattr(provider, "model", "") or "")
+            candidate = ModelRouteCandidate(
+                provider=provider_name,
+                model=model,
+                model_version=str(
+                    getattr(provider, "model_version", "") or model),
+                quality_score=self._provider_quality(provider),
+                weight=max(1, int(getattr(
+                    provider, "route_weight", 1))),
+                cost_class=str(getattr(
+                    provider.capabilities, "cost_class", "standard")),
+            )
+        route_signal_at = (
+            model_route.signal_at
+            if model_route is not None and model_route.signal_at > 0
+            else time.monotonic()
+        )
+        health_signal = getattr(self.health, "routing_signal_at", None)
+        health_signal_at = 0.0
+        if callable(health_signal):
+            try:
+                health_signal_at = max(
+                    0.0, float(health_signal(provider_name)))
+            except (TypeError, ValueError):
+                health_signal_at = 0.0
+        endpoint = EndpointRouteDecision(
+            logical_model=(
+                model_route.logical_model
+                if model_route is not None else candidate.model
+            ),
+            logical_version=(
+                model_route.logical_version
+                if model_route is not None else candidate.model_version
+            ),
+            provider=provider_name,
+            model=candidate.model,
+            model_version=candidate.model_version,
+            endpoint_id=str(getattr(provider, "endpoint_id", "") or ""),
+            selection_reason=(
+                "implicit_single_endpoint_after_fallback"
+                if fallback else "implicit_single_endpoint"
+            ),
+            signal_at=health_signal_at or route_signal_at,
+            signal_source=(
+                "provider_health"
+                if health_signal_at > 0 else "static_model_route"
+            ),
+            pooled=False,
+        )
+        return _AttemptRouting(candidate=candidate, endpoint=endpoint)
+
+    @staticmethod
+    def _provider_quality(provider: LLMProvider) -> float:
+        try:
+            return min(1.0, max(
+                0.0, float(getattr(provider, "quality_score", 0.0))))
+        except (TypeError, ValueError):
+            return 0.0
 
     async def stream(
         self,
@@ -225,7 +578,7 @@ class LLMGateway:
         if not messages:
             raise LLMGatewayError("LLM 请求不能没有消息")
         resolved_context = context or self.context
-        request = LLMGatewayRequest(
+        base_request = LLMGatewayRequest(
             context=resolved_context,
             model=str(
                 resolved_context.metadata.get("model")
@@ -237,6 +590,15 @@ class LLMGateway:
             estimated_input_tokens=_estimate_input_tokens(messages, tools),
             estimated_output_tokens=_estimated_output_tokens(
                 resolved_context),
+        )
+        request = replace(
+            base_request,
+            required_capabilities=request_capabilities(
+                base_request,
+                messages=messages,
+                tools=tools,
+                evidence=evidence,
+            ),
         )
         self._require_strict_dependencies(request)
         policy_allowed, policy_reason = self._policy_decision(request)
@@ -305,7 +667,13 @@ class LLMGateway:
                     f"{resolved_context.request_id}:attempt:{index}:"
                     f"{uuid.uuid4().hex[:8]}")
                 observed_provider = provider_name
-                observed_model = _candidate_model(provider, request)
+                routing = self._attempt_routing(
+                    route.model_route,
+                    provider_name,
+                    provider,
+                    fallback=index > 0,
+                )
+                observed_model = routing.candidate.model
                 admitted = self._begin_attempt(
                     request_reservation_id,
                     resolved_context,
@@ -332,6 +700,17 @@ class LLMGateway:
                         finished_at=time.monotonic(),
                         error_type="QuotaDenied",
                         settlement_status="denied",
+                        logical_model=routing.endpoint.logical_model,
+                        logical_version=routing.endpoint.logical_version,
+                        model_version=routing.candidate.model_version,
+                        endpoint_id=routing.endpoint.endpoint_id,
+                        signal_at=routing.endpoint.signal_at,
+                        selection_reason=routing.endpoint.selection_reason,
+                        signal_source=routing.endpoint.signal_source,
+                        model_selection_reason=(
+                            route.model_route.selection_reason
+                            if route.model_route is not None else ""
+                        ),
                     ))
                     last_error = LLMGatewayDenied(
                         admitted.reason or "attempt 配额拒绝")
@@ -547,6 +926,17 @@ class LLMGateway:
                         error_type=attempt_error_type,
                         attempt_reservation_id=attempt_reservation_id,
                         settlement_status=attempt_settlement_status,
+                        logical_model=routing.endpoint.logical_model,
+                        logical_version=routing.endpoint.logical_version,
+                        model_version=routing.candidate.model_version,
+                        endpoint_id=routing.endpoint.endpoint_id,
+                        signal_at=routing.endpoint.signal_at,
+                        selection_reason=routing.endpoint.selection_reason,
+                        signal_source=routing.endpoint.signal_source,
+                        model_selection_reason=(
+                            route.model_route.selection_reason
+                            if route.model_route is not None else ""
+                        ),
                     ))
             outcome = "error"
             error_type = type(last_error).__name__ if last_error else "unknown"
@@ -609,7 +999,7 @@ class LLMGateway:
         context: Optional[GatewayContext] = None,
     ) -> PreparedLLMRequest:
         resolved_context = context or self.context
-        gateway_request = LLMGatewayRequest(
+        base_request = LLMGatewayRequest(
             context=resolved_context,
             model=str(resolved_context.metadata.get("model") or ""),
             provider=str(
@@ -617,6 +1007,15 @@ class LLMGateway:
             estimated_input_tokens=_estimate_input_tokens(messages, tools),
             estimated_output_tokens=_estimated_output_tokens(
                 resolved_context),
+        )
+        gateway_request = replace(
+            base_request,
+            required_capabilities=request_capabilities(
+                base_request,
+                messages=messages,
+                tools=tools,
+                evidence=evidence,
+            ),
         )
         self._require_strict_dependencies(gateway_request)
         policy_allowed, policy_reason = self._policy_decision(gateway_request)
@@ -659,6 +1058,9 @@ class LLMGateway:
             tuple(tools) if tools else None,
             evidence,
         )
+        if route.model_route is not None:
+            self._prepared_model_routes[primary.payload_digest] = (
+                route.model_route)
         return primary
 
     async def stream_prepared(
@@ -666,12 +1068,33 @@ class LLMGateway:
         prepared: PreparedLLMRequest,
     ) -> AsyncIterator[LLMEvent]:
         context = self.context
-        reserve_request = LLMGatewayRequest(
+        source_messages, source_tools, source_evidence = (
+            self._prepared_sources.get(
+                prepared.payload_digest,
+                ((), None, None),
+            )
+        )
+        model_route = self._prepared_model_routes.get(
+            prepared.payload_digest)
+        base_request = LLMGatewayRequest(
             context=context,
             provider=prepared.provider,
-            model=prepared.model,
+            model=(
+                model_route.logical_model
+                if model_route is not None
+                else prepared.model
+            ),
             estimated_input_tokens=prepared.request_body_tokens,
             estimated_output_tokens=prepared.output_limit_tokens,
+        )
+        reserve_request = replace(
+            base_request,
+            required_capabilities=request_capabilities(
+                base_request,
+                messages=source_messages,
+                tools=source_tools,
+                evidence=source_evidence,
+            ),
         )
         self._require_strict_dependencies(reserve_request)
         policy_allowed, policy_reason = self._policy_decision(reserve_request)
@@ -695,17 +1118,12 @@ class LLMGateway:
         )
         ordered = dict(candidates)
         ordered.setdefault(prepared.provider, prepared)
-        source_messages, source_tools, source_evidence = (
-            self._prepared_sources.get(
-                prepared.payload_digest,
-                ((), None, None),
-            )
-        )
         prepared_route = LLMGatewayRoute(
             provider_name=prepared.provider,
             model=prepared.model,
             fallback_providers=tuple(
                 name for name in ordered if name != prepared.provider),
+            model_route=model_route,
         )
         names = tuple(
             name for name in eligible_candidates(
@@ -757,7 +1175,13 @@ class LLMGateway:
                     f"{context.request_id}:attempt:{index}:"
                     f"{uuid.uuid4().hex[:8]}")
                 observed_provider = provider_name
-                observed_model = candidate.model
+                routing = self._attempt_routing(
+                    model_route,
+                    provider_name,
+                    provider,
+                    fallback=index > 0,
+                )
+                observed_model = routing.candidate.model
                 admitted = self._begin_attempt(
                     request_reservation_id,
                     context,
@@ -784,6 +1208,17 @@ class LLMGateway:
                         finished_at=time.monotonic(),
                         error_type="QuotaDenied",
                         settlement_status="denied",
+                        logical_model=routing.endpoint.logical_model,
+                        logical_version=routing.endpoint.logical_version,
+                        model_version=routing.candidate.model_version,
+                        endpoint_id=routing.endpoint.endpoint_id,
+                        signal_at=routing.endpoint.signal_at,
+                        selection_reason=routing.endpoint.selection_reason,
+                        signal_source=routing.endpoint.signal_source,
+                        model_selection_reason=(
+                            model_route.selection_reason
+                            if model_route is not None else ""
+                        ),
                     ))
                     last_error = LLMGatewayDenied(
                         admitted.reason or "attempt 配额拒绝")
@@ -815,6 +1250,17 @@ class LLMGateway:
                         error_type="NotImplementedError",
                         attempt_reservation_id=attempt_reservation_id,
                         settlement_status=status,
+                        logical_model=routing.endpoint.logical_model,
+                        logical_version=routing.endpoint.logical_version,
+                        model_version=routing.candidate.model_version,
+                        endpoint_id=routing.endpoint.endpoint_id,
+                        signal_at=routing.endpoint.signal_at,
+                        selection_reason=routing.endpoint.selection_reason,
+                        signal_source=routing.endpoint.signal_source,
+                        model_selection_reason=(
+                            model_route.selection_reason
+                            if model_route is not None else ""
+                        ),
                     ))
                     last_error = LLMGatewayError(
                         f"provider 不支持 stream_prepared: {provider_name}")
@@ -1012,6 +1458,17 @@ class LLMGateway:
                         error_type=attempt_error_type,
                         attempt_reservation_id=attempt_reservation_id,
                         settlement_status=attempt_settlement_status,
+                        logical_model=routing.endpoint.logical_model,
+                        logical_version=routing.endpoint.logical_version,
+                        model_version=routing.candidate.model_version,
+                        endpoint_id=routing.endpoint.endpoint_id,
+                        signal_at=routing.endpoint.signal_at,
+                        selection_reason=routing.endpoint.selection_reason,
+                        signal_source=routing.endpoint.signal_source,
+                        model_selection_reason=(
+                            model_route.selection_reason
+                            if model_route is not None else ""
+                        ),
                     ))
             error_type = (
                 type(last_error).__name__ if last_error else "unknown")
@@ -1023,6 +1480,7 @@ class LLMGateway:
         finally:
             self._prepared_fallbacks.pop(prepared.payload_digest, None)
             self._prepared_sources.pop(prepared.payload_digest, None)
+            self._prepared_model_routes.pop(prepared.payload_digest, None)
             finished_at = time.monotonic()
             input_tokens = int(usage.get(
                 "input_tokens", 0))

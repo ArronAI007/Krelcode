@@ -15,6 +15,7 @@ class _ProviderState:
     successes: int = 0
     total_latency_ms: float = 0.0
     unavailable_until: float = 0.0
+    last_observed_at: float = 0.0
 
 
 class LocalProviderHealth(ProviderHealthPort):
@@ -53,6 +54,7 @@ class LocalProviderHealth(ProviderHealthPort):
             state.successes += 1
             state.total_latency_ms += max(0.0, float(latency_ms))
             state.unavailable_until = 0.0
+            state.last_observed_at = self._now()
 
     def record_failure(
         self,
@@ -64,6 +66,7 @@ class LocalProviderHealth(ProviderHealthPort):
             state = self._states.setdefault(name, _ProviderState())
             state.consecutive_failures += 1
             state.attempts += 1
+            state.last_observed_at = self._now()
             if state.consecutive_failures >= self.failure_threshold:
                 state.unavailable_until = (
                     self._now() + self.cooldown_seconds)
@@ -81,6 +84,12 @@ class LocalProviderHealth(ProviderHealthPort):
             )
             failures = float(state.attempts - state.successes)
             return (success_rate, latency, failures)
+
+    def routing_signal_at(self, provider: str) -> float:
+        name = str(provider or "").strip()
+        with self._lock:
+            state = self._states.get(name)
+            return state.last_observed_at if state is not None else 0.0
 
     def _now(self) -> float:
         if callable(self._clock):

@@ -21,6 +21,14 @@ from typing import Mapping, Optional, Protocol
 from ..core.messages import ImageRef
 from .application import ApplicationRequest, TaskBudget
 from .agent import AgentContract
+from .gateway_routing import (
+    EndpointRouteDecision,
+    ModelAlias,
+    ModelRouteCandidate,
+    ModelRouteDecision,
+    ModelRouteRejection,
+    ModelRouteTarget,
+)
 from .trace import TraceContext
 
 
@@ -268,6 +276,7 @@ class LLMGatewayRoute:
     model: str
     fallback_providers: tuple[str, ...] = ()
     decision: Optional[GatewayDecision] = None
+    model_route: Optional[ModelRouteDecision] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -665,6 +674,14 @@ class GatewayAttemptMetrics:
     error_type: str = ""
     attempt_reservation_id: str = ""
     settlement_status: str = ""
+    logical_model: str = ""
+    logical_version: str = ""
+    model_version: str = ""
+    endpoint_id: str = ""
+    signal_at: float = 0.0
+    selection_reason: str = ""
+    signal_source: str = ""
+    model_selection_reason: str = ""
 
     def __post_init__(self) -> None:
         for name in (
@@ -679,6 +696,13 @@ class GatewayAttemptMetrics:
             "error_type",
             "attempt_reservation_id",
             "settlement_status",
+            "logical_model",
+            "logical_version",
+            "model_version",
+            "endpoint_id",
+            "selection_reason",
+            "signal_source",
+            "model_selection_reason",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -691,6 +715,7 @@ class GatewayAttemptMetrics:
             "first_token_at",
             "max_stream_idle_ms",
             "total_duration_ms",
+            "signal_at",
         ):
             object.__setattr__(
                 self, name, max(0.0, float(getattr(self, name))))
@@ -727,6 +752,14 @@ class GatewayAttemptMetrics:
             "error_type": self.error_type,
             "attempt_reservation_id": self.attempt_reservation_id,
             "settlement_status": self.settlement_status,
+            "logical_model": self.logical_model,
+            "logical_version": self.logical_version,
+            "model_version": self.model_version,
+            "endpoint_id": self.endpoint_id,
+            "signal_at": self.signal_at,
+            "selection_reason": self.selection_reason,
+            "signal_source": self.signal_source,
+            "model_selection_reason": self.model_selection_reason,
         }
 
 
@@ -781,6 +814,7 @@ __all__ = [
     "AgentGatewayPort",
     "AgentGatewayRequest",
     "AgentGatewayResult",
+    "EndpointRouteDecision",
     "GatewayAuditPort",
     "GatewayAttemptMetrics",
     "GatewayCorrelation",
@@ -798,6 +832,11 @@ __all__ = [
     "MCPGatewayPort",
     "MCPGatewayRequest",
     "MCPGatewayResult",
+    "ModelAlias",
+    "ModelRouteCandidate",
+    "ModelRouteDecision",
+    "ModelRouteRejection",
+    "ModelRouteTarget",
     "ProviderHealthPort",
     "QuotaReservation",
     "QuotaReservationDenied",
