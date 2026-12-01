@@ -421,17 +421,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         # ``previous_context_snapshot`` so /context cache can compare stable
         # prefixes across turn boundaries as well as across tool steps.
         self.history.append(Message.user(user_input, images=images or None))
-        media_error = await ingest_user_images(
-            self.dependencies.media_memory,
-            images or (),
-            user_input=user_input,
-            task_id=self.current_task_id,
-            turn_id=self._current_turn_id,
-            tool_context=self._turn_tool_context,
-        )
-        if media_error:
-            await self._emit(ErrorOccurred(
-                media_error, "media_memory.ingest_user_image"))
         self._failure_counts, self._token_total = {}, 0
         max_steps, token_budget = effective_turn_limits(self.application_request, self.max_steps, self.token_budget)
         self._turn_intent = infer_turn_intent(
@@ -475,6 +464,20 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             "user_prompt_submit",
             {"prompt": user_input[:12_000]},
         )
+        # Multimodal preparation is part of the normal turn lifecycle.  Emit
+        # the same running/waiting states before it so images do not appear
+        # idle while media indexing runs ahead of the first model request.
+        media_error = await ingest_user_images(
+            self.dependencies.media_memory,
+            images or (),
+            user_input=user_input,
+            task_id=self.current_task_id,
+            turn_id=self._current_turn_id,
+            tool_context=self._turn_tool_context,
+        )
+        if media_error:
+            await self._emit(ErrorOccurred(
+                media_error, "media_memory.ingest_user_image"))
 
         from krelcode.agent.turn.loop_runner import TurnLoopRunner
         return await TurnLoopRunner(

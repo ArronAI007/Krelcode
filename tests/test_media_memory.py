@@ -19,6 +19,7 @@ from krelcode.contracts.media_memory import (
 )
 from krelcode.contracts.tool import ToolResult
 from krelcode.agent.turn.loop import AgentLoop
+from krelcode.core.events import EventBus, RunStarted
 from krelcode.core.messages import ImageBlock, ResourceBlock
 from krelcode.core.messages import ImageRef
 from krelcode.llm.providers.mock import MockProvider
@@ -265,6 +266,42 @@ def test_agent_turn_ingests_user_image_before_model_request(
     entries = memory.list(limit=0, scopes=("session",))
     assert entries
     assert entries[0].metadata["media_memory"] is True
+
+
+def test_image_ingestion_runs_after_unified_turn_start(
+    tmp_path: Path,
+) -> None:
+    events = []
+    bus = EventBus()
+    bus.subscribe(events.append)
+
+    class MediaProbe:
+        run_started = False
+
+        def ingest_image_refs(self, *_args, **_kwargs):
+            self.run_started = any(
+                isinstance(event, RunStarted) for event in events)
+            return ()
+
+    probe = MediaProbe()
+    loop = AgentLoop(
+        llm=MockProvider(fallback="ok"),
+        registry=ToolRegistry(),
+        tool_context=ToolContext(workspace_root=tmp_path),
+        policy=AllowAllPolicy(),
+        bus=bus,
+        media_memory=probe,  # type: ignore[arg-type]
+    )
+
+    asyncio.run(loop.run(
+        "图片里是什么？",
+        images=[ImageRef(
+            media_type="image/png",
+            data_b64=base64.b64encode(PNG_1X1).decode("ascii"),
+        )],
+    ))
+
+    assert probe.run_started is True
 
 
 def test_memory_search_returns_media_artifact_reference(tmp_path: Path) -> None:
