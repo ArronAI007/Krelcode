@@ -286,6 +286,22 @@ Markdown 视图完成刷新为止。撤权、删除和隔离使用同一指标�
 `/memory metrics` 从 lineage 汇总 write-index 与 revoke/delete visibility 的
 样本数、P50、P95、P99 与 max；召回评测报告同时提供 P50/P95/P99/max 延迟。
 
+### Coding-agent Memory A/B 评测
+
+`session.memory_ab_eval` 提供可注入真实 Agent 执行器的 A/B 评测：
+
+- baseline 不接收任何 Memory；
+- treatment 只接收经过 scope、identity、sensitivity 和 capability grant 过滤的
+  Memory；
+- 同一 `case_id` 分别执行，执行器可返回任务 `success`、工具调用数、token 和延迟；
+- 报告给出任务成功率与 uplift points、禁用事实污染率、检索 recall、平均 token、
+  平均工具调用和 P95/P99 延迟；
+- `coding_agent_memory_ab_suite()` 内置测试命令、包管理器、架构约束、历史故障、
+  代码偏好和废弃 API 六类 coding-agent 对照场景。
+
+报告可通过 `MemoryABComparisonReport.write(path)` 原子生成 JSON。评测不能只报告
+Memory 命中数量或“记住了更多内容”，必须以任务成功和污染/成本变化作为结论依据。
+
 `add` 默认写入 `project`、语义类型 `reference`。ID 可填写完整值或唯一后缀；`show`、`pin`、`unpin`、
 `forget` 和 `remove` 都支持唯一后缀。`search` 只检索已审核的 MemoryEntry，不搜索待审核
 候选。
