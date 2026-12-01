@@ -14,6 +14,10 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
 from .asset import AssetEnvelope, AssetRetention, AssetScope
+from .derived_view import (
+    DerivedReadDecision,
+    ReadConsistencyMode,
+)
 from .ontology import CodeEntityAnchor
 from .state_objects import (
     StateConsistencyClass,
@@ -292,6 +296,9 @@ class KnowledgeQuery:
     tags: tuple[str, ...] = ()
     max_tokens: int = 4000
     include_expired: bool = False
+    read_consistency: ReadConsistencyMode | str = ReadConsistencyMode.DERIVED_OK
+    required_generation: int = 0
+    maximum_index_age_ms: int = 0
 
     def __post_init__(self) -> None:
         query = " ".join(str(self.query or "").split())
@@ -314,6 +321,21 @@ class KnowledgeQuery:
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(self, "max_tokens", max(1, int(self.max_tokens)))
+        object.__setattr__(
+            self,
+            "read_consistency",
+            ReadConsistencyMode(self.read_consistency),
+        )
+        object.__setattr__(
+            self,
+            "required_generation",
+            max(0, int(self.required_generation)),
+        )
+        object.__setattr__(
+            self,
+            "maximum_index_age_ms",
+            max(0, int(self.maximum_index_age_ms)),
+        )
 
 
 @dataclass(frozen=True)
@@ -330,6 +352,7 @@ class KnowledgeHit:
     rerank_score: float = 0.0
     rerank_features: Mapping[str, float] = field(default_factory=dict)
     rerank_reasons: tuple[str, ...] = ()
+    freshness_envelope: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rerank_score", max(0.0, float(self.rerank_score)))
@@ -345,6 +368,11 @@ class KnowledgeHit:
             self,
             "rerank_reasons",
             tuple(item for item in self.rerank_reasons if item),
+        )
+        object.__setattr__(
+            self,
+            "freshness_envelope",
+            MappingProxyType(dict(self.freshness_envelope)),
         )
 
     def to_evidence(self) -> "KnowledgeEvidence":
@@ -393,6 +421,7 @@ class KnowledgeHit:
                 "rerank_score": self.rerank_score,
                 "rerank_features": dict(self.rerank_features),
                 "rerank_reasons": list(self.rerank_reasons),
+                "freshness_envelope": dict(self.freshness_envelope),
                 "code_entities": [
                     item.to_dict() for item in self.chunk.anchors
                 ],
@@ -490,6 +519,7 @@ class KnowledgeSearchResult:
     hits: tuple[KnowledgeHit, ...] = ()
     issues: tuple[str, ...] = ()
     source_count: int = 0
+    read_decision: DerivedReadDecision | None = None
 
     @property
     def evidence(self) -> tuple[KnowledgeEvidence, ...]:
@@ -516,6 +546,7 @@ class KnowledgeIndexState:
     """Observable lifecycle state for one atomically published knowledge index."""
 
     generation: int = 0
+    previous_generation: int = 0
     status: KnowledgeIndexStatus | str = KnowledgeIndexStatus.EMPTY
     source_watermark: str = ""
     parser_version: str = ""
@@ -534,6 +565,9 @@ class KnowledgeIndexState:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "generation", max(0, int(self.generation)))
+        object.__setattr__(
+            self, "previous_generation",
+            max(0, int(self.previous_generation)))
         object.__setattr__(self, "status", KnowledgeIndexStatus(self.status))
         for name in (
             "source_watermark",
@@ -562,6 +596,7 @@ class KnowledgeIndexState:
     def as_dict(self) -> dict[str, object]:
         return {
             "generation": self.generation,
+            "previous_generation": self.previous_generation,
             "status": KnowledgeIndexStatus(self.status).value,
             "source_watermark": self.source_watermark,
             "parser_version": self.parser_version,

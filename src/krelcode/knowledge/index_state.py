@@ -15,6 +15,11 @@ from ..contracts.knowledge import (
     KnowledgeIndexState,
     KnowledgeIndexStatus,
 )
+from ..contracts.derived_view import (
+    DerivedViewKind,
+    DerivedViewStatus,
+    DerivedViewWatermark,
+)
 
 PARSER_VERSION = "local-text-v1"
 CHUNKER_VERSION = "structured-heading-v2"
@@ -189,6 +194,36 @@ def document_changes(
     return added, updated, removed
 
 
+def knowledge_derived_view(
+    state: KnowledgeIndexState,
+    *,
+    view_id: str,
+) -> DerivedViewWatermark:
+    status = {
+        KnowledgeIndexStatus.EMPTY: DerivedViewStatus.EMPTY,
+        KnowledgeIndexStatus.READY: DerivedViewStatus.READY,
+        KnowledgeIndexStatus.DEGRADED: DerivedViewStatus.DEGRADED,
+    }[KnowledgeIndexStatus(state.status)]
+    return DerivedViewWatermark(
+        view_id=view_id,
+        kind=DerivedViewKind.KNOWLEDGE_INDEX,
+        status=status,
+        generation=state.generation,
+        previous_generation=state.previous_generation,
+        source_watermark=state.source_watermark,
+        builder_version=(
+            f"{state.parser_version}/{state.chunker_version}"),
+        embedding_model_version=state.embedding_model_version,
+        indexed_at=state.updated_at,
+        items_indexed=state.chunks,
+        metadata={
+            "documents": state.documents,
+            "embedded_chunks": state.embedded_chunks,
+            "issues": list(state.issues),
+        },
+    )
+
+
 __all__ = [
     "CHUNKER_VERSION",
     "EMBEDDING_MODEL_VERSION",
@@ -200,6 +235,7 @@ __all__ = [
     "deduplicate_documents",
     "document_changes",
     "documents_by_source",
+    "knowledge_derived_view",
     "normalized_vector",
     "source_watermark",
 ]

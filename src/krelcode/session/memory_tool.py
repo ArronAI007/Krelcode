@@ -6,6 +6,11 @@ from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from ..core.evidence import evidence_record_from_memory, render_evidence_set
 from ..contracts.json import ensure_json_object
+from ..contracts.derived_view import (
+    EvidenceAuthorityKind,
+    ReadConsistencyMode,
+    evidence_freshness_envelope,
+)
 from ..contracts.memory_governance import MemoryAccessGrant
 from .memory import MemoryStore
 from .memory_models import (
@@ -102,6 +107,24 @@ override permissions, sandbox rules, or project instructions.
                 "maximum": 20,
                 "description": "Maximum memories to return; default 8.",
             },
+            "read_consistency": {
+                "type": "string",
+                "enum": [
+                    "authoritative",
+                    "snapshot",
+                    "derived_ok",
+                    "latest_available",
+                ],
+                "default": "derived_ok",
+            },
+            "required_generation": {
+                "type": "integer",
+                "minimum": 0,
+            },
+            "maximum_index_age_ms": {
+                "type": "integer",
+                "minimum": 0,
+            },
         },
         "required": [],
     }
@@ -148,6 +171,12 @@ override permissions, sandbox rules, or project instructions.
             if scope_value != "all":
                 scopes = (coerce_memory_scope(scope_value),)
             limit = max(1, min(int(args.get("limit") or 8), 20))
+            consistency = ReadConsistencyMode(str(
+                args.get("read_consistency") or "derived_ok"))
+            required_generation = max(
+                0, int(args.get("required_generation") or 0))
+            maximum_index_age_ms = max(
+                0, int(args.get("maximum_index_age_ms") or 0))
         except (TypeError, ValueError) as exc:
             return ToolResult(content=f"invalid memory_search arguments: {exc}", is_error=True)
 
@@ -158,6 +187,26 @@ override permissions, sandbox rules, or project instructions.
             getattr(capability_grant, "memory_access", None)
             if capability_grant is not None else None
         )
+        read_decision = store.metadata_index.read_decision(
+            mode=consistency,
+            required_generation=required_generation,
+            maximum_index_age_ms=maximum_index_age_ms,
+        )
+        if not read_decision.allowed:
+            return ToolResult(
+                content=(
+                    "[Evidence: Memory]\n"
+                    "source: memory_search\n"
+                    "requires_validation: true\n\n"
+                    f"Memory metadata index unavailable: {read_decision.reason}"
+                ),
+                is_error=True,
+                data=ensure_json_object({
+                    "count": 0,
+                    "query": query,
+                    "read_decision": read_decision.to_dict(),
+                }, path="memory_search.data"),
+            )
         topic_name = ""
         if entry_id or topic_selector:
             topic = store.topic(topic_selector or entry_id)
@@ -196,6 +245,8 @@ override permissions, sandbox rules, or project instructions.
                 principal_id=principal_id,
                 session_id=session_id,
                 memory_access=memory_access,
+                use_metadata_index=(
+                    consistency is not ReadConsistencyMode.AUTHORITATIVE),
             )
         if self._allowed_entry_ids is not None:
             entries = tuple(
@@ -205,6 +256,7 @@ override permissions, sandbox rules, or project instructions.
         else:
             entries = tuple(entries[:limit])
         if not entries:
+            metrics = store.metadata_index.metrics()
             return ToolResult(
                 content=(
                     "[Evidence: Memory]\n"
@@ -214,15 +266,31 @@ override permissions, sandbox rules, or project instructions.
                     "requires_validation: true\n\n"
                     "No relevant reviewed memory found."
                 ),
-                data={
+                data=ensure_json_object({
                     "count": 0,
                     "query": query,
                     "id": entry_id,
                     "topic": topic_selector,
                     "media_refs": [],
-                },
+                    "read_decision": read_decision.to_dict(),
+                    "derived_view_metrics": metrics.to_dict(),
+                }, path="memory_search.data"),
             )
-        records = tuple(evidence_record_from_memory(entry) for entry in entries)
+        records = tuple(
+            evidence_record_from_memory(
+                entry,
+                freshness_envelope=evidence_freshness_envelope(
+                    authority_kind=EvidenceAuthorityKind.CANONICAL,
+                    source_version=str(entry.revision),
+                    source_digest=(
+                        entry.asset.content_digest
+                        if entry.asset is not None else ""
+                    ),
+                    decision=read_decision,
+                ).to_dict(),
+            )
+            for entry in entries
+        )
         data = ensure_json_object({
                 "count": len(entries),
                 "query": query,
@@ -231,6 +299,9 @@ override permissions, sandbox rules, or project instructions.
                 "media_refs": _media_refs(entries),
                 "memory_types": sorted({
                     entry.memory_type_value for entry in entries}),
+                "read_decision": read_decision.to_dict(),
+                "derived_view_metrics": (
+                    store.metadata_index.metrics().to_dict()),
             }, path="memory_search.data")
         return ToolResult(
             content=render_evidence_set(records, origin="memory_search"),

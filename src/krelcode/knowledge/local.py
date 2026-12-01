@@ -32,6 +32,13 @@ from krelcode.contracts.knowledge import (
     knowledge_chunk_state_object,
     knowledge_document_state_object,
 )
+from krelcode.contracts.derived_view import DerivedViewWatermark
+from krelcode.contracts.derived_view import (
+    EvidenceAuthorityKind,
+    ReadConsistencyMode,
+    evaluate_derived_read,
+    evidence_freshness_envelope,
+)
 from krelcode.core.redact import SecretRedactor
 from .adapters import reciprocal_rank_fusion
 from .chunking import (
@@ -50,9 +57,16 @@ from .index_state import (
     deduplicate_documents as _deduplicate_documents,
     document_changes as _document_changes,
     documents_by_source as _documents_by_source,
+    knowledge_derived_view,
     source_watermark as _source_watermark,
 )
 from .rerank import DeterministicKnowledgeReranker
+from .runtime_hooks import (
+    derived_metrics,
+    finish_derived_job,
+    record_read,
+    start_derived_job,
+)
 from .semantic_search import (
     bind_embedding_version,
     build_chunk_vectors,
@@ -209,6 +223,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         embedding_model_version: str = EMBEDDING_MODEL_VERSION,
         embedding_model: SemanticEmbeddingPort | None = None,
         rrf_rank_constant: int = 60,
+        view_runtime: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.home = (
@@ -227,6 +242,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         )
         self.rrf_rank_constant = max(1, int(rrf_rank_constant))
         self.reranker = DeterministicKnowledgeReranker()
+        self.view_runtime = view_runtime
         self._lock = threading.RLock()
         self._sources: tuple[LocalKnowledgeSource, ...] = self._build_sources(
             organization_root)
@@ -241,6 +257,15 @@ class LocalKnowledgeBase(KnowledgeServicePort):
 
     def refresh(self) -> tuple[str, ...]:
         with self._lock:
+            runtime_job = start_derived_job(
+                self.view_runtime,
+                view_id=f"knowledge:{self.workspace_root}",
+                payload={
+                    "parser_version": self.parser_version,
+                    "chunker_version": self.chunker_version,
+                    "embedding_model_version": self.embedding_model_version,
+                },
+            )
             previous = self._snapshot
             previous_by_source = _documents_by_source(previous.documents)
             documents: list[KnowledgeDocument] = []
@@ -329,6 +354,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             )
             state = KnowledgeIndexState(
                 generation=previous.state.generation + 1,
+                previous_generation=previous.state.generation,
                 status=status,
                 source_watermark=watermark,
                 parser_version=self.parser_version,
@@ -361,6 +387,11 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             # Publish document, chunk, and lifecycle metadata as one reference.
             self._snapshot = next_snapshot
             self.last_issues = state.issues
+            finish_derived_job(
+                self.view_runtime,
+                runtime_job,
+                failed=bool(state.issues),
+            )
             return self.last_issues
 
     def stats(self) -> tuple[KnowledgeSourceStats, ...]:
@@ -392,8 +423,39 @@ class LocalKnowledgeBase(KnowledgeServicePort):
     def index_state(self) -> KnowledgeIndexState:
         return self._snapshot.state
 
+    def derived_view_watermark(self) -> DerivedViewWatermark:
+        return knowledge_derived_view(
+            self._snapshot.state,
+            view_id=f"knowledge:{self.workspace_root}",
+        )
+
+    def derived_view_metrics(self) -> dict[str, object]:
+        return derived_metrics(
+            self.view_runtime,
+            view_id=f"knowledge:{self.workspace_root}",
+        )
+
     def search(self, query: KnowledgeQuery) -> KnowledgeSearchResult:
+        mode = ReadConsistencyMode(query.read_consistency)
+        if mode is ReadConsistencyMode.AUTHORITATIVE:
+            self.refresh()
         snapshot = self._snapshot
+        decision = evaluate_derived_read(
+            knowledge_derived_view(
+                snapshot.state,
+                view_id=f"knowledge:{self.workspace_root}",
+            ),
+            mode=mode,
+            required_generation=query.required_generation,
+            maximum_index_age_ms=query.maximum_index_age_ms,
+        )
+        if not decision.allowed:
+            record_read(self.view_runtime, decision)
+            return KnowledgeSearchResult(
+                query=query,
+                issues=(decision.reason,),
+                read_decision=decision,
+            )
         if not query.project_id:
             query = replace(query, project_id=str(self.workspace_root))
         terms = _tokens(query.query)
@@ -508,6 +570,12 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             candidate = candidate_by_id.get(chunk_id)
             if candidate is None:
                 continue
+            freshness_envelope = evidence_freshness_envelope(
+                authority_kind=EvidenceAuthorityKind.DERIVED,
+                source_version=candidate.document.version.version,
+                source_digest=candidate.document.digest,
+                decision=decision,
+            )
             reranked = self.reranker.score(
                 query.query,
                 candidate.document,
@@ -553,6 +621,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                     rerank_score=reranked.score,
                     rerank_features=reranked.features,
                     rerank_reasons=reranked.reasons,
+                    freshness_envelope=freshness_envelope.to_dict(),
                 ),
                 _estimate_tokens(knowledge_chunk_display_text(
                     candidate.chunk)),
@@ -568,11 +637,13 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             hits.append(hit)
             if len(hits) >= query.limit:
                 break
+        record_read(self.view_runtime, decision)
         return KnowledgeSearchResult(
             query=query,
             hits=tuple(hits),
             issues=tuple(issues + list(snapshot.state.issues)),
             source_count=len({item.document.source_id for item in hits}),
+            read_decision=decision,
         )
 
     def _invalidate_removed_documents(

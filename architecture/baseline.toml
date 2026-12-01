@@ -49,7 +49,9 @@ max_unlisted_lines = 800
 "runtime/execution/task_state_store.py" = 853
 "runtime/environment/pool.py" = 1556
 "session/memory_models.py" = 976
-"session/memory_storage.py" = 1147
+"session/memory_storage.py" = 1153
+"knowledge/local.py" = 808
+"tools/code_graph.py" = 818
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 919
 

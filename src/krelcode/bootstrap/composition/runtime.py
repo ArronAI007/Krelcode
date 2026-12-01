@@ -67,7 +67,11 @@ from krelcode.session.memory_dream import (
     MemoryDreamStore,
 )
 from krelcode.session.restore import refresh_skill_system_prompt
-from krelcode.storage import LocalArtifactStore, LocalWorkspaceStore
+from krelcode.storage import (
+    LocalArtifactStore,
+    LocalDerivedViewRuntimeStore,
+    LocalWorkspaceStore,
+)
 from krelcode.subagent.definition import AgentDefinitionManager
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.models import build_subagent_system_prompt
@@ -154,6 +158,9 @@ async def build_loop(
         knowledge_config.get("enabled", True)
     ).strip().lower() not in {"0", "false", "off", "no"}
     organization_path = knowledge_config.get("organization_path")
+    derived_view_runtime = LocalDerivedViewRuntimeStore(
+        foundation.workspace_root
+        / ".krelcode" / "derived-index" / "runtime.sqlite3")
     organization_root = None
     if organization_path:
         organization_root = Path(str(organization_path)).expanduser()
@@ -167,6 +174,7 @@ async def build_loop(
             embedding_model=openai_embedding_from_config(knowledge_config),
             rrf_rank_constant=int(
                 knowledge_config.get("rrf_rank_constant") or 60),
+            view_runtime=derived_view_runtime,
         )
         if knowledge_enabled else None
     )
@@ -220,6 +228,7 @@ async def build_loop(
         notebook_options=notebook_options,
         migration_options=migration_options,
         media_memory=media_memory,
+        derived_view_runtime=derived_view_runtime,
     )
     if knowledge_base is not None and any(
             stat.documents for stat in knowledge_base.stats()):
@@ -239,6 +248,7 @@ async def build_loop(
                 notebook_options=notebook_options,
                 migration_options=migration_options,
                 media_memory=media_memory,
+                derived_view_runtime=derived_view_runtime,
             )
             + skill_tools
             + (

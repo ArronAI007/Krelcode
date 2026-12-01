@@ -317,7 +317,7 @@ def evaluate_memory_recall(
         p50_latency_ms=_percentile(latencies, 0.50),
         p95_latency_ms=_percentile(latencies, 0.95),
         p99_latency_ms=_percentile(latencies, 0.99),
-        max_latency_ms=round(max(latencies, default=0.0), 4),
+        max_latency_ms=round(max(latencies, default=0.0), 3),
         average_token_estimate=(
             sum(item.token_estimate for item in results) / count
             if count else 0.0),

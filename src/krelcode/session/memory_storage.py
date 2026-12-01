@@ -880,6 +880,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         task_id: str = "",
         now: float | None = None,
         memory_access: MemoryAccessGrant | None = None,
+        use_metadata_index: bool = True,
     ) -> tuple[MemoryEntry, ...]:
         return tuple(
             hit.entry for hit in self.search_explained(
@@ -897,6 +898,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 task_id=task_id,
                 now=now,
                 memory_access=memory_access,
+                use_metadata_index=use_metadata_index,
             )
         )
 
@@ -917,6 +919,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         task_id: str = "",
         now: float | None = None,
         memory_access: MemoryAccessGrant | None = None,
+        use_metadata_index: bool = True,
     ) -> tuple[MemorySearchHit, ...]:
         """Return ranked memory with an explicit score breakdown."""
         selected_scopes = self._coerce_scopes(scopes)
@@ -929,7 +932,10 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             principal_id, tenant_id, organization_id, project_id,
             session_id, task_id,
         ))
-        index_list = getattr(self.metadata_index, "list", None)
+        index_list = (
+            getattr(self.metadata_index, "list", None)
+            if use_metadata_index else None
+        )
         if callable(index_list):
             try:
                 entries = tuple(index_list(

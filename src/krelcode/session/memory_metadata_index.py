@@ -3,14 +3,27 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Mapping, Sequence
 
 from ..contracts.asset import AssetEnvelope
+from ..contracts.derived_view import (
+    DerivedReadDecision,
+    DerivedViewKind,
+    DerivedViewMetrics,
+    DerivedViewStatus,
+    DerivedViewWatermark,
+    ReadConsistencyMode,
+    evaluate_derived_read,
+)
+from ..core.durable_files import atomic_write_text
+from ..storage.derived_view_runtime import LocalDerivedViewRuntimeStore
 from .memory_models import (
     MemoryClass,
     MemoryEntry,
@@ -30,14 +43,28 @@ class MemoryMetadataIndexError(RuntimeError):
 class LocalMemoryMetadataIndex:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+        self._view_path = self.path.with_suffix(
+            self.path.suffix + ".derived-view.json")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._batch_depth = 0
+        self._active_job_id = ""
+        self._view = self._load_view()
+        self.runtime_store = LocalDerivedViewRuntimeStore(
+            self.path.with_suffix(self.path.suffix + ".runtime.sqlite3"))
         self._initialize()
+        if self._view is None:
+            self._view = self._publish_view(
+                generation=1,
+                previous_generation=0,
+                status=DerivedViewStatus.READY,
+            )
 
     def upsert(self, entry: MemoryEntry) -> None:
-        asset = entry.asset
-        with self._lock, self._connection() as connection:
-            connection.execute(
+        with self._batch_mutation():
+            asset = entry.asset
+            with self._lock, self._connection() as connection:
+                connection.execute(
                 """
                 INSERT INTO memories (
                     id, scope, kind, memory_type, memory_class, origin,
@@ -89,16 +116,17 @@ class LocalMemoryMetadataIndex:
                         sort_keys=True,
                         default=str,
                     ),
-                ),
-            )
+                    ),
+                )
 
     def delete(self, memory_id: str) -> bool:
-        with self._lock, self._connection() as connection:
-            cursor = connection.execute(
-                "DELETE FROM memories WHERE id = ?",
-                (str(memory_id or ""),),
-            )
-            return cursor.rowcount > 0
+        with self._batch_mutation():
+            with self._lock, self._connection() as connection:
+                cursor = connection.execute(
+                    "DELETE FROM memories WHERE id = ?",
+                    (str(memory_id or ""),),
+                )
+                return cursor.rowcount > 0
 
     def list(
         self,
@@ -161,13 +189,14 @@ class LocalMemoryMetadataIndex:
         tombstone_registry: object | None = None,
     ) -> int:
         count = 0
-        with self._lock, self._connection() as connection:
-            connection.execute("DELETE FROM memories")
-        for entry in entries:
-            if _tombstoned(entry, tombstone_registry):
-                continue
-            self.upsert(entry)
-            count += 1
+        with self._batch_mutation():
+            with self._lock, self._connection() as connection:
+                connection.execute("DELETE FROM memories")
+            for entry in entries:
+                if _tombstoned(entry, tombstone_registry):
+                    continue
+                self.upsert(entry)
+                count += 1
         return count
 
     def rebuild_from_files(
@@ -189,8 +218,9 @@ class LocalMemoryMetadataIndex:
     ) -> int:
         entries = self._entries_from_files(
             (Path(path),), tombstone_registry=tombstone_registry)
-        for entry in entries:
-            self.upsert(entry)
+        with self._batch_mutation():
+            for entry in entries:
+                self.upsert(entry)
         return len(entries)
 
     def _entries_from_files(
@@ -230,6 +260,60 @@ class LocalMemoryMetadataIndex:
             }
         return {"total": int(total), **by_scope}
 
+    def watermark(self) -> DerivedViewWatermark:
+        with self._lock:
+            if self._view is None:
+                return DerivedViewWatermark(
+                    view_id=f"memory-metadata:{self.path}",
+                    kind=DerivedViewKind.MEMORY_METADATA_INDEX,
+                    status=DerivedViewStatus.EMPTY,
+                    builder_version="sqlite-metadata-v1",
+                )
+            return self._view
+
+    def read_decision(
+        self,
+        *,
+        mode: ReadConsistencyMode | str = ReadConsistencyMode.DERIVED_OK,
+        required_generation: int = 0,
+        maximum_index_age_ms: int = 0,
+    ) -> DerivedReadDecision:
+        decision = evaluate_derived_read(
+            self.watermark(),
+            mode=mode,
+            required_generation=required_generation,
+            maximum_index_age_ms=maximum_index_age_ms,
+        )
+        self.runtime_store.record_read(decision)
+        return decision
+
+    def metrics(self) -> DerivedViewMetrics:
+        return self.runtime_store.metrics(
+            view_id=f"memory-metadata:{self.path}")
+
+    def mark_stale(self, reason: str = "") -> DerivedViewWatermark:
+        with self._lock:
+            current = self.watermark()
+            self._view = DerivedViewWatermark(
+                view_id=current.view_id,
+                kind=current.kind,
+                status=DerivedViewStatus.STALE,
+                generation=current.generation,
+                previous_generation=current.previous_generation,
+                source_watermark=current.source_watermark,
+                source_digest=current.source_digest,
+                builder_version=current.builder_version,
+                source_updated_at=current.source_updated_at,
+                indexed_at=current.indexed_at,
+                items_indexed=current.items_indexed,
+                metadata={
+                    **dict(current.metadata),
+                    "stale_reason": reason,
+                },
+            )
+            self._save_view(self._view)
+            return self._view
+
     def _initialize(self) -> None:
         with self._connection() as connection:
             try:
@@ -266,6 +350,144 @@ class LocalMemoryMetadataIndex:
                 CREATE INDEX IF NOT EXISTS idx_memories_origin
                     ON memories(origin, updated_at DESC);
             """)
+
+    @contextmanager
+    def _batch_mutation(self) -> Iterator[None]:
+        with self._lock:
+            self._batch_depth += 1
+            if self._batch_depth == 1:
+                job = self.runtime_store.enqueue(
+                    view_id=f"memory-metadata:{self.path}",
+                    kind=DerivedViewKind.MEMORY_METADATA_INDEX,
+                    source_watermark=f"pending:{time.time_ns()}",
+                    idempotency_key=(
+                        f"memory-metadata:{time.time_ns()}"),
+                    payload={"builder": "sqlite-metadata-v1"},
+                )
+                claimed = self.runtime_store.claim(
+                    limit=1, job_id=job.job_id)
+                self._active_job_id = (
+                    claimed[0].job_id if claimed else job.job_id)
+        try:
+            yield
+        except Exception as exc:
+            with self._lock:
+                self._batch_depth = max(0, self._batch_depth - 1)
+                current = self.watermark()
+                self._view = DerivedViewWatermark(
+                    view_id=current.view_id,
+                    kind=current.kind,
+                    status=DerivedViewStatus.FAILED,
+                    generation=current.generation,
+                    previous_generation=current.previous_generation,
+                    source_watermark=current.source_watermark,
+                    source_digest=current.source_digest,
+                    builder_version=current.builder_version,
+                    source_updated_at=current.source_updated_at,
+                    indexed_at=current.indexed_at,
+                    items_indexed=current.items_indexed,
+                    metadata={
+                        **dict(current.metadata),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
+                )
+                self._save_view(self._view)
+                if self._active_job_id:
+                    self.runtime_store.fail(
+                        self._active_job_id,
+                        f"{type(exc).__name__}: {exc}",
+                    )
+                    self._active_job_id = ""
+            raise
+        else:
+            with self._lock:
+                self._batch_depth = max(0, self._batch_depth - 1)
+                if self._batch_depth == 0:
+                    current = self.watermark()
+                    self._view = self._publish_view(
+                        generation=max(1, current.generation + 1),
+                        previous_generation=current.generation,
+                        status=DerivedViewStatus.READY,
+                    )
+                    if self._active_job_id:
+                        self.runtime_store.complete(self._active_job_id)
+                        self._active_job_id = ""
+
+    def _publish_view(
+        self,
+        *,
+        generation: int,
+        previous_generation: int,
+        status: DerivedViewStatus,
+    ) -> DerivedViewWatermark:
+        source_watermark = self._source_watermark()
+        counts = self.counts()
+        view = DerivedViewWatermark(
+            view_id=f"memory-metadata:{self.path}",
+            kind=DerivedViewKind.MEMORY_METADATA_INDEX,
+            status=status,
+            generation=generation,
+            previous_generation=previous_generation,
+            source_watermark=source_watermark,
+            source_digest=source_watermark,
+            builder_version="sqlite-metadata-v1",
+            source_updated_at=time.time(),
+            indexed_at=time.time(),
+            items_indexed=counts.get("total", 0),
+            metadata={"counts": counts},
+        )
+        self._save_view(view)
+        return view
+
+    def _source_watermark(self) -> str:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT id, updated_at, payload_json FROM memories "
+                "ORDER BY id"
+            ).fetchall()
+        digest = hashlib.sha256()
+        for memory_id, updated_at, payload in rows:
+            digest.update(
+                f"{memory_id}\0{updated_at}\0{payload}\n".encode("utf-8"))
+        return digest.hexdigest()
+
+    def _load_view(self) -> DerivedViewWatermark | None:
+        try:
+            raw = json.loads(self._view_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(raw, Mapping):
+            return None
+        try:
+            return DerivedViewWatermark(
+                view_id=str(raw.get("view_id") or ""),
+                kind=str(raw.get("kind") or "memory_metadata_index"),
+                status=str(raw.get("status") or "stale"),
+                generation=int(str(raw.get("generation") or 0)),
+                previous_generation=int(
+                    str(raw.get("previous_generation") or 0)),
+                source_watermark=str(raw.get("source_watermark") or ""),
+                source_digest=str(raw.get("source_digest") or ""),
+                builder_version=str(raw.get("builder_version") or ""),
+                source_updated_at=float(
+                    str(raw.get("source_updated_at") or 0)),
+                indexed_at=float(str(raw.get("indexed_at") or 0)),
+                items_indexed=int(str(raw.get("items_indexed") or 0)),
+                metadata=_mapping(raw.get("metadata")),
+            )
+        except (TypeError, ValueError):
+            return None
+
+    def _save_view(self, view: DerivedViewWatermark) -> None:
+        atomic_write_text(
+            self._view_path,
+            json.dumps(
+                view.to_dict(),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ) + "\n",
+        )
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -355,6 +577,10 @@ def _timestamp(value: str) -> float:
         return parsed.timestamp()
     except (TypeError, ValueError):
         return 0.0
+
+
+def _mapping(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _tombstoned(

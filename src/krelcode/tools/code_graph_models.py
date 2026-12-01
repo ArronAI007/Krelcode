@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Mapping
 
 from ..contracts.state_objects import (
     ProjectSemanticEntity,
     ProjectSemanticRelation,
     StateScope,
+)
+from ..contracts.derived_view import (
+    DerivedViewKind,
+    DerivedViewStatus,
+    DerivedViewWatermark,
 )
 from .code_graph_parsing import CodeGraphFile, CodeGraphIssue
 
@@ -90,6 +96,8 @@ class CodeGraphSnapshot:
     extractor_versions: tuple[str, ...] = ()
     coverage: CodeGraphCoverage = field(default_factory=CodeGraphCoverage)
     issues: tuple[CodeGraphIssue, ...] = ()
+    source_updated_at: float = 0.0
+    indexed_at: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -142,6 +150,8 @@ def snapshot_to_dict(snapshot: CodeGraphSnapshot) -> dict[str, object]:
             }
             for item in snapshot.issues
         ],
+        "source_updated_at": snapshot.source_updated_at,
+        "indexed_at": snapshot.indexed_at,
         "entities": [item.to_dict() for item in snapshot.entities],
         "relations": [item.to_dict() for item in snapshot.relations],
     }
@@ -200,6 +210,8 @@ def snapshot_from_dict(raw: Mapping[str, object]) -> CodeGraphSnapshot:
             )
             for item in _mappings(raw.get("issues"))
         ),
+        source_updated_at=_float(raw.get("source_updated_at"), 0.0),
+        indexed_at=_float(raw.get("indexed_at"), 0.0),
     )
 
 
@@ -224,6 +236,33 @@ def coverage_from_dict(value: object) -> CodeGraphCoverage:
         orphan_entities=_int(raw.get("orphan_entities")),
         edged_evidence_complete=_int(raw.get("edged_evidence_complete")),
         edged_evidence_incomplete=_int(raw.get("edged_evidence_incomplete")),
+    )
+
+
+def code_graph_derived_view(
+    snapshot: CodeGraphSnapshot,
+    *,
+    workspace_root: Path,
+    status: DerivedViewStatus,
+) -> DerivedViewWatermark:
+    return DerivedViewWatermark(
+        view_id=f"code-graph:{workspace_root.resolve()}",
+        kind=DerivedViewKind.CODE_GRAPH,
+        status=status,
+        generation=snapshot.generation,
+        previous_generation=snapshot.previous_generation,
+        source_watermark=snapshot.graph_digest,
+        source_digest=snapshot.graph_digest,
+        builder_version=",".join(snapshot.extractor_versions),
+        ontology_version=snapshot.ontology_version,
+        source_updated_at=snapshot.source_updated_at,
+        indexed_at=snapshot.indexed_at,
+        items_indexed=len(snapshot.entities),
+        metadata={
+            "relations": len(snapshot.relations),
+            "issues": len(snapshot.issues),
+            "coverage": snapshot.coverage.to_dict(),
+        },
     )
 
 
@@ -270,6 +309,7 @@ __all__ = [
     "ImpactPathStep",
     "ImpactRecord",
     "coverage_from_dict",
+    "code_graph_derived_view",
     "snapshot_from_dict",
     "snapshot_to_dict",
 ]

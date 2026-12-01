@@ -50,6 +50,7 @@ def default_tools(
     notebook_options: Optional[NotebookOptions] = None,
     migration_options: Optional[MigrationOptions] = None,
     media_memory: Optional[MediaMemoryService] = None,
+    derived_view_runtime: Optional[object] = None,
 ) -> List[Tool]:
     """内置工具集（18 个 + 9 个子代理工具在 build_loop 注册）。
     MCP 远程工具在运行时追加注册；Memory、Web、Browser、Notebook 与数据库
@@ -64,7 +65,10 @@ def default_tools(
         GrepTool(),
         GlobTool(),
         RepoMapTool(),
-        CodeImpactTool(lsp_manager),
+        CodeImpactTool(
+            lsp_manager,
+            view_runtime=derived_view_runtime,
+        ),
         FindRefsTool(),
         CheckSyntaxTool(),
         AskUserTool(),

@@ -324,6 +324,7 @@ def evidence_record_from_memory(
     entry: object,
     *,
     max_chars: int = 2_000,
+    freshness_envelope: Mapping[str, object] | None = None,
 ) -> EvidenceRecord:
     """Adapt a MemoryEntry-like object to the provider evidence contract."""
 
@@ -338,6 +339,20 @@ def evidence_record_from_memory(
     if raw_confidence is None:
         raw_confidence = entry_metadata.get("confidence", 0.5)
     tags = tuple(str(item) for item in getattr(entry, "tags", ()) or ())
+    asset = getattr(entry, "asset", None)
+    resolved_freshness = dict(freshness_envelope or {
+        "authority_kind": "canonical",
+        "source_version": str(getattr(entry, "revision", "") or ""),
+        "source_digest": str(
+            getattr(asset, "content_digest", "") or ""),
+        "view_id": "",
+        "index_generation": 0,
+        "indexed_at": 0.0,
+        "index_age_ms": 0.0,
+        "stale": False,
+        "consistency_mode": "authoritative",
+        "reason": "canonical-memory-record",
+    })
     metadata = {
         "pinned": bool(getattr(entry, "pinned", False)),
         "created_at": str(getattr(entry, "created_at", "") or ""),
@@ -361,6 +376,7 @@ def evidence_record_from_memory(
             item.to_dict()
             for item in getattr(entry, "code_entities", ()) or ()
         ],
+        "freshness_envelope": resolved_freshness,
         "entry_metadata": entry_metadata,
     }
     return EvidenceRecord(

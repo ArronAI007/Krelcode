@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Mapping, Protocol, Sequence, cast
 from urllib.parse import unquote, urlparse
 
 from ..contracts.json import JsonObject, ToolExecutionData, ensure_json_object
 from ..contracts.ontology import OntologyRuleStatus
+from ..contracts.derived_view import (
+    EvidenceAuthorityKind,
+    ReadConsistencyMode,
+    evaluate_derived_read,
+    evidence_freshness_envelope,
+)
 from ..contracts.state_objects import ProjectSemanticEntity, SemanticEntityType
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from .code_graph import (
@@ -107,6 +115,24 @@ evidence, then read affected code and tests before editing.
                 "type": "string",
                 "description": "Target version for schema-migrate.",
             },
+            "read_consistency": {
+                "type": "string",
+                "enum": [
+                    "authoritative",
+                    "snapshot",
+                    "derived_ok",
+                    "latest_available",
+                ],
+                "default": "derived_ok",
+            },
+            "required_generation": {
+                "type": "integer",
+                "minimum": 0,
+            },
+            "maximum_index_age_ms": {
+                "type": "integer",
+                "minimum": 0,
+            },
         },
         "additionalProperties": False,
     }
@@ -130,10 +156,12 @@ evidence, then read affected code and tests before editing.
         self,
         lsp_manager: object | None = None,
         visibility_policy: CodeGraphVisibilityPolicy | None = None,
+        view_runtime: object | None = None,
     ) -> None:
         self.index = CodeGraphIndex()
         self.lsp_manager = lsp_manager
         self.visibility_policy = visibility_policy
+        self.view_runtime = view_runtime
 
     async def execute(
         self,
@@ -182,6 +210,12 @@ evidence, then read affected code and tests before editing.
         try:
             raw_path = str(args.get("path") or ".").strip()
             path = resolve_in_workspace(ctx, raw_path)
+            consistency = ReadConsistencyMode(str(
+                args.get("read_consistency") or "derived_ok"))
+            required_generation = max(
+                0, int(str(args.get("required_generation") or 0)))
+            maximum_index_age_ms = max(
+                0, int(str(args.get("maximum_index_age_ms") or 0)))
         except (PathOutsideWorkspaceError, ValueError) as exc:
             return ToolResult(content=str(exc), is_error=True)
         try:
@@ -193,7 +227,38 @@ evidence, then read affected code and tests before editing.
             str(ctx.principal.subject)
             if ctx.principal is not None else "local"
         )
-        raw_snapshot = await asyncio.to_thread(self.index.analyze, root)
+        refresh = consistency in {
+            ReadConsistencyMode.AUTHORITATIVE,
+            ReadConsistencyMode.DERIVED_OK,
+        }
+        runtime_job = self._start_derived_job(root)
+        raw_snapshot = await asyncio.to_thread(
+            self.index.build if refresh else self.index.load,
+            root,
+        )
+        read_decision = evaluate_derived_read(
+            self.index.derived_view_watermark(root),
+            mode=consistency,
+            required_generation=required_generation,
+            maximum_index_age_ms=maximum_index_age_ms,
+        )
+        if not read_decision.allowed:
+            self._record_read_decision(read_decision)
+            self._finish_derived_job(
+                runtime_job, failed=True,
+                reason=read_decision.reason)
+            return ToolResult(
+                content=(
+                    f"Code graph unavailable for {consistency.value}: "
+                    f"{read_decision.reason}"
+                ),
+                is_error=True,
+                data=ensure_json_object({
+                    "read_decision": read_decision.to_dict(),
+                }, path="code_impact.read_decision"),
+            )
+        self._record_read_decision(read_decision)
+        self._finish_derived_job(runtime_job, failed=False)
         snapshot = filter_code_graph(
             raw_snapshot, policy, principal=principal)
         targets, error = impact_targets(snapshot, root, path, str(
@@ -231,6 +296,22 @@ evidence, then read affected code and tests before editing.
             merged,
             DEFAULT_ONTOLOGY_RULES,
             rule_results,
+        )
+        freshness = evidence_freshness_envelope(
+            authority_kind=EvidenceAuthorityKind.DERIVED,
+            source_version=str(snapshot.generation),
+            source_digest=snapshot.graph_digest,
+            decision=read_decision,
+        ).to_dict()
+        ontology_evidence = tuple(
+            replace(
+                item,
+                metadata={
+                    **dict(item.metadata),
+                    "freshness_envelope": freshness,
+                },
+            )
+            for item in ontology_evidence
         )
         lines = [
             "Code impact graph",
@@ -278,6 +359,8 @@ evidence, then read affected code and tests before editing.
             "generation": snapshot.generation,
             "previous_generation": snapshot.previous_generation,
             "ontology": self.index.schema_state(root),
+            "read_decision": read_decision.to_dict(),
+            "derived_view_metrics": self._derived_view_metrics(root),
             "extractor_versions": list(snapshot.extractor_versions),
             "coverage": snapshot.coverage.to_dict(),
             "parse_issues": [
@@ -302,6 +385,75 @@ evidence, then read affected code and tests before editing.
             data=cast(ToolExecutionData, ensure_json_object(
                 data, path="code_impact.data")),
         )
+
+    def _start_derived_job(self, root: Path) -> str:
+        enqueue = getattr(self.view_runtime, "enqueue", None)
+        claim = getattr(self.view_runtime, "claim", None)
+        if not callable(enqueue):
+            return ""
+        view_id = f"code-graph:{root.resolve()}"
+        try:
+            job = enqueue(
+                view_id=view_id,
+                kind="code_graph",
+                source_watermark=f"pending:{root.stat().st_mtime_ns}",
+                idempotency_key=f"code-graph:{time.time_ns()}",
+                payload={"extractor_versions": [
+                    "python-ast-v1",
+                    "tree-sitter-or-regex-v1",
+                ]},
+            )
+            if callable(claim):
+                claimed = claim(limit=1, job_id=getattr(job, "job_id", ""))
+                if claimed:
+                    return str(getattr(claimed[0], "job_id", ""))
+            return str(getattr(job, "job_id", ""))
+        except Exception:
+            return ""
+
+    def _finish_derived_job(
+        self,
+        job_id: str,
+        *,
+        failed: bool,
+        reason: str = "",
+    ) -> None:
+        if not job_id:
+            return
+        method = getattr(
+            self.view_runtime,
+            "fail" if failed else "complete",
+            None,
+        )
+        if not callable(method):
+            return
+        try:
+            if failed:
+                method(job_id, reason or "code-graph-unavailable")
+            else:
+                method(job_id)
+        except Exception:
+            pass
+
+    def _record_read_decision(self, decision: object) -> None:
+        record = getattr(self.view_runtime, "record_read", None)
+        if callable(record):
+            try:
+                record(decision)
+            except Exception:
+                pass
+
+    def _derived_view_metrics(self, root: Path) -> dict[str, object]:
+        metrics = getattr(self.view_runtime, "metrics", None)
+        if callable(metrics):
+            try:
+                value = metrics(view_id=f"code-graph:{root.resolve()}")
+                to_dict = getattr(value, "to_dict", None)
+                if callable(to_dict):
+                    return dict(to_dict())
+            except Exception:
+                return {}
+        return {}
 
     async def _lsp_impact(
         self,

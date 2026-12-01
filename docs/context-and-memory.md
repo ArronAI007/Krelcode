@@ -89,6 +89,12 @@ Knowledge 与 Memory 分开治理：
 - Ontology Rule Contract 使用固定规则 ID、版本、owner 和 source。当前检查影响
   路径 Evidence 完整性、公共符号的测试关联，以及内部 import 解析；规则结果和关系
   路径共享统一 Evidence 输出，并保留 evidence ID、文件、行号、digest 与关系链。
+- Knowledge、Memory metadata index 和 Code Graph 共同使用
+  `DerivedViewWatermark`。读取支持 `authoritative`、`snapshot`、`derived_ok` 和
+  `latest_available`；`derived_ok` 会在索引 degraded/stale 时 fail closed。
+- 派生构建任务通过持久化 Outbox 记录，支持 claim、重试、worker lease 恢复和成功/
+  失败/死信状态。Metrics 汇总传播延迟、索引年龄 P95/P99、outbox 深度和 stale-hit
+  rate；Knowledge、Memory 与 Graph Evidence 都携带统一 `freshness_envelope`。
 - `knowledge.ab_eval.evaluate_knowledge_ab` 提供 coding-agent A/B：无检索基线对比
   混合召回，报告任务成功率、来源文件召回、改对文件比例、错误修改率、工具调用、
   Token 以及 P95/P99 延迟。

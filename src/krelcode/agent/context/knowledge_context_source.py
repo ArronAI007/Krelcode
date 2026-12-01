@@ -85,6 +85,7 @@ class KnowledgeContextSource:
                     "code_entities": [
                         item.to_dict() for item in hit.chunk.anchors
                     ],
+                    "freshness_envelope": dict(hit.freshness_envelope),
                     "retrieval_reason": hit.retrieval_reason,
                     "matched_terms": list(hit.matched_terms),
                     "instruction_risk": hit.instruction_risk,
@@ -93,6 +94,10 @@ class KnowledgeContextSource:
                     "tokens": estimate_text_tokens(hit.chunk.content),
                 } for hit in result.hits),
                 "knowledge_issues": result.issues,
+                "knowledge_read_decision": (
+                    result.read_decision.to_dict()
+                    if result.read_decision is not None else {}
+                ),
             },
         )
         content = render_knowledge_evidence_set(

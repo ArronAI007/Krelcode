@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from collections import deque
 from dataclasses import replace
 from pathlib import Path
@@ -24,6 +25,10 @@ from ..contracts.state_objects import (
     StateScope,
 )
 from ..contracts.ontology import OntologySchemaStatus
+from ..contracts.derived_view import (
+    DerivedViewStatus,
+    DerivedViewWatermark,
+)
 from ..core.durable_files import atomic_write_text
 from .paths import (
     read_text_file_with_snapshot,
@@ -44,6 +49,7 @@ from .code_graph_models import (
     CodeGraphSnapshot,
     ImpactPathStep,
     ImpactRecord,
+    code_graph_derived_view,
     snapshot_from_dict as _snapshot_from_dict,
     snapshot_to_dict as _snapshot_to_dict,
 )
@@ -173,6 +179,8 @@ class CodeGraphIndex:
                 extractor_versions=extractor_versions,
                 coverage=snapshot.coverage,
                 issues=snapshot.issues,
+                source_updated_at=snapshot.source_updated_at,
+                indexed_at=time.time(),
             )
             self._publish(root, prepared)
             return self._active or prepared
@@ -222,6 +230,29 @@ class CodeGraphIndex:
                 list(self._active.extractor_versions)
                 if self._active is not None else []),
         }
+
+    def derived_view_watermark(
+        self,
+        workspace_root: Path,
+    ) -> DerivedViewWatermark:
+        with self._lock:
+            self._load_if_needed(workspace_root.resolve())
+            snapshot = self._active
+            if snapshot is None:
+                snapshot = self.build(workspace_root)
+            status = {
+                "ready": DerivedViewStatus.READY,
+                "rolled_back": DerivedViewStatus.ROLLED_BACK,
+                "schema_migrated": DerivedViewStatus.STALE,
+                "schema_rolled_back": DerivedViewStatus.STALE,
+                "degraded": DerivedViewStatus.DEGRADED,
+                "empty": DerivedViewStatus.EMPTY,
+            }.get(self._status, DerivedViewStatus.DEGRADED)
+            return code_graph_derived_view(
+                snapshot,
+                workspace_root=workspace_root,
+                status=status,
+            )
 
     def schema_state(self, workspace_root: Path) -> dict[str, object]:
         with self._lock:
@@ -565,6 +596,12 @@ class CodeGraphIndex:
             graph_digest=digest.hexdigest(),
             coverage=coverage,
             issues=issues,
+            source_updated_at=max(
+                (item.fingerprint.mtime_ns / 1_000_000_000
+                 for item in files),
+                default=0.0,
+            ),
+            indexed_at=time.time(),
         )
 
 

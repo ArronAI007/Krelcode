@@ -35,6 +35,10 @@ from .state_pointer_store import (
     StatePointerStoreError,
 )
 from .derived_index_store import DerivedIndexStoreError, LocalDerivedIndexStore
+from .derived_view_runtime import (
+    DerivedViewRuntimeError,
+    LocalDerivedViewRuntimeStore,
+)
 from .object_references import (
     LocalObjectReferenceRegistry,
     UnifiedAssetGarbageCollector,
@@ -138,6 +142,8 @@ __all__ = [
     "StatePointerStoreError",
     "LocalDerivedIndexStore",
     "DerivedIndexStoreError",
+    "LocalDerivedViewRuntimeStore",
+    "DerivedViewRuntimeError",
     "LocalObjectReferenceRegistry",
     "UnifiedAssetGarbageCollector",
     "LocalTaskRecoveryBundleStore",

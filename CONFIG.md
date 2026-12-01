@@ -1529,6 +1529,11 @@ history，可重启后审计，但当前进程不会自动接管或复活旧子�
   `changed-symbol-has-test`、`internal-imports-resolve`。`data.ontology_rules`
   给出 pass/fail/unknown，`data.evidence` 将关系路径与规则结果统一为可引用的
   Evidence（source、line、digest、relation IDs、confidence）。
+- Knowledge、Memory metadata index 与 Code Graph 使用统一 Derived View 水位。
+  `knowledge_search`、`memory_search` 和 `code_impact` 支持
+  `read_consistency=authoritative|snapshot|derived_ok|latest_available`，并可设置
+  `required_generation`、`maximum_index_age_ms`。派生任务、重试水位和 stale-hit 指标
+  持久化在 `.krelcode/derived-index/runtime.sqlite3` 及其兼容路径中。
 - 可选 `.krelcode/semantics/visibility.json` 在节点选择和关系遍历之前执行路径/principal 权限过滤。示例：
 
 ```json
