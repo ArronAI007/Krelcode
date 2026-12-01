@@ -175,6 +175,31 @@ class MemoryLineageStore:
             key=lambda item: (item.at, item.event_id),
         )[-200:])
 
+    def latency_summary(self) -> dict[str, object]:
+        writes: list[float] = []
+        revocations: list[float] = []
+        for event in self.records():
+            raw = event.metadata.get("index_latency_ms")
+            try:
+                latency = max(0.0, float(str(raw or 0)))
+            except (TypeError, ValueError):
+                continue
+            if latency <= 0:
+                continue
+            if event.action in {"revoked", "deleted", "quarantined"}:
+                revocations.append(latency)
+            elif event.action in {
+                "added", "corrected", "classified", "restored",
+                "pinned", "unpinned", "accepted", "migrated",
+            }:
+                writes.append(latency)
+        return {
+            "diagnostic_write_samples": len(writes),
+            "write_index_latency_ms": _latency_percentiles(writes),
+            "revocation_samples": len(revocations),
+            "revocation_propagation_ms": _latency_percentiles(revocations),
+        }
+
     def _trim_if_needed(self) -> None:
         try:
             lines = self.path.read_text(encoding="utf-8").splitlines()
@@ -230,6 +255,8 @@ class MemoryLineageRecorder:
                 metadata={
                     "tokens": event.tokens,
                     "reason": event.reason,
+                    "index_latency_ms": max(
+                        0.0, event.index_latency_ms),
                 },
             )
             return
@@ -249,6 +276,8 @@ class MemoryLineageRecorder:
                     "tombstone_ids": list(event.tombstone_ids),
                     "reason": event.reason,
                     "policy_version": event.policy_version,
+                    "index_latency_ms": max(
+                        0.0, event.index_latency_ms),
                 },
             )
             return
@@ -263,6 +292,9 @@ class MemoryLineageRecorder:
                     request_hash=event.request_hash,
                     metadata={"tokens": event.tokens},
                 )
+
+    def latency_summary(self) -> dict[str, object]:
+        return self.store.latency_summary()
 
     def _append(self, **values: object) -> None:
         action = cast(str, values.get("action") or "")
@@ -287,6 +319,34 @@ class MemoryLineageRecorder:
             metadata=cast(
                 Mapping[str, object], values.get("metadata") or {}),
         ))
+
+
+def _latency_percentiles(values: Sequence[float]) -> dict[str, float]:
+    if not values:
+        return {
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+        }
+    ordered = sorted(max(0.0, float(item)) for item in values)
+
+    def percentile(percent: float) -> float:
+        index = max(
+            0,
+            min(
+                len(ordered) - 1,
+                int(round((len(ordered) - 1) * percent)),
+            ),
+        )
+        return round(ordered[index], 3)
+
+    return {
+        "p50": percentile(0.50),
+        "p95": percentile(0.95),
+        "p99": percentile(0.99),
+        "max": round(ordered[-1], 3),
+    }
 
 
 __all__ = [

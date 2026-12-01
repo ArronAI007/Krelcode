@@ -518,6 +518,7 @@ class MemoryWritten(AgentEvent):
     candidate_id: str = ""
     previous_memory_id: str = ""
     reason: str = ""
+    index_latency_ms: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -539,6 +540,7 @@ class MemoryGovernanceChanged(AgentEvent):
     reason: str = ""
     policy_version: str = ""
     operator: str = ""
+    index_latency_ms: float = 0.0
 
 
 @dataclass(frozen=True)

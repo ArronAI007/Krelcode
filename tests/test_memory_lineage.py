@@ -40,6 +40,7 @@ def test_candidate_write_and_recall_share_one_content_free_trace(
             kind="knowledge",
             source="auto-memory:review",
             candidate_id="candidate-1",
+            index_latency_ms=12.5,
         ))
         await bus.emit(MemoryLoaded(
             entry_ids=("memory-1",),
@@ -60,6 +61,9 @@ def test_candidate_write_and_recall_share_one_content_free_trace(
     ]
     assert trace[-1].request_hash == "request-hash"
     assert trace[-1].principal_id == "reviewer"
+    assert recorder.store.latency_summary()["diagnostic_write_samples"] == 1
+    write = recorder.store.latency_summary()["write_index_latency_ms"]
+    assert isinstance(write, dict) and write["p95"] == 12.5
     persisted = path.read_text(encoding="utf-8")
     assert "memory body must stay private" not in persisted
     assert "candidate-digest" in persisted
@@ -79,6 +83,7 @@ def test_trace_can_locate_all_events_from_candidate_id(
         memory_id="memory-2",
         action="accepted",
         candidate_id="candidate-2",
+        index_latency_ms=4.0,
     ))
 
     assert [item.action for item in recorder.store.trace("candidate-2")] == [

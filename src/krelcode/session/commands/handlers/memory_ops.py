@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shlex
-from typing import Iterable, Optional, Sequence, cast
+from typing import Iterable, Mapping, Optional, Sequence, cast
 
 from ....contracts.application import RiskLevel
 from ....contracts.asset import AssetSensitivity
@@ -182,6 +182,7 @@ async def _written(
     candidate_id: str = "",
     previous_memory_id: str = "",
     reason: str = "",
+    index_latency_ms: float = 0.0,
 ) -> None:
     await _emit(ctx, MemoryWritten(
         memory_id=memory_id,
@@ -193,6 +194,7 @@ async def _written(
         candidate_id=candidate_id,
         previous_memory_id=previous_memory_id,
         reason=reason,
+        index_latency_ms=max(0.0, float(index_latency_ms)),
     ))
 
 
@@ -209,6 +211,7 @@ async def _governance_changed(
     affected_ids: Sequence[str] = (),
     reason: str = "",
     policy_version: str = "",
+    index_latency_ms: float = 0.0,
 ) -> None:
     await _emit(ctx, MemoryGovernanceChanged(
         memory_id=memory_id,
@@ -221,6 +224,7 @@ async def _governance_changed(
         affected_ids=tuple(affected_ids),
         reason=str(reason or ""),
         policy_version=str(policy_version or ""),
+        index_latency_ms=max(0.0, float(index_latency_ms)),
         operator=str(
             getattr(getattr(ctx.tool_context, "principal", None),
                     "subject", "") or ""),
@@ -473,6 +477,24 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             f" · sensitivities={','.join(access.sensitivities) or '(none)'}"
             f" · ids={len(access.memory_ids)}")
 
+    if operation == "metrics":
+        lineage_summary = MemoryLineageStore(
+            store.memory_dir / "lineage.jsonl").latency_summary()
+        write = lineage_summary["write_index_latency_ms"]
+        revoke = lineage_summary["revocation_propagation_ms"]
+        assert isinstance(write, Mapping)
+        assert isinstance(revoke, Mapping)
+        return _ok(
+            "  [memory metrics] propagation latency (ms)",
+            f"  write index · n={lineage_summary['diagnostic_write_samples']}"
+            f" · P50={write['p50']:.3f} · P95={write['p95']:.3f}"
+            f" · P99={write['p99']:.3f} · max={write['max']:.3f}",
+            f"  revoke/delete visibility · n={lineage_summary['revocation_samples']}"
+            f" · P50={revoke['p50']:.3f} · P95={revoke['p95']:.3f}"
+            f" · P99={revoke['p99']:.3f} · max={revoke['max']:.3f}",
+            "  数据来自本地 lineage；样本为显式 Memory 变更，不是外部索引副本",
+        )
+
     if operation == "add":
         try:
             text, scope, options = _parse_add(rest)
@@ -501,7 +523,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         sync_memory_fragment(ctx.loop, store)
         await _written(
             ctx, memory_id=entry.id, action="added", scope=entry.scope_value,
-            kind=entry.kind_value, tokens=estimate_text_tokens(entry.text))
+            kind=entry.kind_value, tokens=estimate_text_tokens(entry.text),
+            index_latency_ms=store.mutation_latency_ms(entry.id))
         return _ok(
             f"  [memory] 已写入{SCOPE_LABELS[scope]}记忆 {entry.id}"
             f" · type={entry.memory_type_value}",
@@ -538,6 +561,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             previous_revision=max(1, corrected.revision - 1),
             revision=corrected.revision,
             reason=options.get("reason") or "user correction",
+            index_latency_ms=store.mutation_latency_ms(corrected.id),
         )
         return _ok(
             f"  [memory] 已纠正: {corrected.id} · rev {corrected.revision}")
@@ -571,6 +595,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             previous_revision=max(1, updated.revision - 1),
             revision=updated.revision,
             reason=f"sensitivity={sensitivity.value}",
+            index_latency_ms=store.mutation_latency_ms(updated.id),
         )
         return _ok(
             f"  [memory] 已分级: {updated.id}"
@@ -611,6 +636,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             reason=reason or (
                 "memory access revoked"
                 if operation == "revoke" else "memory restored"),
+            index_latency_ms=store.mutation_latency_ms(updated.id),
         )
         state = "已撤权" if operation == "revoke" else "已恢复"
         return _ok(f"  [memory] {state}: {updated.id}")
@@ -635,7 +661,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         sync_memory_fragment(ctx.loop, store)
         await _written(
             ctx, memory_id=removed.id, action="removed",
-            scope=removed.scope_value, kind=removed.kind_value)
+            scope=removed.scope_value, kind=removed.kind_value,
+            index_latency_ms=store.mutation_latency_ms(removed.id))
         await _governance_changed(
             ctx,
             memory_id=removed.id,
@@ -650,6 +677,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 deletion_report.removed_ids
                 if deletion_report is not None else (removed.id,)),
             reason="user forget" if operation == "forget" else "user remove",
+            index_latency_ms=store.mutation_latency_ms(removed.id),
         )
         return _ok(f"  [memory] 已删除: {removed.id}")
 
@@ -677,7 +705,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         await _written(
             ctx, memory_id=entry.id,
             action="pinned" if entry.pinned else "unpinned",
-            scope=entry.scope_value, kind=entry.kind_value)
+            scope=entry.scope_value, kind=entry.kind_value,
+            index_latency_ms=store.mutation_latency_ms(entry.id))
         return _ok(f"  [memory] 已{state}: {entry.id}")
 
     if operation == "search":
@@ -776,7 +805,11 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 scope=accepted_entry.scope_value if accepted_entry else "project",
                 kind=accepted_entry.kind_value if accepted_entry else "knowledge",
                 source="auto-memory:review",
-                candidate_id=accepted.id)
+                candidate_id=accepted.id,
+                index_latency_ms=(
+                    store.mutation_latency_ms(accepted.existing_memory_id or "")
+                    if accepted.existing_memory_id else 0.0),
+            )
             return _ok(
                 f"  [memory] 已接受 {accepted.id}"
                 f" → {accepted.memory_type_value} {accepted.existing_memory_id}")
@@ -893,7 +926,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             f"  {result.title}")
 
     return _ok(
-        "  用法: /memory [list [scope]|scopes|show|trace|access|add|correct|classify|"
+        "  用法: /memory [list [scope]|scopes|show|trace|access|metrics|add|correct|classify|"
         "remove|forget|revoke|restore|pin|unpin|search|mode|review|"
         "migrate|dream]",
         "  add 支持 --type、--why、--how、--topic、--sensitivity")

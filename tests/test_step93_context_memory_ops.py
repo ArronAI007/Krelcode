@@ -362,6 +362,11 @@ def test_memory_correct_revoke_restore_and_forget_emit_governance_events(
     assert {"corrected", "revoked", "restored", "deleted"} <= {
         item.action for item in trace
     }
+    metrics = "\n".join(asyncio.run(controller.execute_command(
+        "/memory metrics")).output)
+    assert "write index" in metrics
+    assert "revoke/delete visibility" in metrics
+    assert "P95=" in metrics and "P99=" in metrics
 
 
 def test_memory_migration_is_backed_up_deduplicated_and_idempotent(tmp_path):

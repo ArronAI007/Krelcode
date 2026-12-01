@@ -544,6 +544,7 @@ def _event_audit_record(
             "reason": _safe_text(event.reason, redactor=redactor),
             "policy_version": event.policy_version,
             "operator": event.operator,
+            "index_latency_ms": event.index_latency_ms,
         }
     if isinstance(event, SideEffectConfirmationRequired):
         return "side_effect_confirmation_required", {

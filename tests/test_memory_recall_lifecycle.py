@@ -236,6 +236,10 @@ def test_memory_sqlite_index_survives_restart_and_supports_eval(
     assert report.precision > 0
     assert report.contamination_rate == 0.0
     assert report.average_latency_ms >= 0
+    assert report.p50_latency_ms >= 0
+    assert report.p95_latency_ms >= report.p50_latency_ms
+    assert report.p99_latency_ms >= report.p95_latency_ms
+    assert report.max_latency_ms >= report.p99_latency_ms
 
 
 def test_optional_retrieval_adapters_and_dream_boundary() -> None:

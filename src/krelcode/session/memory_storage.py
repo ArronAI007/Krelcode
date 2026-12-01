@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 import uuid
 from contextlib import nullcontext
 from dataclasses import replace
@@ -136,6 +137,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         self._session_entries: list[MemoryEntry] = []
         self._session_revision = 0
         self._lock = threading.RLock()
+        self._mutation_latencies_ms: dict[str, float] = {}
         if session_id is not None:
             self.bind_session(session_id)
         self._ensure_metadata_index()
@@ -449,6 +451,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         last_outcome: str = "",
         lifecycle_status: StateObjectStatus | str = StateObjectStatus.ACTIVE,
     ) -> MemoryEntry:
+        started = time.perf_counter()
         normalized_scope = coerce_memory_scope(scope)
         normalized_type = coerce_memory_type(memory_type)
         normalized_class = coerce_memory_class(memory_class)
@@ -535,6 +538,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 digest = memory_digest(safe_text)
                 for existing in self._load_scope(normalized_scope):
                     if memory_digest(existing.text) == digest:
+                        self._record_mutation_latency(existing.id, started)
                         return existing
             entry = replace(
                 entry,
@@ -555,6 +559,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 # JSONL remains authoritative. A later mutation or explicit
                 # refresh can regenerate the Markdown views.
                 pass
+        self._record_mutation_latency(entry.id, started)
         return entry
 
     def _replace_entry(
@@ -564,6 +569,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         expected_revision: Optional[int] = None,
     ) -> MemoryEntry:
         """Atomically replace one entry in its authoritative scope."""
+        started = time.perf_counter()
         scope = coerce_memory_scope(entry.scope)
         path = self.scope_path(scope)
         with self._lock, self._scope_lock(scope):
@@ -595,7 +601,20 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 self.refresh_index_views()
             except OSError:
                 pass
+        self._record_mutation_latency(entry.id, started)
         return entry
+
+    def mutation_latency_ms(self, entry_id: str) -> float:
+        return round(self._mutation_latencies_ms.get(
+            str(entry_id or ""), 0.0), 3)
+
+    def _record_mutation_latency(
+        self,
+        entry_id: str,
+        started: float,
+    ) -> None:
+        self._mutation_latencies_ms[str(entry_id)] = max(
+            0.0, (time.perf_counter() - started) * 1000.0)
 
     def correct(
         self,

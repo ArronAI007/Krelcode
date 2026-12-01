@@ -363,6 +363,7 @@ class StreamJsonEncoder:
                 "candidate_id": event.candidate_id,
                 "previous_memory_id": event.previous_memory_id,
                 "reason": event.reason,
+                "index_latency_ms": event.index_latency_ms,
             }
         elif isinstance(event, MemoryGovernanceChanged):
             payload = {
@@ -380,6 +381,7 @@ class StreamJsonEncoder:
                 "reason": event.reason,
                 "policy_version": event.policy_version,
                 "operator": event.operator,
+                "index_latency_ms": event.index_latency_ms,
             }
         elif isinstance(event, CompactCheckpointCreated):
             payload = {

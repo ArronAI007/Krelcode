@@ -531,6 +531,7 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
         derived_ids: tuple[str, ...] = (),
     ) -> Optional[MemoryEntry]:
         """Remove one entry and refresh its derived Markdown views."""
+        started = time.perf_counter()
         target = str(entry_id).strip()
         if not target:
             return None
@@ -585,6 +586,9 @@ class MemoryStoreLifecycleMixin(MemoryStoreBase):
                     self.refresh_markdown_views()
                 except OSError:
                     pass
+                latency = getattr(self, "_record_mutation_latency", None)
+                if callable(latency):
+                    latency(removed.id, started)
                 return removed
         return None
 

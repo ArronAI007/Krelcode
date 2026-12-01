@@ -247,6 +247,7 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory show <id>
 /memory trace <memory-id|candidate-id>
 /memory access
+/memory metrics
 /memory add <text> [--scope user|project|session]
              [--type user|feedback|project|reference]
              [--why <原因>] [--how <应用方式>] [--topic <主题>]
@@ -279,6 +280,11 @@ Memory `AssetEnvelope.sensitivity` 现在参与真实召回过滤。无显式
 Agent Definition 可用 `memory-read`、`memory-scopes`、`memory-types`、
 `memory-sensitivities`、`memory-ids` 声明更窄的读取范围。子代理 grant 必须被父级
 包含，不能扩大 scope、type、sensitivity 或 ID 集合。
+
+Memory 变更事件携带 `index_latency_ms`：从权威 JSONL 变更开始，到元数据索引与
+Markdown 视图完成刷新为止。撤权、删除和隔离使用同一指标作为传播延迟。
+`/memory metrics` 从 lineage 汇总 write-index 与 revoke/delete visibility 的
+样本数、P50、P95、P99 与 max；召回评测报告同时提供 P50/P95/P99/max 延迟。
 
 `add` 默认写入 `project`、语义类型 `reference`。ID 可填写完整值或唯一后缀；`show`、`pin`、`unpin`、
 `forget` 和 `remove` 都支持唯一后缀。`search` 只检索已审核的 MemoryEntry，不搜索待审核

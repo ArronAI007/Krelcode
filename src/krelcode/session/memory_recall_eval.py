@@ -85,6 +85,10 @@ class MemoryRecallEvaluationReport:
     stale_hit_rate: float
     mean_reciprocal_rank: float
     average_latency_ms: float
+    p50_latency_ms: float
+    p95_latency_ms: float
+    p99_latency_ms: float
+    max_latency_ms: float
     average_token_estimate: float
 
     def to_dict(self) -> dict[str, object]:
@@ -97,6 +101,10 @@ class MemoryRecallEvaluationReport:
             "stale_hit_rate": self.stale_hit_rate,
             "mean_reciprocal_rank": self.mean_reciprocal_rank,
             "average_latency_ms": self.average_latency_ms,
+            "p50_latency_ms": self.p50_latency_ms,
+            "p95_latency_ms": self.p95_latency_ms,
+            "p99_latency_ms": self.p99_latency_ms,
+            "max_latency_ms": self.max_latency_ms,
             "average_token_estimate": self.average_token_estimate,
         }
 
@@ -286,6 +294,7 @@ def evaluate_memory_recall(
         ))
     count = len(results)
     returned_total = sum(len(item.returned_ids) for item in results)
+    latencies = tuple(item.latency_ms for item in results)
     return MemoryRecallEvaluationReport(
         suite_version=version,
         cases=tuple(results),
@@ -303,8 +312,12 @@ def evaluate_memory_recall(
             sum(item.reciprocal_rank for item in results) / count
             if count else 0.0),
         average_latency_ms=(
-            sum(item.latency_ms for item in results) / count
+            sum(latencies) / count
             if count else 0.0),
+        p50_latency_ms=_percentile(latencies, 0.50),
+        p95_latency_ms=_percentile(latencies, 0.95),
+        p99_latency_ms=_percentile(latencies, 0.99),
+        max_latency_ms=max(latencies, default=0.0),
         average_token_estimate=(
             sum(item.token_estimate for item in results) / count
             if count else 0.0),
@@ -338,6 +351,8 @@ def recommend_memory_retrieval(
             "precision": report.precision,
             "contamination_rate": report.contamination_rate,
             "average_latency_ms": report.average_latency_ms,
+            "p95_latency_ms": report.p95_latency_ms,
+            "p99_latency_ms": report.p99_latency_ms,
         },
     )
 
@@ -356,6 +371,20 @@ def _strings(value: object) -> tuple[str, ...]:
 
 def _token_estimate(text: str) -> int:
     return max(1, (len(str(text or "")) + 3) // 4)
+
+
+def _percentile(values: Sequence[float], percent: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(max(0.0, float(item)) for item in values)
+    index = max(
+        0,
+        min(
+            len(ordered) - 1,
+            int(round((len(ordered) - 1) * percent)),
+        ),
+    )
+    return round(ordered[index], 3)
 
 
 __all__ = [
