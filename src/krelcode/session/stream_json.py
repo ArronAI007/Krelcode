@@ -66,6 +66,7 @@ from ..contracts.application import ApplicationRequest, ApplicationRequestFactor
 from ..contracts.agent import AgentContract
 from ..contracts.semantic_events import EventVisibility
 from .stream_json_contracts import parse_contracts
+from .stream_json_memory import memory_event_payload
 from .stream_json_runtime import compaction_rehydrated_payload, compaction_validated_payload, context_manifest_payload, extended_runtime_payload, job_payload, middleware_payload, recovery_payload
 from .stream_json_schema import (
     STREAM_JSON_PROTOCOL_NAME as PROTOCOL_NAME,
@@ -314,18 +315,15 @@ class StreamJsonEncoder:
                 "items": list(event.items),
                 "reason": event.reason,
             }
-        elif isinstance(event, MemoryLoaded):
-            payload = {
-                "type": "memory",
-                "subtype": "loaded",
-                "event": "memory_loaded",
-                "entry_ids": list(event.entry_ids),
-                "scope_counts": dict(event.scope_counts),
-                "tokens": event.tokens,
-                "source": event.source,
-                "request_hash": event.request_hash,
-                "principal_id": event.principal_id,
-            }
+        elif isinstance(event, (
+            MemoryLoaded,
+            MemoryCandidateObserved,
+            MemoryWritten,
+            MemoryGovernanceChanged,
+        )):
+            memory_payload = memory_event_payload(event)
+            assert memory_payload is not None
+            payload = memory_payload
         elif isinstance(event, KnowledgeLoaded):
             payload = {
                 "type": "knowledge",
@@ -336,52 +334,6 @@ class StreamJsonEncoder:
                 "sources": list(event.sources),
                 "scope_counts": dict(event.scope_counts),
                 "tokens": event.tokens,
-            }
-        elif isinstance(event, MemoryCandidateObserved):
-            payload = {
-                "type": "memory",
-                "subtype": "candidate",
-                "event": "memory_candidate",
-                "candidate_id": event.candidate_id,
-                "status": event.status,
-                "trigger": event.trigger,
-                "confidence": event.confidence,
-                "conflict_count": event.conflict_count,
-                "digest": event.digest,
-            }
-        elif isinstance(event, MemoryWritten):
-            payload = {
-                "type": "memory",
-                "subtype": "written",
-                "event": "memory_written",
-                "memory_id": event.memory_id,
-                "action": event.action,
-                "scope": event.scope,
-                "kind": event.kind,
-                "tokens": event.tokens,
-                "source": event.source,
-                "candidate_id": event.candidate_id,
-                "previous_memory_id": event.previous_memory_id,
-                "reason": event.reason,
-                "index_latency_ms": event.index_latency_ms,
-            }
-        elif isinstance(event, MemoryGovernanceChanged):
-            payload = {
-                "type": "memory",
-                "subtype": "governance_changed",
-                "event": "memory_governance_changed",
-                "memory_id": event.memory_id,
-                "action": event.action,
-                "scope": event.scope,
-                "kind": event.kind,
-                "previous_revision": event.previous_revision,
-                "revision": event.revision,
-                "tombstone_ids": list(event.tombstone_ids),
-                "affected_ids": list(event.affected_ids),
-                "reason": event.reason,
-                "policy_version": event.policy_version,
-                "operator": event.operator,
-                "index_latency_ms": event.index_latency_ms,
             }
         elif isinstance(event, CompactCheckpointCreated):
             payload = {

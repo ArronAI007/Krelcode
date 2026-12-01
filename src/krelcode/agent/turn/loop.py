@@ -87,7 +87,7 @@ from krelcode.agent.turn.runtime_ports import (
 from krelcode.agent.turn.runtime_state import AgentRuntimeState, RuntimeStateHost
 from krelcode.agent.turn.runtime_composition import build_agent_services
 from krelcode.agent.turn.runtime_services import MediaMemoryServicePort
-from krelcode.agent.turn.media_turn import ingest_user_images
+from krelcode.agent.turn.media_turn import ingest_user_images_for_turn
 from krelcode.agent.context.working_context import WorkingContextSnapshot, WorkingContextStore
 from krelcode.agent.context.working_context_source import WorkingContextSource
 from krelcode.agent.turn.workflows import TaskWorkflowSelection, select_task_workflow
@@ -467,17 +467,8 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         # Multimodal preparation is part of the normal turn lifecycle.  Emit
         # the same running/waiting states before it so images do not appear
         # idle while media indexing runs ahead of the first model request.
-        media_error = await ingest_user_images(
-            self.dependencies.media_memory,
-            images or (),
-            user_input=user_input,
-            task_id=self.current_task_id,
-            turn_id=self._current_turn_id,
-            tool_context=self._turn_tool_context,
-        )
-        if media_error:
-            await self._emit(ErrorOccurred(
-                media_error, "media_memory.ingest_user_image"))
+        await ingest_user_images_for_turn(
+            self, user_input, images or ())
 
         from krelcode.agent.turn.loop_runner import TurnLoopRunner
         return await TurnLoopRunner(

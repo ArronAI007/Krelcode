@@ -3,13 +3,26 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Sequence
+from typing import Awaitable, Protocol, Sequence
 
+from krelcode.agent.turn.dependencies import AgentDependencies
+from krelcode.core.events import AgentEvent, ErrorOccurred
 from krelcode.contracts.tool import ToolResult
 from krelcode.core.messages import ImageRef, ToolCall
 from krelcode.contracts.tool import ToolContext
 
 from .runtime_services import MediaMemoryServicePort
+
+
+class UserImageTurnHost(Protocol):
+    dependencies: AgentDependencies
+    _current_turn_id: str
+    _turn_tool_context: ToolContext
+
+    def _emit(self, event: AgentEvent) -> Awaitable[None]: ...
+
+    @property
+    def current_task_id(self) -> str: ...
 
 
 async def ingest_user_images(
@@ -39,6 +52,24 @@ async def ingest_user_images(
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"
     return ""
+
+
+async def ingest_user_images_for_turn(
+    host: UserImageTurnHost,
+    user_input: str,
+    images: Sequence[ImageRef],
+) -> None:
+    error = await ingest_user_images(
+        host.dependencies.media_memory,
+        images,
+        user_input=user_input,
+        task_id=host.current_task_id,
+        turn_id=host._current_turn_id,
+        tool_context=host._turn_tool_context,
+    )
+    if error:
+        await host._emit(ErrorOccurred(
+            error, "media_memory.ingest_user_image"))
 
 
 async def ingest_tool_media(
@@ -71,4 +102,8 @@ async def ingest_tool_media(
     return ""
 
 
-__all__ = ["ingest_tool_media", "ingest_user_images"]
+__all__ = [
+    "ingest_tool_media",
+    "ingest_user_images",
+    "ingest_user_images_for_turn",
+]

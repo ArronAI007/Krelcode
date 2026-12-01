@@ -9,7 +9,7 @@ microcompaction, structured compaction and cache-ledger bookkeeping.  The
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Callable, List, Mapping, Optional, Sequence, cast
 
 from krelcode.core.context_usage import ContextUsageSnapshot
@@ -20,8 +20,9 @@ from krelcode.core.events import (
     ContextDropped,
     ContextMicrocompacted,
     KnowledgeLoaded,
-    MemoryLoaded,
 )
+from krelcode.agent.turn.context_memory_events import emit_memory_loaded, runtime_memory_access
+from krelcode.agent.turn.context_turn_request import ContextTurnRequest
 from krelcode.core.messages import Message, sanitize_history
 from krelcode.llm.base import PreparedLLMRequest, ToolSpec, supports_keyword_argument
 from krelcode.agent.context.attachments import (
@@ -76,16 +77,6 @@ from krelcode.agent.context.tool_microcompact import MicrocompactReport
 from krelcode.safety.contract import build_mode_permission_contract
 
 INTERRUPTED_NOTE = "[已被用户中止]"
-
-
-@dataclass(frozen=True)
-class ContextTurnRequest:
-    """One fully budgeted provider request ready for the model executor."""
-
-    messages: List[Message]
-    context_assembly: ContextAssembly
-    snapshot: ContextUsageSnapshot
-    prepared: Optional[PreparedLLMRequest]
 
 
 class ContextTurnCoordinator:
@@ -581,11 +572,7 @@ class ContextTurnCoordinator:
             project_id=str(deps.workspace_root),
             session_id=deps.tool_context.runtime.session_id or "",
             task_id=deps.tool_context.runtime.turn_id or "",
-            memory_access=(
-                deps.tool_context.runtime.capability_grant.memory_access
-                if deps.tool_context.runtime.capability_grant is not None
-                else None
-            ),
+            memory_access=runtime_memory_access(deps.tool_context.runtime),
         )
         reminder_selection = self.select_turn_reminders()
         prompt_plan = await deps.prompt_assembler.assemble(
@@ -775,23 +762,17 @@ class ContextTurnCoordinator:
                 items=tuple(context_snapshot.dropped_items),
                 reason="budget",
             ))
-        memory_ids, memory_scopes, memory_tokens = memory_selection(
-            context_assembly)
-        if memory_ids or memory_scopes or memory_tokens:
-            await host._emit(MemoryLoaded(
-                entry_ids=memory_ids,
-                scope_counts=tuple(sorted(memory_scopes.items())),
-                tokens=memory_tokens,
-                request_hash=(
-                    context_snapshot.request_digest
-                    or context_snapshot.full_hash),
-                principal_id=str(
-                    getattr(
-                        self.dependencies.tool_context.principal,
-                        "subject",
-                        "",
-                    ) or ""),
-            ))
+        await emit_memory_loaded(
+            host,
+            context_assembly=context_assembly,
+            context_snapshot=context_snapshot,
+            principal_id=str(
+                getattr(
+                    self.dependencies.tool_context.principal,
+                    "subject",
+                    "",
+                ) or ""),
+        )
         document_ids, chunk_ids, knowledge_sources, knowledge_scopes, knowledge_tokens = (
             knowledge_selection(context_assembly)
         )

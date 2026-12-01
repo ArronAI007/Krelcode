@@ -61,7 +61,6 @@ from .memory_models import (
     memory_asset_allowed,
     validate_memory_structure,
 )
-from .memory_lifecycle_contract import lifecycle_readable
 from ..contracts.asset import AssetSensitivity
 from ..contracts.memory_governance import MemoryAccessGrant
 from .memory_utils import (
@@ -392,7 +391,11 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 for index, entry in enumerate(self._load_scope(scope)):
                     if (
                         not include_inactive
-                        and not lifecycle_readable(entry.lifecycle_status)
+                        and StateObjectStatus(entry.lifecycle_status) in {
+                            StateObjectStatus.SUPERSEDED,
+                            StateObjectStatus.READ_BLOCKED,
+                            StateObjectStatus.DELETED,
+                        }
                     ):
                         continue
                     ordered.append((
