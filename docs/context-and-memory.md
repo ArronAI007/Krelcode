@@ -73,7 +73,11 @@ Knowledge 与 Memory 分开治理：
   scope、标题与路径匹配、代码块匹配及提示注入风险；命中保留逐项 feature breakdown。
 - 影响分析类请求可按需调用只读 `code_impact`：Python AST 或 JS/TS
   tree-sitter/regex 增量抽取模块、符号、导入、引用和测试关系，配置 LSP 时再为目标
-  符号补查引用。普通知识查询不会构建或遍历代码图。
+  符号补查引用。结果保留完整关系路径及每条边的文件、行号和 digest。普通知识查询
+  不会构建或遍历代码图。
+- 代码图可在 `.krelcode/semantics/visibility.json` 配置路径与 principal 可见性；
+  过滤发生在目标选择和关系遍历之前。`code_impact` 支持 `status` 和 `rollback`
+  查看或切换已持久化的当前/上一代图。
 - `knowledge.ab_eval.evaluate_knowledge_ab` 提供 coding-agent A/B：无检索基线对比
   混合召回，报告任务成功率、来源文件召回、改对文件比例、错误修改率、工具调用、
   Token 以及 P95/P99 延迟。

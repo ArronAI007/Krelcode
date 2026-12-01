@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from typing import Mapping, cast
 
 from krelcode.contracts.json import JsonObject
 from krelcode.contracts.state_objects import (
+    ProjectSemanticRelation,
     SemanticEntityType,
     SemanticRelationType,
 )
 from krelcode.contracts.tool import ToolContext
 from krelcode.tools.code_graph import (
     CodeGraphIndex,
-    CodeImpactTool,
     impacted_entities,
+)
+from krelcode.tools.code_impact_tool import CodeImpactTool
+from krelcode.tools.code_graph_policy import (
+    CodeGraphPathRule,
+    CodeGraphVisibilityPolicy,
+    filter_code_graph,
 )
 
 
@@ -102,6 +109,12 @@ def test_impact_analysis_reaches_importers_from_syntax_only(tmp_path: Path) -> N
 
     assert "src/service.py" in paths
     assert "tests/test_service.py" in paths
+    service = next(
+        record for record in impact
+        if record.entity.source == "src/service.py")
+    assert service.path
+    assert all(step.evidence_source for step in service.path)
+    assert all(step.evidence_digest for step in service.path)
 
 
 def test_javascript_import_and_symbol_edges_use_available_parser(
@@ -183,3 +196,144 @@ def test_code_impact_tool_uses_lsp_only_for_explicit_target(
         for item in impacted
         if isinstance(item, dict)
     )
+    lsp_record = next(
+        item for item in impacted
+        if isinstance(item, dict)
+        and item.get("relation_type") == "lsp_reference"
+    )
+    path = lsp_record["path"]
+    assert isinstance(path, list)
+    first_step = cast(JsonObject, path[0])
+    assert first_step["evidence_source"] == "src/lsp_consumer.py"
+
+
+def test_visibility_filters_nodes_and_edges_before_traversal(
+    tmp_path: Path,
+) -> None:
+    _write_fixture(tmp_path)
+    secret = tmp_path / "src" / "secret.py"
+    secret.write_text(
+        "from .util import helper\n\n"
+        "def secret_consumer():\n"
+        "    return helper()\n",
+        encoding="utf-8",
+    )
+    snapshot = CodeGraphIndex().build(tmp_path)
+    policy = CodeGraphVisibilityPolicy(
+        rules=(CodeGraphPathRule("src/secret.py", allow=False),),
+    )
+
+    filtered = filter_code_graph(snapshot, policy, principal="local")
+    target = next(
+        entity for entity in filtered.entities
+        if entity.source == "src/util.py"
+        and SemanticEntityType(entity.entity_type).value == "module"
+    )
+    records = impacted_entities(
+        filtered, (target.entity_id,), max_depth=3)
+
+    assert all(
+        entity.source != "src/secret.py"
+        for entity in filtered.entities
+    )
+    assert all(
+        record.entity.source != "src/secret.py"
+        for record in records
+    )
+
+
+def test_principal_restricted_path_is_hidden_from_other_principals(
+    tmp_path: Path,
+) -> None:
+    _write_fixture(tmp_path)
+    private = tmp_path / "private"
+    private.mkdir()
+    caller = private / "caller.py"
+    caller.write_text(
+        "from src.util import helper\n\n"
+        "def private_consumer():\n"
+        "    return helper()\n",
+        encoding="utf-8",
+    )
+    snapshot = CodeGraphIndex().build(tmp_path)
+    policy = CodeGraphVisibilityPolicy(
+        rules=(CodeGraphPathRule(
+            "private/**", allow=True, principals=("alice",)),),
+    )
+
+    assert any(
+        entity.source == "private/caller.py"
+        for entity in filter_code_graph(
+            snapshot, policy, principal="alice").entities
+    )
+    assert not any(
+        entity.source == "private/caller.py"
+        for entity in filter_code_graph(
+            snapshot, policy, principal="bob").entities
+    )
+
+
+def test_edge_evidence_path_can_be_filtered_independently(
+    tmp_path: Path,
+) -> None:
+    _write_fixture(tmp_path)
+    snapshot = CodeGraphIndex().build(tmp_path)
+    visible = tuple(
+        entity for entity in snapshot.entities
+        if entity.entity_type is not SemanticEntityType.DEPENDENCY
+    )[:2]
+    edge = ProjectSemanticRelation(
+        relation_id="edge:private",
+        relation_type=SemanticRelationType.REFERENCES,
+        source_entity_id=visible[0].entity_id,
+        target_entity_id=visible[1].entity_id,
+        source="private/edge.py",
+        metadata={"path": "private/edge.py", "line": 7},
+    )
+    snapshot = replace(
+        snapshot,
+        relations=snapshot.relations + (edge,),
+    )
+    policy = CodeGraphVisibilityPolicy(
+        rules=(CodeGraphPathRule("private/**", allow=False),),
+    )
+
+    filtered = filter_code_graph(snapshot, policy, principal="local")
+
+    assert any(
+        entity.entity_id == visible[0].entity_id
+        for entity in filtered.entities
+    )
+    assert all(
+        relation.relation_id != "edge:private"
+        for relation in filtered.relations
+    )
+
+
+def test_code_graph_rolls_back_to_previous_generation(
+    tmp_path: Path,
+) -> None:
+    _write_fixture(tmp_path)
+    index = CodeGraphIndex()
+    first = index.build(tmp_path)
+    assert first.generation == 1
+
+    (tmp_path / "src" / "service.py").write_text(
+        "from .util import helper\n\n"
+        "def run():\n"
+        "    value = helper()\n"
+        "    return value\n",
+        encoding="utf-8",
+    )
+    second = index.build(tmp_path)
+    assert second.generation == 2
+    assert second.previous_generation == 1
+
+    rolled_back = index.rollback(tmp_path)
+    assert rolled_back.generation == 1
+    assert rolled_back.graph_digest == first.graph_digest
+    assert index.analyze(tmp_path).generation == 1
+
+    reloaded = CodeGraphIndex()
+    assert reloaded.load(tmp_path).generation == 1
+    assert reloaded.rollback(tmp_path).generation == 2

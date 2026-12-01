@@ -35,6 +35,19 @@ JS_SYMBOL_RE = re.compile(
 
 
 @dataclass(frozen=True)
+class CodeGraphImport:
+    target: str
+    line: int
+
+
+@dataclass(frozen=True)
+class CodeGraphReference:
+    source_id: str
+    name: str
+    line: int
+
+
+@dataclass(frozen=True)
 class CodeGraphFile:
     relative_path: str
     fingerprint: IndexFingerprint
@@ -42,8 +55,8 @@ class CodeGraphFile:
     module: ProjectSemanticEntity
     entities: tuple[ProjectSemanticEntity, ...]
     relations: tuple[ProjectSemanticRelation, ...]
-    imports: tuple[str, ...]
-    references: tuple[tuple[str, str], ...]
+    imports: tuple[CodeGraphImport, ...]
+    references: tuple[CodeGraphReference, ...]
 
 
 def parse_code_file(
@@ -97,8 +110,8 @@ def _python_graph(
 ) -> tuple[
     tuple[ProjectSemanticEntity, ...],
     tuple[ProjectSemanticRelation, ...],
-    tuple[str, ...],
-    tuple[tuple[str, str], ...],
+    tuple[CodeGraphImport, ...],
+    tuple[CodeGraphReference, ...],
 ]:
     try:
         tree = ast.parse(source)
@@ -106,17 +119,24 @@ def _python_graph(
         return (), (), (), ()
     entities: list[ProjectSemanticEntity] = []
     relations: dict[str, ProjectSemanticRelation] = {}
-    imports: set[str] = set()
-    references: list[tuple[str, str]] = []
+    imports: dict[str, CodeGraphImport] = {}
+    references: list[CodeGraphReference] = []
     current_module = str(module.metadata.get("module_name") or "")
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            imports.update(alias.name for alias in node.names)
+            for alias in node.names:
+                imports.setdefault(alias.name, CodeGraphImport(
+                    target=alias.name,
+                    line=max(1, int(getattr(node, "lineno", 1))),
+                ))
         elif isinstance(node, ast.ImportFrom):
             base = python_import_module(
                 current_module, node.module or "", node.level)
             if base:
-                imports.add(base)
+                imports.setdefault(base, CodeGraphImport(
+                    target=base,
+                    line=max(1, int(getattr(node, "lineno", 1))),
+                ))
 
     def visit(
         body: Sequence[ast.stmt],
@@ -159,13 +179,21 @@ def _python_graph(
                     parent_id,
                     entity.entity_id,
                     SemanticRelationType.CONTAINS,
+                    source_path=relative_path,
+                    line=node.lineno,
+                    digest=digest,
+                    backend="python-ast",
                 )
                 for child in ast.walk(node):
                     if (
                         isinstance(child, ast.Name)
                         and isinstance(child.ctx, ast.Load)
                     ):
-                        references.append((entity.entity_id, child.id))
+                        references.append(CodeGraphReference(
+                            source_id=entity.entity_id,
+                            name=child.id,
+                            line=max(1, int(getattr(child, "lineno", node.lineno))),
+                        ))
                 if isinstance(node, ast.ClassDef):
                     visit(
                         node.body,
@@ -177,7 +205,7 @@ def _python_graph(
     return (
         tuple(entities),
         tuple(relations.values()),
-        tuple(sorted(imports)),
+        tuple(sorted(imports.values(), key=lambda item: (item.line, item.target))),
         tuple(references),
     )
 
@@ -191,8 +219,8 @@ def _javascript_graph(
 ) -> tuple[
     tuple[ProjectSemanticEntity, ...],
     tuple[ProjectSemanticRelation, ...],
-    tuple[str, ...],
-    tuple[tuple[str, str], ...],
+    tuple[CodeGraphImport, ...],
+    tuple[CodeGraphReference, ...],
 ]:
     from .symbols import parse_symbols
 
@@ -235,15 +263,26 @@ def _javascript_graph(
             module.entity_id,
             entity.entity_id,
             SemanticRelationType.CONTAINS,
+            source_path=relative_path,
+            line=line,
+            digest=digest,
+            backend="javascript-parser",
         )
-    imports = {
-        _resolve_javascript_import(relative_path, next(
-            value for value in match.groups() if value))
+    imports = tuple(
+        CodeGraphImport(
+            target=_resolve_javascript_import(relative_path, next(
+                value for value in match.groups() if value)),
+            line=source.count("\n", 0, match.start()) + 1,
+        )
         for match in JS_IMPORT_RE.finditer(source)
-    }
+    )
     identifiers = set(re.findall(r"\b[A-Za-z_$][\w$]*\b", source))
     references = tuple(
-        (entity.entity_id, identifier)
+        CodeGraphReference(
+            source_id=entity.entity_id,
+            name=identifier,
+            line=max(1, source[:source.find(identifier)].count("\n") + 1),
+        )
         for entity in entities
         for identifier in identifiers
         if identifier != entity.name
@@ -251,7 +290,7 @@ def _javascript_graph(
     return (
         tuple(entities),
         tuple(relations.values()),
-        tuple(sorted(imports)),
+        imports,
         references,
     )
 
@@ -268,6 +307,10 @@ def add_graph_relation(
     relation_type: SemanticRelationType,
     *,
     confidence: float = 1.0,
+    source_path: str = "",
+    line: int = 0,
+    digest: str = "",
+    backend: str = "",
 ) -> None:
     relation_id = code_entity_id(
         "relation", source_id, relation_type.value, target_id)
@@ -277,7 +320,13 @@ def add_graph_relation(
         source_entity_id=source_id,
         target_entity_id=target_id,
         confidence=confidence,
-        source="code_graph",
+        source=source_path or "code_graph",
+        digest=digest,
+        metadata={
+            "path": source_path,
+            "line": max(0, int(line)),
+            "backend": backend or "code_graph",
+        },
     ))
 
 
@@ -350,6 +399,8 @@ def _python_node_kind(
 
 __all__ = [
     "CodeGraphFile",
+    "CodeGraphImport",
+    "CodeGraphReference",
     "JS_EXTENSIONS",
     "PY_EXTENSIONS",
     "add_graph_relation",

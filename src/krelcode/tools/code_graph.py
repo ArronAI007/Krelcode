@@ -8,16 +8,14 @@ are only requested for an explicit impact-analysis target.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
+import json
 import threading
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Mapping, Protocol, Sequence, cast
-from urllib.parse import unquote, urlparse
+from typing import Mapping, Sequence
 
-from ..contracts.json import JsonObject, ToolExecutionData, ensure_json_object
 from ..contracts.state_objects import (
     ProjectSemanticEntity,
     ProjectSemanticRelation,
@@ -25,14 +23,11 @@ from ..contracts.state_objects import (
     SemanticRelationType,
     StateScope,
 )
-from ..contracts.tool import ToolContext, ToolResult, ToolTier
+from ..core.durable_files import atomic_write_text
 from .paths import (
-    PathOutsideWorkspaceError,
     read_text_file_with_snapshot,
-    resolve_in_workspace,
     safe_file_in_workspace,
 )
-from .prompt import ToolPromptExample
 from .repo_index import IndexFingerprint, iter_source_files
 from .code_graph_parsing import (
     CodeGraphFile,
@@ -42,6 +37,8 @@ from .code_graph_parsing import (
     parse_code_file,
     without_source_suffix as _without_source_suffix,
 )
+
+code_entity_id = _entity_id
 
 
 @dataclass(frozen=True)
@@ -53,6 +50,8 @@ class CodeGraphSnapshot:
     reused_files: int
     removed_files: int
     graph_digest: str
+    generation: int = 0
+    previous_generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -61,233 +60,49 @@ class ImpactRecord:
     depth: int
     relation_type: str
     via_entity_id: str
+    path: tuple["ImpactPathStep", ...] = ()
 
 
-class LSPManagerPort(Protocol):
-    enabled: bool
+@dataclass(frozen=True)
+class ImpactPathStep:
+    relation_id: str
+    relation_type: str
+    source_entity_id: str
+    target_entity_id: str
+    evidence_source: str
+    evidence_line: int
+    evidence_digest: str
+    confidence: float
 
-    def server_for_path(self, path: str | Path) -> object | None: ...
-
-    async def request_for_file(
-        self,
-        path: str | Path,
-        method: str,
-        params: Mapping[str, object],
-        *,
-        environment_id: str = "",
-        workspace_root: str | Path | None = None,
-    ) -> tuple[object, object, str, object]: ...
-
-
-class CodeImpactTool:
-    name = "code_impact"
-    tool_tier = ToolTier.DISCOVERABLE
-    read_only = True
-    description = (
-        "Analyze change impact through an incremental AST/tree-sitter code graph; "
-        "optionally enrich the target with LSP references."
-    )
-    prompt = """\
-Use code_impact only for explicit change-impact, dependency, caller, ownership or
-test-coverage questions. Supply a workspace path and optional symbol. The tool
-combines deterministic AST/tree-sitter relations; LSP references are queried
-only for this impact-analysis request. Treat graph edges as discovery evidence,
-then read affected code and tests before editing.
-"""
-    when_to_use = (
-        "The user asks what a file or symbol change may affect.",
-        "Incoming dependencies, callers, or likely verification tests are needed.",
-    )
-    when_not_to_use = (
-        "The user only needs an ordinary lookup or the impact target is unknown.",
-        "The relevant file and tests are already known and can be read directly.",
-    )
-    parameters: JsonObject = {
-        "type": "object",
-        "properties": {
-            "path": {
-                "type": "string",
-                "description": "Workspace-relative changed file or directory.",
-            },
-            "symbol": {
-                "type": "string",
-                "description": "Optional symbol name within the selected path.",
-            },
-            "max_depth": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 5,
-                "default": 3,
-            },
-        },
-        "additionalProperties": False,
-    }
-    prompt_examples = (
-        ToolPromptExample(
-            title="Trace callers before changing a shared symbol",
-            input={
-                "path": "src/service.py",
-                "symbol": "handle_request",
-                "max_depth": 2,
-            },
-            description=(
-                "Find importing modules and likely verification tests before "
-                "changing the selected implementation."
-            ),
-        ),
-    )
-    prompt_version = "1"
-
-    def __init__(self, lsp_manager: object | None = None) -> None:
-        self.index = CodeGraphIndex()
-        self.lsp_manager = lsp_manager
-
-    async def execute(
-        self,
-        args: JsonObject,
-        ctx: ToolContext,
-    ) -> ToolResult:
-        try:
-            raw_path = str(args.get("path") or ".").strip()
-            path = resolve_in_workspace(ctx, raw_path)
-        except (PathOutsideWorkspaceError, ValueError) as exc:
-            return ToolResult(content=str(exc), is_error=True)
-        root = ctx.workspace_root.resolve()
-        snapshot = await asyncio.to_thread(self.index.build, root)
-        targets, error = _impact_targets(snapshot, root, path, str(
-            args.get("symbol") or "").strip())
-        if error:
-            return ToolResult(content=error, is_error=True)
-        max_depth = max(1, min(
-            5,
-            int(str(args.get("max_depth") or 3)),
-        ))
-        impacted = impacted_entities(
-            snapshot, tuple(item.entity_id for item in targets),
-            max_depth=max_depth)
-        lsp_records = await self._lsp_impact(
-            snapshot, targets, ctx, max_depth=max_depth)
-        merged = [
-            record for record in impacted
-        ] + [
-            record for record in lsp_records
-            if all(
-                prior.entity.entity_id != record.entity.entity_id
-                for prior in impacted
-            )
-        ]
-        lines = [
-            "Code impact graph",
-            f"targets: {', '.join(item.name for item in targets)}",
-            f"files: parsed={snapshot.parsed_files} "
-            f"reused={snapshot.reused_files} removed={snapshot.removed_files}",
-            f"affected: {len(merged)}",
-        ]
-        for record in merged:
-            entity = record.entity
-            location = _entity_location(entity)
-            lines.append(
-                f"- {SemanticEntityType(entity.entity_type).value} {entity.name}"
-                f"{(' ' + location) if location else ''}"
-                f" · depth {record.depth} · {record.relation_type}")
-        if not merged:
-            lines.append("- no deterministic incoming impact edges found")
-        data = {
-            "targets": [
-                item.to_dict() for item in targets
-            ],
-            "impacted": [
-                {
-                    "entity": record.entity.to_dict(),
-                    "depth": record.depth,
-                    "relation_type": record.relation_type,
-                    "via_entity_id": record.via_entity_id,
-                }
-                for record in merged
-            ],
-            "incremental": {
-                "parsed_files": snapshot.parsed_files,
-                "reused_files": snapshot.reused_files,
-                "removed_files": snapshot.removed_files,
-            },
-            "graph_digest": snapshot.graph_digest,
-            "lsp_enriched": bool(lsp_records),
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "relation_id": self.relation_id,
+            "relation_type": self.relation_type,
+            "source_entity_id": self.source_entity_id,
+            "target_entity_id": self.target_entity_id,
+            "evidence_source": self.evidence_source,
+            "evidence_line": self.evidence_line,
+            "evidence_digest": self.evidence_digest,
+            "confidence": self.confidence,
         }
-        return ToolResult(
-            content="\n".join(lines),
-            data=cast(ToolExecutionData, ensure_json_object(
-                data, path="code_impact.data")),
-        )
-
-    async def _lsp_impact(
-        self,
-        snapshot: CodeGraphSnapshot,
-        targets: Sequence[ProjectSemanticEntity],
-        ctx: ToolContext,
-        *,
-        max_depth: int,
-    ) -> tuple[ImpactRecord, ...]:
-        manager = cast(LSPManagerPort | None, self.lsp_manager)
-        if manager is None or not manager.enabled:
-            return ()
-        entity_by_id = {
-            entity.entity_id: entity for entity in snapshot.entities
-        }
-        records: dict[str, ImpactRecord] = {}
-        for target in targets:
-            line = _metadata_int(target.metadata.get("line"))
-            character = _metadata_int(target.metadata.get("character"))
-            source = str(target.source or "")
-            if not line or not source:
-                continue
-            path = (ctx.workspace_root / source).resolve()
-            if manager.server_for_path(path) is None:
-                continue
-            try:
-                result, _, _, _ = await manager.request_for_file(
-                    path,
-                    "textDocument/references",
-                    {
-                        "position": {
-                            "line": max(0, line - 1),
-                            "character": max(0, character - 1),
-                        },
-                        "context": {"includeDeclaration": False},
-                    },
-                    environment_id=ctx.environment_id,
-                    workspace_root=ctx.workspace_root,
-                )
-            except Exception:
-                continue
-            for relative in _lsp_reference_paths(result, ctx.workspace_root):
-                module_id = next((
-                    entity.entity_id
-                    for entity in snapshot.entities
-                    if (
-                        entity.entity_type is SemanticEntityType.MODULE
-                        and entity.source == relative
-                    )
-                ), "")
-                entity = entity_by_id.get(module_id)
-                if entity is None:
-                    continue
-                records.setdefault(entity.entity_id, ImpactRecord(
-                    entity=entity,
-                    depth=min(1, max_depth),
-                    relation_type="lsp_reference",
-                    via_entity_id=target.entity_id,
-                ))
-        return tuple(records.values())
 
 
 class CodeGraphIndex:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._files: dict[str, CodeGraphFile] = {}
+        self._active: CodeGraphSnapshot | None = None
+        self._previous: CodeGraphSnapshot | None = None
+        self._state_path: Path | None = None
+        self._status = "empty"
 
     def clear(self) -> None:
         with self._lock:
             self._files.clear()
+            self._active = None
+            self._previous = None
+            self._state_path = None
+            self._status = "empty"
 
     def build(self, workspace_root: Path) -> CodeGraphSnapshot:
         root = workspace_root.resolve()
@@ -295,6 +110,7 @@ class CodeGraphIndex:
         reused = 0
         seen: set[str] = set()
         with self._lock:
+            self._load_if_needed(root)
             for path in iter_source_files(root, root):
                 try:
                     resolved = path.resolve(strict=True)
@@ -330,7 +146,7 @@ class CodeGraphIndex:
             for relative in removed:
                 self._files.pop(relative, None)
             snapshot = self._link_files(root)
-            return CodeGraphSnapshot(
+            prepared = CodeGraphSnapshot(
                 files=snapshot.files,
                 entities=snapshot.entities,
                 relations=snapshot.relations,
@@ -339,6 +155,110 @@ class CodeGraphIndex:
                 removed_files=len(removed),
                 graph_digest=snapshot.graph_digest,
             )
+            self._publish(root, prepared)
+            return self._active or prepared
+
+    def analyze(self, workspace_root: Path) -> CodeGraphSnapshot:
+        with self._lock:
+            self._load_if_needed(workspace_root.resolve())
+            if self._status == "rolled_back" and self._active is not None:
+                return self._active
+        return self.build(workspace_root)
+
+    def load(self, workspace_root: Path) -> CodeGraphSnapshot:
+        with self._lock:
+            self._load_if_needed(workspace_root.resolve())
+            if self._active is None:
+                return self.build(workspace_root)
+            return self._active
+
+    def rollback(self, workspace_root: Path) -> CodeGraphSnapshot:
+        with self._lock:
+            self._load_if_needed(workspace_root.resolve())
+            if self._active is None or self._previous is None:
+                raise ValueError("code graph 没有可回滚的上一代")
+            self._active, self._previous = self._previous, self._active
+            self._status = "rolled_back"
+            self._save_state()
+            return self._active
+
+    def state(self) -> dict[str, object]:
+        return {
+            "status": self._status,
+            "active_generation": (
+                self._active.generation if self._active is not None else 0),
+            "previous_generation": (
+                self._previous.generation if self._previous is not None else 0),
+            "state_path": str(self._state_path or ""),
+        }
+
+    def _publish(self, root: Path, candidate: CodeGraphSnapshot) -> None:
+        current = self._active
+        if current is None:
+            active = replace(candidate, generation=1)
+        elif current.graph_digest == candidate.graph_digest:
+            active = replace(
+                candidate,
+                generation=current.generation,
+                previous_generation=current.previous_generation,
+            )
+        else:
+            active = replace(
+                candidate,
+                generation=current.generation + 1,
+                previous_generation=current.generation,
+            )
+            self._previous = current
+        self._active = active
+        self._status = "ready"
+        self._save_state()
+
+    def _load_if_needed(self, root: Path) -> None:
+        state_path = root / ".krelcode" / "semantics" / "code-graph-index.json"
+        if self._state_path == state_path:
+            return
+        self._state_path = state_path
+        self._active = None
+        self._previous = None
+        self._status = "empty"
+        try:
+            raw = json.loads(state_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, json.JSONDecodeError):
+            self._status = "degraded"
+            return
+        if not isinstance(raw, Mapping):
+            self._status = "degraded"
+            return
+        active = raw.get("active")
+        previous = raw.get("previous")
+        self._active = (
+            _snapshot_from_dict(active)
+            if isinstance(active, Mapping) else None)
+        self._previous = (
+            _snapshot_from_dict(previous)
+            if isinstance(previous, Mapping) else None)
+        self._status = str(raw.get("status") or "ready")
+
+    def _save_state(self) -> None:
+        if self._state_path is None:
+            return
+        atomic_write_text(
+            self._state_path,
+            json.dumps({
+                "version": 1,
+                "status": self._status,
+                "active": (
+                    _snapshot_to_dict(self._active)
+                    if self._active is not None else None
+                ),
+                "previous": (
+                    _snapshot_to_dict(self._previous)
+                    if self._previous is not None else None
+                ),
+            }, ensure_ascii=False, sort_keys=True, default=str) + "\n",
+        )
 
     def _link_files(self, root: Path) -> CodeGraphSnapshot:
         files = tuple(sorted(self._files.values(), key=lambda item: item.relative_path))
@@ -388,16 +308,20 @@ class CodeGraphIndex:
         dependency_entities: dict[str, ProjectSemanticEntity] = {}
         for item in files:
             for imported in item.imports:
-                target = _resolve_import(imported, module_index)
+                target = _resolve_import(imported.target, module_index)
                 if target:
                     _add_relation(
                         relations,
                         item.module.entity_id,
                         target,
                         SemanticRelationType.IMPORTS,
+                        source_path=item.relative_path,
+                        line=imported.line,
+                        digest=item.digest,
+                        backend="imports",
                     )
                     continue
-                dependency_name = _dependency_name(imported)
+                dependency_name = _dependency_name(imported.target)
                 if not dependency_name:
                     continue
                 dependency = dependency_entities.get(dependency_name)
@@ -416,19 +340,32 @@ class CodeGraphIndex:
                     item.module.entity_id,
                     dependency.entity_id,
                     SemanticRelationType.DEPENDS_ON,
+                    source_path=item.relative_path,
+                    line=imported.line,
+                    digest=item.digest,
+                    backend="imports",
                 )
         entities.update(dependency_entities)
 
         for item in files:
-            for source_id, name in item.references:
-                target = _resolve_symbol(name, source_id, symbol_index, entities)
-                if target and target != source_id:
+            for reference in item.references:
+                target = _resolve_symbol(
+                    reference.name,
+                    reference.source_id,
+                    symbol_index,
+                    entities,
+                )
+                if target and target != reference.source_id:
                     _add_relation(
                         relations,
-                        source_id,
+                        reference.source_id,
                         target,
                         SemanticRelationType.REFERENCES,
                         confidence=0.8,
+                        source_path=item.relative_path,
+                        line=reference.line,
+                        digest=item.digest,
+                        backend="syntax-reference",
                     )
             for entity in item.entities:
                 if entity.entity_type is not SemanticEntityType.TEST:
@@ -443,6 +380,10 @@ class CodeGraphIndex:
                         target,
                         SemanticRelationType.VERIFIES,
                         confidence=0.6,
+                        source_path=entity.source,
+                        line=_metadata_int(entity.metadata.get("line")),
+                        digest=entity.digest,
+                        backend="test-name",
                     )
 
         ordered_entities = tuple(sorted(
@@ -497,6 +438,9 @@ def impacted_entities(
                     start.add(relation.target_entity_id)
     queue = deque((entity_id, 0) for entity_id in start)
     seen = set(start)
+    paths: dict[str, tuple[ImpactPathStep, ...]] = {
+        entity_id: () for entity_id in start
+    }
     output: list[ImpactRecord] = []
     while queue:
         target_id, depth = queue.popleft()
@@ -510,12 +454,17 @@ def impacted_entities(
             if source is None:
                 continue
             seen.add(source_id)
+            edge_path = paths.get(target_id, ()) + (
+                _impact_path_step(relation),
+            )
+            paths[source_id] = edge_path
             output.append(ImpactRecord(
                 entity=source,
                 depth=depth + 1,
                 relation_type=SemanticRelationType(
                     relation.relation_type).value,
                 via_entity_id=target_id,
+                path=edge_path,
             ))
             queue.append((source_id, depth + 1))
     return tuple(sorted(
@@ -526,6 +475,83 @@ def impacted_entities(
             item.entity.name,
         ),
     ))
+
+
+def _snapshot_to_dict(snapshot: CodeGraphSnapshot) -> dict[str, object]:
+    return {
+        "generation": snapshot.generation,
+        "previous_generation": snapshot.previous_generation,
+        "graph_digest": snapshot.graph_digest,
+        "entities": [item.to_dict() for item in snapshot.entities],
+        "relations": [item.to_dict() for item in snapshot.relations],
+    }
+
+
+def _snapshot_from_dict(raw: Mapping[str, object]) -> CodeGraphSnapshot:
+    entities = tuple(
+        ProjectSemanticEntity(
+            entity_id=str(item.get("entity_id") or ""),
+            entity_type=str(item.get("entity_type") or ""),
+            name=str(item.get("name") or ""),
+            scope=str(item.get("scope") or StateScope.PROJECT.value),
+            tenant_id=str(item.get("tenant_id") or ""),
+            project_id=str(item.get("project_id") or ""),
+            source=str(item.get("source") or ""),
+            version=str(item.get("version") or ""),
+            digest=str(item.get("digest") or ""),
+            status=str(item.get("status") or "active"),
+            metadata=_mapping(item.get("metadata")),
+        )
+        for item in _mappings(raw.get("entities"))
+    )
+    relations = tuple(
+        ProjectSemanticRelation(
+            relation_id=str(item.get("relation_id") or ""),
+            relation_type=str(item.get("relation_type") or ""),
+            source_entity_id=str(item.get("source_entity_id") or ""),
+            target_entity_id=str(item.get("target_entity_id") or ""),
+            confidence=_float(item.get("confidence"), 1.0),
+            source=str(item.get("source") or ""),
+            digest=str(item.get("digest") or ""),
+            metadata=_mapping(item.get("metadata")),
+        )
+        for item in _mappings(raw.get("relations"))
+    )
+    return CodeGraphSnapshot(
+        files=(),
+        entities=entities,
+        relations=relations,
+        parsed_files=0,
+        reused_files=0,
+        removed_files=0,
+        graph_digest=str(raw.get("graph_digest") or ""),
+        generation=max(0, _int(raw.get("generation"))),
+        previous_generation=max(0, _int(raw.get("previous_generation"))),
+    )
+
+
+def _mappings(value: object) -> tuple[Mapping[str, object], ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, Mapping))
+
+
+def _mapping(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _int(value: object) -> int:
+    try:
+        return int(str(value or "0"))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _float(value: object, default: float) -> float:
+    try:
+        return float(str(value))
+    except (TypeError, ValueError):
+        return default
 
 
 def _resolve_import(
@@ -541,6 +567,22 @@ def _resolve_import(
     normalized = value.replace("\\", "/")
     normalized = _without_source_suffix(normalized)
     return module_index.get(normalized, "")
+
+
+def _impact_path_step(
+    relation: ProjectSemanticRelation,
+) -> ImpactPathStep:
+    metadata = relation.metadata
+    return ImpactPathStep(
+        relation_id=relation.relation_id,
+        relation_type=SemanticRelationType(relation.relation_type).value,
+        source_entity_id=relation.source_entity_id,
+        target_entity_id=relation.target_entity_id,
+        evidence_source=str(metadata.get("path") or relation.source or ""),
+        evidence_line=_metadata_int(metadata.get("line")),
+        evidence_digest=relation.digest,
+        confidence=relation.confidence,
+    )
 
 
 def _resolve_symbol(
@@ -563,7 +605,7 @@ def _resolve_symbol(
     return candidates[0].entity_id if len(candidates) == 1 else ""
 
 
-def _impact_targets(
+def impact_targets(
     snapshot: CodeGraphSnapshot,
     root: Path,
     path: Path,
@@ -624,38 +666,12 @@ def _impact_targets(
         return (), f"no code graph target found{suffix}"
     if symbol and len(candidates) > 1:
         locations = ", ".join(
-            _entity_location(entity) for entity in candidates[:8])
+            entity_location(entity) for entity in candidates[:8])
         return (), f"ambiguous symbol {symbol!r}: {locations}"
     return candidates, ""
 
 
-def _lsp_reference_paths(
-    result: object,
-    workspace_root: Path,
-) -> tuple[str, ...]:
-    if not isinstance(result, list):
-        return ()
-    root = workspace_root.resolve()
-    paths: list[str] = []
-    for item in result:
-        if not isinstance(item, Mapping):
-            continue
-        uri = item.get("uri") or item.get("targetUri")
-        if not isinstance(uri, str) or not uri:
-            continue
-        parsed = urlparse(uri)
-        if parsed.scheme not in ("", "file"):
-            continue
-        raw_path = unquote(parsed.path) if parsed.scheme else uri
-        try:
-            relative = Path(raw_path).resolve().relative_to(root).as_posix()
-        except (OSError, ValueError):
-            continue
-        paths.append(relative)
-    return tuple(dict.fromkeys(paths))
-
-
-def _entity_location(entity: ProjectSemanticEntity) -> str:
+def entity_location(entity: ProjectSemanticEntity) -> str:
     path = str(entity.metadata.get("path") or entity.source or "")
     line = _metadata_int(entity.metadata.get("line"))
     return f"{path}:{line}" if path and line else path
@@ -671,9 +687,12 @@ def _metadata_int(value: object) -> int:
 __all__ = [
     "CodeGraphFile",
     "CodeGraphIndex",
-    "CodeImpactTool",
     "CodeGraphSnapshot",
+    "ImpactPathStep",
     "ImpactRecord",
+    "code_entity_id",
+    "entity_location",
+    "impact_targets",
     "impacted_entities",
     "parse_code_file",
 ]
