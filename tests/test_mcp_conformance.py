@@ -6,6 +6,10 @@ import asyncio
 import sys
 from pathlib import Path
 
+from krelcode.contracts.mcp_context import (
+    MCPDiscoverySnapshot,
+    MCPProtocolGeneration,
+)
 from krelcode.mcp.conformance import (
     STATUS_UNVERIFIED,
     STATUS_NOT_APPLICABLE,
@@ -57,6 +61,11 @@ def test_report_is_executable_and_does_not_overclaim():
                 "subscription:resources").status == STATUS_UNSUPPORTED
             assert report.matrix_entry(
                 "reverse:elicitation").status == STATUS_SUPPORTED
+            snapshot = report.discovery_snapshot
+            assert snapshot.source == "initialize"
+            assert snapshot.digest
+            assert snapshot.ttl_seconds == 300.0
+            assert snapshot.is_fresh(snapshot.observed_at + 1)
             assert dict(report.loaded)["tools"] >= 1
         finally:
             await supervisor.close_all()
@@ -118,6 +127,25 @@ def test_conformance_formatter_is_content_light():
             await supervisor.close_all()
 
     asyncio.run(go())
+
+
+def test_discovery_snapshot_supports_server_discover_digest_and_ttl() -> None:
+    snapshot = MCPDiscoverySnapshot(
+        server="modern",
+        source="server/discover",
+        generation=MCPProtocolGeneration.MODERN,
+        protocol_version="2026-07-28",
+        announced_versions=("2026-07-28",),
+        capabilities=("tools", "prompts"),
+        observed_at=100.0,
+        ttl_seconds=30.0,
+    )
+
+    assert snapshot.digest
+    assert snapshot.expires_at == 130.0
+    assert snapshot.is_fresh(129.0)
+    assert not snapshot.is_fresh(131.0)
+    assert snapshot.to_dict(now=131.0)["fresh"] is False
 
 
 def test_mcp_conformance_command(tmp_path):

@@ -11,11 +11,19 @@ from krelcode.contracts.gateway import (
     MCPGatewayRequest,
     TenantQuota,
 )
+from krelcode.contracts.mcp_context import (
+    CallerIdentity,
+    MCPProtocolContext,
+    MCPProtocolGeneration,
+)
+from krelcode.gateway.audit import InMemoryGatewayAudit
 from krelcode.gateway.mcp import MCPGateway
 from krelcode.gateway.quota import InMemoryTenantQuota
 
 
 class FakeClient:
+    server_protocol_version = "2025-06-18"
+
     async def call_tool(
         self,
         name: str,
@@ -56,6 +64,22 @@ class GatedSupervisor(FakeSupervisor):
     def gateway_execution_token(self, name: str) -> str:
         assert name == "github"
         return "gateway-secret"
+
+
+class CallerAuthenticator:
+    async def authenticate(
+        self,
+        request: MCPGatewayRequest,
+    ) -> CallerIdentity:
+        if request.credential != "verified-token":
+            raise PermissionError("invalid credential")
+        return CallerIdentity(
+            principal_id="alice",
+            tenant_id="authenticated-tenant",
+            auth_method="oidc",
+            authenticated=True,
+            claims_digest="claims-v1",
+        )
 
 
 def test_mcp_gateway_executes_allowed_tool_and_audits() -> None:
@@ -127,3 +151,122 @@ def test_gateway_passes_enterprise_execution_lease() -> None:
 
     assert result.allowed
     assert result.succeeded
+
+
+def test_external_entry_authenticates_caller_and_builds_forwarding_plan() -> None:
+    audit = InMemoryGatewayAudit()
+    gateway = MCPGateway(
+        FakeSupervisor(),
+        allowed_tools={"github": {"search"}},
+        caller_authenticator=CallerAuthenticator(),
+        require_caller_auth=True,
+        audit=audit,
+    )
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=GatewayContext(
+            request_id="req-auth",
+            tenant_id="caller-supplied",
+            principal_id="caller-supplied",
+        ),
+        server="github",
+        tool="search",
+        arguments={"q": "krelcode"},
+        credential="verified-token",
+    )))
+
+    assert result.allowed
+    assert result.metadata["caller_identity_digest"]
+    plan = result.metadata["forwarding_plan"]
+    assert isinstance(plan, dict)
+    assert plan["caller_identity_digest"] == (
+        result.metadata["caller_identity_digest"])
+    assert plan["protocol_context_digest"]
+    assert plan["request_digest"]
+    assert plan["body_digest"]
+    assert plan["validation_status"] == (
+        "legacy_name_mirror_not_applicable")
+    complete = next(
+        item for item in audit.records if item.action == "mcp.complete")
+    assert complete.correlation.tenant_id == "authenticated-tenant"
+    assert complete.tenant_id == "authenticated-tenant"
+    assert "verified-token" not in str(complete.as_dict())
+
+
+def test_external_entry_without_authenticator_fails_closed() -> None:
+    gateway = MCPGateway(
+        FakeSupervisor(),
+        allowed_tools={"github": {"search"}},
+        require_caller_auth=True,
+    )
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=GatewayContext(request_id="req-no-auth"),
+        server="github",
+        tool="search",
+    )))
+
+    assert not result.allowed
+    assert "caller authenticator" in result.reason
+
+
+def test_external_entry_rejects_failed_caller_authentication() -> None:
+    gateway = MCPGateway(
+        FakeSupervisor(),
+        allowed_tools={"github": {"search"}},
+        caller_authenticator=CallerAuthenticator(),
+        require_caller_auth=True,
+    )
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=GatewayContext(request_id="req-bad-auth"),
+        server="github",
+        tool="search",
+        credential="invalid-token",
+    )))
+
+    assert not result.allowed
+    assert "PermissionError" in result.reason
+
+
+def test_modern_protocol_context_is_not_silently_bridged() -> None:
+    gateway = MCPGateway(FakeSupervisor())
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=GatewayContext(request_id="req-modern"),
+        server="github",
+        tool="search",
+        caller_identity=CallerIdentity(
+            principal_id="alice",
+            tenant_id="tenant",
+            auth_method="oidc",
+            authenticated=True,
+        ),
+        protocol_context=MCPProtocolContext(
+            generation=MCPProtocolGeneration.MODERN,
+            protocol_version="2026-07-28",
+            method="tools/call",
+        ),
+    )))
+
+    assert not result.allowed
+    assert "Modern MCP" in result.reason
+
+
+def test_protocol_metadata_must_match_negotiated_endpoint() -> None:
+    gateway = MCPGateway(FakeSupervisor())
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=GatewayContext(request_id="req-protocol-mismatch"),
+        server="github",
+        tool="search",
+        caller_identity=CallerIdentity(
+            principal_id="alice",
+            tenant_id="tenant",
+            auth_method="oidc",
+            authenticated=True,
+        ),
+        protocol_context=MCPProtocolContext(
+            generation=MCPProtocolGeneration.LEGACY,
+            protocol_version="2025-03-26",
+            method="tools/call",
+        ),
+    )))
+
+    assert not result.allowed
+    assert "does not match" in result.reason

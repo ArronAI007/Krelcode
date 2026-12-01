@@ -11,9 +11,14 @@ tools/call、resources/read、OAuth 或 elicitation。这样 ``/mcp conformance`
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..contracts.mcp_context import (
+    MCPDiscoverySnapshot,
+    MCPProtocolGeneration,
+)
 from .security import safe_label
 
 
@@ -69,6 +74,7 @@ class MCPConformanceReport:
     loaded: Tuple[Tuple[str, int], ...]
     checks: Tuple[ConformanceCheck, ...]
     matrix: Tuple[MCPFeatureMatrixEntry, ...]
+    discovery_snapshot: MCPDiscoverySnapshot
 
     def counts(self) -> Dict[str, int]:
         result = {status: 0 for status in STATUS_ORDER}
@@ -91,8 +97,12 @@ def build_conformance_report(
     loaded_resources: Optional[int] = None,
     loaded_resource_templates: Optional[int] = None,
     redactor: Optional[Any] = None,
+    discovery_ttl_seconds: float = 300.0,
 ) -> MCPConformanceReport:
     """Build one content-light report from a connected MCPClient."""
+    server_name = safe_label(
+        getattr(client, "name", "?") or "?",
+        max_chars=160, fallback="?", redactor=redactor)
     server_caps = client.capabilities or {}
     client_caps = getattr(client, "client_capabilities", {}) or {}
     version = str(getattr(client, "server_protocol_version", "") or "")
@@ -251,14 +261,30 @@ def build_conformance_report(
         client_capabilities=local_caps,
         version=safe_version,
     )
+    discovery_snapshot = MCPDiscoverySnapshot(
+        server=server_name,
+        source=(
+            "server/discover"
+            if version in KNOWN_UNVERIFIED_PROTOCOL_VERSIONS
+            else "initialize"
+        ),
+        generation=(
+            MCPProtocolGeneration.MODERN
+            if version in KNOWN_UNVERIFIED_PROTOCOL_VERSIONS
+            else MCPProtocolGeneration.LEGACY
+        ),
+        protocol_version=version,
+        announced_versions=((version,) if version else ()),
+        capabilities=caps,
+        observed_at=time.time(),
+        ttl_seconds=discovery_ttl_seconds,
+    )
 
     info = safe_label(
         (getattr(client, "server_info", {}) or {}).get("name", ""),
         max_chars=160, fallback="", redactor=redactor)
     return MCPConformanceReport(
-        server=safe_label(
-            getattr(client, "name", "?") or "?",
-            max_chars=160, fallback="?", redactor=redactor),
+        server=server_name,
         transport=transport,
         requested_protocol_version=safe_label(
             requested, max_chars=80, fallback="", redactor=redactor),
@@ -269,6 +295,7 @@ def build_conformance_report(
         loaded=loaded,
         checks=tuple(checks),
         matrix=matrix,
+        discovery_snapshot=discovery_snapshot,
     )
 
 
@@ -301,6 +328,13 @@ def format_conformance_report(report: MCPConformanceReport) -> List[str]:
         lines.append(
             f"  [{item.status}] {item.id} · versions={versions}"
             f" · transports={transports} · {item.detail}")
+    snapshot = report.discovery_snapshot
+    lines.append(
+        f"  discovery: source={snapshot.source}"
+        f" · digest={snapshot.digest[:16]}"
+        f" · ttl={snapshot.ttl_seconds:g}s"
+        f" · fresh={snapshot.is_fresh()}"
+    )
     lines.append(
         "  content-light=true · 未执行 tools/call、resources/read、"
         "OAuth 或 elicitation")

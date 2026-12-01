@@ -1,5 +1,6 @@
 """Independent LLM, MCP and Agent governance gateways."""
 
+from ..contracts.gateway import MCPCallerAuthenticatorPort
 from .agent import AgentGateway, AgentGatewayError, AgentRoute
 from .audit import (
     CompositeGatewayAudit,
@@ -45,6 +46,7 @@ __all__ = [
     "LocalProviderHealth",
     "MCPGateway",
     "MCPGatewayError",
+    "MCPCallerAuthenticatorPort",
     "NullGatewayAudit",
     "NullGatewayMetrics",
     "StrictGatewayAudit",

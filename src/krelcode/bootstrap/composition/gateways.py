@@ -10,6 +10,7 @@ from ...agent.turn.runtime_adapter import as_turn_control
 from ...contracts.gateway import (
     GatewayAuditPort,
     GatewayDependencyMode,
+    MCPCallerAuthenticatorPort,
     TenantQuotaPort,
 )
 from ...contracts.runtime import (
@@ -40,6 +41,8 @@ def install_mcp_gateway(
     *,
     quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
+    caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
+    require_caller_auth: bool = False,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
 ) -> MCPGateway:
@@ -56,6 +59,8 @@ def install_mcp_gateway(
         supervisor,
         quota=quota,
         audit=audit,
+        caller_authenticator=caller_authenticator,
+        require_caller_auth=require_caller_auth,
         dependency_mode=resolved_mode,
     )
     resolver = resolver_from_registry(loop.registry)

@@ -299,6 +299,7 @@ from .gateway import (
     LLMGatewayRoute,
     LLMRecoveryAction,
     LLMRecoveryDecision,
+    MCPCallerAuthenticatorPort,
     MCPGatewayPort,
     MCPGatewayRequest,
     MCPGatewayResult,
@@ -320,6 +321,13 @@ from .gateway_analytics import (
     GatewayCacheAnalytics,
     GatewayRouteAnalytics,
     GatewayRoutingAnalytics,
+)
+from .mcp_context import (
+    CallerIdentity,
+    MCPDiscoverySnapshot,
+    MCPForwardingPlan,
+    MCPProtocolContext,
+    MCPProtocolGeneration,
 )
 from .governance import (
     AuditCorrelation,
@@ -833,6 +841,11 @@ __all__ = [
     "GatewayCacheAnalytics",
     "GatewayRouteAnalytics",
     "GatewayRoutingAnalytics",
+    "CallerIdentity",
+    "MCPDiscoverySnapshot",
+    "MCPForwardingPlan",
+    "MCPProtocolContext",
+    "MCPProtocolGeneration",
     "EvaluationCheck",
     "EvaluationHarnessPort",
     "EvaluationReport",
@@ -866,6 +879,7 @@ __all__ = [
     "LoopTerminationReason",
     "LoopTransition",
     "MCPGatewayPort",
+    "MCPCallerAuthenticatorPort",
     "MCPGatewayRequest",
     "MCPGatewayResult",
     "MiddlewareAction",

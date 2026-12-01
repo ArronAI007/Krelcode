@@ -49,6 +49,10 @@ from .gateway_reliability import (
     LLMRecoveryAction,
     LLMRecoveryDecision,
 )
+from .mcp_context import (
+    CallerIdentity,
+    MCPProtocolContext,
+)
 from .trace import TraceContext
 
 
@@ -377,6 +381,10 @@ class MCPGatewayRequest:
     arguments: Mapping[str, object] = field(default_factory=dict)
     remote_tool: str = ""
     tool_call_id: str = ""
+    caller_identity: Optional[CallerIdentity] = None
+    protocol_context: Optional[MCPProtocolContext] = None
+    credential: object | None = field(
+        default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "server", str(self.server or "").strip())
@@ -393,6 +401,13 @@ class MCPGatewayRequest:
             ).strip())
         object.__setattr__(
             self, "arguments", MappingProxyType(dict(self.arguments)))
+
+
+class MCPCallerAuthenticatorPort(Protocol):
+    async def authenticate(
+        self,
+        request: MCPGatewayRequest,
+    ) -> CallerIdentity: ...
 
 
 @dataclass(frozen=True)
@@ -1202,6 +1217,7 @@ __all__ = [
     "LLMGatewayRequest",
     "LLMGatewayRoute",
     "MCPGatewayPort",
+    "MCPCallerAuthenticatorPort",
     "MCPGatewayRequest",
     "MCPGatewayResult",
     "ModelAlias",
