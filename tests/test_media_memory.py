@@ -93,6 +93,27 @@ def test_image_memory_keeps_artifact_and_code_context(tmp_path: Path) -> None:
     assert service.search("ValueError", modality="image")
 
 
+def test_repeated_image_across_tasks_reuses_immutable_artifact(
+    tmp_path: Path,
+) -> None:
+    service, _, _ = _service(tmp_path)
+    first = service.ingest_image(
+        PNG_1X1,
+        name="same-image.png",
+        task_id="task-1",
+        session_id="session-media",
+    )
+    second = service.ingest_image(
+        PNG_1X1,
+        name="same-image.png",
+        task_id="task-2",
+        session_id="session-media",
+    )
+
+    assert second.artifact.artifact_id == first.artifact.artifact_id
+    assert second.artifact.provenance.source_task_id == "task-1"
+
+
 def test_tool_result_images_and_media_resources_are_ingested(
     tmp_path: Path,
 ) -> None:

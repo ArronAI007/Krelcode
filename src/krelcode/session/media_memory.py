@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import time
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
@@ -29,6 +30,7 @@ from ..contracts.media_memory import (
 from ..contracts.storage_lifecycle import StorageRetentionClass
 from ..contracts.tool import ToolResult
 from ..core.messages import ImageBlock, ImageRef, ResourceBlock
+from ..storage.artifact_store import ArtifactMetadataConflict
 from .media_analyzers import default_media_analyzer
 from .memory import MemoryStore
 from .memory_models import (
@@ -389,40 +391,47 @@ class MediaMemoryService:
         if _modality_for_media_type(resolved_media_type) is None:
             raise ValueError(
                 f"媒体类型 {resolved_media_type!r} 与 {modality.value} 不匹配")
-        artifact = self.artifact_store.put(
-            payload,
-            media_type=resolved_media_type,
-            name=name,
-            status=ArtifactStatus.READY,
-            source=f"media-memory:{normalized_source.value}",
-            session_id=session_id,
-            task_id=task_id,
-            permission_scope="task",
-            tenant_id=tenant_id,
-            principal_id=principal_id,
-            project_id=project_id,
-            retention_class=(
-                StorageRetentionClass.SESSION
-                if normalized_scope is MemoryScope.SESSION
-                else StorageRetentionClass.PROJECT
-            ),
-            provenance=ArtifactProvenance(
-                source_task_id=task_id,
-                source_workspace_id=str(self.workspace_root),
+        try:
+            artifact = self.artifact_store.put(
+                payload,
+                media_type=resolved_media_type,
+                name=name,
+                status=ArtifactStatus.READY,
+                source=f"media-memory:{normalized_source.value}",
+                session_id=session_id,
+                task_id=task_id,
+                permission_scope="task",
+                tenant_id=tenant_id,
+                principal_id=principal_id,
+                project_id=project_id,
+                retention_class=(
+                    StorageRetentionClass.SESSION
+                    if normalized_scope is MemoryScope.SESSION
+                    else StorageRetentionClass.PROJECT
+                ),
+                provenance=ArtifactProvenance(
+                    source_task_id=task_id,
+                    source_workspace_id=str(self.workspace_root),
+                    metadata={
+                        "turn_id": turn_id,
+                        "tool_call_id": tool_call_id,
+                        "media_modality": modality.value,
+                    },
+                ),
                 metadata={
+                    "media_memory": True,
+                    "media_modality": modality.value,
+                    "media_source_kind": normalized_source.value,
                     "turn_id": turn_id,
                     "tool_call_id": tool_call_id,
-                    "media_modality": modality.value,
                 },
-            ),
-            metadata={
-                "media_memory": True,
-                "media_modality": modality.value,
-                "media_source_kind": normalized_source.value,
-                "turn_id": turn_id,
-                "tool_call_id": tool_call_id,
-            },
-        )
+            )
+        except ArtifactMetadataConflict:
+            # Content-addressed artifacts can be reused by later tasks. The
+            # artifact keeps its original immutable provenance; the projected
+            # memory entry records the current task and turn context.
+            digest = hashlib.sha256(payload).hexdigest()
+            artifact = self.artifact_store.stat(f"sha256:{digest}")
         if analysis is None:
             analysis = self.analyzer.analyze(MediaAnalysisRequest(
                 modality=modality,
