@@ -184,6 +184,7 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/memory` · `/memory list [scope]` | 列出全部或指定 user/project/session 作用域记忆及 ID、类型和内容 |
 | `/memory scopes` | 显示各作用域条数与存储路径 |
 | `/memory show <id>` | 查看作用域、类型、source、时间、tag、token 与完整内容；ID 支持唯一后缀 |
+| `/memory trace <memory-id\|candidate-id>` | 内容无关地查看候选、写入、召回注入、固定及生命周期 lineage；不输出记忆正文 |
 | `/memory add <text> [--scope user\|project\|session] [--type user\|feedback\|project\|reference] [--why <原因>] [--how <应用方式>] [--topic <主题>]` | 写入指定作用域，缺省 project/reference；feedback/project 强制 Why/How；兼容 `/memory add <scope> <text>` |
 | `/memory remove <id>` · `/memory forget <id>` | 删除指定记忆并重建 memory Fragment；两者语义相同 |
 | `/memory pin\|unpin <id>` | 固定/取消固定记忆；固定项在搜索和 Prompt 注入中优先 |
@@ -1100,6 +1101,10 @@ Memory 作用域：`user`（跨工作区）→ `project`（当前工作区 `.kre
 字符），主题正文位于 `topics/*.md`，通过 `memory_search(id=...|topic=...)` 按需读取。
 Markdown 是可重建视图，JSONL 为权威源；user 作用域主题只写入 `~/.krelcode/memory/`，
 不会复制到项目目录。
+
+Memory lineage 位于 `.krelcode/memory/lineage.jsonl`，记录 memory/candidate ID、
+scope、kind、revision、principal、request hash 与 action；不保存正文，保留最近
+20,000 条记录。
 
 Auto Memory 候选保存在项目本地 `.krelcode/memory/candidates.jsonl`，不会跨 workspace；
 模型生成的候选按 user/feedback/project/reference 分类，写入前执行脱敏、摘要去重、冲突检测

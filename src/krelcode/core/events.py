@@ -478,6 +478,8 @@ class MemoryLoaded(AgentEvent):
     scope_counts: Tuple[Tuple[str, int], ...] = ()
     tokens: int = 0
     source: str = "scoped_memory"
+    request_hash: str = ""
+    principal_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -513,6 +515,9 @@ class MemoryWritten(AgentEvent):
     kind: str = ""
     tokens: int = 0
     source: str = "manual"
+    candidate_id: str = ""
+    previous_memory_id: str = ""
+    reason: str = ""
 
 
 @dataclass(frozen=True)

@@ -134,6 +134,7 @@ class AutoMemoryCoordinator:
                     kind=MemoryKind.KNOWLEDGE.value,
                     tokens=0,
                     source="auto-memory:review",
+                    candidate_id=candidate.id,
                 ))
         except Exception as exc:  # Auto memory must never break the agent loop.
             self.log(f"[memory] 自动记忆提取失败: {type(exc).__name__}: {exc}")

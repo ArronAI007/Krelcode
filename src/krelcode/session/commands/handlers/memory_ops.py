@@ -33,6 +33,7 @@ from ....session.memory_dream import (
     DreamStatus,
     MemoryDreamCoordinator,
 )
+from ....session.memory_lineage import MemoryLineageStore
 from ....session.memory_models import (
     SCOPE_LABELS,
     MemoryEntry,
@@ -171,6 +172,9 @@ async def _written(
     kind: str = "",
     tokens: int = 0,
     source: str = "manual",
+    candidate_id: str = "",
+    previous_memory_id: str = "",
+    reason: str = "",
 ) -> None:
     await _emit(ctx, MemoryWritten(
         memory_id=memory_id,
@@ -179,6 +183,9 @@ async def _written(
         kind=kind,
         tokens=max(0, int(tokens)),
         source=source,
+        candidate_id=candidate_id,
+        previous_memory_id=previous_memory_id,
+        reason=reason,
     ))
 
 
@@ -330,6 +337,42 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             "  内容:",
             entry.text,
         )
+
+    if operation == "trace":
+        token = rest.split(maxsplit=1)[0] if rest else ""
+        if not token:
+            return _ok("  用法: /memory trace <memory-id|candidate-id>")
+        records = MemoryLineageStore(
+            store.memory_dir / "lineage.jsonl").trace(token)
+        if not records:
+            return _ok(f"  [memory lineage] 未找到记录: {token}")
+        lines = [f"  [memory lineage] {len(records)} 个事件"]
+        for lineage_item in records:
+            identity = (
+                lineage_item.memory_id
+                or lineage_item.candidate_id
+                or lineage_item.subject_id
+            )
+            details = [
+                lineage_item.at,
+                lineage_item.action,
+                f"id={identity}",
+            ]
+            if lineage_item.scope:
+                details.append(f"scope={lineage_item.scope}")
+            if lineage_item.revision:
+                details.append(f"rev={lineage_item.revision}")
+            if lineage_item.request_hash:
+                details.append(
+                    f"request={lineage_item.request_hash[:12]}")
+            if lineage_item.principal_id:
+                details.append(f"principal={lineage_item.principal_id}")
+            if lineage_item.candidate_id:
+                details.append(f"candidate={lineage_item.candidate_id}")
+            lines.append("  " + " · ".join(details))
+        lines.append(
+            "  lineage 只记录身份、hash、scope、revision 与 action，不包含记忆正文")
+        return _ok(*lines)
 
     if operation == "add":
         try:
@@ -502,7 +545,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 action="accepted",
                 scope=accepted_entry.scope_value if accepted_entry else "project",
                 kind=accepted_entry.kind_value if accepted_entry else "knowledge",
-                source="auto-memory:review")
+                source="auto-memory:review",
+                candidate_id=accepted.id)
             return _ok(
                 f"  [memory] 已接受 {accepted.id}"
                 f" → {accepted.memory_type_value} {accepted.existing_memory_id}")
@@ -619,6 +663,6 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             f"  {result.title}")
 
     return _ok(
-        "  用法: /memory [list [scope]|scopes|show|add|remove|forget|"
+        "  用法: /memory [list [scope]|scopes|show|trace|add|remove|forget|"
         "pin|unpin|search|mode|review|migrate|dream]",
         "  add 支持 --type user|feedback|project|reference、--why、--how、--topic")

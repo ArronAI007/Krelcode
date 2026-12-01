@@ -496,6 +496,8 @@ class SessionRecorder:
                 "scope_counts": dict(event.scope_counts),
                 "tokens": event.tokens,
                 "source": event.source,
+                "request_hash": event.request_hash,
+                "principal_id": event.principal_id,
             }
         if isinstance(event, KnowledgeLoaded):
             return {
@@ -528,6 +530,9 @@ class SessionRecorder:
                 "kind": event.kind,
                 "tokens": event.tokens,
                 "source": event.source,
+                "candidate_id": event.candidate_id,
+                "previous_memory_id": event.previous_memory_id,
+                "reason": event.reason,
             }
         if isinstance(event, ContextMicrocompacted):
             return {

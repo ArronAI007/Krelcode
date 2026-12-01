@@ -40,6 +40,7 @@ from krelcode.safety.policy import ApprovalPolicy, Approver
 from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.session.commands.custom import CustomCommandManager
 from krelcode.session.memory import MemoryStore
+from krelcode.session.memory_lineage import MemoryLineageRecorder
 from krelcode.session.memory_retrieval import (
     LocalBm25MemoryAdapter,
     LocalEntityRelationMemoryAdapter,
@@ -187,6 +188,9 @@ async def build_runtime_foundation(
         revalidate_on_search=bool(
             memory_config.get("revalidate_on_search", True)),
     )
+    memory_lineage = MemoryLineageRecorder(
+        memory_store.memory_dir / "lineage.jsonl")
+    bus.subscribe(memory_lineage.on_event)
     base_skill_paths = configured_skill_paths(args, config)
     custom_commands = build_custom_command_manager(config, workspace_root)
     plugin_manager = await _build_plugin_plane(

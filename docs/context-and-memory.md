@@ -245,6 +245,7 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory list [user|project|session]
 /memory scopes
 /memory show <id>
+/memory trace <memory-id|candidate-id>
 /memory add <text> [--scope user|project|session]
              [--type user|feedback|project|reference]
              [--why <原因>] [--how <应用方式>] [--topic <主题>]
@@ -259,6 +260,12 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory review accept|reject <id>
 /memory migrate [user|project|session]
 ```
+
+`/memory trace` 读取 `.krelcode/memory/lineage.jsonl` 的内容无关生命周期记录，
+串起 candidate、写入、召回注入、固定和后续治理动作。记录只包含 memory/candidate ID、
+scope、kind、revision、principal、request hash 和 action，不包含记忆正文；candidate
+事件可通过接受时写入的 bridge 自动关联到最终 memory ID。lineage 文件权限目标为
+`0600`，边界为最近 20,000 条记录。
 
 `add` 默认写入 `project`、语义类型 `reference`。ID 可填写完整值或唯一后缀；`show`、`pin`、`unpin`、
 `forget` 和 `remove` 都支持唯一后缀。`search` 只检索已审核的 MemoryEntry，不搜索待审核

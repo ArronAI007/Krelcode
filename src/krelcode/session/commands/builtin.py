@@ -168,8 +168,9 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
         CommandSpec(
             "memory", "查看或管理分层记忆",
             argument_hint=(
-                "[list [scope]|show|add|forget|pin|search|review|migrate ...]"),
+                "[list [scope]|show|trace|add|forget|pin|search|review|migrate ...]"),
             help=("查看 user/project/session 三层记忆；"
+                  "/memory trace <id> 查看内容无关的生命周期 lineage；"
                   "/memory add <text> [--scope <scope>] 写入（兼容旧语法）；"
                   "/memory forget <id> 删除；\n"
                   "/memory pin|unpin <id> 调整检索优先级；"

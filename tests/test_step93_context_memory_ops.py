@@ -32,6 +32,7 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
 from krelcode.session.input import InputProcessor
 from krelcode.session.memory import MemoryScope, MemoryStore
+from krelcode.session.memory_lineage import MemoryLineageRecorder
 from krelcode.session.stream_json import (
     StreamJsonEncoder,
     StreamJsonMetadata,
@@ -258,6 +259,27 @@ def test_memory_new_add_syntax_show_forget_and_scope_list(tmp_path):
         f"/memory forget {entry.id}"))
     assert "已删除" in forgotten.output[0]
     assert loop.memory_store.list(scopes=(MemoryScope.USER,)) == ()
+
+
+def test_memory_trace_is_content_free_and_links_write_to_scope(tmp_path):
+    loop = make_loop(tmp_path)
+    recorder = MemoryLineageRecorder(
+        loop.memory_store.memory_dir / "lineage.jsonl")
+    loop.bus.subscribe(recorder.on_event)
+    controller = SessionController(loop, workspace_root=tmp_path)
+
+    added = asyncio.run(controller.execute_command(
+        "/memory add private memory body --scope user"))
+    assert "已写入用户记忆" in added.output[0]
+    entry = loop.memory_store.list(scopes=(MemoryScope.USER,))[0]
+
+    trace = "\n".join(asyncio.run(controller.execute_command(
+        f"/memory trace {entry.id}")).output)
+
+    assert entry.id in trace
+    assert "added" in trace
+    assert "scope=user" in trace
+    assert "private memory body" not in trace
 
 
 def test_memory_migration_is_backed_up_deduplicated_and_idempotent(tmp_path):

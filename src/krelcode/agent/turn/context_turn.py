@@ -776,6 +776,15 @@ class ContextTurnCoordinator:
                 entry_ids=memory_ids,
                 scope_counts=tuple(sorted(memory_scopes.items())),
                 tokens=memory_tokens,
+                request_hash=(
+                    context_snapshot.request_digest
+                    or context_snapshot.full_hash),
+                principal_id=str(
+                    getattr(
+                        self.dependencies.tool_context.principal,
+                        "subject",
+                        "",
+                    ) or ""),
             ))
         document_ids, chunk_ids, knowledge_sources, knowledge_scopes, knowledge_tokens = (
             knowledge_selection(context_assembly)
