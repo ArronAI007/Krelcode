@@ -49,6 +49,7 @@ from krelcode.contracts.gateway import (
     TenantQuota,
     TenantQuotaPort,
 )
+from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.core.messages import Message
 from krelcode.core.pricing import price_quote as _price_quote
 from krelcode.llm.base import (
@@ -1162,6 +1163,47 @@ class LLMGateway:
             )
         )
 
+    @staticmethod
+    def _cache_mode_fields(
+        provider: LLMProvider,
+        context: GatewayContext,
+        prepared: Optional[PreparedLLMRequest] = None,
+    ) -> tuple[str, str, bool]:
+        negotiation = (
+            getattr(prepared, "cache_negotiation", None)
+            or getattr(provider, "cache_negotiation", None)
+        )
+        requested = str(
+            getattr(negotiation, "requested_mode", "")
+            or context.metadata.get("cache_requested_mode")
+            or context.metadata.get("cache_mode")
+            or ""
+        )
+        effective = str(
+            getattr(prepared, "cache_mode", "")
+            or getattr(negotiation, "effective_mode", "")
+            or ""
+        )
+        fallback = bool(getattr(negotiation, "fallback", False))
+        return requested, effective, fallback
+
+    @staticmethod
+    def _cache_token_economics(
+        price: Optional[PriceVersion],
+        usage: Mapping[str, int],
+    ) -> tuple[float, float, float]:
+        if price is None:
+            return 0.0, 0.0, 0.0
+        cache_read = max(0, int(usage.get("cache_read", 0) or 0))
+        cache_creation = max(
+            0, int(usage.get("cache_creation", 0) or 0))
+        input_price = price.input_per_million / 1_000_000
+        savings = cache_read * input_price * max(
+            0.0, 1.0 - price.cache_read_factor)
+        overhead = cache_creation * input_price * max(
+            0.0, price.cache_creation_factor - 1.0)
+        return savings, overhead, savings - overhead
+
     def _record_budget_event(
         self,
         *,
@@ -1463,6 +1505,14 @@ class LLMGateway:
                 attempt_overage_tokens = 0
                 attempt_overage_cost = 0.0
                 attempt_unknown_hold = False
+                attempt_actual_cost_usd = 0.0
+                attempt_cache_tokens: dict[str, int] = {}
+                (
+                    attempt_cache_requested_mode,
+                    attempt_cache_effective_mode,
+                    attempt_cache_fallback,
+                ) = self._cache_mode_fields(
+                    provider, resolved_context)
                 emitted = False
                 attempt_started_at = self._now()
                 attempt_first_event_at = 0.0
@@ -1604,6 +1654,7 @@ class LLMGateway:
                         attempt_usage,
                         request.estimated_cost_usd,
                     )
+                    attempt_actual_cost_usd = attempt_actual_cost
                     attempt_settlement_status = self._settle_attempt(
                         attempt_reservation_id,
                         tokens=self._billable_tokens(attempt_usage),
@@ -1659,6 +1710,7 @@ class LLMGateway:
                     attempt_usage_source = "estimated"
                     attempt_input_tokens = request.estimated_input_tokens
                     attempt_output_tokens = 0
+                    attempt_actual_cost_usd = request.estimated_cost_usd
                     attempt_retention = (
                         attempt_observed_retention.stats())
                     retention = attempt_retention
@@ -1868,6 +1920,32 @@ class LLMGateway:
                                 reservation=settled_reservation,
                                 committed=emitted,
                             )
+                    if settled_reservation is not None:
+                        attempt_actual_cost_usd = (
+                            settled_reservation.actual_cost_usd)
+                    attempt_cache_tokens = dict(attempt_usage)
+                    cache_price = (
+                        settled_reservation.price_version
+                        if settled_reservation is not None else None
+                    )
+                    if cache_price is None:
+                        cache_price = _catalog_price_version(observed_model)
+                    (
+                        cache_savings,
+                        cache_overhead,
+                        cache_net_savings,
+                    ) = self._cache_token_economics(
+                        cache_price, attempt_cache_tokens)
+                    if (
+                        not attempt_cache_effective_mode
+                        and (
+                            int(attempt_cache_tokens.get(
+                                "cache_read", 0) or 0)
+                            or int(attempt_cache_tokens.get(
+                                "cache_creation", 0) or 0)
+                        )
+                    ):
+                        attempt_cache_effective_mode = "reported"
                     self._record_attempt(GatewayAttemptMetrics(
                         correlation=resolved_context.correlation(),
                         request_reservation_id=request_reservation_id,
@@ -1948,6 +2026,21 @@ class LLMGateway:
                         overage_cost_usd=attempt_overage_cost,
                         unknown_hold=attempt_unknown_hold,
                         price_version=attempt_price_version,
+                        actual_cost_usd=attempt_actual_cost_usd,
+                        cache_read_tokens=int(
+                            attempt_cache_tokens.get(
+                                "cache_read", 0) or 0),
+                        cache_creation_tokens=int(
+                            attempt_cache_tokens.get(
+                                "cache_creation", 0) or 0),
+                        cache_requested_mode=(
+                            attempt_cache_requested_mode),
+                        cache_effective_mode=(
+                            attempt_cache_effective_mode),
+                        cache_fallback=attempt_cache_fallback,
+                        token_savings_usd=cache_savings,
+                        creation_overhead_usd=cache_overhead,
+                        net_token_savings_usd=cache_net_savings,
                     ))
                 if recovery is None or recovery.action is (
                     LLMRecoveryAction.FAIL
@@ -2386,6 +2479,14 @@ class LLMGateway:
                 attempt_overage_tokens = 0
                 attempt_overage_cost = 0.0
                 attempt_unknown_hold = False
+                attempt_actual_cost_usd = 0.0
+                attempt_cache_tokens = {}
+                (
+                    attempt_cache_requested_mode,
+                    attempt_cache_effective_mode,
+                    attempt_cache_fallback,
+                ) = self._cache_mode_fields(
+                    provider, context, prepared)
                 emitted = False
                 attempt_started_at = self._now()
                 attempt_first_event_at = 0.0
@@ -2520,6 +2621,7 @@ class LLMGateway:
                         attempt_usage,
                         reserve_request.estimated_cost_usd,
                     )
+                    attempt_actual_cost_usd = attempt_actual_cost
                     attempt_settlement_status = self._settle_attempt(
                         attempt_reservation_id,
                         tokens=self._billable_tokens(attempt_usage),
@@ -2569,6 +2671,7 @@ class LLMGateway:
                     attempt_usage_source = "estimated"
                     attempt_input_tokens = reserve_request.estimated_input_tokens
                     attempt_output_tokens = 0
+                    attempt_actual_cost_usd = reserve_request.estimated_cost_usd
                     attempt_retention = (
                         attempt_observed_retention.stats())
                     retention = attempt_retention
@@ -2780,6 +2883,32 @@ class LLMGateway:
                                 reservation=settled_reservation,
                                 committed=emitted,
                             )
+                    if settled_reservation is not None:
+                        attempt_actual_cost_usd = (
+                            settled_reservation.actual_cost_usd)
+                    attempt_cache_tokens = dict(attempt_usage)
+                    cache_price = (
+                        settled_reservation.price_version
+                        if settled_reservation is not None else None
+                    )
+                    if cache_price is None:
+                        cache_price = _catalog_price_version(observed_model)
+                    (
+                        cache_savings,
+                        cache_overhead,
+                        cache_net_savings,
+                    ) = self._cache_token_economics(
+                        cache_price, attempt_cache_tokens)
+                    if (
+                        not attempt_cache_effective_mode
+                        and (
+                            int(attempt_cache_tokens.get(
+                                "cache_read", 0) or 0)
+                            or int(attempt_cache_tokens.get(
+                                "cache_creation", 0) or 0)
+                        )
+                    ):
+                        attempt_cache_effective_mode = "reported"
                     self._record_attempt(GatewayAttemptMetrics(
                         correlation=context.correlation(),
                         request_reservation_id=request_reservation_id,
@@ -2859,6 +2988,21 @@ class LLMGateway:
                         overage_cost_usd=attempt_overage_cost,
                         unknown_hold=attempt_unknown_hold,
                         price_version=attempt_price_version,
+                        actual_cost_usd=attempt_actual_cost_usd,
+                        cache_read_tokens=int(
+                            attempt_cache_tokens.get(
+                                "cache_read", 0) or 0),
+                        cache_creation_tokens=int(
+                            attempt_cache_tokens.get(
+                                "cache_creation", 0) or 0),
+                        cache_requested_mode=(
+                            attempt_cache_requested_mode),
+                        cache_effective_mode=(
+                            attempt_cache_effective_mode),
+                        cache_fallback=attempt_cache_fallback,
+                        token_savings_usd=cache_savings,
+                        creation_overhead_usd=cache_overhead,
+                        net_token_savings_usd=cache_net_savings,
                     ))
                 if recovery is None or recovery.action is (
                     LLMRecoveryAction.FAIL
@@ -3280,6 +3424,11 @@ class LLMGateway:
             raise LLMGatewayError(
                 "quota reconciliation returned an invalid reservation")
         return result
+
+    def record_outcome(self, outcome: BusinessOutcome) -> None:
+        record = getattr(self.metrics, "record_outcome", None)
+        if callable(record):
+            record(outcome)
 
     def _reserve(
         self,

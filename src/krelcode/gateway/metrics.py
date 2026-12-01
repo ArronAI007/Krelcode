@@ -10,6 +10,9 @@ from ..contracts.gateway import (
     GatewayRecoveryEvent,
     GatewayStreamMetrics,
 )
+from ..contracts.gateway_analytics import GatewayRoutingAnalytics
+from ..contracts.outcome import BusinessOutcome
+from .routing_metrics import build_routing_analytics
 
 
 class NullGatewayMetrics(GatewayMetricsPort):
@@ -22,6 +25,9 @@ class NullGatewayMetrics(GatewayMetricsPort):
     def record_recovery(self, event: GatewayRecoveryEvent) -> None:
         return None
 
+    def record_outcome(self, outcome: BusinessOutcome) -> None:
+        return None
+
 
 class InMemoryGatewayMetrics(GatewayMetricsPort):
     def __init__(self, limit: int = 10_000) -> None:
@@ -29,6 +35,7 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         self.records: list[GatewayStreamMetrics] = []
         self.attempts: list[GatewayAttemptMetrics] = []
         self.recovery_events: list[GatewayRecoveryEvent] = []
+        self.outcomes: list[BusinessOutcome] = []
 
     def record_stream(self, metrics: GatewayStreamMetrics) -> None:
         self.records.append(metrics)
@@ -46,7 +53,24 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             del self.recovery_events[
                 :len(self.recovery_events) - self.limit]
 
+    def record_outcome(self, outcome: BusinessOutcome) -> None:
+        self.outcomes = [
+            item for item in self.outcomes
+            if item.outcome_id != outcome.outcome_id
+        ]
+        self.outcomes.append(outcome)
+        if len(self.outcomes) > self.limit:
+            del self.outcomes[:len(self.outcomes) - self.limit]
+
+    def routing_analytics(self) -> GatewayRoutingAnalytics:
+        return build_routing_analytics(
+            self.attempts,
+            self.records,
+            self.outcomes,
+        )
+
     def summary(self) -> Mapping[str, object]:
+        routing = self.routing_analytics()
         completed = [
             item for item in self.records
             if item.outcome == "completed"
@@ -133,6 +157,21 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
                 1 for item in self.recovery_events
                 if str(getattr(item.kind, "value", item.kind))
                 == "unknown_hold_retained"),
+            "cost_per_accepted_task_usd": (
+                routing.cost_per_accepted_task_usd),
+            "model_switch_rate": routing.model_switch_rate,
+            "attempt_route_switch_rate": (
+                routing.attempt_route_switch_rate),
+            "fallback_request_success_rate": (
+                routing.fallback_request_success_rate),
+            "fallback_task_acceptance_rate": (
+                routing.fallback_task_acceptance_rate),
+            "task_rework_rate": routing.task_rework_rate,
+            "cache_economics": {
+                item.effective_mode: item.to_dict()
+                for item in routing.cache_modes
+            },
+            "routing_stability": routing.to_dict(),
             "by_provider": by_provider,
         }
 

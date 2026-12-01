@@ -316,6 +316,11 @@ from .gateway import (
     TenantQuota,
     TenantQuotaPort,
 )
+from .gateway_analytics import (
+    GatewayCacheAnalytics,
+    GatewayRouteAnalytics,
+    GatewayRoutingAnalytics,
+)
 from .governance import (
     AuditCorrelation,
     ControlPlanePort,
@@ -825,6 +830,9 @@ __all__ = [
     "GatewayMetricsPort",
     "GatewayPorts",
     "GatewayStreamMetrics",
+    "GatewayCacheAnalytics",
+    "GatewayRouteAnalytics",
+    "GatewayRoutingAnalytics",
     "EvaluationCheck",
     "EvaluationHarnessPort",
     "EvaluationReport",

@@ -505,3 +505,11 @@ def test_gateway_uses_catalog_price_and_cache_factors_for_actual_cost() -> None:
     assert reservation.actual_cost_usd == pytest.approx(expected)
     assert reservation.price_version == _price()
     assert record.budget_guarantee == "strict_budget"
+    attempt = metrics.attempts[0]
+    assert attempt.actual_cost_usd == pytest.approx(expected)
+    assert attempt.cache_read_tokens == 50
+    assert attempt.cache_creation_tokens == 10
+    assert attempt.cache_effective_mode == "reported"
+    assert attempt.token_savings_usd > 0
+    assert attempt.creation_overhead_usd > 0
+    assert attempt.net_token_savings_usd > 0

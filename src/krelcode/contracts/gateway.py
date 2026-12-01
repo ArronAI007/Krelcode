@@ -39,6 +39,7 @@ from .gateway_routing import (
     ModelRouteRejection,
     ModelRouteTarget,
 )
+from .outcome import BusinessOutcome
 from .gateway_reliability import (
     GatewayRecoveryEvent,
     GatewayRecoveryEventKind,
@@ -95,6 +96,8 @@ class GatewayCorrelation:
     session_id: str = ""
     execution_id: str = ""
     workspace_id: str = ""
+    tenant_id: str = ""
+    project_id: str = ""
 
     def __post_init__(self) -> None:
         for name in (
@@ -108,6 +111,8 @@ class GatewayCorrelation:
             "session_id",
             "execution_id",
             "workspace_id",
+            "tenant_id",
+            "project_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -128,6 +133,8 @@ class GatewayCorrelation:
             "session_id": self.session_id,
             "execution_id": self.execution_id,
             "workspace_id": self.workspace_id,
+            "tenant_id": self.tenant_id,
+            "project_id": self.project_id,
         }
 
 
@@ -238,6 +245,8 @@ class GatewayContext:
             session_id=self.session_id,
             execution_id=execution_id or self.execution_id,
             workspace_id=workspace_id or self.workspace_id,
+            tenant_id=self.tenant_id,
+            project_id=self.project_id,
         )
 
 
@@ -912,6 +921,15 @@ class GatewayAttemptMetrics:
     overage_cost_usd: float = 0.0
     unknown_hold: bool = False
     price_version: str = ""
+    actual_cost_usd: float = 0.0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+    cache_requested_mode: str = ""
+    cache_effective_mode: str = ""
+    cache_fallback: bool = False
+    token_savings_usd: float = 0.0
+    creation_overhead_usd: float = 0.0
+    net_token_savings_usd: float = 0.0
 
     def __post_init__(self) -> None:
         for name in (
@@ -941,6 +959,8 @@ class GatewayAttemptMetrics:
             "budget_guarantee",
             "budget_guarantee_after",
             "price_version",
+            "cache_requested_mode",
+            "cache_effective_mode",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -975,6 +995,8 @@ class GatewayAttemptMetrics:
             "peak_buffer_bytes",
             "max_billable_tokens",
             "overage_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -1001,11 +1023,24 @@ class GatewayAttemptMetrics:
             self, "content_truncated", bool(self.content_truncated))
         object.__setattr__(
             self, "audit_truncated", bool(self.audit_truncated))
-        for name in ("max_billable_cost_usd", "overage_cost_usd"):
+        for name in (
+            "max_billable_cost_usd",
+            "overage_cost_usd",
+            "actual_cost_usd",
+            "token_savings_usd",
+            "creation_overhead_usd",
+        ):
             object.__setattr__(
                 self, name, max(0.0, float(getattr(self, name))))
         object.__setattr__(
+            self,
+            "net_token_savings_usd",
+            float(self.net_token_savings_usd),
+        )
+        object.__setattr__(
             self, "unknown_hold", bool(self.unknown_hold))
+        object.__setattr__(
+            self, "cache_fallback", bool(self.cache_fallback))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -1070,6 +1105,15 @@ class GatewayAttemptMetrics:
             "overage_cost_usd": self.overage_cost_usd,
             "unknown_hold": self.unknown_hold,
             "price_version": self.price_version,
+            "actual_cost_usd": self.actual_cost_usd,
+            "cache_read_tokens": self.cache_read_tokens,
+            "cache_creation_tokens": self.cache_creation_tokens,
+            "cache_requested_mode": self.cache_requested_mode,
+            "cache_effective_mode": self.cache_effective_mode,
+            "cache_fallback": self.cache_fallback,
+            "token_savings_usd": self.token_savings_usd,
+            "creation_overhead_usd": self.creation_overhead_usd,
+            "net_token_savings_usd": self.net_token_savings_usd,
         }
 
 
@@ -1079,6 +1123,8 @@ class GatewayMetricsPort(Protocol):
     def record_attempt(self, metrics: GatewayAttemptMetrics) -> None: ...
 
     def record_recovery(self, event: GatewayRecoveryEvent) -> None: ...
+
+    def record_outcome(self, outcome: BusinessOutcome) -> None: ...
 
 
 class ProviderHealthPort(Protocol):
