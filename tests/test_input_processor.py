@@ -94,6 +94,34 @@ def test_real_text_and_image_attachments_are_expanded_by_pipeline(tmp_path):
     assert base64.b64decode(action.images[0].data_b64).startswith(b"\x89PNG")
 
 
+def test_absolute_image_path_is_attachment_not_unknown_command(tmp_path):
+    image_path = tmp_path.parent / "微信图片_测试 截图.jpg"
+    image_path.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg")
+    processor = InputProcessor(tmp_path)
+
+    action = asyncio.run(processor.process(
+        InputEnvelope(str(image_path), source="terminal")))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.command == ""
+    assert action.has_attachments is True
+    assert action.images[0].media_type == "image/jpeg"
+    assert action.images[0].source_path == str(image_path.resolve())
+    assert "已附件" in action.text
+
+
+def test_missing_absolute_image_path_does_not_become_slash_command(tmp_path):
+    processor = InputProcessor(tmp_path)
+    missing = tmp_path / "missing.png"
+
+    action = asyncio.run(processor.process(InputEnvelope(str(missing))))
+
+    assert action.kind is InputKind.PROMPT
+    assert action.command == ""
+    assert action.has_attachments is False
+    assert any("图片不可读" in note for note in action.notes)
+
+
 def test_hook_provider_failure_preserves_prompt(tmp_path):
     async def broken_hook(_prompt):
         raise RuntimeError("hook crashed")

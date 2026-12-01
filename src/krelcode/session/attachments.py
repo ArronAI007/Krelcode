@@ -126,6 +126,25 @@ def expand_at_files(
     return expanded, notes, images
 
 
+def load_image_ref(
+    path: Path,
+    *,
+    max_image_bytes: int = MAX_IMAGE_BYTES,
+) -> ImageRef:
+    """Load an explicitly supplied image path, including out-of-workspace paths."""
+    suffix = path.suffix.lower()
+    if suffix not in IMAGE_EXTS:
+        raise ValueError("不是支持的图片格式")
+    size = path.stat().st_size
+    if size > max_image_bytes:
+        raise ValueError(f"图片过大（{size} > {max_image_bytes} 字节）")
+    return ImageRef(
+        media_type=MEDIA_TYPES[suffix],
+        data_b64=base64.b64encode(path.read_bytes()).decode("ascii"),
+        source_path=str(path),
+    )
+
+
 def _resolve_in_workspace(raw: str, root: Path) -> Optional[Path]:
     try:
         candidate = Path(raw).expanduser()

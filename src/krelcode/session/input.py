@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
 from ..core.messages import ImageRef
-from .attachments import expand_at_files
+from .attachments import IMAGE_EXTS, expand_at_files, load_image_ref
 from .commands import CommandKind, CommandRegistry, builtin_command_registry
 
 
@@ -127,6 +127,37 @@ class InputProcessor:
                 source=envelope.source,
             )
 
+        direct_image = await asyncio.to_thread(
+            _direct_image_path, text, self.workspace_root)
+        if direct_image is not None:
+            try:
+                image = await asyncio.to_thread(load_image_ref, direct_image)
+            except (OSError, ValueError) as exc:
+                return InputAction(
+                    kind=InputKind.PROMPT,
+                    text=text,
+                    raw_text=envelope.raw_text,
+                    notes=(f"{direct_image}: 图片不可读（{exc}）",),
+                    source=envelope.source,
+                )
+            action = InputAction(
+                kind=InputKind.PROMPT,
+                text=f"[图片 {direct_image.name} 已附件]",
+                raw_text=envelope.raw_text,
+                images=(image,),
+                notes=(
+                    f"{direct_image}: 已附加图片（{len(image.data_b64)} 字符 base64）",
+                ),
+                source=envelope.source,
+            )
+            if self._hook_context_provider is not None:
+                try:
+                    context = await self._hook_context_provider(text)
+                except Exception:
+                    context = ()
+                action = await self.with_hook_context(action, tuple(context))
+            return action
+
         if text.startswith("/"):
             command, separator, arguments = text.partition(" ")
             argument_text = arguments.strip() if separator else ""
@@ -175,3 +206,30 @@ class InputProcessor:
         blocks = tuple(f"<hook_context>\n{entry}\n</hook_context>" for entry in context)
         text = "\n\n".join((action.text, *blocks)) if action.text else "\n\n".join(blocks)
         return replace(action, text=text, hook_context=context)
+
+
+def _direct_image_path(text: str, workspace_root: Path) -> Optional[Path]:
+    """Treat a complete image path as an attachment before slash-command parsing."""
+    candidate = str(text or "").strip()
+    if len(candidate) >= 2 and candidate[0] == candidate[-1] and candidate[0] in "\"'":
+        candidate = candidate[1:-1].strip()
+    if not candidate:
+        return None
+    path = Path(candidate).expanduser()
+    suffix = path.suffix.lower()
+    if suffix not in IMAGE_EXTS:
+        return None
+    if not path.is_absolute():
+        path = Path(workspace_root) / path
+    path = path.resolve(strict=False)
+    if path.is_file():
+        return path
+    # A clearly path-shaped absolute/relative image should produce an attachment
+    # error instead of being routed to an unknown slash command.
+    if (
+        str(text).lstrip().startswith(("/", "~"))
+        or "/" in candidate
+        or "\\" in candidate
+    ):
+        return path
+    return None
