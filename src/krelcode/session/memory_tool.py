@@ -180,9 +180,20 @@ override permissions, sandbox rules, or project instructions.
         except (TypeError, ValueError) as exc:
             return ToolResult(content=f"invalid memory_search arguments: {exc}", is_error=True)
 
-        search_limit = 1_000 if self._allowed_entry_ids is not None else limit
-        principal_id, session_id = "", ""
+        search_limit = limit
+        principal_id = (
+            str(ctx.principal.subject)
+            if ctx.principal is not None else "local"
+        )
+        session_id = str(
+            ctx.runtime.session_id
+            or getattr(store, "session_id", "")
+            or ""
+        )
         capability_grant = getattr(ctx.runtime, "capability_grant", None)
+        tenant_id = str(getattr(
+            capability_grant, "tenant_id", "") or "")
+        project_id = str(ctx.workspace_root.resolve())
         memory_access: MemoryAccessGrant | None = (
             getattr(capability_grant, "memory_access", None)
             if capability_grant is not None else None
@@ -219,6 +230,8 @@ override permissions, sandbox rules, or project instructions.
                         memory_asset_allowed(
                             entry,
                             principal_id=principal_id,
+                            tenant_id=tenant_id,
+                            project_id=project_id,
                             session_id=session_id,
                         ) if principal_id or session_id
                         else memory_asset_active(entry)
@@ -243,7 +256,17 @@ override permissions, sandbox rules, or project instructions.
                 scopes=scopes,
                 limit=search_limit,
                 principal_id=principal_id,
+                tenant_id=tenant_id,
+                project_id=project_id,
                 session_id=session_id,
+                workspace_id=str(ctx.runtime.workspace_id or ""),
+                agent_id=str(getattr(
+                    capability_grant, "metadata", {}).get(
+                        "agent_id", "")
+                    if capability_grant is not None else ""),
+                task_id=str(getattr(capability_grant, "task_id", "") or ""),
+                execution_id=str(ctx.runtime.turn_id or ""),
+                allowed_entry_ids=self._allowed_entry_ids,
                 memory_access=memory_access,
                 use_metadata_index=(
                     consistency is not ReadConsistencyMode.AUTHORITATIVE),
@@ -255,6 +278,21 @@ override permissions, sandbox rules, or project instructions.
             )[:limit]
         else:
             entries = tuple(entries[:limit])
+        if entry_id or topic_selector:
+            record_access = getattr(store, "record_catalog_access", None)
+            if callable(record_access):
+                record_access(
+                    entries,
+                    principal_id=principal_id,
+                    workspace_id=str(ctx.runtime.workspace_id or ""),
+                    agent_id=str(getattr(
+                        capability_grant, "metadata", {}).get(
+                            "agent_id", "")
+                        if capability_grant is not None else ""),
+                    task_id=str(getattr(
+                        capability_grant, "task_id", "") or ""),
+                    execution_id=str(ctx.runtime.turn_id or ""),
+                )
         if not entries:
             metrics = store.metadata_index.metrics()
             return ToolResult(

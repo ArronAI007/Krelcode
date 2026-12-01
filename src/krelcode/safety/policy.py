@@ -89,7 +89,7 @@ class AllowAllPolicy:
 # 工具风险分类（descriptor 缺失时的兼容兜底；正常路径优先使用工具描述符）。
 READONLY_TOOLS = {
     "get_time", "read_file", "grep", "glob",
-    "find_refs", "repo_map", "code_impact", "check_syntax",
+    "find_refs", "repo_map", "code_impact", "asset_catalog", "check_syntax",
     "ask_user", "update_plan", "job_output", "job_list",
     "list_skills", "load_skill", "list_skill_resources", "read_skill_resource",
     "web_fetch", "web_search",

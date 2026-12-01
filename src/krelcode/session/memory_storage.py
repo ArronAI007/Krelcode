@@ -59,6 +59,7 @@ from .memory_models import (
     memory_lifecycle_score,
     memory_asset_active,
     memory_asset_allowed,
+    memory_entry_state_object,
     validate_memory_structure,
 )
 from ..contracts.asset import AssetSensitivity
@@ -131,6 +132,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         )
         self.revalidate_on_search = bool(revalidate_on_search)
         self.redactor = redactor
+        self.state_object_catalog: object | None = None
         self.writer_id = f"memory-{uuid.uuid4().hex[:12]}"
         self._session_id: Optional[str] = None
         self._session_entries: list[MemoryEntry] = []
@@ -200,6 +202,12 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 upsert(entry)
             except Exception:
                 pass
+        catalog_put = getattr(self.state_object_catalog, "put", None)
+        if callable(catalog_put):
+            try:
+                catalog_put(memory_entry_state_object(entry))
+            except Exception:
+                pass
 
     def _delete_index_entry(self, entry_id: str) -> None:
         delete = getattr(self.metadata_index, "delete", None)
@@ -208,6 +216,58 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 delete(entry_id)
             except Exception:
                 pass
+        mark_stale = getattr(
+            self.state_object_catalog, "mark_derived_stale", None)
+        if callable(mark_stale):
+            try:
+                mark_stale(entry_id)
+            except KeyError:
+                pass
+
+    def record_catalog_access(
+        self,
+        entry_items: Iterable[MemoryEntry],
+        *,
+        principal_id: str = "",
+        workspace_id: str = "",
+        agent_id: str = "",
+        task_id: str = "",
+        execution_id: str = "",
+    ) -> None:
+        record_access = getattr(
+            self.state_object_catalog, "record_access", None)
+        if not callable(record_access):
+            return
+        for entry in entry_items:
+            try:
+                record_access(
+                    entry.id,
+                    principal_id=(
+                        principal_id
+                        or (
+                            entry.asset.user_id
+                            if entry.asset is not None else ""
+                        )
+                    ),
+                    workspace_id=(
+                        workspace_id
+                        or str(entry.metadata.get("workspace_id") or "")
+                    ),
+                    agent_id=(
+                        agent_id
+                        or str(entry.metadata.get("agent_id") or "")
+                    ),
+                    task_id=(
+                        task_id
+                        or str(entry.metadata.get("task_id") or "")
+                    ),
+                    execution_id=(
+                        execution_id
+                        or str(entry.metadata.get("execution_id") or "")
+                    ),
+                )
+            except KeyError:
+                continue
 
     def _is_tombstoned(self, entry: MemoryEntry) -> bool:
         return memory_is_tombstoned(self.tombstone_registry, entry)
@@ -878,6 +938,10 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        workspace_id: str = "",
+        agent_id: str = "",
+        execution_id: str = "",
+        allowed_entry_ids: Iterable[str] | None = None,
         now: float | None = None,
         memory_access: MemoryAccessGrant | None = None,
         use_metadata_index: bool = True,
@@ -896,6 +960,10 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 project_id=project_id,
                 session_id=session_id,
                 task_id=task_id,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                execution_id=execution_id,
+                allowed_entry_ids=allowed_entry_ids,
                 now=now,
                 memory_access=memory_access,
                 use_metadata_index=use_metadata_index,
@@ -917,6 +985,10 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         project_id: str = "",
         session_id: str = "",
         task_id: str = "",
+        workspace_id: str = "",
+        agent_id: str = "",
+        execution_id: str = "",
+        allowed_entry_ids: Iterable[str] | None = None,
         now: float | None = None,
         memory_access: MemoryAccessGrant | None = None,
         use_metadata_index: bool = True,
@@ -977,6 +1049,10 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 )
             )
         )
+        if allowed_entry_ids is not None:
+            allowed = frozenset(str(item) for item in allowed_entry_ids)
+            entries = tuple(
+                entry for entry in entries if entry.id in allowed)
         if self.revalidate_on_search:
             entries = self._revalidate_search_entries(entries)
         adapters = self.retrieval_adapters
@@ -1014,6 +1090,14 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         limited = ranked
         if limit > 0:
             limited = limited[:limit]
+        self.record_catalog_access(
+            (hit.entry for hit in limited),
+            principal_id=principal_id,
+            workspace_id=workspace_id,
+            agent_id=agent_id,
+            task_id=task_id,
+            execution_id=execution_id,
+        )
         return tuple(limited)
 
     def _revalidate_search_entries(

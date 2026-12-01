@@ -102,6 +102,11 @@ INTERRUPTED_NOTE = "[已被用户中止]"
 class _AsyncClosePort(Protocol):
     async def close(self) -> None: ...
 
+
+class _DerivedViewRuntimePort(Protocol):
+    state_object_catalog: object | None
+
+
 class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
     """Turn orchestration facade.
 
@@ -197,6 +202,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.compact_scheduler: Optional[_AsyncClosePort] = None
         self.memory_dream_scheduler: Optional[_AsyncClosePort] = None
         self.memory_dream: Optional[object] = None
+        self.derived_view_runtime: _DerivedViewRuntimePort | None = None
         self.acceptance_evaluator: Optional[AcceptanceEvaluatorPort] = None
         self.middleware_pipeline: LoopMiddlewarePort = middleware_pipeline or LoopMiddlewarePipeline()
         self.verification_ports = dict(verification_ports or {})

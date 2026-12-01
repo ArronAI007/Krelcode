@@ -473,6 +473,7 @@ async def build_loop(
         media_memory=media_memory,
         external_events=external_event_broker,
     )
+    loop.derived_view_runtime = derived_view_runtime
     loop.services.core.workspace_store = workspace_store
     skill_manager.set_runtime_context(
         available_tools=registry.names(),

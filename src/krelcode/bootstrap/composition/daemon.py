@@ -51,6 +51,13 @@ from ...storage.environment_template_store import (
 from ...storage.dependency_delta_store import LocalDependencyDeltaStore
 from ...storage.data_plane import LocalDataPlaneCatalog
 from ...storage.state_objects import LocalStateObjectCatalog
+from ...storage.runtime_catalog import (
+    register_existing_artifacts,
+    register_existing_evidence,
+    register_task_runtime_objects,
+    register_workspace,
+)
+from ...tools.catalog_tool import AssetCatalogTool
 from ...storage.state_pointer_store import LocalPartitionedStatePointerStore
 from ...storage.derived_index_store import LocalDerivedIndexStore
 from ...storage.object_references import LocalObjectReferenceRegistry
@@ -585,9 +592,60 @@ async def build_daemon_agent_runtime(
             atomic_delete=True,
             consistency_model="content_addressed",
         ),
+        StorageCapabilities(
+            backend="derived_index",
+            object_versioning=True,
+            snapshot=True,
+            atomic_delete=True,
+            consistency_model="eventual_search",
+        ),
+        StorageCapabilities(
+            backend="shared_cache",
+            object_versioning=True,
+            snapshot=True,
+            atomic_delete=True,
+            consistency_model="eventual_search",
+        ),
     ):
         state_object_catalog.register_capabilities(capability)
     agent_runtime.state_object_catalog = state_object_catalog
+    derived_runtime = loop.derived_view_runtime
+    if derived_runtime is not None:
+        derived_runtime.state_object_catalog = state_object_catalog
+    workspace_manifest = register_workspace(
+        state_object_catalog,
+        workspace_root=loop.tool_context.workspace_root,
+        workspace_id=str(loop.tool_context.runtime.workspace_id or ""),
+        tenant_id=str(getattr(
+            getattr(loop.tool_context.runtime, "capability_grant", None),
+            "tenant_id", "") or ""),
+        principal_id=str(
+            loop.tool_context.principal.subject
+            if loop.tool_context.principal is not None else "local"),
+    )
+    register_task_runtime_objects(
+        state_object_catalog,
+        agent_runtime.task_runtime,
+        workspace_root=loop.tool_context.workspace_root,
+        workspace_id=workspace_manifest.workspace_id,
+    )
+    catalog_artifact_store = getattr(
+        getattr(loop.services, "core", None), "artifact_store", None)
+    if catalog_artifact_store is not None:
+        catalog_artifact_store.state_object_catalog = state_object_catalog
+        register_existing_artifacts(
+            state_object_catalog,
+            catalog_artifact_store,
+            workspace_id=workspace_manifest.workspace_id,
+        )
+    environment_lifecycle.attach_state_object_catalog(state_object_catalog)
+    register_existing_evidence(
+        state_object_catalog,
+        environment_lifecycle.artifact_transfer.evidence_store,
+        workspace_id=workspace_manifest.workspace_id,
+    )
+    loop.services.core.registry.register(AssetCatalogTool(
+        state_object_catalog))
     state_pointer_store = LocalPartitionedStatePointerStore(
         runtime_state_path.with_suffix("")
     )
@@ -634,6 +692,22 @@ async def build_daemon_agent_runtime(
         loop.services.core.tool_context.services, "memory", None)
     list_memory = getattr(memory_service, "list", None)
     if callable(list_memory):
+        if hasattr(memory_service, "state_object_catalog"):
+            setattr(
+                memory_service,
+                "state_object_catalog",
+                state_object_catalog,
+            )
+        metadata_index = getattr(memory_service, "metadata_index", None)
+        memory_runtime = getattr(metadata_index, "runtime_store", None)
+        if metadata_index is not None and memory_runtime is not None:
+            setattr(
+                memory_runtime,
+                "state_object_catalog",
+                state_object_catalog,
+            )
+            memory_runtime.register_watermark(
+                metadata_index.watermark())
         for entry in list_memory(limit=MAX_ENTRIES):
             state_object_catalog.put(memory_entry_state_object(entry))
     knowledge_service = getattr(
@@ -674,7 +748,9 @@ async def build_daemon_agent_runtime(
             shared_cache_config.get("tenant_quota_bytes", 0) or 0),
         metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
+        state_object_catalog=state_object_catalog,
     )
+    agent_runtime.shared_workspace_cache.register_catalog_entries()
     if workspace_provisioner is not None:
         workspace_provisioner.shared_cache = (
             agent_runtime.shared_workspace_cache)

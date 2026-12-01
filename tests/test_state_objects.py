@@ -211,6 +211,15 @@ def test_task_runtime_commits_state_pointer_through_coordinator(
         pointer = pointer_store.get(handle.task_id)
         assert pointer is not None
         assert pointer.state_sequence > 1
+        task_manifest = catalog.get(handle.task_id)
+        execution_manifest = catalog.get(
+            f"execution:{handle.task_id}:0")
+        assert task_manifest is not None
+        assert task_manifest.object_kind is StateObjectKind.TASK_STATE
+        assert task_manifest.policy_ref is not None
+        assert execution_manifest is not None
+        assert execution_manifest.object_kind is StateObjectKind.EXECUTION
+        assert execution_manifest.derived_from == (handle.task_id,)
         return handle.task_id
 
     asyncio.run(scenario())
@@ -223,6 +232,14 @@ def test_derived_index_rebuild_and_rollback(tmp_path: Path) -> None:
         object_versioning=True,
         full_text_search=True,
         snapshot=True,
+        consistency_model="eventual",
+    ))
+    catalog.register_capabilities(StorageCapabilities(
+        backend="derived_index",
+        object_versioning=True,
+        full_text_search=True,
+        snapshot=True,
+        atomic_delete=True,
         consistency_model="eventual",
     ))
     catalog.put(StateObjectManifest(
@@ -246,6 +263,7 @@ def test_derived_index_rebuild_and_rollback(tmp_path: Path) -> None:
     first = store.complete_build("repo-map")
     assert first.status is DerivedIndexStatus.FRESH
     assert first.active_generation == 1
+    assert catalog.get("repo-map") is not None
 
     store.start_build(
         "repo-map",

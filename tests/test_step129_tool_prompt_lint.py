@@ -44,6 +44,7 @@ from krelcode.tools.builtin.notebook import (
 )
 from krelcode.agent.prompt_lab_tool import PromptLabTool
 from krelcode.tools.prompt import ToolPromptExample, ToolPromptSpec
+from krelcode.tools.catalog_tool import AssetCatalogTool
 from krelcode.tools.prompt_lint import (
     PromptLintSeverity,
     lint_tool_prompt_spec,
@@ -97,6 +98,7 @@ def _all_known_tools():
     return [
         *default_tools(),
         MemorySearchTool(lambda: None),
+        AssetCatalogTool(object()),
         PromptLabTool(),
         *build_subagent_tools(manager),
         *build_lsp_tools(manager),
@@ -256,7 +258,7 @@ def test_all_known_model_visible_tools_have_schema_valid_examples():
 
     report = lint_tool_registry(registry)
 
-    assert len(tools) == 53
+    assert len(tools) == 54
     assert report.tool_count == len(tools)
     assert report.error_count == 0
     assert report.warning_count == 0

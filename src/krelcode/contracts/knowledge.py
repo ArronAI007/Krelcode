@@ -19,7 +19,9 @@ from .derived_view import (
     ReadConsistencyMode,
 )
 from .ontology import CodeEntityAnchor
+from .catalog import MetadataVisibility, PolicyRef
 from .state_objects import (
+    StateAccessPolicy,
     StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
@@ -291,6 +293,9 @@ class KnowledgeQuery:
     tenant_id: str = ""
     organization_id: str = ""
     project_id: str = ""
+    workspace_id: str = ""
+    agent_id: str = ""
+    execution_id: str = ""
     session_id: str = ""
     task_id: str = ""
     tags: tuple[str, ...] = ()
@@ -316,6 +321,7 @@ class KnowledgeQuery:
         object.__setattr__(self, "principal", str(self.principal or "local"))
         for name in (
             "tenant_id", "organization_id", "project_id",
+            "workspace_id", "agent_id", "execution_id",
             "session_id", "task_id",
         ):
             object.__setattr__(
@@ -664,6 +670,7 @@ def knowledge_document_state_object(
         tenant_id=str(asset.tenant_id if asset is not None else ""),
         principal_id=str(asset.user_id if asset is not None else ""),
         project_id=str(asset.project_id if asset is not None else ""),
+        workspace_id=str(asset.project_id if asset is not None else ""),
         session_id=str(asset.session_id if asset is not None else ""),
         owner=document.owner,
         source=document.uri,
@@ -675,6 +682,24 @@ def knowledge_document_state_object(
                 "retention", "")),
         consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
         physical_backend="knowledge_store",
+        access_policy=StateAccessPolicy(
+            allowed_principal_ids=document.access.allowed_principals,
+            sensitivity=str(
+                document.metadata.get("sensitivity") or "internal"),
+        ),
+        policy_ref=PolicyRef(
+            policy_id="knowledge-document-default",
+            version=document.access.policy_version or "1",
+            sensitivity=str(
+                document.metadata.get("sensitivity") or "internal"),
+            visibility=(
+                MetadataVisibility.PROJECT
+                if KnowledgeScope(document.scope) is not KnowledgeScope.USER
+                else MetadataVisibility.PRIVATE
+            ),
+            retention=(
+                asset.retention if asset is not None else "project"),
+        ),
         resource_ref=ResourceRef(
             ref_id="",
             kind=ResourceKind.KNOWLEDGE,
@@ -704,6 +729,7 @@ def knowledge_chunk_state_object(
         tenant_id=document_manifest.tenant_id,
         principal_id=document_manifest.principal_id,
         project_id=document_manifest.project_id,
+        workspace_id=document_manifest.workspace_id,
         session_id=document_manifest.session_id,
         owner=document_manifest.owner,
         source=document.uri,
@@ -713,6 +739,8 @@ def knowledge_chunk_state_object(
         retention=document_manifest.retention,
         consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
         physical_backend="knowledge_index",
+        access_policy=document_manifest.access_policy,
+        policy_ref=document_manifest.policy_ref,
         resource_ref=ResourceRef(
             ref_id="",
             kind=ResourceKind.KNOWLEDGE,

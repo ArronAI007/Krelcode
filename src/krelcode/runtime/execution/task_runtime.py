@@ -62,6 +62,7 @@ from krelcode.contracts.architecture import (
 )
 from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.memory_governance import MemoryAccessGrant
+from krelcode.contracts.catalog import MetadataVisibility, PolicyRef
 from krelcode.contracts.state_objects import (
     CrossStoreCommitPlan,
     StateConsistencyClass,
@@ -386,6 +387,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._completions[task_id] = (
             asyncio.get_running_loop().create_future())
         self._states[task_id] = self._new_queued_state(task_id, task)
+        self._register_task_catalog_objects(self._states[task_id], task)
         self.capacity.record_stage(task_id, TaskReadyStage.SUBMITTED)
         self.capacity.record_stage(task_id, TaskReadyStage.QUEUED)
         if task.idempotency_key:
@@ -1373,6 +1375,93 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             metadata={"task_status": state.status.value},
         )
         return cast(StateObjectManifest, put(manifest))
+
+    def _register_task_catalog_objects(
+        self,
+        state: RuntimeTaskState,
+        task: RuntimeTask,
+    ) -> None:
+        catalog = self.state_object_catalog
+        put = getattr(catalog, "put", None)
+        if not callable(put):
+            return
+        grant = task.capability_grant
+        metadata = grant.metadata if grant is not None else {}
+        agent_id = str(
+            metadata.get("agent_id", "")
+            if isinstance(metadata, Mapping) else ""
+        )
+        tenant_id = str(getattr(grant, "tenant_id", "") or "")
+        project_id = str(
+            task.metadata.get("workspace_root")
+            or task.workspace_id
+            or ""
+        )
+        digest = hashlib.sha256(json.dumps(
+            state_to_mapping(state),
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")).hexdigest()
+        task_manifest = StateObjectManifest(
+            object_id=task.task_id,
+            object_kind=StateObjectKind.TASK_STATE,
+            scope=StateScope.TASK,
+            tenant_id=tenant_id,
+            principal_id=task.identity.principal_id,
+            project_id=project_id,
+            workspace_id=task.workspace_id,
+            agent_id=agent_id,
+            execution_id="",
+            task_id=task.task_id,
+            owner=task.creator,
+            source="task_runtime",
+            version=str(state.sequence),
+            generation=state.execution_epoch,
+            digest=digest,
+            status=StateObjectStatus.ACTIVE,
+            consistency_class=StateConsistencyClass.CAS,
+            physical_backend="task_state_store",
+            policy_ref=PolicyRef(
+                policy_id="task-runtime-default",
+                visibility=MetadataVisibility.PRIVATE,
+                retention="task",
+            ),
+            metadata={
+                "task_status": state.status.value,
+                "root_task_id": task.root_task_id,
+            },
+        )
+        execution_id = f"execution:{task.task_id}:{state.execution_epoch}"
+        execution = StateObjectManifest(
+            object_id=execution_id,
+            object_kind=StateObjectKind.EXECUTION,
+            scope=StateScope.TASK,
+            tenant_id=tenant_id,
+            principal_id=task.identity.principal_id,
+            project_id=project_id,
+            workspace_id=task.workspace_id,
+            agent_id=agent_id,
+            execution_id=execution_id,
+            task_id=task.task_id,
+            owner=task.executor or task.creator,
+            source="execution_runtime",
+            version=str(state.execution_epoch),
+            generation=max(1, state.execution_epoch),
+            digest=digest,
+            status=StateObjectStatus.ACTIVE,
+            consistency_class=StateConsistencyClass.CAS,
+            physical_backend="task_state_store",
+            derived_from=(task.task_id,),
+            policy_ref=PolicyRef(
+                policy_id="execution-runtime-default",
+                visibility=MetadataVisibility.PRIVATE,
+                retention="task",
+            ),
+            metadata={"execution_epoch": state.execution_epoch},
+        )
+        put(task_manifest)
+        put(execution)
 
     def register_checkpoint_object(
         self,

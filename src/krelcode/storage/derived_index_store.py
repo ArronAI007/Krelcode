@@ -9,7 +9,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Mapping
 
-from ..contracts.state_objects import DerivedIndexState, DerivedIndexStatus
+from ..contracts.catalog import MetadataVisibility, PolicyRef
+from ..contracts.state_objects import (
+    DerivedIndexState,
+    DerivedIndexStatus,
+    StateConsistencyClass,
+    StateObjectKind,
+    StateObjectManifest,
+    StateObjectStatus,
+    StateScope,
+)
 from ..core.durable_files import atomic_write_text
 
 
@@ -63,6 +72,7 @@ class LocalDerivedIndexStore:
             )
             self._indexes[index_id] = state
             self._save()
+            self._register_catalog(state)
             return state
 
     def complete_build(self, index_id: str) -> DerivedIndexState:
@@ -85,6 +95,7 @@ class LocalDerivedIndexStore:
             )
             self._indexes[index_id] = updated
             self._save()
+            self._register_catalog(updated)
             return updated
 
     def fail_build(self, index_id: str, error: str) -> DerivedIndexState:
@@ -98,6 +109,7 @@ class LocalDerivedIndexStore:
             )
             self._indexes[index_id] = updated
             self._save()
+            self._register_catalog(updated)
             return updated
 
     def mark_stale(self, index_id: str, reason: str = "") -> DerivedIndexState:
@@ -115,6 +127,8 @@ class LocalDerivedIndexStore:
                 self.state_object_catalog, "mark_derived_stale", None)
             if callable(mark):
                 mark(index_id)
+            else:
+                self._register_catalog(updated)
             return updated
 
     def rollback(self, index_id: str) -> DerivedIndexState:
@@ -133,6 +147,7 @@ class LocalDerivedIndexStore:
             )
             self._indexes[index_id] = updated
             self._save()
+            self._register_catalog(updated)
             return updated
 
     def _require(self, index_id: str) -> DerivedIndexState:
@@ -176,6 +191,40 @@ class LocalDerivedIndexStore:
             except (TypeError, ValueError):
                 continue
             self._indexes[state.index_id] = state
+            self._register_catalog(state)
+
+    def _register_catalog(self, state: DerivedIndexState) -> None:
+        put = getattr(self.state_object_catalog, "put", None)
+        if not callable(put):
+            return
+        status = {
+            DerivedIndexStatus.FRESH: StateObjectStatus.ACTIVE,
+            DerivedIndexStatus.STALE: StateObjectStatus.STALE,
+            DerivedIndexStatus.BUILDING: StateObjectStatus.DRAFT,
+            DerivedIndexStatus.FAILED: StateObjectStatus.SUPERSEDED,
+        }[DerivedIndexStatus(state.status)]
+        put(StateObjectManifest(
+            object_id=state.index_id,
+            object_kind=StateObjectKind.DERIVED_VIEW,
+            scope=StateScope.PROJECT,
+            source="derived-index",
+            version=str(state.active_generation),
+            generation=state.active_generation,
+            digest=state.source_manifest_digest,
+            status=status,
+            consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
+            physical_backend="derived_index",
+            policy_ref=PolicyRef(
+                policy_id="derived-index-default",
+                visibility=MetadataVisibility.PROJECT,
+            ),
+            updated_at=state.updated_at,
+            metadata={
+                "builder_version": state.builder_version,
+                "embedding_model_version": state.embedding_model_version,
+                "rebuild_error": state.rebuild_error,
+            },
+        ))
 
     def _save(self) -> None:
         atomic_write_text(self.path, json.dumps({

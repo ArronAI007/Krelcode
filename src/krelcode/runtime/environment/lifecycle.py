@@ -89,6 +89,15 @@ class EnvironmentLifecycleDriver:
         self.resources = resources
         self.conformance = EnvironmentContractConformance()
 
+    def attach_state_object_catalog(self, catalog: object) -> None:
+        if self.artifact_transfer.evidence_store is None:
+            return
+        setattr(
+            self.artifact_transfer.evidence_store,
+            "state_object_catalog",
+            catalog,
+        )
+
     async def start(
         self,
         contract: EnvironmentContract,

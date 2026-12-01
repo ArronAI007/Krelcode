@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -11,7 +12,9 @@ from ..contracts.artifact import (
     ArtifactStatus,
 )
 from ..contracts.storage_lifecycle import StorageRetentionClass
+from ..contracts.state_objects import StateObjectKind
 from .artifact_store import LocalArtifactStore
+from .runtime_catalog import artifact_manifest
 
 
 class LocalEvidenceStore:
@@ -21,11 +24,14 @@ class LocalEvidenceStore:
         *,
         lifecycle_registry: object | None = None,
         lifecycle_metrics_store: object | None = None,
+        state_object_catalog: object | None = None,
     ) -> None:
+        self.state_object_catalog = state_object_catalog
         self.store = LocalArtifactStore(
             root,
             lifecycle_registry=lifecycle_registry,
             lifecycle_metrics_store=lifecycle_metrics_store,
+            state_object_catalog=state_object_catalog,
         )
         self.root = self.store.root
 
@@ -51,7 +57,7 @@ class LocalEvidenceStore:
         previous_artifact_id: str = "",
         metadata: Mapping[str, object] | None = None,
     ) -> ArtifactRef:
-        return self.store.put(
+        ref = self.store.put(
             data,
             media_type=media_type,
             name=name,
@@ -75,6 +81,8 @@ class LocalEvidenceStore:
                 "runtime_workspace_derived": True,
             },
         )
+        self._register_evidence(ref)
+        return ref
 
     def get(self, evidence_id: str) -> bytes:
         return self.store.get(evidence_id)
@@ -100,10 +108,30 @@ class LocalEvidenceStore:
         )
 
     def delete(self, evidence_id: str) -> bool:
-        return self.store.delete(evidence_id)
+        deleted = self.store.delete(evidence_id)
+        if deleted:
+            mark_stale = getattr(
+                self.state_object_catalog, "mark_derived_stale", None)
+            if callable(mark_stale):
+                try:
+                    mark_stale(evidence_id)
+                except KeyError:
+                    pass
+        return deleted
 
     def lineage(self, evidence_id: str) -> tuple[ArtifactRef, ...]:
         return self.store.lineage(evidence_id)
+
+    def _register_evidence(self, ref: ArtifactRef) -> None:
+        manifest = artifact_manifest(
+            ref,
+            workspace_id=str(
+                ref.metadata.get("workspace_id") or ref.project_id),
+        )
+        put = getattr(self.state_object_catalog, "put", None)
+        if manifest is None or not callable(put):
+            return
+        put(replace(manifest, object_kind=StateObjectKind.EVIDENCE))
 
 
 __all__ = ["LocalEvidenceStore"]

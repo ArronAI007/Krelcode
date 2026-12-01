@@ -76,9 +76,19 @@ def derived_metrics(
     return {}
 
 
+def register_watermark(runtime: object | None, watermark: object) -> None:
+    method = getattr(runtime, "register_watermark", None)
+    if callable(method):
+        try:
+            method(watermark)
+        except Exception:
+            pass
+
+
 __all__ = [
     "derived_metrics",
     "finish_derived_job",
     "record_read",
+    "register_watermark",
     "start_derived_job",
 ]

@@ -18,6 +18,7 @@ from ..contracts.state_objects import (
     StateObjectManifest,
     StateScope,
 )
+from ..contracts.catalog import MetadataVisibility, PolicyRef
 
 
 class LocalProjectSemanticGraph:
@@ -33,6 +34,10 @@ class LocalProjectSemanticGraph:
         self._relations: dict[str, ProjectSemanticRelation] = {}
         self.state_object_catalog = state_object_catalog
         self._load()
+        for entity in self._entities.values():
+            self._publish_entity(entity)
+        for relation in self._relations.values():
+            self._publish_relation(relation)
 
     def upsert_entity(
         self,
@@ -40,32 +45,16 @@ class LocalProjectSemanticGraph:
     ) -> ProjectSemanticEntity:
         with self._lock:
             self._entities[entity.entity_id] = entity
-            put = getattr(self.state_object_catalog, "put", None)
-            if callable(put):
-                put(StateObjectManifest(
-                    object_id=entity.entity_id,
-                    object_kind=StateObjectKind.SEMANTIC_ENTITY,
-                    scope=StateScope.PROJECT,
-                    tenant_id=entity.tenant_id,
-                    project_id=entity.project_id,
-                    owner=str(entity.metadata.get("owner") or ""),
-                    source=entity.source,
-                    version=entity.version,
-                    digest=entity.digest,
-                    consistency_class=StateConsistencyClass.RELATIONAL,
-                    physical_backend="project_semantic_graph",
-                    metadata={
-                        "entity_type": entity.entity_type.value
-                        if hasattr(entity.entity_type, "value")
-                        else str(entity.entity_type),
-                    },
-                ))
+            self._publish_entity(entity)
             self._save()
             return entity
 
     def get_entity(self, entity_id: str) -> ProjectSemanticEntity | None:
         with self._lock:
-            return self._entities.get(str(entity_id or ""))
+            entity = self._entities.get(str(entity_id or ""))
+        if entity is not None:
+            self._record_access((entity.entity_id,))
+        return entity
 
     def entities(
         self,
@@ -74,16 +63,21 @@ class LocalProjectSemanticGraph:
         entity_type: str = "",
     ) -> tuple[ProjectSemanticEntity, ...]:
         with self._lock:
-            return tuple(item for item in self._entities.values()
-                         if (
-                             not project_id
-                             or item.project_id == project_id
-                         ) and (
-                             not entity_type
-                             or str(getattr(
-                                 item.entity_type, "value",
-                                 item.entity_type)) == entity_type
-                         ))
+            selected = tuple(
+                item for item in self._entities.values()
+                if (
+                    not project_id
+                    or item.project_id == project_id
+                ) and (
+                    not entity_type
+                    or str(getattr(
+                        item.entity_type, "value",
+                        item.entity_type)) == entity_type
+                )
+            )
+        self._record_access(
+            tuple(item.entity_id for item in selected))
+        return selected
 
     def upsert_relation(
         self,
@@ -97,35 +91,77 @@ class LocalProjectSemanticGraph:
                 raise KeyError(
                     f"未知 target entity: {relation.target_entity_id}")
             self._relations[relation.relation_id] = relation
-            put = getattr(self.state_object_catalog, "put", None)
-            if callable(put):
-                source = self._entities[relation.source_entity_id]
-                target = self._entities[relation.target_entity_id]
-                put(StateObjectManifest(
-                    object_id=relation.relation_id,
-                    object_kind=StateObjectKind.SEMANTIC_RELATION,
-                    scope=StateScope.PROJECT,
-                    tenant_id=source.tenant_id,
-                    project_id=source.project_id,
-                    source=relation.source,
-                    digest=relation.digest,
-                    consistency_class=StateConsistencyClass.RELATIONAL,
-                    physical_backend="project_semantic_graph",
-                    derived_from=(
-                        source.entity_id,
-                        target.entity_id,
-                    ),
-                    metadata={
-                        "relation_type": (
-                            relation.relation_type.value
-                            if hasattr(relation.relation_type, "value")
-                            else str(relation.relation_type)
-                        ),
-                        "confidence": relation.confidence,
-                    },
-                ))
+            self._publish_relation(relation)
             self._save()
             return relation
+
+    def _publish_entity(self, entity: ProjectSemanticEntity) -> None:
+        put = getattr(self.state_object_catalog, "put", None)
+        if not callable(put):
+            return
+        put(StateObjectManifest(
+            object_id=entity.entity_id,
+            object_kind=StateObjectKind.SEMANTIC_ENTITY,
+            scope=StateScope.PROJECT,
+            tenant_id=entity.tenant_id,
+            project_id=entity.project_id,
+            owner=str(entity.metadata.get("owner") or ""),
+            source=entity.source,
+            version=entity.version,
+            digest=entity.digest,
+            consistency_class=StateConsistencyClass.RELATIONAL,
+            physical_backend="project_semantic_graph",
+            workspace_id=str(entity.metadata.get("workspace_id") or ""),
+            agent_id=str(entity.metadata.get("agent_id") or ""),
+            execution_id=str(entity.metadata.get("execution_id") or ""),
+            policy_ref=PolicyRef(
+                policy_id="semantic-entity-default",
+                visibility=MetadataVisibility.PROJECT,
+            ),
+            metadata={
+                "entity_type": entity.entity_type.value
+                if hasattr(entity.entity_type, "value")
+                else str(entity.entity_type),
+            },
+        ))
+
+    def _publish_relation(self, relation: ProjectSemanticRelation) -> None:
+        put = getattr(self.state_object_catalog, "put", None)
+        if not callable(put):
+            return
+        source = self._entities.get(relation.source_entity_id)
+        target = self._entities.get(relation.target_entity_id)
+        if source is None or target is None:
+            return
+        put(StateObjectManifest(
+            object_id=relation.relation_id,
+            object_kind=StateObjectKind.SEMANTIC_RELATION,
+            scope=StateScope.PROJECT,
+            tenant_id=source.tenant_id,
+            project_id=source.project_id,
+            source=relation.source,
+            digest=relation.digest,
+            consistency_class=StateConsistencyClass.RELATIONAL,
+            physical_backend="project_semantic_graph",
+            policy_ref=PolicyRef(
+                policy_id="semantic-relation-default",
+                visibility=MetadataVisibility.PROJECT,
+            ),
+            derived_from=(source.entity_id, target.entity_id),
+            metadata={
+                "relation_type": (
+                    relation.relation_type.value
+                    if hasattr(relation.relation_type, "value")
+                    else str(relation.relation_type)
+                ),
+                "confidence": relation.confidence,
+            },
+        ))
+        add_derivation = getattr(
+            self.state_object_catalog, "add_derivation", None)
+        if callable(add_derivation):
+            add_derivation(source.entity_id, relation.relation_id)
+            add_derivation(target.entity_id, relation.relation_id)
 
     def relations(
         self,
@@ -133,12 +169,15 @@ class LocalProjectSemanticGraph:
         entity_id: str = "",
     ) -> tuple[ProjectSemanticRelation, ...]:
         with self._lock:
-            return tuple(
+            selected = tuple(
                 item for item in self._relations.values()
                 if not entity_id
                 or item.source_entity_id == entity_id
                 or item.target_entity_id == entity_id
             )
+        self._record_access(
+            tuple(item.relation_id for item in selected))
+        return selected
 
     def neighbors(
         self,
@@ -151,12 +190,15 @@ class LocalProjectSemanticGraph:
             SemanticRelationType(item) for item in relation_types
         } if relation_types else None
         with self._lock:
-            return self._walk(
+            selected = self._walk(
                 entity_id,
                 depth=max(1, int(depth)),
                 reverse=False,
                 allowed=allowed,
             )
+        self._record_access(
+            tuple(item.entity_id for item in selected))
+        return selected
 
     def impact(
         self,
@@ -165,7 +207,7 @@ class LocalProjectSemanticGraph:
         max_depth: int = 3,
     ) -> tuple[ProjectSemanticEntity, ...]:
         with self._lock:
-            return self._walk(
+            selected = self._walk(
                 entity_id,
                 depth=max(1, int(max_depth)),
                 reverse=True,
@@ -174,6 +216,9 @@ class LocalProjectSemanticGraph:
                     SemanticRelationType.DEPENDS_ON,
                 },
             )
+        self._record_access(
+            tuple(item.entity_id for item in selected))
+        return selected
 
     def delete_entity(self, entity_id: str) -> bool:
         with self._lock:
@@ -187,6 +232,17 @@ class LocalProjectSemanticGraph:
                     self._relations.pop(relation_id, None)
             self._save()
             return True
+
+    def _record_access(self, object_ids: tuple[str, ...]) -> None:
+        record_access = getattr(
+            self.state_object_catalog, "record_access", None)
+        if not callable(record_access):
+            return
+        for object_id in object_ids:
+            try:
+                record_access(object_id)
+            except KeyError:
+                continue
 
     def _walk(
         self,

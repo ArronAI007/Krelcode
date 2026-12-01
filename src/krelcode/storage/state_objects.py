@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Mapping
@@ -14,11 +15,20 @@ from ..contracts.state_objects import (
     StateObjectDeletionPlan,
     StateObjectKind,
     StateObjectManifest,
+    StateAccessPolicy,
     StateObjectStatus,
     StateScope,
     StorageCapabilities,
     default_state_consistency_requirements,
 )
+from ..contracts.architecture import ResourceRef
+from ..contracts.catalog import (
+    CatalogLineageAction,
+    CatalogQuery,
+    PolicyRef,
+)
+from .catalog_lineage import LocalCatalogLineageStore
+from .catalog_query import query_catalog
 
 
 class StateObjectRequirementError(ValueError):
@@ -26,8 +36,15 @@ class StateObjectRequirementError(ValueError):
 
 
 class LocalStateObjectCatalog:
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        lineage_store: object | None = None,
+    ) -> None:
         self.path = Path(path)
+        self.lineage_store = lineage_store or LocalCatalogLineageStore(
+            self.path.with_name("lineage.jsonl"))
         self._lock = threading.RLock()
         self._objects: dict[str, StateObjectManifest] = {}
         self._capabilities: dict[str, StorageCapabilities] = {}
@@ -52,6 +69,21 @@ class LocalStateObjectCatalog:
 
     def put(self, manifest: StateObjectManifest) -> StateObjectManifest:
         with self._lock:
+            existing = self._objects.get(manifest.object_id)
+            if (
+                existing is not None
+                and manifest.access_count == 0
+                and manifest.last_used_at <= 0
+            ):
+                manifest = replace(
+                    manifest,
+                    access_count=existing.access_count,
+                    last_used_at=existing.last_used_at,
+                    last_verified_at=max(
+                        manifest.last_verified_at,
+                        existing.last_verified_at,
+                    ),
+                )
             capabilities = self._capabilities.get(manifest.physical_backend)
             if capabilities is None:
                 raise StateObjectRequirementError(
@@ -67,11 +99,65 @@ class LocalStateObjectCatalog:
                         + "; ".join(errors))
             self._objects[manifest.object_id] = manifest
             self._save()
+            self._append_lineage(
+                CatalogLineageAction.UPDATED
+                if existing is not None else CatalogLineageAction.CREATED,
+                manifest,
+            )
             return manifest
 
     def get(self, object_id: str) -> StateObjectManifest | None:
         with self._lock:
             return self._objects.get(str(object_id or ""))
+
+    def query(self, query: CatalogQuery) -> tuple[StateObjectManifest, ...]:
+        with self._lock:
+            manifests = tuple(self._objects.values())
+        return query_catalog(manifests, query)
+
+    def trace(
+        self,
+        object_id: str,
+        *,
+        usage_only: bool = False,
+    ) -> tuple[object, ...]:
+        method = getattr(
+            self.lineage_store,
+            "usage" if usage_only else "trace",
+            None,
+        )
+        if not callable(method):
+            return ()
+        return tuple(method(object_id))
+
+    def record_access(
+        self,
+        object_id: str,
+        *,
+        principal_id: str = "",
+        workspace_id: str = "",
+        agent_id: str = "",
+        task_id: str = "",
+        execution_id: str = "",
+        at: float | None = None,
+    ) -> StateObjectManifest:
+        with self._lock:
+            current = self._objects.get(str(object_id or ""))
+            if current is None:
+                raise KeyError(f"未知 State Object: {object_id}")
+            updated = current.record_access(at=at)
+            self._objects[updated.object_id] = updated
+            self._save()
+            self._append_lineage(
+                CatalogLineageAction.RETRIEVED,
+                updated,
+                principal_id=principal_id,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                task_id=task_id,
+                execution_id=execution_id,
+            )
+            return updated
 
     def find(
         self,
@@ -131,19 +217,38 @@ class LocalStateObjectCatalog:
                 ))),
             )
             self._save()
+            self._append_lineage(
+                CatalogLineageAction.DERIVED_FROM,
+                child,
+                related_ids=(parent.object_id,),
+            )
 
     def mark_derived_stale(self, root_object_id: str) -> tuple[str, ...]:
         with self._lock:
             affected = self._descendants(root_object_id)
+            observed = time.time()
             for object_id in affected:
                 current = self._objects.get(object_id)
                 if current is not None:
                     self._objects[object_id] = replace(
                         current,
                         status=StateObjectStatus.STALE,
+                        stale_source=tuple(dict.fromkeys((
+                            *current.stale_source,
+                            root_object_id,
+                        ))),
+                        updated_at=observed,
                     )
             if affected:
                 self._save()
+                for object_id in affected:
+                    current = self._objects.get(object_id)
+                    if current is not None:
+                        self._append_lineage(
+                            CatalogLineageAction.INVALIDATED,
+                            current,
+                            related_ids=(root_object_id,),
+                        )
             return affected
 
     def delete(
@@ -178,6 +283,10 @@ class LocalStateObjectCatalog:
                 )
             )
             purge = resolved_mode is DeletionMode.PURGE
+            affected_manifests = {
+                item_id: self._objects[item_id]
+                for item_id in affected
+            }
             for item_id in affected:
                 if item_id in blocked:
                     continue
@@ -204,6 +313,18 @@ class LocalStateObjectCatalog:
                         ),
                     )
             self._save()
+            for item_id in affected:
+                if item_id in blocked:
+                    continue
+                lineage_manifest = affected_manifests.get(item_id)
+                if lineage_manifest is not None:
+                    self._append_lineage(
+                        CatalogLineageAction.DELETED
+                        if purge else CatalogLineageAction.REVOKED,
+                        lineage_manifest,
+                        related_ids=(object_id,),
+                        metadata={"deletion_mode": resolved_mode.value},
+                    )
             return StateObjectDeletionPlan(
                 root_object_id=object_id,
                 mode=resolved_mode,
@@ -215,6 +336,42 @@ class LocalStateObjectCatalog:
                 policy_version=policy_version,
                 metadata={"root": root.to_dict()},
             )
+
+    def _append_lineage(
+        self,
+        action: CatalogLineageAction,
+        manifest: StateObjectManifest,
+        *,
+        related_ids: tuple[str, ...] = (),
+        principal_id: str = "",
+        workspace_id: str = "",
+        agent_id: str = "",
+        task_id: str = "",
+        execution_id: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
+        append = getattr(self.lineage_store, "append", None)
+        if not callable(append):
+            return
+        try:
+            append(
+                action,
+                subject_id=manifest.object_id,
+                related_ids=related_ids,
+                tenant_id=manifest.tenant_id,
+                project_id=manifest.project_id,
+                workspace_id=workspace_id or manifest.workspace_id,
+                agent_id=agent_id or manifest.agent_id,
+                principal_id=principal_id or manifest.principal_id,
+                task_id=task_id or manifest.task_id,
+                execution_id=execution_id or manifest.execution_id,
+                source=manifest.source,
+                source_version=manifest.version,
+                source_digest=manifest.digest,
+                metadata=metadata or {},
+            )
+        except Exception:
+            pass
 
     def _descendants(self, root_object_id: str) -> tuple[str, ...]:
         output: list[str] = []
@@ -313,6 +470,9 @@ def _manifest(raw: Mapping[str, object]) -> StateObjectManifest | None:
             tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             project_id=str(raw.get("project_id") or ""),
+            workspace_id=str(raw.get("workspace_id") or ""),
+            agent_id=str(raw.get("agent_id") or ""),
+            execution_id=str(raw.get("execution_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             task_id=str(raw.get("task_id") or ""),
             owner=str(raw.get("owner") or ""),
@@ -330,11 +490,23 @@ def _manifest(raw: Mapping[str, object]) -> StateObjectManifest | None:
                 str(item) for item in _sequence(raw.get("derived_from"))),
             derived_objects=tuple(
                 str(item) for item in _sequence(raw.get("derived_objects"))),
+            access_policy=_access_policy(raw.get("access_policy")),
+            policy_ref=(
+                PolicyRef.from_dict(_mapping(raw["policy_ref"]))
+                if isinstance(raw.get("policy_ref"), Mapping) else None
+            ),
+            resource_ref=_resource_ref(raw.get("resource_ref")),
             created_at=float(str(raw.get("created_at") or 0.0)),
             updated_at=float(str(raw.get("updated_at") or 0.0)),
             expires_at=(
                 float(str(raw["expires_at"]))
                 if raw.get("expires_at") is not None else None),
+            last_used_at=float(str(raw.get("last_used_at") or 0.0)),
+            access_count=int(str(raw.get("access_count") or 0)),
+            last_verified_at=float(
+                str(raw.get("last_verified_at") or 0.0)),
+            stale_source=tuple(
+                str(item) for item in _sequence(raw.get("stale_source"))),
             metadata=_mapping(raw.get("metadata")),
         )
     except (TypeError, ValueError):
@@ -347,6 +519,47 @@ def _sequence(value: object) -> tuple[object, ...]:
 
 def _mapping(value: object) -> dict[str, object]:
     return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _access_policy(value: object) -> StateAccessPolicy:
+    raw = value if isinstance(value, Mapping) else {}
+    return StateAccessPolicy(
+        read_scopes=tuple(
+            StateScope(str(item))
+            for item in _sequence(raw.get("read_scopes"))),
+        write_scopes=tuple(
+            StateScope(str(item))
+            for item in _sequence(raw.get("write_scopes"))),
+        allowed_principal_ids=tuple(
+            str(item) for item in _sequence(
+                raw.get("allowed_principal_ids"))),
+        sensitivity=str(raw.get("sensitivity") or "internal"),
+        metadata=_mapping(raw.get("metadata")),
+    )
+
+
+def _resource_ref(value: object) -> ResourceRef | None:
+    if not isinstance(value, Mapping):
+        return None
+    return ResourceRef(
+        ref_id=str(value.get("ref_id") or ""),
+        kind=str(value.get("kind") or "task_state"),
+        stable_id=str(value.get("stable_id") or ""),
+        version=str(value.get("version") or ""),
+        generation=int(str(value.get("generation") or 0)),
+        digest=str(value.get("digest") or ""),
+        uri=str(value.get("uri") or ""),
+        task_id=str(value.get("task_id") or ""),
+        tenant_id=str(value.get("tenant_id") or ""),
+        owner_principal_id=str(
+            value.get("owner_principal_id") or ""),
+        storage_backend=str(value.get("storage_backend") or ""),
+        content_type=str(value.get("content_type") or ""),
+        retention=str(value.get("retention") or ""),
+        access_scope=str(value.get("access_scope") or ""),
+        created_at=float(str(value.get("created_at") or 0.0)),
+        metadata=_mapping(value.get("metadata")),
+    )
 
 
 __all__ = ["LocalStateObjectCatalog", "StateObjectRequirementError"]

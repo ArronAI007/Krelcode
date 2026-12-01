@@ -65,6 +65,7 @@ from .runtime_hooks import (
     derived_metrics,
     finish_derived_job,
     record_read,
+    register_watermark,
     start_derived_job,
 )
 from .semantic_search import (
@@ -387,6 +388,13 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             # Publish document, chunk, and lifecycle metadata as one reference.
             self._snapshot = next_snapshot
             self.last_issues = state.issues
+            register_watermark(
+                self.view_runtime,
+                knowledge_derived_view(
+                    state,
+                    view_id=f"knowledge:{self.workspace_root}",
+                ),
+            )
             finish_derived_job(
                 self.view_runtime,
                 runtime_job,
@@ -638,6 +646,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             if len(hits) >= query.limit:
                 break
         record_read(self.view_runtime, decision)
+        self._record_catalog_access(hits, query)
         return KnowledgeSearchResult(
             query=query,
             hits=tuple(hits),
@@ -645,6 +654,35 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             source_count=len({item.document.source_id for item in hits}),
             read_decision=decision,
         )
+
+    def _record_catalog_access(
+        self,
+        hits: Sequence[KnowledgeHit],
+        query: KnowledgeQuery,
+    ) -> None:
+        record_access = getattr(
+            self.state_object_catalog, "record_access", None)
+        if not callable(record_access):
+            return
+        for object_id in tuple(dict.fromkeys(
+            object_id
+            for hit in hits
+            for object_id in (
+                hit.document.document_id,
+                hit.chunk.chunk_id,
+            )
+        )):
+            try:
+                record_access(
+                    object_id,
+                    principal_id=query.principal,
+                    workspace_id=query.workspace_id,
+                    agent_id=query.agent_id,
+                    task_id=query.task_id,
+                    execution_id=query.execution_id,
+                )
+            except KeyError:
+                continue
 
     def _invalidate_removed_documents(
         self,

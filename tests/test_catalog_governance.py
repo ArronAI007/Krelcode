@@ -1,0 +1,347 @@
+"""Unified catalog registration, visibility, usage and lineage tests."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+
+from krelcode.contracts.catalog import (
+    CatalogLineageAction,
+    CatalogLineageEvent,
+    CatalogQuery,
+    MetadataVisibility,
+    PolicyRef,
+)
+from krelcode.contracts.json import JsonObject
+from krelcode.contracts.state_objects import (
+    StateAccessPolicy,
+    StateConsistencyClass,
+    StateObjectKind,
+    StateObjectManifest,
+    StateObjectStatus,
+    StateScope,
+    StorageCapabilities,
+)
+from krelcode.contracts.tool import ToolContext
+from krelcode.session.memory import MemoryStore
+from krelcode.runtime.environment.shared_cache import LocalWorkspaceSharedCache
+from krelcode.storage.artifact_store import LocalArtifactStore
+from krelcode.storage.evidence_store import LocalEvidenceStore
+from krelcode.storage.runtime_catalog import register_workspace
+from krelcode.storage.state_objects import LocalStateObjectCatalog
+from krelcode.tools.catalog_tool import AssetCatalogTool
+
+
+def _catalog(path: Path) -> LocalStateObjectCatalog:
+    catalog = LocalStateObjectCatalog(path)
+    for backend in (
+        "artifact_store",
+        "workspace_store",
+        "memory_store",
+        "shared_cache",
+    ):
+        catalog.register_capabilities(StorageCapabilities(
+            backend=backend,
+            transactional=backend == "memory_store",
+            append_only=backend == "memory_store",
+            object_versioning=True,
+            full_text_search=backend in {"memory_store", "shared_cache"},
+            snapshot=backend != "artifact_store",
+            atomic_delete=backend in {"artifact_store", "shared_cache"},
+        ))
+    return catalog
+
+
+def test_catalog_query_filters_private_metadata_and_records_usage(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    private = StateObjectManifest(
+        object_id="artifact:private",
+        object_kind=StateObjectKind.ARTIFACT,
+        scope=StateScope.PROJECT,
+        tenant_id="tenant-a",
+        principal_id="alice",
+        project_id="project-a",
+        workspace_id="workspace-a",
+        owner="alice",
+        source="artifact://private",
+        digest="a" * 64,
+        status=StateObjectStatus.ACTIVE,
+        sensitivity="confidential",
+        consistency_class=StateConsistencyClass.OBJECT_VERSIONED,
+        physical_backend="artifact_store",
+        access_policy=StateAccessPolicy(
+            allowed_principal_ids=("alice",),
+            sensitivity="confidential",
+        ),
+        policy_ref=PolicyRef(
+            policy_id="private-artifact",
+            visibility=MetadataVisibility.PRIVATE,
+            sensitivity="confidential",
+        ),
+        metadata={"tags": ["architecture"]},
+    )
+    catalog.put(private)
+
+    hidden = catalog.query(CatalogQuery(
+        tenant_id="tenant-a",
+        project_id="project-a",
+        workspace_id="workspace-a",
+        principal_id="bob",
+    ))
+    visible = catalog.query(CatalogQuery(
+        tenant_id="tenant-a",
+        project_id="project-a",
+        workspace_id="workspace-a",
+        principal_id="alice",
+        tags=("architecture",),
+    ))
+    assert hidden == ()
+    assert visible == (private,)
+
+    used = catalog.record_access(
+        private.object_id,
+        principal_id="alice",
+        workspace_id="workspace-a",
+        task_id="task-1",
+        execution_id="execution-1",
+    )
+    assert used.access_count == 1
+    assert used.last_used_at > 0
+    trace = catalog.trace(private.object_id, usage_only=True)
+    assert trace
+    last = cast(CatalogLineageEvent, trace[-1])
+    assert CatalogLineageAction(last.action).value == "retrieved"
+
+
+def test_derivation_staleness_and_legal_hold_remain_auditable(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    parent = StateObjectManifest(
+        object_id="parent",
+        object_kind=StateObjectKind.ARTIFACT,
+        scope=StateScope.PROJECT,
+        project_id="p",
+        physical_backend="artifact_store",
+        consistency_class=StateConsistencyClass.OBJECT_VERSIONED,
+    )
+    child = StateObjectManifest(
+        object_id="child",
+        object_kind=StateObjectKind.ARTIFACT,
+        scope=StateScope.PROJECT,
+        project_id="p",
+        physical_backend="artifact_store",
+        consistency_class=StateConsistencyClass.OBJECT_VERSIONED,
+        status=StateObjectStatus.LEGAL_HOLD,
+    )
+    catalog.put(parent)
+    catalog.put(child)
+    catalog.add_derivation(parent.object_id, child.object_id)
+    stale = catalog.mark_derived_stale(parent.object_id)
+
+    assert stale == (parent.object_id, child.object_id)
+    child_manifest = catalog.get(child.object_id)
+    assert child_manifest is not None
+    assert child_manifest.status is StateObjectStatus.STALE
+    assert child_manifest.stale_source == (parent.object_id,)
+    trace = catalog.trace(child.object_id)
+    events = tuple(cast(CatalogLineageEvent, item) for item in trace)
+    assert any(
+        CatalogLineageAction(item.action) is CatalogLineageAction.DERIVED_FROM
+        for item in events
+    )
+    assert any(
+        CatalogLineageAction(item.action) is CatalogLineageAction.INVALIDATED
+        for item in events
+    )
+
+
+def test_artifact_and_memory_writes_register_automatically(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    artifacts = LocalArtifactStore(
+        tmp_path / "artifacts",
+        state_object_catalog=catalog,
+    )
+    ref = artifacts.put(
+        b"artifact data",
+        project_id="project-a",
+        metadata={"workspace_id": "workspace-a"},
+    )
+    assert catalog.get(ref.artifact_id) is not None
+
+    store = MemoryStore(tmp_path, user_path=tmp_path / "memory.jsonl")
+    store.state_object_catalog = catalog
+    memory = store.add(
+        "Use pytest.",
+        scope="project",
+        memory_type="project",
+        why="verification",
+        how_to_apply="run tests",
+    )
+    manifest = catalog.get(memory.id)
+    assert manifest is not None
+    assert manifest.project_id == str(tmp_path)
+    assert manifest.policy_ref is not None
+    hidden_from_subagent = store.add(
+        "Use pytest with private credentials.",
+        scope="project",
+        memory_type="project",
+        why="verification",
+        how_to_apply="run tests",
+    )
+    hits = store.search(
+        "pytest",
+        workspace_id="workspace-a",
+        allowed_entry_ids=(memory.id,),
+    )
+    assert hits == (memory,)
+    used = catalog.get(memory.id)
+    assert used is not None
+    assert used.access_count == 1
+    assert used.last_used_at > 0
+    hidden = catalog.get(hidden_from_subagent.id)
+    assert hidden is not None
+    assert hidden.access_count == 0
+
+
+def test_catalog_preserves_policy_identity_and_usage_on_rewrite(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    manifest = StateObjectManifest(
+        object_id="artifact:policy",
+        object_kind=StateObjectKind.ARTIFACT,
+        scope=StateScope.PROJECT,
+        tenant_id="tenant-a",
+        project_id="project-a",
+        workspace_id="workspace-a",
+        physical_backend="artifact_store",
+        sensitivity="confidential",
+    )
+    assert manifest.policy_ref is not None
+    assert manifest.policy_ref.sensitivity == "confidential"
+    assert manifest.metadata_visibility is MetadataVisibility.PROJECT
+    catalog.put(manifest)
+    used = catalog.record_access(
+        manifest.object_id,
+        principal_id="alice",
+        workspace_id="workspace-a",
+    )
+    assert used.access_count == 1
+
+    catalog.put(replace(manifest, version="2"))
+    rewritten = catalog.get(manifest.object_id)
+    assert rewritten is not None
+    assert rewritten.version == "2"
+    assert rewritten.access_count == used.access_count
+    assert rewritten.last_used_at == used.last_used_at
+    assert catalog.query(CatalogQuery(
+        object_ids=(manifest.object_id,),
+        project_id="project-a",
+        workspace_id="workspace-a",
+        principal_id="alice",
+    )) == (rewritten,)
+
+
+def test_cache_and_evidence_entries_share_catalog_usage_lineage(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    cache = LocalWorkspaceSharedCache(
+        tmp_path / "cache",
+        state_object_catalog=catalog,
+    )
+    entry = cache.put(
+        tool="pytest",
+        version="1",
+        platform="darwin",
+        architecture="arm64",
+        data=b"cache-body",
+        tenant_id="tenant-a",
+        project_id="project-a",
+        metadata={
+            "workspace_id": "workspace-a",
+            "principal_id": "alice",
+        },
+    )
+    assert cache.get(entry.cache_key) is not None
+    cache_manifest = catalog.get(entry.cache_key)
+    assert cache_manifest is not None
+    assert cache_manifest.access_count == 1
+    assert cache_manifest.last_used_at > 0
+    assert catalog.trace(entry.cache_key, usage_only=True)
+
+    evidence = LocalEvidenceStore(
+        tmp_path / "evidence",
+        state_object_catalog=catalog,
+    )
+    ref = evidence.put(
+        b"evidence-body",
+        name="test.txt",
+        evidence_type="test",
+        project_id="project-a",
+        metadata={"workspace_id": "workspace-a"},
+    )
+    evidence_manifest = catalog.get(ref.artifact_id)
+    assert evidence_manifest is not None
+    assert evidence_manifest.object_kind is StateObjectKind.EVIDENCE
+    assert evidence.get(ref.artifact_id) == b"evidence-body"
+    used_evidence = catalog.get(ref.artifact_id)
+    assert used_evidence is not None
+    assert used_evidence.access_count == 1
+
+
+def test_catalog_tool_returns_metadata_not_content_and_traces_usage(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path / "catalog.json")
+    workspace = register_workspace(
+        catalog,
+        workspace_root=tmp_path,
+        tenant_id="tenant-a",
+        project_id=str(tmp_path),
+        principal_id="alice",
+    )
+    catalog.record_access(
+        workspace.object_id,
+        principal_id="alice",
+        workspace_id=workspace.workspace_id,
+    )
+    tool = AssetCatalogTool(catalog)
+
+    listed = asyncio.run(tool.execute(
+        {"kinds": ["workspace"]},
+        ToolContext(
+            workspace_root=tmp_path,
+            principal=SimpleNamespace(subject="alice"),
+        ),
+    ))
+
+    assert listed.is_error is False
+    objects = listed.data["objects"]
+    assert isinstance(objects, list) and objects
+    first = cast(JsonObject, objects[0])
+    assert "content" not in first
+    assert first["access_count"] == 1
+
+    traced = asyncio.run(tool.execute(
+        {
+            "action": "trace",
+            "object_id": workspace.object_id,
+            "usage_only": True,
+        },
+        ToolContext(
+            workspace_root=tmp_path,
+            principal=SimpleNamespace(subject="alice"),
+        ),
+    ))
+    assert traced.is_error is False
+    events = traced.data["events"]
+    assert isinstance(events, list) and events

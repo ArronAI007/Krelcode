@@ -6,12 +6,13 @@ import hashlib
 import json
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
 from .architecture import ResourceKind, ResourceRef
+from .catalog import MetadataVisibility, PolicyRef
 
 
 class StateObjectKind(str, Enum):
@@ -30,6 +31,8 @@ class StateObjectKind(str, Enum):
     EVALUATION_DATA = "evaluation_data"
     SEMANTIC_ENTITY = "semantic_entity"
     SEMANTIC_RELATION = "semantic_relation"
+    DERIVED_VIEW = "derived_view"
+    EXECUTION = "execution"
     SKILL = "skill"
     TEMPLATE = "template"
 
@@ -148,6 +151,9 @@ class StateObjectManifest:
     tenant_id: str = ""
     principal_id: str = ""
     project_id: str = ""
+    workspace_id: str = ""
+    agent_id: str = ""
+    execution_id: str = ""
     session_id: str = ""
     task_id: str = ""
     owner: str = ""
@@ -164,10 +170,15 @@ class StateObjectManifest:
     derived_from: tuple[str, ...] = ()
     derived_objects: tuple[str, ...] = ()
     access_policy: StateAccessPolicy = field(default_factory=StateAccessPolicy)
+    policy_ref: PolicyRef | None = None
     resource_ref: ResourceRef | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     expires_at: float | None = None
+    last_used_at: float = 0.0
+    access_count: int = 0
+    last_verified_at: float = 0.0
+    stale_source: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -180,6 +191,7 @@ class StateObjectManifest:
         object.__setattr__(self, "scope", StateScope(self.scope))
         for name in (
             "object_id", "tenant_id", "principal_id", "project_id",
+            "workspace_id", "agent_id", "execution_id",
             "session_id", "task_id", "owner", "source", "version",
             "digest", "sensitivity", "retention", "physical_backend",
         ):
@@ -194,7 +206,7 @@ class StateObjectManifest:
             "consistency_class",
             StateConsistencyClass(self.consistency_class),
         )
-        for name in ("derived_from", "derived_objects"):
+        for name in ("derived_from", "derived_objects", "stale_source"):
             object.__setattr__(
                 self,
                 name,
@@ -215,6 +227,50 @@ class StateObjectManifest:
             object.__setattr__(
                 self, "expires_at", float(self.expires_at))
         object.__setattr__(
+            self, "last_used_at", max(0.0, float(self.last_used_at)))
+        object.__setattr__(
+            self, "access_count", max(0, int(self.access_count)))
+        object.__setattr__(
+            self,
+            "last_verified_at",
+            max(0.0, float(self.last_verified_at)),
+        )
+        policy_ref = self.policy_ref
+        if policy_ref is None:
+            policy_ref = PolicyRef(
+                policy_id="state-object-default",
+                sensitivity=self.sensitivity or "internal",
+                visibility=_default_metadata_visibility(
+                    StateScope(self.scope)),
+                retention=self.retention,
+            )
+        elif not isinstance(policy_ref, PolicyRef):
+            raise ValueError("policy_ref 必须是 PolicyRef")
+        sensitivity = _maximum_sensitivity(
+            self.sensitivity,
+            policy_ref.sensitivity,
+            self.access_policy.sensitivity,
+        )
+        if policy_ref.sensitivity != sensitivity:
+            policy_ref = replace(policy_ref, sensitivity=sensitivity)
+        if self.access_policy.sensitivity != sensitivity:
+            object.__setattr__(
+                self,
+                "access_policy",
+                replace(self.access_policy, sensitivity=sensitivity),
+            )
+        object.__setattr__(self, "policy_ref", policy_ref)
+        object.__setattr__(
+            self,
+            "sensitivity",
+            sensitivity,
+        )
+        object.__setattr__(
+            self,
+            "retention",
+            self.retention or policy_ref.retention,
+        )
+        object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
     @property
@@ -224,6 +280,19 @@ class StateObjectManifest:
     @property
     def expired(self) -> bool:
         return self.expires_at is not None and time.time() >= self.expires_at
+
+    @property
+    def metadata_visibility(self) -> MetadataVisibility:
+        assert self.policy_ref is not None
+        return MetadataVisibility(self.policy_ref.visibility)
+
+    def record_access(self, *, at: float | None = None) -> "StateObjectManifest":
+        observed = time.time() if at is None else float(at)
+        return replace(
+            self,
+            last_used_at=max(self.last_used_at, observed),
+            access_count=self.access_count + 1,
+        )
 
     def to_dict(
         self,
@@ -237,6 +306,9 @@ class StateObjectManifest:
             "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "project_id": self.project_id,
+            "workspace_id": self.workspace_id,
+            "agent_id": self.agent_id,
+            "execution_id": self.execution_id,
             "session_id": self.session_id,
             "task_id": self.task_id,
             "owner": self.owner,
@@ -253,12 +325,20 @@ class StateObjectManifest:
             "derived_from": list(self.derived_from),
             "derived_objects": list(self.derived_objects),
             "access_policy": self.access_policy.to_dict(),
+            "policy_ref": (
+                self.policy_ref.to_dict()
+                if self.policy_ref is not None else None),
             "resource_ref": (
                 self.resource_ref.to_dict()
                 if self.resource_ref is not None else None),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "expires_at": self.expires_at,
+            "last_used_at": self.last_used_at,
+            "access_count": self.access_count,
+            "last_verified_at": self.last_verified_at,
+            "stale_source": list(self.stale_source),
+            "metadata_visibility": self.metadata_visibility.value,
             "metadata": dict(self.metadata),
         }
         if include_manifest_digest:
@@ -989,6 +1069,29 @@ def _strings(value: object) -> tuple[str, ...]:
         values = ()
     return tuple(dict.fromkeys(
         text for item in values if (text := str(item).strip())))
+
+
+def _default_metadata_visibility(scope: StateScope) -> MetadataVisibility:
+    return {
+        StateScope.GLOBAL: MetadataVisibility.PUBLIC,
+        StateScope.TENANT: MetadataVisibility.TENANT,
+        StateScope.ORGANIZATION: MetadataVisibility.ORGANIZATION,
+        StateScope.PROJECT: MetadataVisibility.PROJECT,
+        StateScope.USER: MetadataVisibility.PRIVATE,
+        StateScope.SESSION: MetadataVisibility.PRIVATE,
+        StateScope.TASK: MetadataVisibility.PRIVATE,
+    }[scope]
+
+
+def _maximum_sensitivity(*values: str) -> str:
+    order = {
+        "public": 0,
+        "internal": 1,
+        "confidential": 2,
+        "restricted": 3,
+    }
+    normalized = tuple(value for value in values if value)
+    return max(normalized, key=lambda value: order.get(value, 1))
 
 
 def _digest(value: object) -> str:

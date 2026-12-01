@@ -7,6 +7,7 @@ from pathlib import Path
 
 from krelcode.contracts.knowledge import (
     KnowledgeIndexStatus,
+    KnowledgeQuery,
     knowledge_index_storage_capabilities,
     knowledge_storage_capabilities,
 )
@@ -105,6 +106,39 @@ def test_refresh_invalidates_changed_and_deleted_documents(
     assert deleted is not None
     assert changed.status is StateObjectStatus.STALE
     assert deleted.status is StateObjectStatus.STALE
+    assert changed.stale_source == (old_changed.document_id,)
+    assert deleted.stale_source == (old_deleted.document_id,)
+
+
+def test_knowledge_retrieval_records_document_and_chunk_usage(
+    tmp_path: Path,
+) -> None:
+    catalog = LocalStateObjectCatalog(tmp_path / "state-objects.json")
+    catalog.register_capabilities(knowledge_storage_capabilities())
+    catalog.register_capabilities(knowledge_index_storage_capabilities())
+    _write_doc(tmp_path, "runbook.md", "# Rollback\n\nrollback safely")
+    base = LocalKnowledgeBase(
+        tmp_path,
+        home=tmp_path / "home",
+        state_object_catalog=catalog,
+    )
+
+    result = base.search(KnowledgeQuery(
+        query="rollback",
+        principal="alice",
+        workspace_id="workspace-a",
+        task_id="task-a",
+        execution_id="execution-a",
+    ))
+
+    assert result.hits
+    hit = result.hits[0]
+    document = catalog.get(hit.document.document_id)
+    chunk = catalog.get(hit.chunk.chunk_id)
+    assert document is not None and document.access_count == 1
+    assert chunk is not None and chunk.access_count == 1
+    assert catalog.trace(
+        hit.chunk.chunk_id, usage_only=True)
 
 
 def test_source_failure_retains_previous_snapshot_and_degrades_state(

@@ -19,12 +19,14 @@ from ..contracts.asset import (
 )
 from ..contracts.state_objects import (
     StateConsistencyClass,
+    StateAccessPolicy,
     StateObjectKind,
     StateObjectManifest,
     StateObjectStatus,
     StateScope,
     StorageCapabilities,
 )
+from ..contracts.catalog import MetadataVisibility, PolicyRef
 from ..contracts.architecture import ResourceKind, ResourceRef
 from ..contracts.ontology import CodeEntityAnchor
 from ..tools.code_entity_anchor import (
@@ -900,6 +902,12 @@ def memory_asset_allowed(
 
 def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
     asset = entry.asset
+    metadata = entry.metadata
+    visibility = {
+        MemoryScope.USER: MetadataVisibility.PRIVATE,
+        MemoryScope.PROJECT: MetadataVisibility.PROJECT,
+        MemoryScope.SESSION: MetadataVisibility.PRIVATE,
+    }[MemoryScope(entry.scope)]
     return StateObjectManifest(
         object_id=entry.id,
         object_kind=StateObjectKind.MEMORY,
@@ -907,6 +915,9 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
         tenant_id=str(asset.tenant_id if asset is not None else ""),
         principal_id=str(asset.user_id if asset is not None else ""),
         project_id=str(asset.project_id if asset is not None else ""),
+        workspace_id=str(metadata.get("workspace_id") or ""),
+        agent_id=str(metadata.get("agent_id") or ""),
+        execution_id=str(metadata.get("execution_id") or ""),
         session_id=str(asset.session_id if asset is not None else ""),
         owner=str(asset.owner if asset is not None else ""),
         source=entry.source,
@@ -916,8 +927,36 @@ def memory_entry_state_object(entry: MemoryEntry) -> StateObjectManifest:
         sensitivity=str(
             asset.sensitivity if asset is not None else "internal"),
         retention=str(asset.retention if asset is not None else ""),
+        last_used_at=_iso_timestamp(entry.last_used_at),
+        access_count=entry.use_count,
+        last_verified_at=_iso_timestamp(entry.last_verified_at),
+        stale_source=(
+            ("memory-revalidation",)
+            if entry.review_state is MemoryReviewState.NEEDS_REVIEW else ()
+        ),
         consistency_class=StateConsistencyClass.OBJECT_VERSIONED,
         physical_backend="memory_store",
+        access_policy=StateAccessPolicy(
+            allowed_principal_ids=(
+                (str(asset.user_id),)
+                if asset is not None and asset.user_id
+                else ()
+            ),
+            sensitivity=str(
+                asset.sensitivity if asset is not None else "internal"),
+        ),
+        policy_ref=PolicyRef(
+            policy_id="memory-default",
+            version=(
+                str(asset.policy_version or "1")
+                if asset is not None else "1"
+            ),
+            sensitivity=str(
+                asset.sensitivity if asset is not None else "internal"),
+            visibility=visibility,
+            retention=str(
+                asset.retention if asset is not None else ""),
+        ),
         resource_ref=ResourceRef(
             ref_id="",
             kind=ResourceKind.MEMORY,

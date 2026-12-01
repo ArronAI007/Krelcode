@@ -242,6 +242,12 @@ evidence, then read affected code and tests before editing.
             required_generation=required_generation,
             maximum_index_age_ms=maximum_index_age_ms,
         )
+        register = getattr(self.view_runtime, "register_watermark", None)
+        if callable(register):
+            try:
+                register(read_decision.watermark)
+            except Exception:
+                pass
         if not read_decision.allowed:
             self._record_read_decision(read_decision)
             self._finish_derived_job(
@@ -259,6 +265,7 @@ evidence, then read affected code and tests before editing.
             )
         self._record_read_decision(read_decision)
         self._finish_derived_job(runtime_job, failed=False)
+        self._record_catalog_access(read_decision.watermark.view_id, ctx)
         snapshot = filter_code_graph(
             raw_snapshot, policy, principal=principal)
         targets, error = impact_targets(snapshot, root, path, str(
@@ -442,6 +449,35 @@ evidence, then read affected code and tests before editing.
                 record(decision)
             except Exception:
                 pass
+
+    def _record_catalog_access(
+        self,
+        view_id: str,
+        ctx: ToolContext,
+    ) -> None:
+        catalog = getattr(self.view_runtime, "state_object_catalog", None)
+        record_access = getattr(catalog, "record_access", None)
+        if not callable(record_access):
+            return
+        grant = getattr(ctx.runtime, "capability_grant", None)
+        metadata = getattr(grant, "metadata", {})
+        try:
+            record_access(
+                view_id,
+                principal_id=(
+                    str(ctx.principal.subject)
+                    if ctx.principal is not None else "local"
+                ),
+                workspace_id=str(ctx.runtime.workspace_id or ""),
+                agent_id=str(
+                    metadata.get("agent_id", "")
+                    if isinstance(metadata, Mapping) else ""
+                ),
+                task_id=str(getattr(grant, "task_id", "") or ""),
+                execution_id=str(ctx.runtime.turn_id or ""),
+            )
+        except KeyError:
+            pass
 
     def _derived_view_metrics(self, root: Path) -> dict[str, object]:
         metrics = getattr(self.view_runtime, "metrics", None)

@@ -36,6 +36,7 @@ from krelcode.contracts.workspace_control import (
     WorkspaceFencingEventType,
 )
 from .artifact_metadata_index import LocalArtifactMetadataIndex
+from .runtime_catalog import register_artifact
 
 
 class ArtifactStoreError(RuntimeError):
@@ -75,6 +76,7 @@ class LocalArtifactStore(ArtifactStorePort):
         lifecycle_metrics_store: object | None = None,
         metadata_index: LocalArtifactMetadataIndex | None = None,
         lifecycle_registry: object | None = None,
+        state_object_catalog: object | None = None,
     ) -> None:
         self.root = Path(root)
         self.blobs = self.root / blobs_directory
@@ -83,6 +85,7 @@ class LocalArtifactStore(ArtifactStorePort):
         self.metrics_store = metrics_store
         self.lifecycle_metrics_store = lifecycle_metrics_store
         self.lifecycle_registry = lifecycle_registry
+        self.state_object_catalog = state_object_catalog
         self.metadata_index = metadata_index or LocalArtifactMetadataIndex(
             self.root / "metadata-index.sqlite3")
         self.blobs.mkdir(parents=True, exist_ok=True)
@@ -228,6 +231,12 @@ class LocalArtifactStore(ArtifactStorePort):
             _atomic_write_json(metadata_path, ref.as_dict())
             self.metadata_index.upsert(ref)
             self._record_lifecycle("recorded", ref)
+            register_artifact(
+                self.state_object_catalog,
+                ref,
+                workspace_id=str(
+                    ref.metadata.get("workspace_id") or ref.project_id),
+            )
             return ref
 
     def get(self, artifact_id: str) -> bytes:
@@ -243,6 +252,21 @@ class LocalArtifactStore(ArtifactStorePort):
                     f"artifact integrity check failed: {artifact_id}")
             self.metadata_index.touch(artifact_id)
             self._touch_lifecycle(artifact_id)
+            record_access = getattr(
+                self.state_object_catalog, "record_access", None)
+            if callable(record_access):
+                artifact = self.stat(artifact_id)
+                try:
+                    record_access(
+                        artifact_id,
+                        principal_id=str(artifact.principal_id or ""),
+                        workspace_id=str(
+                            artifact.metadata.get(
+                                "workspace_id", "") or ""),
+                        task_id=str(artifact.task_id or ""),
+                    )
+                except KeyError:
+                    pass
             return payload
 
     def stat(self, artifact_id: str) -> ArtifactRef:
@@ -326,6 +350,13 @@ class LocalArtifactStore(ArtifactStorePort):
         self._write_metadata(updated)
         self.metadata_index.upsert(updated)
         self._record_lifecycle("recorded", updated)
+        register_artifact(
+            self.state_object_catalog,
+            updated,
+            workspace_id=str(
+                updated.metadata.get("workspace_id")
+                or updated.project_id),
+        )
         return updated
 
     def delete(self, artifact_id: str) -> bool:
@@ -353,6 +384,13 @@ class LocalArtifactStore(ArtifactStorePort):
             if deleted:
                 self.metadata_index.delete(artifact_id)
                 self._record_lifecycle("deleted", current)
+                mark_stale = getattr(
+                    self.state_object_catalog, "mark_derived_stale", None)
+                if callable(mark_stale):
+                    try:
+                        mark_stale(artifact_id)
+                    except KeyError:
+                        pass
             return deleted
 
     def lineage(self, artifact_id: str) -> tuple[ArtifactRef, ...]:

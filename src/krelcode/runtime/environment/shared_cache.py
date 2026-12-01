@@ -11,6 +11,14 @@ import time
 from pathlib import Path
 from typing import Mapping
 
+from ...contracts.catalog import MetadataVisibility, PolicyRef
+from ...contracts.state_objects import (
+    StateConsistencyClass,
+    StateObjectKind,
+    StateObjectManifest,
+    StateObjectStatus,
+    StateScope,
+)
 from ...contracts.workspace_layers import SharedCacheEntry
 from ...core.durable_files import atomic_write_text
 
@@ -28,6 +36,7 @@ class LocalWorkspaceSharedCache:
         tenant_quota_bytes: int = 0,
         metrics_store: object | None = None,
         lifecycle_registry: object | None = None,
+        state_object_catalog: object | None = None,
     ) -> None:
         self.root = Path(root)
         self.blobs = self.root / "blobs"
@@ -42,6 +51,7 @@ class LocalWorkspaceSharedCache:
         self.tenant_quota_bytes = max(0, int(tenant_quota_bytes))
         self.metrics_store = metrics_store
         self.lifecycle_registry = lifecycle_registry
+        self.state_object_catalog = state_object_catalog
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.entries.mkdir(parents=True, exist_ok=True)
 
@@ -136,6 +146,7 @@ class LocalWorkspaceSharedCache:
                 metadata={"cache_key": cache_key},
             )
             self._register_lifecycle(entry)
+            self._register_catalog(entry)
             return entry
 
     def get(
@@ -188,7 +199,7 @@ class LocalWorkspaceSharedCache:
         )
         with self._lock:
             self._hits += 1
-        return SharedCacheEntry(
+        entry = SharedCacheEntry(
             cache_key=str(raw.get("cache_key") or cache_key),
             digest=expected,
             path=str(blob),
@@ -205,6 +216,8 @@ class LocalWorkspaceSharedCache:
                 if isinstance(metadata, Mapping) else {}
             ),
         )
+        self._record_catalog_access(entry)
+        return entry
 
     def get_by_digest(self, digest: str) -> SharedCacheEntry | None:
         wanted = str(digest or "")
@@ -328,6 +341,13 @@ class LocalWorkspaceSharedCache:
                     return self._evict_entry(item)
         return False
 
+    def register_catalog_entries(self) -> int:
+        count = 0
+        for entry in self._entry_values():
+            self._register_catalog(entry)
+            count += 1
+        return count
+
     def _make_room(self, *, incoming_bytes: int, tenant_id: str) -> bool:
         if self.max_bytes and incoming_bytes > self.max_bytes:
             return False
@@ -427,6 +447,7 @@ class LocalWorkspaceSharedCache:
                 pass
         self._evictions += 1
         self._mark_lifecycle_deleted(entry.cache_key)
+        self._mark_catalog_stale(entry.cache_key)
         self._event(
             "cache_eviction",
             tenant_id=entry.tenant_id,
@@ -498,6 +519,72 @@ class LocalWorkspaceSharedCache:
                 status=StorageLifecycleStatus.ACTIVE,
             ))
         except Exception:
+            pass
+
+    def _register_catalog(self, entry: SharedCacheEntry) -> None:
+        put = getattr(self.state_object_catalog, "put", None)
+        if not callable(put):
+            return
+        metadata = dict(entry.metadata)
+        put(StateObjectManifest(
+            object_id=entry.cache_key,
+            object_kind=StateObjectKind.REPO_MAP_CACHE,
+            scope=StateScope.PROJECT,
+            tenant_id=entry.tenant_id,
+            principal_id=str(metadata.get("principal_id") or ""),
+            project_id=entry.project_id,
+            workspace_id=str(metadata.get("workspace_id") or ""),
+            agent_id=str(metadata.get("agent_id") or ""),
+            execution_id=str(metadata.get("execution_id") or ""),
+            task_id=str(metadata.get("task_id") or ""),
+            owner=str(metadata.get("principal_id") or ""),
+            source=f"shared-cache:{entry.cache_key}",
+            version=entry.version,
+            digest=entry.digest,
+            status=StateObjectStatus.ACTIVE,
+            consistency_class=StateConsistencyClass.EVENTUAL_SEARCH,
+            physical_backend="shared_cache",
+            policy_ref=PolicyRef(
+                policy_id="shared-cache-default",
+                visibility=MetadataVisibility.PROJECT,
+            ),
+            created_at=entry.created_at,
+            last_used_at=entry.last_accessed_at,
+            metadata={
+                "cache_key": entry.cache_key,
+                "tool": metadata.get("tool", ""),
+                "platform": entry.platform,
+                "architecture": entry.architecture,
+            },
+        ))
+
+    def _record_catalog_access(self, entry: SharedCacheEntry) -> None:
+        record_access = getattr(
+            self.state_object_catalog, "record_access", None)
+        if not callable(record_access):
+            return
+        metadata = entry.metadata
+        try:
+            record_access(
+                entry.cache_key,
+                principal_id=str(metadata.get("principal_id") or ""),
+                workspace_id=str(metadata.get("workspace_id") or ""),
+                agent_id=str(metadata.get("agent_id") or ""),
+                task_id=str(metadata.get("task_id") or ""),
+                execution_id=str(metadata.get("execution_id") or ""),
+                at=entry.last_accessed_at,
+            )
+        except KeyError:
+            pass
+
+    def _mark_catalog_stale(self, cache_key: str) -> None:
+        mark_stale = getattr(
+            self.state_object_catalog, "mark_derived_stale", None)
+        if not callable(mark_stale):
+            return
+        try:
+            mark_stale(cache_key)
+        except KeyError:
             pass
 
     def _mark_lifecycle_deleted(self, cache_key: str) -> None:

@@ -17,8 +17,10 @@ from ..contracts.derived_view import (
     DerivedViewJob,
     DerivedViewKind,
     DerivedViewMetrics,
+    DerivedViewWatermark,
     ReadConsistencyMode,
 )
+from .runtime_catalog import register_derived_view
 
 
 class DerivedViewRuntimeError(RuntimeError):
@@ -32,6 +34,7 @@ class LocalDerivedViewRuntimeStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = threading.RLock()
+        self.state_object_catalog: object | None = None
         self._initialize()
 
     def enqueue(
@@ -246,6 +249,15 @@ class LocalDerivedViewRuntimeStore:
                     time.time(),
                 ),
             )
+
+    def register_watermark(self, watermark: DerivedViewWatermark) -> None:
+        catalog = self.state_object_catalog
+        if catalog is None:
+            return
+        try:
+            register_derived_view(catalog, watermark)
+        except Exception:
+            pass
 
     def metrics(self, *, view_id: str = "") -> DerivedViewMetrics:
         where_jobs = "WHERE view_id = ?" if view_id else ""

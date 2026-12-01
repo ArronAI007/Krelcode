@@ -437,6 +437,7 @@ class LocalMemoryMetadataIndex:
             metadata={"counts": counts},
         )
         self._save_view(view)
+        self.runtime_store.register_watermark(view)
         return view
 
     def _source_watermark(self) -> str:
