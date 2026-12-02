@@ -577,6 +577,11 @@ async def build_core_services(
             resolve_user_input
             if input_broker is not None else None
         ),
+        approval_case_store=getattr(
+            loop.dependencies.policy,
+            "approval_case_store",
+            None,
+        ),
     )
     if runtime.task_runtime is None:
         raise BuildStageError("AgentRuntime 未配置 task runtime")
@@ -595,6 +600,7 @@ async def build_core_services(
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
             enterprise_enabled=context.enterprise_policy.enabled),
+        enterprise_mode=context.enterprise_policy.enabled,
     )
     observability: Optional[ObservabilitySink] = None
     options = ObservabilityOptions.from_args_and_config(

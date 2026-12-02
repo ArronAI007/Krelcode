@@ -30,6 +30,7 @@ from krelcode.contracts.mcp_context import (
 from krelcode.mcp.client import SUPPORTED_PROTOCOL_VERSIONS
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .quota import normalize_quota_decision
+from .principal import verified_principal_from_caller
 
 
 class MCPGatewayError(RuntimeError):
@@ -83,6 +84,7 @@ class MCPGateway(MCPGatewayPort):
         require_caller_auth: bool = False,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
+        enterprise_mode: bool = False,
     ) -> None:
         self.supervisor = cast(_MCPSupervisorPort, supervisor)
         self.allowed_tools = allowed_tools
@@ -97,6 +99,7 @@ class MCPGateway(MCPGatewayPort):
         )
         self.caller_authenticator = caller_authenticator
         self.require_caller_auth = bool(require_caller_auth)
+        self.enterprise_mode = bool(enterprise_mode)
 
     @property
     def server_registry(self) -> tuple[Mapping[str, object], ...]:
@@ -121,6 +124,12 @@ class MCPGateway(MCPGatewayPort):
                 reason=dependency_reason,
                 route=f"mcp:{request.server}/{request.tool}",
                 metadata={"audit_id": audit_id},
+            )
+            self._audit(
+                request,
+                "mcp.dependency_deny",
+                decision,
+                {"audit_id": audit_id},
             )
             return MCPGatewayResult(
                 allowed=False,
@@ -384,24 +393,42 @@ class MCPGateway(MCPGatewayPort):
         else:
             supplied_identity = request.caller_identity
             if supplied_identity is None:
+                auth_method = str(
+                    request.context.metadata.get("auth_method")
+                    or "runtime_context"
+                )
                 identity = CallerIdentity(
                     principal_id=request.context.principal_id or "local",
                     tenant_id=request.context.tenant_id or "local",
-                    auth_method="runtime_context",
+                    auth_method=auth_method,
                     authenticated=True,
                 )
             elif not supplied_identity.authenticated:
                 return request, None, "MCP caller identity is not authenticated"
             else:
                 identity = supplied_identity
+            if self.enterprise_mode and (
+                identity.principal_id in {"", "local"}
+                or identity.tenant_id in {"", "local"}
+                or identity.auth_method in {"", "local"}
+            ):
+                return (
+                    request,
+                    None,
+                    "企业模式拒绝 MCP local identity 回退",
+                )
         context = replace(
             request.context,
             tenant_id=identity.tenant_id,
             principal_id=identity.principal_id,
+            verified_principal=verified_principal_from_caller(identity),
             metadata={
                 **dict(request.context.metadata),
                 "auth_method": identity.auth_method,
                 "identity_digest": identity.identity_digest,
+                "principal_source": "mcp-jwt"
+                if identity.auth_method == "mcp-jwt"
+                else "runtime_context",
             },
         )
         return (

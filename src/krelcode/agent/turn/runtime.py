@@ -143,6 +143,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     storage_lifecycle_metrics_store: Optional[object] = None
     cost_ledger: Optional[object] = None
     task_cost_ledger: Optional[object] = None
+    approval_case_store: Optional[object] = None
 
     def __init__(
         self,
@@ -185,6 +186,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         user_input_resolver: Optional[
             Callable[[str, str, str, str], bool]
         ] = None,
+        approval_case_store: Optional[object] = None,
     ) -> None:
         self._turn = as_turn_control(loop)
         self.subagents = subagents
@@ -258,6 +260,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.last_suspend_decision = None
         self.sandbox_binding = sandbox_binding
         self.approval_resolver = approval_resolver
+        self.approval_case_store = approval_case_store
         self.user_input_resolver = user_input_resolver
         self.control_ports: RuntimeControlPorts = (
             build_runtime_control_ports(self))
@@ -630,6 +633,13 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         return True
 
     async def fail_wait(self, record: WaitRecord) -> bool:
+        if record.approval_case_id and self.approval_case_store is not None:
+            expire = getattr(self.approval_case_store, "expire", None)
+            if callable(expire):
+                try:
+                    expire(record.approval_case_id)
+                except KeyError:
+                    pass
         if self.task_runtime is None:
             return False
         return await self.task_runtime.cancel(record.task_id)
@@ -643,11 +653,14 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             return False
         payload = dict(event.payload)
         if event.event_type == "approval":
-            return self.resolve_task_approval(
+            resolved = self.resolve_task_approval(
                 record.task_id,
                 str(payload.get("request_id") or record.resume_token),
                 str(payload.get("decision") or "approve"),
             )
+            if not resolved:
+                self._record_approval_resume_failure(record)
+            return resolved
         if event.event_type == "user_input":
             return self.resolve_task_user_input(
                 record.task_id,
@@ -664,6 +677,22 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             return False
         await resume(request_id)
         return True
+
+    def _record_approval_resume_failure(
+        self,
+        record: WaitRecord,
+    ) -> None:
+        case_id = str(record.approval_case_id or "")
+        if not case_id or self.approval_case_store is None:
+            return
+        record_failure = getattr(
+            self.approval_case_store, "record_resume_failure", None)
+        if callable(record_failure):
+            record_failure(case_id)
+
+    def approval_metrics(self, *, now: float | None = None) -> object | None:
+        metrics = getattr(self.approval_case_store, "metrics", None)
+        return metrics(now=now) if callable(metrics) else None
 
     def set_continuation(
         self,
@@ -727,6 +756,21 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                     decision=suspend_result.decision,
                     suspend_result=suspend_result,
                 )
+                if (
+                    wait_record is not None
+                    and wait_record.approval_case_id
+                    and self.approval_case_store is not None
+                ):
+                    bind_wait = getattr(
+                        self.approval_case_store, "bind_wait", None)
+                    if callable(bind_wait):
+                        try:
+                            bind_wait(
+                                wait_record.approval_case_id,
+                                wait_record.wait_id,
+                            )
+                        except KeyError:
+                            pass
                 request_checkpoint = getattr(
                     self.task_runtime, "request_checkpoint", None)
                 if callable(request_checkpoint):

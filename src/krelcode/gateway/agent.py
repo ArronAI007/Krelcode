@@ -41,6 +41,10 @@ from krelcode.contracts.task_observability import (
 )
 from .agent_routing import AgentRoute, AgentRouteHealth, select_agent_route
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .principal import (
+    PrincipalVerificationError,
+    resolve_gateway_principal,
+)
 from .quota import normalize_quota_decision
 from .runtime_metrics import build_task_runtime_metrics
 
@@ -120,6 +124,7 @@ class AgentGateway(AgentGatewayPort):
         affinity_store: Optional[object] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
+        enterprise_mode: bool = False,
     ) -> None:
         self.runtime = runtime
         self.default_executor = default_executor
@@ -140,6 +145,7 @@ class AgentGateway(AgentGatewayPort):
         )
         self.quota = quota
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
+        self.enterprise_mode = bool(enterprise_mode)
         resolved_audit = audit or NullGatewayAudit()
         self.audit = (
             StrictGatewayAudit(resolved_audit)
@@ -157,6 +163,38 @@ class AgentGateway(AgentGatewayPort):
         self,
         request: AgentGatewayRequest,
     ) -> AgentGatewayResult:
+        try:
+            context, principal = resolve_gateway_principal(
+                request.context,
+                fallback_identity=self.identity,
+                enterprise_mode=self.enterprise_mode,
+            )
+        except PrincipalVerificationError as exc:
+            decision = GatewayDecision(
+                layer=GatewayLayer.AGENT,
+                allowed=False,
+                reason=str(exc),
+                route=request.route_key or request.agent_definition,
+            )
+            self._audit(request, "agent.identity_deny", decision, {})
+            return AgentGatewayResult(
+                accepted=False,
+                route=decision.route,
+                reason=decision.reason,
+                decision=decision,
+            )
+        request = replace(
+            request,
+            context=replace(
+                context,
+                metadata={
+                    **dict(context.metadata),
+                    "principal_identity_digest": principal.identity_digest,
+                    "principal_source": str(getattr(
+                        principal.source, "value", principal.source)),
+                },
+            ),
+        )
         dependency = self._dependency_reason(request)
         if dependency:
             decision = GatewayDecision(
@@ -165,6 +203,7 @@ class AgentGateway(AgentGatewayPort):
                 reason=dependency,
                 route=request.route_key or request.agent_definition,
             )
+            self._audit(request, "agent.dependency_deny", decision, {})
             return AgentGatewayResult(
                 accepted=False,
                 route=decision.route,
@@ -381,8 +420,22 @@ class AgentGateway(AgentGatewayPort):
         )
         try:
             handle = self.runtime.submit(task, executor)
-        except Exception:
+        except Exception as exc:
             executor.release()
+            rejected = GatewayDecision(
+                layer=GatewayLayer.AGENT,
+                allowed=False,
+                reason=(
+                    "runtime submit failed: "
+                    f"{type(exc).__name__}"),
+                route=route.name,
+            )
+            self._audit(
+                request,
+                "agent.submit_error",
+                rejected,
+                {"route": route.name, "error_type": type(exc).__name__},
+            )
             raise
         task_id = handle.task_id
         state = handle.state
@@ -595,8 +648,13 @@ class AgentGateway(AgentGatewayPort):
         return ""
 
     def _request_identity(self, request: AgentGatewayRequest) -> RuntimeIdentity:
-        principal_id = request.context.principal_id or "local"
-        tenant_id = request.context.tenant_id or "local"
+        verified = request.context.verified_principal
+        principal_id = (
+            verified.principal_id if verified is not None else ""
+        ) or request.context.principal_id or "local"
+        tenant_id = (
+            verified.tenant_id if verified is not None else ""
+        ) or request.context.tenant_id or "local"
         if principal_id == "local" and self.identity.principal_id:
             principal_id = self.identity.principal_id
         if tenant_id == "local" and self.identity.tenant_id:
@@ -605,7 +663,11 @@ class AgentGateway(AgentGatewayPort):
             principal_id=principal_id,
             tenant_id=tenant_id,
             organization_id=self.identity.organization_id,
-            auth_method=self.identity.auth_method,
+            auth_method=(
+                verified.auth_method if verified is not None
+                else self.identity.auth_method
+            ),
+            scopes=(verified.scopes if verified is not None else ()),
         )
 
     def _reserve(

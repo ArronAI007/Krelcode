@@ -136,7 +136,12 @@ def build_action_request(
             and context.governance_decision.sandbox_profile.environment is not None
             else ""
         ),
-        metadata={"tool_call_id": tool_call.id},
+        metadata={
+            "tool_call_id": tool_call.id,
+            "delegation_id": context.delegation_id,
+            "delegation_digest": context.delegation_digest,
+            "principal_digest": context.principal_digest,
+        },
     )
 
 

@@ -181,11 +181,12 @@ def test_agent_gateway_rejects_disallowed_definition() -> None:
 
 
 def test_agent_gateway_strict_mode_requires_policy_and_dependencies() -> None:
+    audit = InMemoryGatewayAudit()
     gateway = AgentGateway(
         FakeRuntime(),
         default_executor=FakeExecutor(),
         quota=InMemoryTenantQuota(),
-        audit=InMemoryGatewayAudit(),
+        audit=audit,
         dependency_mode=GatewayDependencyMode.STRICT,
     )
 
@@ -197,6 +198,7 @@ def test_agent_gateway_strict_mode_requires_policy_and_dependencies() -> None:
     )))
     assert result.accepted is False
     assert "agent policy" in result.reason
+    assert audit.records[-1].action == "agent.dependency_deny"
 
 
 def test_agent_gateway_filters_capabilities_environment_and_version() -> None:

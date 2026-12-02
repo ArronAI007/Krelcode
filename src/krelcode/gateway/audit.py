@@ -31,6 +31,13 @@ class GatewayAuditRecord:
     route: str
     correlation: GatewayCorrelation
     metadata: Mapping[str, object]
+    principal_digest: str = ""
+    principal_source: str = ""
+    delegation_id: str = ""
+    delegation_digest: str = ""
+    approval_case_id: str = ""
+    policy_version: str = ""
+    budget_reservation_id: str = ""
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -40,10 +47,17 @@ class GatewayAuditRecord:
             "request_id": self.request_id,
             "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
+            "principal_digest": self.principal_digest,
+            "principal_source": self.principal_source,
             "allowed": self.allowed,
             "reason": self.reason,
             "route": self.route,
             "correlation": self.correlation.to_dict(),
+            "delegation_id": self.delegation_id,
+            "delegation_digest": self.delegation_digest,
+            "approval_case_id": self.approval_case_id,
+            "policy_version": self.policy_version,
+            "budget_reservation_id": self.budget_reservation_id,
             "metadata": dict(self.metadata),
         }
 
@@ -98,6 +112,7 @@ class InMemoryGatewayAudit(GatewayAuditPort):
             route=decision.route,
             correlation=correlation or context.correlation(),
             metadata=dict(metadata),
+            **_audit_context(context, metadata),
         ))
         if len(self.records) > self.limit:
             del self.records[:len(self.records) - self.limit]
@@ -142,6 +157,7 @@ class EventLogGatewayAudit(GatewayAuditPort):
             route=decision.route,
             correlation=correlation or context.correlation(),
             metadata=dict(metadata),
+            **_audit_context(context, metadata),
         )
         try:
             self.event_log.append(
@@ -228,6 +244,7 @@ class ComplianceAuditGatewayAdapter(GatewayAuditPort):
             route=decision.route,
             correlation=correlation or context.correlation(),
             metadata=dict(metadata),
+            **_audit_context(context, metadata),
         )
         recorder = getattr(self.auditor, "record", None)
         if not callable(recorder):
@@ -268,6 +285,37 @@ class StrictGatewayAudit(GatewayAuditPort):
         except Exception as exc:
             raise GatewayAuditUnavailable(
                 f"gateway audit unavailable: {type(exc).__name__}") from exc
+
+
+def _audit_context(
+    context: GatewayContext,
+    metadata: Mapping[str, object],
+) -> dict[str, str]:
+    principal = context.verified_principal
+    return {
+        "principal_digest": (
+            principal.identity_digest
+            if principal is not None
+            else str(context.metadata.get("principal_identity_digest") or "")
+        ),
+        "principal_source": (
+            str(getattr(principal.source, "value", principal.source))
+            if principal is not None
+            else str(context.metadata.get("principal_source") or "")
+        ),
+        "delegation_id": str(
+            metadata.get("delegation_id")
+            or context.metadata.get("delegation_id") or ""),
+        "delegation_digest": str(
+            metadata.get("delegation_digest")
+            or context.metadata.get("delegation_digest") or ""),
+        "approval_case_id": str(
+            metadata.get("approval_case_id") or ""),
+        "policy_version": str(metadata.get("policy_version") or ""),
+        "budget_reservation_id": str(
+            metadata.get("reservation_id")
+            or metadata.get("request_reservation_id") or ""),
+    }
 
 
 __all__ = [

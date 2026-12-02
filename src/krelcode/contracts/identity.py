@@ -17,6 +17,7 @@ from .environment_models import (
     NetworkMode,
     NetworkPolicy,
 )
+from .principal import PrincipalVerificationSource, VerifiedPrincipal
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,26 @@ class RuntimeIdentity:
         )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def as_verified_principal(
+        self,
+        *,
+        source: PrincipalVerificationSource | str = (
+            PrincipalVerificationSource.RUNTIME_CONTEXT),
+        trust_domain: str = "runtime",
+        authenticated: bool = True,
+    ) -> VerifiedPrincipal:
+        return VerifiedPrincipal(
+            principal_id=self.principal_id,
+            tenant_id=self.tenant_id,
+            organization_id=self.organization_id,
+            auth_method=self.auth_method,
+            source=source,
+            trust_domain=trust_domain,
+            authenticated=authenticated,
+            scopes=self.scopes,
+            metadata=self.metadata,
+        )
 
 
 @dataclass(frozen=True)

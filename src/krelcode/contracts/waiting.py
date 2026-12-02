@@ -297,6 +297,7 @@ class WaitRecord:
     deadline_at: float | None = None
     timeout_action: WaitTimeoutAction | str = WaitTimeoutAction.ESCALATE
     continuation_id: str = ""
+    approval_case_id: str = ""
     workspace_snapshot_id: str = ""
     environment_snapshot_id: str = ""
     environment_snapshot_digest: str = ""
@@ -321,7 +322,7 @@ class WaitRecord:
         )
         for name in (
             "task_id", "session_id", "kind", "reason", "resume_token",
-            "continuation_id", "workspace_snapshot_id",
+            "continuation_id", "approval_case_id", "workspace_snapshot_id",
             "environment_snapshot_id", "environment_snapshot_digest",
             "suspend_reason", "wake_event_id",
         ):
@@ -392,6 +393,7 @@ class WaitRecord:
             "deadline_at": self.deadline_at,
             "timeout_action": WaitTimeoutAction(self.timeout_action).value,
             "continuation_id": self.continuation_id,
+            "approval_case_id": self.approval_case_id,
             "workspace_snapshot_id": self.workspace_snapshot_id,
             "environment_snapshot_id": self.environment_snapshot_id,
             "environment_snapshot_digest": self.environment_snapshot_digest,
@@ -428,6 +430,7 @@ class WaitRecord:
             timeout_action=str(
                 raw.get("timeout_action") or WaitTimeoutAction.ESCALATE.value),
             continuation_id=str(raw.get("continuation_id") or ""),
+            approval_case_id=str(raw.get("approval_case_id") or ""),
             workspace_snapshot_id=str(
                 raw.get("workspace_snapshot_id") or ""),
             environment_snapshot_id=str(

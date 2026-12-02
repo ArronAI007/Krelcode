@@ -363,6 +363,20 @@ from .task_ledger import (
     TaskTurnLink,
     TaskUsageAllocationMode,
 )
+from .principal import PrincipalVerificationSource, VerifiedPrincipal
+from .delegation_verification import (
+    DelegationGrant,
+    DelegationGrantStatus,
+    DelegationVerification,
+    issue_delegation_grant,
+    narrow_authority,
+    verify_delegation_contract,
+)
+from .approval_case import (
+    ApprovalCase,
+    ApprovalCaseMetrics,
+    ApprovalCaseStatus,
+)
 from .governance import (
     AuditCorrelation,
     ControlPlanePort,
@@ -910,6 +924,17 @@ __all__ = [
     "TaskSessionTurnIndex",
     "TaskTurnLink",
     "TaskUsageAllocationMode",
+    "PrincipalVerificationSource",
+    "VerifiedPrincipal",
+    "DelegationGrant",
+    "DelegationGrantStatus",
+    "DelegationVerification",
+    "issue_delegation_grant",
+    "narrow_authority",
+    "verify_delegation_contract",
+    "ApprovalCase",
+    "ApprovalCaseMetrics",
+    "ApprovalCaseStatus",
     "MCPProtocolContext",
     "MCPProtocolGeneration",
     "aggregate_health_status",

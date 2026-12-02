@@ -69,6 +69,7 @@ from krelcode.session.memory_dream import (
 from krelcode.session.restore import refresh_skill_system_prompt
 from krelcode.storage import (
     LocalArtifactStore,
+    LocalDelegationGrantStore,
     LocalDerivedViewRuntimeStore,
     LocalWorkspaceStore,
 )
@@ -364,6 +365,9 @@ async def build_loop(
                     compose_mcp_config(config, dict(plugin_manager.mcp_servers))
                 ),
                 artifact_store=artifact_store,
+                delegation_grants=LocalDelegationGrantStore(
+                    workspace_root
+                    / ".krelcode" / "delegations" / "grants.json"),
                 max_concurrent=max(
                     1, int(runtime_options.get("max_subagents", 8) or 8)),
             ),

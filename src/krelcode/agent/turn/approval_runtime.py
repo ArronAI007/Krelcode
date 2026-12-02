@@ -11,7 +11,7 @@ from ...contracts.governance import (
     SecurityDecision,
     SecurityDecisionValue,
 )
-from ...contracts.tool import ToolDescriptor, ToolExecutionRuntime
+from ...contracts.tool import ToolContext, ToolDescriptor, ToolExecutionRuntime
 from ...contracts.tool_execution import ActionRequest, ToolExecutionResult
 from ...contracts.tool_execution import ActionResultStatus, ActionStatus
 from ...core.messages import ToolCall
@@ -30,6 +30,7 @@ async def apply_action_approval(
     tool_call: ToolCall,
     descriptor: ToolDescriptor,
     runtime: ToolExecutionRuntime,
+    context: ToolContext,
 ) -> tuple[Optional[ActionRequest], Optional[ToolExecutionResult]]:
     approved_action = replace(
         action,
@@ -42,9 +43,28 @@ async def apply_action_approval(
         approval_scope=ApprovalScope(grant.scope).value,
         approval_expires_at=grant.expires_at,
     )
-    validation = validate_approval_grant(grant, approved_action)
+    validation = validate_approval_grant(
+        grant,
+        approved_action,
+        actor_id=str(
+            getattr(context.principal, "subject", "") or ""),
+        tenant_id=str(
+            getattr(context.principal, "tenant_id", "") or ""),
+        principal_digest=context.principal_digest,
+        policy_version=(
+            governance_decision.security_decision.policy_version),
+        delegation_id=context.delegation_id,
+        delegation_digest=context.delegation_digest,
+    )
     if validation.valid:
         return approved_action, None
+    case_store = getattr(host, "approval_case_store", None)
+    reapproval = getattr(case_store, "reapproval", None)
+    if callable(reapproval):
+        try:
+            reapproval(grant.request_id, "; ".join(validation.errors))
+        except KeyError:
+            pass
     security_decision = _security_decision(
         governance_decision,
         tool_call,

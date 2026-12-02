@@ -345,6 +345,7 @@ class SessionRecorder:
                 "tool_call_id": event.tool_call.id,
                 "tool_name": event.tool_call.name,
                 "reason": event.reason[:300],
+                "approval_request": dict(event.approval_request),
             }
         if isinstance(event, ApprovalResolved):
             return {
@@ -359,6 +360,7 @@ class SessionRecorder:
                 "reason": event.reason[:300],
                 "grant_id": event.grant_id,
                 "revalidation": event.revalidation,
+                "metadata": dict(event.metadata),
             }
         if isinstance(event, ArtifactLifecycleChanged):
             return {

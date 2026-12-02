@@ -241,6 +241,9 @@ class ToolContext:
     enterprise_policy: Optional[EnterprisePolicyPort] = field(
         default=None, repr=False)
     principal: Optional[PrincipalPort] = field(default=None, repr=False)
+    principal_digest: str = ""
+    delegation_id: str = ""
+    delegation_digest: str = ""
     governance_decision: Optional[GovernanceDecision] = field(
         default=None, repr=False)
     waiting_emitter: Optional[

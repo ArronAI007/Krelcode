@@ -41,6 +41,7 @@ from .gateway_routing import (
     ModelRouteTarget,
 )
 from .outcome import BusinessOutcome
+from .principal import VerifiedPrincipal
 from .gateway_reliability import (
     GatewayRecoveryEvent,
     GatewayRecoveryEventKind,
@@ -172,6 +173,7 @@ class GatewayContext:
     traceparent: str = ""
     trace_state: Mapping[str, str] = field(default_factory=dict)
     call_budget: Optional[LLMCallBudget] = None
+    verified_principal: Optional[VerifiedPrincipal] = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -234,6 +236,9 @@ class GatewayContext:
                 self.call_budget.to_dict()
                 if self.call_budget is not None else None
             ),
+            "verified_principal": (
+                self.verified_principal.to_dict()
+                if self.verified_principal is not None else None),
         }
 
     def usage_attribution(

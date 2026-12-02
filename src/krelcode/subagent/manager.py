@@ -86,6 +86,13 @@ from ..contracts.delegation import (
     DelegationStatus,
     HandoffContract,
 )
+from ..contracts.delegation_verification import (
+    DelegationGrant,
+    DelegationGrantStorePort,
+    issue_delegation_grant,
+    verify_delegation_contract,
+)
+from ..contracts.agent_authority import AuthorityEnvelope
 from ..contracts.runtime import (
     HarnessReleaseIdentity,
     RuntimeIdentity,
@@ -165,6 +172,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         ] = None,
         cache_ledger_provider: Optional[Callable[[], object | None]] = None,
         artifact_store: Optional[ArtifactStorePort] = None,
+        delegation_grants: Optional[DelegationGrantStorePort] = None,
         max_concurrent: int = 8,
     ) -> None:
         self.llm = llm
@@ -195,6 +203,8 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         self.llm_resolver = llm_resolver
         self.mcp_servers_provider = mcp_servers_provider
         self.artifact_store = artifact_store
+        self.delegation_grants = (
+            delegation_grants or _MemoryDelegationGrantStore())
         self.max_concurrent = max(1, int(max_concurrent))
         self._spawn_slots = asyncio.Semaphore(self.max_concurrent)
         self._handles: Dict[str, AgentHandle] = {}
@@ -501,6 +511,52 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
             network_allowed=bool(
                 getattr(parent_sandbox, "network", False)),
         )
+        principal_id = str(
+            getattr(principal, "subject", "") or "local")
+        principal_tenant = str(
+            getattr(principal, "tenant_id", "") or "local")
+        parent_authority = AuthorityEnvelope(
+            allowed_tools=(
+                tuple(parent_runtime.tool_allowlist)
+                if parent_runtime.tool_allowlist is not None else None
+            ),
+            allowed_mcp_servers=(
+                tuple(parent_runtime.mcp_allowlist)
+                if parent_runtime.mcp_allowlist is not None else None
+            ),
+            network_allowed=bool(
+                getattr(parent_sandbox, "network", False)),
+        )
+        grant = self.delegation_grants.for_contract(
+            effective_contract.delegation_id)
+        if grant is None:
+            grant = self.delegation_grants.put(issue_delegation_grant(
+                effective_contract,
+                issuer_principal_id=principal_id,
+                issuer_tenant_id=principal_tenant,
+                subject_principal_id=principal_id,
+                subject_tenant_id=principal_tenant,
+                audience=definition_name,
+                ttl_seconds=min(
+                    3600.0,
+                    float(effective_contract.budget.timeout_seconds)
+                    if effective_contract.budget.timeout_seconds else 3600.0,
+                ),
+                authority=authority,
+            ))
+        verification = verify_delegation_contract(
+            effective_contract,
+            grant,
+            parent_authority=parent_authority,
+            requested_authority=authority,
+            expected_audience=definition_name,
+        )
+        if not verification.valid:
+            raise ValueError(
+                "DelegationContract 核验失败: "
+                + "; ".join(verification.reasons))
+        if verification.effective_authority is not None:
+            authority = verification.effective_authority
         agent_contract = AgentContractFactory.from_application(
             application_request,
             principal=RuntimeIdentity(
@@ -836,3 +892,36 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
     def build_tools(self) -> List[Tool]:
         from .tools import build_subagent_tools
         return build_subagent_tools(self)
+
+
+class _MemoryDelegationGrantStore:
+    """Ephemeral fallback for embedders; production injects durable storage."""
+
+    def __init__(self) -> None:
+        self._grants: dict[str, DelegationGrant] = {}
+
+    def put(self, grant: DelegationGrant) -> DelegationGrant:
+        self._grants[grant.grant_id] = grant
+        return grant
+
+    def get(self, grant_id: str) -> DelegationGrant | None:
+        return self._grants.get(str(grant_id or ""))
+
+    def for_contract(self, delegation_id: str) -> DelegationGrant | None:
+        matches = sorted(
+            (
+                item for item in self._grants.values()
+                if item.delegation_id == delegation_id
+            ),
+            key=lambda item: item.issued_at,
+            reverse=True,
+        )
+        return matches[0] if matches else None
+
+    def revoke(self, grant_id: str, *, revoked_at: float) -> bool:
+        current = self.get(grant_id)
+        if current is None:
+            return False
+        self._grants[current.grant_id] = replace(
+            current, revoked_at=revoked_at)
+        return True

@@ -23,6 +23,7 @@ from krelcode.safety.policy import (
     SandboxPolicy,
 )
 from krelcode.safety.sandbox import ExecutionSandbox
+from krelcode.storage.approval_cases import LocalApprovalCaseStore
 
 
 def build_policy(
@@ -54,6 +55,8 @@ def build_policy(
         if isinstance(ui_section, dict)
         else True
     )
+    approval_case_store = LocalApprovalCaseStore(
+        workspace_root / ".krelcode" / "approvals" / "cases.json")
     review_writes = bool(
         configured_review
         and not getattr(args, "no_diff_review", False)
@@ -72,6 +75,7 @@ def build_policy(
         workspace_root=workspace_root,
         review_writes=review_writes,
         managed_policy=managed if managed.enabled else None,
+        approval_case_store=approval_case_store,
     )
     if managed.enabled:
         return cast(ApprovalPolicy, EnterpriseGuardPolicy(base, managed))

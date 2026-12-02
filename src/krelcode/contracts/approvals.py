@@ -129,12 +129,15 @@ class ActionApprovalRequest:
     preview: ActionPreview
     actor_id: str = ""
     tenant_id: str = ""
+    principal_digest: str = ""
     task_id: str = ""
     session_id: str = ""
     trace_id: str = ""
     agent_definition: str = ""
     agent_version: str = ""
     runtime_actor: str = ""
+    delegation_id: str = ""
+    delegation_digest: str = ""
     capability_version: str = ""
     policy_version: str = ""
     risk: str = "low"
@@ -152,8 +155,9 @@ class ActionApprovalRequest:
     def __post_init__(self) -> None:
         for name in (
             "request_id", "action_id", "tool_name", "purpose", "actor_id",
-            "tenant_id", "task_id", "session_id", "trace_id",
+            "tenant_id", "principal_digest", "task_id", "session_id", "trace_id",
             "agent_definition", "agent_version", "runtime_actor",
+            "delegation_id", "delegation_digest",
             "capability_version", "policy_version", "risk",
             "data_sensitivity", "side_effect", "reversibility",
             "failure_policy", "compensation",
@@ -190,12 +194,15 @@ class ActionApprovalRequest:
             "preview": self.preview.to_dict(),
             "actor_id": self.actor_id,
             "tenant_id": self.tenant_id,
+            "principal_digest": self.principal_digest,
             "task_id": self.task_id,
             "session_id": self.session_id,
             "trace_id": self.trace_id,
             "agent_definition": self.agent_definition,
             "agent_version": self.agent_version,
             "runtime_actor": self.runtime_actor,
+            "delegation_id": self.delegation_id,
+            "delegation_digest": self.delegation_digest,
             "capability_version": self.capability_version,
             "policy_version": self.policy_version,
             "risk": self.risk,
@@ -231,12 +238,15 @@ class ActionApprovalRequest:
             preview=ActionPreview.from_mapping(preview),
             actor_id=str(raw.get("actor_id") or ""),
             tenant_id=str(raw.get("tenant_id") or ""),
+            principal_digest=str(raw.get("principal_digest") or ""),
             task_id=str(raw.get("task_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             trace_id=str(raw.get("trace_id") or ""),
             agent_definition=str(raw.get("agent_definition") or ""),
             agent_version=str(raw.get("agent_version") or ""),
             runtime_actor=str(raw.get("runtime_actor") or ""),
+            delegation_id=str(raw.get("delegation_id") or ""),
+            delegation_digest=str(raw.get("delegation_digest") or ""),
             capability_version=str(raw.get("capability_version") or ""),
             policy_version=str(raw.get("policy_version") or ""),
             risk=str(raw.get("risk") or "low"),
@@ -272,6 +282,11 @@ class ApprovalGrant:
     environment_digest: str = ""
     target_versions: Mapping[str, str] = field(default_factory=dict)
     policy_version: str = ""
+    actor_id: str = ""
+    tenant_id: str = ""
+    principal_digest: str = ""
+    delegation_id: str = ""
+    delegation_digest: str = ""
     issued_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
     single_use: bool = True
@@ -281,7 +296,8 @@ class ApprovalGrant:
         for name in (
             "grant_id", "request_id", "action_id", "approver_id", "preview_id",
             "preview_digest", "arguments_digest", "environment_digest",
-            "policy_version",
+            "policy_version", "actor_id", "tenant_id", "delegation_id",
+            "delegation_digest", "principal_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -324,6 +340,11 @@ class ApprovalGrant:
             "environment_digest": self.environment_digest,
             "target_versions": dict(self.target_versions),
             "policy_version": self.policy_version,
+            "actor_id": self.actor_id,
+            "tenant_id": self.tenant_id,
+            "principal_digest": self.principal_digest,
+            "delegation_id": self.delegation_id,
+            "delegation_digest": self.delegation_digest,
             "issued_at": self.issued_at,
             "expires_at": self.expires_at,
             "single_use": self.single_use,
@@ -350,6 +371,11 @@ class ApprovalGrant:
                 )
             },
             policy_version=str(raw.get("policy_version") or ""),
+            actor_id=str(raw.get("actor_id") or ""),
+            tenant_id=str(raw.get("tenant_id") or ""),
+            principal_digest=str(raw.get("principal_digest") or ""),
+            delegation_id=str(raw.get("delegation_id") or ""),
+            delegation_digest=str(raw.get("delegation_digest") or ""),
             issued_at=_float(raw.get("issued_at")),
             expires_at=_float(raw.get("expires_at")),
             single_use=bool(raw.get("single_use", True)),

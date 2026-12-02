@@ -425,6 +425,15 @@ class ToolBatchExecutor:
             plan_control_mode=control.mode)
             await host._emit(event)
         delegation_parent, usage_recorder = build_parent_delegation_context(host)
+        contract_metadata = (
+            host.agent_contract.metadata
+            if host.agent_contract is not None else {}
+        )
+        principal = host._turn_tool_context.principal
+        principal_digest = (
+            str(getattr(principal, "identity_digest", "") or "")
+            if principal is not None else ""
+        )
         execution_ctx = replace(
             host._turn_tool_context,
             tool_descriptor=descriptor,
@@ -436,6 +445,11 @@ class ToolBatchExecutor:
             plan_control_emitter=emit_plan_control,
             delegation_parent=delegation_parent,
             delegation_usage_recorder=usage_recorder,
+            principal_digest=principal_digest,
+            delegation_id=str(
+                contract_metadata.get("delegation_id") or ""),
+            delegation_digest=str(
+                contract_metadata.get("delegation_contract_hash") or ""),
             waiting_emitter=host._enter_waiting, resume_emitter=host._resume_waiting,
         )
         intent = ToolIntent(
@@ -673,6 +687,7 @@ class ToolBatchExecutor:
                 tool_call,
                 descriptor,
                 runtime,
+                execution_ctx,
             )
             if approval_error is not None:
                 return approval_error

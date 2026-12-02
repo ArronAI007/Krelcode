@@ -64,11 +64,18 @@ def record_wait_record(
                         raw_metadata.get("timeout_action")
                         if isinstance(raw_metadata, Mapping) else ""
                     )
-                    or "escalate"
+                    or (
+                        "fail"
+                        if str(wait.get("kind") or "") == "approval"
+                        else "escalate"
+                    )
                 )),
             continuation_id=str(
                 continuation.recovery_checkpoint_id
                 if continuation is not None else ""),
+            approval_case_id=str(
+                raw_metadata.get("approval_case_id")
+                if isinstance(raw_metadata, Mapping) else ""),
             workspace_snapshot_id=str(
                 getattr(workspace, "snapshot_id", "") or ""),
             environment_snapshot_id=str(

@@ -81,6 +81,15 @@ from .workspace_retention import (
     WorkspaceRetentionReaper,
 )
 from .wait_store import LocalWaitRecordStore, WaitRecordStoreError
+from .approval_cases import (
+    ApprovalCaseStoreError,
+    ApprovalCaseStorePort,
+    LocalApprovalCaseStore,
+)
+from .delegation_grants import (
+    DelegationGrantStoreError,
+    LocalDelegationGrantStore,
+)
 from .wake_store import LocalWakeInbox, WakeInboxError
 from .state_store import (
     LocalTransactionalStateStore,
@@ -177,6 +186,11 @@ __all__ = [
     "WorkspaceRetentionReaper",
     "LocalWaitRecordStore",
     "WaitRecordStoreError",
+    "ApprovalCaseStoreError",
+    "ApprovalCaseStorePort",
+    "LocalApprovalCaseStore",
+    "DelegationGrantStoreError",
+    "LocalDelegationGrantStore",
     "LocalWakeInbox",
     "WakeInboxError",
     "StateCommitError",

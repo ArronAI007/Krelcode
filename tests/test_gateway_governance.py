@@ -369,6 +369,60 @@ def test_mcp_audit_uses_tool_call_correlation() -> None:
     assert complete.correlation.tool_call_id == "tool-call-1"
 
 
+def test_mcp_dependency_rejection_is_audited() -> None:
+    audit = InMemoryGatewayAudit()
+    gateway = MCPGateway(
+        _Supervisor(),
+        audit=audit,
+        quota=InMemoryTenantQuota(),
+        dependency_mode=GatewayDependencyMode.STRICT,
+    )
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=_context(),
+        server="github",
+        tool="search",
+    )))
+    assert result.allowed is False
+    assert "tool policy" in result.reason
+    assert audit.records[-1].action == "mcp.dependency_deny"
+
+
+def test_mcp_enterprise_rejects_local_identity() -> None:
+    audit = InMemoryGatewayAudit()
+    gateway = MCPGateway(
+        _Supervisor(),
+        allowed_tools={"github": {"search"}},
+        quota=InMemoryTenantQuota(),
+        audit=audit,
+        enterprise_mode=True,
+    )
+    result = asyncio.run(gateway.execute(MCPGatewayRequest(
+        context=GatewayContext(request_id="local-mcp"),
+        server="github",
+        tool="search",
+    )))
+    assert result.allowed is False
+    assert "local identity" in result.reason
+    assert audit.records[-1].action == "mcp.auth_deny"
+
+
+def test_llm_enterprise_rejects_local_identity_and_audits() -> None:
+    provider = GatewayProvider("primary")
+    audit = InMemoryGatewayAudit()
+    gateway = LLMGateway(
+        {"primary": provider},
+        audit=audit,
+        enterprise_mode=True,
+    )
+    with pytest.raises(LLMGatewayDenied, match="local"):
+        asyncio.run(_drain(
+            gateway,
+            GatewayContext(request_id="local-llm"),
+        ))
+    assert provider.calls == 0
+    assert audit.records[-1].action == "llm.identity_deny"
+
+
 async def _drain(
     gateway: LLMGateway,
     context: GatewayContext,

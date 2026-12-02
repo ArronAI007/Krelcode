@@ -27,6 +27,7 @@ from ..contracts.approvals import (
     ApprovalGrant,
     ApprovalScope,
 )
+from ..contracts.approval_case import ApprovalCaseStorePort
 from ..contracts.governance import SecurityDecisionValue
 from ..contracts.loop import WaitCondition, WaitKind
 from ..contracts.tool import ToolContext
@@ -114,6 +115,7 @@ class ToolPermissionPolicy:
         workspace_root: Optional[Path] = None,
         review_writes: bool = False,
         managed_policy: Optional[ManagedPolicyPort] = None,
+        approval_case_store: Optional[ApprovalCaseStorePort] = None,
     ) -> None:
         self.approver = approver
         self.rules = AllowRules(
@@ -126,6 +128,7 @@ class ToolPermissionPolicy:
         # An optional EnterprisePolicy-like object.  It is checked before
         # user allow rules and before every auto-approval path.
         self.managed_policy = managed_policy
+        self.approval_case_store = approval_case_store
 
     async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
         name = tool_call.name
@@ -280,6 +283,20 @@ class ToolPermissionPolicy:
             build_action_approval_request(tool_call, ctx, reason)
             if ctx is not None else None
         )
+        approval_case = None
+        if (
+            action_request is not None
+            and self.approval_case_store is not None
+        ):
+            approval_case = self.approval_case_store.create(
+                action_request,
+                principal_digest=(
+                    ctx.principal_digest if ctx is not None else ""),
+                delegation_id=(
+                    ctx.delegation_id if ctx is not None else ""),
+                delegation_digest=(
+                    ctx.delegation_digest if ctx is not None else ""),
+            )
         # 1) 旧版持久化规则仅在没有显式 ask/更高优先级规则时生效。
         if not ignore_rules and command is not None and self.rules.matches(command):
             return Decision(
@@ -305,19 +322,46 @@ class ToolPermissionPolicy:
                 )
                 if action_request is not None else None
             )
+            if (
+                approval_case is not None
+                and grant is not None
+                and self.approval_case_store is not None
+            ):
+                self.approval_case_store.approve(
+                    approval_case.case_id, grant)
             return Decision(
                 True, f"{source}自动批准: {reason}", "auto-approval",
                 grant=grant)
         # 3) 交互审批
         approval_id = str(tool_call.id or "").strip()
+        if (
+            approval_case is not None
+            and approval_case.expired()
+            and self.approval_case_store is not None
+        ):
+            self.approval_case_store.expire(approval_case.case_id)
+            return deny(
+                "审批请求已过期",
+                policy_id="interactive-approval",
+                approval_id=approval_id,
+            )
         if self.bus is not None:
             await self.bus.emit(ApprovalRequested(
                 tool_call,
                 reason,
                 request_id=approval_id,
                 approval_request=(
-                    action_request.to_dict()
-                    if action_request is not None else {}),
+                    {
+                        **(
+                            action_request.to_dict()
+                            if action_request is not None else {}
+                        ),
+                        **(
+                            {"approval_case_id": approval_case.case_id}
+                            if approval_case is not None else {}
+                        ),
+                    }
+                ),
             ))
         waiting = False
         if ctx is not None:
@@ -325,10 +369,22 @@ class ToolPermissionPolicy:
                 kind=WaitKind.APPROVAL,
                 request_id=approval_id,
                 reason=reason,
+                metadata=(
+                    {"approval_case_id": approval_case.case_id}
+                    if approval_case is not None else {}
+                ),
             ))
             waiting = True
         try:
             if self.approver is None:
+                if (
+                    approval_case is not None
+                    and self.approval_case_store is not None
+                ):
+                    self.approval_case_store.deny(
+                        approval_case.case_id,
+                        "no interactive approver",
+                    )
                 return deny(
                     f"非交互模式且无审批器，已拒绝（{reason}）",
                     policy_id="interactive-approval",
@@ -352,6 +408,14 @@ class ToolPermissionPolicy:
                     workspace_root=ctx.workspace_root if ctx is not None else None,
                 )
                 if expected_versions != actual_versions:
+                    if (
+                        approval_case is not None
+                        and self.approval_case_store is not None
+                    ):
+                        self.approval_case_store.reapproval(
+                            approval_case.case_id,
+                            "target versions changed during approval",
+                        )
                     return deny(
                         "审批期间目标对象版本发生变化，请重新审批",
                         policy_id="interactive-approval",
@@ -369,6 +433,13 @@ class ToolPermissionPolicy:
                     )
                     if action_request is not None else None
                 )
+                if (
+                    approval_case is not None
+                    and grant is not None
+                    and self.approval_case_store is not None
+                ):
+                    self.approval_case_store.approve(
+                        approval_case.case_id, grant)
                 return Decision(
                     True, f"用户批准（always）: {reason}",
                     "interactive-approval", approval_id, grant)
@@ -382,14 +453,40 @@ class ToolPermissionPolicy:
                     )
                     if action_request is not None else None
                 )
+                if (
+                    approval_case is not None
+                    and grant is not None
+                    and self.approval_case_store is not None
+                ):
+                    self.approval_case_store.approve(
+                        approval_case.case_id, grant)
                 return Decision(
                     True, f"用户批准: {reason}",
                     "interactive-approval", approval_id, grant)
+            if (
+                approval_case is not None
+                and self.approval_case_store is not None
+            ):
+                self.approval_case_store.deny(
+                    approval_case.case_id, "approver denied")
             return deny(
                 f"用户拒绝（{reason}）",
                 policy_id="interactive-approval",
                 approval_id=approval_id,
             )
+        except BaseException:
+            if (
+                approval_case is not None
+                and self.approval_case_store is not None
+            ):
+                current_case = self.approval_case_store.get(
+                    approval_case.case_id)
+                if current_case is not None and not current_case.terminal:
+                    self.approval_case_store.deny(
+                        approval_case.case_id,
+                        "approval interaction failed",
+                    )
+            raise
         finally:
             if waiting and ctx is not None:
                 await ctx.emit_resumed(approval_id)
@@ -407,6 +504,10 @@ class EnterpriseGuardPolicy:
     ) -> None:
         self.inner = inner
         self.managed_policy = managed_policy
+
+    @property
+    def approval_case_store(self) -> Optional[ApprovalCaseStorePort]:
+        return getattr(self.inner, "approval_case_store", None)
 
     def __getattr__(self, name: str) -> object:
         # Keep diagnostics and legacy policy attributes (review_writes,

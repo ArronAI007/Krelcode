@@ -57,6 +57,7 @@ def install_mcp_gateway(
     require_caller_auth: bool = False,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
+    enterprise_mode: bool = False,
 ) -> MCPGateway:
     """Route every MCP tool call through the MCP gateway.
 
@@ -76,6 +77,7 @@ def install_mcp_gateway(
         caller_authenticator=caller_authenticator,
         require_caller_auth=require_caller_auth,
         dependency_mode=resolved_mode,
+        enterprise_mode=enterprise_mode,
     )
     resolver = resolver_from_registry(loop.registry)
     router = ExecutionRuntimeRouter(
@@ -169,6 +171,7 @@ def install_enterprise_mcp_gateway(
         require_caller_auth=resolved_authenticator is not None,
         dependency_mode=GatewayDependencyMode.STRICT,
         tool_policy=managed_tool_policy,
+        enterprise_mode=True,
     )
 
 
@@ -188,6 +191,7 @@ def install_agent_gateway(
     audit: Optional[GatewayAuditPort] = None,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
+    enterprise_mode: bool = False,
 ) -> AgentGateway:
     """Expose the production task-admission gateway in the runtime graph."""
     return AgentGateway(
@@ -202,6 +206,7 @@ def install_agent_gateway(
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
         dependency_mode=dependency_mode,
+        enterprise_mode=enterprise_mode,
     )
 
 

@@ -86,6 +86,7 @@ def build_action_approval_request(
         preview=preview,
         actor_id=str(getattr(ctx.principal, "subject", "") or "local"),
         tenant_id=str(getattr(ctx.principal, "tenant_id", "") or "local"),
+        principal_digest=ctx.principal_digest,
         task_id=ctx.runtime.turn_id or "",
         session_id=ctx.runtime.session_id or "",
         trace_id=(
@@ -94,6 +95,8 @@ def build_action_approval_request(
         agent_definition=str(descriptor.source.value),
         agent_version=descriptor.version,
         runtime_actor=str(getattr(ctx.principal, "subject", "") or "local"),
+        delegation_id=ctx.delegation_id,
+        delegation_digest=ctx.delegation_digest,
         capability_version=descriptor.version,
         policy_version=(
             governance.security_decision.policy_version
@@ -110,6 +113,8 @@ def build_action_approval_request(
             "拒绝并改用参数范围更窄的工具",
             "先执行只读 Preview 后重新审批",
         ),
+        expires_at=time.time() + 300,
+        metadata={"principal_digest": ctx.principal_digest},
     )
 
 
@@ -134,6 +139,11 @@ def grant_approval(
         environment_digest=request.preview.environment_digest,
         target_versions=dict(request.preview.target_versions),
         policy_version=request.policy_version,
+        actor_id=request.actor_id,
+        tenant_id=request.tenant_id,
+        principal_digest=request.principal_digest,
+        delegation_id=request.delegation_id,
+        delegation_digest=request.delegation_digest,
         issued_at=now,
         expires_at=now + max(1, int(ttl_seconds)),
         single_use=ApprovalScope(scope) is ApprovalScope.ONCE,
@@ -147,6 +157,13 @@ def grant_approval(
 def validate_approval_grant(
     grant: ApprovalGrant,
     action: ActionRequest,
+    *,
+    actor_id: str = "",
+    tenant_id: str = "",
+    principal_digest: str = "",
+    policy_version: str = "",
+    delegation_id: str = "",
+    delegation_digest: str = "",
 ) -> ApprovalValidation:
     errors: list[str] = []
     if grant.expired:
@@ -165,6 +182,34 @@ def validate_approval_grant(
         grant.environment_digest != action.environment_digest
     ):
         errors.append("审批后 Environment 发生变化")
+    if grant.actor_id and actor_id and grant.actor_id != actor_id:
+        errors.append("审批后调用主体发生变化")
+    if grant.tenant_id and tenant_id and grant.tenant_id != tenant_id:
+        errors.append("审批后租户发生变化")
+    if (
+        grant.principal_digest
+        and principal_digest
+        and grant.principal_digest != principal_digest
+    ):
+        errors.append("审批后主体身份摘要发生变化")
+    if (
+        grant.policy_version
+        and policy_version
+        and grant.policy_version != policy_version
+    ):
+        errors.append("审批后策略版本发生变化")
+    if (
+        grant.delegation_id
+        and delegation_id
+        and grant.delegation_id != delegation_id
+    ):
+        errors.append("审批后委托关系发生变化")
+    if (
+        grant.delegation_digest
+        and delegation_digest
+        and grant.delegation_digest != delegation_digest
+    ):
+        errors.append("审批后委托合同发生变化")
     workspace_root = action.resource_scope.get("workspace_root")
     current_versions = file_target_versions(
         tuple(grant.target_versions),

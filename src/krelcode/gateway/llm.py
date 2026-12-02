@@ -81,6 +81,10 @@ from krelcode.llm.streaming import (
     controlled_stream,
 )
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .principal import (
+    PrincipalVerificationError,
+    resolve_gateway_principal,
+)
 from .llm_support import (
     adapter_version as _adapter_version,
     eligible_candidates,
@@ -139,6 +143,7 @@ class LLMGateway:
         health: Optional[ProviderHealthPort] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
+        enterprise_mode: bool = False,
         request_policy: Optional[RequestPolicy] = None,
         stream_idle_timeout_seconds: float = 120.0,
         request_timeout_seconds: Optional[float] = None,
@@ -189,6 +194,7 @@ class LLMGateway:
         if self.quota is None and quota_policy is not None:
             self.quota = InMemoryTenantQuota(quota_policy)
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
+        self.enterprise_mode = bool(enterprise_mode)
         resolved_audit = audit or NullGatewayAudit()
         self.audit = (
             StrictGatewayAudit(resolved_audit)
@@ -263,6 +269,10 @@ class LLMGateway:
         self.context = context
 
     def route(self, request: LLMGatewayRequest) -> LLMGatewayRoute:
+        request = replace(
+            request,
+            context=self._resolve_context_principal(request.context),
+        )
         signal_at = self._now()
         alias = (
             self.model_aliases.get(request.model)
@@ -1277,7 +1287,8 @@ class LLMGateway:
     ) -> AsyncIterator[LLMEvent]:
         if not messages:
             raise LLMGatewayError("LLM 请求不能没有消息")
-        resolved_context = context or self.context
+        resolved_context = self._resolve_context_principal(
+            context or self.context)
         estimated_input = _estimate_input_tokens(messages, tools)
         estimated_output = _estimated_output_tokens(resolved_context)
         requested_model = str(
@@ -2245,7 +2256,7 @@ class LLMGateway:
         self,
         prepared: PreparedLLMRequest,
     ) -> AsyncIterator[LLMEvent]:
-        context = self.context
+        context = self._resolve_context_principal(self.context)
         source_messages, source_tools, source_evidence = (
             self._prepared_sources.get(
                 prepared.payload_digest,
@@ -3496,6 +3507,33 @@ class LLMGateway:
             )
         return normalize_quota_decision(decision, GatewayLayer.LLM)
 
+    def _resolve_context_principal(
+        self,
+        context: GatewayContext,
+    ) -> GatewayContext:
+        try:
+            resolved, principal = resolve_gateway_principal(
+                context,
+                enterprise_mode=self.enterprise_mode,
+            )
+        except PrincipalVerificationError as exc:
+            decision = GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=False,
+                reason=str(exc),
+            )
+            self._audit(context, "llm.identity_deny", decision, {})
+            raise LLMGatewayDenied(str(exc)) from exc
+        return replace(
+            resolved,
+            metadata={
+                **dict(resolved.metadata),
+                "principal_identity_digest": principal.identity_digest,
+                "principal_source": str(
+                    getattr(principal.source, "value", principal.source)),
+            },
+        )
+
     def _require_strict_dependencies(
         self,
         request: LLMGatewayRequest,
@@ -3503,14 +3541,44 @@ class LLMGateway:
         if self.dependency_mode is not GatewayDependencyMode.STRICT:
             return
         if not bool(getattr(self.audit, "available", True)):
+            self._audit(
+                request.context,
+                "llm.dependency_deny",
+                GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason="strict gateway dependency unavailable: audit",
+                ),
+                {},
+            )
             raise LLMGatewayDenied(
                 "strict gateway dependency unavailable: audit")
         if self.quota is None or not callable(
             getattr(self.quota, "reserve", None)
         ) or not callable(getattr(self.quota, "settle", None)):
+            self._audit(
+                request.context,
+                "llm.dependency_deny",
+                GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason="strict gateway dependency unavailable: quota",
+                ),
+                {},
+            )
             raise LLMGatewayDenied(
                 "strict gateway dependency unavailable: quota")
         if self.request_policy is None:
+            self._audit(
+                request.context,
+                "llm.dependency_deny",
+                GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=False,
+                    reason="strict gateway dependency unavailable: policy",
+                ),
+                {},
+            )
             raise LLMGatewayDenied(
                 "strict gateway dependency unavailable: policy")
 
