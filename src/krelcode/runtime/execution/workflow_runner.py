@@ -14,6 +14,11 @@ from typing import Iterator, Mapping, Sequence, cast
 
 from ...contracts.checkpoint import CheckpointTrigger
 from ...contracts.application import AcceptanceContract
+from ...contracts.observability_metrics import (
+    DEFAULT_LATENCY_BUCKETS_MS,
+    MetricExporterPort,
+    MetricObservation,
+)
 from ...contracts.plan import (
     PlanApprovalStatus,
     PlanControl,
@@ -378,6 +383,7 @@ class LocalWorkflowRunner:
         executors: Mapping[str, RuntimeTaskExecutorPort],
         wait_resolver: WorkflowWaitResolverPort | None = None,
         output_projector: WorkflowNodeOutputProjectorPort | None = None,
+        metric_exporter: MetricExporterPort | None = None,
     ) -> None:
         self.runtime = runtime
         self.run_id = str(run_id or "").strip()
@@ -390,6 +396,7 @@ class LocalWorkflowRunner:
         self.wait_resolver = wait_resolver
         self.output_projector = (
             output_projector or ResultReferenceOutputProjector())
+        self.metric_exporter = metric_exporter
         self.scheduler = PlanScheduler()
 
     async def run_once(
@@ -435,6 +442,11 @@ class LocalWorkflowRunner:
         for node in self.scheduler.runnable_nodes(working):
             current = nodes[node.id]
             join = self.scheduler.dependency_decision(working, current)
+            self._counter(
+                "krelcode.workflow.join_decisions",
+                policy=PlanDependencyPolicy(join.policy).value,
+                outcome="ready" if join.ready else "waiting",
+            )
             if (
                 PlanDependencyPolicy(join.policy)
                 is PlanDependencyPolicy.ANY_SUCCESS
@@ -459,6 +471,12 @@ class LocalWorkflowRunner:
                     if stored is not None:
                         executions[branch_id] = stored
                     self._audit_cancellation(cancellation)
+                    self._counter(
+                        "krelcode.workflow.branch_cancellations",
+                        policy="any_success",
+                        outcome=WorkflowBranchCancellationStatus(
+                            cancellation.status).value,
+                    )
                 working = self._with_nodes(control, nodes)
 
             existing = executions.get(current.id)
@@ -474,6 +492,11 @@ class LocalWorkflowRunner:
                 continue
             reuse = self._checkpoint_decision(
                 control, current, inputs.get(current.id, {}))
+            self._counter(
+                "krelcode.workflow.checkpoint_decisions",
+                policy="checkpoint",
+                outcome=WorkflowCheckpointReuseStatus(reuse.status).value,
+            )
             if reuse.status is WorkflowCheckpointReuseStatus.REUSE:
                 reused = WorkflowNodeExecution(
                     run_id=self.run_id,
@@ -614,7 +637,7 @@ class LocalWorkflowRunner:
                 control, node, execution, state, inputs, result)
             checkpoint_id = binding.checkpoint_id
             execution_status = WorkflowNodeExecutionStatus.COMPLETED
-        return replace(
+        updated = replace(
             execution,
             status=execution_status,
             wait_id=wait_id,
@@ -627,6 +650,61 @@ class LocalWorkflowRunner:
                 "last_runtime_status": status.value,
             },
         )
+        previous_status = str(
+            execution.metadata.get("last_runtime_status") or "")
+        if (
+            execution_status is WorkflowNodeExecutionStatus.WAITING
+            and previous_status != RuntimeTaskStatus.WAITING.value
+        ):
+            self._counter(
+                "krelcode.workflow.waiting_transitions",
+                role=node.role.value,
+                status=execution_status.value,
+            )
+        if (
+            status is RuntimeTaskStatus.INTERRUPTED
+            and updated.metadata.get("recovery_failure_recorded") is not True
+        ):
+            self._counter(
+                "krelcode.workflow.recovery_failures",
+                role=node.role.value,
+                status="interrupted",
+            )
+            updated = replace(
+                updated,
+                metadata={
+                    **dict(updated.metadata),
+                    "recovery_failure_recorded": True,
+                },
+            )
+        if (
+            status in {
+                RuntimeTaskStatus.COMPLETED,
+                RuntimeTaskStatus.FAILED,
+                RuntimeTaskStatus.CANCELLED,
+                RuntimeTaskStatus.TIMED_OUT,
+            }
+            and WorkflowNodeExecutionStatus(execution.status)
+            is not WorkflowNodeExecutionStatus.COMPLETED
+            and updated.metadata.get("duration_recorded") is not True
+        ):
+            started = state.started_at or execution.submitted_at
+            if started > 0:
+                self._histogram(
+                    "krelcode.workflow.node_duration",
+                    max(0.0, time.time() - started) * 1000.0,
+                    role=node.role.value,
+                    status=WorkflowNodeExecutionStatus(
+                        updated.status).value,
+                )
+            updated = replace(
+                updated,
+                metadata={
+                    **dict(updated.metadata),
+                    "duration_recorded": True,
+                },
+            )
+        return updated
 
     def _ensure_checkpoint_binding(
         self,
@@ -974,6 +1052,11 @@ class LocalWorkflowRunner:
                     observed_at=time.time(),
                     message="late branch result archived after join decision",
                 )
+                self._counter(
+                    "krelcode.workflow.late_results",
+                    policy="any_success",
+                    outcome=state.status.value,
+                )
                 self.execution_store.put(replace(
                     execution,
                     status=WorkflowNodeExecutionStatus.LATE,
@@ -1011,6 +1094,36 @@ class LocalWorkflowRunner:
                     pass
                 output.append(late)
         return tuple(output)
+
+    def _counter(self, name: str, **labels: str) -> None:
+        if self.metric_exporter is None:
+            return
+        try:
+            self.metric_exporter.export(MetricObservation(
+                name,
+                value=1,
+                labels=labels,
+            ))
+        except Exception:
+            pass
+
+    def _histogram(
+        self,
+        name: str,
+        value: float,
+        **labels: str,
+    ) -> None:
+        if self.metric_exporter is None:
+            return
+        try:
+            self.metric_exporter.export(MetricObservation(
+                name,
+                value=value,
+                labels=labels,
+                buckets=DEFAULT_LATENCY_BUCKETS_MS,
+            ))
+        except Exception:
+            pass
 
     def _pin_join_decision(
         self,

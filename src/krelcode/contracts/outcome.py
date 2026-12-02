@@ -9,6 +9,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping
 
+from .evaluation_bundle import EvaluationProvenance
+
 
 class OutcomeStatus(str, Enum):
     SUCCESS = "success"
@@ -25,6 +27,18 @@ class OutcomeSource(str, Enum):
     CI = "ci"
     INCIDENT = "incident"
     MANUAL = "manual"
+
+
+class OutcomeUseContext(str, Enum):
+    DIAGNOSTIC = "diagnostic"
+    RELEASE_GATE = "release_gate"
+    COST_ACCEPTANCE = "cost_acceptance"
+    BUSINESS_ACCEPTANCE = "business_acceptance"
+
+
+class OutcomeAdmissionStatus(str, Enum):
+    CANDIDATE = "candidate"
+    ACCEPTED = "accepted"
 
 
 class FeedbackSentiment(str, Enum):
@@ -92,6 +106,10 @@ class BusinessOutcome:
     authority_ref: str = ""
     authority_decision_id: str = ""
     authority_subject_id: str = ""
+    use_context: OutcomeUseContext | str = OutcomeUseContext.DIAGNOSTIC
+    admission_status: OutcomeAdmissionStatus | str = (
+        OutcomeAdmissionStatus.CANDIDATE)
+    admission_reason: str = ""
     tenant_id: str = ""
     agent_release_id: str = ""
     release_batch_id: str = ""
@@ -131,6 +149,7 @@ class BusinessOutcome:
             "authority_ref",
             "authority_decision_id",
             "authority_subject_id",
+            "admission_reason",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -138,6 +157,13 @@ class BusinessOutcome:
             raise ValueError("BusinessOutcome 需要 trace_id 或 task_id")
         object.__setattr__(self, "status", OutcomeStatus(self.status))
         object.__setattr__(self, "source", OutcomeSource(self.source))
+        object.__setattr__(
+            self, "use_context", OutcomeUseContext(self.use_context))
+        object.__setattr__(
+            self,
+            "admission_status",
+            OutcomeAdmissionStatus(self.admission_status),
+        )
         object.__setattr__(
             self,
             "outcome_id",
@@ -174,6 +200,21 @@ class BusinessOutcome:
     def succeeded(self) -> bool:
         return OutcomeStatus(self.status) is OutcomeStatus.SUCCESS
 
+    @property
+    def authority_required(self) -> bool:
+        return (
+            OutcomeSource(self.source) is OutcomeSource.MANUAL
+            or OutcomeUseContext(self.use_context)
+            is not OutcomeUseContext.DIAGNOSTIC
+        )
+
+    @property
+    def accepted_for_use(self) -> bool:
+        return (
+            OutcomeAdmissionStatus(self.admission_status)
+            is OutcomeAdmissionStatus.ACCEPTED
+        )
+
     def to_dict(self) -> dict[str, object]:
         return {
             "outcome_id": self.outcome_id,
@@ -192,6 +233,10 @@ class BusinessOutcome:
             "authority_ref": self.authority_ref,
             "authority_decision_id": self.authority_decision_id,
             "authority_subject_id": self.authority_subject_id,
+            "use_context": OutcomeUseContext(self.use_context).value,
+            "admission_status": OutcomeAdmissionStatus(
+                self.admission_status).value,
+            "admission_reason": self.admission_reason,
             "tenant_id": self.tenant_id,
             "agent_release_id": self.agent_release_id,
             "release_batch_id": self.release_batch_id,
@@ -246,6 +291,11 @@ class BusinessOutcome:
                 raw.get("authority_decision_id") or ""),
             authority_subject_id=str(
                 raw.get("authority_subject_id") or ""),
+            use_context=str(
+                raw.get("use_context") or "diagnostic"),
+            admission_status=str(
+                raw.get("admission_status") or "candidate"),
+            admission_reason=str(raw.get("admission_reason") or ""),
             tenant_id=str(raw.get("tenant_id") or ""),
             agent_release_id=str(raw.get("agent_release_id") or ""),
             release_batch_id=str(raw.get("release_batch_id") or ""),
@@ -308,8 +358,20 @@ class OutcomeEvaluationReport:
     error_rate: float
     p95_latency_ms: float
     average_cost_usd: float
+    admitted_total: int = 0
+    candidate_total: int = 0
+    provenance: EvaluationProvenance | None = None
     cohorts: tuple[OutcomeCohort, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "admitted_total", max(0, int(self.admitted_total)))
+        object.__setattr__(
+            self, "candidate_total", max(0, int(self.candidate_total)))
+        object.__setattr__(self, "cohorts", tuple(self.cohorts))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -320,6 +382,12 @@ class OutcomeEvaluationReport:
             "error_rate": self.error_rate,
             "p95_latency_ms": self.p95_latency_ms,
             "average_cost_usd": self.average_cost_usd,
+            "admitted_total": self.admitted_total,
+            "candidate_total": self.candidate_total,
+            "provenance": (
+                self.provenance.to_dict()
+                if self.provenance is not None else None
+            ),
             "cohorts": [item.to_dict() for item in self.cohorts],
             "metadata": dict(self.metadata),
         }
@@ -328,9 +396,11 @@ class OutcomeEvaluationReport:
 __all__ = [
     "BusinessOutcome",
     "FeedbackSentiment",
+    "OutcomeAdmissionStatus",
     "OutcomeCohort",
     "OutcomeEvaluationReport",
     "OutcomeSource",
     "OutcomeStatus",
+    "OutcomeUseContext",
     "UserFeedback",
 ]

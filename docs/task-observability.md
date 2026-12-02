@@ -40,6 +40,34 @@ The report distinguishes known cost from missing cost. `complete = true`
 requires a known record for every component. Unknown attempts and sources are
 listed, and known partial cost is never presented as total Task cost.
 
+`build_task_cost_summary()` joins the independent ledgers without creating a
+new physical cost store. It adds Storage, Index, Network, Human Review and
+Compensation components, plus TaskLedger recovery cost and approval wait.
+`retry_cost_usd` is an overlay and is not added again to the total. Missing
+metering remains unknown and keeps `complete=false`.
+
+## Outcome admission and evaluation provenance
+
+Business Outcomes distinguish diagnostic, release-gate, cost-acceptance and
+business-acceptance use contexts. Only admitted Outcomes may feed
+accepted-task cost or release gates. Manual and non-diagnostic Outcomes require
+an authority grant; non-manual diagnostic records remain candidates.
+
+Production evaluation reports carry evaluator identity, method version,
+dataset digest, sample coverage and Trace gap counts. Evaluation remains
+diagnostic evidence and cannot directly create an accepted Outcome.
+
+## Workflow metrics and progress
+
+Workflow metrics cover Join decisions, branch cancellation, late results,
+Checkpoint reuse/reexecute/query decisions and node duration. Node and Task IDs
+remain in audit events rather than metric labels.
+
+Cross-turn no-progress detection combines consecutive Turns without new facts,
+repeated Tool signatures, retry pressure and cumulative cost slope. A stalled
+task recommends `pause_and_checkpoint` instead of waiting until budget reaches
+zero.
+
 ## Deferred work
 
 `TaskSessionLink` is not implemented because current Krelcode execution does

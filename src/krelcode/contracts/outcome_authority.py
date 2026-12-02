@@ -10,7 +10,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol
 
-from .outcome import BusinessOutcome, OutcomeStatus
+from .outcome import BusinessOutcome, OutcomeStatus, OutcomeUseContext
 
 
 class OutcomeAuthorityStatus(str, Enum):
@@ -29,6 +29,8 @@ class OutcomeAuthorityGrant:
     subject_id: str
     allowed_statuses: tuple[OutcomeStatus | str, ...]
     allowed_evidence_sources: tuple[str, ...] = ()
+    allowed_verifier_ids: tuple[str, ...] = ()
+    allowed_use_contexts: tuple[OutcomeUseContext | str, ...] = ()
     issued_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
     revoked_at: float | None = None
@@ -58,6 +60,23 @@ class OutcomeAuthorityGrant:
             tuple(dict.fromkeys(
                 str(item).strip()
                 for item in self.allowed_evidence_sources
+                if str(item).strip()
+            )),
+        )
+        object.__setattr__(
+            self,
+            "allowed_use_contexts",
+            tuple(dict.fromkeys(
+                OutcomeUseContext(item)
+                for item in self.allowed_use_contexts
+            )),
+        )
+        object.__setattr__(
+            self,
+            "allowed_verifier_ids",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.allowed_verifier_ids
                 if str(item).strip()
             )),
         )
@@ -99,6 +118,11 @@ class OutcomeAuthorityGrant:
             ],
             "allowed_evidence_sources": list(
                 self.allowed_evidence_sources),
+            "allowed_use_contexts": [
+                OutcomeUseContext(item).value
+                for item in self.allowed_use_contexts
+            ],
+            "allowed_verifier_ids": list(self.allowed_verifier_ids),
             "issued_at": self.issued_at,
             "expires_at": self.expires_at,
             "revoked_at": self.revoked_at,
@@ -260,6 +284,7 @@ def outcome_decision_digest(outcome: BusinessOutcome) -> str:
         "acceptance_result_digest": outcome.acceptance_result_digest,
         "evidence_refs": list(outcome.evidence_refs),
         "verifier_id": outcome.verifier_id,
+        "use_context": OutcomeUseContext(outcome.use_context).value,
         "artifact_ids": list(outcome.artifact_ids),
     }
     return hashlib.sha256(json.dumps(

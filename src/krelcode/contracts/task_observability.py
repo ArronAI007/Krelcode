@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, Protocol
 
 from .gateway import GatewayCorrelation
 from .attribution import AttributionStatus
@@ -148,6 +148,19 @@ class TaskCostComponent(str, Enum):
     MCP = "mcp"
     TOOL = "tool"
     ENVIRONMENT = "environment"
+
+
+class TaskCostSummaryComponent(str, Enum):
+    MODEL = "model"
+    MCP = "mcp"
+    TOOL = "tool"
+    ENVIRONMENT = "environment"
+    STORAGE = "storage"
+    INDEX = "index"
+    NETWORK = "network"
+    HUMAN_REVIEW = "human_review"
+    COMPENSATION = "compensation"
+    RETRY = "retry"
 
 
 @dataclass(frozen=True)
@@ -301,10 +314,183 @@ class TaskCostReport:
         }
 
 
+@dataclass(frozen=True)
+class TaskCostSummaryEntry:
+    business_task_id: str
+    component: TaskCostSummaryComponent | str
+    source_id: str
+    cost_usd: float = 0.0
+    usage_known: bool = True
+    runtime_execution_id: str = ""
+    attempt_id: str = ""
+    source_ledger: str = ""
+    occurred_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "business_task_id", "source_id", "runtime_execution_id",
+            "attempt_id", "source_ledger",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.business_task_id or not self.source_id:
+            raise ValueError(
+                "TaskCostSummaryEntry 需要 business_task_id/source_id")
+        object.__setattr__(
+            self,
+            "component",
+            TaskCostSummaryComponent(self.component),
+        )
+        object.__setattr__(
+            self, "cost_usd", max(0.0, float(self.cost_usd)))
+        object.__setattr__(self, "usage_known", bool(self.usage_known))
+        object.__setattr__(
+            self, "occurred_at", max(0.0, float(self.occurred_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "business_task_id": self.business_task_id,
+            "runtime_execution_id": self.runtime_execution_id,
+            "component": TaskCostSummaryComponent(self.component).value,
+            "source_id": self.source_id,
+            "source_ledger": self.source_ledger,
+            "attempt_id": self.attempt_id,
+            "cost_usd": self.cost_usd,
+            "usage_known": self.usage_known,
+            "occurred_at": self.occurred_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class TaskCostSummary:
+    business_task_id: str
+    runtime_execution_ids: tuple[str, ...] = ()
+    model_cost_usd: float = 0.0
+    mcp_cost_usd: float = 0.0
+    tool_cost_usd: float = 0.0
+    environment_cost_usd: float = 0.0
+    storage_cost_usd: float = 0.0
+    index_cost_usd: float = 0.0
+    network_cost_usd: float = 0.0
+    human_review_cost_usd: float = 0.0
+    compensation_cost_usd: float = 0.0
+    retry_cost_usd: float = 0.0
+    approval_wait_seconds: float = 0.0
+    total_known_cost_usd: float = 0.0
+    complete: bool = False
+    covered_components: tuple[TaskCostSummaryComponent, ...] = ()
+    unknown_components: tuple[TaskCostSummaryComponent, ...] = ()
+    unknown_sources: tuple[str, ...] = ()
+    entries: tuple[TaskCostSummaryEntry, ...] = ()
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "business_task_id",
+            str(self.business_task_id or "").strip(),
+        )
+        if not self.business_task_id:
+            raise ValueError("TaskCostSummary.business_task_id 不能为空")
+        object.__setattr__(
+            self,
+            "runtime_execution_ids",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.runtime_execution_ids
+                if str(item).strip()
+            )),
+        )
+        for name in (
+            "model_cost_usd",
+            "mcp_cost_usd",
+            "tool_cost_usd",
+            "environment_cost_usd",
+            "storage_cost_usd",
+            "index_cost_usd",
+            "network_cost_usd",
+            "human_review_cost_usd",
+            "compensation_cost_usd",
+            "retry_cost_usd",
+            "approval_wait_seconds",
+            "total_known_cost_usd",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(
+            self,
+            "covered_components",
+            tuple(
+                TaskCostSummaryComponent(item)
+                for item in self.covered_components
+            ),
+        )
+        object.__setattr__(
+            self,
+            "unknown_components",
+            tuple(
+                TaskCostSummaryComponent(item)
+                for item in self.unknown_components
+            ),
+        )
+        object.__setattr__(
+            self,
+            "unknown_sources",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.unknown_sources
+                if str(item).strip()
+            )),
+        )
+        object.__setattr__(self, "entries", tuple(self.entries))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "business_task_id": self.business_task_id,
+            "runtime_execution_ids": list(self.runtime_execution_ids),
+            "model_cost_usd": self.model_cost_usd,
+            "mcp_cost_usd": self.mcp_cost_usd,
+            "tool_cost_usd": self.tool_cost_usd,
+            "environment_cost_usd": self.environment_cost_usd,
+            "storage_cost_usd": self.storage_cost_usd,
+            "index_cost_usd": self.index_cost_usd,
+            "network_cost_usd": self.network_cost_usd,
+            "human_review_cost_usd": self.human_review_cost_usd,
+            "compensation_cost_usd": self.compensation_cost_usd,
+            "retry_cost_usd": self.retry_cost_usd,
+            "approval_wait_seconds": self.approval_wait_seconds,
+            "total_known_cost_usd": self.total_known_cost_usd,
+            "complete": self.complete,
+            "covered_components": [
+                TaskCostSummaryComponent(item).value
+                for item in self.covered_components
+            ],
+            "unknown_components": [
+                TaskCostSummaryComponent(item).value
+                for item in self.unknown_components
+            ],
+            "unknown_sources": list(self.unknown_sources),
+            "entries": [item.to_dict() for item in self.entries],
+            "metadata": dict(self.metadata),
+        }
+
+
+class TaskCostSummaryPort(Protocol):
+    def summarize(self, business_task_id: str) -> TaskCostSummary: ...
+
+
 __all__ = [
     "TaskCostComponent",
     "TaskCostEntry",
     "TaskCostReport",
     "TaskRuntimeMetrics",
     "TaskRuntimeObservation",
+    "TaskCostSummary",
+    "TaskCostSummaryComponent",
+    "TaskCostSummaryEntry",
+    "TaskCostSummaryPort",
 ]

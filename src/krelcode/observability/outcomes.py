@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -14,12 +15,15 @@ from ..contracts.change_admission import (
     EvaluationCheck,
     EvaluationReport,
 )
+from ..contracts.evaluation_bundle import EvaluationProvenance
 from ..contracts.outcome import (
     BusinessOutcome,
+    OutcomeAdmissionStatus,
     OutcomeCohort,
     OutcomeEvaluationReport,
     OutcomeSource,
     OutcomeStatus,
+    OutcomeUseContext,
 )
 from ..contracts.outcome_authority import (
     OutcomeAuthorityDenied,
@@ -38,6 +42,13 @@ class OutcomeStore:
         redactor: Optional[SecretRedactor] = None,
         authority_store: OutcomeAuthorityStorePort | None = None,
         require_authority_for_manual: bool = True,
+        require_authority_contexts: tuple[
+            OutcomeUseContext | str, ...] = (
+                OutcomeUseContext.RELEASE_GATE,
+                OutcomeUseContext.COST_ACCEPTANCE,
+                OutcomeUseContext.BUSINESS_ACCEPTANCE,
+            ),
+        trusted_verifier_ids: tuple[str, ...] = (),
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.path = path or (
@@ -46,24 +57,51 @@ class OutcomeStore:
         self.authority_store = authority_store
         self.require_authority_for_manual = bool(
             require_authority_for_manual or authority_store is not None)
+        self.require_authority_contexts = frozenset(
+            OutcomeUseContext(item) for item in require_authority_contexts)
+        self.trusted_verifier_ids = frozenset(
+            str(item).strip() for item in trusted_verifier_ids
+            if str(item).strip()
+        )
         self._lock = threading.RLock()
 
     def record(self, outcome: BusinessOutcome) -> BusinessOutcome:
         with self._lock:
-            if (
-                outcome.source is OutcomeSource.MANUAL
-                and self.require_authority_for_manual
-            ):
+            context = OutcomeUseContext(outcome.use_context)
+            requires_authority = (
+                context in self.require_authority_contexts
+                or (
+                    outcome.source is OutcomeSource.MANUAL
+                    and self.require_authority_for_manual
+                )
+            )
+            if requires_authority:
                 if self.authority_store is None:
                     raise OutcomeAuthorityDenied(
-                        "manual Outcome 需要 authority store")
+                        "受限 Outcome 需要 authority store")
                 if not outcome.authority_ref:
                     raise OutcomeAuthorityDenied(
-                        "manual Outcome 缺少 authority_ref")
+                        "受限 Outcome 缺少 authority_ref")
                 actor = outcome.authority_subject_id
                 if not actor:
                     raise OutcomeAuthorityDenied(
-                        "manual Outcome 缺少 authority_subject_id")
+                        "受限 Outcome 缺少 authority_subject_id")
+                if (
+                    context is not OutcomeUseContext.DIAGNOSTIC
+                    and not (
+                        outcome.evidence_refs
+                        or outcome.acceptance_result_digest
+                    )
+                ):
+                    raise OutcomeAuthorityDenied(
+                        "验收 Outcome 必须引用 Evidence 或验收摘要")
+                if (
+                    context is not OutcomeUseContext.DIAGNOSTIC
+                    and self.trusted_verifier_ids
+                    and outcome.verifier_id not in self.trusted_verifier_ids
+                ):
+                    raise OutcomeAuthorityDenied(
+                        "Outcome verifier 不在可信集合")
                 decision = self.authority_store.consume(
                     outcome.authority_ref,
                     outcome,
@@ -71,12 +109,22 @@ class OutcomeStore:
                 )
                 if not decision.allowed or decision.consumption is None:
                     raise OutcomeAuthorityDenied(
-                        "manual Outcome authority denied: "
+                        "Outcome authority denied: "
                         + "; ".join(decision.reasons))
                 outcome = replace(
                     outcome,
+                    admission_status=OutcomeAdmissionStatus.ACCEPTED,
+                    admission_reason="authority grant consumed",
                     authority_decision_id=(
                         decision.consumption.consumption_id),
+                )
+            else:
+                outcome = replace(
+                    outcome,
+                    admission_status=OutcomeAdmissionStatus.CANDIDATE,
+                    admission_reason=(
+                        "diagnostic Outcome is not admissible for "
+                        "acceptance or cost metrics"),
                 )
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             payload = outcome.to_dict()
@@ -112,6 +160,7 @@ class OutcomeStore:
         trace_id: str = "",
         tenant_id: str = "",
         agent_release_id: str = "",
+        accepted_only: bool = False,
         limit: int = 10_000,
     ) -> tuple[BusinessOutcome, ...]:
         if not self.path.is_file():
@@ -141,6 +190,8 @@ class OutcomeStore:
                 and outcome.agent_release_id != agent_release_id
             ):
                 continue
+            if accepted_only and not outcome.accepted_for_use:
+                continue
             output.append(outcome)
         return tuple(output)
 
@@ -152,8 +203,14 @@ class OutcomeEvaluator:
         self,
         outcomes: Sequence[BusinessOutcome],
         events_by_trace: Mapping[str, Sequence[EventEnvelope]],
+        *,
+        admitted_only: bool = False,
+        provenance: EvaluationProvenance | None = None,
     ) -> OutcomeEvaluationReport:
-        values = tuple(outcomes)
+        provided = tuple(outcomes)
+        admitted = tuple(
+            outcome for outcome in provided if outcome.accepted_for_use)
+        values = admitted if admitted_only else provided
         successes = sum(
             outcome.status is OutcomeStatus.SUCCESS for outcome in values)
         accepted = sum(
@@ -183,6 +240,8 @@ class OutcomeEvaluator:
             if _trace_has_error(events):
                 errors += 1
         total = len(values)
+        selected_provenance = provenance or _outcome_provenance(
+            provided, values, events_by_trace)
         cohorts = tuple(
             _cohort(key, items, events_by_trace)
             for key, items in sorted(grouped.items())
@@ -195,7 +254,14 @@ class OutcomeEvaluator:
             error_rate=_rate(errors, total),
             p95_latency_ms=_percentile(latencies, 0.95),
             average_cost_usd=(sum(costs) / total if total else 0.0),
+            admitted_total=len(admitted),
+            candidate_total=len(provided) - len(admitted),
             cohorts=cohorts,
+            provenance=selected_provenance,
+            metadata={
+                "admitted_only": admitted_only,
+                "provided_total": len(provided),
+            },
         )
 
     def evaluation_report(
@@ -209,8 +275,35 @@ class OutcomeEvaluator:
         max_error_rate: float = 0.1,
         max_p95_latency_ms: float = 120_000.0,
         max_average_cost_usd: float = 5.0,
+        require_admitted: bool = True,
+        require_valid_provenance: bool = True,
     ) -> EvaluationReport:
+        provenance_validity = (
+            report.provenance.valid_for_gate()
+            if report.provenance is not None else None
+        )
+        provenance_passed = (
+            provenance_validity is not None
+            and provenance_validity.admissible
+        )
         checks = (
+            _check(
+                "evaluation.provenance_valid",
+                float(provenance_passed),
+                1.0,
+                provenance_passed or not require_valid_provenance,
+                ">=",
+            ),
+            _check(
+                "production_outcome_admission",
+                float(report.admitted_total),
+                float(report.total),
+                (
+                    report.candidate_total == 0
+                    if require_admitted else True
+                ),
+                ">=",
+            ),
             _check(
                 "production_success_rate",
                 report.success_rate,
@@ -260,6 +353,18 @@ class OutcomeEvaluator:
             metadata={
                 "source": "production_outcomes",
                 "sample_size": report.total,
+                "admitted_total": report.admitted_total,
+                "candidate_total": report.candidate_total,
+                "require_admitted": require_admitted,
+                "require_valid_provenance": require_valid_provenance,
+                "evaluation_validity": (
+                    provenance_validity.to_dict()
+                    if provenance_validity is not None else None
+                ),
+                "evaluation_provenance": (
+                    report.provenance.to_dict()
+                    if report.provenance is not None else None
+                ),
                 "cohorts": [item.to_dict() for item in report.cohorts],
             },
         )
@@ -300,6 +405,68 @@ def _cohort(
         error_rate=_rate(errors, total),
         p95_latency_ms=_percentile(latencies, 0.95),
         average_cost_usd=(sum(costs) / total if total else 0.0),
+    )
+
+
+def _outcome_provenance(
+    provided: Sequence[BusinessOutcome],
+    selected: Sequence[BusinessOutcome],
+    events_by_trace: Mapping[str, Sequence[EventEnvelope]],
+) -> EvaluationProvenance:
+    trace_gap_count = 0
+    missing_event_count = 0
+    evidence_refs: list[str] = []
+    for outcome in selected:
+        events = events_by_trace.get(outcome.trace_id, ())
+        evidence_refs.extend((
+            *outcome.evidence_refs,
+            *outcome.artifact_ids,
+        ))
+        sequences = sorted({
+            int(event.sequence) for event in events
+            if int(event.sequence) > 0
+        })
+        if not sequences:
+            trace_gap_count += 1
+            missing_event_count += 1
+            continue
+        missing = max(0, sequences[-1] - len(sequences))
+        if missing:
+            trace_gap_count += 1
+            missing_event_count += missing
+    dataset_digest = hashlib.sha256(json.dumps(
+        [
+            {
+                "outcome_id": outcome.outcome_id,
+                "task_id": outcome.task_id,
+                "trace_id": outcome.trace_id,
+                "status": OutcomeStatus(outcome.status).value,
+                "admission_status": OutcomeAdmissionStatus(
+                    outcome.admission_status).value,
+            }
+            for outcome in selected
+        ],
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    return EvaluationProvenance(
+        evaluator_id="production-outcome-evaluator",
+        evaluator_kind="outcome_cohort_evaluator",
+        method="production_outcome_cohorts",
+        method_version="1",
+        dataset_id="production-outcomes",
+        dataset_version="1",
+        dataset_digest=dataset_digest,
+        sample_count=len(selected),
+        expected_sample_count=len(provided),
+        trace_count=sum(
+            bool(events_by_trace.get(outcome.trace_id))
+            for outcome in selected
+        ),
+        trace_gap_count=trace_gap_count,
+        missing_event_count=missing_event_count,
+        evidence_refs=tuple(evidence_refs),
     )
 
 

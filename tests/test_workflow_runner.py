@@ -63,6 +63,7 @@ from krelcode.runtime.execution import (
 from krelcode.session.state import SessionViewState
 from krelcode.storage import LocalWorkflowCheckpointBindingStore
 from krelcode.ui.repl_surface import format_plan_lines
+from krelcode.observability.metric_export import InMemoryMetricExporter
 
 
 class _RecordingExecutor(RuntimeTaskExecutorPort):
@@ -331,6 +332,7 @@ def test_workflow_runner_uses_runtime_tasks_and_reuses_checkpoint(
     async def scenario() -> None:
         runtime = LocalTaskRuntime(max_concurrency=2)
         executor = _RecordingExecutor()
+        exporter = InMemoryMetricExporter()
         binding_path = tmp_path / "workflow-bindings.json"
         bindings = LocalWorkflowCheckpointBindingStore(binding_path)
         executions = InMemoryWorkflowNodeExecutionStore()
@@ -353,6 +355,7 @@ def test_workflow_runner_uses_runtime_tasks_and_reuses_checkpoint(
             execution_store=executions,
             submission_factory=_factory(),
             executors={"inspect": executor, "implement": executor},
+            metric_exporter=exporter,
         )
         first = await runner.run_once(plan)
         inspect_execution = next(
@@ -374,7 +377,16 @@ def test_workflow_runner_uses_runtime_tasks_and_reuses_checkpoint(
         assert restored_bindings.for_node(
             "task-parent", "inspect", plan.revision.revision_id
         ) == binding
+        assert exporter.counter_value(
+            "krelcode.workflow.checkpoint_decisions",
+            {"policy": "checkpoint", "outcome": "reexecute"},
+        ) >= 1
+        assert exporter.counter_value(
+            "krelcode.workflow.join_decisions",
+            {"policy": "all_success", "outcome": "ready"},
+        ) >= 1
 
+        reuse_exporter = InMemoryMetricExporter()
         replay_runner = LocalWorkflowRunner(
             runtime,
             run_id="task-parent",
@@ -382,6 +394,7 @@ def test_workflow_runner_uses_runtime_tasks_and_reuses_checkpoint(
             execution_store=InMemoryWorkflowNodeExecutionStore(),
             submission_factory=_factory(),
             executors={"inspect": executor, "implement": executor},
+            metric_exporter=reuse_exporter,
         )
         calls_before_reuse = len(executor.calls)
         reused = await replay_runner.run_once(plan)
@@ -393,6 +406,10 @@ def test_workflow_runner_uses_runtime_tasks_and_reuses_checkpoint(
         assert next(
             item for item in reused.plan.nodes if item.id == "inspect"
         ).status is PlanNodeStatus.COMPLETED
+        assert reuse_exporter.counter_value(
+            "krelcode.workflow.checkpoint_decisions",
+            {"policy": "checkpoint", "outcome": "reuse"},
+        ) == 1
 
     asyncio.run(scenario())
 
@@ -562,6 +579,7 @@ def test_any_success_cancel_failure_is_reported_and_late_result_audited(
 ) -> None:
     async def scenario() -> None:
         runtime = _FakeRuntime()
+        exporter = InMemoryMetricExporter()
         runner = LocalWorkflowRunner(
             cast(RuntimeTaskRuntimePort, runtime),
             run_id="task-parent",
@@ -573,6 +591,7 @@ def test_any_success_cancel_failure_is_reported_and_late_result_audited(
                 "slow": _RecordingExecutor(),
                 "join": _RecordingExecutor(),
             },
+            metric_exporter=exporter,
         )
         plan = PlanControl.from_nodes(
             (
@@ -632,6 +651,10 @@ def test_any_success_cancel_failure_is_reported_and_late_result_audited(
             if item.branch_node_id == "slow")
         assert cancellation.status is WorkflowBranchCancellationStatus.FAILED
         assert selected.requires_reconciliation is True
+        assert exporter.counter_value(
+            "krelcode.workflow.branch_cancellations",
+            {"policy": "any_success", "outcome": "failed"},
+        ) == 1
         join = next(
             item for item in selected.plan.nodes if item.id == "join")
         assert join.metadata["join_winner_ids"] == ["fast"]
@@ -655,6 +678,10 @@ def test_any_success_cancel_failure_is_reported_and_late_result_audited(
             item.branch_node_id == "slow"
             for item in late_cycle.late_results
         )
+        assert exporter.counter_value(
+            "krelcode.workflow.late_results",
+            {"policy": "any_success", "outcome": "completed"},
+        ) == 1
         assert any(
             event_type == "workflow_branch_late_result"
             for _, event_type, _ in runtime.events
@@ -672,6 +699,7 @@ def test_any_success_cancel_failure_is_reported_and_late_result_audited(
 def test_workflow_wait_maps_existing_wait_and_approval_ids() -> None:
     async def scenario() -> None:
         runtime = _FakeRuntime()
+        exporter = InMemoryMetricExporter()
         runner = LocalWorkflowRunner(
             cast(RuntimeTaskRuntimePort, runtime),
             run_id="task-parent",
@@ -687,6 +715,7 @@ def test_workflow_wait_maps_existing_wait_and_approval_ids() -> None:
                     ),
                 ),
             )),
+            metric_exporter=exporter,
         )
         plan = PlanControl.from_nodes(
             (PlanNode(id="approve", objective="Approve"),),
@@ -713,6 +742,10 @@ def test_workflow_wait_maps_existing_wait_and_approval_ids() -> None:
         assert node.status is PlanNodeStatus.WAITING
         assert node.wait_id == "wait-1"
         assert node.approval_case_id == "case-1"
+        assert exporter.counter_value(
+            "krelcode.workflow.waiting_transitions",
+            {"role": "executor", "status": "waiting"},
+        ) == 1
 
     asyncio.run(scenario())
 

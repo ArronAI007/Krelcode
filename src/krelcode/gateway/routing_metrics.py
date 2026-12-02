@@ -639,7 +639,8 @@ def _cache_analytics(
 
 def _accepted(outcome: BusinessOutcome) -> bool:
     return (
-        outcome.status is OutcomeStatus.SUCCESS
+        outcome.accepted_for_use
+        and outcome.status is OutcomeStatus.SUCCESS
         and (
             outcome.user_feedback is None
             or outcome.user_feedback.accepted

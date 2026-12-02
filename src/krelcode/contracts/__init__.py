@@ -85,7 +85,14 @@ from .environment_api import (
     EnvironmentLifecycleValidation,
     EnvironmentSession,
 )
-from .egress import EgressProxyDecision, EgressProxyGrant, EgressProxyPort
+from .egress import (
+    EgressAuditRecord,
+    EgressEnforcementEvidence,
+    EgressEnforcementStatus,
+    EgressProxyDecision,
+    EgressProxyGrant,
+    EgressProxyPort,
+)
 from .isolation import (
     IsolationAttestation,
     IsolationAttestationCheck,
@@ -117,7 +124,16 @@ from .waiting import (
     WakeSource,
     WakeStatus,
 )
-from .evaluation_bundle import EvaluationEvidenceBundle, EvaluationSignal, EvaluationSignalBundle, EvaluationValidityGateResult, EvaluationValidityStatus, ProtectedEvaluationAsset, ProtectedEvaluationBundle
+from .evaluation_bundle import (
+    EvaluationEvidenceBundle,
+    EvaluationProvenance,
+    EvaluationSignal,
+    EvaluationSignalBundle,
+    EvaluationValidityGateResult,
+    EvaluationValidityStatus,
+    ProtectedEvaluationAsset,
+    ProtectedEvaluationBundle,
+)
 from .external_state import AuthoritativeObjectQueryPort, ExternalObjectObservation, ExternalObjectRef, ExternalObjectState
 from .rollout import FailureAttribution, ModelExecutionMetrics, RolloutEnvironmentInfo, RolloutFailureInfo, RolloutFailureStage, RolloutStatus, RolloutTimings
 from .approvals import ActionApprovalRequest, ActionPreview, ActionVerification, ApprovalGrant, ApprovalScope, ApprovalValidation, VerificationStatus, arguments_digest, canonical_approval_digest
@@ -188,10 +204,12 @@ from .change_admission import (
 from .outcome import (
     BusinessOutcome,
     FeedbackSentiment,
+    OutcomeAdmissionStatus,
     OutcomeCohort,
     OutcomeEvaluationReport,
     OutcomeSource,
     OutcomeStatus,
+    OutcomeUseContext,
     UserFeedback,
 )
 from .outcome_authority import (
@@ -418,6 +436,10 @@ from .task_observability import (
     TaskCostComponent,
     TaskCostEntry,
     TaskCostReport,
+    TaskCostSummary,
+    TaskCostSummaryComponent,
+    TaskCostSummaryEntry,
+    TaskCostSummaryPort,
     TaskRuntimeMetrics,
     TaskRuntimeObservation,
 )
@@ -664,6 +686,12 @@ from .task_notifications import (
     TaskReconciliationAction,
     TaskReconciliationResult,
     TaskStateNotification,
+)
+from .task_progress import (
+    TaskNoProgressDecision,
+    TaskNoProgressDetector,
+    TaskNoProgressPolicy,
+    TurnProgressSample,
 )
 from .scheduling import (
     CronDstPolicy,
@@ -1102,6 +1130,10 @@ __all__ = [
     "TaskCostComponent",
     "TaskCostEntry",
     "TaskCostReport",
+    "TaskCostSummary",
+    "TaskCostSummaryComponent",
+    "TaskCostSummaryEntry",
+    "TaskCostSummaryPort",
     "TaskRuntimeMetrics",
     "TaskRuntimeObservation",
     "AttributionStatus",
@@ -1293,6 +1325,10 @@ __all__ = [
     "TaskExecutorObservationPort",
     "TaskReconciliationAction",
     "TaskReconciliationResult",
+    "TaskNoProgressDecision",
+    "TaskNoProgressDetector",
+    "TaskNoProgressPolicy",
+    "TurnProgressSample",
     "CronDstPolicy",
     "CronHourMinuteExpression",
     "FixedRateBasis",
@@ -1363,6 +1399,9 @@ __all__ = [
     "EgressProxyDecision",
     "EgressProxyGrant",
     "EgressProxyPort",
+    "EgressAuditRecord",
+    "EgressEnforcementEvidence",
+    "EgressEnforcementStatus",
     "IsolationAttestation",
     "IsolationAttestationCheck",
     "IsolationAttestationPort",
@@ -1401,6 +1440,7 @@ __all__ = [
     "EvaluationEvidenceBundle",
     "EvaluationSignal",
     "EvaluationSignalBundle",
+    "EvaluationProvenance",
     "RecoveryDecision",
     "RecoveryStrategy",
     "Repairability",
@@ -1431,10 +1471,12 @@ __all__ = [
     "EvidenceLifecycleStorePort",
     "CausalRefs",
     "FeedbackSentiment",
+    "OutcomeAdmissionStatus",
     "OutcomeCohort",
     "OutcomeEvaluationReport",
     "OutcomeSource",
     "OutcomeStatus",
+    "OutcomeUseContext",
     "OutcomeAuthorityAuditEvent",
     "OutcomeAuthorityConflict",
     "OutcomeAuthorityConsumption",

@@ -21,8 +21,10 @@ from krelcode.contracts.acceptance import (
 from krelcode.contracts.application import AcceptanceContract
 from krelcode.contracts.outcome import (
     BusinessOutcome,
+    OutcomeAdmissionStatus,
     OutcomeSource,
     OutcomeStatus,
+    OutcomeUseContext,
 )
 from krelcode.contracts.outcome_authority import (
     OutcomeAuthorityDenied,
@@ -41,7 +43,7 @@ from krelcode.governance.authority_lifecycle import (
     InMemoryWorkflowCheckpointBindingStore,
     ingest_acceptance_evidence,
 )
-from krelcode.observability.outcomes import OutcomeStore
+from krelcode.observability.outcomes import OutcomeEvaluator, OutcomeStore
 
 
 def _manual_outcome(
@@ -149,6 +151,100 @@ def test_manual_outcome_fails_closed_without_authority_store(
 
     with pytest.raises(OutcomeAuthorityDenied, match="authority store"):
         store.record(_manual_outcome())
+
+
+def test_acceptance_outcomes_require_authority_for_every_source(
+    tmp_path: Path,
+) -> None:
+    authority = InMemoryOutcomeAuthorityStore()
+    authority.put(_grant())
+    store = OutcomeStore(
+        tmp_path,
+        authority_store=authority,
+        trusted_verifier_ids=("ci-verifier",),
+    )
+    accepted_input = BusinessOutcome(
+        outcome_id="outcome-ci",
+        trace_id="trace-ci",
+        task_id="task-a",
+        status=OutcomeStatus.SUCCESS,
+        source=OutcomeSource.CI,
+        tenant_id="tenant-a",
+        use_context=OutcomeUseContext.COST_ACCEPTANCE,
+        verifier_id="ci-verifier",
+        authority_ref="outcome-grant-a",
+        authority_subject_id="reviewer-a",
+        acceptance_result_digest="acceptance-digest",
+        evidence_refs=("ci:run-1",),
+    )
+    accepted = store.record(accepted_input)
+    assert accepted.admission_status is OutcomeAdmissionStatus.ACCEPTED
+    assert accepted.accepted_for_use is True
+
+    diagnostic = store.record(BusinessOutcome(
+        outcome_id="outcome-diagnostic",
+        trace_id="trace-diagnostic",
+        task_id="task-a",
+        status=OutcomeStatus.SUCCESS,
+        source=OutcomeSource.TICKET,
+        tenant_id="tenant-a",
+    ))
+    assert diagnostic.admission_status is OutcomeAdmissionStatus.CANDIDATE
+    assert store.list(accepted_only=True) == (accepted,)
+
+    report = OutcomeEvaluator().evaluate(
+        (accepted, diagnostic), {}, admitted_only=True)
+    assert report.total == 1
+    assert report.admitted_total == 1
+    assert report.candidate_total == 1
+    assert report.provenance is not None
+
+    with pytest.raises(OutcomeAuthorityDenied, match="authority_ref"):
+        store.record(BusinessOutcome(
+            outcome_id="outcome-untrusted",
+            trace_id="trace-untrusted",
+            task_id="task-a",
+            status=OutcomeStatus.SUCCESS,
+            source=OutcomeSource.CI,
+            tenant_id="tenant-a",
+            use_context=OutcomeUseContext.RELEASE_GATE,
+            verifier_id="ci-verifier",
+            acceptance_result_digest="acceptance-digest",
+            evidence_refs=("ci:run-2",),
+        ))
+
+
+def test_outcome_grant_can_narrow_use_verifier_and_evidence_source(
+    tmp_path: Path,
+) -> None:
+    authority = InMemoryOutcomeAuthorityStore()
+    authority.put(OutcomeAuthorityGrant(
+        grant_id="narrow-outcome-grant",
+        task_id="task-a",
+        tenant_id="tenant-a",
+        issuer_id="owner-a",
+        subject_id="reviewer-a",
+        allowed_statuses=(OutcomeStatus.SUCCESS,),
+        allowed_use_contexts=(OutcomeUseContext.RELEASE_GATE,),
+        allowed_verifier_ids=("ci-verifier",),
+        allowed_evidence_sources=("ci",),
+    ))
+    store = OutcomeStore(tmp_path, authority_store=authority)
+    with pytest.raises(OutcomeAuthorityDenied, match="use_context"):
+        store.record(BusinessOutcome(
+            outcome_id="outcome-wrong-context",
+            trace_id="trace-context",
+            task_id="task-a",
+            status=OutcomeStatus.SUCCESS,
+            source=OutcomeSource.CI,
+            tenant_id="tenant-a",
+            use_context=OutcomeUseContext.COST_ACCEPTANCE,
+            verifier_id="ci-verifier",
+            authority_ref="narrow-outcome-grant",
+            authority_subject_id="reviewer-a",
+            acceptance_result_digest="acceptance-digest",
+            evidence_refs=("ci:run-1",),
+        ))
 
 
 def test_task_session_binding_enforces_scope_and_revocation() -> None:

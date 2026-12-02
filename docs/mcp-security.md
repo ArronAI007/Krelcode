@@ -129,6 +129,19 @@ from MCP status.
 `health_probe.read_only = true` is a local assertion; the remote tool's
 `readOnlyHint` must also be true. Either side failing prevents probe execution.
 
+## Egress enforcement evidence
+
+An allowed-domain policy is not, by itself, proof that network access is
+contained. Strict egress requires evidence that direct networking is blocked,
+the proxy is the only route, DNS policy is enforced, redirects are rechecked
+and an audit sink is available.
+
+The local broker resolves every strict target and rejects private, loopback,
+link-local, multicast, reserved and metadata addresses. Audit records retain
+the grant, Task, tenant, URL, resolved addresses, redirect source and decision.
+Without complete enforcement evidence the broker reports `advisory`, and in
+strict mode issuance fails closed.
+
 ## Inbound HTTP gateway
 
 Krelcode currently exposes the MCP gateway as an in-process policy boundary,

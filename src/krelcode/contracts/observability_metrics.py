@@ -57,6 +57,8 @@ _STREAM_LABELS = (
     "termination",
 )
 _OBSERVABILITY_LABELS = ("reason", "kind")
+_WORKFLOW_LABELS = ("policy", "outcome")
+_WORKFLOW_NODE_LABELS = ("role", "status")
 
 METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
     "krelcode.gateway.attempts": MetricDefinition(
@@ -142,6 +144,48 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.workflow.join_decisions": MetricDefinition(
+        "krelcode.workflow.join_decisions",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_WORKFLOW_LABELS,
+    ),
+    "krelcode.workflow.branch_cancellations": MetricDefinition(
+        "krelcode.workflow.branch_cancellations",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_WORKFLOW_LABELS,
+    ),
+    "krelcode.workflow.late_results": MetricDefinition(
+        "krelcode.workflow.late_results",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_WORKFLOW_LABELS,
+    ),
+    "krelcode.workflow.checkpoint_decisions": MetricDefinition(
+        "krelcode.workflow.checkpoint_decisions",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_WORKFLOW_LABELS,
+    ),
+    "krelcode.workflow.node_duration": MetricDefinition(
+        "krelcode.workflow.node_duration",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_WORKFLOW_NODE_LABELS,
+    ),
+    "krelcode.workflow.waiting_transitions": MetricDefinition(
+        "krelcode.workflow.waiting_transitions",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_WORKFLOW_NODE_LABELS,
+    ),
+    "krelcode.workflow.recovery_failures": MetricDefinition(
+        "krelcode.workflow.recovery_failures",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_WORKFLOW_NODE_LABELS,
     ),
     "krelcode.observability.events_dropped": MetricDefinition(
         "krelcode.observability.events_dropped",

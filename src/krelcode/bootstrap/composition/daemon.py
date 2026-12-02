@@ -41,7 +41,10 @@ from ...session.continuation import SessionContinuationAdapter
 from ...session.recovery_resources import RuntimeResourceInventory
 from ...session.interactions import UserInputBroker
 from ...safety.credentials import LocalCredentialBroker
-from ...safety.egress import LocalEgressProxyBroker
+from ...safety.egress import (
+    LocalEgressProxyBroker,
+    egress_enforcement_from_mapping,
+)
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
@@ -424,7 +427,15 @@ async def build_daemon_agent_runtime(
         lambda reference, _request: os.environ.get(
             reference.reference, ""))
     egress_proxy = (
-        LocalEgressProxyBroker(str(environment_config["egress_proxy_url"]))
+        LocalEgressProxyBroker(
+            str(environment_config["egress_proxy_url"]),
+            strict=enterprise_policy.enabled,
+            enforcement_evidence=egress_enforcement_from_mapping(
+                environment_config.get("egress_enforcement")
+                if isinstance(
+                    environment_config.get("egress_enforcement"), dict)
+                else None),
+        )
         if environment_config.get("egress_proxy_url") else None
     )
     loop.services.core.tool_context.services = replace(

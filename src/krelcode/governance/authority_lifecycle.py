@@ -138,6 +138,24 @@ class InMemoryOutcomeAuthorityStore:
                 grant.allowed_statuses
             ):
                 reasons.append("Outcome status 不在 grant 允许范围")
+            if (
+                grant.allowed_use_contexts
+                and outcome.use_context not in grant.allowed_use_contexts
+            ):
+                reasons.append(
+                    "Outcome use_context 不在 grant 允许范围")
+            if (
+                grant.allowed_verifier_ids
+                and outcome.verifier_id not in grant.allowed_verifier_ids
+            ):
+                reasons.append(
+                    "Outcome verifier 不在 grant 允许范围")
+            if grant.allowed_evidence_sources and not any(
+                ref.partition(":")[0] in grant.allowed_evidence_sources
+                for ref in outcome.evidence_refs
+            ):
+                reasons.append(
+                    "Outcome evidence source 不在 grant 允许范围")
             if str(actor_id) != grant.subject_id:
                 reasons.append("Outcome 决策主体与 grant subject 不匹配")
             if (

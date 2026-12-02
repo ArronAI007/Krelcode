@@ -9,8 +9,10 @@ from krelcode.contracts.gateway import (
 )
 from krelcode.contracts.outcome import (
     BusinessOutcome,
+    OutcomeAdmissionStatus,
     OutcomeSource,
     OutcomeStatus,
+    OutcomeUseContext,
     UserFeedback,
 )
 from krelcode.gateway.metrics import InMemoryGatewayMetrics
@@ -114,6 +116,8 @@ def _outcome(
         task_id=task_id,
         status=status,
         source=OutcomeSource.CI,
+        use_context=OutcomeUseContext.COST_ACCEPTANCE,
+        admission_status=OutcomeAdmissionStatus.ACCEPTED,
         user_feedback=UserFeedback(accepted=accepted),
         tenant_id=tenant_id,
         recorded_at=recorded_at,
