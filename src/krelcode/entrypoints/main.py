@@ -21,6 +21,7 @@ from krelcode.core.errors import ConfigError
 
 if TYPE_CHECKING:
     from krelcode.config import ConfigBundle
+    from krelcode.contracts.audit import AuditEntityQuery
     from krelcode.daemon.client import DaemonClient
     from krelcode.enterprise.auth import SSOConfig
     from krelcode.enterprise.policy import EnterprisePolicy
@@ -411,7 +412,19 @@ def _run_enterprise(args: argparse.Namespace) -> int:
 
 
 def _run_audit(args: argparse.Namespace) -> int:
-    from krelcode.enterprise.audit import AuditConfig, AuditError, verify_audit_file
+    from krelcode.contracts.audit import (
+        AuditConfidence,
+        AuditDispositionStatus,
+        AuditFindingStatus,
+        AuditSeverity,
+    )
+    from krelcode.enterprise.audit import (
+        AuditConfig,
+        AuditError,
+        verify_audit_file,
+    )
+    from krelcode.enterprise.audit_archive import AuditArchive
+    from krelcode.enterprise.audit_findings import AuditFindingStore
 
     action = (args.action or "verify").lower()
     try:
@@ -419,11 +432,14 @@ def _run_audit(args: argparse.Namespace) -> int:
         audit = AuditConfig.from_mapping(
             policy.audit, workspace=Path(args.workspace))
         path = Path(args.target).expanduser() if args.target else audit.path
+        findings_path = path.with_name("audit-findings.jsonl")
         hmac_key = None
         if audit.mode == "hmac" and audit.hmac_key_env:
             value = os.environ.get(audit.hmac_key_env, "")
             if value:
                 hmac_key = value.encode("utf-8")
+        if action in {"dispose", "verify-finding"}:
+            findings_path = audit.path.with_name("audit-findings.jsonl")
         if action == "verify":
             result = verify_audit_file(path, hmac_key=hmac_key)
             print(f"path: {result.path}")
@@ -449,11 +465,139 @@ def _run_audit(args: argparse.Namespace) -> int:
                 pass
             print(destination)
             return 0
-        print("用法: krelcode audit verify|export [路径]", file=sys.stderr)
+        if action in {"timeline", "evaluate", "findings"}:
+            archive = AuditArchive(path, hmac_key=hmac_key)
+            query = _audit_entity_query(args.focus)
+            records = archive.query(query)
+            if action == "timeline":
+                timeline = archive.timeline(query)
+                for timeline_entry in timeline.entries:
+                    print(
+                        f"{timeline_entry.sequence}\t"
+                        f"{timeline_entry.observed_at:.3f}\t"
+                        f"{timeline_entry.record_type}\t"
+                        f"{timeline_entry.summary}")
+                return 0
+            store = AuditFindingStore(findings_path)
+            if action == "evaluate":
+                views = store.evaluate(
+                    records,
+                    high_assurance=bool(audit.required),
+                )
+                print(f"findings: {len(views)}")
+                return 0
+            for finding_view in store.query_findings(query):
+                disposition = (
+                    AuditDispositionStatus(
+                        finding_view.disposition.status).value
+                    if finding_view.disposition is not None else "open")
+                verification = (
+                    str(finding_view.verification.verified).lower()
+                    if finding_view.verification is not None else "pending")
+                print(
+                    f"{finding_view.finding.finding_id}\t"
+                    f"{AuditFindingStatus(finding_view.finding.status).value}\t"
+                    f"{AuditSeverity(finding_view.finding.severity).value}\t"
+                    f"{AuditConfidence(finding_view.finding.confidence).value}\t"
+                    f"{disposition}\t{verification}\t"
+                    f"{finding_view.finding.title}")
+            return 0
+        if action == "dispose":
+            if not args.target or not args.audit_disposition or not args.audit_owner:
+                print(
+                    "audit dispose 需要 finding-id、--audit-disposition "
+                    "和 --audit-owner",
+                    file=sys.stderr,
+                )
+                return 2
+            store = AuditFindingStore(findings_path)
+            disposition_record = store.dispose(
+                args.target,
+                status=AuditDispositionStatus(args.audit_disposition),
+                owner=args.audit_owner,
+                reason=args.audit_reason or "",
+            )
+            print(
+                f"{disposition_record.finding_id}\t"
+                f"{AuditDispositionStatus(disposition_record.status).value}\t"
+                f"{disposition_record.owner}")
+            return 0
+        if action in {"verify-finding", "finding-verify"}:
+            if (
+                not args.target
+                or not args.audit_verified
+                or not args.audit_owner
+            ):
+                print(
+                    "audit verify-finding 需要 finding-id、"
+                    "--audit-verified 和 --audit-owner",
+                    file=sys.stderr,
+                )
+                return 2
+            verified = (
+                True if args.audit_verified == "true"
+                else False if args.audit_verified == "false"
+                else None
+            )
+            store = AuditFindingStore(findings_path)
+            verification_record = store.verify(
+                args.target,
+                verified=verified,
+                verifier_id=args.audit_owner,
+                summary=args.audit_reason or "",
+            )
+            print(
+                f"{verification_record.finding_id}\t"
+                f"{str(verification_record.verified).lower()}\t"
+                f"{verification_record.verifier_id}")
+            return 0
+        print(
+            "用法: krelcode audit "
+            "verify|export|timeline|evaluate|findings|dispose|verify-finding",
+            file=sys.stderr,
+        )
         return 2
     except (AuditError, ConfigError, OSError, ValueError) as exc:
         print(f"audit 错误: {exc}", file=sys.stderr)
         return 1
+
+
+def _audit_entity_query(raw: str | None) -> "AuditEntityQuery":
+    from krelcode.contracts.audit import AuditEntityQuery
+
+    values: dict[str, str] = {}
+    allowed = {
+        "tenant_id", "principal_id", "session_id", "task_id", "run_id",
+        "agent_id", "delegation_id", "tool_call_id", "call_id",
+        "attempt_id", "artifact_id", "environment_id", "verifier_id",
+        "context_manifest_id", "event_type",
+    }
+    for item in str(raw or "").split(","):
+        key, separator, value = item.partition("=")
+        if not separator:
+            continue
+        normalized = key.strip()
+        if normalized not in allowed:
+            raise ValueError(f"不支持的审计查询字段: {normalized}")
+        values[normalized] = value.strip()
+    return AuditEntityQuery(
+        tenant_id=values.get("tenant_id", ""),
+        principal_id=values.get("principal_id", ""),
+        session_id=values.get("session_id", ""),
+        task_id=values.get("task_id", ""),
+        run_id=values.get("run_id", ""),
+        agent_id=values.get("agent_id", ""),
+        delegation_id=values.get("delegation_id", ""),
+        tool_call_id=values.get("tool_call_id", ""),
+        call_id=values.get("call_id", ""),
+        attempt_id=values.get("attempt_id", ""),
+        artifact_id=values.get("artifact_id", ""),
+        environment_id=values.get("environment_id", ""),
+        verifier_id=values.get("verifier_id", ""),
+        context_manifest_id=values.get("context_manifest_id", ""),
+        event_type=values.get("event_type", ""),
+        limit=50_000,
+    )
 
 
 def _run_auth(args: argparse.Namespace) -> int:

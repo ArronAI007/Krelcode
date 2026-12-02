@@ -120,6 +120,11 @@ def event_correlation(event: AgentEvent) -> dict[str, str]:
         "task_id",
         "business_task_id",
         "runtime_execution_id",
+        "context_manifest_id",
+        "team_id",
+        "root_task_id",
+        "work_item_id",
+        "task_run_id",
         "turn_id",
         "session_id",
         "tool_call_id",
@@ -128,6 +133,11 @@ def event_correlation(event: AgentEvent) -> dict[str, str]:
         "request_id",
         "call_id",
         "attempt_id",
+        "agent_id",
+        "delegation_id",
+        "environment_id",
+        "artifact_id",
+        "verifier_id",
     )
     for name in direct:
         value = getattr(event, name, "")
@@ -140,6 +150,9 @@ def event_correlation(event: AgentEvent) -> dict[str, str]:
         "evidence",
         "acceptance",
         "approval_request",
+        "application",
+        "agent_contract",
+        "workflow",
     ):
         value = getattr(event, name, None)
         if isinstance(value, Mapping):
@@ -184,6 +197,11 @@ def _collect_correlation(
             "task_id",
             "business_task_id",
             "runtime_execution_id",
+            "context_manifest_id",
+            "team_id",
+            "root_task_id",
+            "work_item_id",
+            "task_run_id",
             "turn_id",
             "session_id",
             "tool_call_id",
@@ -192,6 +210,11 @@ def _collect_correlation(
             "request_id",
             "call_id",
             "attempt_id",
+            "agent_id",
+            "delegation_id",
+            "environment_id",
+            "artifact_id",
+            "verifier_id",
         } and raw_value not in (None, ""):
             output.setdefault(key, str(raw_value))
         elif isinstance(raw_value, Mapping):

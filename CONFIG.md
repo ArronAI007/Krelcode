@@ -19,7 +19,7 @@ krelcode [子命令] [选项]
 | `security-review` | 防御性安全审查：security-review Workflow、本地只读工具池、JSON Schema 报告与 CI 风险门禁 | `--staged`、`--focus "重点"`、`--fail-on <严重度>`、`--output-format json` |
 | `benchmark` | 真实模型 Prompt/Context 行为 Benchmark 一等入口；输出离线结构报告或 opt-in live report | `--live`、`--trials`、`--save-report [path]`、`--gate <baseline>`、`--final-acceptance` |
 | `enterprise status` | 显示 managed 企业策略、SSO 主体与审计链状态（不输出 token） | — |
-| `audit verify|export` | 校验 JSONL 审计链；导出到显式目标文件 | `--audit-output <路径>` |
+| `audit verify|export|timeline|evaluate|findings|dispose|verify-finding` | 校验/导出审计链；按实体查看时间线；评估 Finding；记录处置与后续验证 | `--audit-output`、`--audit-disposition`、`--audit-owner`、`--audit-reason`、`--audit-verified` |
 | `auth login|status|logout` | OIDC Authorization Code + PKCE 登录、状态和退出 | `--issuer`、`--client-id`、`--redirect-uri`、`--token-dir`、`--no-open-browser`、`--allow-http-issuer` |
 | `telemetry status|enable [local\|remote]|disable|summary|export|clear|send` | 隐私优先的显式 opt-in 遥测；默认 off，项目配置不能静默开启 | `--telemetry-output`、`--telemetry-endpoint`、`--telemetry-sample-rate` |
 | `channel feishu serve` | 启动飞书 Webhook Gateway；自动提交 Daemon Task、轮询事件并回传消息 | `--channel-host`、`--channel-port`、`--channel-path`、`--channel-state-path`、`--feishu-app-id`、`--feishu-app-secret`、`--feishu-verification-token`、`--feishu-encrypt-key`、`--feishu-allowed-user`、`--feishu-allowed-chat` |
@@ -33,9 +33,14 @@ krelcode [子命令] [选项]
 | `--mock` | — | 等价 `--provider mock`（含演示脚本），无需 API key |
 | `--model` | 配置/env/provider 默认 | 模型名 |
 | `--base-url` | provider 默认 | 任意兼容端点（DeepSeek/Kimi/Ollama 等） |
+| `--model-routing` | 配置 | 模型路由模式：`off` / `shadow` / `enabled` |
 | `--config` | 自动探测 | 独占 TOML 配置路径；不参与默认层合并 |
 | `--workspace` | `.` | 工作区根（所有路径约束与状态目录的锚点） |
 | `--audit-output <路径>` | — | `audit export` 的显式导出目标；普通对话不会自动导出审计文件 |
+| `--audit-disposition <状态>` | — | `audit dispose` 的 Finding 工作流状态 |
+| `--audit-owner <主体>` | — | `audit dispose` 负责人或 `audit verify-finding` 验证人 |
+| `--audit-reason <文本>` | — | 处置原因或验证结论，进入独立追加式 Finding 链 |
+| `--audit-verified <true\|false\|unknown>` | — | `audit verify-finding` 的后续验证结果 |
 | `--telemetry-output <路径>` | — | `telemetry export` 的显式 JSONL 导出目标；文件以 0600 原子写入并拒绝 symlink |
 | `--telemetry-endpoint <URL>` | 配置 | `telemetry enable remote` 的 HTTPS 批量接收端点；仅 localhost 测试允许 HTTP |
 | `--telemetry-sample-rate <0..1>` | `1.0` | 显式启用时的会话采样率；0 表示不采集 |
@@ -1392,6 +1397,11 @@ hostname、endpoint 明文或 API key/token。本地队列限制 10,000 事件�
 krelcode enterprise status
 krelcode audit verify /var/log/krelcode/audit.jsonl
 krelcode audit export /var/log/krelcode/audit.jsonl --audit-output ./audit-export.jsonl
+krelcode audit timeline --focus session_id=session-1,task_id=task-1
+krelcode audit evaluate
+krelcode audit findings
+krelcode audit dispose audit-finding-xxx --audit-disposition investigating --audit-owner security
+krelcode audit verify-finding audit-finding-xxx --audit-verified true --audit-owner policy-check
 ```
 
 审计记录包含 `schema/seq/event_id/ts/org/policy_version/principal/session_id/type/data/prev_hash/hash`
@@ -1399,6 +1409,12 @@ krelcode audit export /var/log/krelcode/audit.jsonl --audit-output ./audit-expor
 断链、重排、重复、损坏和非法 hash 均 fail-closed。写入前按敏感字段/常见 key pattern 脱敏，
 工具参数与结果有长度上限。`required=true` 时审计无法初始化或追加会中止 Agent，而不是继续无证据执行。
 审计文件默认使用父目录 `0700`、文件 `0600`，不能用会话删除/归档代替企业保留策略。
+
+模型 Attempt/Response、Knowledge、Memory 和子 Agent 生命周期会以内容轻量事实进入同一
+审计链。Finding 在独立追加链中保存规则版本、严重性、置信度、实体和原始证据序号/hash；
+处置按 `open → investigating → remediating → remediated → verified/closed` 记录，
+验证通过或失败也会追加记录，不修改原始审计事实。OS 副作用证据只有在企业
+`required=true` 的 fail-closed 审计和显式高保障模式下，才能通过运行时证据适配器接入。
 
 ### OIDC / SSO
 

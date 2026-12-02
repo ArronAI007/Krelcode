@@ -21,7 +21,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping, Optional
 
 from ..core.events import (
     AgentEvent,
@@ -61,6 +61,10 @@ from .audit_events import (
     redact_value as _redact_value,
     safe_text as _safe_text,
 )
+from .audit_extended_events import extended_audit_record
+
+if TYPE_CHECKING:
+    from .runtime_evidence import RuntimeSideEffectEvidenceAdapter
 
 
 AUDIT_SCHEMA = 1
@@ -342,6 +346,10 @@ class ComplianceAuditor:
             event,
             self.redactor,
             self.capture_policy,
+        ) or extended_audit_record(
+            event,
+            self.redactor,
+            self.capture_policy,
         )
         if record is None:
             return
@@ -473,6 +481,16 @@ class ComplianceAuditor:
             raise AuditError(f"审计导出失败: {destination}: {exc}") from exc
         return destination
 
+    def runtime_evidence_adapter(self, *, high_assurance: bool = False, raw_path: Optional[Path] = None) -> "RuntimeSideEffectEvidenceAdapter":
+        """Build an opt-in OS evidence sink only for fail-closed enterprise use."""
+        from .runtime_evidence import RuntimeSideEffectEvidenceAdapter
+
+        return RuntimeSideEffectEvidenceAdapter(
+            self,
+            high_assurance=high_assurance,
+            raw_path=raw_path,
+        )
+
     def query(
         self,
         *,
@@ -518,6 +536,15 @@ def _event_audit_record(
         return "user_input", {
             "turn_id": event.turn_id,
             "session_id": event.session_id,
+            "task_id": event.task_id,
+            "business_task_id": event.business_task_id,
+            "runtime_execution_id": event.runtime_execution_id,
+            "parent_task_id": event.parent_task_id,
+            "application": _redact_value(
+                dict(event.application), redactor),
+            "agent_contract": _redact_value(
+                dict(event.agent_contract), redactor),
+            "workflow": _redact_value(dict(event.workflow), redactor),
             "content": _capture_text(
                 event.user_input, redactor, capture, "prompt"),
         }

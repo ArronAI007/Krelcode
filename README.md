@@ -82,7 +82,8 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - SessionAffinity 索引记录 Session 到 Workspace/Environment 的当前映射；
   WorkspaceMountPolicy 对租户、项目、Principal、来源 Digest 和只读模式做校验，
   恢复缺少 Snapshot、Manifest、挂载或依赖层时 fail-closed。
-- 支持本地审计记录、企业策略和 OIDC 单点登录。
+- 支持独立 Hash/HMAC 审计链、审计 Finding/处置/验证、实体时间线、企业策略和 OIDC 单点登录；
+  高保障模式可接入 OS 级进程、文件与网络副作用证据。
 
 ## 安装
 
@@ -705,6 +706,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [路线图](PLAN.md)
 - [上下文与记忆](docs/context-and-memory.md)
 - [Agent 可观测性](docs/agent-observability.md)
+- [Agent 审计与 Finding](docs/agent-audit.md)
 - [Agent 团队编排](docs/team-orchestration.md)
 - [兼容层说明](docs/compatibility-facades.md)
 

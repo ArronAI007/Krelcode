@@ -61,6 +61,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workspace", default=".", help="工作区根目录（默认当前目录）")
     p.add_argument("--audit-output", default=None,
                    help="audit export：导出目标文件路径")
+    p.add_argument(
+        "--audit-disposition",
+        choices=("open", "investigating", "remediating",
+                 "remediated", "verified", "closed"),
+        default=None,
+        help="audit dispose：Finding 处置状态",
+    )
+    p.add_argument("--audit-owner", default=None,
+                   help="audit dispose/verify：负责人或验证人")
+    p.add_argument("--audit-reason", default=None,
+                   help="audit dispose/verify：处置原因或验证结论")
+    p.add_argument(
+        "--audit-verified",
+        choices=("true", "false", "unknown"),
+        default=None,
+        help="audit verify：后续验证结果",
+    )
     p.add_argument("--telemetry-output", default=None,
                    help="telemetry export：导出目标文件路径")
     p.add_argument("--telemetry-endpoint", default=None,
