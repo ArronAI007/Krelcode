@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import time
 import uuid
 from dataclasses import replace
 from collections.abc import Set
-from typing import Mapping, Optional, Sequence
+from typing import Callable, Mapping, Optional, Sequence
 
 from krelcode.contracts.application import (
     TaskBudget,
@@ -60,16 +62,28 @@ class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
         quota: Optional[TenantQuotaPort],
         tenant_id: str,
         reservation_id: str = "",
+        on_settled: Optional[
+            Callable[[RuntimeTask, Optional[str], Optional[BaseException]], None]
+        ] = None,
     ) -> None:
         self.executor = executor
         self.quota = quota
         self.tenant_id = tenant_id
         self.reservation_id = reservation_id
+        self.on_settled = on_settled
         self._released = False
 
     async def execute(self, task: RuntimeTask) -> str:
         try:
-            return await self.executor.execute(task)
+            result = await self.executor.execute(task)
+        except BaseException as exc:
+            if self.on_settled is not None:
+                self.on_settled(task, None, exc)
+            raise
+        else:
+            if self.on_settled is not None:
+                self.on_settled(task, result, None)
+            return result
         finally:
             self.release()
 
@@ -158,6 +172,7 @@ class AgentGateway(AgentGatewayPort):
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
         self.affinity_store = affinity_store
         self._task_correlations: dict[str, GatewayCorrelation] = {}
+        self.last_execution_audit_error = ""
 
     async def submit(
         self,
@@ -417,6 +432,17 @@ class AgentGateway(AgentGatewayPort):
             request.context.tenant_id,
             reservation_id=str(
                 reserved.metadata.get("reservation_id") or ""),
+            on_settled=lambda task, result, error: (
+                self._audit_execution_settled_safe(
+                    request,
+                    route.name,
+                    task,
+                    result,
+                    error,
+                    reservation_id=str(
+                        reserved.metadata.get("reservation_id") or ""),
+                )
+            ),
         )
         try:
             handle = self.runtime.submit(task, executor)
@@ -757,8 +783,99 @@ class AgentGateway(AgentGatewayPort):
                     request.agent_definition
                     or str(metadata.get("agent_definition") or "")
                 ),
+                execution_id=str(
+                    metadata.get("runtime_execution_id") or ""),
             ),
         )
+
+    def _audit_execution_settled(
+        self,
+        request: AgentGatewayRequest,
+        route: str,
+        task: RuntimeTask,
+        result: Optional[str],
+        error: Optional[BaseException],
+        *,
+        reservation_id: str,
+    ) -> None:
+        execution_status = (
+            "unknown"
+            if isinstance(error, asyncio.CancelledError)
+            else "failed"
+            if error is not None
+            else "succeeded"
+        )
+        side_effect_status = ""
+        try:
+            state = self.runtime.inspect(task.task_id)
+            statuses = {
+                str(getattr(item.status, "value", item.status))
+                for item in state.side_effects
+            }
+            side_effect_status = (
+                "unknown" if statuses.intersection({"unknown", "pending"})
+                else "failed" if statuses.intersection({
+                    "failed", "compensation_failed",
+                })
+                else "committed" if "committed" in statuses
+                else "not_applied"
+            )
+        except (KeyError, RuntimeError):
+            pass
+        decision = GatewayDecision(
+            layer=GatewayLayer.AGENT,
+            allowed=True,
+            reason=(
+                f"{type(error).__name__}: {error}"
+                if error is not None else ""
+            ),
+            route=route,
+        )
+        self.audit.record(
+            GatewayLayer.AGENT,
+            request.context,
+            "agent.execution_settled",
+            decision,
+            {
+                "task_id": task.business_task_id,
+                "business_task_id": task.business_task_id,
+                "runtime_execution_id": task.runtime_execution_id,
+                "execution_status": execution_status,
+                "result_digest": (
+                    hashlib.sha256(result.encode("utf-8")).hexdigest()
+                    if result is not None else ""),
+                "side_effect_status": side_effect_status,
+                "idempotency_key": task.idempotency_key,
+                "reservation_id": reservation_id,
+                "error_type": (
+                    type(error).__name__ if error is not None else ""),
+                "approval_case_id": str(
+                    task.metadata.get("approval_case_id") or ""),
+            },
+            correlation=request.context.correlation(
+                task_id=task.business_task_id,
+                execution_id=task.runtime_execution_id,
+                agent_id=route,
+            ),
+        )
+
+    def _audit_execution_settled_safe(
+        self,
+        request: AgentGatewayRequest,
+        route: str,
+        task: RuntimeTask,
+        result: Optional[str],
+        error: Optional[BaseException],
+        *,
+        reservation_id: str,
+    ) -> None:
+        try:
+            self._audit_execution_settled(
+                request, route, task, result, error,
+                reservation_id=reservation_id)
+        except Exception as exc:
+            self.last_execution_audit_error = (
+                f"{type(exc).__name__}: {exc}")
 
 
 def _deadline(*timeouts: Optional[float]) -> Optional[float]:

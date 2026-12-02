@@ -582,6 +582,11 @@ async def build_core_services(
             "approval_case_store",
             None,
         ),
+        approval_consumption_store=getattr(
+            loop.dependencies.policy,
+            "approval_consumption_store",
+            None,
+        ),
     )
     if runtime.task_runtime is None:
         raise BuildStageError("AgentRuntime 未配置 task runtime")

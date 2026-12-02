@@ -89,6 +89,7 @@ class ActionRequest:
     environment_digest: str = ""
     target_versions: Mapping[str, str] = field(default_factory=dict)
     approval_grant_id: str = ""
+    approval_consumption_id: str = ""
     approval_scope: str = ""
     approval_expires_at: float = 0.0
 
@@ -98,7 +99,7 @@ class ActionRequest:
             "capability_version", "actor_id", "tenant_id", "purpose",
             "task_stage", "idempotency_key", "preview_id", "preview_digest",
             "arguments_digest", "environment_digest", "approval_grant_id",
-            "approval_scope",
+            "approval_consumption_id", "approval_scope",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -154,6 +155,7 @@ class ActionRequest:
             "environment_digest": self.environment_digest,
             "target_versions": dict(self.target_versions),
             "approval_grant_id": self.approval_grant_id,
+            "approval_consumption_id": self.approval_consumption_id,
             "approval_scope": self.approval_scope,
             "approval_expires_at": self.approval_expires_at,
         }

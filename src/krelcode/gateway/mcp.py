@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import replace
-import hashlib
-import json
 from typing import Optional, Protocol, cast
 
 from krelcode.contracts.gateway import (
@@ -290,42 +290,10 @@ class MCPGateway(MCPGatewayPort):
                 forwarding_plan,
                 dict(authenticated_request.arguments),
             )
-            self._audit(
-                authenticated_request,
-                "mcp.complete",
-                decision,
-                {
-                    "audit_id": audit_id,
-                    "server": authenticated_request.server,
-                    "tool": authenticated_request.tool,
-                    "remote_tool": (
-                        authenticated_request.remote_tool
-                        or authenticated_request.tool),
-                    "duration_ms": int(
-                        (time.monotonic() - started_at) * 1000),
-                    "caller": caller.audit_record(),
-                    "protocol": protocol_context.to_dict(),
-                    "forwarding_plan": forwarding_plan.to_dict(),
-                },
-            )
-            return MCPGatewayResult(
-                allowed=True,
-                succeeded=True,
-                result=result,
-                audit_id=audit_id,
-                decision=decision,
-                metadata={
-                    "caller_identity_digest": caller.identity_digest,
-                    "protocol_context": protocol_context.to_dict(),
-                    "forwarding_plan": forwarding_plan.to_dict(),
-                },
-            )
         except Exception as exc:
-            self._audit(
-                authenticated_request,
-                "mcp.error",
-                decision,
-                {
+            audit_error = ""
+            try:
+                self._audit(authenticated_request, "mcp.error", decision, {
                     "audit_id": audit_id,
                     "server": authenticated_request.server,
                     "tool": authenticated_request.tool,
@@ -333,11 +301,26 @@ class MCPGateway(MCPGatewayPort):
                         authenticated_request.remote_tool
                         or authenticated_request.tool),
                     "error_type": type(exc).__name__,
+                    "reservation_id": str(
+                        reserved.metadata.get("reservation_id") or ""),
+                    "execution_status": _execution_status_for_error(exc),
+                    "result_digest": "",
+                    "side_effect_status": "unknown",
+                    "idempotency_key": forwarding_plan.request_digest,
                     "caller": caller.audit_record(),
                     "protocol": protocol_context.to_dict(),
                     "forwarding_plan": forwarding_plan.to_dict(),
-                },
-            )
+                })
+            except Exception as audit_exc:
+                audit_error = f"{type(audit_exc).__name__}: {audit_exc}"
+            if self.quota is not None:
+                _settle_quota(
+                    self.quota,
+                    authenticated_request.context.tenant_id,
+                    str(reserved.metadata.get("reservation_id") or ""),
+                    tokens=0,
+                    cost_usd=0.0,
+                )
             return MCPGatewayResult(
                 allowed=True,
                 succeeded=False,
@@ -350,18 +333,55 @@ class MCPGateway(MCPGatewayPort):
                     "caller_identity_digest": caller.identity_digest,
                     "protocol_context": protocol_context.to_dict(),
                     "forwarding_plan": forwarding_plan.to_dict(),
+                    "execution_audit_error": audit_error,
                 },
             )
-        finally:
-            if self.quota is not None:
-                _settle_quota(
-                    self.quota,
-                    authenticated_request.context.tenant_id,
-                    str(reserved.metadata.get("reservation_id") or ""),
-                    tokens=0,
-                    cost_usd=0.0,
-                )
-
+        audit_error = ""
+        try:
+            self._audit(authenticated_request, "mcp.complete", decision, {
+                "audit_id": audit_id,
+                "server": authenticated_request.server,
+                "tool": authenticated_request.tool,
+                "remote_tool": (
+                    authenticated_request.remote_tool
+                    or authenticated_request.tool),
+                "duration_ms": int(
+                    (time.monotonic() - started_at) * 1000),
+                "reservation_id": str(
+                    reserved.metadata.get("reservation_id") or ""),
+                "execution_status": "succeeded",
+                "result_digest": _canonical_digest(result),
+                "side_effect_status": "unknown",
+                "idempotency_key": forwarding_plan.request_digest,
+                "caller": caller.audit_record(),
+                "protocol": protocol_context.to_dict(),
+                "forwarding_plan": forwarding_plan.to_dict(),
+            })
+        except Exception as audit_exc:
+            audit_error = f"{type(audit_exc).__name__}: {audit_exc}"
+        if self.quota is not None:
+            _settle_quota(
+                self.quota,
+                authenticated_request.context.tenant_id,
+                str(reserved.metadata.get("reservation_id") or ""),
+                tokens=0,
+                cost_usd=0.0,
+            )
+        return MCPGatewayResult(
+            allowed=True,
+            succeeded=True,
+            result=result,
+            audit_id=audit_id,
+            decision=decision,
+            metadata={
+                "caller_identity_digest": caller.identity_digest,
+                "protocol_context": protocol_context.to_dict(),
+                "forwarding_plan": forwarding_plan.to_dict(),
+                "execution_status": "succeeded",
+                "result_digest": _canonical_digest(result),
+                "execution_audit_error": audit_error,
+            },
+        )
     async def _authenticate(
         self,
         request: MCPGatewayRequest,
@@ -708,6 +728,15 @@ def _canonical_digest(value: object) -> str:
         default=str,
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+def _execution_status_for_error(exc: Exception) -> str:
+    text = f"{type(exc).__name__}: {exc}".lower()
+    if any(token in text for token in (
+        "timeout", "connection", "network", "transport",
+    )):
+        return "unknown"
+    return "failed"
 
 
 def _tool_entry_allows(value: object, tool: str) -> bool:

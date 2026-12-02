@@ -36,6 +36,7 @@ def _security_decision(
     policy_id: str,
     approval_id: str = "",
     reason: str = "",
+    matched_rule_ids: tuple[str, ...] = (),
 ) -> SecurityDecision:
     return SecurityDecision(
         policy_id=policy_id,
@@ -54,6 +55,7 @@ def _security_decision(
             "governance_decision_hash": governance.decision_hash,
             "policy_organization": governance.policy_version.organization,
             "policy_digest": governance.policy_version.digest,
+            "matched_rule_ids": list(dict.fromkeys(matched_rule_ids)),
         },
     )
 

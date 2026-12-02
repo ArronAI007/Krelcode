@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
-from typing import Optional
+from typing import Optional, cast
 
 from ...contracts.approvals import ApprovalGrant, ApprovalScope
+from ...contracts.approval_consumption import (
+    ApprovalConsumptionConflict,
+    ApprovalConsumptionStoreError,
+    ApprovalGrantConsumptionStatus,
+)
 from ...contracts.governance import (
     GovernanceDecision,
     SecurityDecision,
@@ -108,6 +114,8 @@ async def emit_authorized_action(
             detail={
                 "approval_grant_id": (
                     grant.grant_id if grant is not None else ""),
+                "approval_consumption_id": (
+                    action.approval_consumption_id),
                 "approval_scope": (
                     ApprovalScope(grant.scope).value
                     if grant is not None else ""),
@@ -131,6 +139,143 @@ async def emit_authorized_action(
     return security_decision
 
 
+async def reserve_approval_consumption(
+    host: ToolTurnHostPort,
+    action: ActionRequest,
+    grant: Optional[ApprovalGrant],
+    governance_decision: GovernanceDecision,
+    tool_call: ToolCall,
+    descriptor: ToolDescriptor,
+    runtime: ToolExecutionRuntime,
+) -> tuple[Optional[ActionRequest], Optional[ToolExecutionResult]]:
+    if grant is None or not grant.single_use:
+        return action, None
+    store = getattr(host, "approval_consumption_store", None)
+    reserve = getattr(store, "reserve", None)
+    if not callable(reserve):
+        return await _approval_consumption_error(
+            host,
+            tool_call,
+            descriptor,
+            runtime,
+            governance_decision,
+            grant,
+            "approval consumption store unavailable",
+        )
+    try:
+        consumption = reserve(
+            grant_id=grant.grant_id,
+            case_id=grant.request_id,
+            action_id=action.action_id,
+            idempotency_key=action.idempotency_key,
+            metadata={
+                "tool_call_id": tool_call.id,
+                "tool_name": tool_call.name,
+                "capability_version": action.capability_version,
+                "request_digest": action.arguments_digest,
+            },
+        )
+    except (
+        ApprovalConsumptionConflict,
+        ApprovalConsumptionStoreError,
+    ) as exc:
+        return await _approval_consumption_error(
+            host,
+            tool_call,
+            descriptor,
+            runtime,
+            governance_decision,
+            grant,
+            str(exc),
+        )
+    return replace(
+        action,
+        approval_consumption_id=str(consumption.consumption_id),
+    ), None
+
+
+async def settle_approval_consumption(
+    host: ToolTurnHostPort,
+    result: ToolExecutionResult,
+) -> dict[str, object]:
+    store = getattr(host, "approval_consumption_store", None)
+    find = getattr(store, "for_action", None)
+    settle = getattr(store, "settle", None)
+    if (
+        not result.action_id
+        or not callable(find)
+        or not callable(settle)
+    ):
+        return {}
+    consumption = find(result.action_id)
+    if consumption is None:
+        return {}
+    status = (
+        ApprovalGrantConsumptionStatus.UNKNOWN_HOLD
+        if (
+            ActionResultStatus(result.status) is ActionResultStatus.UNKNOWN
+            or (result.is_error and result.side_effect_observed)
+        )
+        else ApprovalGrantConsumptionStatus.RELEASED
+        if result.is_error
+        else ApprovalGrantConsumptionStatus.CONSUMED
+    )
+    try:
+        updated = settle(
+            consumption.grant_id,
+            status=status,
+            result_digest=hashlib.sha256(
+                result.content.encode("utf-8")).hexdigest(),
+            side_effect_status=(
+                "unknown"
+                if status is ApprovalGrantConsumptionStatus.UNKNOWN_HOLD
+                else "not_applied" if result.is_error
+                else "committed"
+            ),
+        )
+        return cast(dict[str, object], updated.to_dict())
+    except Exception as exc:
+        return {
+            "status": "settlement_error",
+            "grant_id": consumption.grant_id,
+            "consumption_id": consumption.consumption_id,
+            "error_type": type(exc).__name__,
+            "side_effect_status": "unknown",
+        }
+
+
+async def _approval_consumption_error(
+    host: ToolTurnHostPort,
+    tool_call: ToolCall,
+    descriptor: ToolDescriptor,
+    runtime: ToolExecutionRuntime,
+    governance_decision: GovernanceDecision,
+    grant: ApprovalGrant,
+    reason: str,
+) -> tuple[None, ToolExecutionResult]:
+    security_decision = _security_decision(
+        governance_decision,
+        tool_call,
+        decision=SecurityDecisionValue.DENY,
+        policy_id="approval-consumption",
+        approval_id=grant.request_id,
+        reason=reason,
+    )
+    await _emit_security_decision(host, tool_call, security_decision)
+    return None, ToolExecutionResult(
+        content=f"审批消费失败，已拒绝执行: {reason}",
+        is_error=True,
+        runtime=runtime,
+        diagnostics={
+            "source": descriptor.source.value,
+            "runtime": runtime.value,
+            "error_kind": "approval_consumption_failed",
+            "approval_grant_id": grant.grant_id,
+            "security_decision": security_decision.decision_hash,
+        },
+    )
+
+
 def action_final_status(
     status: ActionResultStatus | str,
 ) -> ActionStatus:
@@ -150,4 +295,6 @@ __all__ = [
     "action_final_status",
     "apply_action_approval",
     "emit_authorized_action",
+    "reserve_approval_consumption",
+    "settle_approval_consumption",
 ]

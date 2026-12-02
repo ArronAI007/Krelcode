@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -227,6 +228,7 @@ class LLMGateway:
         self.content_retention_policy = (
             content_retention_policy or ContentRetentionPolicy())
         self._clock = clock or time.time
+        self.last_execution_audit_error = ""
         self._sleep = sleep or asyncio.sleep
         self.context = context or GatewayContext(
             request_id=f"llm-{uuid.uuid4().hex}",
@@ -1545,6 +1547,7 @@ class LLMGateway:
                 attempt_first_generation_at = 0.0
                 attempt_normal_finished_at = 0.0
                 attempt_termination = ""
+                attempt_result_digest = ""
                 attempt_retention = self._empty_retention()
                 attempt_observed_retention = ContentAccumulator(
                     self.content_retention_policy)
@@ -1622,6 +1625,10 @@ class LLMGateway:
                             emitted_any = True
                             if isinstance(event, StreamFinished):
                                 attempt_saw_finished = True
+                                attempt_result_digest = hashlib.sha256(
+                                    str(event.message.content or "").encode(
+                                        "utf-8")
+                                ).hexdigest()
                                 attempt_normal_finished_at = self._now()
                                 normal_finished_at = (
                                     attempt_normal_finished_at)
@@ -1686,11 +1693,16 @@ class LLMGateway:
                                 attempt_finished_at - attempt_started_at
                             ) * 1000.0,
                         )
-                    self._audit(
+                    self._audit_after_execution(
                         resolved_context,
                         "llm.complete",
                         decision,
                         {
+                            "execution_status": "succeeded",
+                            "result_digest": attempt_result_digest,
+                            "request_reservation_id": (
+                                request_reservation_id),
+                            "reservation_id": attempt_reservation_id,
                             "provider": provider_name,
                             "model": observed_model,
                             "attempt_id": attempt_id,
@@ -1857,11 +1869,21 @@ class LLMGateway:
                             committed=emitted,
                             budget=budget,
                         )
-                        self._audit(
+                        self._audit_after_execution(
                             resolved_context,
                             "llm.error",
                             decision,
                             {
+                                "execution_status": (
+                                    "unknown"
+                                    if attempt_execution_uncertain
+                                    else "failed"
+                                ),
+                                "result_digest": attempt_result_digest,
+                                "request_reservation_id": (
+                                    request_reservation_id),
+                                "reservation_id": (
+                                    attempt_reservation_id),
                                 "provider": provider_name,
                                 "model": observed_model,
                                 "attempt_id": attempt_id,
@@ -2519,6 +2541,7 @@ class LLMGateway:
                 attempt_first_generation_at = 0.0
                 attempt_normal_finished_at = 0.0
                 attempt_termination = ""
+                attempt_result_digest = ""
                 attempt_retention = self._empty_retention()
                 attempt_observed_retention = ContentAccumulator(
                     self.content_retention_policy)
@@ -2589,6 +2612,10 @@ class LLMGateway:
                             emitted_any = True
                             if isinstance(event, StreamFinished):
                                 attempt_saw_finished = True
+                                attempt_result_digest = hashlib.sha256(
+                                    str(event.message.content or "").encode(
+                                        "utf-8")
+                                ).hexdigest()
                                 attempt_normal_finished_at = self._now()
                                 normal_finished_at = (
                                     attempt_normal_finished_at)
@@ -2652,11 +2679,16 @@ class LLMGateway:
                                 attempt_finished_at - attempt_started_at
                             ) * 1000.0,
                         )
-                    self._audit(
+                    self._audit_after_execution(
                         context,
                         "llm.complete",
                         reserved,
                         {
+                            "execution_status": "succeeded",
+                            "result_digest": attempt_result_digest,
+                            "request_reservation_id": (
+                                request_reservation_id),
+                            "reservation_id": attempt_reservation_id,
                             "provider": provider_name,
                             "model": candidate.model,
                             "attempt_id": attempt_id,
@@ -2815,11 +2847,21 @@ class LLMGateway:
                             committed=emitted,
                             budget=budget,
                         )
-                        self._audit(
+                        self._audit_after_execution(
                             context,
                             "llm.error",
                             reserved,
                             {
+                                "execution_status": (
+                                    "unknown"
+                                    if attempt_execution_uncertain
+                                    else "failed"
+                                ),
+                                "result_digest": attempt_result_digest,
+                                "request_reservation_id": (
+                                    request_reservation_id),
+                                "reservation_id": (
+                                    attempt_reservation_id),
                                 "provider": provider_name,
                                 "model": candidate.model,
                                 "attempt_id": attempt_id,
@@ -3632,6 +3674,22 @@ class LLMGateway:
             metadata,
             correlation=context.correlation(),
         )
+
+    def _audit_after_execution(
+        self,
+        context: GatewayContext,
+        action: str,
+        decision: GatewayDecision,
+        metadata: Mapping[str, object],
+    ) -> None:
+        try:
+            self._audit(context, action, decision, metadata)
+        except Exception as exc:
+            # Execution has already happened; audit failure must not make the
+            # provider result appear retryable.
+            self.last_execution_audit_error = (
+                f"{type(exc).__name__}: {exc}")
+            return
 
 
 def _catalog_price_version(model: str) -> Optional[PriceVersion]:

@@ -153,6 +153,19 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
         assert quota.snapshot(
             "tenant", layer=GatewayLayer.AGENT)["active"] == 0
         assert gateway.concurrency_snapshot().gateway_inflight_requests == 0
+        settled = next(
+            item for item in audit.records
+            if item.action == "agent.execution_settled")
+        assert settled.evaluation_trace["final_decision"] == "succeeded"
+        assert [
+            step["stage"]
+            for step in settled.evaluation_trace["steps"]
+        ] == ["authentication", "authority", "budget", "execution"]
+        assert settled.evaluation_trace["steps"][2]["reservation_id"]
+        assert any(
+            step["stage"] == "execution"
+            for step in settled.evaluation_trace["steps"]
+        )
         submitted = next(
             item for item in audit.records if item.action == "agent.submit")
         assert submitted.correlation.request_id == "req-1"

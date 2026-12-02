@@ -9,7 +9,7 @@ import pytest
 from krelcode.core.events import ApprovalRequested, EventBus
 from krelcode.core.messages import ToolCall
 from krelcode.safety.policy import ALLOW, AllowAllPolicy, SandboxPolicy
-from krelcode.safety.rules import AllowRules, command_program
+from krelcode.safety.rules import AllowRules, RuleDecision, command_program
 from krelcode.tools.base import (
     PermissionMode,
     RunMode,
@@ -61,6 +61,24 @@ def test_workspace_write_tools_allowed(ctx, name):
     policy = SandboxPolicy(approver=None)
     d = run(policy.check(ToolCall("c", name, {"path": "a.txt"}), ctx))
     assert d.allowed
+
+
+def test_explicit_rule_match_is_retained_after_fail_closed_approval(
+    tmp_path: Path,
+) -> None:
+    policy = SandboxPolicy(approver=None)
+    rule, _added = policy.rules.add_rule(
+        RuleDecision.ASK, "workspace", "tool", "write_file")
+    decision = run(policy.check(
+        ToolCall("rule-call", "write_file", {
+            "path": "safe.txt",
+            "content": "x",
+        }),
+        ToolContext(workspace_root=tmp_path),
+    ))
+
+    assert decision.allowed is False
+    assert decision.matched_rule_ids == (rule.id,)
 
 
 @pytest.mark.parametrize("path", [

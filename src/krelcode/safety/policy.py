@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import fnmatch
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import (
     Awaitable, Callable, Mapping, Optional, Protocol, Union,
@@ -28,6 +28,9 @@ from ..contracts.approvals import (
     ApprovalScope,
 )
 from ..contracts.approval_case import ApprovalCaseStorePort
+from ..contracts.approval_consumption import (
+    ApprovalGrantConsumptionStorePort,
+)
 from ..contracts.governance import SecurityDecisionValue
 from ..contracts.loop import WaitCondition, WaitKind
 from ..contracts.tool import ToolContext
@@ -48,6 +51,7 @@ class Decision:
     policy_id: str = "runtime-approval"
     approval_id: str = ""
     grant: Optional[ApprovalGrant] = None
+    matched_rule_ids: tuple[str, ...] = ()
 
 
 ALLOW = Decision(True)
@@ -58,8 +62,11 @@ def deny(
     *,
     policy_id: str = "runtime-approval",
     approval_id: str = "",
+    matched_rule_ids: tuple[str, ...] = (),
 ) -> Decision:
-    return Decision(False, reason, policy_id, approval_id)
+    return Decision(
+        False, reason, policy_id, approval_id,
+        matched_rule_ids=matched_rule_ids)
 
 
 class ApprovalPolicy(Protocol):
@@ -116,6 +123,9 @@ class ToolPermissionPolicy:
         review_writes: bool = False,
         managed_policy: Optional[ManagedPolicyPort] = None,
         approval_case_store: Optional[ApprovalCaseStorePort] = None,
+        approval_consumption_store: Optional[
+            ApprovalGrantConsumptionStorePort
+        ] = None,
     ) -> None:
         self.approver = approver
         self.rules = AllowRules(
@@ -129,6 +139,7 @@ class ToolPermissionPolicy:
         # user allow rules and before every auto-approval path.
         self.managed_policy = managed_policy
         self.approval_case_store = approval_case_store
+        self.approval_consumption_store = approval_consumption_store
 
     async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
         name = tool_call.name
@@ -159,8 +170,14 @@ class ToolPermissionPolicy:
             self.rules.evaluate_tool(name),
             self.rules.evaluate_paths(_tool_paths(tool_call.arguments)),
         )
+        matched_rule_ids = (
+            (rule_match.rule.id,) if rule_match is not None else ()
+        )
         if rule_match is not None and rule_match.decision is RuleDecision.DENY:
-            return deny(f"权限规则拒绝: {rule_match.reason}")
+            return deny(
+                f"权限规则拒绝: {rule_match.reason}",
+                matched_rule_ids=matched_rule_ids,
+            )
 
         restricted = restricts_to_local_read_only(ctx.runtime)
         if restricted and not (local_read_only or name in READONLY_TOOLS):
@@ -173,28 +190,34 @@ class ToolPermissionPolicy:
             if rule_match is not None and rule_match.decision is RuleDecision.ASK:
                 return await self._ask(
                     tool_call, rule_match.reason, ctx=ctx,
-                    ignore_rules=True, force_approval=True)
-            return ALLOW
+                    ignore_rules=True, force_approval=True,
+                    matched_rule_ids=matched_rule_ids)
+            return replace(ALLOW, matched_rule_ids=matched_rule_ids)
 
         if name in WORKSPACE_WRITE_TOOLS:
             if rule_match is not None and rule_match.decision is RuleDecision.ASK:
                 return await self._ask(
                     tool_call, rule_match.reason, ctx=ctx,
-                    ignore_rules=True, force_approval=True)
+                    ignore_rules=True, force_approval=True,
+                    matched_rule_ids=matched_rule_ids)
             protected = classify_protected_path(
                 str(tool_call.arguments.get("path", "")), ctx.workspace_root)
             if protected:
                 return await self._ask(
-                    tool_call, f"写入受保护路径（{protected}）", ctx=ctx)
+                    tool_call, f"写入受保护路径（{protected}）", ctx=ctx,
+                    matched_rule_ids=matched_rule_ids)
             if rule_match is not None and rule_match.decision is RuleDecision.ALLOW:
-                return Decision(True, rule_match.reason)
+                return Decision(
+                    True, rule_match.reason,
+                    matched_rule_ids=matched_rule_ids)
             if self.review_writes and self.approver is not None:
                 return await self._ask(
                     tool_call,
                     "REPL diff review: 文件内容变更需要先审阅再写入",
                     ctx=ctx,
+                    matched_rule_ids=matched_rule_ids,
                 )
-            return ALLOW
+            return replace(ALLOW, matched_rule_ids=matched_rule_ids)
 
         if name in SHELL_TOOLS:
             return await self._check_command(tool_call, ctx, rule_match)
@@ -203,12 +226,19 @@ class ToolPermissionPolicy:
             if rule_match is not None and rule_match.decision is RuleDecision.ASK:
                 return await self._ask(
                     tool_call, rule_match.reason, ctx=ctx,
-                    ignore_rules=True, force_approval=True)
-            return Decision(True, rule_match.reason if rule_match else "受管后台任务控制")
+                    ignore_rules=True, force_approval=True,
+                    matched_rule_ids=matched_rule_ids)
+            return Decision(
+                True,
+                rule_match.reason if rule_match else "受管后台任务控制",
+                matched_rule_ids=matched_rule_ids,
+            )
 
         # 未知/未来新工具：显式 allow 才能免审批，其他情况保守 ASK。
         if rule_match is not None and rule_match.decision is RuleDecision.ALLOW:
-            return Decision(True, rule_match.reason)
+            return Decision(
+                True, rule_match.reason,
+                matched_rule_ids=matched_rule_ids)
         reason = (
             rule_match.reason
             if rule_match is not None
@@ -220,6 +250,7 @@ class ToolPermissionPolicy:
             force_approval=(
                 rule_match is not None
                 and rule_match.decision is RuleDecision.ASK),
+            matched_rule_ids=matched_rule_ids,
         )
 
     async def _check_command(
@@ -244,8 +275,14 @@ class ToolPermissionPolicy:
             return deny("job_start 缺少 command")
         command_match = _combine_rule_matches(
             rule_match, self.rules.evaluate_command(command))
+        matched_rule_ids = (
+            (command_match.rule.id,) if command_match is not None else ()
+        )
         if command_match is not None and command_match.decision is RuleDecision.DENY:
-            return deny(f"权限规则拒绝: {command_match.reason}")
+            return deny(
+                f"权限规则拒绝: {command_match.reason}",
+                matched_rule_ids=matched_rule_ids,
+            )
 
         sandbox = getattr(ctx, "sandbox", None)
         process_platform = getattr(sandbox, "process_platform", None)
@@ -262,12 +299,21 @@ class ToolPermissionPolicy:
                     ctx=ctx,
                     ignore_rules=True,
                     force_approval=True,
+                    matched_rule_ids=matched_rule_ids,
                 )
             if command_match.decision is RuleDecision.ALLOW:
-                return Decision(True, command_match.reason)
+                return Decision(
+                    True, command_match.reason,
+                    matched_rule_ids=matched_rule_ids)
         if risk == RISK_ALLOW:
             return ALLOW
-        return await self._ask(tool_call, reason, command=command, ctx=ctx)
+        return await self._ask(
+            tool_call,
+            reason,
+            command=command,
+            ctx=ctx,
+            matched_rule_ids=matched_rule_ids,
+        )
 
     async def _ask(
         self,
@@ -278,6 +324,7 @@ class ToolPermissionPolicy:
         ctx: Optional[ToolContext] = None,
         ignore_rules: bool = False,
         force_approval: bool = False,
+        matched_rule_ids: tuple[str, ...] = (),
     ) -> Decision:
         action_request = (
             build_action_approval_request(tool_call, ctx, reason)
@@ -299,8 +346,10 @@ class ToolPermissionPolicy:
             )
         # 1) 旧版持久化规则仅在没有显式 ask/更高优先级规则时生效。
         if not ignore_rules and command is not None and self.rules.matches(command):
-            return Decision(
-                True, f"命中已存 allow 规则: {reason}", "stored-allow-rule")
+            return _with_rule_ids(Decision(
+                True, f"命中已存 allow 规则: {reason}", "stored-allow-rule"),
+                ("stored-allow-rule",),
+            )
         # 2) 全自动批准模式
         runtime_auto = bool(
             ctx is not None
@@ -329,9 +378,9 @@ class ToolPermissionPolicy:
             ):
                 self.approval_case_store.approve(
                     approval_case.case_id, grant)
-            return Decision(
+            return _with_rule_ids(Decision(
                 True, f"{source}自动批准: {reason}", "auto-approval",
-                grant=grant)
+                grant=grant), matched_rule_ids)
         # 3) 交互审批
         approval_id = str(tool_call.id or "").strip()
         if (
@@ -340,11 +389,11 @@ class ToolPermissionPolicy:
             and self.approval_case_store is not None
         ):
             self.approval_case_store.expire(approval_case.case_id)
-            return deny(
+            return _with_rule_ids(deny(
                 "审批请求已过期",
                 policy_id="interactive-approval",
                 approval_id=approval_id,
-            )
+            ), matched_rule_ids)
         if self.bus is not None:
             await self.bus.emit(ApprovalRequested(
                 tool_call,
@@ -385,11 +434,11 @@ class ToolPermissionPolicy:
                         approval_case.case_id,
                         "no interactive approver",
                     )
-                return deny(
+                return _with_rule_ids(deny(
                     f"非交互模式且无审批器，已拒绝（{reason}）",
                     policy_id="interactive-approval",
                     approval_id=approval_id,
-                )
+                ), matched_rule_ids)
             structured = getattr(
                 getattr(self.approver, "__self__", None),
                 "request_action",
@@ -416,11 +465,11 @@ class ToolPermissionPolicy:
                             approval_case.case_id,
                             "target versions changed during approval",
                         )
-                    return deny(
+                    return _with_rule_ids(deny(
                         "审批期间目标对象版本发生变化，请重新审批",
                         policy_id="interactive-approval",
                         approval_id=approval_id,
-                    )
+                    ), matched_rule_ids)
             if answer == "always":
                 if command is not None:
                     self.rules.add(command)
@@ -440,9 +489,11 @@ class ToolPermissionPolicy:
                 ):
                     self.approval_case_store.approve(
                         approval_case.case_id, grant)
-                return Decision(
+                return _with_rule_ids(Decision(
                     True, f"用户批准（always）: {reason}",
-                    "interactive-approval", approval_id, grant)
+                    "interactive-approval", approval_id, grant),
+                    matched_rule_ids,
+                )
             if answer == "yes":
                 grant = (
                     grant_approval(
@@ -460,20 +511,22 @@ class ToolPermissionPolicy:
                 ):
                     self.approval_case_store.approve(
                         approval_case.case_id, grant)
-                return Decision(
+                return _with_rule_ids(Decision(
                     True, f"用户批准: {reason}",
-                    "interactive-approval", approval_id, grant)
+                    "interactive-approval", approval_id, grant),
+                    matched_rule_ids,
+                )
             if (
                 approval_case is not None
                 and self.approval_case_store is not None
             ):
                 self.approval_case_store.deny(
                     approval_case.case_id, "approver denied")
-            return deny(
+            return _with_rule_ids(deny(
                 f"用户拒绝（{reason}）",
                 policy_id="interactive-approval",
                 approval_id=approval_id,
-            )
+            ), matched_rule_ids)
         except BaseException:
             if (
                 approval_case is not None
@@ -509,6 +562,12 @@ class EnterpriseGuardPolicy:
     def approval_case_store(self) -> Optional[ApprovalCaseStorePort]:
         return getattr(self.inner, "approval_case_store", None)
 
+    @property
+    def approval_consumption_store(
+        self,
+    ) -> Optional[ApprovalGrantConsumptionStorePort]:
+        return getattr(self.inner, "approval_consumption_store", None)
+
     def __getattr__(self, name: str) -> object:
         # Keep diagnostics and legacy policy attributes (review_writes,
         # auto_approve, rules) observable without weakening the guard.
@@ -540,6 +599,19 @@ def _combine_rule_matches(
             if match is not None and match.decision is decision:
                 return match
     return None
+
+
+def _with_rule_ids(
+    decision: Decision,
+    rule_ids: tuple[str, ...],
+) -> Decision:
+    return replace(
+        decision,
+        matched_rule_ids=tuple(dict.fromkeys((
+            *decision.matched_rule_ids,
+            *rule_ids,
+        ))),
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Mapping, Optional
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Optional
 
 from krelcode.contracts.event_log import EventLogPort
 from krelcode.contracts.gateway import (
@@ -12,6 +12,11 @@ from krelcode.contracts.gateway import (
     GatewayCorrelation,
     GatewayDecision,
     GatewayLayer,
+)
+from krelcode.contracts.policy_evaluation import (
+    PolicyEvaluationStage,
+    PolicyEvaluationStep,
+    PolicyEvaluationTrace,
 )
 
 
@@ -38,6 +43,7 @@ class GatewayAuditRecord:
     approval_case_id: str = ""
     policy_version: str = ""
     budget_reservation_id: str = ""
+    evaluation_trace: Mapping[str, object] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -58,6 +64,7 @@ class GatewayAuditRecord:
             "approval_case_id": self.approval_case_id,
             "policy_version": self.policy_version,
             "budget_reservation_id": self.budget_reservation_id,
+            "evaluation_trace": dict(self.evaluation_trace),
             "metadata": dict(self.metadata),
         }
 
@@ -112,7 +119,7 @@ class InMemoryGatewayAudit(GatewayAuditPort):
             route=decision.route,
             correlation=correlation or context.correlation(),
             metadata=dict(metadata),
-            **_audit_context(context, metadata),
+            **_audit_context(layer, action, context, decision, metadata),
         ))
         if len(self.records) > self.limit:
             del self.records[:len(self.records) - self.limit]
@@ -157,7 +164,7 @@ class EventLogGatewayAudit(GatewayAuditPort):
             route=decision.route,
             correlation=correlation or context.correlation(),
             metadata=dict(metadata),
-            **_audit_context(context, metadata),
+            **_audit_context(layer, action, context, decision, metadata),
         )
         try:
             self.event_log.append(
@@ -244,7 +251,7 @@ class ComplianceAuditGatewayAdapter(GatewayAuditPort):
             route=decision.route,
             correlation=correlation or context.correlation(),
             metadata=dict(metadata),
-            **_audit_context(context, metadata),
+            **_audit_context(layer, action, context, decision, metadata),
         )
         recorder = getattr(self.auditor, "record", None)
         if not callable(recorder):
@@ -288,9 +295,12 @@ class StrictGatewayAudit(GatewayAuditPort):
 
 
 def _audit_context(
+    layer: GatewayLayer,
+    action: str,
     context: GatewayContext,
+    decision: GatewayDecision,
     metadata: Mapping[str, object],
-) -> dict[str, str]:
+) -> dict[str, Any]:
     principal = context.verified_principal
     return {
         "principal_digest": (
@@ -315,7 +325,152 @@ def _audit_context(
         "budget_reservation_id": str(
             metadata.get("reservation_id")
             or metadata.get("request_reservation_id") or ""),
+        "evaluation_trace": _policy_trace(
+            layer,
+            context,
+            action=action,
+            decision=decision,
+            metadata=metadata,
+        ).to_dict(),
     }
+
+
+def _policy_trace(
+    layer: GatewayLayer,
+    context: GatewayContext,
+    *,
+    action: str,
+    decision: GatewayDecision,
+    metadata: Mapping[str, object],
+) -> PolicyEvaluationTrace:
+    principal = context.verified_principal
+    subject_digest = (
+        principal.identity_digest if principal is not None
+        else str(context.metadata.get("principal_identity_digest") or "")
+    )
+    policy_version = str(
+        metadata.get("policy_version")
+        or context.metadata.get("policy_version") or "")
+    policy_digest = str(
+        metadata.get("policy_digest")
+        or context.metadata.get("policy_digest") or "")
+    rules = (
+        metadata.get("matched_rule_ids")
+        or decision.metadata.get("matched_rule_ids")
+        or context.metadata.get("matched_rule_ids")
+    )
+    matched_rules = (
+        tuple(str(item) for item in rules)
+        if isinstance(rules, (list, tuple, set, frozenset))
+        else ()
+    )
+    resource = str(
+        metadata.get("resource")
+        or context.metadata.get("resource")
+        or decision.route or f"{layer.value}:{action}")
+    common = PolicyEvaluationStep(
+        stage=PolicyEvaluationStage.AUTHENTICATION,
+        decision=(
+            "not_evaluated" if "dependency_deny" in action
+            else "allow" if principal is not None and principal.authenticated
+            else "allow_local" if principal is not None
+            else "deny"
+        ),
+        reason=decision.reason if "auth" in action else "",
+        policy_id="verified-principal",
+        policy_version=policy_version,
+        policy_digest=policy_digest,
+        matched_rule_ids=matched_rules,
+        subject_digest=subject_digest,
+        resource=resource,
+        action=action,
+    )
+    steps: list[PolicyEvaluationStep] = [common]
+    if "auth_deny" in action or "identity_deny" in action:
+        return PolicyEvaluationTrace(
+            trace_id=context.request_id,
+            steps=tuple(steps),
+            final_decision="deny",
+        )
+    if "dependency_deny" not in action:
+        steps.append(PolicyEvaluationStep(
+            stage=PolicyEvaluationStage.AUTHORITY,
+            decision="allow" if decision.allowed else "deny",
+            reason=decision.reason,
+            policy_id=decision.route or f"{layer.value}-authority",
+            policy_version=policy_version,
+            policy_digest=policy_digest,
+            matched_rule_ids=matched_rules,
+            subject_digest=subject_digest,
+            resource=resource,
+            action=action,
+        ))
+    if any(token in action for token in (
+        "admit", "submit", "complete", "error", "execution_settled",
+    )):
+        steps.append(PolicyEvaluationStep(
+            stage=PolicyEvaluationStage.BUDGET,
+            decision="allow" if decision.allowed else "deny",
+            reason=decision.reason,
+            policy_id="budget-admission",
+            policy_version=policy_version,
+            reservation_id=str(
+                metadata.get("reservation_id")
+                or metadata.get("request_reservation_id") or ""),
+            subject_digest=subject_digest,
+            resource=resource,
+            action=action,
+        ))
+    approval_case_id = str(
+        metadata.get("approval_case_id")
+        or context.metadata.get("approval_case_id") or "")
+    if approval_case_id:
+        steps.append(PolicyEvaluationStep(
+            stage=PolicyEvaluationStage.APPROVAL,
+            decision=str(
+                metadata.get("approval_status")
+                or context.metadata.get("approval_status")
+                or "approved"),
+            policy_id="approval-case",
+            policy_version=policy_version,
+            approval_case_id=approval_case_id,
+            subject_digest=subject_digest,
+            resource=resource,
+            action=action,
+        ))
+    if any(token in action for token in (
+        "complete", "error", "execution_settled",
+    )):
+        steps.append(PolicyEvaluationStep(
+            stage=PolicyEvaluationStage.EXECUTION,
+            decision=str(
+                metadata.get("execution_status")
+                or ("succeeded" if action.endswith("complete") else "failed")
+            ),
+            reason=str(metadata.get("error_type") or ""),
+            policy_id="gateway-execution",
+            subject_digest=subject_digest,
+            resource=resource,
+            action=action,
+            metadata={
+                "result_digest": str(
+                    metadata.get("result_digest") or ""),
+                "side_effect_status": str(
+                    metadata.get("side_effect_status") or ""),
+                "idempotency_key": str(
+                    metadata.get("idempotency_key") or ""),
+            },
+        ))
+    return PolicyEvaluationTrace(
+        trace_id=context.request_id,
+        steps=tuple(steps),
+        final_decision=str(
+            metadata.get("execution_status")
+            or ("succeeded" if action.endswith("complete") else "")
+            or ("failed" if action.endswith("error") else "")
+            or ("allow" if decision.allowed else "deny")
+        ),
+    )
 
 
 __all__ = [

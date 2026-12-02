@@ -377,6 +377,18 @@ from .approval_case import (
     ApprovalCaseMetrics,
     ApprovalCaseStatus,
 )
+from .approval_consumption import (
+    ApprovalConsumptionConflict,
+    ApprovalConsumptionStoreError,
+    ApprovalGrantConsumption,
+    ApprovalGrantConsumptionStatus,
+    ApprovalGrantConsumptionStorePort,
+)
+from .policy_evaluation import (
+    PolicyEvaluationStage,
+    PolicyEvaluationStep,
+    PolicyEvaluationTrace,
+)
 from .governance import (
     AuditCorrelation,
     ControlPlanePort,
@@ -935,6 +947,14 @@ __all__ = [
     "ApprovalCase",
     "ApprovalCaseMetrics",
     "ApprovalCaseStatus",
+    "ApprovalConsumptionConflict",
+    "ApprovalConsumptionStoreError",
+    "ApprovalGrantConsumption",
+    "ApprovalGrantConsumptionStatus",
+    "ApprovalGrantConsumptionStorePort",
+    "PolicyEvaluationStage",
+    "PolicyEvaluationStep",
+    "PolicyEvaluationTrace",
     "MCPProtocolContext",
     "MCPProtocolGeneration",
     "aggregate_health_status",

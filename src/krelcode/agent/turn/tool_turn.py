@@ -87,6 +87,8 @@ from krelcode.agent.turn.approval_runtime import (
     action_final_status,
     apply_action_approval,
     emit_authorized_action,
+    reserve_approval_consumption,
+    settle_approval_consumption,
 )
 class ToolBatchExecutor:
     """Execute and persist model-requested tools without owning the turn loop."""
@@ -269,6 +271,15 @@ class ToolBatchExecutor:
                 tool_call, action, started_at)
             result = finalize_action_result(
                 action, tool_call, result, started_at=started_at)
+            consumption = await settle_approval_consumption(host, result)
+            if consumption:
+                result = replace(
+                    result,
+                    diagnostics={
+                        **dict(result.diagnostics),
+                        "approval_consumption": consumption,
+                    },
+                )
             await emit_action_state(
                 host,
                 action,
@@ -663,6 +674,8 @@ class ToolBatchExecutor:
                     policy_id=policy_id,
                     approval_id=approval_id,
                     reason=policy_reason,
+                    matched_rule_ids=(
+                        policy_decision.matched_rule_ids),
                 )
                 await _emit_security_decision(
                     host, tool_call, security_decision)
@@ -739,6 +752,19 @@ class ToolBatchExecutor:
                     runtime=runtime,
                 )
 
+        if approval_grant is not None and action is not None:
+            action, consumption_error = await reserve_approval_consumption(
+                host,
+                action,
+                approval_grant,
+                governance_decision,
+                tool_call,
+                descriptor,
+                runtime,
+            )
+            if consumption_error is not None:
+                return consumption_error
+
         security_decision = _security_decision(
             governance_decision,
             tool_call,
@@ -746,6 +772,7 @@ class ToolBatchExecutor:
             policy_id=policy_id,
             approval_id=approval_id,
             reason=policy_reason or governance_decision.reason,
+            matched_rule_ids=(policy_decision.matched_rule_ids),
         )
         security_decision = await emit_authorized_action(
             host, action, security_decision, approval_grant)

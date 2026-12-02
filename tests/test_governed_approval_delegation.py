@@ -4,8 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from krelcode.contracts.approval_consumption import (
+    ApprovalConsumptionConflict,
+    ApprovalConsumptionStoreError,
+    ApprovalGrantConsumptionStatus,
+)
 from krelcode.contracts.agent_authority import AuthorityEnvelope
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.approvals import (
@@ -22,6 +31,7 @@ from krelcode.contracts.gateway import (
     GatewayContext,
     GatewayDependencyMode,
 )
+from krelcode.contracts.governance import GovernanceDecision
 from krelcode.contracts.principal import (
     PrincipalVerificationSource,
     VerifiedPrincipal,
@@ -38,9 +48,10 @@ from krelcode.contracts.tool import (
     SideEffectKind,
     ToolContext,
     ToolDescriptor,
+    ToolExecutionRuntime,
     ToolSideEffectContract,
 )
-from krelcode.contracts.tool_execution import ActionRequest
+from krelcode.contracts.tool_execution import ActionRequest, ToolExecutionResult
 from krelcode.contracts.waiting import WaitRecord, WaitTimeoutAction
 from krelcode.core.messages import ToolCall
 from krelcode.gateway.agent import AgentGateway
@@ -53,9 +64,16 @@ from krelcode.safety.approval_context import (
 )
 from krelcode.safety.policy import ToolPermissionPolicy
 from krelcode.storage.approval_cases import LocalApprovalCaseStore
+from krelcode.storage.approval_consumptions import (
+    LocalApprovalGrantConsumptionStore,
+)
 from krelcode.storage.delegation_grants import LocalDelegationGrantStore
 from krelcode.storage.wait_store import LocalWaitRecordStore
 from krelcode.agent.turn.wait_projection import record_wait_record
+from krelcode.agent.turn.approval_runtime import (
+    reserve_approval_consumption,
+    settle_approval_consumption,
+)
 
 
 class _Executor(RuntimeTaskExecutorPort):
@@ -425,6 +443,161 @@ def test_approval_metrics_cover_pending_expiry_reapproval_and_resume_failure(
     assert pending.resume_failures == 1
     store.reapproval(case.case_id, "changed")
     assert store.metrics().reapproval_required == 1
+
+
+def test_grant_consumption_is_atomic_and_single_use(
+    tmp_path: Path,
+) -> None:
+    store = LocalApprovalGrantConsumptionStore(
+        tmp_path / "consumptions.json")
+    first = store.reserve(
+        grant_id="grant-1",
+        case_id="case-1",
+        action_id="action-1",
+        idempotency_key="idem-1",
+    )
+    duplicate = store.reserve(
+        grant_id="grant-1",
+        case_id="case-1",
+        action_id="action-1",
+        idempotency_key="idem-1",
+    )
+    assert duplicate == first
+    with pytest.raises(ApprovalConsumptionConflict):
+        store.reserve(
+            grant_id="grant-1",
+            case_id="case-2",
+            action_id="action-2",
+            idempotency_key="idem-2",
+        )
+    consumed = store.settle(
+        "grant-1",
+        status=ApprovalGrantConsumptionStatus.CONSUMED,
+        result_digest="result-hash",
+        side_effect_status="committed",
+    )
+    assert consumed.status is ApprovalGrantConsumptionStatus.CONSUMED
+    with pytest.raises(ApprovalConsumptionConflict):
+        store.reserve(
+            grant_id="grant-1",
+            case_id="case-1",
+            action_id="action-1",
+            idempotency_key="idem-1",
+        )
+    reloaded = LocalApprovalGrantConsumptionStore(
+        tmp_path / "consumptions.json")
+    assert reloaded.get("grant-1") == consumed
+    reloaded.reserve(
+        grant_id="grant-2",
+        case_id="case-2",
+        action_id="action-2",
+        idempotency_key="idem-2",
+    )
+    unknown = reloaded.settle(
+        "grant-2",
+        status=ApprovalGrantConsumptionStatus.UNKNOWN_HOLD,
+        side_effect_status="unknown",
+    )
+    assert unknown.status is ApprovalGrantConsumptionStatus.UNKNOWN_HOLD
+    with pytest.raises(ApprovalConsumptionConflict):
+        reloaded.settle(
+            "grant-2",
+            status=ApprovalGrantConsumptionStatus.RELEASED,
+        )
+
+
+def test_grant_consumption_is_atomic_across_store_instances(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "consumptions.json"
+
+    def reserve(index: int) -> str:
+        store = LocalApprovalGrantConsumptionStore(path)
+        try:
+            store.reserve(
+                grant_id="grant-shared",
+                case_id="case-shared",
+                action_id=f"action-{index}",
+                idempotency_key=f"idem-{index}",
+            )
+        except ApprovalConsumptionConflict:
+            return ""
+        return f"action-{index}"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        winners = [
+            value for value in pool.map(reserve, range(8)) if value
+        ]
+
+    assert len(winners) == 1
+    persisted = LocalApprovalGrantConsumptionStore(path).for_action(
+        winners[0])
+    assert persisted is not None
+    assert persisted.status is ApprovalGrantConsumptionStatus.RESERVED
+
+
+def test_corrupt_grant_consumption_state_fails_closed(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "consumptions.json"
+    path.write_text("{not-json", encoding="utf-8")
+    with pytest.raises(ApprovalConsumptionStoreError):
+        LocalApprovalGrantConsumptionStore(path)
+
+
+def test_action_reserves_and_settles_single_use_grant(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "target.txt"
+    target.write_text("old\n", encoding="utf-8")
+    context = ToolContext(
+        workspace_root=tmp_path,
+        sandbox_enabled=False,
+        tool_descriptor=ToolDescriptor(
+            side_effect=ToolSideEffectContract(
+                kind=SideEffectKind.FILE_MUTATION,
+                replay_safe=False,
+                idempotent=False,
+            ),
+        ),
+        principal=_Principal(),
+        principal_digest="principal-1",
+    )
+    call = ToolCall("consume-call", "write_file", {
+        "path": "target.txt",
+        "content": "new\n",
+    })
+    request = build_action_approval_request(call, context, "write")
+    grant = grant_approval(request, approver_id="reviewer")
+    action = ActionRequest(
+        action_id=request.action_id,
+        capability_id="write_file",
+        arguments=call.arguments,
+        arguments_digest=arguments_digest(call.arguments),
+        idempotency_key="idem-consume",
+    )
+    store = LocalApprovalGrantConsumptionStore(
+        tmp_path / "consumptions.json")
+    host = SimpleNamespace(approval_consumption_store=store)
+    approved, error = asyncio.run(reserve_approval_consumption(
+        host,
+        action,
+        grant,
+        GovernanceDecision(allowed=True),
+        call,
+        context.tool_descriptor or ToolDescriptor(),
+        ToolExecutionRuntime.LOCAL,
+    ))
+    assert error is None
+    assert approved is not None
+    assert approved.approval_consumption_id
+    result = ToolExecutionResult(
+        content="ok",
+        action_id=approved.action_id,
+        status="success",
+    )
+    settled = asyncio.run(settle_approval_consumption(host, result))
+    assert settled["status"] == "consumed"
 
 
 class _Principal:

@@ -144,6 +144,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     cost_ledger: Optional[object] = None
     task_cost_ledger: Optional[object] = None
     approval_case_store: Optional[object] = None
+    approval_consumption_store: Optional[object] = None
 
     def __init__(
         self,
@@ -187,6 +188,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             Callable[[str, str, str, str], bool]
         ] = None,
         approval_case_store: Optional[object] = None,
+        approval_consumption_store: Optional[object] = None,
     ) -> None:
         self._turn = as_turn_control(loop)
         self.subagents = subagents
@@ -261,6 +263,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.sandbox_binding = sandbox_binding
         self.approval_resolver = approval_resolver
         self.approval_case_store = approval_case_store
+        self.approval_consumption_store = approval_consumption_store
         self.user_input_resolver = user_input_resolver
         self.control_ports: RuntimeControlPorts = (
             build_runtime_control_ports(self))
