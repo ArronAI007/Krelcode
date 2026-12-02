@@ -91,8 +91,11 @@ from .team import (
     TeamMessageKind,
     TeamState,
     TeamStatus,
+    TeamTopology,
+    TeamTopologyDecision,
     TeamWorkItem,
     TeamWorkItemStatus,
+    TopologySelectionContext,
 )
 from .checkpoint import (
     CheckpointDecision,
@@ -1112,8 +1115,11 @@ __all__ = [
     "TeamMessageKind",
     "TeamState",
     "TeamStatus",
+    "TeamTopology",
+    "TeamTopologyDecision",
     "TeamWorkItem",
     "TeamWorkItemStatus",
+    "TopologySelectionContext",
     "model_message_payload",
     "model_request_digest",
     "tool_descriptor_digest",

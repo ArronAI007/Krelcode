@@ -37,6 +37,116 @@ class TeamStatus(str, Enum):
     FAILED = "failed"
 
 
+class TeamTopology(str, Enum):
+    SUPERVISOR_WORKER = "supervisor_worker"
+    PEER = "peer"
+    HIERARCHICAL = "hierarchical"
+
+
+@dataclass(frozen=True)
+class TopologySelectionContext:
+    shared_write_workspace: bool = True
+    all_read_only: bool = False
+    independent_worktrees: bool = False
+    stable_subteam_count: int = 0
+    independent_acceptance_boundaries: int = 0
+    arbitration_available: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "shared_write_workspace", "all_read_only",
+            "independent_worktrees", "arbitration_available",
+        ):
+            object.__setattr__(
+                self, name, bool(getattr(self, name)))
+        object.__setattr__(
+            self, "stable_subteam_count",
+            max(0, int(self.stable_subteam_count)))
+        object.__setattr__(
+            self, "independent_acceptance_boundaries",
+            max(0, int(self.independent_acceptance_boundaries)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    @classmethod
+    def from_work_items(
+        cls,
+        work_items: Sequence[TeamWorkItem],
+        *,
+        stable_subteam_count: int = 0,
+        independent_acceptance_boundaries: int = 0,
+        arbitration_available: bool = False,
+    ) -> "TopologySelectionContext":
+        access = [
+            str(item.metadata.get("workspace_access") or "")
+            for item in work_items
+        ]
+        all_read_only = bool(access) and all(
+            value in {"read", "read_only"} for value in access)
+        independent = bool(work_items) and all(
+            str(item.metadata.get("workspace_isolation") or "")
+            in {"independent_worktree", "worktree"}
+            for item in work_items
+        )
+        shared_write = any(
+            value in {"write", "read_write"} for value in access
+        ) and not independent
+        return cls(
+            shared_write_workspace=shared_write,
+            all_read_only=all_read_only,
+            independent_worktrees=independent,
+            stable_subteam_count=stable_subteam_count,
+            independent_acceptance_boundaries=(
+                independent_acceptance_boundaries),
+            arbitration_available=arbitration_available,
+            metadata={
+                "derived_from_work_items": [
+                    item.work_item_id for item in work_items
+                ],
+            },
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "shared_write_workspace": self.shared_write_workspace,
+            "all_read_only": self.all_read_only,
+            "independent_worktrees": self.independent_worktrees,
+            "stable_subteam_count": self.stable_subteam_count,
+            "independent_acceptance_boundaries": (
+                self.independent_acceptance_boundaries),
+            "arbitration_available": self.arbitration_available,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class TeamTopologyDecision:
+    topology: TeamTopology | str
+    reasons: tuple[str, ...]
+    coordination_cost: str = "medium"
+    context: TopologySelectionContext = field(
+        default_factory=TopologySelectionContext)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "topology", TeamTopology(self.topology))
+        object.__setattr__(self, "reasons", _strings(self.reasons))
+        object.__setattr__(
+            self,
+            "coordination_cost",
+            str(self.coordination_cost or "medium").strip(),
+        )
+        if not self.reasons:
+            raise ValueError("TeamTopologyDecision 缺少选择理由")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "topology": TeamTopology(self.topology).value,
+            "reasons": list(self.reasons),
+            "coordination_cost": self.coordination_cost,
+            "context": self.context.to_dict(),
+        }
+
+
 class TeamMemberKind(str, Enum):
     LOCAL = "local"
     REMOTE = "remote"
@@ -1011,8 +1121,12 @@ class TeamManifest:
     team_id: str
     objective: str
     members: tuple[TeamMember, ...]
+    topology: TeamTopology | str = TeamTopology.SUPERVISOR_WORKER
     owner_member_id: str = ""
     final_approver: str = ""
+    arbitration_member_id: str = ""
+    parent_team_id: str = ""
+    subteam_ids: tuple[str, ...] = ()
     acceptance_criteria: tuple[str, ...] = ()
     required_evidence: tuple[str, ...] = ()
     constraints: tuple[str, ...] = ()
@@ -1024,6 +1138,7 @@ class TeamManifest:
     def __post_init__(self) -> None:
         for name in (
             "team_id", "objective", "owner_member_id", "final_approver",
+            "arbitration_member_id", "parent_team_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -1036,6 +1151,8 @@ class TeamManifest:
         if len(member_ids) != len(set(member_ids)):
             raise ValueError("TeamManifest 成员 ID 必须唯一")
         object.__setattr__(self, "members", members)
+        object.__setattr__(self, "topology", TeamTopology(self.topology))
+        object.__setattr__(self, "subteam_ids", _strings(self.subteam_ids))
         for name in (
             "acceptance_criteria", "required_evidence", "constraints",
             "stop_conditions",
@@ -1048,6 +1165,8 @@ class TeamManifest:
             self, "created_at", max(0.0, float(self.created_at)))
         if self.owner_member_id and self.owner_member_id not in member_ids:
             raise ValueError("Team owner 不在成员列表中")
+        if self.team_id in self.subteam_ids:
+            raise ValueError("Team 不能把自己声明为子 Team")
 
     @property
     def digest(self) -> str:
@@ -1085,8 +1204,12 @@ class TeamManifest:
             "team_id": self.team_id,
             "objective": self.objective,
             "members": [item.to_dict() for item in self.members],
+            "topology": TeamTopology(self.topology).value,
             "owner_member_id": self.owner_member_id,
             "final_approver": self.final_approver,
+            "arbitration_member_id": self.arbitration_member_id,
+            "parent_team_id": self.parent_team_id,
+            "subteam_ids": list(self.subteam_ids),
             "acceptance_criteria": list(self.acceptance_criteria),
             "required_evidence": list(self.required_evidence),
             "constraints": list(self.constraints),
@@ -1111,8 +1234,13 @@ class TeamManifest:
                     members_raw if isinstance(members_raw, list) else ())
                 if isinstance(item, Mapping)
             ),
+            topology=str(raw.get("topology") or "supervisor_worker"),
             owner_member_id=str(raw.get("owner_member_id") or ""),
             final_approver=str(raw.get("final_approver") or ""),
+            arbitration_member_id=str(
+                raw.get("arbitration_member_id") or ""),
+            parent_team_id=str(raw.get("parent_team_id") or ""),
+            subteam_ids=_strings(raw.get("subteam_ids")),
             acceptance_criteria=_strings(
                 raw.get("acceptance_criteria")),
             required_evidence=_strings(raw.get("required_evidence")),
@@ -1373,6 +1501,9 @@ __all__ = [
     "TeamMessageKind",
     "TeamState",
     "TeamStatus",
+    "TeamTopology",
+    "TeamTopologyDecision",
     "TeamWorkItem",
     "TeamWorkItemStatus",
+    "TopologySelectionContext",
 ]

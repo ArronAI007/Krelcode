@@ -17,6 +17,35 @@ The manifest is persisted with `TeamState` in `LocalTeamStore`. A restarted
 process can therefore recover membership and responsibility without replaying
 the conversation that originally formed the team.
 
+## Topology selection
+
+`TeamTopologyPolicy` derives topology from work properties instead of letting a
+model choose a preferred hierarchy:
+
+| Condition | Selected topology |
+|---|---|
+| shared write Workspace or unsafe coordination | `supervisor_worker` |
+| no shared writes and all read-only | `peer` if an arbiter exists |
+| independent Worktrees | `peer` if an arbiter exists |
+| at least two stable subteams with independent acceptance | `hierarchical` |
+
+The policy records its reasons and coordination cost in the TeamManifest
+metadata. The three values are alternatives, not levels: no task is “upgraded”
+from supervisor to peer or hierarchical.
+
+Topology-specific rules:
+
+- Supervisor-Worker: the team owner/Coordinator aggregates findings and final
+  work;
+- Peer: creation requires an arbitration member or final approver; peer
+  conflicts are owned/escalated to that arbiter;
+- Hierarchical: parent completion waits for every declared child Team to reach
+  `completed` and carry explicit acceptance.
+
+`TeamTopologyPolicy.validate()` rejects peer topology without arbitration,
+peer topology over a shared write Workspace, and hierarchical topology without
+multiple declared subteams.
+
 ## Capability dispatch
 
 `TeamCoordinator.dispatch_ready()`:

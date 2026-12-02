@@ -25,6 +25,7 @@ from .team_coordinator import (
     TeamSubmissionFactoryPort,
     TemplateTeamSubmissionFactory,
 )
+from .team_topology import TeamTopologyPolicy
 from .team_adapters import (
     CodingAgentMemberAdapter,
     FrameworkAgentMemberAdapter,
@@ -95,6 +96,7 @@ __all__ = [
     "NoEligibleTeamMember",
     "MemberPreflightResult",
     "TeamCoordinator",
+    "TeamTopologyPolicy",
     "TeamMessageTransportPort",
     "TeamRuntimeSubmission",
     "TeamSubmissionFactoryPort",

@@ -33,10 +33,13 @@ from ...contracts.team import (
     TeamState,
     TeamStatus,
     TeamMemberRuntimeBinding,
+    TeamTopology,
     TeamWorkItem,
     TeamWorkItemStatus,
+    TopologySelectionContext,
 )
 from ...storage.team_store import LocalTeamStore
+from .team_topology import TeamTopologyPolicy
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,7 @@ class TeamCoordinator:
         *,
         adapter_registry: TeamMemberAdapterRegistryPort | None = None,
         binding_stale_after_seconds: float = 300.0,
+        topology_policy: TeamTopologyPolicy | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
@@ -109,17 +113,53 @@ class TeamCoordinator:
         self.adapter_registry = adapter_registry
         self.binding_stale_after_seconds = max(
             1.0, float(binding_stale_after_seconds))
+        self.topology_policy = topology_policy or TeamTopologyPolicy()
 
     def create_team(
         self,
         manifest: TeamManifest,
         work_items: Sequence[TeamWorkItem],
+        *,
+        topology_context: TopologySelectionContext | None = None,
     ) -> TeamState:
         existing = self.store.get(manifest.team_id)
         if existing is not None:
             if existing.manifest.digest != manifest.digest:
                 raise ValueError("TeamManifest 已存在且内容不同")
             return existing
+        context = topology_context or TopologySelectionContext.from_work_items(
+            work_items,
+            stable_subteam_count=len(manifest.subteam_ids),
+            independent_acceptance_boundaries=(
+                len(manifest.subteam_ids)
+                if len(manifest.subteam_ids) >= 2 else 0),
+            arbitration_available=bool(
+                manifest.arbitration_member_id
+                or manifest.final_approver),
+        )
+        decision = self.topology_policy.select(context)
+        manifest = replace(
+            manifest,
+            topology=decision.topology,
+            metadata={
+                **dict(manifest.metadata),
+                "topology_decision": decision.to_dict(),
+            },
+        )
+        topology_errors = self.topology_policy.validate(manifest, decision)
+        if topology_errors:
+            raise ValueError(
+                "Team topology 不可用: " + ", ".join(topology_errors))
+        if manifest.parent_team_id:
+            parent = self.store.get(manifest.parent_team_id)
+            if parent is None:
+                raise ValueError("Hierarchical parent Team 不存在")
+            if manifest.team_id not in parent.manifest.subteam_ids:
+                raise ValueError("Parent Team 未声明该 subteam_id")
+            if TeamTopology(parent.manifest.topology) is not (
+                TeamTopology.HIERARCHICAL
+            ):
+                raise ValueError("Parent Team 不是 hierarchical topology")
         state = TeamState(
             manifest=manifest,
             work_items=tuple(work_items),
@@ -138,6 +178,9 @@ class TeamCoordinator:
         if state is None:
             raise KeyError(f"未知 Team: {team_id}")
         return state
+
+    def topology(self, team_id: str) -> TeamTopology:
+        return TeamTopology(self.state(team_id).manifest.topology)
 
     def register_adapter_manifest(
         self,
@@ -608,14 +651,23 @@ class TeamCoordinator:
         state = self.store.mutate(
             team_id, lambda value: value.add_finding(finding))
         if finding.blocks_completion:
+            topology = TeamTopology(state.manifest.topology)
+            conflict_owner = (
+                state.manifest.arbitration_member_id
+                if topology is TeamTopology.PEER
+                else state.manifest.owner_member_id
+            )
             conflict = TeamConflict(
                 conflict_id="",
                 statement=f"Blocking finding: {finding.claim}",
                 work_item_ids=(finding.work_item_id,),
                 finding_ids=(finding.finding_id,),
                 severity=finding.severity,
-                owner_member_id=state.manifest.owner_member_id,
-                escalation_target=state.manifest.final_approver,
+                owner_member_id=conflict_owner,
+                escalation_target=(
+                    state.manifest.final_approver
+                    or state.manifest.arbitration_member_id
+                ),
             )
             state = self.store.mutate(
                 team_id,
@@ -641,6 +693,18 @@ class TeamCoordinator:
         team_id: str,
         conflict: TeamConflict,
     ) -> TeamState:
+        state = self.state(team_id)
+        if TeamTopology(state.manifest.topology) is TeamTopology.PEER:
+            conflict = replace(
+                conflict,
+                owner_member_id=(
+                    conflict.owner_member_id
+                    or state.manifest.arbitration_member_id),
+                escalation_target=(
+                    conflict.escalation_target
+                    or state.manifest.arbitration_member_id
+                    or state.manifest.final_approver),
+            )
         return self.store.mutate(
             team_id,
             lambda value: self._append_message(
@@ -753,6 +817,16 @@ class TeamCoordinator:
             blockers.append("open_conflicts")
         if findings:
             blockers.append("blocking_findings")
+        if TeamTopology(state.manifest.topology) is TeamTopology.HIERARCHICAL:
+            for subteam_id in state.manifest.subteam_ids:
+                child = self.store.get(subteam_id)
+                if child is None:
+                    blockers.append(f"subteam_missing:{subteam_id}")
+                elif child.status is not TeamStatus.COMPLETED:
+                    blockers.append(f"subteam_incomplete:{subteam_id}")
+                elif not child.accepted_by:
+                    blockers.append(
+                        f"subteam_acceptance_missing:{subteam_id}")
         if requires_acceptance and not state.accepted_by:
             blockers.append("team_acceptance_missing")
         return TeamCompletionProjection(
