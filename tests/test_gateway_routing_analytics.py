@@ -340,3 +340,54 @@ def test_gateway_records_outcome_through_metrics_port() -> None:
     gateway.record_outcome(outcome)
 
     assert metrics.outcomes == [outcome]
+
+
+def test_trace_only_records_are_diagnostic_not_task_metrics() -> None:
+    metrics = InMemoryGatewayMetrics()
+    metrics.record_attempt(GatewayAttemptMetrics(
+        correlation=GatewayCorrelation(
+            request_id="trace-only-request",
+            trace_id="shared-trace",
+        ),
+        request_reservation_id="request-reservation",
+        attempt_id="trace-only-attempt",
+        attempt_index=0,
+        requested_model="coding-default",
+        provider="primary",
+        model="primary-model",
+        adapter_version="adapter-v1",
+        usage_source="provider",
+        outcome="completed",
+        started_at=1.0,
+        finished_at=2.0,
+        actual_cost_usd=0.5,
+    ))
+    metrics.record_stream(GatewayStreamMetrics(
+        correlation=GatewayCorrelation(
+            request_id="trace-only-stream",
+            trace_id="shared-trace",
+        ),
+        provider="primary",
+        model="primary-model",
+        outcome="completed",
+        started_at=1.0,
+        finished_at=2.0,
+    ))
+    metrics.record_outcome(BusinessOutcome(
+        trace_id="shared-trace",
+        task_id="",
+        status=OutcomeStatus.SUCCESS,
+        source=OutcomeSource.CI,
+        user_feedback=UserFeedback(accepted=True),
+    ))
+
+    report = metrics.routing_analytics()
+
+    assert report.tasks_with_gateway_attempts == 0
+    assert report.tasks_with_outcomes == 0
+    assert report.accepted_tasks == 0
+    assert report.cost_per_accepted_task_usd is None
+    assert report.metadata["task_join"] == "authoritative_task_id_only"
+    assert report.metadata["trace_only_attempts_diagnostic"] == 1
+    assert report.metadata["trace_only_outcomes_diagnostic"] == 1
+    assert report.metadata["trace_only_stream_records_diagnostic"] == 1

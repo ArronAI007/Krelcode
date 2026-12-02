@@ -24,8 +24,13 @@ def build_routing_analytics(
     outcomes: Sequence[BusinessOutcome],
 ) -> GatewayRoutingAnalytics:
     outcomes_by_task: dict[str, list[BusinessOutcome]] = defaultdict(list)
+    trace_only_outcomes = 0
     for outcome in outcomes:
-        outcomes_by_task[_outcome_task_key(outcome)].append(outcome)
+        task_id = _outcome_task_key(outcome)
+        if task_id:
+            outcomes_by_task[task_id].append(outcome)
+        elif outcome.trace_id:
+            trace_only_outcomes += 1
     latest = {
         task_id: max(items, key=lambda item: (
             item.recorded_at, item.outcome_id))
@@ -53,12 +58,15 @@ def build_routing_analytics(
 
     attempts_by_task: dict[str, list[GatewayAttemptMetrics]] = defaultdict(list)
     unlinked_attempts = 0
+    trace_only_attempts = 0
     for attempt in attempts:
         task_id = _attempt_task_key(attempt)
         if task_id:
             attempts_by_task[task_id].append(attempt)
         else:
             unlinked_attempts += 1
+            if attempt.correlation.trace_id:
+                trace_only_attempts += 1
 
     model_switch_tasks = sum(
         1 for items in attempts_by_task.values()
@@ -83,6 +91,10 @@ def build_routing_analytics(
         _record_task_key(item) for item in fallback_requests
         if _record_task_key(item)
     }
+    trace_only_records = sum(
+        1 for item in records
+        if not item.correlation.task_id and item.correlation.trace_id
+    )
     fallback_accepted = len(fallback_task_ids & accepted_tasks)
 
     total_cost = sum(item.actual_cost_usd for item in attempts)
@@ -119,7 +131,7 @@ def build_routing_analytics(
         cache_modes=cache_modes,
         metadata={
             "scope": "gateway_model_attempts",
-            "task_join": "task_id_or_trace_id",
+            "task_join": "authoritative_task_id_only",
             "accepted_definition": (
                 "latest BusinessOutcome is success and explicit user "
                 "feedback, when present, is accepted"
@@ -133,6 +145,10 @@ def build_routing_analytics(
             ),
             "linked_attempts": len(attempts) - unlinked_attempts,
             "unlinked_attempts": unlinked_attempts,
+            "trace_only_attempts_diagnostic": trace_only_attempts,
+            "trace_only_outcomes_diagnostic": trace_only_outcomes,
+            "trace_only_stream_records_diagnostic": trace_only_records,
+            "trace_fallback_used": False,
             "attempt_tasks_without_outcomes": len(
                 set(attempts_by_task) - set(latest)),
             "outcome_tasks_without_attempts": len(
@@ -261,27 +277,19 @@ def _accepted(outcome: BusinessOutcome) -> bool:
 
 
 def _attempt_task_key(attempt: GatewayAttemptMetrics) -> str:
-    task = (
-        attempt.correlation.task_id
-        or attempt.correlation.trace_id
-        or ""
-    )
+    task = attempt.correlation.task_id
     tenant = attempt.correlation.tenant_id or "local"
     return f"{tenant}\0{task}" if task else ""
 
 
 def _record_task_key(record: GatewayStreamMetrics) -> str:
-    task = (
-        record.correlation.task_id
-        or record.correlation.trace_id
-        or ""
-    )
+    task = record.correlation.task_id
     tenant = record.correlation.tenant_id or "local"
     return f"{tenant}\0{task}" if task else ""
 
 
 def _outcome_task_key(outcome: BusinessOutcome) -> str:
-    task = outcome.task_id or outcome.trace_id
+    task = outcome.task_id
     tenant = outcome.tenant_id or "local"
     return f"{tenant}\0{task}" if task else ""
 

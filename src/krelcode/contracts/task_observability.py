@@ -1,0 +1,253 @@
+"""Read-only Task execution and cost projections across Gateway and Runtime."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from types import MappingProxyType
+from typing import Mapping
+
+from .gateway import GatewayCorrelation
+from .runtime import RuntimeTaskState
+
+
+@dataclass(frozen=True)
+class TaskRuntimeObservation:
+    correlation: GatewayCorrelation
+    state: RuntimeTaskState
+    events: tuple[Mapping[str, object], ...] = ()
+    observed_at: float = 0.0
+
+    def __post_init__(self) -> None:
+        task_id = str(self.correlation.task_id or "").strip()
+        if not task_id:
+            raise ValueError(
+                "TaskRuntimeObservation 需要权威 task_id")
+        if task_id != str(self.state.task_id or "").strip():
+            raise ValueError(
+                "TaskRuntimeObservation correlation/state task_id 不一致")
+        object.__setattr__(
+            self,
+            "events",
+            tuple(
+                MappingProxyType(dict(item)) for item in self.events
+                if isinstance(item, Mapping)
+            ),
+        )
+        object.__setattr__(
+            self, "observed_at", max(0.0, float(self.observed_at)))
+
+
+@dataclass(frozen=True)
+class TaskRuntimeMetrics:
+    tasks_linked: int = 0
+    active_tasks: int = 0
+    queued_tasks: int = 0
+    waiting_tasks: int = 0
+    paused_tasks: int = 0
+    retrying_tasks: int = 0
+    completed_tasks: int = 0
+    failed_tasks: int = 0
+    active_leases: int = 0
+    expired_leases: int = 0
+    recovering_tasks: int = 0
+    tasks_with_retries: int = 0
+    total_attempts: int = 0
+    waiting_transitions: int = 0
+    retry_transitions: int = 0
+    loop_phase_events: int = 0
+    tool_calls_started: int = 0
+    run_starts: int = 0
+    long_waiting_tasks: int = 0
+    current_wait_seconds_total: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "tasks_linked",
+            "active_tasks",
+            "queued_tasks",
+            "waiting_tasks",
+            "paused_tasks",
+            "retrying_tasks",
+            "completed_tasks",
+            "failed_tasks",
+            "active_leases",
+            "expired_leases",
+            "recovering_tasks",
+            "tasks_with_retries",
+            "total_attempts",
+            "waiting_transitions",
+            "retry_transitions",
+            "loop_phase_events",
+            "tool_calls_started",
+            "run_starts",
+            "long_waiting_tasks",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        object.__setattr__(
+            self,
+            "current_wait_seconds_total",
+            max(0.0, float(self.current_wait_seconds_total)),
+        )
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "tasks_linked": self.tasks_linked,
+            "active_tasks": self.active_tasks,
+            "queued_tasks": self.queued_tasks,
+            "waiting_tasks": self.waiting_tasks,
+            "paused_tasks": self.paused_tasks,
+            "retrying_tasks": self.retrying_tasks,
+            "completed_tasks": self.completed_tasks,
+            "failed_tasks": self.failed_tasks,
+            "active_leases": self.active_leases,
+            "expired_leases": self.expired_leases,
+            "recovering_tasks": self.recovering_tasks,
+            "tasks_with_retries": self.tasks_with_retries,
+            "total_attempts": self.total_attempts,
+            "waiting_transitions": self.waiting_transitions,
+            "retry_transitions": self.retry_transitions,
+            "loop_phase_events": self.loop_phase_events,
+            "tool_calls_started": self.tool_calls_started,
+            "run_starts": self.run_starts,
+            "long_waiting_tasks": self.long_waiting_tasks,
+            "current_wait_seconds_total": self.current_wait_seconds_total,
+            "metadata": dict(self.metadata),
+        }
+
+
+class TaskCostComponent(str, Enum):
+    MODEL = "model"
+    MCP = "mcp"
+    TOOL = "tool"
+    ENVIRONMENT = "environment"
+
+
+@dataclass(frozen=True)
+class TaskCostEntry:
+    task_id: str
+    component: TaskCostComponent | str
+    source_id: str
+    cost_usd: float = 0.0
+    usage_known: bool = True
+    occurred_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "task_id", str(self.task_id or "").strip())
+        if not self.task_id:
+            raise ValueError("TaskCostEntry.task_id 不能为空")
+        object.__setattr__(
+            self, "component", TaskCostComponent(self.component))
+        object.__setattr__(
+            self, "source_id", str(self.source_id or "").strip())
+        object.__setattr__(
+            self, "cost_usd", max(0.0, float(self.cost_usd)))
+        object.__setattr__(
+            self, "usage_known", bool(self.usage_known))
+        object.__setattr__(
+            self, "occurred_at", max(0.0, float(self.occurred_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_id": self.task_id,
+            "component": TaskCostComponent(self.component).value,
+            "source_id": self.source_id,
+            "cost_usd": self.cost_usd,
+            "usage_known": self.usage_known,
+            "occurred_at": self.occurred_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class TaskCostReport:
+    task_id: str
+    model_cost_usd: float = 0.0
+    mcp_cost_usd: float = 0.0
+    tool_cost_usd: float = 0.0
+    environment_cost_usd: float = 0.0
+    total_known_cost_usd: float = 0.0
+    complete: bool = False
+    covered_components: tuple[TaskCostComponent, ...] = ()
+    unknown_components: tuple[TaskCostComponent, ...] = ()
+    unknown_sources: tuple[str, ...] = ()
+    entries: tuple[TaskCostEntry, ...] = ()
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "task_id", str(self.task_id or "").strip())
+        if not self.task_id:
+            raise ValueError("TaskCostReport.task_id 不能为空")
+        for name in (
+            "model_cost_usd",
+            "mcp_cost_usd",
+            "tool_cost_usd",
+            "environment_cost_usd",
+            "total_known_cost_usd",
+        ):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(self, "complete", bool(self.complete))
+        object.__setattr__(
+            self,
+            "covered_components",
+            tuple(TaskCostComponent(item)
+                  for item in self.covered_components),
+        )
+        object.__setattr__(
+            self,
+            "unknown_components",
+            tuple(TaskCostComponent(item)
+                  for item in self.unknown_components),
+        )
+        object.__setattr__(
+            self,
+            "unknown_sources",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.unknown_sources
+                if str(item).strip()
+            )),
+        )
+        object.__setattr__(self, "entries", tuple(self.entries))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_id": self.task_id,
+            "model_cost_usd": self.model_cost_usd,
+            "mcp_cost_usd": self.mcp_cost_usd,
+            "tool_cost_usd": self.tool_cost_usd,
+            "environment_cost_usd": self.environment_cost_usd,
+            "total_known_cost_usd": self.total_known_cost_usd,
+            "complete": self.complete,
+            "covered_components": [
+                TaskCostComponent(item).value
+                for item in self.covered_components
+            ],
+            "unknown_components": [
+                TaskCostComponent(item).value
+                for item in self.unknown_components
+            ],
+            "unknown_sources": list(self.unknown_sources),
+            "entries": [item.to_dict() for item in self.entries],
+            "metadata": dict(self.metadata),
+        }
+
+
+__all__ = [
+    "TaskCostComponent",
+    "TaskCostEntry",
+    "TaskCostReport",
+    "TaskRuntimeMetrics",
+    "TaskRuntimeObservation",
+]

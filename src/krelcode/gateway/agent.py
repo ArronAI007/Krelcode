@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from collections.abc import Set
 from typing import Mapping, Optional, Sequence
@@ -20,6 +20,7 @@ from krelcode.contracts.gateway import (
     GatewayDependencyMode,
     GatewayAuditPort,
     GatewayDecision,
+    GatewayCorrelation,
     GatewayLayer,
     TenantQuotaPort,
 )
@@ -33,8 +34,13 @@ from krelcode.contracts.runtime import (
     RuntimeTaskState,
     RuntimeSandboxBinding,
 )
+from krelcode.contracts.task_observability import (
+    TaskRuntimeMetrics,
+    TaskRuntimeObservation,
+)
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .quota import normalize_quota_decision
+from .runtime_metrics import build_task_runtime_metrics
 
 
 class AgentGatewayError(RuntimeError):
@@ -161,6 +167,7 @@ class AgentGateway(AgentGatewayPort):
         self.harness_release = harness_release or HarnessReleaseIdentity()
         self.retry_policy = retry_policy or RuntimeRetryPolicy()
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
+        self._task_correlations: dict[str, GatewayCorrelation] = {}
 
     async def submit(
         self,
@@ -363,6 +370,12 @@ class AgentGateway(AgentGatewayPort):
             executor.release()
             raise
         task_id = handle.task_id
+        self.register_task_correlation(
+            replace(request.context, turn_id=turn_id).correlation(
+                task_id=task_id,
+                agent_id=route.agent_definition,
+            )
+        )
         self._audit(
             request,
             "agent.submit",
@@ -389,6 +402,57 @@ class AgentGateway(AgentGatewayPort):
 
     def inspect(self, task_id: str) -> RuntimeTaskState:
         return self.runtime.inspect(task_id)
+
+    def register_task_correlation(
+        self,
+        correlation: GatewayCorrelation,
+    ) -> None:
+        task_id = str(correlation.task_id or "").strip()
+        if not task_id:
+            raise ValueError(
+                "Gateway task correlation 需要权威 task_id")
+        self._task_correlations[task_id] = correlation
+
+    def runtime_metrics(
+        self,
+        *,
+        now: float | None = None,
+        long_waiting_seconds: float = 300.0,
+        event_limit: int = 1_000,
+    ) -> TaskRuntimeMetrics:
+        observations: list[TaskRuntimeObservation] = []
+        event_window_limited_tasks = 0
+        for task_id, correlation in sorted(self._task_correlations.items()):
+            try:
+                state = self.runtime.inspect(task_id)
+            except KeyError:
+                continue
+            events: Sequence[Mapping[str, object]] = ()
+            reader = getattr(self.runtime, "read_events", None)
+            if callable(reader):
+                events = reader(
+                    task_id,
+                    after_sequence=0,
+                    limit=max(1, int(event_limit)),
+                )
+                if len(events) >= max(1, int(event_limit)):
+                    event_window_limited_tasks += 1
+            observations.append(TaskRuntimeObservation(
+                correlation=correlation,
+                state=state,
+                events=tuple(events),
+                observed_at=time.time() if now is None else float(now),
+            ))
+        metrics = build_task_runtime_metrics(
+            observations,
+            now=now,
+            long_waiting_seconds=long_waiting_seconds,
+        )
+        return replace(metrics, metadata={
+            **dict(metrics.metadata),
+            "event_window_limited_tasks": event_window_limited_tasks,
+            "event_window_limit": max(1, int(event_limit)),
+        })
 
     async def cancel(self, task_id: str) -> bool:
         return await self.runtime.cancel(task_id)

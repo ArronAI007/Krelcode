@@ -342,6 +342,13 @@ from .mcp_bridge import (
     MCPBridgeSessionMode,
     MCPBridgeSupportStatus,
 )
+from .task_observability import (
+    TaskCostComponent,
+    TaskCostEntry,
+    TaskCostReport,
+    TaskRuntimeMetrics,
+    TaskRuntimeObservation,
+)
 from .governance import (
     AuditCorrelation,
     ControlPlanePort,
@@ -867,6 +874,11 @@ __all__ = [
     "MCPBridgePolicy",
     "MCPBridgeSessionMode",
     "MCPBridgeSupportStatus",
+    "TaskCostComponent",
+    "TaskCostEntry",
+    "TaskCostReport",
+    "TaskRuntimeMetrics",
+    "TaskRuntimeObservation",
     "MCPProtocolContext",
     "MCPProtocolGeneration",
     "aggregate_health_status",
