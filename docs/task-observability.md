@@ -27,6 +27,39 @@ checkpoints, recovery decisions, side effects and final status.
 `runtime_metrics(event_limit=...)` reports tasks whose event window reached
 the requested limit, so truncated event scans remain visible.
 
+## Recovery action projection
+
+Task state, attachments and AG-UI recovery snapshots expose one stable
+`recovery_action` projection. Its action is one of:
+
+- `reuse_completed`: committed work must be reused;
+- `wait`: a durable wait, storage outage or budget gate must clear first;
+- `resume`: an interrupted or paused Task can resume from its checkpoint;
+- `start_unexecuted`: an effect is known not to have run and may start;
+- `verify_external_state`: external submission is uncertain and the
+  authoritative object must be queried before replay;
+- `request_user`: no safe automatic action is available;
+- `compensate`, `fail` or `cancelled` for terminal/manual cases.
+
+The projection includes per-effect decisions. A pending or unknown effect with
+a stable external system, object ID and query is verifiable. The same effect
+without those facts fails closed to `request_user`.
+
+## Task, Session, Connection and Process
+
+These are separate lifetimes:
+
+- A Task has stable identity and durable Runtime state.
+- A Session supplies conversation ownership and context.
+- A Connection only observes Task events from a cursor.
+- A Process executes one assigned lease and may exit.
+
+Reconnecting with the same Session uses the Task ID and event cursor directly.
+Continuing the same Task from another Session requires an explicit, authorized
+`TaskSessionBinding`. `LocalTaskSessionBindingStore` persists that binding under
+the Runtime state directory and verifies task, Session, principal, tenant,
+checkpoint, Workspace and Environment scope.
+
 ## Task cost report
 
 `build_task_cost_report()` produces a read-only report covering:
@@ -70,10 +103,11 @@ zero.
 
 ## Deferred work
 
-`TaskSessionLink` is not implemented because current Krelcode execution does
-not yet require one Task to resume across multiple Sessions.
-
 Persistent quota reservations and routing affinity are not implemented
 because the current deployment mode is a single in-process Gateway. They
 should be added only when a multi-instance Gateway deployment requires shared
 admission or affinity state.
+
+The local Task/Session binding file coordinates one host. A multi-host
+deployment must provide a shared implementation with the same authorization
+and compare-and-swap guarantees.

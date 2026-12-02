@@ -67,6 +67,7 @@ from .task_lifecycle import (
     TaskResultLocation,
     TaskSideEffectRecord,
 )
+from .recovery_actions import TaskRecoveryProjection, project_task_recovery
 
 if TYPE_CHECKING:
     from .agent import AgentContract
@@ -633,6 +634,16 @@ class RuntimeTaskState:
             self, "heartbeat_at", max(0.0, float(self.heartbeat_at)))
         object.__setattr__(
             self, "reset_generation", max(0, int(self.reset_generation)))
+
+    @property
+    def recovery_action(self) -> TaskRecoveryProjection:
+        return project_task_recovery(
+            task_id=self.task_id,
+            status=self.status.value,
+            side_effects=self.side_effects,
+            recovery_decision=self.recovery_decision,
+            wait_kind=self.wait_kind,
+        )
 
 
 @dataclass(frozen=True)

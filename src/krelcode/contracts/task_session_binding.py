@@ -96,6 +96,42 @@ class TaskSessionBinding:
             "metadata": dict(self.metadata),
         }
 
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "TaskSessionBinding":
+        workspaces = raw.get("allowed_workspace_ids")
+        environments = raw.get("allowed_environment_ids")
+        metadata = raw.get("metadata")
+        revoked_at = raw.get("revoked_at")
+        return cls(
+            binding_id=str(raw.get("binding_id") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            tenant_id=str(raw.get("tenant_id") or ""),
+            principal_id=str(raw.get("principal_id") or ""),
+            authority_ref=str(raw.get("authority_ref") or ""),
+            authority_verified=bool(
+                raw.get("authority_verified", False)),
+            task_state_digest=str(
+                raw.get("task_state_digest") or ""),
+            checkpoint_id=str(raw.get("checkpoint_id") or ""),
+            allowed_workspace_ids=(
+                tuple(str(item) for item in workspaces)
+                if isinstance(workspaces, (list, tuple)) else ()
+            ),
+            allowed_environment_ids=(
+                tuple(str(item) for item in environments)
+                if isinstance(environments, (list, tuple)) else ()
+            ),
+            bound_at=float(str(raw.get("bound_at") or 0.0)),
+            expires_at=float(str(raw.get("expires_at") or 0.0)),
+            revoked_at=(
+                float(str(revoked_at))
+                if revoked_at is not None else None
+            ),
+            metadata=(
+                dict(metadata) if isinstance(metadata, Mapping) else {}),
+        )
+
 
 @dataclass(frozen=True)
 class TaskSessionBindingDecision:

@@ -45,6 +45,22 @@ the node. The authoritative resource query must resolve the effect first.
 Reusable bindings are content-free: they store digests and references rather
 than node input/output bodies or raw model responses.
 
+## External effect identity
+
+A non-replay-safe external tool can declare these values on
+`ToolSideEffectContract`:
+
+- `authoritative_system`;
+- `authoritative_object_type`;
+- `authoritative_query`;
+- `operation_id_argument`;
+- `operation_id_result_field`.
+
+The operation ID is persisted before submission when supplied in the tool
+arguments. A provider-returned ID can replace it when the call completes.
+Recovery queries that identity before allowing continuation. Missing identity
+or an inconclusive query blocks automatic replay and projects `request_user`.
+
 ## Runtime execution and HITL
 
 Every executable node receives:

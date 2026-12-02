@@ -48,6 +48,9 @@ from ...safety.egress import (
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
+from ...storage.task_session_binding_store import (
+    LocalTaskSessionBindingStore,
+)
 from ...storage.environment_template_store import (
     LocalEnvironmentTemplateRegistry,
 )
@@ -372,6 +375,10 @@ async def build_daemon_agent_runtime(
             approval_broker.resolve_for(request_id, decision) is not None
         ),
         user_input_resolver=_daemon_user_input_resolver(input_broker),
+        task_session_bindings=LocalTaskSessionBindingStore(
+            runtime_state_path.with_name(
+                "task-session-bindings.json"),
+        ),
     )
     agent_gateway = install_agent_gateway(
         loop,

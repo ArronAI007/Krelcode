@@ -324,6 +324,7 @@ class _InlineTaskRuntime:
             continuation=state.continuation,
             side_effects=state.side_effects,
             recovery_decision=state.recovery_decision,
+            recovery_action=state.recovery_action.to_dict(),
         )
 
     def record_result(
@@ -454,6 +455,7 @@ class QueryEngine:
         retry_policy: Optional[RuntimeRetryPolicy] = None,
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
         continuation: Optional[RuntimeContinuationPort] = None,
+        recover_validator: Optional[Callable[..., None]] = None,
     ) -> None:
         self.turn = as_turn_control(loop)
         if queue_size < 1:
@@ -467,6 +469,7 @@ class QueryEngine:
         self.retry_policy = retry_policy or RuntimeRetryPolicy()
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
         self.continuation = continuation
+        self.recover_validator = recover_validator
 
     def start(
         self,
@@ -715,6 +718,12 @@ class QueryEngine:
         session_id: str = "",
     ) -> QuerySession:
         """Recover one interrupted/paused task and journal its new events."""
+        if self.recover_validator is not None:
+            self.recover_validator(
+                task_id=task_id,
+                session_id=session_id,
+                runtime_execution_id="",
+            )
         recovered_call = CallContext(
             call_id=f"call-recover-{uuid.uuid4().hex[:16]}",
             session_id=session_id,

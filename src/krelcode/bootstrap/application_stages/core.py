@@ -92,6 +92,9 @@ from ...safety.egress import (
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
+from ...storage.task_session_binding_store import (
+    LocalTaskSessionBindingStore,
+)
 from ...storage.environment_template_store import (
     LocalEnvironmentTemplateRegistry,
 )
@@ -609,6 +612,10 @@ async def build_core_services(
             loop.dependencies.policy,
             "approval_case_store",
             None,
+        ),
+        task_session_bindings=LocalTaskSessionBindingStore(
+            runtime_state_path.with_name(
+                "task-session-bindings.json"),
         ),
         approval_consumption_store=getattr(
             loop.dependencies.policy,

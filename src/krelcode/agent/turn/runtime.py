@@ -239,6 +239,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             retry_policy=retry_policy,
             sandbox_binding=sandbox_binding,
             continuation=continuation,
+            recover_validator=self._validate_task_session_start,
         )
         self.runtime_identity = runtime_identity or RuntimeIdentity()
         self.environment_runtime = environment_runtime
@@ -831,6 +832,44 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             raise RuntimeError("TaskSessionBinding store 未配置")
         return self.task_session_bindings.bind(binding)
 
+    def task_session_binding(
+        self,
+        task_id: str,
+    ) -> TaskSessionBinding | None:
+        if self.task_session_bindings is None:
+            return None
+        return self.task_session_bindings.for_task(task_id)
+
+    def revoke_task_session(
+        self,
+        binding_id: str,
+        *,
+        actor_id: str,
+        reason: str,
+    ) -> TaskSessionBinding:
+        if self.task_session_bindings is None:
+            raise RuntimeError("TaskSessionBinding store 未配置")
+        return self.task_session_bindings.revoke(
+            binding_id,
+            actor_id=actor_id,
+            reason=reason,
+        )
+
+    def register_side_effect_query(
+        self,
+        system: str,
+        resolver: object,
+    ) -> None:
+        """Register an authoritative query adapter for external effects."""
+        if self.task_runtime is None:
+            raise RuntimeError("Runtime 未配置 task runtime")
+        registry = getattr(
+            self.task_runtime, "authoritative_query", None)
+        register = getattr(registry, "register", None)
+        if not callable(register):
+            raise RuntimeError("Authoritative side-effect query unavailable")
+        register(system, resolver)
+
     async def _record_routing_state_event(self, event: AgentEvent) -> None:
         if self.task_runtime is None or self._query is None:
             return
@@ -1132,8 +1171,20 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             return
         binding = self.task_session_bindings.for_task(task_id)
         if binding is None:
+            get_task = getattr(self.task_runtime, "task", None)
+            task = get_task(task_id) if callable(get_task) else None
+            origin_session_id = str(
+                getattr(task, "origin_session_id", "") or "")
+            requested_session_id = str(session_id or "")
+            if (
+                not origin_session_id
+                or not requested_session_id
+                or requested_session_id == origin_session_id
+            ):
+                return
             raise RuntimeError(
-                f"Task {task_id} 的恢复需要显式 TaskSessionBinding")
+                f"Task {task_id} 跨 Session 继续需要显式 "
+                "TaskSessionBinding")
         identity = self.runtime_identity
         decision = self.task_session_bindings.verify(
             binding_id=binding.binding_id,

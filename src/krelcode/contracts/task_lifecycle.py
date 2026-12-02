@@ -612,7 +612,7 @@ class TaskSideEffectRecord:
     task_id: str
     kind: str
     resource: str
-    status: SideEffectStatus | str = SideEffectStatus.COMMITTED
+    status: SideEffectStatus | str = SideEffectStatus.UNKNOWN
     idempotency_key: str = ""
     attempt_id: str = ""
     request_digest: str = ""
@@ -1116,7 +1116,6 @@ class TaskRecoveryDecision:
             "metadata": dict(self.metadata),
         }
 
-
 @dataclass(frozen=True)
 class TaskAttachment:
     task_id: str
@@ -1127,12 +1126,18 @@ class TaskAttachment:
     continuation: Optional[TaskContinuation] = None
     side_effects: tuple[TaskSideEffectRecord, ...] = ()
     recovery_decision: Optional[TaskRecoveryDecision] = None
+    recovery_action: Optional[Mapping[str, object]] = None
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "task_id", str(self.task_id or ""))
         object.__setattr__(self, "status", str(self.status or ""))
         object.__setattr__(self, "side_effects", tuple(self.side_effects))
+        object.__setattr__(
+            self,
+            "recovery_action",
+            MappingProxyType(dict(self.recovery_action or {})),
+        )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -1152,6 +1157,7 @@ class TaskAttachment:
             "recovery_decision": (
                 self.recovery_decision.to_dict()
                 if self.recovery_decision is not None else None),
+            "recovery_action": dict(self.recovery_action or {}),
             "metadata": dict(self.metadata),
         }
 

@@ -103,6 +103,7 @@ class QuerySession:
             task_id=self.task_id,
             cursor=self.cursor,
             status=self.state.status.value,
+            recovery_action=self.state.recovery_action.to_dict(),
         )
 
     def read_events(

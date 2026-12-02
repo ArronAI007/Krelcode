@@ -732,6 +732,7 @@ def _task_state_dict(state: Any) -> Dict[str, Any]:
         "recovery_decision": (
             state.recovery_decision.to_dict()
             if state.recovery_decision is not None else None),
+        "recovery_action": state.recovery_action.to_dict(),
     }
 
 

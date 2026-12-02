@@ -501,6 +501,7 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
         "recovery_decision": (
             state.recovery_decision.to_dict()
             if state.recovery_decision is not None else None),
+        "recovery_action": state.recovery_action.to_dict(),
         "environment_digest": state.environment_digest,
         "workspace_id": state.workspace_id,
         "workspace_generation": state.workspace_generation,

@@ -185,6 +185,13 @@ export class KrelcodeMessage {
     return Boolean(this.data.is_error ?? false);
   }
 
+  get recoveryAction(): Record<string, unknown> | undefined {
+    const value = this.data.recovery_action;
+    return value && typeof value === "object"
+      ? value as Record<string, unknown>
+      : undefined;
+  }
+
   get<T = unknown>(key: string, fallback?: T): T | unknown | undefined {
     return Object.prototype.hasOwnProperty.call(this.data, key)
       ? this.data[key]

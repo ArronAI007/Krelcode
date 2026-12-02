@@ -576,6 +576,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         decision = await prepare_and_verify_recovery(
             self,
             task_id, task, state, executor)
+        # Authoritative side-effect reconciliation commits new state while
+        # preflight runs. Never overwrite those facts with the preflight input.
+        state = self.inspect(task_id)
         if not decision.allowed:
             state = commit_recovery_continuation(
                 self,
@@ -1066,6 +1069,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         decision = await prepare_and_verify_recovery(
             self,
             task_id, task_spec, state, executor)
+        state = self.inspect(task_id)
         if not decision.allowed:
             state = commit_recovery_continuation(
                 self,

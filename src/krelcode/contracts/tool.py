@@ -366,6 +366,11 @@ class ToolSideEffectContract:
     idempotency_capability: str = "none"
     idempotency_scope: str = ""
     capability_verified_at: float = 0.0
+    authoritative_system: str = ""
+    authoritative_object_type: str = ""
+    authoritative_query: Mapping[str, object] = field(default_factory=dict)
+    operation_id_argument: str = ""
+    operation_id_result_field: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "kind", SideEffectKind(self.kind))
@@ -387,6 +392,19 @@ class ToolSideEffectContract:
             self,
             "capability_verified_at",
             max(0.0, float(self.capability_verified_at)),
+        )
+        for name in (
+            "authoritative_system",
+            "authoritative_object_type",
+            "operation_id_argument",
+            "operation_id_result_field",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self,
+            "authoritative_query",
+            MappingProxyType(dict(self.authoritative_query)),
         )
         object.__setattr__(
             self, "preflight_check", str(self.preflight_check or ""))

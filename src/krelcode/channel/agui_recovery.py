@@ -107,6 +107,7 @@ def _viewer_state(
         "waitKind": str(inspect.get("wait_kind") or ""),
         "waitReason": str(inspect.get("wait_reason") or ""),
         "resumeToken": str(inspect.get("resume_token") or ""),
+        "recoveryAction": inspect.get("recovery_action"),
     }
     if viewer.is_operator:
         state.update({

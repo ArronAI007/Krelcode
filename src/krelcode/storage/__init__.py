@@ -97,6 +97,10 @@ from .workflow_checkpoint_store import (
     LocalWorkflowCheckpointBindingStore,
     WorkflowCheckpointBindingStoreError,
 )
+from .task_session_binding_store import (
+    LocalTaskSessionBindingStore,
+    TaskSessionBindingStoreError,
+)
 from .state_store import (
     LocalTransactionalStateStore,
     LocalStateStore,
@@ -204,6 +208,8 @@ __all__ = [
     "WakeInboxError",
     "LocalWorkflowCheckpointBindingStore",
     "WorkflowCheckpointBindingStoreError",
+    "LocalTaskSessionBindingStore",
+    "TaskSessionBindingStoreError",
     "StateCommitError",
     "StateIntegrityError",
     "StateStoreError",

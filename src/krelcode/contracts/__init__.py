@@ -865,6 +865,13 @@ from .task_lifecycle import (
     classify_task_error,
     evaluate_side_effect_replay,
 )
+from .recovery_actions import (
+    SideEffectRecoveryProjection,
+    TaskRecoveryAction,
+    TaskRecoveryProjection,
+    decide_side_effect_recovery,
+    project_task_recovery,
+)
 from .safety import SandboxPort
 from .service_ports import (
     EnterprisePolicyPort,
@@ -1553,6 +1560,7 @@ __all__ = [
     "SideEffectIdentity",
     "SideEffectIdempotencyCapability",
     "SideEffectReplayDecision",
+    "SideEffectRecoveryProjection",
     "SideEffectStatus",
     "SideEffectSubmissionCertainty",
     "TaskAttachment",
@@ -1569,11 +1577,15 @@ __all__ = [
     "RuntimeStateCommit",
     "EventLogIntegrityResult",
     "TaskRecoveryCheck",
+    "TaskRecoveryAction",
     "TaskRecoveryDecision",
+    "TaskRecoveryProjection",
     "TaskRecoveryVerifierPort",
     "TaskResultLocation",
     "TaskSideEffectRecord",
     "TaskStatusTransition",
+    "decide_side_effect_recovery",
+    "project_task_recovery",
     "StoragePorts",
     "ShellJobManagerPort",
     "ShellJobPagePort",

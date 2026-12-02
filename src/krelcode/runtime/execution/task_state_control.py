@@ -331,6 +331,7 @@ class TaskStateControlMixin:
             continuation=state.continuation,
             side_effects=state.side_effects,
             recovery_decision=state.recovery_decision,
+            recovery_action=state.recovery_action.to_dict(),
             metadata={
                 "parent_task_id": state.parent_task_id,
                 "root_task_id": state.root_task_id,

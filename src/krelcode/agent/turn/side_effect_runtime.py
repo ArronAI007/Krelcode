@@ -528,6 +528,10 @@ def _external_object_fields(
         or result.get("change_id")
         or result.get("ticket_id")
         or result.get("object_id")
+        or _configured_result_value(
+            contract, result, "operation_id_result_field")
+        or _configured_argument_value(
+            contract, values, "operation_id_argument")
         or ""
     )
     resource = _record_effect_resource(tool_call)
@@ -535,15 +539,20 @@ def _external_object_fields(
         resource if kind in {"file_mutation", "external_state"} else "")
     system = str(
         result.get("external_system")
+        or getattr(contract, "authoritative_system", "")
         or metadata_map.get("authoritative_system")
         or ("workspace" if kind == "file_mutation" else kind)
     )
     object_type = str(
         result.get("external_object_type")
+        or getattr(contract, "authoritative_object_type", "")
         or metadata_map.get("authoritative_object_type")
         or ("workspace_file" if kind == "file_mutation" else "")
     )
-    raw_query = metadata_map.get("authoritative_query")
+    raw_query = (
+        getattr(contract, "authoritative_query", None)
+        or metadata_map.get("authoritative_query")
+    )
     query = dict(raw_query) if isinstance(raw_query, Mapping) else {
         "operation": "read",
         "arguments": {},
@@ -562,6 +571,24 @@ def _external_object_fields(
         "system": system,
         "query": query,
     }
+
+
+def _configured_argument_value(
+    contract: object,
+    arguments: Mapping[str, object],
+    attribute: str,
+) -> str:
+    field_name = str(getattr(contract, attribute, "") or "").strip()
+    return str(arguments.get(field_name) or "") if field_name else ""
+
+
+def _configured_result_value(
+    contract: object,
+    result: Mapping[str, object],
+    attribute: str,
+) -> str:
+    field_name = str(getattr(contract, attribute, "") or "").strip()
+    return str(result.get(field_name) or "") if field_name else ""
 
 
 __all__ = ["record_side_effect_event"]
