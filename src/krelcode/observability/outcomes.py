@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
@@ -20,6 +21,10 @@ from ..contracts.outcome import (
     OutcomeSource,
     OutcomeStatus,
 )
+from ..contracts.outcome_authority import (
+    OutcomeAuthorityDenied,
+    OutcomeAuthorityStorePort,
+)
 from ..core.redact import SecretRedactor
 from .models import EventEnvelope
 
@@ -31,15 +36,48 @@ class OutcomeStore:
         *,
         path: Optional[Path] = None,
         redactor: Optional[SecretRedactor] = None,
+        authority_store: OutcomeAuthorityStorePort | None = None,
+        require_authority_for_manual: bool = True,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.path = path or (
             self.workspace_root / ".krelcode" / "outcomes" / "outcomes.jsonl")
         self.redactor = redactor or SecretRedactor()
+        self.authority_store = authority_store
+        self.require_authority_for_manual = bool(
+            require_authority_for_manual or authority_store is not None)
         self._lock = threading.RLock()
 
     def record(self, outcome: BusinessOutcome) -> BusinessOutcome:
         with self._lock:
+            if (
+                outcome.source is OutcomeSource.MANUAL
+                and self.require_authority_for_manual
+            ):
+                if self.authority_store is None:
+                    raise OutcomeAuthorityDenied(
+                        "manual Outcome 需要 authority store")
+                if not outcome.authority_ref:
+                    raise OutcomeAuthorityDenied(
+                        "manual Outcome 缺少 authority_ref")
+                actor = outcome.authority_subject_id
+                if not actor:
+                    raise OutcomeAuthorityDenied(
+                        "manual Outcome 缺少 authority_subject_id")
+                decision = self.authority_store.consume(
+                    outcome.authority_ref,
+                    outcome,
+                    actor_id=actor,
+                )
+                if not decision.allowed or decision.consumption is None:
+                    raise OutcomeAuthorityDenied(
+                        "manual Outcome authority denied: "
+                        + "; ".join(decision.reasons))
+                outcome = replace(
+                    outcome,
+                    authority_decision_id=(
+                        decision.consumption.consumption_id),
+                )
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             payload = outcome.to_dict()
             if self.redactor is not None:

@@ -86,6 +86,12 @@ class BusinessOutcome:
     outcome_id: str = ""
     user_feedback: UserFeedback | None = None
     artifact_ids: tuple[str, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
+    acceptance_result_digest: str = ""
+    verifier_id: str = ""
+    authority_ref: str = ""
+    authority_decision_id: str = ""
+    authority_subject_id: str = ""
     tenant_id: str = ""
     agent_release_id: str = ""
     release_batch_id: str = ""
@@ -120,6 +126,11 @@ class BusinessOutcome:
             "release_assignment_digest",
             "release_assignment_source",
             "model",
+            "acceptance_result_digest",
+            "verifier_id",
+            "authority_ref",
+            "authority_decision_id",
+            "authority_subject_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -136,6 +147,13 @@ class BusinessOutcome:
             self, "artifact_ids",
             tuple(dict.fromkeys(
                 str(item).strip() for item in self.artifact_ids
+                if str(item).strip()
+            )),
+        )
+        object.__setattr__(
+            self, "evidence_refs",
+            tuple(dict.fromkeys(
+                str(item).strip() for item in self.evidence_refs
                 if str(item).strip()
             )),
         )
@@ -168,6 +186,12 @@ class BusinessOutcome:
                 if self.user_feedback is not None else None
             ),
             "artifact_ids": list(self.artifact_ids),
+            "evidence_refs": list(self.evidence_refs),
+            "acceptance_result_digest": self.acceptance_result_digest,
+            "verifier_id": self.verifier_id,
+            "authority_ref": self.authority_ref,
+            "authority_decision_id": self.authority_decision_id,
+            "authority_subject_id": self.authority_subject_id,
             "tenant_id": self.tenant_id,
             "agent_release_id": self.agent_release_id,
             "release_batch_id": self.release_batch_id,
@@ -190,6 +214,7 @@ class BusinessOutcome:
     def from_mapping(cls, raw: Mapping[str, object]) -> "BusinessOutcome":
         feedback = raw.get("user_feedback")
         artifacts = raw.get("artifact_ids")
+        evidence_refs = raw.get("evidence_refs")
         metrics = raw.get("metrics")
         metadata = raw.get("metadata")
         return cls(
@@ -206,6 +231,21 @@ class BusinessOutcome:
                 tuple(str(item) for item in artifacts)
                 if isinstance(artifacts, (list, tuple)) else ()
             ),
+            evidence_refs=tuple(
+                str(item) for item in (
+                    evidence_refs
+                    if isinstance(evidence_refs, (list, tuple))
+                    else ()
+                )
+            ),
+            acceptance_result_digest=str(
+                raw.get("acceptance_result_digest") or ""),
+            verifier_id=str(raw.get("verifier_id") or ""),
+            authority_ref=str(raw.get("authority_ref") or ""),
+            authority_decision_id=str(
+                raw.get("authority_decision_id") or ""),
+            authority_subject_id=str(
+                raw.get("authority_subject_id") or ""),
             tenant_id=str(raw.get("tenant_id") or ""),
             agent_release_id=str(raw.get("agent_release_id") or ""),
             release_batch_id=str(raw.get("release_batch_id") or ""),

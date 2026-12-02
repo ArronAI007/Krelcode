@@ -42,6 +42,7 @@ from krelcode.contracts.gateway_routing_policy import (
     StepRoutingOutcome,
     StepScoreStatus,
 )
+from krelcode.contracts.evidence_lifecycle import EvidenceLifecycleStorePort
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.contracts.external_event import ExternalEventPort
 from krelcode.contracts.application import (
@@ -114,6 +115,7 @@ from krelcode.agent.turn.media_turn import ingest_user_images_for_turn
 from krelcode.agent.context.working_context import WorkingContextSnapshot, WorkingContextStore
 from krelcode.agent.context.working_context_source import WorkingContextSource
 from krelcode.agent.turn.workflows import TaskWorkflowSelection, select_task_workflow
+from krelcode.governance.authority_lifecycle import ingest_acceptance_evidence
 from krelcode.safety.policy import ApprovalPolicy
 from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, TurnAbortSignal
 from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutionResult
@@ -181,6 +183,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         external_events: Optional[ExternalEventPort] = None,
         middleware_pipeline: Optional[LoopMiddlewarePort] = None,
         verification_ports: Optional[Mapping[VerificationLevel | str, VerifierPort]] = None,
+        evidence_lifecycle_store: Optional[EvidenceLifecycleStorePort] = None,
     ) -> None:
         if external_events is not None:
             tool_context = replace(
@@ -229,6 +232,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.acceptance_evaluator: Optional[AcceptanceEvaluatorPort] = None
         self.middleware_pipeline: LoopMiddlewarePort = middleware_pipeline or LoopMiddlewarePipeline()
         self.verification_ports = dict(verification_ports or {})
+        self.evidence_lifecycle_store = evidence_lifecycle_store
         self.routing_tracker = HarnessRoutingTracker()
         self._routing_state_sink: Optional[
             Callable[[RoutingTaskState], Awaitable[None]]
@@ -704,7 +708,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             execution_id=str(self.tool_context.runtime.turn_id or ""),
             strict=bool(getattr(enterprise_policy, "enabled", False)),
         )
-        return await evaluate_contract_acceptance(
+        result = await evaluate_contract_acceptance(
             contract=self.agent_contract,
             request=self.application_request,
             evaluator=self.acceptance_evaluator,
@@ -718,6 +722,17 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             plan_control=self._turn_tool_context.plan_control,
             artifact_scope=artifact_scope,
         )
+        if result is not None and self.evidence_lifecycle_store is not None:
+            ingest_acceptance_evidence(
+                self.evidence_lifecycle_store,
+                task_id=(
+                    attribution.task_id
+                    or self.current_runtime_execution_id
+                    or self.current_task_id
+                ),
+                result=result,
+            )
+        return result
 
     def usage_attribution(self) -> UsageAttribution:
         grant = self.tool_context.runtime.capability_grant

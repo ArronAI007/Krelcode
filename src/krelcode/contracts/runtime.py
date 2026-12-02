@@ -1246,6 +1246,8 @@ class HarnessTurnControlPort(Protocol):
         ],
     ) -> None: ...
 
+    def set_evidence_lifecycle_store(self, store: object | None) -> None: ...
+
     def validate_sandbox_binding(
         self,
         binding: RuntimeSandboxBinding,

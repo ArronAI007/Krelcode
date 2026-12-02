@@ -21,6 +21,7 @@ from krelcode.contracts.runtime import (
     RuntimeSnapshot,
 )
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
+from krelcode.contracts.evidence_lifecycle import EvidenceLifecycleStorePort
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
     EnvironmentContract,
@@ -189,6 +190,10 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
                 sink,
             )
         )
+
+    def set_evidence_lifecycle_store(self, store: object | None) -> None:
+        self._loop.evidence_lifecycle_store = cast(
+            EvidenceLifecycleStorePort | None, store)
 
     def validate_sandbox_binding(
         self,

@@ -50,6 +50,10 @@ from krelcode.contracts.runtime import (
     RuntimeRetryPolicy, RuntimeSandboxBinding, RuntimeTaskState,
 )
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
+from krelcode.contracts.task_session_binding import (
+    TaskSessionBinding,
+    TaskSessionBindingStorePort,
+)
 from krelcode.contracts.task_lifecycle import (
     EventLogIntegrityResult,
     SideEffectStatus,
@@ -194,6 +198,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         ] = None,
         approval_case_store: Optional[object] = None,
         approval_consumption_store: Optional[object] = None,
+        task_session_bindings: TaskSessionBindingStorePort | None = None,
+        evidence_lifecycle_store: object | None = None,
         release_control: Optional[object] = None,
         release_control_store: Optional[object] = None,
     ) -> None:
@@ -271,6 +277,11 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.approval_resolver = approval_resolver
         self.approval_case_store = approval_case_store
         self.approval_consumption_store = approval_consumption_store
+        self.task_session_bindings = task_session_bindings
+        set_evidence_store = getattr(
+            self._turn, "set_evidence_lifecycle_store", None)
+        if callable(set_evidence_store):
+            set_evidence_store(evidence_lifecycle_store)
         self.release_control = release_control
         self.release_control_store = release_control_store
         self.user_input_resolver = user_input_resolver
@@ -718,6 +729,14 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     ) -> None:
         self.query_engine.continuation = continuation
 
+    def bind_task_session(
+        self,
+        binding: TaskSessionBinding,
+    ) -> TaskSessionBinding:
+        if self.task_session_bindings is None:
+            raise RuntimeError("TaskSessionBinding store 未配置")
+        return self.task_session_bindings.bind(binding)
+
     async def _record_routing_state_event(self, event: AgentEvent) -> None:
         if self.task_runtime is None or self._query is None:
             return
@@ -943,6 +962,11 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         """启动一条可消费 QueryEvent 流；同一 Runtime 不允许并发两轮。"""
         if self.is_running:
             raise RuntimeError("已有任务正在运行")
+        self._validate_task_session_start(
+            task_id=task_id,
+            session_id=session_id or self._session_id,
+            runtime_execution_id=runtime_execution_id,
+        )
         if self.subagents is not None and self.task_runtime is not None:
             request_checkpoint = getattr(
                 self.task_runtime, "request_checkpoint", None)
@@ -974,6 +998,45 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         )
         self._task = self._query.task
         return self._query
+
+    def _validate_task_session_start(
+        self,
+        *,
+        task_id: str,
+        session_id: str,
+        runtime_execution_id: str,
+    ) -> None:
+        if (
+            self.task_session_bindings is None
+            or self.task_runtime is None
+            or not task_id
+        ):
+            return
+        try:
+            state = self.task_runtime.inspect(task_id)
+        except KeyError:
+            return
+        binding = self.task_session_bindings.for_task(task_id)
+        if binding is None:
+            raise RuntimeError(
+                f"Task {task_id} 的恢复需要显式 TaskSessionBinding")
+        identity = self.runtime_identity
+        decision = self.task_session_bindings.verify(
+            binding_id=binding.binding_id,
+            task_id=task_id,
+            session_id=session_id,
+            tenant_id=identity.tenant_id,
+            principal_id=identity.principal_id,
+            checkpoint_id=(
+                state.checkpoint.checkpoint_id
+                if state.checkpoint is not None else ""),
+            workspace_id=state.workspace_id,
+            environment_id=state.environment_digest,
+        )
+        if not decision.allowed:
+            raise RuntimeError(
+                "TaskSessionBinding 校验失败: "
+                + "; ".join(decision.reasons))
 
     def start_turn(
         self,
