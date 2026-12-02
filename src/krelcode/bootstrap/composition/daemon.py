@@ -50,6 +50,7 @@ from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.durable_commit_store import LocalDurableCommitStore
 from ...storage.business_document_store import LocalBusinessDocumentStore
+from ...storage.session_commit_store import LocalSessionCommitStore
 from ...storage.task_session_binding_store import (
     LocalTaskSessionBindingStore,
 )
@@ -763,6 +764,13 @@ async def build_daemon_agent_runtime(
                 runtime_state_path.with_name("durable-commits.json"),
             ),
             owner=task_runtime.owner,
+        ),
+    )
+    setattr(
+        task_runtime,
+        "session_commit_store",
+        LocalSessionCommitStore(
+            runtime_state_path.with_name("session-commits.json"),
         ),
     )
     agent_runtime.recover_pending_commits()

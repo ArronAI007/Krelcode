@@ -139,3 +139,49 @@ def test_cross_store_revision_conflict_requires_attention(
     assert not result.committed
     assert not executed
     assert result.metadata["status"] == "needs_attention"
+
+
+def test_cross_store_adopting_state_retries_view_invalidation(
+    tmp_path: Path,
+) -> None:
+    journal = LocalDurableCommitStore(tmp_path / "commits.json")
+    coordinator = DurableCrossStoreCommitCoordinator(journal)
+    applied: list[str] = []
+    invalidated: list[str] = []
+
+    def crash_invalidation(object_id: str) -> None:
+        raise SimulatedCrash(f"crash before invalidating {object_id}")
+
+    plan = CrossStoreCommitPlan(
+        plan_id="adopting-plan",
+        session_id="session-1",
+        task_ids=("task-1",),
+        atomic_components=("task_event",),
+        derived_invalidation=("task-1",),
+    )
+    with pytest.raises(SimulatedCrash):
+        coordinator.commit(
+            plan,
+            atomic_operations={
+                "task_event": lambda: applied.append("task_event"),
+            },
+            invalidate=crash_invalidation,
+        )
+
+    pending = journal.list_pending()
+    assert len(pending) == 1
+    assert pending[0].status is DurableCommitStatus.ADOPTING
+    assert pending[0].completed_components == ("task_event",)
+
+    results = DurableCrossStoreCommitCoordinator(
+        LocalDurableCommitStore(tmp_path / "commits.json")
+    ).recover_pending(
+        atomic_operations={
+            "task_event": lambda: applied.append("task_event"),
+        },
+        invalidate=invalidated.append,
+    )
+    assert len(results) == 1
+    assert results[0].committed
+    assert applied == ["task_event"]
+    assert invalidated == ["task-1"]

@@ -115,6 +115,7 @@ from krelcode.contracts.task_notifications import (
     TaskNotificationSinkPort,
     TaskStateNotification,
 )
+from krelcode.contracts.task_phase import TaskPhaseDescriptor
 from krelcode.contracts.waiting import (
     WaitRecord,
     WaitRecordStatus,
@@ -160,6 +161,7 @@ from .task_errors import (
 )
 from .task_handle import LocalRuntimeTaskHandle
 from .task_state_control import TaskStateControlMixin
+from .progress_commit import DurableProgressCoalescer
 from .recovery_control import (
     commit_recovery_continuation,
     prepare_and_verify_recovery,
@@ -206,6 +208,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         checkpoint_metrics_store: object | None = None,
         state_tier_manager: object | None = None,
         notification_sink: TaskNotificationSinkPort | None = None,
+        progress_delay_seconds: float = 1.0,
+        progress_batch_size: int = 8,
         wait_store: object | None = None,
         approval_case_store: object | None = None,
     ) -> None:
@@ -254,6 +258,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.recovery_probe = recovery_probe
         self.notification_sink = notification_sink
         self.last_notification_error = ""
+        self.progress_coalescer = DurableProgressCoalescer(
+            self._record_progress_event,
+            delay_seconds=progress_delay_seconds,
+            batch_size=progress_batch_size,
+        )
         self.wait_store = wait_store
         self.approval_case_store = approval_case_store
         self.capacity = capacity_controller or LocalCapacityController(
@@ -1336,6 +1345,47 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             reverse=True,
         ))
 
+    def record_progress(
+        self,
+        task_id: str,
+        payload: Mapping[str, object],
+        *,
+        event_type: str = "task_progress",
+        key: str = "",
+    ) -> int:
+        self.inspect(task_id)
+        return self.progress_coalescer.offer(
+            task_id,
+            payload,
+            event_type=event_type,
+            key=key,
+        )
+
+    def flush_progress(self, task_id: str = "") -> int:
+        if task_id:
+            self.inspect(task_id)
+        return self.progress_coalescer.flush(task_id)
+
+    def _record_progress_event(
+        self,
+        task_id: str,
+        payload: Mapping[str, object],
+        event_type: str,
+    ) -> object:
+        return self.record_event(
+            task_id,
+            payload,
+            event_type=event_type,
+            increment_state_sequence=False,
+        )
+
+    def _flush_progress_before_event(
+        self,
+        task_id: str,
+        event_type: str,
+    ) -> None:
+        self.progress_coalescer.flush_before(task_id, event_type)
+
     def record_ready_stage(
         self,
         task_id: str,
@@ -1542,8 +1592,19 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         task_id: str,
         task: RuntimeTask,
     ) -> str:
-        if task.not_before is not None:
-            delay = task.not_before - time.time()
+        state = self.inspect(task_id)
+        phase_wake_at = (
+            state.phase.wake_at
+            if state.phase is not None else None)
+        wake_at = max(
+            (
+                item for item in (task.not_before, phase_wake_at)
+                if item is not None
+            ),
+            default=None,
+        )
+        if wake_at is not None:
+            delay = wake_at - time.time()
             if delay > 0:
                 await asyncio.sleep(delay)
         return await self._run_task(task_id, task)
@@ -1611,6 +1672,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     task,
                     resume_from=state.checkpoint or task.resume_from,
                     continuation=state.continuation or task.continuation,
+                    phase=state.phase or task.phase,
                     workspace_id=state.workspace_id,
                     execution_epoch=state.execution_epoch,
                     fence_token=state.fence_token,
@@ -1811,6 +1873,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             creator=task.creator,
             executor=task.executor,
             continuation=task.continuation,
+            phase=task.phase,
             cancel_mode=task.cancel_mode,
             environment_digest=environment_digest,
             workspace_id=workspace_id,
@@ -3029,6 +3092,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         event_type: str,
         payload: Mapping[str, object],
     ) -> bool:
+        self._flush_progress_before_event(task_id, event_type)
         cursor = self._append_trace(task_id, event_type, payload)
         if cursor is None:
             return False
@@ -3052,13 +3116,16 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         event_type: str = "",
         event_id: str = "",
         increment_state_sequence: bool = True,
+        publish_notification: bool = True,
     ) -> TaskEventCursor:
+        self._flush_progress_before_event(task_id, event_type)
         cursor = self._append_trace(
             task_id,
             event_type,
             payload,
             event_id=event_id,
             increment_state_sequence=increment_state_sequence,
+            publish_notification=publish_notification,
         )
         if cursor is None:
             raise RuntimeStateCommitError("event journal append failed")
@@ -3077,6 +3144,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         increment_state_sequence: bool = False,
         expected_state_sequence: int | None = None,
         resulting_state_sequence: int | None = None,
+        publish_notification: bool = True,
     ) -> Optional[TaskEventCursor]:
         state = self._states.get(task_id)
         if state is None:
@@ -3152,7 +3220,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             updated_at=time.time(),
         )
         self._states[task_id] = updated_state
-        self._publish_task_notification(updated_state, event_type)
+        if publish_notification:
+            self._publish_task_notification(updated_state, event_type)
         return cursor
 
     def _publish_task_notification(
@@ -3178,6 +3247,17 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         except Exception as exc:
             self.last_notification_error = (
                 f"{type(exc).__name__}: {exc}")
+
+    def publish_task_state(
+        self,
+        task_id: str,
+        *,
+        event_type: str = "task_state_adopted",
+    ) -> None:
+        self._publish_task_notification(
+            self.inspect(task_id),
+            event_type,
+        )
 
     def _state_projection_patch(
         self,
@@ -3228,6 +3308,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             "continuation_revision": (
                 state.continuation.to_dict()
                 if state.continuation is not None else None
+            ),
+            "task_phase": (
+                state.phase.to_dict()
+                if state.phase is not None else None
             ),
             "workspace_generation": state.workspace_generation,
             "workspace_snapshot_id": state.workspace_snapshot_id,
@@ -3297,6 +3381,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         reason: str = "",
         extra: Mapping[str, object] | None = None,
     ) -> None:
+        self._flush_progress_before_event(
+            task_id, "task_state_transition")
         current = self._states[task_id]
         target = RuntimeTaskStatus(status)
         if target is current.status:
@@ -3345,6 +3431,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         *,
         reason: str,
     ) -> Optional[TaskEventCursor]:
+        self._flush_progress_before_event(
+            updated.task_id, "task_state_transition")
         target = validate_task_status_transition(
             previous.status, updated.status)
         transition = TaskStatusTransition(
@@ -3783,6 +3871,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             else None
             if continuation_raw is None else state.continuation
         )
+        phase_raw = patch.get("task_phase")
+        phase = (
+            TaskPhaseDescriptor.from_dict(phase_raw)
+            if isinstance(phase_raw, Mapping)
+            else None
+            if phase_raw is None else state.phase
+        )
         checkpoint_raw = patch.get("checkpoint_ref")
         checkpoint = (
             self._checkpoint_ref_from_mapping(checkpoint_raw)
@@ -3827,6 +3922,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             ),
             side_effects=side_effects,
             continuation=continuation,
+            phase=phase,
             checkpoint=checkpoint,
             error_info=error_info,
             workspace_generation=workspace_generation,

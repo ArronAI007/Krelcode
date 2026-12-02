@@ -16,6 +16,9 @@ from ...contracts.runtime import (
     RuntimeTaskState,
 )
 from ...contracts.session_commit import (
+    SessionCommitEnvelope,
+    SessionCommitEnvelopeStatus,
+    SessionCommitEnvelopeStorePort,
     SessionCommitRequest,
     SessionTaskUpdate,
 )
@@ -39,6 +42,8 @@ class SessionTaskRuntimePort(Protocol):
         *,
         event_type: str = "",
         event_id: str = "",
+        publish_notification: bool = True,
+        increment_state_sequence: bool = True,
     ) -> TaskEventCursor: ...
 
     def read_events(
@@ -55,6 +60,15 @@ class SessionTaskRuntimePort(Protocol):
         **changes: object,
     ) -> object | None: ...
 
+    def publish_task_state(
+        self,
+        task_id: str,
+        *,
+        event_type: str = "task_state_adopted",
+    ) -> None: ...
+
+    def flush_progress(self, task_id: str = "") -> int: ...
+
 
 class SessionCommitError(RuntimeError):
     pass
@@ -68,12 +82,14 @@ class SessionCommitService:
         coordinator: DurableCrossStoreCommitCoordinator,
         documents: BusinessDocumentStorePort,
         task_runtime: SessionTaskRuntimePort,
+        envelope_store: SessionCommitEnvelopeStorePort,
         *,
         invalidate: Callable[[str], object] | None = None,
     ) -> None:
         self.coordinator = coordinator
         self.documents = documents
         self.task_runtime = task_runtime
+        self.envelope_store = envelope_store
         self.invalidate = invalidate
 
     def commit(
@@ -81,6 +97,81 @@ class SessionCommitService:
         request: SessionCommitRequest,
     ) -> CrossStoreCommitResult:
         normalized = self._normalize_request(request)
+        with self.envelope_store.locked(normalized.session_id):
+            for task_id in normalized.task_ids:
+                self.task_runtime.flush_progress(task_id)
+            envelope = self.envelope_store.prepare(
+                normalized)
+            return self._drive_envelope(envelope)
+
+    def recover_pending(self) -> tuple[CrossStoreCommitResult, ...]:
+        results = list(self.coordinator.recover_pending(
+            record_filter=lambda record: (
+                str(record.metadata.get("commit_kind") or "")
+                != "session_changes"
+            ),
+            atomic_operation_factory=self._recover_operation,
+            invalidate=self.invalidate,
+        ))
+        for envelope in self.envelope_store.list_unfinished():
+            with self.envelope_store.locked(envelope.session_id):
+                current = self.envelope_store.get(envelope.envelope_id)
+                if current is None:
+                    continue
+                result = self._drive_envelope(current)
+            if result.metadata.get("session_envelope_id"):
+                results.append(result)
+        return tuple(results)
+
+    def _drive_envelope(
+        self,
+        envelope: SessionCommitEnvelope,
+    ) -> CrossStoreCommitResult:
+        if envelope.status in {
+            SessionCommitEnvelopeStatus.ADOPTED,
+            SessionCommitEnvelopeStatus.ABORTED,
+            SessionCommitEnvelopeStatus.NEEDS_ATTENTION,
+        }:
+            return self._result_from_envelope(envelope)
+        record = self._record_for_envelope(envelope)
+        if record is not None:
+            status = str(record.get("status") or "")
+            if status == "committed":
+                return self._mark_committed_and_adopt(envelope, record)
+            if status in {"aborted", "needs_attention"}:
+                return self._mark_uncommitted(envelope, record)
+            if status in {"prepared", "committing", "adopting"}:
+                self.coordinator.recover_pending(
+                    record_filter=lambda item: (
+                        str(item.metadata.get(
+                            "session_envelope_id") or "")
+                        == envelope.envelope_id
+                    ),
+                    atomic_operation_factory=self._recover_operation,
+                    invalidate=self.invalidate,
+                )
+                recovered = self._record_for_envelope(envelope)
+                if recovered is not None:
+                    recovered_status = str(
+                        recovered.get("status") or "")
+                    if recovered_status == "committed":
+                        return self._mark_committed_and_adopt(
+                            envelope, recovered)
+                    if recovered_status in {
+                        "aborted", "needs_attention",
+                    }:
+                        return self._mark_uncommitted(
+                            envelope, recovered)
+                return self._result_from_record(envelope, record)
+        return self._execute_envelope(
+            envelope.advance(status=SessionCommitEnvelopeStatus.COMMITTING))
+
+    def _execute_envelope(
+        self,
+        envelope: SessionCommitEnvelope,
+    ) -> CrossStoreCommitResult:
+        self.envelope_store.put(envelope)
+        normalized = envelope.request
         if (
             normalized.document_patch is None
             and not normalized.task_updates
@@ -122,6 +213,8 @@ class SessionCommitService:
                     **dict(normalized.metadata),
                     "commit_kind": "session_changes",
                     "session_commit": normalized.to_dict(),
+                    "session_envelope_id": envelope.envelope_id,
+                    "session_sequence": envelope.session_sequence,
                 },
             ),
             atomic_operations=operations,
@@ -132,19 +225,82 @@ class SessionCommitService:
             },
             invalidate=self.invalidate,
         )
-        return replace(
+        result = replace(
             result,
             metadata={
                 **dict(result.metadata),
                 "session_commit_request_id": normalized.request_id,
+                "session_envelope_id": envelope.envelope_id,
+                "session_sequence": envelope.session_sequence,
             },
         )
-
-    def recover_pending(self) -> tuple[CrossStoreCommitResult, ...]:
-        return self.coordinator.recover_pending(
-            atomic_operation_factory=self._recover_operation,
-            invalidate=self.invalidate,
+        transaction_id = str(result.metadata.get("transaction_id") or "")
+        if result.committed:
+            current = envelope.advance(
+                status=SessionCommitEnvelopeStatus.COMMITTED,
+                transaction_id=transaction_id,
+                result=result.to_dict(),
+            )
+            self.envelope_store.put(current)
+            return self._adopt_envelope(current, result)
+        current = envelope.advance(
+            status=SessionCommitEnvelopeStatus.NEEDS_ATTENTION,
+            transaction_id=transaction_id,
+            result=result.to_dict(),
+            errors=result.errors,
         )
+        self.envelope_store.put(current)
+        return result
+
+    def _mark_committed_and_adopt(
+        self,
+        envelope: SessionCommitEnvelope,
+        record: Mapping[str, object],
+    ) -> CrossStoreCommitResult:
+        result = self._result_from_record(envelope, record)
+        current = envelope.advance(
+            status=SessionCommitEnvelopeStatus.COMMITTED,
+            transaction_id=str(record.get("transaction_id") or ""),
+            result=result.to_dict(),
+            errors=result.errors,
+        )
+        self.envelope_store.put(current)
+        return self._adopt_envelope(current, result)
+
+    def _mark_uncommitted(
+        self,
+        envelope: SessionCommitEnvelope,
+        record: Mapping[str, object],
+    ) -> CrossStoreCommitResult:
+        result = self._result_from_record(envelope, record)
+        status = (
+            SessionCommitEnvelopeStatus.ABORTED
+            if str(record.get("status") or "") == "aborted"
+            else SessionCommitEnvelopeStatus.NEEDS_ATTENTION
+        )
+        current = envelope.advance(
+            status=status,
+            transaction_id=str(record.get("transaction_id") or ""),
+            result=result.to_dict(),
+            errors=result.errors,
+        )
+        self.envelope_store.put(current)
+        return result
+
+    def _adopt_envelope(
+        self,
+        envelope: SessionCommitEnvelope,
+        result: CrossStoreCommitResult,
+    ) -> CrossStoreCommitResult:
+        for task_id in envelope.request.task_ids:
+            self.task_runtime.publish_task_state(task_id)
+        current = envelope.advance(
+            status=SessionCommitEnvelopeStatus.ADOPTED,
+            result=result.to_dict(),
+            errors=result.errors,
+        )
+        self.envelope_store.put(current)
+        return result
 
     def _recover_operation(
         self,
@@ -289,6 +445,7 @@ class SessionCommitService:
                 payload,
                 event_type=update.event_type,
                 event_id=update.event_id,
+                publish_notification=False,
             )
 
         return apply
@@ -361,9 +518,93 @@ class SessionCommitService:
                 return TaskEventCursor.from_mapping(event)
         return None
 
+    def _record_for_envelope(
+        self,
+        envelope: SessionCommitEnvelope,
+    ) -> Mapping[str, object] | None:
+        list_all = getattr(self.coordinator.store, "list_all", None)
+        if not callable(list_all):
+            return None
+        records = list_all()
+        for record in reversed(records):
+            metadata = getattr(record, "metadata", {})
+            if (
+                isinstance(metadata, Mapping)
+                and str(metadata.get("session_envelope_id") or "")
+                == envelope.envelope_id
+            ):
+                if hasattr(record, "to_dict"):
+                    value = record.to_dict()
+                    return value if isinstance(value, Mapping) else None
+        return None
+
+    def _result_from_record(
+        self,
+        envelope: SessionCommitEnvelope,
+        record: Mapping[str, object],
+    ) -> CrossStoreCommitResult:
+        status = str(record.get("status") or "needs_attention")
+        return CrossStoreCommitResult(
+            plan_id=str(record.get("plan_id") or envelope.request.request_id),
+            committed=status == "committed",
+            atomic_components=_strings(
+                record.get("completed_components")),
+            eventual_components=_strings(
+                record.get("eventual_components")),
+            compensated_components=_strings(
+                record.get("compensated_components")),
+            errors=_strings(record.get("errors")),
+            metadata={
+                **dict(envelope.request.metadata),
+                "transaction_id": str(
+                    record.get("transaction_id") or ""),
+                "status": status,
+                "session_id": envelope.session_id,
+                "task_ids": list(envelope.request.task_ids),
+                "session_envelope_id": envelope.envelope_id,
+                "session_sequence": envelope.session_sequence,
+            },
+        )
+
+    def _result_from_envelope(
+        self,
+        envelope: SessionCommitEnvelope,
+    ) -> CrossStoreCommitResult:
+        raw = envelope.result
+        return CrossStoreCommitResult(
+            plan_id=str(
+                raw.get("plan_id") or envelope.request.request_id),
+            committed=(
+                envelope.status is SessionCommitEnvelopeStatus.ADOPTED
+                and not envelope.errors
+            ),
+            atomic_components=_strings(raw.get("atomic_components")),
+            eventual_components=_strings(raw.get("eventual_components")),
+            compensated_components=_strings(
+                raw.get("compensated_components")),
+            stale_objects=_strings(raw.get("stale_objects")),
+            errors=envelope.errors or _strings(raw.get("errors")),
+            metadata={
+                **dict(_mapping(raw.get("metadata"))),
+                "session_envelope_id": envelope.envelope_id,
+                "session_sequence": envelope.session_sequence,
+            },
+        )
+
     @staticmethod
     def _task_component(task_id: str) -> str:
         return f"task:{task_id}"
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _strings(value: object) -> tuple[str, ...]:
+    return tuple(
+        str(item) for item in value
+        if str(item).strip()
+    ) if isinstance(value, (list, tuple)) else ()
 
 
 __all__ = [

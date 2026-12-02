@@ -100,19 +100,31 @@ rejects a same-named tool whose semantics changed.
 ## Durable Session commits
 
 A Session change may span a typed business document, a completed child Task,
-parent Task progress and invalidated derived views. Krelcode journals this
-change before executing it:
+parent Task progress and invalidated derived views. Krelcode first freezes the
+write set in a Session Commit Envelope:
 
-1. write `prepared` with Session, Task, component, revision and manifest data;
-2. advance to `committing`;
-3. execute one component and journal it as `completed`;
-4. publish `committed`, `aborted` or `needs_attention`.
+1. acquire the Session commit lock and allocate a monotonic
+   `session_sequence`;
+2. write `prepared` with Session, Task, component, revision and manifest data;
+3. advance the envelope to `committing`;
+4. execute one component and journal it as `completed`;
+5. persist the cross-store Commit Record as `committed`, `aborted` or
+   `needs_attention`;
+6. adopt the result, publish Task notifications and mark the envelope
+   `adopted`.
 
 The order is durable and resumable, not an in-memory callback chain. If a
 process exits after the document but before the parent Task event, the next
 process reads `completed_components` and continues from the parent event. All
 operations are idempotent: the document store retains applied patch IDs and
 Task events use deterministic event IDs.
+
+Session Task events written during this flow suppress their normal
+notification. The committed envelope is persisted before
+`publish_task_state()` adopts it, so observers cannot schedule from a child
+event while the parent/document half is still provisional. A crash after the
+commit fact but before envelope adoption causes at-least-once notification on
+recovery; clients still deduplicate by Task/cursor.
 
 `expected_revisions` rejects stale commits before work starts. A later revision
 while only part of a commit has landed produces `needs_attention`; it is never
@@ -129,6 +141,40 @@ The public API is `AgentRuntime.commit_session_changes()` with a
 
 `AgentRuntime.recover_pending_commits()` resumes pending Session commits and
 ordinary terminal state-pointer commits from the same journal.
+
+## Optional Task phases
+
+`RuntimeTask` and `RuntimeTaskState` may carry a
+`TaskPhaseDescriptor`:
+
+```text
+kind, version, phase
+status: pending | running | waiting | sleeping | completing | terminal
+input, checkpoint, next_phase, wake_at
+dependency_task_ids, join_policy, output
+```
+
+The runtime lifecycle remains `queued/running/waiting/...`; the phase descriptor
+is the stable workflow entry point. A resumed executor can resolve
+`TaskPhaseHandlerRegistry` by `(kind, version, phase)` and restart at the phase
+entry rather than at an arbitrary instruction.
+
+`phase.wake_at` participates in scheduling alongside `RuntimeTask.not_before`.
+Workflow DAG dependencies and joins remain owned by `LocalWorkflowRunner`; the
+phase descriptor does not duplicate that scheduler.
+
+## Lossy progress writes
+
+`LocalTaskRuntime.record_progress()` accepts only explicitly lossy event types
+such as `task_progress`, `tool_progress` and `stream_progress`. Updates with the
+same Task/type/key collapse to the latest value and flush after a bounded delay
+or batch size.
+
+A critical Task event flushes pending progress before it is committed, and a
+Session commit flushes progress for all participating Tasks before freezing its
+envelope. Progress events do not increment the semantic Task state sequence.
+Task transitions, side effects, checkpoints, results, accepted input and model
+responses cannot use this delayed path.
 
 ## Typed business documents
 

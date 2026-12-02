@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from types import MappingProxyType
-from typing import Mapping, Sequence
+from typing import ContextManager, Mapping, Protocol, Sequence
 from uuid import uuid4
 
 from .business_document import BusinessDocumentPatch
@@ -172,7 +176,189 @@ class SessionCommitRequest:
         )
 
 
+class SessionCommitEnvelopeStatus(str, Enum):
+    PREPARED = "prepared"
+    COMMITTING = "committing"
+    COMMITTED = "committed"
+    ADOPTED = "adopted"
+    ABORTED = "aborted"
+    NEEDS_ATTENTION = "needs_attention"
+
+    @property
+    def unfinished(self) -> bool:
+        return self in {
+            SessionCommitEnvelopeStatus.PREPARED,
+            SessionCommitEnvelopeStatus.COMMITTING,
+            SessionCommitEnvelopeStatus.COMMITTED,
+        }
+
+
+@dataclass(frozen=True)
+class SessionCommitEnvelope:
+    """Immutable Session write set and its durable adoption state."""
+
+    envelope_id: str
+    session_id: str
+    session_sequence: int
+    request: SessionCommitRequest
+    status: SessionCommitEnvelopeStatus | str = (
+        SessionCommitEnvelopeStatus.PREPARED)
+    transaction_id: str = ""
+    result: Mapping[str, object] = field(default_factory=dict)
+    errors: tuple[str, ...] = ()
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    adopted_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "envelope_id", str(self.envelope_id or "").strip())
+        object.__setattr__(
+            self, "session_id", str(self.session_id or "").strip())
+        object.__setattr__(
+            self,
+            "session_sequence",
+            max(1, int(self.session_sequence)),
+        )
+        object.__setattr__(
+            self, "status", SessionCommitEnvelopeStatus(self.status))
+        object.__setattr__(
+            self,
+            "transaction_id",
+            str(self.transaction_id or "").strip(),
+        )
+        object.__setattr__(self, "result", _mapping(self.result))
+        object.__setattr__(self, "errors", _strings(self.errors))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self, "updated_at", max(0.0, float(self.updated_at)))
+        object.__setattr__(
+            self, "adopted_at", max(0.0, float(self.adopted_at)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+        if not self.envelope_id or not self.session_id:
+            raise ValueError(
+                "SessionCommitEnvelope 缺少 envelope_id/session_id")
+        if self.request.session_id != self.session_id:
+            raise ValueError(
+                "SessionCommitEnvelope 与 request Session 不一致")
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(json.dumps(
+            self.request.to_dict(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")).hexdigest()
+
+    def advance(
+        self,
+        *,
+        status: SessionCommitEnvelopeStatus | str,
+        transaction_id: str | None = None,
+        result: Mapping[str, object] | None = None,
+        errors: Sequence[str] | None = None,
+    ) -> "SessionCommitEnvelope":
+        resolved = SessionCommitEnvelopeStatus(status)
+        return replace(
+            self,
+            status=resolved,
+            transaction_id=(
+                self.transaction_id
+                if transaction_id is None else str(transaction_id)),
+            result=(
+                dict(self.result) if result is None else dict(result)),
+            errors=(
+                tuple(self.errors) if errors is None else tuple(errors)),
+            updated_at=time.time(),
+            adopted_at=(
+                time.time()
+                if resolved is SessionCommitEnvelopeStatus.ADOPTED
+                else self.adopted_at),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "envelope_id": self.envelope_id,
+            "session_id": self.session_id,
+            "session_sequence": self.session_sequence,
+            "request": self.request.to_dict(),
+            "request_digest": self.digest,
+            "status": SessionCommitEnvelopeStatus(self.status).value,
+            "transaction_id": self.transaction_id,
+            "result": dict(self.result),
+            "errors": list(self.errors),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "adopted_at": self.adopted_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "SessionCommitEnvelope":
+        request_raw = raw.get("request")
+        if not isinstance(request_raw, Mapping):
+            raise ValueError("SessionCommitEnvelope.request 缺失")
+        result_raw = raw.get("result")
+        metadata_raw = raw.get("metadata")
+        return cls(
+            envelope_id=str(raw.get("envelope_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            session_sequence=int(str(
+                raw.get("session_sequence") or 1)),
+            request=SessionCommitRequest.from_dict(request_raw),
+            status=str(raw.get("status") or "prepared"),
+            transaction_id=str(raw.get("transaction_id") or ""),
+            result=(
+                dict(result_raw)
+                if isinstance(result_raw, Mapping) else {}),
+            errors=_strings(raw.get("errors")),
+            created_at=float(str(raw.get("created_at") or 0.0)),
+            updated_at=float(str(raw.get("updated_at") or 0.0)),
+            adopted_at=float(str(raw.get("adopted_at") or 0.0)),
+            metadata=(
+                dict(metadata_raw)
+                if isinstance(metadata_raw, Mapping) else {}),
+        )
+
+
+class SessionCommitEnvelopeStorePort(Protocol):
+    def locked(self, session_id: str) -> ContextManager[None]: ...
+
+    def prepare(
+        self,
+        request: SessionCommitRequest,
+    ) -> SessionCommitEnvelope: ...
+
+    def get(self, envelope_id: str) -> SessionCommitEnvelope | None: ...
+
+    def find_request(
+        self,
+        session_id: str,
+        request_id: str,
+    ) -> SessionCommitEnvelope | None: ...
+
+    def list_unfinished(
+        self,
+        session_id: str = "",
+    ) -> tuple[SessionCommitEnvelope, ...]: ...
+
+    def put(
+        self,
+        envelope: SessionCommitEnvelope,
+    ) -> SessionCommitEnvelope: ...
+
+
 __all__ = [
+    "SessionCommitEnvelope",
+    "SessionCommitEnvelopeStatus",
+    "SessionCommitEnvelopeStorePort",
     "SessionCommitRequest",
     "SessionTaskUpdate",
 ]

@@ -72,14 +72,23 @@ checkpoint, Workspace and Environment scope.
 Cross-store changes are observable through their durable transaction ID and
 status:
 
-- `prepared`: intent, Session/Task identity, expected revisions and component
+- Session Envelope: a monotonic per-Session sequence plus
+  `prepared/committing/committed/adopted` imposes an explicit adoption
+  boundary;
+- cross-store `prepared`: intent, Session/Task identity, expected revisions and component
   manifests are durable, but execution has not started;
+- `adopting`: all atomic components are accepted; durable view invalidation is
+  still pending and recovery reruns it before `committed`;
 - `committing`: at least one component may have landed; recovery reads
   `completed_components` and resumes only the remaining components;
 - `committed`: every atomic component and required invalidation completed;
 - `aborted`: compensation completed;
 - `needs_attention`: revisions conflicted, an operation failed without
   compensation, or required invalidation authority is unavailable.
+
+The Envelope status is separate from the cross-store Commit Record. A committed
+Envelope may still need recovery adoption after a crash. Session Task
+notifications are suppressed until adoption.
 
 A `needs_attention` record is an audit fact, not something the next process may
 guess through. Operators can inspect the component manifests and decide whether
@@ -101,6 +110,11 @@ These records deliberately omit token deltas, thinking deltas and partial
 stream buffers. Retrying an interrupted provider request is cheaper and safer
 than reconstructing half an inference. Once a response is committed, the next
 model/Tool phase can reuse it without replaying the provider call.
+
+Lossy progress events may be coalesced by `task/type/key`. They never advance
+the semantic Task state sequence and are flushed before a critical Task event
+or Session commit. Missing unflushed progress is an allowed loss; missing
+final results, side effects or phase transitions are not.
 
 ## Task cost report
 

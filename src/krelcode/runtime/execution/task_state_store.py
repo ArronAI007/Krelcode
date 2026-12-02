@@ -45,13 +45,14 @@ from krelcode.contracts.task_lifecycle import (
     TaskResultLocation,
     TaskSideEffectRecord,
 )
+from krelcode.contracts.task_phase import TaskPhaseDescriptor
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.core.messages import ImageRef
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.durable_files import atomic_write_text
 
-RUNTIME_TASK_STATE_VERSION = 8
-IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 7
+RUNTIME_TASK_STATE_VERSION = 9
+IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 8
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
 OLDER_RUNTIME_TASK_STATE_VERSION = 2
 PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION = 6
@@ -285,6 +286,7 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
         "continuation": (
             task.continuation.to_dict()
             if task.continuation is not None else None),
+        "phase": task.phase.to_dict() if task.phase is not None else None,
         "environment": (
             task.environment.to_dict()
             if task.environment is not None else None),
@@ -404,6 +406,7 @@ def task_from_mapping(raw: object) -> RuntimeTask:
             TaskContinuation.from_mapping(raw.get("continuation"))
             if isinstance(raw.get("continuation"), Mapping) else None
         ),
+        phase=_phase_from_mapping(raw.get("phase")),
         environment=(
             EnvironmentInstance.from_mapping(environment_raw)
             if isinstance(environment_raw, Mapping) else None
@@ -493,6 +496,7 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
         "continuation": (
             state.continuation.to_dict()
             if state.continuation is not None else None),
+        "phase": state.phase.to_dict() if state.phase is not None else None,
         "side_effects": [
             item.to_dict() for item in state.side_effects
         ],
@@ -592,6 +596,7 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
             TaskContinuation.from_mapping(raw.get("continuation"))
             if isinstance(raw.get("continuation"), Mapping) else None
         ),
+        phase=_phase_from_mapping(raw.get("phase")),
         side_effects=tuple(
             TaskSideEffectRecord.from_mapping(item)
             for item in (
@@ -642,6 +647,13 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
             if isinstance(routing_state_raw, Mapping)
             else RoutingTaskState()
         ),
+    )
+
+
+def _phase_from_mapping(raw: object) -> TaskPhaseDescriptor | None:
+    return (
+        TaskPhaseDescriptor.from_dict(raw)
+        if isinstance(raw, Mapping) else None
     )
 
 

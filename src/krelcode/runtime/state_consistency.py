@@ -147,7 +147,11 @@ class DurableCrossStoreCommitCoordinator:
             expected_revisions=plan.expected_revisions,
             component_manifests=plan.component_manifests,
             owner=self.owner,
-            metadata=dict(plan.metadata),
+            metadata={
+                **dict(plan.metadata),
+                "derived_invalidation": list(
+                    plan.derived_invalidation),
+            },
         )
         self.store.put(record)
         mismatch = self._revision_mismatch(record, revision_readers)
@@ -300,13 +304,27 @@ class DurableCrossStoreCommitCoordinator:
             except Exception as exc:
                 errors.append(
                     f"eventual: {component}: {type(exc).__name__}: {exc}")
-        stale: list[object] = []
         raw_invalidation = record.metadata.get("derived_invalidation")
         invalidation = (
             raw_invalidation
             if isinstance(raw_invalidation, (list, tuple)) else ()
         )
-        if invalidate is not None:
+        status = (
+            DurableCommitStatus.NEEDS_ATTENTION
+            if errors
+            else DurableCommitStatus.ADOPTING
+            if invalidation
+            else DurableCommitStatus.COMMITTED
+        )
+        record = record.advance(
+            status=status,
+            completed_components=completed,
+            errors=errors,
+        )
+        # ADOPTING persists the accepted write set before projections change.
+        self.store.put(record)
+        stale: list[object] = []
+        if record.status is DurableCommitStatus.ADOPTING and invalidate is not None:
             for object_id in invalidation:
                 try:
                     invalidate(str(object_id))
@@ -315,18 +333,22 @@ class DurableCrossStoreCommitCoordinator:
                     errors.append(
                         f"invalidate: {object_id}: "
                         f"{type(exc).__name__}: {exc}")
-        elif invalidation:
+        elif record.status is DurableCommitStatus.ADOPTING and invalidation:
             errors.append("invalidate: callback missing")
-        status = (
-            DurableCommitStatus.COMMITTED
-            if not errors else DurableCommitStatus.NEEDS_ATTENTION
-        )
-        record = record.advance(
-            status=status,
-            completed_components=completed,
-            errors=errors,
-        )
-        self.store.put(record)
+        if errors:
+            record = record.advance(
+                status=DurableCommitStatus.NEEDS_ATTENTION,
+                completed_components=completed,
+                errors=errors,
+            )
+            self.store.put(record)
+        elif record.status is DurableCommitStatus.ADOPTING:
+            record = record.advance(
+                status=DurableCommitStatus.COMMITTED,
+                completed_components=completed,
+                errors=errors,
+            )
+            self.store.put(record)
         result = self._result(record)
         return CrossStoreCommitResult(
             plan_id=result.plan_id,

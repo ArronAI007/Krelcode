@@ -40,6 +40,7 @@ def _map_mapping(
 class DurableCommitStatus(str, Enum):
     PREPARED = "prepared"
     COMMITTING = "committing"
+    ADOPTING = "adopting"
     COMMITTED = "committed"
     ABORTED = "aborted"
     NEEDS_ATTENTION = "needs_attention"
@@ -49,6 +50,7 @@ class DurableCommitStatus(str, Enum):
         return self in {
             DurableCommitStatus.PREPARED,
             DurableCommitStatus.COMMITTING,
+            DurableCommitStatus.ADOPTING,
             DurableCommitStatus.NEEDS_ATTENTION,
         }
 

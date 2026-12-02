@@ -52,9 +52,13 @@ from .model_phase import (
     model_request_digest,
 )
 from .session_commit import (
+    SessionCommitEnvelope,
+    SessionCommitEnvelopeStatus,
+    SessionCommitEnvelopeStorePort,
     SessionCommitRequest,
     SessionTaskUpdate,
 )
+from .task_phase import TaskPhaseDescriptor, TaskPhaseStatus
 from .checkpoint import (
     CheckpointDecision,
     CheckpointMetrics,
@@ -1042,7 +1046,12 @@ __all__ = [
     "ModelPhaseRecord",
     "ModelPhaseStatus",
     "SessionCommitRequest",
+    "SessionCommitEnvelope",
+    "SessionCommitEnvelopeStatus",
+    "SessionCommitEnvelopeStorePort",
     "SessionTaskUpdate",
+    "TaskPhaseDescriptor",
+    "TaskPhaseStatus",
     "model_message_payload",
     "model_request_digest",
     "DurabilityProfile",

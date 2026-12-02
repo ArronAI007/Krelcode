@@ -18,6 +18,7 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - **生产任务运行时**：RuntimeTask 绑定身份、租户、Harness release、预算、deadline、retry 与 Sandbox profile，支持队列、并发槽、暂停/恢复、超时和 checkpoint 续跑；外部副作用按操作身份查询后再决定复用、重试或人工处理。
 - **长时工具恢复**：工具可选择实现 `start/inspect/resume/cancel` 操作句柄；CI、部署等 `queued/running` 外部操作进入持久等待，并验证工具语义版本后再恢复。
 - **Session 级持久提交**：跨业务文档、子 Task 和父 Task 进度的变化先写持久 Commit Journal，再按幂等步骤执行；进程中断后由新实例继续剩余步骤，版本冲突进入 `needs_attention`。
+- **可恢复 Task phase 与受限进度合并**：长流程可按 `kind/version/phase` 重新分派；仅 UI/Tool progress 等可丢失事件允许合并写入，并在关键提交前自动 flush。
 - **多端接入**：支持交互式终端、单次执行、JSON、Stream JSON、Python SDK、TypeScript SDK、VS Code 和 JetBrains。
 - **多模型 Provider**：支持 OpenAI-compatible、DeepSeek、Anthropic 和 Gemini，并支持运行时模型切换。
 

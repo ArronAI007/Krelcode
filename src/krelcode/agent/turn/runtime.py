@@ -61,7 +61,11 @@ from krelcode.contracts.business_document import (
     BusinessDocumentSchema,
     BusinessDocumentStorePort,
 )
-from krelcode.contracts.session_commit import SessionCommitRequest
+from krelcode.contracts.session_commit import (
+    SessionCommitEnvelopeStorePort,
+    SessionCommitRequest,
+)
+from krelcode.contracts.task_phase import TaskPhaseDescriptor
 from krelcode.contracts.state_objects import CrossStoreCommitResult
 from krelcode.contracts.task_lifecycle import (
     EventLogIntegrityResult,
@@ -1017,6 +1021,26 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             return None
         return self.business_documents.get(document_id)
 
+    def record_task_phase(
+        self,
+        task_id: str,
+        phase: TaskPhaseDescriptor | Mapping[str, object],
+        *,
+        event_id: str = "",
+    ) -> RuntimeTaskState:
+        if self.task_runtime is None:
+            raise RuntimeError("Runtime 未配置 task runtime")
+        return self.task_runtime.record_task_phase(
+            task_id,
+            phase,
+            event_id=event_id,
+        )
+
+    def task_phase(self, task_id: str) -> TaskPhaseDescriptor | None:
+        if self.task_runtime is None:
+            return None
+        return self.task_runtime.inspect(task_id).phase
+
     def commit_session_changes(
         self,
         request: SessionCommitRequest,
@@ -1055,10 +1079,15 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         if not isinstance(
             coordinator, DurableCrossStoreCommitCoordinator):
             raise RuntimeError("Durable commit coordinator 未配置")
+        envelope_store = getattr(
+            self.task_runtime, "session_commit_store", None)
+        if envelope_store is None:
+            raise RuntimeError("Session Commit Envelope store 未配置")
         return SessionCommitService(
             coordinator,
             self.business_documents,
             cast(SessionTaskRuntimePort, self.task_runtime),
+            cast(SessionCommitEnvelopeStorePort, envelope_store),
             invalidate=invalidate,
         )
 

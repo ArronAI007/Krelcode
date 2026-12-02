@@ -20,6 +20,11 @@ from .durable_commit_store import (
     DurableCommitStoreError,
     LocalDurableCommitStore,
 )
+from .session_commit_store import (
+    LocalSessionCommitStore,
+    SessionCommitRequestConflict,
+    SessionCommitStoreError,
+)
 from .evidence_store import LocalEvidenceStore
 from .event_log import EVENT_LOG_META_KEY, EVENT_LOG_VERSION, LocalEventLog
 from .external_event_inbox import (
@@ -161,6 +166,9 @@ __all__ = [
     "LocalBusinessDocumentStore",
     "DurableCommitStoreError",
     "LocalDurableCommitStore",
+    "LocalSessionCommitStore",
+    "SessionCommitRequestConflict",
+    "SessionCommitStoreError",
     "EVENT_LOG_META_KEY",
     "EVENT_LOG_VERSION",
     "LocalArtifactStore",

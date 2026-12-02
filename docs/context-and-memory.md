@@ -613,6 +613,9 @@ compact_checkpoint context_compressed context_microcompacted
 - 模型请求只在上下文与路由固定后记录 `request_prepared`，完整响应保存为
   `response_committed`，失败保存为 `failed`；不保存逐 token 增量、thinking delta 或半截
   流式缓冲。恢复边界是完整模型响应和 Tool call，而不是一次尚未完成的推理。
+- 可丢失的 UI/Tool progress 可以按 `task/type/key` 合并后再写入；关键 Task 事件和
+  Session Commit 会先 flush 这些进度。Progress 不推进语义 state sequence，不能用于承载
+  输入受理、状态转换、副作用结果或最终答案。
 - 业务计划、测试批次、审查 findings 等多 Task 状态使用有类型的
   `BusinessDocument`，以 baseline + field patch 保存；checkpoint 只引用其 schema version、
   generation 和 digest，不把完整业务文档重复塞回上下文。

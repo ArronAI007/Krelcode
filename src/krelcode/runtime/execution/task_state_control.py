@@ -34,6 +34,10 @@ from ...contracts.task_lifecycle import (
     TaskSideEffectRecord,
     evaluate_side_effect_replay,
 )
+from ...contracts.task_phase import (
+    TaskPhaseDescriptor,
+    TaskPhaseStatus,
+)
 from .task_events import LocalTaskEventJournal
 from .task_errors import (
     RuntimeSideEffectRecoveryRequired,
@@ -75,7 +79,11 @@ class TaskStateControlMixin:
         *,
         event_type: str,
         payload: Mapping[str, object],
+        event_id: str = "",
     ) -> RuntimeTaskState:
+        flush = getattr(self, "_flush_progress_before_event", None)
+        if callable(flush):
+            flush(task_id, event_type)
         self._states[task_id] = updated
         append = getattr(self, "_append_trace", None)
         if callable(append):
@@ -83,6 +91,7 @@ class TaskStateControlMixin:
                 task_id,
                 event_type,
                 payload,
+                event_id=event_id,
                 expected_state_sequence=previous.sequence,
                 resulting_state_sequence=updated.sequence,
             )
@@ -260,6 +269,8 @@ class TaskStateControlMixin:
         *,
         event_type: str = "",
         event_id: str = "",
+        publish_notification: bool = True,
+        increment_state_sequence: bool = True,
     ) -> TaskEventCursor:
         commit_event = getattr(self, "_commit_state_event", None)
         if callable(commit_event):
@@ -270,7 +281,8 @@ class TaskStateControlMixin:
                     payload,
                     event_type=event_type,
                     event_id=event_id,
-                    increment_state_sequence=True,
+                    increment_state_sequence=increment_state_sequence,
+                    publish_notification=publish_notification,
                 ),
             )
         task = self.task(task_id)
@@ -285,11 +297,63 @@ class TaskStateControlMixin:
         self._states[task_id] = replace(
             state,
             event_cursor=cursor,
-            sequence=state.sequence + 1,
+            sequence=(
+                state.sequence + 1
+                if increment_state_sequence else state.sequence),
             updated_at=time.time(),
         )
         self._persist_with_pointer(task_id)
         return cursor
+
+    def record_task_phase(
+        self,
+        task_id: str,
+        phase: TaskPhaseDescriptor | Mapping[str, object],
+        *,
+        event_id: str = "",
+    ) -> RuntimeTaskState:
+        descriptor = (
+            phase if isinstance(phase, TaskPhaseDescriptor)
+            else TaskPhaseDescriptor.from_dict(phase)
+        )
+        previous = self.inspect(task_id)
+        task = self.task(task_id)
+        known_phase = previous.phase or task.phase
+        if known_phase is not None and (
+            descriptor.kind != known_phase.kind
+            or descriptor.version != known_phase.version
+        ):
+            raise ValueError(
+                "Task phase kind/version 不能在同一 RuntimeTask 中改变")
+        if (
+            descriptor.session_id
+            and task.origin_session_id
+            and descriptor.session_id != task.origin_session_id
+        ):
+            raise ValueError("Task phase Session 与 RuntimeTask 不一致")
+        if (
+            descriptor.parent_task_id
+            and task.parent_task_id
+            and descriptor.parent_task_id != task.parent_task_id
+        ):
+            raise ValueError("Task phase parent 与 RuntimeTask 不一致")
+        updated = replace(
+            previous,
+            phase=descriptor,
+            sequence=previous.sequence + 1,
+            updated_at=time.time(),
+        )
+        return self._commit_mutation(
+            task_id,
+            previous,
+            updated,
+            event_type="task_phase",
+            payload={
+                "phase": TaskPhaseStatus(descriptor.status).value,
+                "task_phase": descriptor.to_dict(),
+            },
+            event_id=event_id,
+        )
 
     def read_events(
         self,

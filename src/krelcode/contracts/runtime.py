@@ -70,6 +70,7 @@ from .task_lifecycle import (
     TaskResultLocation,
     TaskSideEffectRecord,
 )
+from .task_phase import TaskPhaseDescriptor
 from .recovery_actions import TaskRecoveryProjection, project_task_recovery
 
 if TYPE_CHECKING:
@@ -519,6 +520,7 @@ class RuntimeTaskState:
     result: Optional[TaskResultLocation] = None
     error_info: Optional[TaskErrorInfo] = None
     continuation: Optional[TaskContinuation] = None
+    phase: Optional[TaskPhaseDescriptor] = None
     side_effects: tuple[TaskSideEffectRecord, ...] = ()
     cancel_mode: TaskCancelMode | str = TaskCancelMode.COOPERATIVE
     cancel_requested: bool = False
@@ -605,6 +607,13 @@ class RuntimeTaskState:
             "side_effects",
             tuple(self.side_effects or ()),
         )
+        phase = self.phase
+        if isinstance(phase, Mapping):
+            phase = TaskPhaseDescriptor.from_dict(phase)
+        if phase is not None and not isinstance(
+            phase, TaskPhaseDescriptor):
+            raise TypeError("RuntimeTaskState.phase 类型无效")
+        object.__setattr__(self, "phase", phase)
         for name in (
             "parent_task_id", "root_task_id", "creator", "executor",
             "environment_digest", "workspace_id", "fence_token", "worker_id",
@@ -835,6 +844,7 @@ class RuntimeTask:
     executor: str = ""
     input_refs: tuple[RuntimeCheckpointRef, ...] = ()
     continuation: Optional[TaskContinuation] = None
+    phase: Optional[TaskPhaseDescriptor] = None
     cancel_mode: TaskCancelMode | str = TaskCancelMode.COOPERATIVE
     environment: Optional[EnvironmentInstance] = None
     workspace_id: str = ""
@@ -909,6 +919,13 @@ class RuntimeTask:
         )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        phase = self.phase
+        if isinstance(phase, Mapping):
+            phase = TaskPhaseDescriptor.from_dict(phase)
+        if phase is not None and not isinstance(
+            phase, TaskPhaseDescriptor):
+            raise TypeError("RuntimeTask.phase 类型无效")
+        object.__setattr__(self, "phase", phase)
         object.__setattr__(
             self,
             "display_name",
@@ -1384,7 +1401,28 @@ class RuntimeTaskRuntimePort(Protocol):
         *,
         event_type: str = "",
         event_id: str = "",
+        publish_notification: bool = True,
+        increment_state_sequence: bool = True,
     ) -> TaskEventCursor: ...
+
+    def record_task_phase(
+        self,
+        task_id: str,
+        phase: TaskPhaseDescriptor | Mapping[str, object],
+        *,
+        event_id: str = "",
+    ) -> RuntimeTaskState: ...
+
+    def record_progress(
+        self,
+        task_id: str,
+        payload: Mapping[str, object],
+        *,
+        event_type: str = "task_progress",
+        key: str = "",
+    ) -> int: ...
+
+    def flush_progress(self, task_id: str = "") -> int: ...
 
     def read_events(
         self,

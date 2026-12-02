@@ -10,6 +10,17 @@ from krelcode.tools.runtime.router import ExecutionRuntimeRouter
 from .resources import LocalRuntimeResourceRegistry, RuntimeResourceAdapter
 from .task_runtime import LocalRuntimeTaskHandle, LocalTaskRuntime
 from .task_state_store import RuntimeStateStoreCorrupted
+from .task_phase import (
+    TaskPhaseHandler,
+    TaskPhaseHandlerNotFound,
+    TaskPhaseHandlerRegistry,
+    TaskPhaseKey,
+)
+from .progress_commit import (
+    DurableProgressCoalescer,
+    PendingProgress,
+    ProgressSink,
+)
 from .session_commit import (
     SessionCommitError,
     SessionCommitService,
@@ -59,6 +70,13 @@ __all__ = [
     "RuntimeResourceAdapter",
     "RuntimeCapacityExceeded",
     "RuntimeStateStoreCorrupted",
+    "TaskPhaseHandler",
+    "TaskPhaseHandlerNotFound",
+    "TaskPhaseHandlerRegistry",
+    "TaskPhaseKey",
+    "DurableProgressCoalescer",
+    "PendingProgress",
+    "ProgressSink",
     "SessionCommitError",
     "SessionCommitService",
     "SessionTaskRuntimePort",

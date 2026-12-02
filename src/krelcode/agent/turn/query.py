@@ -19,6 +19,7 @@ from krelcode.core.events import (
     LLMStreamDelta,
     LLMThinkingDelta,
     ToolOutputDelta,
+    ToolProgress,
 )
 from krelcode.core.messages import ImageRef
 from krelcode.core.session_events import SessionEvent, as_session_event_payload
@@ -192,6 +193,22 @@ class _InlineTaskRuntime:
 
     def inspect(self, task_id: str) -> RuntimeTaskState:
         return self._states[task_id]
+
+    def record_progress(
+        self,
+        task_id: str,
+        payload: Mapping[str, object],
+        *,
+        event_type: str = "task_progress",
+        key: str = "",
+    ) -> int:
+        del key
+        self.record_event(task_id, payload, event_type=event_type)
+        return 1
+
+    def flush_progress(self, task_id: str = "") -> int:
+        del task_id
+        return 0
 
     def state_ref(self, task_id: str) -> RuntimeStateRef:
         state = self.inspect(task_id)
@@ -613,18 +630,24 @@ class QueryEngine:
                 LLMStreamDelta, LLMThinkingDelta, ToolOutputDelta,
             )):
                 return
+            payload = {
+                "session_event": _jsonable(item.event),
+                "session_id": item.session_id,
+                "call_id": item.call_id,
+                "business_task_id": item.business_task_id,
+                "runtime_execution_id": item.runtime_execution_id,
+                "timestamp": item.timestamp,
+            }
+            if isinstance(item.event, ToolProgress):
+                self._task_runtime.record_progress(
+                    task_id,
+                    payload,
+                    event_type=item.event_type,
+                    key=item.call_id or item.event_type,
+                )
+                return
             self._task_runtime.record_event(
-                task_id,
-                {
-                    "session_event": _jsonable(item.event),
-                    "session_id": item.session_id,
-                    "call_id": item.call_id,
-                    "business_task_id": item.business_task_id,
-                    "runtime_execution_id": item.runtime_execution_id,
-                    "timestamp": item.timestamp,
-                },
-                event_type=item.event_type,
-            )
+                task_id, payload, event_type=item.event_type)
 
         async def on_event(event: AgentEvent) -> None:
             # 有界队列形成对 AgentLoop 的真实背压：renderer/消费者跟不上时，
@@ -764,18 +787,27 @@ class QueryEngine:
             if not isinstance(item.event, (
                 LLMStreamDelta, LLMThinkingDelta, ToolOutputDelta,
             )):
-                self._task_runtime.record_event(
-                    handle.task_id,
-                    {
-                        "session_event": _jsonable(item.event),
-                        "session_id": item.session_id,
-                        "call_id": item.call_id,
-                        "business_task_id": item.business_task_id,
-                        "runtime_execution_id": item.runtime_execution_id,
-                        "timestamp": item.timestamp,
-                    },
-                    event_type=item.event_type,
-                )
+                payload = {
+                    "session_event": _jsonable(item.event),
+                    "session_id": item.session_id,
+                    "call_id": item.call_id,
+                    "business_task_id": item.business_task_id,
+                    "runtime_execution_id": item.runtime_execution_id,
+                    "timestamp": item.timestamp,
+                }
+                if isinstance(item.event, ToolProgress):
+                    self._task_runtime.record_progress(
+                        handle.task_id,
+                        payload,
+                        event_type=item.event_type,
+                        key=item.call_id or item.event_type,
+                    )
+                else:
+                    self._task_runtime.record_event(
+                        handle.task_id,
+                        payload,
+                        event_type=item.event_type,
+                    )
             if not detach_control.detached:
                 await queue.put(item)
 
