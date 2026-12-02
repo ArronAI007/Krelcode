@@ -109,6 +109,12 @@ class GatewayCorrelation:
     workspace_id: str = ""
     tenant_id: str = ""
     project_id: str = ""
+    team_id: str = ""
+    root_task_id: str = ""
+    work_item_id: str = ""
+    task_run_id: str = ""
+    authority_digest: str = ""
+    authority_boundary_id: str = ""
 
     def __post_init__(self) -> None:
         for name in (
@@ -126,6 +132,12 @@ class GatewayCorrelation:
             "workspace_id",
             "tenant_id",
             "project_id",
+            "team_id",
+            "root_task_id",
+            "work_item_id",
+            "task_run_id",
+            "authority_digest",
+            "authority_boundary_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -150,6 +162,12 @@ class GatewayCorrelation:
             "workspace_id": self.workspace_id,
             "tenant_id": self.tenant_id,
             "project_id": self.project_id,
+            "team_id": self.team_id,
+            "root_task_id": self.root_task_id,
+            "work_item_id": self.work_item_id,
+            "task_run_id": self.task_run_id,
+            "authority_digest": self.authority_digest,
+            "authority_boundary_id": self.authority_boundary_id,
         }
 
 
@@ -340,6 +358,19 @@ class GatewayContext:
             workspace_id=workspace_id or self.workspace_id,
             tenant_id=attribution.tenant_id,
             project_id=attribution.project_id,
+            team_id=str(self.metadata.get("team_id") or ""),
+            root_task_id=str(
+                self.metadata.get("team_root_task_id")
+                or self.metadata.get("root_task_id") or ""),
+            work_item_id=str(
+                self.metadata.get("team_work_item_id") or ""),
+            task_run_id=str(
+                self.metadata.get("team_work_item_run_id") or ""),
+            authority_digest=str(
+                self.metadata.get("team_authority_digest")
+                or self.metadata.get("authority_digest") or ""),
+            authority_boundary_id=str(
+                self.metadata.get("team_authority_boundary_id") or ""),
         )
 
 

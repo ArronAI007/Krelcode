@@ -12,6 +12,13 @@ from typing import Mapping, Sequence
 from uuid import uuid4
 
 from .delegation_primitives import DelegationKnownContext
+from .team_governance import (
+    AuthorityBoundaryRef,
+    AuthorityIntersection,
+    TeamObservabilityPolicy,
+    TeamTraceContext,
+    WorkItemAuthoritySnapshot,
+)
 
 
 def _mapping(value: object) -> Mapping[str, object]:
@@ -486,6 +493,8 @@ class TeamHandoff:
     requirement_revision_id: str = ""
     requirement_digest: str = ""
     recovery_checkpoint_id: str = ""
+    authority_boundary: AuthorityBoundaryRef | None = None
+    authority_intersection: AuthorityIntersection | None = None
     created_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:
@@ -521,6 +530,24 @@ class TeamHandoff:
             self, "blocker_ids", _strings(self.blocker_ids))
         object.__setattr__(
             self, "review_ids", _strings(self.review_ids))
+        boundary = self.authority_boundary
+        if isinstance(boundary, Mapping):
+            boundary = AuthorityBoundaryRef.from_dict(boundary)
+        if boundary is not None and not isinstance(
+            boundary, AuthorityBoundaryRef
+        ):
+            raise TypeError("TeamHandoff.authority_boundary 类型无效")
+        object.__setattr__(self, "authority_boundary", boundary)
+        intersection = self.authority_intersection
+        if isinstance(intersection, Mapping):
+            intersection = AuthorityIntersection.from_dict(intersection)
+        if intersection is not None and not isinstance(
+            intersection, AuthorityIntersection
+        ):
+            raise TypeError(
+                "TeamHandoff.authority_intersection 类型无效")
+        object.__setattr__(
+            self, "authority_intersection", intersection)
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
 
@@ -557,6 +584,12 @@ class TeamHandoff:
             "requirement_revision_id": self.requirement_revision_id,
             "requirement_digest": self.requirement_digest,
             "recovery_checkpoint_id": self.recovery_checkpoint_id,
+            "authority_boundary": (
+                self.authority_boundary.to_dict()
+                if self.authority_boundary is not None else None),
+            "authority_intersection": (
+                self.authority_intersection.to_dict()
+                if self.authority_intersection is not None else None),
             "created_at": self.created_at,
         }
 
@@ -568,6 +601,8 @@ class TeamHandoff:
         known_context = (
             known_context_raw
             if isinstance(known_context_raw, Mapping) else None)
+        boundary_raw = raw.get("authority_boundary")
+        intersection_raw = raw.get("authority_intersection")
         return cls(
             handoff_id=str(raw.get("handoff_id") or ""),
             work_item_id=str(raw.get("work_item_id") or ""),
@@ -600,6 +635,12 @@ class TeamHandoff:
                 raw.get("requirement_digest") or ""),
             recovery_checkpoint_id=str(
                 raw.get("recovery_checkpoint_id") or ""),
+            authority_boundary=(
+                AuthorityBoundaryRef.from_dict(boundary_raw)
+                if isinstance(boundary_raw, Mapping) else None),
+            authority_intersection=(
+                AuthorityIntersection.from_dict(intersection_raw)
+                if isinstance(intersection_raw, Mapping) else None),
             created_at=float(str(raw.get("created_at") or 0.0)),
         )
 
@@ -860,6 +901,8 @@ class WorkItemRun:
     plan_revision_id: str = ""
     requirement_revision_id: str = ""
     requirement_digest: str = ""
+    authority_snapshot: WorkItemAuthoritySnapshot | None = None
+    trace_context: TeamTraceContext | None = None
     started_at: float = field(default_factory=time.time)
     ended_at: float = 0.0
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -908,6 +951,21 @@ class WorkItemRun:
         object.__setattr__(
             self, "ended_at", max(0.0, float(self.ended_at)))
         object.__setattr__(self, "metadata", _mapping(self.metadata))
+        authority = self.authority_snapshot
+        if isinstance(authority, Mapping):
+            authority = WorkItemAuthoritySnapshot.from_dict(authority)
+        if authority is not None and not isinstance(
+            authority, WorkItemAuthoritySnapshot
+        ):
+            raise TypeError(
+                "WorkItemRun.authority_snapshot 类型无效")
+        object.__setattr__(self, "authority_snapshot", authority)
+        trace = self.trace_context
+        if isinstance(trace, Mapping):
+            trace = TeamTraceContext.from_dict(trace)
+        if trace is not None and not isinstance(trace, TeamTraceContext):
+            raise TypeError("WorkItemRun.trace_context 类型无效")
+        object.__setattr__(self, "trace_context", trace)
 
     def finish(
         self,
@@ -975,6 +1033,12 @@ class WorkItemRun:
             "plan_revision_id": self.plan_revision_id,
             "requirement_revision_id": self.requirement_revision_id,
             "requirement_digest": self.requirement_digest,
+            "authority_snapshot": (
+                self.authority_snapshot.to_dict()
+                if self.authority_snapshot is not None else None),
+            "trace_context": (
+                self.trace_context.to_dict()
+                if self.trace_context is not None else None),
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "metadata": dict(self.metadata),
@@ -984,6 +1048,8 @@ class WorkItemRun:
     def from_dict(cls, raw: Mapping[str, object]) -> "WorkItemRun":
         inputs = raw.get("input_bindings")
         outputs = raw.get("output_bindings")
+        authority_raw = raw.get("authority_snapshot")
+        trace_raw = raw.get("trace_context")
         return cls(
             run_id=str(raw.get("run_id") or ""),
             work_item_id=str(raw.get("work_item_id") or ""),
@@ -1019,6 +1085,12 @@ class WorkItemRun:
                 raw.get("requirement_revision_id") or ""),
             requirement_digest=str(
                 raw.get("requirement_digest") or ""),
+            authority_snapshot=(
+                WorkItemAuthoritySnapshot.from_dict(authority_raw)
+                if isinstance(authority_raw, Mapping) else None),
+            trace_context=(
+                TeamTraceContext.from_dict(trace_raw)
+                if isinstance(trace_raw, Mapping) else None),
             started_at=float(str(raw.get("started_at") or 0.0)),
             ended_at=float(str(raw.get("ended_at") or 0.0)),
             metadata=_mapping(raw.get("metadata")),
@@ -1910,6 +1982,7 @@ class TeamMessage:
     last_error: str = ""
     delivered_at: float = 0.0
     acknowledged_at: float = 0.0
+    trace_context: TeamTraceContext | None = None
     created_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:
@@ -1953,6 +2026,14 @@ class TeamMessage:
         object.__setattr__(
             self, "acknowledged_at",
             max(0.0, float(self.acknowledged_at)))
+        trace_context = self.trace_context
+        if isinstance(trace_context, Mapping):
+            trace_context = TeamTraceContext.from_dict(trace_context)
+        if trace_context is not None and not isinstance(
+            trace_context, TeamTraceContext
+        ):
+            raise TypeError("TeamMessage.trace_context 类型无效")
+        object.__setattr__(self, "trace_context", trace_context)
         if (
             self.delivery_status is TeamMessageDeliveryStatus.PENDING
             and self.delivered_at > 0.0
@@ -2051,11 +2132,15 @@ class TeamMessage:
             "last_error": self.last_error,
             "delivered_at": self.delivered_at,
             "acknowledged_at": self.acknowledged_at,
+            "trace_context": (
+                self.trace_context.to_dict()
+                if self.trace_context is not None else None),
             "created_at": self.created_at,
         }
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> "TeamMessage":
+        trace_raw = raw.get("trace_context")
         return cls(
             message_id=str(raw.get("message_id") or ""),
             team_id=str(raw.get("team_id") or ""),
@@ -2083,6 +2168,9 @@ class TeamMessage:
             delivered_at=float(str(raw.get("delivered_at") or 0.0)),
             acknowledged_at=float(
                 str(raw.get("acknowledged_at") or 0.0)),
+            trace_context=(
+                TeamTraceContext.from_dict(trace_raw)
+                if isinstance(trace_raw, Mapping) else None),
             created_at=float(str(raw.get("created_at") or 0.0)),
         )
 
@@ -2585,6 +2673,8 @@ class TeamManifest:
     constraints: tuple[str, ...] = ()
     stop_conditions: tuple[str, ...] = ()
     stop_policy: TeamStopPolicy = field(default_factory=TeamStopPolicy)
+    observability_policy: TeamObservabilityPolicy = field(
+        default_factory=TeamObservabilityPolicy)
     version: int = 1
     metadata: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -2615,6 +2705,17 @@ class TeamManifest:
         if not isinstance(stop_policy, TeamStopPolicy):
             stop_policy = TeamStopPolicy.from_dict(stop_policy)
         object.__setattr__(self, "stop_policy", stop_policy)
+        observability_policy = self.observability_policy
+        if isinstance(observability_policy, Mapping):
+            observability_policy = TeamObservabilityPolicy.from_dict(
+                observability_policy)
+        if not isinstance(
+            observability_policy, TeamObservabilityPolicy
+        ):
+            raise TypeError(
+                "TeamManifest.observability_policy 类型无效")
+        object.__setattr__(
+            self, "observability_policy", observability_policy)
         object.__setattr__(self, "subteam_ids", _strings(self.subteam_ids))
         for name in (
             "acceptance_criteria", "required_evidence", "constraints",
@@ -2684,6 +2785,8 @@ class TeamManifest:
             "constraints": list(self.constraints),
             "stop_conditions": list(self.stop_conditions),
             "stop_policy": self.stop_policy.to_dict(),
+            "observability_policy": (
+                self.observability_policy.to_dict()),
             "version": self.version,
             "metadata": dict(self.metadata),
             "created_at": self.created_at,
@@ -2697,6 +2800,7 @@ class TeamManifest:
         members_raw = raw.get("members")
         roles_raw = raw.get("roles")
         stop_policy_raw = raw.get("stop_policy")
+        observability_raw = raw.get("observability_policy")
         return cls(
             team_id=str(raw.get("team_id") or ""),
             objective=str(raw.get("objective") or ""),
@@ -2727,6 +2831,10 @@ class TeamManifest:
             stop_policy=TeamStopPolicy.from_dict(
                 stop_policy_raw
                 if isinstance(stop_policy_raw, Mapping)
+                else {}),
+            observability_policy=TeamObservabilityPolicy.from_dict(
+                observability_raw
+                if isinstance(observability_raw, Mapping)
                 else {}),
             version=int(str(raw.get("version") or 1)),
             metadata=_mapping(raw.get("metadata")),

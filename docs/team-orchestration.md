@@ -239,6 +239,48 @@ The Team lifecycle is explicit:
 A Team never self-signs business acceptance, and archiving is not a synonym
 for successful execution.
 
+## Run authority and handoff responsibility chain
+
+Every newly dispatched `WorkItemRun` carries an immutable
+`WorkItemAuthoritySnapshot`. The snapshot binds the Team Manifest and
+membership revisions to the role definition, ingress principal, stable Agent
+subject, Run-scoped execution subject, Delegation/Capability/Credential grant
+references, policy decisions and effective tool/MCP/network/filesystem/data
+scopes. It stores IDs, digests and credential reference fingerprints only;
+credential values are never copied into Team Store.
+
+Policy changes may pause or stop active work, but do not rewrite an existing
+Run snapshot. A retry or reassignment creates a new Run and therefore a new
+snapshot. This keeps historical authority explainable without making current
+policy decisions depend on stale state.
+
+`TeamHandoff` carries the source `AuthorityBoundaryRef` and an explicit
+`AuthorityIntersection`. Reassignment intersects source and target tool/MCP
+scopes, invalidates task-scoped credential and Capability grants for reissue,
+and requires `approve_authority_reassignment()` when an existing approval was
+bound to a different execution subject. If a task-scoped Capability or
+Credential Grant must be reissued, approval also requires the new grant
+references; the next Run cannot dispatch with the old references.
+Notification messages never widen authority; they reference WorkItem state and
+Artifacts instead.
+
+## Team trace and coordination metrics
+
+Each Run has a `TeamTraceContext` containing the W3C trace context and stable
+Team/root Task/WorkItem/Run/Session identifiers. Reassignment, retry, parallel
+member work, recovery and A2A remote work use `TeamSpanLink`; only execution
+with continuous context propagation uses parent/child spans. Assignment,
+Handoff, Conflict and Escalation messages carry the relevant trace context.
+Gateway correlation also carries Team, WorkItem, Task Run, authority digest
+and authority boundary IDs when supplied by the Runtime Task metadata.
+
+`TeamCoordinator.metrics()` derives duration, first-Run outcome,
+reassignment/rework count, blocker/review/handoff waits, acceptance wait,
+subteam join wait and known cost from durable Run/Message fields. Metric labels
+are limited to Team/Agent/template/version, topology, role and low-cardinality
+outcomes. WorkItem IDs, Run IDs and Trace IDs remain in traces and audit
+records, not metric labels.
+
 ## A2A and cross-process messages
 
 `TeamMessage` is a durable outbox/inbox record. Assignment, Handoff, Conflict,

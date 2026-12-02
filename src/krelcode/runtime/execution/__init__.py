@@ -26,6 +26,17 @@ from .team_coordinator import (
     TemplateTeamSubmissionFactory,
 )
 from .team_topology import TeamTopologyPolicy
+from .team_authority import (
+    authority_boundary,
+    build_authority_snapshot,
+    intersect_authority,
+)
+from .team_metrics import TeamMetricsReport, build_team_metrics
+from .team_observability import (
+    TeamObservationProjector,
+    TeamObservabilityRecord,
+    high_risk_audit_allows,
+)
 from .team_routing import (
     AgentRouteLike,
     TeamDynamicRouter,
@@ -104,6 +115,14 @@ __all__ = [
     "MemberPreflightResult",
     "TeamCoordinator",
     "TeamTopologyPolicy",
+    "authority_boundary",
+    "build_authority_snapshot",
+    "intersect_authority",
+    "TeamMetricsReport",
+    "build_team_metrics",
+    "TeamObservationProjector",
+    "TeamObservabilityRecord",
+    "high_risk_audit_allows",
     "AgentRouteLike",
     "TeamDynamicRouter",
     "TeamRoutingCandidate",

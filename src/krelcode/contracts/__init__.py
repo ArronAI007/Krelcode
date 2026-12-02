@@ -69,6 +69,16 @@ from .session_commit import (
     SessionTaskUpdate,
 )
 from .task_phase import TaskPhaseDescriptor, TaskPhaseStatus
+from .team_governance import (
+    AuthorityBoundaryRef,
+    AuthorityIntersection,
+    SubjectKind,
+    SubjectRef,
+    TeamObservabilityPolicy,
+    TeamSpanLink,
+    TeamTraceContext,
+    WorkItemAuthoritySnapshot,
+)
 from .team import (
     MemberAdapterManifest,
     MemberAdapterOperation,
@@ -1929,6 +1939,14 @@ __all__ = [
     "TaskReadyStage",
     "TaskReadyTimeline",
     "TaskSchedulingClass",
+    "AuthorityBoundaryRef",
+    "AuthorityIntersection",
+    "SubjectKind",
+    "SubjectRef",
+    "TeamObservabilityPolicy",
+    "TeamSpanLink",
+    "TeamTraceContext",
+    "WorkItemAuthoritySnapshot",
     "PromptReleaseIdentity",
     "AgentGatewayPort",
     "AgentGatewayRequest",

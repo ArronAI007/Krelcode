@@ -14,6 +14,10 @@ from ...contracts.runtime import (
     RuntimeTaskRuntimePort,
     RuntimeTaskStatus,
 )
+from ...contracts.team_governance import (
+    TeamSpanLink,
+    TeamTraceContext,
+)
 from ...contracts.plan import PlanRevision
 from ...contracts.delegation_primitives import DelegationKnownContext
 from ...contracts.team import (
@@ -51,6 +55,7 @@ from ...contracts.team import (
     TeamStopDecision,
     WorkItemAssignment,
     WorkItemBlocker,
+    WorkItemBlockerKind,
     WorkItemBlockerStatus,
     WorkItemInputArtifactBinding,
     WorkItemOutputArtifactBinding,
@@ -67,6 +72,15 @@ from .team_routing import (
     TeamRoutingProposal,
 )
 from .team_topology import TeamTopologyPolicy
+from .team_authority import (
+    build_authority_snapshot,
+    intersect_authority,
+)
+from .team_metrics import TeamMetricsReport, build_team_metrics
+from .team_observability import (
+    TeamObservationProjector,
+    TeamObservabilityRecord,
+)
 
 
 @dataclass(frozen=True)
@@ -232,6 +246,33 @@ class TeamCoordinator:
 
     def topology(self, team_id: str) -> TeamTopology:
         return TeamTopology(self.state(team_id).manifest.topology)
+
+    def metrics(
+        self,
+        team_id: str,
+        *,
+        now: float | None = None,
+    ) -> TeamMetricsReport:
+        return build_team_metrics(self.state(team_id), now=now)
+
+    def project_observability(
+        self,
+        team_id: str,
+        payload: Mapping[str, object],
+        *,
+        event_id: str,
+        high_risk: bool = False,
+        access_roles: Sequence[str] = (),
+    ) -> TeamObservabilityRecord:
+        state = self.state(team_id)
+        return TeamObservationProjector(
+            state.manifest.observability_policy,
+        ).project(
+            payload,
+            event_id=event_id,
+            high_risk=high_risk,
+            access_roles=access_roles,
+        )
 
     def register_adapter_manifest(
         self,
@@ -977,6 +1018,10 @@ class TeamCoordinator:
                 continue
             if not set(current.depends_on).issubset(completed):
                 continue
+            if bool(current.metadata.get(
+                "authority_reapproval_required", False
+            )):
+                continue
             member, routing_decision = self._choose_member(state, current)
             if member is None:
                 self._escalate_no_member(state, current)
@@ -1013,6 +1058,54 @@ class TeamCoordinator:
                         if routing_decision is not None else {}),
                 },
             )
+            previous_run = current.run()
+            span_links: tuple[TeamSpanLink, ...] = ()
+            if (
+                previous_run is not None
+                and previous_run.trace_context is not None
+            ):
+                previous_trace = previous_run.trace_context.trace
+                span_links = (
+                    TeamSpanLink(
+                        trace_id=previous_trace.trace_id,
+                        span_id=previous_trace.span_id,
+                        relation="work_item_run_predecessor",
+                    ),
+                )
+            trace_context = TeamTraceContext.new_root(
+                team_id=team_id,
+                root_task_id=str(
+                    state.manifest.metadata.get("root_task_id")
+                    or team_id),
+                work_item_id=current.work_item_id,
+                work_item_run_id=run.run_id,
+                session_id=(
+                    previous_run.session_id
+                    if previous_run is not None else ""),
+                span_links=span_links,
+            )
+            run = replace(run, trace_context=trace_context)
+            adapter = (
+                self.adapter_registry.get(member.adapter_id)
+                if self.adapter_registry is not None
+                and member.adapter_id else None)
+            authority_source = self._authority_source_for(
+                state,
+                current,
+                member,
+                adapter=adapter,
+            )
+            run = replace(
+                run,
+                authority_snapshot=build_authority_snapshot(
+                    state.manifest,
+                    current,
+                    member,
+                    state,
+                    run,
+                    authority_source=authority_source,
+                ),
+            )
             reservation = current.advance(
                 status=TeamWorkItemStatus.RUNNING,
                 owner_member_id=member.agent_id,
@@ -1028,10 +1121,6 @@ class TeamCoordinator:
                 lambda value: self._replace_item(value, reservation),
             )
             try:
-                adapter = (
-                    self.adapter_registry.get(member.adapter_id)
-                    if self.adapter_registry is not None
-                    and member.adapter_id else None)
                 build_submission = getattr(
                     adapter, "build_submission", None)
                 submission = (
@@ -1073,12 +1162,16 @@ class TeamCoordinator:
                     ),
                 )
                 continue
+            running_trace_context = (
+                run.trace_context.with_session(submission.session_id)
+                if run.trace_context is not None else None)
             running_run = replace(
                 run,
                 runtime_task_id=handle.task_id,
                 session_id=submission.session_id,
                 workspace_ref=submission.workspace_ref,
                 environment_ref=submission.environment_ref,
+                trace_context=running_trace_context,
                 metadata={
                     **dict(run.metadata),
                     "remote_task_id": submission.remote_task_id,
@@ -1363,6 +1456,27 @@ class TeamCoordinator:
             except KeyError:
                 pass
         current_run = item.run()
+        authority_intersection = (
+            intersect_authority(
+                current_run.authority_snapshot,
+                member,
+                workspace_ref=str(
+                    item.metadata.get("workspace_ref")
+                    or member.metadata.get("workspace_ref")
+                    or ""),
+            )
+            if (
+                current_run is not None
+                and current_run.authority_snapshot is not None
+            ) else None
+        )
+        authority_boundary = (
+            current_run.authority_snapshot.boundary
+            if (
+                current_run is not None
+                and current_run.authority_snapshot is not None
+            ) else None
+        )
         current_outputs = item.current_outputs
         handoff = TeamHandoff(
             handoff_id="",
@@ -1388,6 +1502,8 @@ class TeamCoordinator:
             requirement_revision_id=item.requirement_revision_id,
             requirement_digest=item.requirement_digest,
             recovery_checkpoint_id=checkpoint_id,
+            authority_boundary=authority_boundary,
+            authority_intersection=authority_intersection,
         )
         run = item.run()
         superseded_run = (
@@ -1399,8 +1515,36 @@ class TeamCoordinator:
                 WorkItemRunStatus.SUPERSEDED,
             } else None
         )
+        approval_required = bool(
+            authority_intersection is not None
+            and authority_intersection.reapproval_required)
+        authority_blocker = (
+            WorkItemBlocker(
+                blocker_id=(
+                    f"authority-reapproval:{handoff.handoff_id}"),
+                work_item_id=work_item_id,
+                kind="approval",
+                reason="execution_subject_changed",
+                required_condition=(
+                    "Approve the narrowed authority boundary for the "
+                    "new execution subject."),
+                wait_kind="authorization",
+                resume_token=handoff.handoff_id,
+                evidence_refs=(
+                    authority_boundary.boundary_id,
+                ) if authority_boundary is not None else (),
+                metadata={
+                    "authority_intersection": (
+                        authority_intersection.to_dict()
+                        if authority_intersection is not None else {}),
+                },
+            )
+            if approval_required else None
+        )
         updated = item.advance(
-            status=TeamWorkItemStatus.READY,
+            status=(
+                TeamWorkItemStatus.WAITING
+                if approval_required else TeamWorkItemStatus.READY),
             owner_member_id=member_id,
             runtime_task_id="",
             assignment=replace(
@@ -1412,9 +1556,23 @@ class TeamCoordinator:
             ),
             handoff=handoff,
             run=superseded_run,
+            blocker=authority_blocker,
             next_run_reason=WorkItemRunReason.REASSIGNMENT,
             next_run_reason_detail=reason,
         )
+        if authority_intersection is not None:
+            updated = replace(
+                updated,
+                metadata={
+                    **dict(updated.metadata),
+                    "authority_boundary": (
+                        authority_boundary.to_dict()
+                        if authority_boundary is not None else {}),
+                    "authority_intersection": (
+                        authority_intersection.to_dict()),
+                    "authority_reapproval_required": approval_required,
+                },
+            )
 
         def apply(value: TeamState) -> TeamState:
             value = self._replace_item(value, updated)
@@ -1426,11 +1584,6 @@ class TeamCoordinator:
                     sender_member_id=old_owner,
                     recipient_member_id=member_id,
                     kind=TeamMessageKind.HANDOFF,
-                    payload={
-                        "event": "handoff",
-                        "handoff_id": handoff.handoff_id,
-                        "source_run_id": handoff.source_run_id,
-                    },
                     work_item_id=updated.work_item_id,
                     state_ref=self._work_item_state_ref(updated),
                     artifact_refs=tuple(
@@ -1443,16 +1596,135 @@ class TeamCoordinator:
                         updated.owner_member_id,
                     ),
                     deduplication_key=f"handoff:{handoff.handoff_id}",
+                    trace_context=(
+                        current_run.trace_context
+                        if current_run is not None else None),
+                    payload={
+                        "event": "handoff",
+                        "handoff_id": handoff.handoff_id,
+                        "source_run_id": handoff.source_run_id,
+                    },
                 ),
             )
             return replace(
                 value,
-                status=TeamStatus.ACTIVE,
+                status=(
+                    TeamStatus.WAITING
+                    if approval_required else TeamStatus.ACTIVE),
                 updated_at=time.time(),
             )
 
         self.store.mutate(team_id, apply)
         return updated
+
+    def approve_authority_reassignment(
+        self,
+        team_id: str,
+        work_item_id: str,
+        *,
+        actor_id: str,
+        approval_case_id: str,
+        reason: str = "",
+        capability_grant_id: str = "",
+        credential_grant_ids: Sequence[str] = (),
+    ) -> TeamState:
+        """Authorize a reassigned execution subject without widening scope."""
+        state = self.state(team_id)
+        item = state.work_item(work_item_id)
+        if item is None:
+            raise KeyError(work_item_id)
+        if not bool(item.metadata.get(
+            "authority_reapproval_required", False
+        )):
+            raise ValueError("WorkItem 没有待审批的权限交接")
+        actor = str(actor_id or "").strip()
+        case_id = str(approval_case_id or "").strip()
+        if not actor or not case_id:
+            raise ValueError("权限交接审批需要 actor/approval_case")
+        intersection_raw = item.metadata.get("authority_intersection")
+        intersection_metadata: Mapping[str, object] = {}
+        if isinstance(intersection_raw, Mapping):
+            nested_metadata = intersection_raw.get("metadata")
+            if isinstance(nested_metadata, Mapping):
+                intersection_metadata = nested_metadata
+        if (
+            bool(intersection_metadata.get(
+                "capability_reissue_required", False))
+            and not capability_grant_id
+        ):
+            raise ValueError("权限交接需要新的 Capability Grant")
+        if (
+            bool(intersection_metadata.get(
+                "credential_reissue_required", False))
+            and not credential_grant_ids
+        ):
+            raise ValueError("权限交接需要新的 Credential Grant")
+        pending_handoff_id = (
+            item.handoffs[-1].handoff_id if item.handoffs else "")
+        resolved: list[WorkItemBlocker] = []
+        authority_blocker_found = False
+        for blocker in item.blockers:
+            if (
+                blocker.kind is WorkItemBlockerKind.APPROVAL
+                and blocker.status is WorkItemBlockerStatus.OPEN
+                and blocker.resume_token == pending_handoff_id
+            ):
+                resolved.append(blocker.resolve())
+                authority_blocker_found = True
+            else:
+                resolved.append(blocker)
+        if not authority_blocker_found:
+            raise ValueError("缺少待审批的授权交接 Blocker")
+        now = time.time()
+        updated = replace(
+            item,
+            status=TeamWorkItemStatus.READY,
+            blockers=tuple(resolved),
+            runtime_task_id="",
+            next_run_reason=WorkItemRunReason.REASSIGNMENT,
+            next_run_reason_detail=reason or "authority reapproved",
+            metadata={
+                **dict(item.metadata),
+                "authority_reapproval_required": False,
+                "approval_case_id": case_id,
+                "capability_grant_id": str(
+                    capability_grant_id or ""),
+                "credential_grant_ids": list(credential_grant_ids),
+                "approved_by": actor,
+                "authority_approved_at": now,
+            },
+            updated_at=now,
+        )
+        current_run = item.run()
+        message = TeamMessage(
+            message_id="",
+            team_id=team_id,
+            sender_member_id=actor,
+            recipient_member_id=updated.owner_member_id,
+            kind=TeamMessageKind.STATUS,
+            payload={
+                "event": "authority_reapproved",
+                "approval_case_id": case_id,
+                "work_item_id": work_item_id,
+            },
+            work_item_id=work_item_id,
+            state_ref=self._work_item_state_ref(updated),
+            revision_ids=self._work_item_revision_ids(updated),
+            visibility=TeamMessageVisibility.WORK_ITEM,
+            visible_member_ids=updated.assignment.participants,
+            deduplication_key=f"authority-approval:{case_id}",
+            trace_context=(
+                current_run.trace_context
+                if current_run is not None else None),
+        )
+
+        def apply(value: TeamState) -> TeamState:
+            return self._append_message(
+                self._replace_item(value, updated),
+                message,
+            )
+
+        return self.store.mutate(team_id, apply)
 
     def add_finding(
         self,
@@ -1515,6 +1787,8 @@ class TeamCoordinator:
                         ),
                         deduplication_key=(
                             f"conflict:{conflict.conflict_id}"),
+                        trace_context=TeamCoordinator._item_trace_context(
+                            item),
                     ),
                 )
 
@@ -1577,6 +1851,7 @@ class TeamCoordinator:
                         conflict.escalation_target,
                     ),
                     deduplication_key=f"conflict:{conflict.conflict_id}",
+                    trace_context=self._item_trace_context(item),
                 ),
             )
 
@@ -1667,6 +1942,7 @@ class TeamCoordinator:
                     visible_member_ids=(target,),
                     deduplication_key=(
                         f"escalation:{target_conflict.conflict_id}"),
+                    trace_context=self._item_trace_context(work_item),
                 ),
             )
 
@@ -2400,6 +2676,36 @@ class TeamCoordinator:
             for item in state.conflicts)
         return tuple(values)
 
+    def _authority_source_for(
+        self,
+        state: TeamState,
+        item: TeamWorkItem,
+        member: TeamMember,
+        *,
+        adapter: object | None,
+    ) -> Mapping[str, object]:
+        for candidate in (
+            adapter,
+            self.submission_factory,
+        ):
+            if candidate is None:
+                continue
+            authority_source = getattr(candidate, "authority_source", None)
+            if callable(authority_source):
+                source = authority_source(
+                    state.manifest, item, member, state)
+                if isinstance(source, Mapping):
+                    return source
+            template = getattr(candidate, "template", None)
+            if isinstance(template, RuntimeTask):
+                return {
+                    "identity": template.identity,
+                    "capability_grant": template.capability_grant,
+                    "tool_allowlist": template.tool_allowlist,
+                    "metadata": dict(template.metadata),
+                }
+        return {"metadata": {}}
+
     def _choose_member(
         self,
         state: TeamState,
@@ -2620,6 +2926,7 @@ class TeamCoordinator:
                     ),
                     deduplication_key=(
                         f"no-member:{item.work_item_id}"),
+                    trace_context=self._item_trace_context(item),
                 ),
             )
 
@@ -2661,7 +2968,15 @@ class TeamCoordinator:
             ),
             deduplication_key=(
                 f"assignment:{item.work_item_id}:{item.attempts}"),
+            trace_context=TeamCoordinator._item_trace_context(item),
         )
+
+    @staticmethod
+    def _item_trace_context(
+        item: TeamWorkItem | None,
+    ) -> TeamTraceContext | None:
+        run = item.run() if item is not None else None
+        return run.trace_context if run is not None else None
 
     @staticmethod
     def _work_item_state_ref(item: TeamWorkItem) -> str:
@@ -2718,6 +3033,12 @@ class TemplateTeamSubmissionFactory:
             work_item_id=work_item.work_item_id,
         )
         current_run = work_item.run()
+        authority_snapshot = (
+            current_run.authority_snapshot
+            if current_run is not None else None)
+        trace_context = (
+            current_run.trace_context
+            if current_run is not None else None)
         run_key = (
             current_run.run_id
             if current_run is not None
@@ -2727,12 +3048,37 @@ class TemplateTeamSubmissionFactory:
             f"team:{manifest.team_id}:{work_item.work_item_id}:"
             f"{member.agent_id}:{run_key}"
         )
+        reassigned_authority = isinstance(
+            work_item.metadata.get("authority_intersection"), Mapping)
+        capability_grant = self.template.capability_grant
+        if (
+            capability_grant is not None
+            and authority_snapshot is not None
+            and authority_snapshot.capability_grant_id
+        ):
+            capability_grant = replace(
+                capability_grant,
+                grant_id=authority_snapshot.capability_grant_id,
+                task_id=task_id,
+                metadata={
+                    **dict(capability_grant.metadata),
+                    "team_authority_snapshot_id": (
+                        authority_snapshot.snapshot_id),
+                    "team_authority_digest": authority_snapshot.digest,
+                },
+            )
         application = replace(
             self.template.application,
             goal=work_item.objective,
             metadata={
                 **dict(self.template.application.metadata),
                 "team_context_view": team_context.to_dict(),
+                "team_authority": (
+                    authority_snapshot.to_dict()
+                    if authority_snapshot is not None else None),
+                "team_trace_context": (
+                    trace_context.to_dict()
+                    if trace_context is not None else None),
             },
             acceptance=replace(
                 self.template.application.acceptance,
@@ -2752,12 +3098,20 @@ class TemplateTeamSubmissionFactory:
                 f"{member.agent_id}:{run_key}"
             ),
             parent_task_id=manifest.team_id,
-            root_task_id=manifest.team_id,
+            root_task_id=(
+                trace_context.root_task_id
+                if trace_context is not None else manifest.team_id),
             executor=member.agent_id,
             tool_allowlist=(
-                member.allowed_tools
-                if member.allowed_tools
-                else self.template.tool_allowlist),
+                authority_snapshot.allowed_tools
+                if (
+                    authority_snapshot is not None
+                    and authority_snapshot.allowed_tools)
+                else (
+                    member.allowed_tools
+                    if member.allowed_tools
+                    else self.template.tool_allowlist)),
+            capability_grant=capability_grant,
             message=work_item.objective,
             application=application,
             metadata={
@@ -2767,7 +3121,69 @@ class TemplateTeamSubmissionFactory:
                 "team_role": member.role,
                 "team_work_item_id": work_item.work_item_id,
                 "team_permission_mode": member.permission_mode,
-                "team_mcp_servers": list(member.mcp_servers),
+                "team_mcp_servers": list(
+                    authority_snapshot.allowed_mcp_servers
+                    if (
+                        authority_snapshot is not None
+                        and authority_snapshot.allowed_mcp_servers)
+                    else member.mcp_servers),
+                "team_authority_snapshot_id": (
+                    authority_snapshot.snapshot_id
+                    if authority_snapshot is not None else ""),
+                "team_authority_digest": (
+                    authority_snapshot.digest
+                    if authority_snapshot is not None else ""),
+                "team_authority_boundary_id": (
+                    authority_snapshot.boundary.boundary_id
+                    if authority_snapshot is not None else ""),
+                "team_work_item_run_id": (
+                    authority_snapshot.work_item_run_id
+                    if authority_snapshot is not None else ""),
+                "team_root_task_id": (
+                    trace_context.root_task_id
+                    if trace_context is not None else ""),
+                "delegation_id": (
+                    authority_snapshot.delegation_id
+                    if authority_snapshot is not None else ""),
+                "delegation_digest": (
+                    authority_snapshot.delegation_digest
+                    if authority_snapshot is not None else ""),
+                "authority_digest": (
+                    authority_snapshot.authority_digest
+                    if authority_snapshot is not None else ""),
+                "capability_grant_id": (
+                    authority_snapshot.capability_grant_id
+                    if authority_snapshot is not None else ""),
+                "credential_grant_ids": list(
+                    authority_snapshot.credential_grant_ids
+                    if authority_snapshot is not None else ()),
+                "credential_grants": (
+                    [] if reassigned_authority
+                    else self.template.metadata.get("credential_grants", [])),
+                "approval_case_id": (
+                    authority_snapshot.approval_case_id
+                    if authority_snapshot is not None else ""),
+                "policy_version": (
+                    authority_snapshot.policy_version
+                    if authority_snapshot is not None else ""),
+                "team_trace_context": (
+                    trace_context.to_dict()
+                    if trace_context is not None else None),
+                "gateway_trace_id": (
+                    trace_context.trace.trace_id
+                    if trace_context is not None else ""),
+                "gateway_traceparent": (
+                    trace_context.traceparent
+                    if trace_context is not None else ""),
+                "gateway_trace_state": (
+                    dict(trace_context.trace.trace_state)
+                    if trace_context is not None else {}),
+                "team_span_links": (
+                    [
+                        item.to_dict()
+                        for item in trace_context.span_links
+                    ]
+                    if trace_context is not None else []),
             },
         )
         return TeamRuntimeSubmission(

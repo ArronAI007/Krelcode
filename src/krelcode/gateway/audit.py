@@ -42,6 +42,8 @@ class GatewayAuditRecord:
     delegation_digest: str = ""
     approval_case_id: str = ""
     policy_version: str = ""
+    authority_digest: str = ""
+    authority_boundary_id: str = ""
     budget_reservation_id: str = ""
     evaluation_trace: Mapping[str, object] = field(default_factory=dict)
 
@@ -63,6 +65,8 @@ class GatewayAuditRecord:
             "delegation_digest": self.delegation_digest,
             "approval_case_id": self.approval_case_id,
             "policy_version": self.policy_version,
+            "authority_digest": self.authority_digest,
+            "authority_boundary_id": self.authority_boundary_id,
             "budget_reservation_id": self.budget_reservation_id,
             "evaluation_trace": dict(self.evaluation_trace),
             "metadata": dict(self.metadata),
@@ -322,6 +326,14 @@ def _audit_context(
         "approval_case_id": str(
             metadata.get("approval_case_id") or ""),
         "policy_version": str(metadata.get("policy_version") or ""),
+        "authority_digest": str(
+            context.metadata.get("team_authority_digest")
+            or context.metadata.get("authority_digest")
+            or metadata.get("team_authority_digest")
+            or metadata.get("authority_digest") or ""),
+        "authority_boundary_id": str(
+            context.metadata.get("team_authority_boundary_id")
+            or metadata.get("team_authority_boundary_id") or ""),
         "budget_reservation_id": str(
             metadata.get("reservation_id")
             or metadata.get("request_reservation_id") or ""),

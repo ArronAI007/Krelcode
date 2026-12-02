@@ -207,6 +207,24 @@ OpenTelemetry 映射位于 `observability/otel_semconv.py`，使用固定映射�
 Trace replay 的语义是受控重构实验，不是原生产任务的等价重演。外部服务、文件系统、
 依赖版本、缺失事件和生产副作用都可能改变结果。
 
+### Team 协作观测
+
+Team Run 通过 `TeamTraceContext` 关联 W3C Trace Context，并显式记录
+`team_id`、根 Task、WorkItem、WorkItemRun 与 Session。重派、恢复、并行成员和
+A2A 远端 Task 使用 Span Links；只有连续传播上下文的执行才建立父子 Span，避免把
+长时间协作图强行压成一棵调用树。
+
+`TeamCoordinator.metrics()` 从持久 Run、Blocker、Review、Handoff 和 Message
+派生首轮成功率、排队/运行时长、重派与返工、阻塞/审核/交接/验收等待以及已知成本。
+Team、Agent、template/version、topology、role 和 outcome 可作为聚合标签；
+WorkItem、Run、Trace 和 request ID 只进入 Trace、日志和审计记录。
+
+`TeamObservabilityPolicy` 控制正文采集、采样、保留期限、原始内容访问角色和高风险
+策略。`TeamObservationProjector` 默认只保留状态、引用、摘要、耗时与决策字段，
+Prompt、工具参数、模型输出和 Memory 正文必须显式开启对应采集项，并复用
+`SecretRedactor`。高风险动作在审计无法持久化时应 fail closed；该策略不替代业务
+授权，只约束观测投影和审计可用性。
+
 ## 11. 当前阶段与后续
 
 本阶段已完成旁路事件底座、RunManifest、实验 profile、独立 Web 前端、HTTP/SSE 和只读监控。
