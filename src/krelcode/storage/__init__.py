@@ -91,6 +91,7 @@ from .delegation_grants import (
     LocalDelegationGrantStore,
 )
 from .approval_consumptions import LocalApprovalGrantConsumptionStore
+from .release_lifecycle import LocalReleaseControlStore
 from .wake_store import LocalWakeInbox, WakeInboxError
 from .state_store import (
     LocalTransactionalStateStore,
@@ -193,6 +194,7 @@ __all__ = [
     "DelegationGrantStoreError",
     "LocalDelegationGrantStore",
     "LocalApprovalGrantConsumptionStore",
+    "LocalReleaseControlStore",
     "LocalWakeInbox",
     "WakeInboxError",
     "StateCommitError",

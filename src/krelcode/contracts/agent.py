@@ -654,6 +654,8 @@ def _release_to_dict(release: HarnessReleaseIdentity) -> dict[str, object]:
         "prompt_release_hash": release.prompt_release_hash,
         "agent_definition_id": release.agent_definition_id,
         "policy_version": release.policy_version,
+        "release_batch_id": release.release_batch_id,
+        "release_stage": release.release_stage,
         "metadata": dict(release.metadata),
     }
 
@@ -667,6 +669,8 @@ def _release_from_dict(raw: object) -> HarnessReleaseIdentity:
         prompt_release_hash=str(record.get("prompt_release_hash") or ""),
         agent_definition_id=str(record.get("agent_definition_id") or ""),
         policy_version=str(record.get("policy_version") or ""),
+        release_batch_id=str(record.get("release_batch_id") or ""),
+        release_stage=str(record.get("release_stage") or ""),
         metadata=_mapping(record.get("metadata")),
     )
 

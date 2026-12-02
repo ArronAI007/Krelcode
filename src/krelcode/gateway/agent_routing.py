@@ -9,7 +9,10 @@ from types import MappingProxyType
 from typing import Callable, Mapping, Optional, Sequence
 
 from krelcode.contracts.gateway import AgentGatewayRequest
-from krelcode.contracts.runtime import RuntimeTaskExecutorPort
+from krelcode.contracts.runtime import (
+    HarnessReleaseIdentity,
+    RuntimeTaskExecutorPort,
+)
 
 
 class AgentRouteHealth(str, Enum):
@@ -31,6 +34,11 @@ class AgentRoute:
     health: AgentRouteHealth | str = AgentRouteHealth.HEALTHY
     fallback_routes: tuple[str, ...] = ()
     priority: int = 0
+    release_batch_id: str = ""
+    runtime_release_id: str = ""
+    runtime_release_hash: str = ""
+    release_stage: str = ""
+    harness_release: Optional[HarnessReleaseIdentity] = None
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -78,6 +86,33 @@ class AgentRoute:
             )),
         )
         object.__setattr__(self, "priority", int(self.priority))
+        for name in (
+            "release_batch_id", "runtime_release_id",
+            "runtime_release_hash", "release_stage",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if self.release_batch_id and (
+            not self.runtime_release_id or not self.runtime_release_hash
+        ):
+            raise ValueError(
+                "带 Release batch 的 AgentRoute 必须提供完整 "
+                "runtime_release_id/hash")
+        if self.release_batch_id and self.harness_release is None:
+            raise ValueError(
+                "带 Release batch 的 AgentRoute 必须提供完整 "
+                "HarnessReleaseIdentity")
+        if self.harness_release is not None:
+            if (
+                self.harness_release.release_id != self.runtime_release_id
+                or self.harness_release.release_hash
+                != self.runtime_release_hash
+                or self.harness_release.release_batch_id
+                != self.release_batch_id
+                or self.harness_release.release_stage != self.release_stage
+            ):
+                raise ValueError(
+                    "AgentRoute Release 字段与 HarnessReleaseIdentity 不一致")
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
@@ -109,6 +144,13 @@ def select_agent_route(
             "fallback_used": False,
         }
     eligible: list[AgentRoute] = []
+    required_release_batch_id = str(
+        request.context.metadata.get("required_release_batch_id") or "")
+    required_runtime_release_id = str(
+        request.context.metadata.get("required_runtime_release_id") or "")
+    required_runtime_release_hash = str(
+        request.context.metadata.get(
+            "required_runtime_release_hash") or "")
     for route in candidates.values():
         reasons = rejected[route.name]
         health = AgentRouteHealth(route.health)
@@ -148,6 +190,30 @@ def select_agent_route(
             reasons.append(
                 f"版本不兼容: route={route.version}, "
                 f"required={request.required_version_range}")
+        if (
+            required_release_batch_id
+            and route.release_batch_id != required_release_batch_id
+        ):
+            reasons.append(
+                "Release batch 不匹配: "
+                f"route={route.release_batch_id or '(none)'}, "
+                f"required={required_release_batch_id}")
+        if (
+            required_runtime_release_id
+            and route.runtime_release_id != required_runtime_release_id
+        ):
+            reasons.append(
+                "Runtime release 不匹配: "
+                f"route={route.runtime_release_id or '(none)'}, "
+                f"required={required_runtime_release_id}")
+        if (
+            required_runtime_release_hash
+            and route.runtime_release_hash != required_runtime_release_hash
+        ):
+            reasons.append(
+                "Runtime release hash 不匹配: "
+                f"route={route.runtime_release_hash or '(none)'}, "
+                f"required={required_runtime_release_hash}")
         if not reasons:
             eligible.append(route)
     if not eligible:
@@ -291,6 +357,8 @@ def _candidate_rows(
             "agent_definition": route.agent_definition,
             "version": route.version,
             "health": AgentRouteHealth(route.health).value,
+            "release_batch_id": route.release_batch_id,
+            "runtime_release_id": route.runtime_release_id,
             "eligible": not reasons,
             "reasons": reasons,
         })

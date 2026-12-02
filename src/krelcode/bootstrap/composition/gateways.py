@@ -189,6 +189,7 @@ def install_agent_gateway(
     allowed_agents: Optional[Sequence[str]] = None,
     quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
+    release_control: Optional[object] = None,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
     enterprise_mode: bool = False,
@@ -196,11 +197,15 @@ def install_agent_gateway(
     """Expose the production task-admission gateway in the runtime graph."""
     return AgentGateway(
         task_runtime,
-        default_executor=LoopTurnExecutor(as_turn_control(loop)),
+        default_executor=LoopTurnExecutor(
+            as_turn_control(loop),
+            expected_release=harness_release,
+        ),
         routes=routes,
         allowed_agents=allowed_agents,
         quota=quota,
         audit=audit,
+        release_control=release_control,
         identity=identity,
         harness_release=harness_release,
         retry_policy=retry_policy,

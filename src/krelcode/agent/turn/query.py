@@ -555,7 +555,13 @@ class QueryEngine:
             harness_release=resolved_contract.harness_release,
             retry_policy=self.retry_policy,
             sandbox=resolved_contract.sandbox,
-            metadata={"agent_contract_id": resolved_contract.contract_id},
+            metadata={
+                "agent_contract_id": resolved_contract.contract_id,
+                "release_pinned_at": time.time(),
+                "release_batch_id": (
+                    self.harness_release.release_batch_id),
+                "release_stage": self.harness_release.release_stage,
+            },
             agent_contract=resolved_contract,
             task_id=resolved_runtime_execution_id,
             business_task_id=resolved_business_task_id,
@@ -651,7 +657,11 @@ class QueryEngine:
         unsubscribe: Callable[[], None] = self.turn.bus.subscribe(on_event)
         handle = self._task_runtime.submit(
             runtime_task,
-            LoopTurnExecutor(self.turn, self.continuation),
+            LoopTurnExecutor(
+                self.turn,
+                self.continuation,
+                expected_release=self.harness_release,
+            ),
         )
         task_id_ref[0] = handle.task_id
         business_task_id_ref[0] = handle.state.business_task_id
@@ -719,6 +729,7 @@ class QueryEngine:
                 self.continuation,
                 call_id=recovered_call.call_id,
                 session_id=session_id,
+                expected_release=self.harness_release,
             ),
         )
         queue: asyncio.Queue[QueryEvent | _QueryEnd] = asyncio.Queue(

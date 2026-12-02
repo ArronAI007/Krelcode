@@ -136,6 +136,7 @@ class AgentGateway(AgentGatewayPort):
         retry_policy: Optional[RuntimeRetryPolicy] = None,
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
         affinity_store: Optional[object] = None,
+        release_control: Optional[object] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
         enterprise_mode: bool = False,
@@ -171,6 +172,7 @@ class AgentGateway(AgentGatewayPort):
         self.retry_policy = retry_policy or RuntimeRetryPolicy()
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
         self.affinity_store = affinity_store
+        self.release_control = release_control
         self._task_correlations: dict[str, GatewayCorrelation] = {}
         self.last_execution_audit_error = ""
 
@@ -225,7 +227,30 @@ class AgentGateway(AgentGatewayPort):
                 reason=decision.reason,
                 decision=decision,
             )
+        release_routing = self._release_routing(request)
+        if release_routing:
+            required_batch_id = str(
+                release_routing.get("selected_batch_id") or "")
+            request = replace(
+                request,
+                context=replace(
+                    request.context,
+                    metadata={
+                        **dict(request.context.metadata),
+                        "release_routing": release_routing,
+                        "required_release_batch_id": required_batch_id,
+                        "required_runtime_release_id": str(
+                            release_routing.get(
+                                "selected_release_id") or ""),
+                        "required_runtime_release_hash": str(
+                            release_routing.get(
+                                "selected_release_hash") or ""),
+                    },
+                ),
+            )
         route, routing = self._select_route(request)
+        if release_routing:
+            routing = {**routing, "release_routing": release_routing}
         if route is None:
             decision = GatewayDecision(
                 layer=GatewayLayer.AGENT,
@@ -317,10 +342,40 @@ class AgentGateway(AgentGatewayPort):
                 reason=decision.reason,
                 decision=decision,
             )
+        selected_release = self._route_release(route)
+        if (
+            contract is not None
+            and selected_release.release_batch_id
+            and (
+                contract.harness_release.release_id
+                != selected_release.release_id
+                or contract.harness_release.release_hash
+                != selected_release.release_hash
+                or contract.harness_release.release_batch_id
+                != selected_release.release_batch_id
+            )
+        ):
+            decision = GatewayDecision(
+                layer=GatewayLayer.AGENT,
+                allowed=False,
+                reason="AgentContract 固定 Release 与选中 Route 不一致",
+                route=route.name,
+                metadata={"routing": routing},
+            )
+            self._audit(request, "agent.release_deny", decision, {
+                "routing": routing,
+            })
+            return AgentGatewayResult(
+                accepted=False,
+                route=route.name,
+                reason=decision.reason,
+                decision=decision,
+                metadata={"routing": routing},
+            )
         contract = contract or AgentContractFactory.from_application(
             application,
             principal=self._request_identity(request),
-            harness_release=self.harness_release,
+            harness_release=selected_release,
             sandbox=self.sandbox_binding,
             tool_allowlist=request.tool_allowlist,
             metadata={
@@ -413,6 +468,11 @@ class AgentGateway(AgentGatewayPort):
                 "gateway_trace_id": request.context.trace_id,
                 "gateway_traceparent": request.context.traceparent,
                 "gateway_trace_state": dict(request.context.trace_state),
+                "release_pinned_at": time.time(),
+                "release_batch_id": (
+                    contract.harness_release.release_batch_id),
+                "release_stage": contract.harness_release.release_stage,
+                "release_routing": release_routing,
                 "session_id": request.session_id,
                 "agent_definition": route.agent_definition,
                 "gateway_route": route.name,
@@ -491,6 +551,11 @@ class AgentGateway(AgentGatewayPort):
                 "turn_id": turn_id,
                 "route": route.name,
                 "agent_definition": route.agent_definition,
+                "release_id": contract.harness_release.release_id,
+                "release_hash": contract.harness_release.release_hash,
+                "release_batch_id": (
+                    contract.harness_release.release_batch_id),
+                "release_stage": contract.harness_release.release_stage,
             },
         )
         return AgentGatewayResult(
@@ -649,6 +714,61 @@ class AgentGateway(AgentGatewayPort):
             policy_reason=lambda route: self._policy_reason(request, route),
             affinity_store=self.affinity_store,
         )
+
+    def _release_routing(
+        self,
+        request: AgentGatewayRequest,
+    ) -> dict[str, object]:
+        controller = self.release_control
+        route_release = getattr(controller, "route", None)
+        if controller is None or not callable(route_release):
+            return {}
+        metadata = {
+            **dict(request.context.metadata),
+            **dict(request.metadata),
+        }
+        batch_id = str(metadata.get("release_canary_batch_id") or "")
+        if not batch_id:
+            return {}
+        routing_key = str(
+            metadata.get("release_routing_key")
+            or request.session_id
+            or request.context.session_id
+            or request.context.task_id
+            or request.context.request_id
+        )
+        try:
+            decision = route_release(
+                batch_id,
+                routing_key=routing_key,
+                current_batch_id=str(
+                    metadata.get("current_release_batch_id") or ""),
+                current_release_id=str(
+                    metadata.get("current_runtime_release_id")
+                    or self.harness_release.release_id),
+                current_release_hash=str(
+                    metadata.get("current_runtime_release_hash")
+                    or self.harness_release.release_hash),
+            )
+            payload = decision.to_dict()
+            return payload if isinstance(payload, dict) else {}
+        except Exception as exc:
+            return {
+                "requested_batch_id": batch_id,
+                "selected_batch_id": batch_id,
+                "error_type": type(exc).__name__,
+                "reason": str(exc),
+            }
+
+    def _route_release(
+        self,
+        route: AgentRoute,
+    ) -> HarnessReleaseIdentity:
+        if not route.release_batch_id:
+            return self.harness_release
+        if route.harness_release is None:
+            raise RuntimeError("Canary AgentRoute 缺少完整 Release 身份")
+        return route.harness_release
 
     def _policy_reason(
         self,
@@ -847,6 +967,11 @@ class AgentGateway(AgentGatewayPort):
                 "side_effect_status": side_effect_status,
                 "idempotency_key": task.idempotency_key,
                 "reservation_id": reservation_id,
+                "release_id": task.harness_release.release_id,
+                "release_hash": task.harness_release.release_hash,
+                "release_batch_id": (
+                    task.harness_release.release_batch_id),
+                "release_stage": task.harness_release.release_stage,
                 "error_type": (
                     type(error).__name__ if error is not None else ""),
                 "approval_case_id": str(

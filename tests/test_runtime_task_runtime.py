@@ -214,6 +214,8 @@ def test_runtime_task_persists_identity_release_and_sandbox_binding(
         harness_release=HarnessReleaseIdentity(
             release_id="runtime-1",
             release_hash="sha256:release",
+            release_batch_id="batch-1",
+            release_stage="canary",
         ),
         sandbox=RuntimeSandboxBinding(
             backend="seatbelt",
@@ -232,6 +234,8 @@ def test_runtime_task_persists_identity_release_and_sandbox_binding(
     persisted = restored.task("task-1")
     assert persisted.identity.tenant_id == "tenant-a"
     assert persisted.harness_release.release_id == "runtime-1"
+    assert persisted.harness_release.release_batch_id == "batch-1"
+    assert persisted.harness_release.release_stage == "canary"
     assert persisted.sandbox.memory_mb == 512
 
 

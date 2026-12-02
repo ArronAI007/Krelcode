@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 from krelcode.contracts.gateway import (
     AgentGatewayRequest,
@@ -13,6 +14,7 @@ from krelcode.contracts.gateway import (
 )
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime import (
+    HarnessReleaseIdentity,
     RuntimeTask,
     RuntimeTaskExecutorPort,
     RuntimeTaskHandle,
@@ -383,3 +385,89 @@ def test_agent_gateway_reports_explicit_unroutable_reason() -> None:
     assert result.accepted is False
     assert "健康状态不可路由" in result.reason
     assert result.metadata["routing"]["fallback_used"] is False
+
+
+def test_agent_gateway_routes_to_selected_canary_release() -> None:
+    runtime = FakeRuntime()
+
+    class ReleaseControl:
+        def route(self, batch_id: str, **_kwargs: object) -> object:
+            assert batch_id == "batch-candidate"
+            return SimpleNamespace(to_dict=lambda: {
+                "selected_batch_id": "batch-candidate",
+                "selected_release_id": "runtime-candidate",
+                "selected_release_hash": "hash-candidate",
+                "current_batch_id": "batch-current",
+                "current_release_id": "runtime-current",
+                "canary": True,
+                "bucket": 0.1,
+                "reason": "canary bucket selected",
+            })
+
+    candidate = AgentRoute(
+        "candidate",
+        executor=FakeExecutor(),
+        agent_definition="candidate",
+        release_batch_id="batch-candidate",
+        runtime_release_id="runtime-candidate",
+        runtime_release_hash="hash-candidate",
+        release_stage="canary",
+        harness_release=HarnessReleaseIdentity(
+            release_id="runtime-candidate",
+            release_hash="hash-candidate",
+            prompt_release_id="prompt-candidate",
+            prompt_release_hash="prompt-hash-candidate",
+            release_batch_id="batch-candidate",
+            release_stage="canary",
+        ),
+    )
+    current = AgentRoute(
+        "current",
+        executor=FakeExecutor(),
+        agent_definition="current",
+        fallback_routes=("candidate",),
+        release_batch_id="batch-current",
+        runtime_release_id="runtime-current",
+        runtime_release_hash="hash-current",
+        release_stage="active",
+        harness_release=HarnessReleaseIdentity(
+            release_id="runtime-current",
+            release_hash="hash-current",
+            prompt_release_id="prompt-current",
+            prompt_release_hash="prompt-hash-current",
+            release_batch_id="batch-current",
+            release_stage="active",
+        ),
+    )
+    gateway = AgentGateway(
+        runtime,
+        routes={"current": current, "candidate": candidate},
+        allowed_agents=("current", "candidate"),
+        harness_release=HarnessReleaseIdentity(
+            release_id="runtime-current",
+            release_hash="hash-current",
+            release_batch_id="batch-current",
+            release_stage="active",
+        ),
+        release_control=ReleaseControl(),
+    )
+
+    result = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(
+            request_id="canary-request",
+            tenant_id="tenant",
+            session_id="session-canary",
+            metadata={"release_canary_batch_id": "batch-candidate"},
+        ),
+        message="implement",
+        route_key="current",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="implement"),
+    )))
+
+    assert result.accepted
+    assert result.route == "candidate"
+    assert runtime.task is not None
+    assert runtime.task.harness_release.release_batch_id == (
+        "batch-candidate")
+    assert runtime.task.harness_release.release_hash == "hash-candidate"

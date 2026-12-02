@@ -33,6 +33,7 @@ from ...contracts.change_admission import (
     EvaluationReport,
     RollbackManifest,
 )
+from ...contracts.release_lifecycle import ReleaseBatchStatus
 from ...core.errors import ConfigError
 from ...core.redact import SecretRedactor
 from ...enterprise.audit import AuditError, ComplianceAuditor
@@ -40,6 +41,7 @@ from ...enterprise.auth import AuthError
 from ...enterprise.policy import EnterprisePolicyError, PolicyViolation
 from ...gateway.agent import AgentGateway
 from ...gateway.audit import ComplianceAuditGatewayAdapter
+from ...governance.release_control import ReleaseControlPlane
 from ...observability import ObservabilitySink, RunManifest
 from ...observability.models import stable_hash
 from ...observability.settings import ObservabilityOptions
@@ -124,6 +126,7 @@ from ...storage.project_workspace_store import (
 from ...storage.session_affinity_store import LocalSessionAffinityStore
 from ...storage.workspace_retention import WorkspaceRetentionReaper
 from ...storage.wait_store import LocalWaitRecordStore
+from ...storage.release_lifecycle import LocalReleaseControlStore
 from ...runtime.environment.shared_cache import LocalWorkspaceSharedCache
 from ...runtime.environment.workspace_storage import (
     LocalWorkspaceMaterializer,
@@ -397,6 +400,20 @@ async def build_core_services(
         enterprise_policy=context.enterprise_policy,
         tool_names=tool_names,
     )
+    release_control_store = LocalReleaseControlStore(
+        loop.services.core.tool_context.workspace_root
+        / ".krelcode" / "releases" / "control.jsonl")
+    release_control = ReleaseControlPlane(release_control_store)
+    bound_release = next((
+        batch for batch in reversed(release_control_store.list_batches())
+        if (
+            batch.runtime_release_hash == runtime_release.release_hash
+            and batch.status in {
+                ReleaseBatchStatus.CANARY,
+                ReleaseBatchStatus.ACTIVE,
+            }
+        )
+    ), None)
     principal = context.principal
     organization = str(
         getattr(context.enterprise_policy, "organization", "") or "")
@@ -434,6 +451,11 @@ async def build_core_services(
             runtime_release.agent_definition.get("id", "") or ""),
         policy_version=str(
             runtime_release.policy_version.get("version", "") or ""),
+        release_batch_id=(
+            bound_release.batch_id if bound_release is not None else ""),
+        release_stage=(
+            str(getattr(bound_release.stage, "value", bound_release.stage))
+            if bound_release is not None else ""),
     )
     sandbox = loop.tool_context.sandbox
     environment_config = context.config.get("environment")
@@ -587,6 +609,8 @@ async def build_core_services(
             "approval_consumption_store",
             None,
         ),
+        release_control=release_control,
+        release_control_store=release_control_store,
     )
     if runtime.task_runtime is None:
         raise BuildStageError("AgentRuntime 未配置 task runtime")
@@ -605,6 +629,7 @@ async def build_core_services(
         sandbox_binding=sandbox_binding,
         quota=configured_agent_gateway_quota(
             enterprise_enabled=context.enterprise_policy.enabled),
+        release_control=release_control,
         enterprise_mode=context.enterprise_policy.enabled,
     )
     observability: Optional[ObservabilitySink] = None

@@ -76,12 +76,15 @@ class HarnessReleaseIdentity:
     prompt_release_hash: str = ""
     agent_definition_id: str = ""
     policy_version: str = ""
+    release_batch_id: str = ""
+    release_stage: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in (
             "release_id", "release_hash", "prompt_release_id",
             "prompt_release_hash", "agent_definition_id", "policy_version",
+            "release_batch_id", "release_stage",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())

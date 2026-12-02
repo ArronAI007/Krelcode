@@ -22,13 +22,16 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
         *,
         call_id: str = "",
         session_id: str = "",
+        expected_release: object | None = None,
     ) -> None:
         self.turn = turn
         self.continuation = continuation
         self.call_id = call_id
         self.session_id = session_id
+        self.expected_release = expected_release
 
     async def execute(self, task: RuntimeTask) -> str:
+        self._validate_expected_release(task)
         self.bind_recovery_context(task)
         try:
             if task.resume_from is not None:
@@ -72,6 +75,23 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
     def clear_recovery_context(self) -> None:
         self.turn.bind_call_context("")
         self.turn.bind_environment(None)
+
+    def _validate_expected_release(self, task: RuntimeTask) -> None:
+        expected = self.expected_release
+        if expected is None:
+            return
+        pinned = task.harness_release
+        for name, label in (
+            ("release_id", "Runtime release"),
+            ("release_hash", "Runtime release hash"),
+            ("release_batch_id", "Release batch"),
+        ):
+            expected_value = str(getattr(expected, name, "") or "")
+            actual_value = str(getattr(pinned, name, "") or "")
+            if expected_value and actual_value != expected_value:
+                raise RuntimeError(
+                    f"{label} 与 Task 固定身份不一致: "
+                    f"{actual_value or '(empty)'} != {expected_value}")
 
 
 __all__ = ["LoopTurnExecutor"]
