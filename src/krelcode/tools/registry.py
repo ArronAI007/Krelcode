@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Dict, List, Optional, Tuple
 
-from krelcode.contracts.tool import Tool, ToolDescriptor
+from krelcode.contracts.tool import SideEffectKind, Tool, ToolDescriptor
 from .prompt import ToolPromptSpec
 
 
@@ -81,6 +83,68 @@ class ToolRegistry:
 
     def names(self) -> List[str]:
         return sorted(self._tools)
+
+    def fingerprints(self) -> Dict[str, str]:
+        """Content-light semantic identity for recovery compatibility."""
+        return {
+            name: self._fingerprint(name)
+            for name in sorted(self._tools)
+        }
+
+    def catalog_digest(self) -> str:
+        return hashlib.sha256(json.dumps(
+            self.fingerprints(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+
+    def _fingerprint(self, name: str) -> str:
+        descriptor = self._descriptors[name]
+        prompt = self._prompt_specs[name]
+        side_effect = descriptor.side_effect
+        payload = {
+            "name": name,
+            "descriptor_version": descriptor.version,
+            "prompt_version": prompt.version,
+            "source": descriptor.source.value,
+            "mcp_server": descriptor.mcp_server,
+            "plugin_name": descriptor.plugin_name,
+            "required_feature": descriptor.required_feature,
+            "execution_runtime": (
+                descriptor.resolved_execution_runtime.value),
+            "read_only": descriptor.read_only,
+            "input_schema": dict(prompt.parameters),
+            "output_schema": dict(descriptor.output_schema),
+            "side_effect": {
+                "kind": SideEffectKind(side_effect.kind).value,
+                "replay_safe": side_effect.replay_safe,
+                "idempotent": side_effect.idempotent,
+                "preflight_check": side_effect.preflight_check,
+                "compensation": side_effect.compensation,
+                "idempotency_capability": (
+                    side_effect.idempotency_capability),
+                "idempotency_scope": side_effect.idempotency_scope,
+                "authoritative_system": side_effect.authoritative_system,
+                "authoritative_object_type": (
+                    side_effect.authoritative_object_type),
+                "authoritative_query": dict(
+                    side_effect.authoritative_query),
+                "operation_id_argument": side_effect.operation_id_argument,
+                "operation_id_result_field": (
+                    side_effect.operation_id_result_field),
+                "metadata": dict(side_effect.metadata),
+            },
+            "descriptor_metadata": dict(descriptor.metadata),
+            "implementation_digest": descriptor.implementation_digest,
+        }
+        return hashlib.sha256(json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")).hexdigest()
 
     def tool_specs(self) -> List[dict[str, object]]:
         """生成统一 ToolSpec（{"name","description","parameters"}）。

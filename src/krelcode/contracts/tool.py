@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import (
     Awaitable, Callable, Dict, FrozenSet, Mapping, Optional, Protocol, Sequence,
     Tuple,
-    Union,
+    Union, runtime_checkable,
 )
 
 from ..core.messages import (
@@ -39,6 +39,7 @@ from .service_ports import (
 )
 from .loop import WaitCondition
 from .external_event import ExternalEventPort
+from .external_state import ExternalObjectRef
 from .plan import PlanControl, PlanControlMode
 from .delegation import DelegationParentContext
 from .credentials import CredentialBrokerPort
@@ -97,6 +98,125 @@ class ToolResult:
     def __post_init__(self) -> None:
         self.data = ensure_json_object(
             self.data, path="ToolResult.data")
+
+
+class DurableToolStatus(str, Enum):
+    """Observable lifecycle of one long-running tool operation."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
+
+    @property
+    def terminal(self) -> bool:
+        return self in {
+            DurableToolStatus.SUCCEEDED,
+            DurableToolStatus.FAILED,
+            DurableToolStatus.CANCELLED,
+        }
+
+    @property
+    def accepted(self) -> bool:
+        return self in {
+            DurableToolStatus.QUEUED,
+            DurableToolStatus.RUNNING,
+            DurableToolStatus.SUCCEEDED,
+        }
+
+
+@dataclass(frozen=True)
+class DurableToolOperation:
+    """Stable handle and latest observable state of a long-running tool."""
+
+    operation_id: str
+    tool_name: str
+    request_digest: str = ""
+    status: DurableToolStatus | str = DurableToolStatus.QUEUED
+    external_ref: Optional[ExternalObjectRef] = None
+    result: Optional[ToolResult] = None
+    error: str = ""
+    poll_after: float = 0.0
+    deadline_at: Optional[float] = None
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "operation_id", "tool_name", "request_digest", "error",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.operation_id or not self.tool_name:
+            raise ValueError(
+                "DurableToolOperation 缺少 operation_id/tool_name")
+        object.__setattr__(
+            self, "status", DurableToolStatus(self.status))
+        object.__setattr__(
+            self, "poll_after", max(0.0, float(self.poll_after or 0.0)))
+        if self.deadline_at is not None:
+            object.__setattr__(
+                self, "deadline_at", float(self.deadline_at))
+        if self.result is not None and not isinstance(
+            self.result, ToolResult
+        ):
+            raise TypeError("DurableToolOperation.result 必须是 ToolResult")
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    @property
+    def resolved_status(self) -> DurableToolStatus:
+        return DurableToolStatus(self.status)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "operation_id": self.operation_id,
+            "tool_name": self.tool_name,
+            "request_digest": self.request_digest,
+            "status": DurableToolStatus(self.status).value,
+            "external_ref": (
+                self.external_ref.to_dict()
+                if self.external_ref is not None else None
+            ),
+            "error": self.error,
+            "poll_after": self.poll_after,
+            "deadline_at": self.deadline_at,
+            "metadata": dict(self.metadata),
+        }
+
+
+@runtime_checkable
+class DurableTool(Protocol):
+    """Optional lifecycle for tools whose work outlives one response."""
+
+    name: str
+    description: str
+    parameters: JsonObject
+
+    async def start(
+        self,
+        args: JsonObject,
+        ctx: "ToolContext",
+    ) -> DurableToolOperation: ...
+
+    async def inspect(
+        self,
+        operation_id: str,
+        ctx: "ToolContext",
+    ) -> DurableToolOperation: ...
+
+    async def resume(
+        self,
+        operation_id: str,
+        ctx: "ToolContext",
+    ) -> DurableToolOperation: ...
+
+    async def cancel(
+        self,
+        operation_id: str,
+        ctx: "ToolContext",
+    ) -> DurableToolOperation: ...
 
 
 class ToolTier(str, Enum):
@@ -199,6 +319,10 @@ PlanEmitter = Callable[
     [Tuple[str, ...], Tuple[str, ...], int, str],
     Union[None, Awaitable[None]],
 ]
+DurableOperationRecorder = Callable[
+    ["DurableToolOperation"],
+    Awaitable[None],
+]
 
 
 @dataclass
@@ -252,6 +376,8 @@ class ToolContext:
     resume_emitter: Optional[
         Callable[[str], Awaitable[None]]
     ] = field(default=None, repr=False)
+    durable_operation_recorder: Optional[DurableOperationRecorder] = field(
+        default=None, repr=False)
     environment: Optional[EnvironmentContract] = None
     environment_id: str = ""
 
@@ -317,6 +443,14 @@ class ToolContext:
         if self.resume_emitter is None:
             return
         await self.resume_emitter(request_id)
+
+    async def record_durable_operation(
+        self,
+        operation: "DurableToolOperation",
+    ) -> None:
+        if self.durable_operation_recorder is None:
+            return
+        await self.durable_operation_recorder(operation)
 
 
 class Tool(Protocol):
@@ -431,6 +565,8 @@ class ToolDescriptor:
     output_schema: Mapping[str, object] = field(default_factory=dict)
     timeout_seconds: float = 0.0
     data_sensitivity: str = "internal"
+    metadata: Mapping[str, object] = field(default_factory=dict)
+    implementation_digest: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source", ToolSource(self.source))
@@ -478,6 +614,13 @@ class ToolDescriptor:
             "data_sensitivity",
             str(self.data_sensitivity or "internal").strip().lower(),
         )
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self,
+            "implementation_digest",
+            str(self.implementation_digest or "").strip(),
+        )
 
     @property
     def resolved_execution_runtime(self) -> ToolExecutionRuntime:
@@ -518,6 +661,9 @@ class ToolDescriptor:
             timeout_seconds=float(getattr(tool, "timeout_seconds", 0.0) or 0.0),
             data_sensitivity=str(
                 getattr(tool, "data_sensitivity", "") or "internal"),
+            metadata=getattr(tool, "descriptor_metadata", {}),
+            implementation_digest=str(
+                getattr(tool, "implementation_digest", "") or ""),
             side_effect=side_effect,
         )
 
@@ -562,6 +708,10 @@ def _default_side_effect_contract(
 __all__ = [
     "ActionInterrupted",
     "CommandDescriptor",
+    "DurableOperationRecorder",
+    "DurableTool",
+    "DurableToolOperation",
+    "DurableToolStatus",
     "PermissionMode",
     "ProgressEmitter",
     "InputRequester",

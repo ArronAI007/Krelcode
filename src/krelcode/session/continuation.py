@@ -482,13 +482,22 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         environment_digest = (
             environment.digest if environment is not None else "")
         resolution = self.loop.prompt_profile_resolution
-        tool_names = tuple(sorted(
-            str(item) for item in self.loop.services.core.registry.names()))
-        tool_catalog_digest = hashlib.sha256(json.dumps(
-            tool_names,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")).hexdigest()
+        registry = self.loop.services.core.registry
+        fingerprint_fn = getattr(registry, "fingerprints", None)
+        catalog_digest_fn = getattr(registry, "catalog_digest", None)
+        tool_fingerprints = (
+            dict(fingerprint_fn())
+            if callable(fingerprint_fn) else {})
+        tool_catalog_digest = (
+            str(catalog_digest_fn())
+            if callable(catalog_digest_fn)
+            else hashlib.sha256(json.dumps(
+                tuple(sorted(
+                    str(item) for item in registry.names())),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")).hexdigest()
+        )
         contract_hash = str(
             self.loop.agent_contract.contract_hash
             if self.loop.agent_contract is not None else "")
@@ -527,6 +536,8 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                     resolution.release_hash if resolution is not None else ""),
                 "agent_contract_hash": contract_hash,
                 "tool_catalog_digest": tool_catalog_digest,
+                "tool_catalog_fingerprint_version": 2,
+                "tool_fingerprints": tool_fingerprints,
             },
         )
 

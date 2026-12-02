@@ -63,6 +63,7 @@ class WaitKind(str, Enum):
     SUBAGENT = "subagent"
     JOB = "job"
     EXTERNAL_EVENT = "external_event"
+    EXTERNAL_OPERATION = "external_operation"
     REVIEW = "review"
     BUDGET_DECISION = "budget_decision"
 

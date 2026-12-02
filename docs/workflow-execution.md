@@ -61,6 +61,42 @@ arguments. A provider-returned ID can replace it when the call completes.
 Recovery queries that identity before allowing continuation. Missing identity
 or an inconclusive query blocks automatic replay and projects `request_user`.
 
+External observations distinguish `queued`, `running`, `applied`,
+`not_applied` and `unknown`. A queued or running operation is persisted as a
+`WaitRecord` with its external reference, `poll_after`, optional deadline and
+stable operation ID. The Wait executor polls the authoritative adapter while
+the Task Environment can be released. A terminal observation resumes the same
+Task instead of requiring the user to issue a new request.
+
+## Optional Durable Tool lifecycle
+
+Most tools remain one-shot:
+
+```python
+async def execute(args, ctx) -> ToolResult
+```
+
+A tool whose work outlives one response may additionally implement
+`DurableTool`:
+
+```text
+start(args, ctx) -> DurableToolOperation
+inspect(operation_id, ctx) -> DurableToolOperation
+resume(operation_id, ctx) -> DurableToolOperation
+cancel(operation_id, ctx) -> DurableToolOperation
+```
+
+The operation carries a stable ID, status, optional external object reference,
+poll time, deadline and final `ToolResult`. The execution runtime records each
+observed revision into Task events and the matching side-effect record before
+continuing to poll. `read_file`, `grep` and other short tools do not implement
+this interface.
+
+Recovery compatibility fingerprints include the descriptor version, input and
+output schemas, side-effect contract, authority fields and any MCP or
+implementation metadata. A continuation captured with fingerprint schema 2
+rejects a same-named tool whose semantics changed.
+
 ## Runtime execution and HITL
 
 Every executable node receives:

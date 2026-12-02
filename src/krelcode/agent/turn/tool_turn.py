@@ -462,6 +462,10 @@ class ToolBatchExecutor:
             delegation_digest=str(
                 contract_metadata.get("delegation_contract_hash") or ""),
             waiting_emitter=host._enter_waiting, resume_emitter=host._resume_waiting,
+            durable_operation_recorder=(
+                lambda operation:
+                host._record_durable_tool_operation(tool_call, operation)
+            ),
         )
         intent = ToolIntent(
             call=tool_call,

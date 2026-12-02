@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import replace
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional
 
 from ...contracts.waiting import (
     WaitExecutionHandlerPort,
@@ -55,7 +55,26 @@ class WaitRecordExecutor:
         current = time.time() if now is None else float(now)
         changed: list[str] = []
         await self._drain_wakes(current, changed)
-        for record in self.store.find_pending():
+        pending = self.store.find_pending()
+        poll_wait = getattr(self.handler, "poll_wait", None)
+        polled_terminal: set[str] = set()
+        for record in pending:
+            poll_at = _float(record.metadata.get("next_poll_at"))
+            external_ref = record.metadata.get("external_ref")
+            if (
+                not isinstance(external_ref, Mapping)
+                or poll_at <= 0
+                or current < poll_at
+                or not callable(poll_wait)
+            ):
+                continue
+            if await poll_wait(record):
+                self.store.resolve(record.wait_id)
+                changed.append(record.wait_id)
+                polled_terminal.add(record.wait_id)
+        for record in pending:
+            if record.wait_id in polled_terminal:
+                continue
             if (
                 record.deadline_at is None
                 or current < record.deadline_at
@@ -67,7 +86,6 @@ class WaitRecordExecutor:
                 continue
             changed.append(await self._execute_timeout(record, current))
         return tuple(item for item in changed if item)
-
     async def _drain_wakes(
         self,
         now: float,
@@ -148,6 +166,13 @@ class WaitRecordExecutor:
                     f"[wait] execution failed: "
                     f"{type(exc).__name__}: {exc}")
             await asyncio.sleep(self.interval_seconds)
+
+
+def _float(value: object) -> float:
+    try:
+        return float(str(value)) if value not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return 0.0
 
 
 __all__ = ["WaitRecordExecutor"]

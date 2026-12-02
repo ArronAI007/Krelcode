@@ -51,6 +51,19 @@ async def prepare_and_verify_recovery(
         state, reconciliation_checks = (
             await reconcile_authoritative_side_effects(
                 runtime, task_id, state))
+        external_waits = _pending_external_waits(state)
+        if external_waits and event_check.passed:
+            return TaskRecoveryDecision(
+                allowed=False,
+                requires_user=False,
+                checks=(event_check, *reconciliation_checks),
+                continuation=state.continuation or task.continuation,
+                metadata={
+                    "task_id": task_id,
+                    "failure_class": "external_operation_pending",
+                    "external_waits": external_waits,
+                },
+            )
         decision = await verify_recovery(runtime, task_id, task, state)
         if not event_check.passed:
             return replace(
@@ -178,6 +191,8 @@ async def reconcile_authoritative_side_effects(
                 },
             )
         mapped_status = {
+            ExternalObjectState.QUEUED: SideEffectStatus.PENDING,
+            ExternalObjectState.RUNNING: SideEffectStatus.PENDING,
             ExternalObjectState.APPLIED: SideEffectStatus.COMMITTED,
             ExternalObjectState.NOT_APPLIED: SideEffectStatus.NOT_APPLIED,
             ExternalObjectState.UNKNOWN: SideEffectStatus.UNKNOWN,
@@ -195,7 +210,8 @@ async def reconcile_authoritative_side_effects(
         )
         reconciliation_phase = (
             SideEffectCommitPhase.RECONCILED
-            if observation.confirmed else effect.commit_phase
+            if observation.confirmed and observation.state.terminal
+            else effect.commit_phase
         )
         update = getattr(runtime, "update_side_effect", None)
         if callable(update):
@@ -220,10 +236,12 @@ async def reconcile_authoritative_side_effects(
                 },
                 preflight={
                     "status": (
-                        "confirmed"
-                        if observation.confirmed else "query_inconclusive"
+                        observation.state.value
                     ),
-                    "confirmed": observation.confirmed,
+                    "confirmed": (
+                        observation.confirmed
+                        and observation.state.terminal
+                    ),
                     "query": observation.to_dict(),
                 },
                 evidence={
@@ -234,16 +252,66 @@ async def reconcile_authoritative_side_effects(
                 },
             )
         checks.append(TaskRecoveryCheck(
-            code="side_effects.authoritative_query",
-            passed=observation.confirmed,
+            code=(
+                "side_effects.external_pending"
+                if observation.state in {
+                    ExternalObjectState.QUEUED,
+                    ExternalObjectState.RUNNING,
+                }
+                else "side_effects.authoritative_query"
+            ),
+            passed=(
+                observation.confirmed
+                and observation.state.terminal
+            ),
             reason=(
-                "" if observation.confirmed
+                (
+                    "authoritative external operation is "
+                    f"{observation.state.value}"
+                )
+                if observation.state in {
+                    ExternalObjectState.QUEUED,
+                    ExternalObjectState.RUNNING,
+                }
+                else "" if observation.confirmed
                 else observation.query_error
                 or "authoritative query did not prove the external state"
             ),
             evidence=observation.to_dict(),
         ))
     return state, tuple(checks)
+
+
+def _pending_external_waits(
+    state: RuntimeTaskState,
+) -> tuple[dict[str, object], ...]:
+    waits: list[dict[str, object]] = []
+    for effect in state.side_effects:
+        if SideEffectStatus(effect.status) is not SideEffectStatus.PENDING:
+            continue
+        result = effect.authoritative_result
+        raw_state = str(result.get("state") or "")
+        if raw_state not in {
+            ExternalObjectState.QUEUED.value,
+            ExternalObjectState.RUNNING.value,
+        }:
+            continue
+        raw_ref = result.get("ref")
+        if not isinstance(raw_ref, Mapping):
+            continue
+        durable_operation = effect.evidence.get("durable_operation")
+        operation_id = (
+            str(durable_operation.get("operation_id") or "")
+            if isinstance(durable_operation, Mapping) else "")
+        waits.append({
+            "effect_id": effect.effect_id,
+            "external_ref": dict(raw_ref),
+            "poll_after": max(
+                0.0, float(str(result.get("poll_after") or 0.0))),
+            "deadline_at": result.get("deadline_at"),
+            "operation_id": operation_id,
+        })
+    return tuple(waits)
 
 
 def _reconciled_receipt(

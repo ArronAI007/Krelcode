@@ -8,7 +8,9 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Sequence
 
 from .task_lifecycle import (
+    SideEffectCommitPhase,
     SideEffectStatus,
+    SideEffectSubmissionCertainty,
     TaskRecoveryDecision,
     TaskSideEffectRecord,
 )
@@ -140,10 +142,41 @@ def decide_side_effect_recovery(
             reason="side effect is known not to have been applied",
             retry_safe=True,
         )
+    if (
+        status is SideEffectStatus.PENDING
+        and effect.submission_certainty
+        is SideEffectSubmissionCertainty.NOT_SUBMITTED
+        and SideEffectCommitPhase(effect.commit_phase) in {
+            SideEffectCommitPhase.PREPARED,
+            SideEffectCommitPhase.PRE_CHECKPOINT_SAVED,
+        }
+    ):
+        return SideEffectRecoveryProjection(
+            effect_id=effect.effect_id,
+            status=status,
+            action=TaskRecoveryAction.START_UNEXECUTED,
+            reason=(
+                "submission was not started; the operation can be "
+                "started from the durable intent"),
+            retry_safe=True,
+        )
     if status in {
         SideEffectStatus.PENDING,
         SideEffectStatus.UNKNOWN,
     }:
+        external_state = str(
+            effect.authoritative_result.get("state") or "")
+        if external_state in {"queued", "running"}:
+            return SideEffectRecoveryProjection(
+                effect_id=effect.effect_id,
+                status=status,
+                action=TaskRecoveryAction.WAIT,
+                reason=(
+                    "authoritative external operation is "
+                    f"{external_state}"
+                ),
+                queryable=queryable,
+            )
         if queryable:
             return SideEffectRecoveryProjection(
                 effect_id=effect.effect_id,
@@ -200,7 +233,15 @@ def project_task_recovery(
         codes = tuple(item.code for item in failed)
         reasons = "; ".join(
             item.reason for item in failed if item.reason)
-        if any(code.startswith("side_effects") for code in codes):
+        if (
+            "side_effects.external_pending" in codes
+            and unresolved
+            and all(
+                item.action is TaskRecoveryAction.WAIT
+                for item in unresolved)
+        ):
+            action = TaskRecoveryAction.WAIT
+        elif any(code.startswith("side_effects") for code in codes):
             queryable = bool(unresolved) and all(
                 item.queryable for item in unresolved)
             action = (
@@ -262,6 +303,10 @@ def project_task_recovery(
             item for item in unresolved
             if item.action is TaskRecoveryAction.VERIFY_EXTERNAL_STATE
         )
+        waiting = tuple(
+            item for item in unresolved
+            if item.action is TaskRecoveryAction.WAIT
+        )
         manual = tuple(
             item for item in unresolved
             if item.action in {
@@ -276,6 +321,14 @@ def project_task_recovery(
                 action=TaskRecoveryAction.VERIFY_EXTERNAL_STATE,
                 reason=(
                     "query authoritative external state before continuing"),
+                side_effects=effect_projections,
+            )
+        if waiting and not manual and not verify:
+            return TaskRecoveryProjection(
+                task_id=task_id,
+                status=resolved_status,
+                action=TaskRecoveryAction.WAIT,
+                reason="authoritative external operation is still running",
                 side_effects=effect_projections,
             )
         action = (

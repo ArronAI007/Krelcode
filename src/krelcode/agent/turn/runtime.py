@@ -57,6 +57,7 @@ from krelcode.contracts.task_session_binding import (
 from krelcode.contracts.task_lifecycle import (
     EventLogIntegrityResult,
     SideEffectStatus,
+    SideEffectSubmissionCertainty,
     TaskAttachment,
     TaskCancelMode,
     TaskContinuation,
@@ -82,12 +83,14 @@ from krelcode.contracts.waiting import (
     WakeEvent,
     WakeInboxPort,
 )
+from krelcode.contracts.external_state import ExternalObjectRef
 from krelcode.contracts.hitl_metrics import HITLMetricsSnapshot
 from krelcode.contracts.approval_wake import ApprovalWakePayload
-from krelcode.contracts.tool import SideEffectKind
+from krelcode.contracts.tool import DurableToolOperation, SideEffectKind
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.query import QueryEngine, QuerySession
+from krelcode.agent.turn.query_executor import LoopTurnExecutor
 from krelcode.agent.turn.runtime_adapter import (
     AsyncCloseResource,
     InlineRuntimeResourceRegistry,
@@ -689,6 +692,86 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         return await self._wake_loop_waiter(
             record.resume_token or record.wait_id)
 
+    async def poll_wait(self, record: WaitRecord) -> bool:
+        """Refresh one external operation and wake a detached Task."""
+        raw_ref = record.metadata.get("external_ref")
+        if (
+            self.task_runtime is None
+            or self.wait_store is None
+            or not isinstance(raw_ref, Mapping)
+        ):
+            return False
+        try:
+            ref = ExternalObjectRef.from_mapping(raw_ref)
+            query = getattr(self.task_runtime, "authoritative_query", None)
+            if query is None:
+                return False
+            observation = await query.query(ref)
+        except Exception:
+            return False
+        now = time.time()
+        if observation.state.terminal:
+            if self._query is not None and (
+                self._query.task_id == record.task_id
+            ):
+                self.wait_store.update(replace(
+                    record,
+                    metadata={
+                        **dict(record.metadata),
+                        "next_poll_at": now + 1.0,
+                        "last_observation": observation.to_dict(),
+                    },
+                ))
+                return False
+            wake = WakeEvent(
+                event_id="",
+                task_id=record.task_id,
+                source="business_event",
+                wait_id=record.wait_id,
+                resume_token=record.resume_token,
+                session_id=record.session_id,
+                event_type="external_operation",
+                payload=observation.to_dict(),
+            )
+            self._validate_task_session_start(
+                task_id=record.task_id,
+                session_id=record.session_id,
+                runtime_execution_id="",
+            )
+            resume_runtime_wait = getattr(
+                self.task_runtime, "resume_waiting_task", None)
+            if not callable(resume_runtime_wait):
+                return False
+            return bool(await resume_runtime_wait(
+                record.task_id,
+                wake,
+                LoopTurnExecutor(
+                    self._turn,
+                    self.query_engine.continuation,
+                    session_id=record.session_id,
+                    expected_release=self.query_engine.harness_release,
+                ),
+            ))
+        next_poll = (
+            observation.poll_after
+            if observation.poll_after > now
+            else now + 1.0
+        )
+        self.wait_store.update(replace(
+            record,
+            metadata={
+                **dict(record.metadata),
+                "next_poll_at": min(
+                    next_poll,
+                    observation.deadline_at
+                    if observation.deadline_at is not None
+                    else next_poll,
+                ),
+                "last_observation": observation.to_dict(),
+            },
+        ))
+        return False
+
     async def escalate_wait(self, record: WaitRecord) -> bool:
         await self.bus.emit(TaskStateChanged(
             task_id=record.task_id,
@@ -869,6 +952,63 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         if not callable(register):
             raise RuntimeError("Authoritative side-effect query unavailable")
         register(system, resolver)
+
+    async def _record_durable_tool_operation(
+        self,
+        tool_call: object,
+        operation: DurableToolOperation,
+    ) -> None:
+        if self.task_runtime is None or self._query is None:
+            return
+        task_id = self._query.task_id
+        state = self.task_runtime.inspect(task_id)
+        call_id = str(getattr(tool_call, "id", "") or "")
+        effect = next((
+            item for item in state.side_effects
+            if str(item.metadata.get("tool_call_id") or "") == call_id
+        ), None)
+        reference = operation.external_ref
+        if effect is not None:
+            certainty = (
+                SideEffectSubmissionCertainty.CONFIRMED
+                if operation.resolved_status.accepted
+                else SideEffectSubmissionCertainty.UNKNOWN
+            )
+            self.task_runtime.update_side_effect(
+                task_id,
+                effect.effect_id,
+                SideEffectStatus.PENDING,
+                external_object_id=(
+                    reference.object_id if reference is not None else ""),
+                external_object_type=(
+                    reference.object_type if reference is not None else ""),
+                external_system=(
+                    reference.system if reference is not None else ""),
+                submission_certainty=certainty,
+                authoritative_query=(
+                    {
+                        "operation": reference.query_operation,
+                        "arguments": dict(reference.query_arguments),
+                    }
+                    if reference is not None else None
+                ),
+                evidence={
+                    "durable_operation": operation.to_dict(),
+                },
+                preflight={
+                    "status": operation.resolved_status.value,
+                    "durable_operation_id": operation.operation_id,
+                    "poll_after": operation.poll_after,
+                },
+            )
+        self.task_runtime.record_event(
+            task_id,
+            {
+                "tool_call_id": call_id,
+                "operation": operation.to_dict(),
+            },
+            event_type="durable_tool_operation",
+        )
 
     async def _record_routing_state_event(self, event: AgentEvent) -> None:
         if self.task_runtime is None or self._query is None:

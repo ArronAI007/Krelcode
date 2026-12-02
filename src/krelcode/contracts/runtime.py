@@ -53,7 +53,10 @@ from .identity import (
 from .loop import WaitCondition
 from .task_lifecycle import (
     EventLogIntegrityResult,
+    SideEffectCommitPhase,
+    SideEffectIdempotencyCapability,
     SideEffectStatus,
+    SideEffectSubmissionCertainty,
     TaskAttachment,
     TaskCancelMode,
     TaskContinuation,
@@ -1429,6 +1432,17 @@ class RuntimeTaskRuntimePort(Protocol):
         external_object_id: str = "",
         external_object_type: str = "",
         external_system: str = "",
+        idempotency_capability: (
+            SideEffectIdempotencyCapability | str | None) = None,
+        idempotency_scope: str = "",
+        capability_verified_at: float | None = None,
+        submission_certainty: (
+            SideEffectSubmissionCertainty | str | None) = None,
+        provider_receipt_id: str = "",
+        provider_receipt_digest: str = "",
+        pre_effect_checkpoint_id: str = "",
+        post_effect_checkpoint_id: str = "",
+        commit_phase: SideEffectCommitPhase | str | None = None,
         authoritative_query: Mapping[str, object] | None = None,
         authoritative_result: Mapping[str, object] | None = None,
         evidence: Mapping[str, object] | None = None,

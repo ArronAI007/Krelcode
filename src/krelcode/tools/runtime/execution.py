@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import time
+from dataclasses import replace
 from typing import Mapping, Optional
 
 from ...contracts.gateway import (
@@ -10,10 +14,15 @@ from ...contracts.gateway import (
     MCPGatewayPort,
     MCPGatewayRequest,
 )
-from ...contracts.json import JsonValueError
+from ...contracts.json import JsonObject, JsonValueError, ensure_json_object
+from ...contracts.loop import WaitCondition
 from ...contracts.tool import (
     ActionInterrupted,
+    DurableTool,
+    DurableToolOperation,
+    DurableToolStatus,
     Tool,
+    ToolContext,
     ToolExecutionRuntime,
     ToolResult,
 )
@@ -88,6 +97,13 @@ class _BaseToolRuntime:
                 error_kind="schema_validation",
             )
 
+        if isinstance(tool, DurableTool):
+            return await self._execute_durable(
+                intent,
+                tool,
+                arguments,
+            )
+
         try:
             raw = await tool.execute(arguments, intent.context)
         except ActionInterrupted:
@@ -111,6 +127,188 @@ class _BaseToolRuntime:
             diagnostics=self._diagnostics(intent),
         )
         return self._validate_output_schema(intent, converted) or converted
+
+    async def _execute_durable(
+        self,
+        intent: ToolIntent,
+        tool: DurableTool,
+        arguments: JsonObject,
+    ) -> ToolExecutionResult:
+        ctx = intent.context
+        operation: Optional[DurableToolOperation] = None
+        recorded_view = ""
+        wait_announced = False
+
+        async def record_current(
+            current: DurableToolOperation,
+        ) -> DurableToolOperation:
+            nonlocal recorded_view
+            view = json.dumps(
+                current.to_dict(),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            )
+            if view != recorded_view:
+                await self._record_durable_operation(ctx, current)
+                recorded_view = view
+            return current
+
+        try:
+            operation = await tool.start(arguments, ctx)
+            if not operation.request_digest:
+                operation = replace(
+                    operation,
+                    request_digest=hashlib.sha256(json.dumps(
+                        dict(arguments),
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        default=str,
+                    ).encode("utf-8")).hexdigest(),
+                )
+            operation = await record_current(operation)
+            await self._announce_durable_wait(ctx, operation)
+            wait_announced = not operation.resolved_status.terminal
+            while not operation.resolved_status.terminal:
+                now = time.time()
+                if (
+                    operation.deadline_at is not None
+                    and now >= operation.deadline_at
+                ):
+                    operation = await tool.cancel(
+                        operation.operation_id, ctx)
+                    operation = await record_current(operation)
+                    return self._error(
+                        intent,
+                        "长时工具操作已超时: "
+                        f"{operation.operation_id}",
+                        error_kind="durable_tool_timeout",
+                        durable_operation=operation.to_dict(),
+                    )
+                delay = max(
+                    0.05,
+                    (operation.poll_after - now)
+                    if operation.poll_after > now else 0.5,
+                )
+                deadline_delay = (
+                    max(0.0, operation.deadline_at - now)
+                    if operation.deadline_at is not None else delay
+                )
+                await asyncio.sleep(min(delay, deadline_delay, 60.0))
+                next_operation = await tool.inspect(
+                    operation.operation_id, ctx)
+                if (
+                    next_operation.resolved_status
+                    is DurableToolStatus.UNKNOWN
+                ):
+                    next_operation = await tool.resume(
+                        operation.operation_id, ctx)
+                operation = _merge_durable_operation(
+                    operation,
+                    next_operation,
+                )
+                operation = await record_current(operation)
+        except ActionInterrupted:
+            if operation is not None:
+                try:
+                    cancelled = await tool.cancel(
+                        operation.operation_id, ctx)
+                    await record_current(cancelled)
+                except Exception:
+                    pass
+            raise
+        except Exception as exc:
+            return self._error(
+                intent,
+                f"长时工具执行出错: {type(exc).__name__}: {exc}",
+                error_kind="durable_tool_exception",
+                exception_type=type(exc).__name__,
+            )
+        finally:
+            if operation is not None and wait_announced:
+                await self._announce_durable_resume(ctx, operation)
+
+        assert operation is not None
+        if operation.resolved_status is not DurableToolStatus.SUCCEEDED:
+            return self._error(
+                intent,
+                operation.error or (
+                    "长时工具操作结束但未成功: "
+                    f"{operation.resolved_status.value}"),
+                error_kind=(
+                    f"durable_tool_{operation.resolved_status.value}"),
+                durable_operation=operation.to_dict(),
+            )
+        if operation.result is None:
+            return self._error(
+                intent,
+                "长时工具报告成功但没有返回结果",
+                error_kind="durable_tool_missing_result",
+                durable_operation=operation.to_dict(),
+            )
+        data = {
+            **dict(operation.result.data),
+            "durable_operation": operation.to_dict(),
+        }
+        converted = ToolExecutionResult.from_tool_result(
+            ToolResult(
+                content=operation.result.content,
+                is_error=operation.result.is_error,
+                data=ensure_json_object(
+                    data, path="durable_tool.result.data"),
+                blocks=operation.result.blocks,
+            ),
+            runtime=self.runtime,
+            diagnostics=self._diagnostics(
+                intent,
+                durable_operation_id=operation.operation_id,
+                durable_operation_status=operation.resolved_status.value,
+            ),
+        )
+        return self._validate_output_schema(intent, converted) or converted
+
+    async def _record_durable_operation(
+        self,
+        ctx: ToolContext,
+        operation: DurableToolOperation,
+    ) -> DurableToolOperation:
+        await ctx.record_durable_operation(operation)
+        return operation
+
+    async def _announce_durable_wait(
+        self,
+        ctx: ToolContext,
+        operation: DurableToolOperation,
+    ) -> None:
+        if operation.resolved_status.terminal:
+            return
+        await ctx.emit_waiting(
+            WaitCondition(
+                kind="external_operation",
+                request_id=operation.operation_id,
+                reason=(
+                    f"durable tool {operation.tool_name} is "
+                    f"{operation.resolved_status.value}"
+                ),
+                resume_token=operation.operation_id,
+                deadline_at=operation.deadline_at,
+                metadata={
+                    "poll_after": operation.poll_after,
+                    "external_ref": (
+                        operation.external_ref.to_dict()
+                        if operation.external_ref is not None else None
+                    ),
+                },
+            ))
+
+    async def _announce_durable_resume(
+        self,
+        ctx: ToolContext,
+        operation: DurableToolOperation,
+    ) -> None:
+        if operation.resolved_status.terminal:
+            await ctx.emit_resumed(operation.operation_id)
 
     def _validate_output_schema(
         self,
@@ -371,6 +569,22 @@ def _output_value(result: ToolExecutionResult) -> object:
         return json.loads(text)
     except json.JSONDecodeError:
         return text
+
+
+def _merge_durable_operation(
+    previous: DurableToolOperation,
+    current: DurableToolOperation,
+) -> DurableToolOperation:
+    return replace(
+        current,
+        request_digest=current.request_digest or previous.request_digest,
+        external_ref=current.external_ref or previous.external_ref,
+        deadline_at=(
+            current.deadline_at
+            if current.deadline_at is not None
+            else previous.deadline_at
+        ),
+    )
 
 
 __all__ = [

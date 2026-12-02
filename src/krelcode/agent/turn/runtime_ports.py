@@ -39,7 +39,12 @@ if TYPE_CHECKING:
         StatePatch,
     )
     from krelcode.contracts.tool_execution import ToolExecutionResult
-    from krelcode.contracts.tool import ToolContext, ToolResult, TurnAbortSignal
+    from krelcode.contracts.tool import (
+        DurableToolOperation,
+        ToolContext,
+        ToolResult,
+        TurnAbortSignal,
+    )
     from krelcode.safety.contract import ModePermissionContract
     from krelcode.safety.policy import ApprovalPolicy
     from krelcode.agent.context.attachments import ContextAttachmentDiff, ContextAttachmentStore
@@ -469,6 +474,12 @@ class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     ) -> None: ...
 
     async def _resume_waiting(self, request_id: str) -> None: ...
+
+    async def _record_durable_tool_operation(
+        self,
+        tool_call: "ToolCall",
+        operation: "DurableToolOperation",
+    ) -> None: ...
 
 
 class LoopRunnerHostPort(

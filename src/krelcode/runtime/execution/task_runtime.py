@@ -111,7 +111,13 @@ from krelcode.contracts.task_notifications import (
     TaskNotificationSinkPort,
     TaskStateNotification,
 )
-from krelcode.contracts.waiting import WaitRecord, WakeEvent
+from krelcode.contracts.waiting import (
+    WaitRecord,
+    WaitRecordStatus,
+    WaitRecordStorePort,
+    WaitTimeoutAction,
+    WakeEvent,
+)
 from .task_state_store import (
     RUNTIME_TASK_STATE_VERSION,
     RuntimeStateStoreCorrupted,
@@ -579,6 +585,15 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         # Authoritative side-effect reconciliation commits new state while
         # preflight runs. Never overwrite those facts with the preflight input.
         state = self.inspect(task_id)
+        if not decision.allowed and self._park_external_operation_waits(
+            task_id, state, decision
+        ):
+            handle = self._handles.get(task_id)
+            if handle is None:
+                handle = LocalRuntimeTaskHandle(
+                    self, task_id, task.turn_id)
+                self._handles[task_id] = handle
+            return handle
         if not decision.allowed:
             state = commit_recovery_continuation(
                 self,
@@ -640,6 +655,124 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._ensure_heartbeat()
         self._schedule(handle, task)
         return handle
+
+    def _park_external_operation_waits(
+        self,
+        task_id: str,
+        state: RuntimeTaskState,
+        decision: TaskRecoveryDecision,
+    ) -> bool:
+        waits = decision.metadata.get("external_waits")
+        if (
+            self.wait_store is None
+            or not isinstance(waits, (list, tuple))
+            or not waits
+        ):
+            return False
+        selected = next(
+            (item for item in waits if isinstance(item, Mapping)), None)
+        if selected is None:
+            return False
+        effect_id = str(selected.get("effect_id") or "")
+        raw_ref = selected.get("external_ref")
+        if not effect_id or not isinstance(raw_ref, Mapping):
+            return False
+        wait_id = "external-" + hashlib.sha256(
+            json.dumps(
+                {
+                    "task_id": task_id,
+                    "effect_id": effect_id,
+                    "external_ref": dict(raw_ref),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()[:20]
+        poll_after = max(0.0, float(str(
+            selected.get("poll_after") or 0.0)))
+        deadline_raw = selected.get("deadline_at")
+        deadline_at = (
+            float(str(deadline_raw))
+            if deadline_raw not in (None, "") else None
+        )
+        wait_store = cast(WaitRecordStorePort, self.wait_store)
+        existing = wait_store.get(wait_id)
+        if (
+            existing is not None
+            and existing.status is not WaitRecordStatus.PENDING
+        ):
+            existing = None
+        task = self._task_specs.get(task_id)
+        session_id = (
+            state.checkpoint.session_id
+            if state.checkpoint is not None
+            else str(getattr(task, "origin_session_id", "") or "")
+        )
+        if existing is None:
+            wait_store.create(WaitRecord(
+                wait_id=wait_id,
+                task_id=task_id,
+                session_id=session_id,
+                kind="external_operation",
+                reason=(
+                    "external operation is queued or running: "
+                    f"{raw_ref.get('object_id') or ''}"
+                ),
+                resume_token=str(raw_ref.get("object_id") or effect_id),
+                deadline_at=deadline_at,
+                timeout_action=(
+                    WaitTimeoutAction.ESCALATE
+                    if deadline_at is not None
+                    else WaitTimeoutAction.KEEP_WAITING
+                ),
+                metadata={
+                    "effect_id": effect_id,
+                    "external_ref": dict(raw_ref),
+                    "next_poll_at": poll_after,
+                    "operation_id": str(
+                        selected.get("operation_id") or ""),
+                },
+            ))
+        elif existing.status is WaitRecordStatus.PENDING:
+            wait_store.update(replace(
+                existing,
+                metadata={
+                    **dict(existing.metadata),
+                    "next_poll_at": poll_after,
+                    "external_ref": dict(raw_ref),
+                },
+            ))
+        previous = state
+        state = replace(
+            state,
+            recovery_decision=decision,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+        self._states[task_id] = state
+        self.record_waiting(
+            task_id,
+            WaitCondition(
+                kind=WaitKind.EXTERNAL_OPERATION,
+                request_id=str(raw_ref.get("object_id") or effect_id),
+                reason=(
+                    "durable external operation is pending"),
+                resume_token=str(
+                    raw_ref.get("object_id") or effect_id),
+                deadline_at=deadline_at,
+                metadata={
+                    "wait_id": wait_id,
+                    "effect_id": effect_id,
+                    "external_ref": dict(raw_ref),
+                    "review": previous.status.value,
+                },
+            ),
+            allow_terminal=True,
+        )
+        self._persist(force=True)
+        return True
 
     async def resume_waiting_task(
         self,

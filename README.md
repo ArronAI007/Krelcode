@@ -16,6 +16,7 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - **可扩展 Agent 生态**：支持 Plugins、Skills、Agent Definitions、Commands、Hooks 和 MCP。
 - **持久化后台任务**：后台 Shell Job 和子代理可在 REPL 退出后继续运行，并支持重新连接、暂停、恢复和终止。
 - **生产任务运行时**：RuntimeTask 绑定身份、租户、Harness release、预算、deadline、retry 与 Sandbox profile，支持队列、并发槽、暂停/恢复、超时和 checkpoint 续跑；外部副作用按操作身份查询后再决定复用、重试或人工处理。
+- **长时工具恢复**：工具可选择实现 `start/inspect/resume/cancel` 操作句柄；CI、部署等 `queued/running` 外部操作进入持久等待，并验证工具语义版本后再恢复。
 - **多端接入**：支持交互式终端、单次执行、JSON、Stream JSON、Python SDK、TypeScript SDK、VS Code 和 JetBrains。
 - **多模型 Provider**：支持 OpenAI-compatible、DeepSeek、Anthropic 和 Gemini，并支持运行时模型切换。
 

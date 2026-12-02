@@ -38,12 +38,19 @@ Task state, attachments and AG-UI recovery snapshots expose one stable
 - `start_unexecuted`: an effect is known not to have run and may start;
 - `verify_external_state`: external submission is uncertain and the
   authoritative object must be queried before replay;
+- `wait` also covers authoritative external operations that are queued or
+  running and are attached to a durable `WaitRecord`;
 - `request_user`: no safe automatic action is available;
 - `compensate`, `fail` or `cancelled` for terminal/manual cases.
 
 The projection includes per-effect decisions. A pending or unknown effect with
 a stable external system, object ID and query is verifiable. The same effect
 without those facts fails closed to `request_user`.
+
+External observations with `queued` or `running` state are not terminal. They
+remain pending with `poll_after` and optional deadline metadata; the wait
+executor polls the authoritative adapter and resumes the Task only after it
+returns `applied` or `not_applied`.
 
 ## Task, Session, Connection and Process
 

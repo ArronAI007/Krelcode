@@ -388,7 +388,14 @@ class SessionTaskRecoveryVerifier:
             _match_check(
                 "tool_catalog",
                 str(metadata.get("tool_catalog_digest") or ""),
-                _current_tool_catalog_digest(self.loop),
+                _current_tool_catalog_digest(
+                    self.loop,
+                    strict=(
+                        int(str(metadata.get(
+                            "tool_catalog_fingerprint_version") or 1))
+                        >= 2
+                    ),
+                ),
                 "tool catalog changed after continuation",
             ),
         )
@@ -475,9 +482,16 @@ def _current_environment_digest(loop: _RecoveryLoopPort) -> str:
     return environment.digest if environment is not None else ""
 
 
-def _current_tool_catalog_digest(loop: _RecoveryLoopPort) -> str:
-    value = tuple(sorted(
-        str(item) for item in loop.services.core.registry.names()))
+def _current_tool_catalog_digest(
+    loop: _RecoveryLoopPort,
+    *,
+    strict: bool,
+) -> str:
+    registry = loop.services.core.registry
+    digest = getattr(registry, "catalog_digest", None)
+    if strict and callable(digest):
+        return str(digest())
+    value = tuple(sorted(str(item) for item in registry.names()))
     return hashlib.sha256(json.dumps(
         value,
         ensure_ascii=False,

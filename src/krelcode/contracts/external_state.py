@@ -10,9 +10,18 @@ from typing import Mapping, Protocol
 
 
 class ExternalObjectState(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
     APPLIED = "applied"
     NOT_APPLIED = "not_applied"
     UNKNOWN = "unknown"
+
+    @property
+    def terminal(self) -> bool:
+        return self in {
+            ExternalObjectState.APPLIED,
+            ExternalObjectState.NOT_APPLIED,
+        }
 
 
 @dataclass(frozen=True)
@@ -82,6 +91,8 @@ class ExternalObjectObservation:
     observed_at: float = field(default_factory=time.time)
     version: str = ""
     digest: str = ""
+    poll_after: float = 0.0
+    deadline_at: float | None = None
     evidence: Mapping[str, object] = field(default_factory=dict)
     query_error: str = ""
 
@@ -93,6 +104,11 @@ class ExternalObjectObservation:
         object.__setattr__(
             self, "version", str(self.version or "").strip())
         object.__setattr__(self, "digest", str(self.digest or "").strip())
+        object.__setattr__(
+            self, "poll_after", max(0.0, float(self.poll_after or 0.0)))
+        if self.deadline_at is not None:
+            object.__setattr__(
+                self, "deadline_at", float(self.deadline_at))
         object.__setattr__(
             self, "query_error", str(self.query_error or "").strip())
         object.__setattr__(
@@ -114,6 +130,8 @@ class ExternalObjectObservation:
             "observed_at": self.observed_at,
             "version": self.version,
             "digest": self.digest,
+            "poll_after": self.poll_after,
+            "deadline_at": self.deadline_at,
             "evidence": dict(self.evidence),
             "query_error": self.query_error,
             "confirmed": self.confirmed,

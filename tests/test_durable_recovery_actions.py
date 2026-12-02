@@ -6,6 +6,8 @@ import asyncio
 import shutil
 from pathlib import Path
 
+import pytest
+
 from krelcode.agent.turn.side_effect_runtime import _external_object_fields
 from krelcode.channel.agui_recovery import build_recovery_snapshot
 from krelcode.contracts.application import ApplicationRequestFactory
@@ -31,6 +33,7 @@ from krelcode.contracts.task_lifecycle import (
     SideEffectSubmissionCertainty,
     TaskContinuation,
     TaskSideEffectRecord,
+    evaluate_side_effect_replay,
 )
 from krelcode.contracts.tool import (
     SideEffectKind,
@@ -96,6 +99,126 @@ def test_side_effect_recovery_matrix_fails_closed() -> None:
     assert user_action.action is TaskRecoveryAction.REQUEST_USER
     assert user_action.requires_user
     assert no_query.status is SideEffectStatus.PENDING
+
+
+@pytest.mark.parametrize(
+    ("phase", "status", "certainty", "expected", "replay_allowed"),
+    (
+        (
+            SideEffectCommitPhase.PREPARED,
+            SideEffectStatus.PENDING,
+            SideEffectSubmissionCertainty.NOT_SUBMITTED,
+            TaskRecoveryAction.START_UNEXECUTED,
+            False,
+        ),
+        (
+            SideEffectCommitPhase.PRE_CHECKPOINT_SAVED,
+            SideEffectStatus.PENDING,
+            SideEffectSubmissionCertainty.NOT_SUBMITTED,
+            TaskRecoveryAction.START_UNEXECUTED,
+            False,
+        ),
+        (
+            SideEffectCommitPhase.SUBMITTED,
+            SideEffectStatus.PENDING,
+            SideEffectSubmissionCertainty.UNKNOWN,
+            TaskRecoveryAction.VERIFY_EXTERNAL_STATE,
+            False,
+        ),
+        (
+            SideEffectCommitPhase.RECEIPT_RECORDED,
+            SideEffectStatus.COMMITTED,
+            SideEffectSubmissionCertainty.CONFIRMED,
+            TaskRecoveryAction.REUSE_COMPLETED,
+            False,
+        ),
+        (
+            SideEffectCommitPhase.POST_CHECKPOINT_SAVED,
+            SideEffectStatus.COMMITTED,
+            SideEffectSubmissionCertainty.CONFIRMED,
+            TaskRecoveryAction.REUSE_COMPLETED,
+            True,
+        ),
+        (
+            SideEffectCommitPhase.STATE_COMMITTED,
+            SideEffectStatus.COMMITTED,
+            SideEffectSubmissionCertainty.CONFIRMED,
+            TaskRecoveryAction.REUSE_COMPLETED,
+            True,
+        ),
+        (
+            SideEffectCommitPhase.RECONCILED,
+            SideEffectStatus.COMMITTED,
+            SideEffectSubmissionCertainty.CONFIRMED,
+            TaskRecoveryAction.REUSE_COMPLETED,
+            True,
+        ),
+    ),
+)
+def test_side_effect_commit_phase_recovery_matrix(
+    phase: SideEffectCommitPhase,
+    status: SideEffectStatus,
+    certainty: SideEffectSubmissionCertainty,
+    expected: TaskRecoveryAction,
+    replay_allowed: bool,
+) -> None:
+    effect = _mail_effect(status=status)
+    effect = TaskSideEffectRecord(
+        effect_id=effect.effect_id,
+        task_id=effect.task_id,
+        kind=effect.kind,
+        resource=effect.resource,
+        status=status,
+        idempotency_key=effect.idempotency_key,
+        idempotency_capability=effect.idempotency_capability,
+        idempotency_scope=effect.idempotency_scope,
+        capability_verified_at=effect.capability_verified_at,
+        submission_certainty=certainty,
+        pre_effect_checkpoint_id=(
+            "pre-checkpoint"
+            if phase is not SideEffectCommitPhase.PREPARED else ""),
+        post_effect_checkpoint_id=(
+            "post-checkpoint"
+            if phase.value in {
+                "post_checkpoint_saved",
+                "state_committed",
+                "reconciled",
+            } else ""
+        ),
+        commit_phase=phase,
+        external_object_id=effect.external_object_id,
+        external_object_type=effect.external_object_type,
+        external_system=effect.external_system,
+        authoritative_query=effect.authoritative_query,
+        authoritative_result=(
+            {"authoritative": True}
+            if phase is SideEffectCommitPhase.RECONCILED else {}
+        ),
+        provider_receipt_id=(
+            "receipt-4"
+            if phase.value in {
+                "receipt_recorded",
+                "post_checkpoint_saved",
+                "state_committed",
+                "reconciled",
+            } else ""
+        ),
+        provider_receipt_digest=(
+            "digest-4"
+            if phase.value in {
+                "receipt_recorded",
+                "post_checkpoint_saved",
+                "state_committed",
+                "reconciled",
+            } else ""
+        ),
+    )
+
+    decision = decide_side_effect_recovery(effect)
+    replay = evaluate_side_effect_replay((effect,))
+
+    assert decision.action is expected
+    assert replay.allowed is replay_allowed
 
 
 def test_external_contract_supplies_stable_operation_identity() -> None:
