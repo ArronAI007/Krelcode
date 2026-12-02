@@ -14,6 +14,7 @@ from ...contracts.runtime import (
     RuntimeTaskRuntimePort,
     RuntimeTaskStatus,
 )
+from ...contracts.plan import PlanRevision
 from ...contracts.team import (
     TeamCompletionProjection,
     TeamConflict,
@@ -41,9 +42,20 @@ from ...contracts.team import (
     TeamWorkItemStatus,
     TeamMessageVisibility,
     TeamReviewDecision,
+    TeamRevision,
+    TeamRevisionKind,
     TeamRoleDefinition,
+    TeamStopAction,
+    TeamStopDecision,
     WorkItemAssignment,
+    WorkItemBlocker,
+    WorkItemBlockerStatus,
+    WorkItemInputArtifactBinding,
+    WorkItemOutputArtifactBinding,
     WorkItemReview,
+    WorkItemRun,
+    WorkItemRunReason,
+    WorkItemRunStatus,
     TopologySelectionContext,
 )
 from ...storage.team_store import LocalTeamStore
@@ -158,6 +170,11 @@ class TeamCoordinator:
         if topology_errors:
             raise ValueError(
                 "Team topology 不可用: " + ", ".join(topology_errors))
+        policy = manifest.stop_policy
+        if policy.max_work_items and len(work_items) > policy.max_work_items:
+            raise ValueError(
+                "TeamStopPolicy.max_work_items 超出: "
+                f"{len(work_items)} > {policy.max_work_items}")
         if manifest.parent_team_id:
             parent = self.store.get(manifest.parent_team_id)
             if parent is None:
@@ -168,6 +185,11 @@ class TeamCoordinator:
                 TeamTopology.HIERARCHICAL
             ):
                 raise ValueError("Parent Team 不是 hierarchical topology")
+        depth = self._manifest_delegation_depth(manifest)
+        if policy.max_delegation_depth and depth > policy.max_delegation_depth:
+            raise ValueError(
+                "TeamStopPolicy.max_delegation_depth 超出: "
+                f"{depth} > {policy.max_delegation_depth}")
         state = TeamState(
             manifest=manifest,
             work_items=tuple(work_items),
@@ -357,6 +379,8 @@ class TeamCoordinator:
         path: Path,
         publisher: TeamArtifactPublisherPort,
         source_scope: str = "",
+        artifact_role: str = "",
+        version_group_id: str = "",
     ) -> TeamArtifactDelivery:
         state = self.state(team_id)
         item = state.work_item(work_item_id)
@@ -370,6 +394,30 @@ class TeamCoordinator:
             path=path,
             source_scope=source_scope,
         )
+        role = (
+            artifact_role.strip()
+            or str(item.metadata.get("artifact_role") or "").strip()
+            or "delivery"
+        )
+        group = (
+            version_group_id.strip()
+            or item.requirement_revision_id
+            or item.plan_revision_id
+            or item.work_item_id
+        )
+        binding = WorkItemOutputArtifactBinding(
+            binding_id="",
+            role=role,
+            artifact_id=delivery.artifact_id,
+            digest=delivery.digest,
+            version_group_id=group,
+            run_id=item.current_run_id,
+            metadata={
+                "name": delivery.name,
+                "media_type": delivery.media_type,
+                "source_scope": source_scope,
+            },
+        )
 
         def apply(value: TeamState) -> TeamState:
             current = value.work_item(work_item_id)
@@ -377,8 +425,7 @@ class TeamCoordinator:
                 return value
             updated = current.advance(
                 status=current.status,
-                artifact_refs=(
-                    *current.artifact_refs, delivery.artifact_id),
+                output_bindings=(binding,),
             )
             value = value.replace_work_item(updated)
             return replace(
@@ -390,6 +437,190 @@ class TeamCoordinator:
 
         self.store.mutate(team_id, apply)
         return delivery
+
+    def bind_input_artifact(
+        self,
+        team_id: str,
+        work_item_id: str,
+        binding: WorkItemInputArtifactBinding,
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            item = value.work_item(work_item_id)
+            if item is None:
+                raise KeyError(work_item_id)
+            delivery = next((
+                record for record in value.artifact_deliveries
+                if record.artifact_id == binding.artifact_id
+            ), None)
+            if delivery is not None and delivery.digest != binding.digest:
+                raise ValueError(
+                    "InputArtifactBinding digest 与 Artifact 不一致")
+            updated = item.advance(
+                status=item.status,
+                input_bindings=(binding,),
+            )
+            return self._replace_item(value, updated)
+
+        return self.store.mutate(team_id, apply)
+
+    def record_run_cost(
+        self,
+        team_id: str,
+        run_id: str,
+        *,
+        cost_usd: float,
+        usage_known: bool = True,
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            for item in value.work_items:
+                run = item.run(run_id)
+                if run is None:
+                    continue
+                updated_run = replace(
+                    run,
+                    cost_usd=max(0.0, float(cost_usd)),
+                    usage_known=bool(usage_known),
+                )
+                updated = item.advance(
+                    status=item.status,
+                    run=updated_run,
+                )
+                return self._replace_item(value, updated)
+            raise KeyError(run_id)
+
+        return self.store.mutate(team_id, apply)
+
+    def add_blocker(
+        self,
+        team_id: str,
+        blocker: WorkItemBlocker,
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            item = value.work_item(blocker.work_item_id)
+            if item is None:
+                raise KeyError(blocker.work_item_id)
+            run = item.run()
+            blocker_ids = tuple(dict.fromkeys((
+                *(run.blocker_ids if run is not None else ()),
+                blocker.blocker_id,
+            )))
+            updated_run = (
+                run.suspend(blocker_ids=blocker_ids)
+                if run is not None else None)
+            updated = item.advance(
+                status=TeamWorkItemStatus.WAITING,
+                blocker=blocker,
+                run=updated_run,
+            )
+            value = self._replace_item(value, updated)
+            return replace(
+                value,
+                status=TeamStatus.WAITING,
+                updated_at=time.time(),
+            )
+
+        return self.store.mutate(team_id, apply)
+
+    def resolve_blocker(
+        self,
+        team_id: str,
+        blocker_id: str,
+        *,
+        evidence_refs: Sequence[str] = (),
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            for item in value.work_items:
+                blocker = next((
+                    current for current in item.blockers
+                    if current.blocker_id == blocker_id
+                ), None)
+                if blocker is None:
+                    continue
+                resolved = replace(
+                    blocker.resolve(),
+                    evidence_refs=tuple(dict.fromkeys((
+                        *blocker.evidence_refs,
+                        *evidence_refs,
+                    ))),
+                )
+                blockers = tuple(
+                    resolved
+                    if current.blocker_id == blocker_id else current
+                    for current in item.blockers
+                )
+                still_open = tuple(
+                    current for current in blockers
+                    if current.status is WorkItemBlockerStatus.OPEN
+                )
+                run = item.run()
+                runs = list(item.runs)
+                if run is not None and run.status not in {
+                    WorkItemRunStatus.COMPLETED,
+                    WorkItemRunStatus.FAILED,
+                    WorkItemRunStatus.CANCELLED,
+                }:
+                    superseded = run.supersede(
+                        f"blocker resolved: {blocker_id}")
+                    runs = [
+                        superseded if current.run_id == run.run_id else current
+                        for current in runs
+                    ]
+                updated = replace(
+                    item,
+                    blockers=blockers,
+                    runs=tuple(runs),
+                    status=(
+                        item.status if still_open
+                        else TeamWorkItemStatus.READY),
+                    runtime_task_id=(
+                        item.runtime_task_id if still_open else ""),
+                    next_run_reason=(
+                        item.next_run_reason if still_open
+                        else WorkItemRunReason.RECOVERY),
+                    next_run_reason_detail=(
+                        item.next_run_reason_detail if still_open
+                        else f"blocker resolved: {blocker_id}"),
+                    updated_at=time.time(),
+                )
+                value = self._replace_item(value, updated)
+                return replace(
+                    value,
+                    status=(
+                        TeamStatus.WAITING if still_open
+                        else TeamStatus.ACTIVE),
+                    updated_at=time.time(),
+                )
+            raise KeyError(blocker_id)
+
+        return self.store.mutate(team_id, apply)
+
+    def retry_work_item(
+        self,
+        team_id: str,
+        work_item_id: str,
+        *,
+        reason: str = "",
+    ) -> TeamState:
+        return self._prepare_existing_work_item(
+            team_id,
+            work_item_id,
+            run_reason=WorkItemRunReason.RETRY,
+            reason=reason or "runtime retry",
+        )
+
+    def request_rework(
+        self,
+        team_id: str,
+        work_item_id: str,
+        *,
+        reason: str,
+    ) -> TeamState:
+        return self._prepare_existing_work_item(
+            team_id,
+            work_item_id,
+            run_reason=WorkItemRunReason.REWORK,
+            reason=reason,
+        )
 
     def record_review(
         self,
@@ -421,14 +652,53 @@ class TeamCoordinator:
         if role is not None and not role.can_review:
             raise PermissionError(
                 f"角色 {review.role_id} 没有审核权限")
+        changes_requested = review.decision in {
+            TeamReviewDecision.CHANGES_REQUESTED,
+            TeamReviewDecision.REJECTED,
+        }
         updated = item.advance(
-            status=item.status,
+            status=(
+                TeamWorkItemStatus.READY
+                if changes_requested else item.status
+            ),
+            runtime_task_id="" if changes_requested else None,
             review=review,
+            next_run_reason=(
+                WorkItemRunReason.REWORK
+                if changes_requested else None),
+            next_run_reason_detail=(
+                review.statement if changes_requested else None),
         )
-        return self.store.mutate(
-            team_id,
-            lambda value: self._replace_item(value, updated),
-        )
+        if changes_requested:
+            stale_outputs = tuple(
+                replace(binding, current=False)
+                for binding in updated.output_bindings
+            )
+            updated = replace(
+                updated,
+                output_bindings=stale_outputs,
+                runs=tuple(
+                    replace(
+                        run,
+                        output_bindings=tuple(
+                            replace(binding, current=False)
+                            for binding in run.output_bindings
+                        ),
+                    )
+                    for run in updated.runs
+                ),
+            )
+        def apply(value: TeamState) -> TeamState:
+            value = self._replace_item(value, updated)
+            if changes_requested:
+                return replace(
+                    value,
+                    status=TeamStatus.ACTIVE,
+                    updated_at=time.time(),
+                )
+            return value
+
+        return self.store.mutate(team_id, apply)
 
     def register_interface(
         self,
@@ -667,6 +937,15 @@ class TeamCoordinator:
 
     def dispatch_ready(self, team_id: str) -> tuple[RuntimeTaskHandle, ...]:
         state = self.state(team_id)
+        if state.status in {
+            TeamStatus.BLOCKED,
+            TeamStatus.NEEDS_USER,
+            TeamStatus.FAILED,
+            TeamStatus.READY_FOR_ACCEPTANCE,
+            TeamStatus.ACCEPTED,
+            TeamStatus.ARCHIVED,
+        }:
+            return ()
         completed = {
             item.work_item_id for item in state.work_items
             if item.status is TeamWorkItemStatus.COMPLETED
@@ -680,8 +959,12 @@ class TeamCoordinator:
             recoverable = (
                 current.status is TeamWorkItemStatus.RUNNING
                 and not current.runtime_task_id
+                and not current.runs
             )
-            if current.status is not TeamWorkItemStatus.PENDING and not recoverable:
+            if current.status not in {
+                TeamWorkItemStatus.PENDING,
+                TeamWorkItemStatus.READY,
+            } and not recoverable:
                 continue
             if not set(current.depends_on).issubset(completed):
                 continue
@@ -689,10 +972,43 @@ class TeamCoordinator:
             if member is None:
                 self._escalate_no_member(state, current)
                 continue
+            decision = self.stop_decision(
+                team_id, additional_runs=1)
+            if decision.should_stop:
+                self._stop_team(state.manifest.team_id, decision)
+                break
+            run_number = len(current.runs) + 1
+            run_reason = (
+                current.next_run_reason
+                if not current.runs
+                or current.next_run_reason is not WorkItemRunReason.INITIAL
+                else WorkItemRunReason.RETRY
+            )
+            run = WorkItemRun(
+                run_id="",
+                work_item_id=current.work_item_id,
+                run_number=run_number,
+                reason=run_reason,
+                reason_detail=current.next_run_reason_detail,
+                status=WorkItemRunStatus.RUNNING,
+                executor_member_id=member.agent_id,
+                input_bindings=current.input_bindings,
+                plan_revision_id=current.plan_revision_id,
+                requirement_revision_id=current.requirement_revision_id,
+                requirement_digest=current.requirement_digest,
+                metadata={
+                    "attempt": run_number,
+                    "team_manifest_version": state.manifest.version,
+                },
+            )
             reservation = current.advance(
                 status=TeamWorkItemStatus.RUNNING,
                 owner_member_id=member.agent_id,
                 runtime_task_id="",
+                run=run,
+                current_run_id=run.run_id,
+                next_run_reason=WorkItemRunReason.INITIAL,
+                next_run_reason_detail="",
                 increment_attempt=True,
             )
             assigned = self.store.mutate(
@@ -726,6 +1042,13 @@ class TeamCoordinator:
                 handle = self.runtime.submit(
                     submission.task, submission.executor)
             except Exception as exc:
+                failed_run = run.finish(
+                    status=WorkItemRunStatus.FAILED,
+                    outcome=(
+                        f"dispatch_error:{type(exc).__name__}: {exc}"),
+                    outputs=current.current_outputs,
+                    evidence_refs=current.evidence_refs,
+                )
                 self.store.mutate(
                     team_id,
                     lambda value: self._replace_item(
@@ -733,13 +1056,26 @@ class TeamCoordinator:
                         reservation.advance(
                             status=TeamWorkItemStatus.FAILED,
                             result_ref=f"dispatch_error:{type(exc).__name__}: {exc}",
+                            run=failed_run,
                         ),
                     ),
                 )
                 continue
+            running_run = replace(
+                run,
+                runtime_task_id=handle.task_id,
+                session_id=submission.session_id,
+                workspace_ref=submission.workspace_ref,
+                environment_ref=submission.environment_ref,
+                metadata={
+                    **dict(run.metadata),
+                    "remote_task_id": submission.remote_task_id,
+                },
+            )
             updated = reservation.advance(
                 status=TeamWorkItemStatus.RUNNING,
                 runtime_task_id=handle.task_id,
+                run=running_run,
             )
             binding = TeamMemberRuntimeBinding(
                 binding_id="",
@@ -775,27 +1111,80 @@ class TeamCoordinator:
 
     def sync(self, team_id: str) -> TeamState:
         state = self.state(team_id)
+        before_progress = self._progress_fingerprint(state)
         updates: list[TeamWorkItem] = []
         for item in state.work_items:
             if not item.runtime_task_id:
+                run = item.run()
+                if (
+                    run is not None
+                    and run.status in {
+                        WorkItemRunStatus.RUNNING,
+                        WorkItemRunStatus.WAITING,
+                    }
+                    and not item.open_blockers
+                ):
+                    blocker = WorkItemBlocker(
+                        blocker_id=(
+                            f"runtime-dispatch-unconfirmed:{run.run_id}"),
+                        work_item_id=item.work_item_id,
+                        kind="tool",
+                        reason=(
+                            "Runtime submission was persisted without a "
+                            "task handle; external execution is unknown."),
+                        required_condition=(
+                            "Inspect the external operation or explicitly "
+                            "retry/reassign the WorkItem."),
+                        wait_kind="manual",
+                        resume_token=run.run_id,
+                    )
+                    suspended = run.suspend(
+                        blocker_ids=(blocker.blocker_id,))
+                    updates.append(item.advance(
+                        status=TeamWorkItemStatus.WAITING,
+                        blocker=blocker,
+                        run=suspended,
+                    ))
                 continue
             try:
                 runtime_state = self.runtime.inspect(item.runtime_task_id)
             except KeyError:
+                run = item.run()
+                failed_run = (
+                    run.finish(
+                        status=WorkItemRunStatus.FAILED,
+                        outcome="runtime_task_missing",
+                        outputs=run.output_bindings,
+                        evidence_refs=run.evidence_refs,
+                    )
+                    if run is not None else None)
                 updates.append(item.advance(
                     status=TeamWorkItemStatus.FAILED,
                     result_ref="runtime_task_missing",
+                    run=failed_run,
                 ))
                 continue
             status = runtime_state.status
+            run = item.run()
             if status is RuntimeTaskStatus.COMPLETED:
+                result_ref = (
+                    runtime_state.result.uri
+                    if runtime_state.result is not None else "")
+                completed_run = (
+                    run.finish(
+                        status=WorkItemRunStatus.COMPLETED,
+                        outcome=result_ref or "completed",
+                        outputs=run.output_bindings,
+                        evidence_refs=runtime_state.evidence_refs,
+                        blocker_ids=run.blocker_ids,
+                    )
+                    if run is not None else None)
                 updates.append(item.advance(
                     status=TeamWorkItemStatus.COMPLETED,
-                    result_ref=(
-                        runtime_state.result.uri
-                        if runtime_state.result is not None else ""),
+                    result_ref=result_ref,
                     artifact_refs=runtime_state.artifact_refs,
                     evidence_refs=runtime_state.evidence_refs,
+                    run=completed_run,
                 ))
             elif status in {
                 RuntimeTaskStatus.FAILED,
@@ -803,17 +1192,37 @@ class TeamCoordinator:
                 RuntimeTaskStatus.TIMED_OUT,
                 RuntimeTaskStatus.INTERRUPTED,
             }:
+                outcome = runtime_state.error or status.value
+                failed_run = (
+                    run.finish(
+                        status=(
+                            WorkItemRunStatus.CANCELLED
+                            if status is RuntimeTaskStatus.CANCELLED
+                            else WorkItemRunStatus.FAILED),
+                        outcome=outcome,
+                        outputs=run.output_bindings,
+                        evidence_refs=runtime_state.evidence_refs,
+                        blocker_ids=run.blocker_ids,
+                    )
+                    if run is not None else None)
                 updates.append(item.advance(
                     status=TeamWorkItemStatus.FAILED,
-                    result_ref=runtime_state.error or status.value,
+                    result_ref=outcome,
+                    evidence_refs=runtime_state.evidence_refs,
+                    run=failed_run,
                 ))
             elif status in {
                 RuntimeTaskStatus.WAITING,
                 RuntimeTaskStatus.WAITING_STORAGE,
                 RuntimeTaskStatus.PAUSED,
             }:
+                waiting_run = (
+                    run.suspend(blocker_ids=run.blocker_ids)
+                    if run is not None else None)
                 updates.append(item.advance(
-                    status=TeamWorkItemStatus.WAITING))
+                    status=TeamWorkItemStatus.WAITING,
+                    run=waiting_run,
+                ))
             else:
                 updates.append(item.advance(
                     status=TeamWorkItemStatus.RUNNING))
@@ -848,27 +1257,59 @@ class TeamCoordinator:
                 updated_at=now,
             ),
         )
-        team_status = (
-            TeamStatus.COMPLETED
-            if state.status is TeamStatus.COMPLETED
-            else TeamStatus.ACTIVE
-            if all(
-                item.status is TeamWorkItemStatus.COMPLETED
-                for item in state.work_items)
-            else TeamStatus.WAITING
-            if any(
-                item.status in {
-                    TeamWorkItemStatus.RUNNING,
-                    TeamWorkItemStatus.WAITING,
-                }
-                for item in state.work_items)
-            else TeamStatus.BLOCKED
-        )
-        return self.store.mutate(
+        after_progress = self._progress_fingerprint(state)
+        progressed = after_progress != before_progress
+        if state.status in {
+            TeamStatus.READY_FOR_ACCEPTANCE,
+            TeamStatus.ACCEPTED,
+            TeamStatus.ARCHIVED,
+            TeamStatus.REJECTED_FOR_REVISION,
+            TeamStatus.FAILED,
+            TeamStatus.NEEDS_USER,
+        }:
+            team_status = state.status
+        elif all(
+            item.status is TeamWorkItemStatus.COMPLETED
+            for item in state.work_items
+        ):
+            team_status = TeamStatus.READY_FOR_ACCEPTANCE
+        elif state.open_work_item_blockers or any(
+            item.status is TeamWorkItemStatus.WAITING
+            for item in state.work_items
+        ):
+            team_status = TeamStatus.WAITING
+        elif any(
+            item.status is TeamWorkItemStatus.RUNNING
+            for item in state.work_items
+        ):
+            team_status = TeamStatus.ACTIVE
+        elif any(
+            item.status in {
+                TeamWorkItemStatus.FAILED,
+                TeamWorkItemStatus.ESCALATED,
+            }
+            for item in state.work_items
+        ):
+            team_status = TeamStatus.BLOCKED
+        else:
+            team_status = TeamStatus.ACTIVE
+        now = time.time()
+        state = self.store.mutate(
             team_id,
             lambda value: replace(
-                value, status=team_status, updated_at=time.time()),
+                value,
+                status=team_status,
+                no_progress_rounds=(
+                    0 if progressed else value.no_progress_rounds + 1),
+                last_progress_at=(
+                    now if progressed else value.last_progress_at),
+                updated_at=now,
+            ),
         )
+        decision = self.stop_decision(team_id, additional_runs=0)
+        if decision.should_stop:
+            return self._stop_team(team_id, decision)
+        return state
 
     async def reassign(
         self,
@@ -890,6 +1331,13 @@ class TeamCoordinator:
         ):
             raise NoEligibleTeamMember(
                 f"{member_id} 不满足 {work_item_id} 的能力要求")
+        decision = self.stop_decision(
+            team_id, additional_runs=1)
+        if decision.should_stop:
+            self._stop_team(team_id, decision)
+            raise RuntimeError(
+                "TeamStopPolicy 已阻止重派: "
+                + ", ".join(decision.reasons))
         old_task_id = item.runtime_task_id
         old_owner = item.owner_member_id
         checkpoint_id = ""
@@ -912,6 +1360,16 @@ class TeamCoordinator:
             artifact_refs=item.artifact_refs,
             recovery_checkpoint_id=checkpoint_id,
         )
+        run = item.run()
+        superseded_run = (
+            run.supersede(f"reassigned: {reason}")
+            if run is not None and run.status not in {
+                WorkItemRunStatus.COMPLETED,
+                WorkItemRunStatus.FAILED,
+                WorkItemRunStatus.CANCELLED,
+                WorkItemRunStatus.SUPERSEDED,
+            } else None
+        )
         updated = item.advance(
             status=TeamWorkItemStatus.READY,
             owner_member_id=member_id,
@@ -924,11 +1382,14 @@ class TeamCoordinator:
                 ),
             ),
             handoff=handoff,
+            run=superseded_run,
+            next_run_reason=WorkItemRunReason.REASSIGNMENT,
+            next_run_reason_detail=reason,
         )
 
         def apply(value: TeamState) -> TeamState:
             value = self._replace_item(value, updated)
-            return self._append_message(
+            value = self._append_message(
                 value,
                 TeamMessage(
                     message_id="",
@@ -945,6 +1406,11 @@ class TeamCoordinator:
                     ),
                     deduplication_key=f"handoff:{handoff.handoff_id}",
                 ),
+            )
+            return replace(
+                value,
+                status=TeamStatus.ACTIVE,
+                updated_at=time.time(),
             )
 
         self.store.mutate(team_id, apply)
@@ -1170,6 +1636,9 @@ class TeamCoordinator:
         blockers: list[str] = []
         if pending:
             blockers.append("work_items_incomplete")
+        blockers.extend(
+            f"work_item_blocked:{item.blocker_id}"
+            for item in state.open_work_item_blockers)
         if conflicts:
             blockers.append("open_conflicts")
         if findings:
@@ -1180,11 +1649,21 @@ class TeamCoordinator:
                 child = self.store.get(subteam_id)
                 if child is None:
                     blockers.append(f"subteam_missing:{subteam_id}")
-                elif child.status is not TeamStatus.COMPLETED:
+                elif child.status not in {
+                    TeamStatus.ACCEPTED,
+                    TeamStatus.ARCHIVED,
+                }:
                     blockers.append(f"subteam_incomplete:{subteam_id}")
-                elif not child.accepted_by:
+                elif (
+                    child.status is TeamStatus.ACCEPTED
+                    and not child.accepted_by
+                ):
                     blockers.append(
                         f"subteam_acceptance_missing:{subteam_id}")
+        if state.stop_decision.should_stop:
+            blockers.append(
+                "team_stop_policy:"
+                + ",".join(state.stop_decision.reasons))
         if requires_acceptance and not state.accepted_by:
             blockers.append("team_acceptance_missing")
         return TeamCompletionProjection(
@@ -1206,6 +1685,16 @@ class TeamCoordinator:
         evidence_refs: Sequence[str],
     ) -> TeamState:
         state = self.state(team_id)
+        if state.status is TeamStatus.ACCEPTED:
+            return state
+        if state.status in {
+            TeamStatus.REJECTED_FOR_REVISION,
+            TeamStatus.ARCHIVED,
+            TeamStatus.FAILED,
+            TeamStatus.NEEDS_USER,
+        }:
+            raise ValueError(
+                f"Team 状态不允许验收: {TeamStatus(state.status).value}")
         authorized = (
             state.manifest.final_approver
             or state.manifest.owner_member_id)
@@ -1223,12 +1712,249 @@ class TeamCoordinator:
             team_id,
             lambda value: replace(
                 value,
-                status=TeamStatus.COMPLETED,
+                status=TeamStatus.ACCEPTED,
                 accepted_by=actor_id,
                 accepted_at=time.time(),
                 acceptance_evidence=tuple(evidence_refs),
                 updated_at=time.time(),
             ),
+        )
+
+    def reject_team_for_revision(
+        self,
+        team_id: str,
+        *,
+        actor_id: str,
+        reason: str,
+    ) -> TeamState:
+        state = self.state(team_id)
+        if state.status in {
+            TeamStatus.ARCHIVED,
+            TeamStatus.FAILED,
+            TeamStatus.NEEDS_USER,
+        }:
+            raise ValueError(
+                f"Team 状态不允许修订: {TeamStatus(state.status).value}")
+        authorized = (
+            state.manifest.final_approver
+            or state.manifest.owner_member_id)
+        if actor_id != authorized:
+            raise PermissionError(
+                f"{actor_id} 无权要求 Team {team_id} 修订")
+        return self.store.mutate(
+            team_id,
+            lambda value: replace(
+                value,
+                status=TeamStatus.REJECTED_FOR_REVISION,
+                accepted_by="",
+                accepted_at=0.0,
+                acceptance_evidence=(),
+                updated_at=time.time(),
+            ),
+        )
+
+    def archive_team(
+        self,
+        team_id: str,
+        *,
+        actor_id: str,
+    ) -> TeamState:
+        state = self.state(team_id)
+        if state.status is not TeamStatus.ACCEPTED:
+            raise ValueError("只有 accepted Team 可以归档")
+        authorized = (
+            state.manifest.final_approver
+            or state.manifest.owner_member_id)
+        if actor_id != authorized:
+            raise PermissionError(
+                f"{actor_id} 无权归档 Team {team_id}")
+        return self.store.mutate(
+            team_id,
+            lambda value: replace(
+                value,
+                status=TeamStatus.ARCHIVED,
+                updated_at=time.time(),
+            ),
+        )
+
+    def apply_revision(
+        self,
+        team_id: str,
+        revision: TeamRevision,
+    ) -> TeamState:
+        state = self.state(team_id)
+        all_ids = tuple(item.work_item_id for item in state.work_items)
+        affected = tuple(
+            revision.affected_work_item_ids or all_ids)
+        unknown = set(affected) - set(all_ids)
+        if unknown:
+            raise ValueError(f"Revision 引用未知 WorkItem: {unknown}")
+        affected_ids = set(affected)
+        preserved = tuple(
+            work_item_id for work_item_id in all_ids
+            if work_item_id not in affected_ids)
+        run_reason = (
+            WorkItemRunReason.PLAN_CHANGE
+            if revision.kind is TeamRevisionKind.PLAN
+            else WorkItemRunReason.REQUIREMENT_CHANGE
+        )
+        work_items: list[TeamWorkItem] = []
+        for item in state.work_items:
+            if item.work_item_id not in affected_ids:
+                work_items.append(item)
+                continue
+            stale_outputs = tuple(
+                replace(binding, current=False)
+                for binding in item.output_bindings
+            )
+            runs: list[WorkItemRun] = []
+            for run in item.runs:
+                if run.status in {
+                    WorkItemRunStatus.RUNNING,
+                    WorkItemRunStatus.WAITING,
+                }:
+                    runs.append(run.supersede(
+                        f"revision: {revision.revision_id}"))
+                else:
+                    runs.append(run)
+            if revision.kind is TeamRevisionKind.PLAN:
+                updated = item.advance(
+                    status=TeamWorkItemStatus.READY,
+                    runtime_task_id="",
+                    result_ref="",
+                    next_run_reason=run_reason,
+                    next_run_reason_detail=revision.summary,
+                    plan_revision_id=revision.revision_id,
+                )
+            else:
+                updated = item.advance(
+                    status=TeamWorkItemStatus.READY,
+                    runtime_task_id="",
+                    result_ref="",
+                    next_run_reason=run_reason,
+                    next_run_reason_detail=revision.summary,
+                    requirement_revision_id=revision.revision_id,
+                    requirement_digest=revision.digest,
+                )
+            work_items.append(replace(
+                updated,
+                output_bindings=stale_outputs,
+                runs=tuple(runs),
+            ))
+        resolved_revision = replace(
+            revision,
+            affected_work_item_ids=affected,
+            preserved_work_item_ids=preserved,
+        )
+
+        def apply(value: TeamState) -> TeamState:
+            if any(
+                item.revision_id == revision.revision_id
+                for item in value.revisions
+            ):
+                raise ValueError(
+                    f"Revision 已存在: {revision.revision_id}")
+            return replace(
+                value,
+                work_items=tuple(work_items),
+                revisions=(*value.revisions, resolved_revision),
+                status=TeamStatus.ACTIVE,
+                plan_revision_id=(
+                    revision.revision_id
+                    if revision.kind is TeamRevisionKind.PLAN
+                    else value.plan_revision_id),
+                requirement_revision_id=(
+                    revision.revision_id
+                    if revision.kind is TeamRevisionKind.REQUIREMENT
+                    else value.requirement_revision_id),
+                requirement_digest=(
+                    revision.digest
+                    if revision.kind is TeamRevisionKind.REQUIREMENT
+                    else value.requirement_digest),
+                updated_at=time.time(),
+            )
+
+        return self.store.mutate(team_id, apply)
+
+    def apply_plan_revision(
+        self,
+        team_id: str,
+        *,
+        revision_id: str,
+        summary: str,
+        affected_work_item_ids: Sequence[str],
+        actor_member_id: str = "",
+        parent_revision_id: str = "",
+    ) -> TeamState:
+        return self.apply_revision(team_id, TeamRevision(
+            revision_id=revision_id,
+            parent_revision_id=parent_revision_id,
+            kind=TeamRevisionKind.PLAN,
+            summary=summary,
+            affected_work_item_ids=tuple(affected_work_item_ids),
+            actor_member_id=actor_member_id,
+        ))
+
+    def apply_plan_control_revision(
+        self,
+        team_id: str,
+        revision: PlanRevision,
+        *,
+        affected_work_item_ids: Sequence[str],
+        actor_member_id: str = "",
+    ) -> TeamState:
+        return self.apply_revision(team_id, TeamRevision(
+            revision_id=revision.revision_id,
+            parent_revision_id=revision.parent_revision_id,
+            kind=TeamRevisionKind.PLAN,
+            summary=revision.trigger_fact or "plan revision",
+            affected_work_item_ids=tuple(affected_work_item_ids),
+            actor_member_id=actor_member_id,
+            metadata={
+                "trigger_observation_id": revision.trigger_observation_id,
+                "preserved_completed_ids": list(
+                    revision.preserved_completed_ids),
+                "added_ids": list(revision.added_ids),
+                "removed_ids": list(revision.removed_ids),
+                "modified_ids": list(revision.modified_ids),
+            },
+        ))
+
+    def apply_requirement_revision(
+        self,
+        team_id: str,
+        *,
+        revision_id: str,
+        digest: str,
+        summary: str,
+        affected_work_item_ids: Sequence[str],
+        actor_member_id: str = "",
+        parent_revision_id: str = "",
+    ) -> TeamState:
+        return self.apply_revision(team_id, TeamRevision(
+            revision_id=revision_id,
+            parent_revision_id=parent_revision_id,
+            kind=TeamRevisionKind.REQUIREMENT,
+            summary=summary,
+            affected_work_item_ids=tuple(affected_work_item_ids),
+            actor_member_id=actor_member_id,
+            digest=digest,
+        ))
+
+    def stop_decision(
+        self,
+        team_id: str,
+        *,
+        additional_work_items: int = 0,
+        additional_runs: int = 1,
+        now: float | None = None,
+    ) -> TeamStopDecision:
+        state = self.state(team_id)
+        return self._evaluate_stop(
+            state,
+            additional_work_items=additional_work_items,
+            additional_runs=additional_runs,
+            now=now,
         )
 
     def queue_message(self, message: TeamMessage) -> TeamMessage:
@@ -1285,6 +2011,204 @@ class TeamCoordinator:
                 mark_delivered,
             )
         return tuple(delivered)
+
+    def _prepare_existing_work_item(
+        self,
+        team_id: str,
+        work_item_id: str,
+        *,
+        run_reason: WorkItemRunReason,
+        reason: str,
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            item = value.work_item(work_item_id)
+            if item is None:
+                raise KeyError(work_item_id)
+            run = item.run()
+            superseded = (
+                run.supersede(reason)
+                if run is not None and run.status not in {
+                    WorkItemRunStatus.COMPLETED,
+                    WorkItemRunStatus.FAILED,
+                    WorkItemRunStatus.CANCELLED,
+                    WorkItemRunStatus.SUPERSEDED,
+                }
+                else None
+            )
+            updated = item.advance(
+                status=TeamWorkItemStatus.READY,
+                runtime_task_id="",
+                run=superseded,
+                next_run_reason=run_reason,
+                next_run_reason_detail=reason,
+            )
+            if run_reason is WorkItemRunReason.REWORK:
+                updated = replace(
+                    updated,
+                    output_bindings=tuple(
+                        replace(binding, current=False)
+                        for binding in updated.output_bindings
+                    ),
+                    runs=tuple(
+                        replace(
+                            run_item,
+                            output_bindings=tuple(
+                                replace(binding, current=False)
+                                for binding in run_item.output_bindings
+                            ),
+                        )
+                        for run_item in updated.runs
+                    ),
+                )
+            value = self._replace_item(value, updated)
+            return replace(
+                value,
+                status=TeamStatus.ACTIVE,
+                updated_at=time.time(),
+            )
+
+        return self.store.mutate(team_id, apply)
+
+    def _evaluate_stop(
+        self,
+        state: TeamState,
+        *,
+        additional_work_items: int,
+        additional_runs: int,
+        now: float | None,
+    ) -> TeamStopDecision:
+        policy = state.manifest.stop_policy
+        if state.status in {
+            TeamStatus.READY_FOR_ACCEPTANCE,
+            TeamStatus.ACCEPTED,
+            TeamStatus.ARCHIVED,
+            TeamStatus.REJECTED_FOR_REVISION,
+        }:
+            return TeamStopDecision(should_stop=False)
+        if state.stop_decision.should_stop:
+            return state.stop_decision
+        current = time.time() if now is None else float(now)
+        reasons: list[str] = []
+        if (
+            policy.max_wall_seconds
+            and state.manifest.created_at
+            and current - state.manifest.created_at
+            >= policy.max_wall_seconds
+        ):
+            reasons.append("max_wall_seconds")
+        if policy.max_cost and state.known_cost_usd >= policy.max_cost:
+            reasons.append("max_cost")
+        if (
+            policy.max_work_items
+            and len(state.work_items) + max(0, additional_work_items)
+            > policy.max_work_items
+        ):
+            reasons.append("max_work_items")
+        if (
+            policy.max_total_runs
+            and state.total_run_count + max(0, additional_runs)
+            > policy.max_total_runs
+        ):
+            reasons.append("max_total_runs")
+        depth = self._manifest_delegation_depth(state.manifest)
+        if policy.max_delegation_depth and depth > policy.max_delegation_depth:
+            reasons.append("max_delegation_depth")
+        if policy.max_retries_per_work_item and any(
+            sum(
+                1 for run in item.runs
+                if run.reason in {
+                    WorkItemRunReason.RETRY,
+                    WorkItemRunReason.RECOVERY,
+                    WorkItemRunReason.REASSIGNMENT,
+                }
+            ) >= policy.max_retries_per_work_item
+            for item in state.work_items
+        ):
+            reasons.append("max_retries_per_work_item")
+        if policy.max_rework_rounds and sum(
+            1
+            for item in state.work_items
+            for run in item.runs
+            if run.reason is WorkItemRunReason.REWORK
+        ) >= policy.max_rework_rounds:
+            reasons.append("max_rework_rounds")
+        if (
+            policy.max_no_progress_rounds
+            and state.no_progress_rounds
+            >= policy.max_no_progress_rounds
+        ):
+            reasons.append("max_no_progress_rounds")
+        return TeamStopDecision(
+            should_stop=bool(reasons),
+            reasons=tuple(reasons),
+            action=policy.on_stop,
+        )
+
+    def _stop_team(
+        self,
+        team_id: str,
+        decision: TeamStopDecision,
+    ) -> TeamState:
+        status = {
+            TeamStopAction.BLOCKED: TeamStatus.BLOCKED,
+            TeamStopAction.FAILED: TeamStatus.FAILED,
+            TeamStopAction.NEEDS_USER: TeamStatus.NEEDS_USER,
+        }[TeamStopAction(decision.action)]
+        return self.store.mutate(
+            team_id,
+            lambda value: replace(
+                value,
+                status=status,
+                stop_decision=decision,
+                updated_at=time.time(),
+            ),
+        )
+
+    def _manifest_delegation_depth(self, manifest: TeamManifest) -> int:
+        depth = 1
+        parent_id = manifest.parent_team_id
+        visited: set[str] = set()
+        while parent_id and parent_id not in visited:
+            visited.add(parent_id)
+            parent = self.store.get(parent_id)
+            if parent is None:
+                break
+            depth += 1
+            parent_id = parent.manifest.parent_team_id
+        return depth
+
+    @staticmethod
+    def _progress_fingerprint(state: TeamState) -> tuple[str, ...]:
+        values: list[str] = []
+        for item in state.work_items:
+            values.extend((
+                f"item:{item.work_item_id}:"
+                f"{TeamWorkItemStatus(item.status).value}",
+                f"result:{item.work_item_id}:{item.result_ref}",
+                "outputs:" + ",".join(
+                    f"{binding.role}:{binding.artifact_id}:"
+                    f"{int(binding.current)}"
+                    for binding in item.output_bindings
+                ),
+                "blockers:" + ",".join(
+                    f"{blocker.blocker_id}:"
+                    f"{WorkItemBlockerStatus(blocker.status).value}"
+                    for blocker in item.blockers
+                ),
+                "runs:" + ",".join(
+                    f"{run.run_id}:"
+                    f"{WorkItemRunStatus(run.status).value}:{run.outcome}"
+                    for run in item.runs
+                ),
+            ))
+        values.extend(
+            f"finding:{item.finding_id}:{TeamFindingStatus(item.status).value}"
+            for item in state.findings)
+        values.extend(
+            f"conflict:{item.conflict_id}:"
+            f"{TeamConflictStatus(item.status).value}"
+            for item in state.conflicts)
+        return tuple(values)
 
     def _choose_member(
         self,
@@ -1547,9 +2471,15 @@ class TemplateTeamSubmissionFactory:
         team_state: TeamState,
     ) -> TeamRuntimeSubmission:
         del team_state
+        current_run = work_item.run()
+        run_key = (
+            current_run.run_id
+            if current_run is not None
+            else f"attempt-{work_item.attempts + 1}"
+        )
         task_id = (
             f"team:{manifest.team_id}:{work_item.work_item_id}:"
-            f"{member.agent_id}"
+            f"{member.agent_id}:{run_key}"
         )
         application = replace(
             self.template.application,
@@ -1569,7 +2499,7 @@ class TemplateTeamSubmissionFactory:
             runtime_execution_id=task_id,
             idempotency_key=(
                 f"team:{manifest.team_id}:{work_item.work_item_id}:"
-                f"{member.agent_id}:{work_item.attempts}"
+                f"{member.agent_id}:{run_key}"
             ),
             parent_task_id=manifest.team_id,
             root_task_id=manifest.team_id,

@@ -175,7 +175,7 @@ def test_team_capability_dispatch_findings_and_acceptance(
             actor_id="human",
             evidence_refs=("evidence:tests", "evidence:review"),
         )
-        assert accepted.status.value == "completed"
+        assert accepted.status.value == "accepted"
 
     asyncio.run(scenario())
 

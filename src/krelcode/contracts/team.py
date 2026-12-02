@@ -34,6 +34,11 @@ class TeamStatus(str, Enum):
     WAITING = "waiting"
     BLOCKED = "blocked"
     COMPLETED = "completed"
+    READY_FOR_ACCEPTANCE = "ready_for_acceptance"
+    ACCEPTED = "accepted"
+    REJECTED_FOR_REVISION = "rejected_for_revision"
+    ARCHIVED = "archived"
+    NEEDS_USER = "needs_user"
     FAILED = "failed"
 
 
@@ -233,6 +238,52 @@ class TeamReviewDecision(str, Enum):
     ACCEPTED = "accepted"
     CHANGES_REQUESTED = "changes_requested"
     REJECTED = "rejected"
+
+
+class WorkItemRunReason(str, Enum):
+    INITIAL = "initial"
+    RETRY = "retry"
+    RECOVERY = "recovery"
+    REASSIGNMENT = "reassignment"
+    REWORK = "rework"
+    PLAN_CHANGE = "plan_change"
+    REQUIREMENT_CHANGE = "requirement_change"
+
+
+class WorkItemRunStatus(str, Enum):
+    RUNNING = "running"
+    WAITING = "waiting"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    SUPERSEDED = "superseded"
+
+
+class WorkItemBlockerKind(str, Enum):
+    DEPENDENCY = "dependency"
+    TOOL = "tool"
+    ENVIRONMENT = "environment"
+    APPROVAL = "approval"
+    ARTIFACT = "artifact"
+    EXTERNAL = "external"
+    OTHER = "other"
+
+
+class WorkItemBlockerStatus(str, Enum):
+    OPEN = "open"
+    RESOLVED = "resolved"
+    ESCALATED = "escalated"
+
+
+class TeamStopAction(str, Enum):
+    BLOCKED = "blocked"
+    FAILED = "failed"
+    NEEDS_USER = "needs_user"
+
+
+class TeamRevisionKind(str, Enum):
+    PLAN = "plan"
+    REQUIREMENT = "requirement"
 
 
 class TeamMembershipStatus(str, Enum):
@@ -584,6 +635,603 @@ class WorkItemReview:
 
 
 @dataclass(frozen=True)
+class WorkItemInputArtifactBinding:
+    binding_id: str
+    name: str
+    artifact_id: str
+    digest: str
+    version_group_id: str = ""
+    required: bool = True
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "binding_id",
+            str(self.binding_id or f"input-binding-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "binding_id", "name", "artifact_id", "digest",
+            "version_group_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.artifact_id or not self.digest:
+            raise ValueError("InputArtifactBinding 缺少 artifact/digest")
+        object.__setattr__(self, "required", bool(self.required))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "binding_id": self.binding_id,
+            "name": self.name,
+            "artifact_id": self.artifact_id,
+            "digest": self.digest,
+            "version_group_id": self.version_group_id,
+            "required": self.required,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "WorkItemInputArtifactBinding":
+        return cls(
+            binding_id=str(raw.get("binding_id") or ""),
+            name=str(raw.get("name") or ""),
+            artifact_id=str(raw.get("artifact_id") or ""),
+            digest=str(raw.get("digest") or ""),
+            version_group_id=str(raw.get("version_group_id") or ""),
+            required=bool(raw.get("required", True)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class WorkItemOutputArtifactBinding:
+    binding_id: str
+    role: str
+    artifact_id: str
+    digest: str
+    version_group_id: str = ""
+    supersedes_artifact_id: str = ""
+    current: bool = True
+    run_id: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "binding_id",
+            str(self.binding_id or f"output-binding-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "binding_id", "role", "artifact_id", "digest",
+            "version_group_id", "supersedes_artifact_id", "run_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.role or not self.artifact_id or not self.digest:
+            raise ValueError(
+                "OutputArtifactBinding 缺少 role/artifact/digest")
+        object.__setattr__(self, "current", bool(self.current))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "binding_id": self.binding_id,
+            "role": self.role,
+            "artifact_id": self.artifact_id,
+            "digest": self.digest,
+            "version_group_id": self.version_group_id,
+            "supersedes_artifact_id": self.supersedes_artifact_id,
+            "current": self.current,
+            "run_id": self.run_id,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "WorkItemOutputArtifactBinding":
+        return cls(
+            binding_id=str(raw.get("binding_id") or ""),
+            role=str(raw.get("role") or ""),
+            artifact_id=str(raw.get("artifact_id") or ""),
+            digest=str(raw.get("digest") or ""),
+            version_group_id=str(raw.get("version_group_id") or ""),
+            supersedes_artifact_id=str(
+                raw.get("supersedes_artifact_id") or ""),
+            current=bool(raw.get("current", True)),
+            run_id=str(raw.get("run_id") or ""),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class WorkItemRun:
+    run_id: str
+    work_item_id: str
+    run_number: int
+    reason: WorkItemRunReason | str
+    status: WorkItemRunStatus | str
+    reason_detail: str = ""
+    executor_member_id: str = ""
+    runtime_task_id: str = ""
+    session_id: str = ""
+    workspace_ref: str = ""
+    environment_ref: str = ""
+    input_bindings: tuple[WorkItemInputArtifactBinding, ...] = ()
+    output_bindings: tuple[WorkItemOutputArtifactBinding, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
+    blocker_ids: tuple[str, ...] = ()
+    cost_usd: float = 0.0
+    usage_known: bool = True
+    outcome: str = ""
+    plan_revision_id: str = ""
+    requirement_revision_id: str = ""
+    requirement_digest: str = ""
+    started_at: float = field(default_factory=time.time)
+    ended_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "run_id",
+            str(self.run_id or f"work-run-{uuid4().hex[:18]}"),
+        )
+        object.__setattr__(
+            self,
+            "work_item_id",
+            str(self.work_item_id or "").strip(),
+        )
+        if not self.work_item_id:
+            raise ValueError("WorkItemRun.work_item_id 不能为空")
+        object.__setattr__(
+            self, "run_number", max(1, int(self.run_number)))
+        object.__setattr__(
+            self, "reason", WorkItemRunReason(self.reason))
+        object.__setattr__(
+            self, "status", WorkItemRunStatus(self.status))
+        for name in (
+            "executor_member_id", "runtime_task_id", "session_id",
+            "workspace_ref", "environment_ref", "outcome",
+            "reason_detail",
+            "plan_revision_id", "requirement_revision_id",
+            "requirement_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "input_bindings", tuple(self.input_bindings))
+        object.__setattr__(
+            self, "output_bindings", tuple(self.output_bindings))
+        object.__setattr__(
+            self, "evidence_refs", _strings(self.evidence_refs))
+        object.__setattr__(
+            self, "blocker_ids", _strings(self.blocker_ids))
+        object.__setattr__(
+            self, "cost_usd", max(0.0, float(self.cost_usd)))
+        object.__setattr__(self, "usage_known", bool(self.usage_known))
+        object.__setattr__(
+            self, "started_at", max(0.0, float(self.started_at)))
+        object.__setattr__(
+            self, "ended_at", max(0.0, float(self.ended_at)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def finish(
+        self,
+        *,
+        status: WorkItemRunStatus | str,
+        outcome: str,
+        outputs: Sequence[WorkItemOutputArtifactBinding] = (),
+        evidence_refs: Sequence[str] = (),
+        blocker_ids: Sequence[str] = (),
+    ) -> "WorkItemRun":
+        return replace(
+            self,
+            status=WorkItemRunStatus(status),
+            outcome=str(outcome),
+            output_bindings=tuple(outputs),
+            evidence_refs=tuple(evidence_refs),
+            blocker_ids=tuple(blocker_ids),
+            ended_at=time.time(),
+        )
+
+    def suspend(
+        self,
+        *,
+        blocker_ids: Sequence[str] = (),
+    ) -> "WorkItemRun":
+        return replace(
+            self,
+            status=WorkItemRunStatus.WAITING,
+            blocker_ids=_strings(blocker_ids),
+            ended_at=0.0,
+        )
+
+    def supersede(self, reason: str) -> "WorkItemRun":
+        return replace(
+            self,
+            status=WorkItemRunStatus.SUPERSEDED,
+            outcome=str(reason),
+            ended_at=time.time(),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "run_id": self.run_id,
+            "work_item_id": self.work_item_id,
+            "run_number": self.run_number,
+            "reason": WorkItemRunReason(self.reason).value,
+            "reason_detail": self.reason_detail,
+            "status": WorkItemRunStatus(self.status).value,
+            "executor_member_id": self.executor_member_id,
+            "runtime_task_id": self.runtime_task_id,
+            "session_id": self.session_id,
+            "workspace_ref": self.workspace_ref,
+            "environment_ref": self.environment_ref,
+            "input_bindings": [
+                item.to_dict() for item in self.input_bindings
+            ],
+            "output_bindings": [
+                item.to_dict() for item in self.output_bindings
+            ],
+            "evidence_refs": list(self.evidence_refs),
+            "blocker_ids": list(self.blocker_ids),
+            "cost_usd": self.cost_usd,
+            "usage_known": self.usage_known,
+            "outcome": self.outcome,
+            "plan_revision_id": self.plan_revision_id,
+            "requirement_revision_id": self.requirement_revision_id,
+            "requirement_digest": self.requirement_digest,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "WorkItemRun":
+        inputs = raw.get("input_bindings")
+        outputs = raw.get("output_bindings")
+        return cls(
+            run_id=str(raw.get("run_id") or ""),
+            work_item_id=str(raw.get("work_item_id") or ""),
+            run_number=int(str(raw.get("run_number") or 1)),
+            reason=str(raw.get("reason") or "initial"),
+            reason_detail=str(raw.get("reason_detail") or ""),
+            status=str(raw.get("status") or "running"),
+            executor_member_id=str(
+                raw.get("executor_member_id") or ""),
+            runtime_task_id=str(raw.get("runtime_task_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            workspace_ref=str(raw.get("workspace_ref") or ""),
+            environment_ref=str(raw.get("environment_ref") or ""),
+            input_bindings=tuple(
+                WorkItemInputArtifactBinding.from_dict(item)
+                for item in (
+                    inputs if isinstance(inputs, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            output_bindings=tuple(
+                WorkItemOutputArtifactBinding.from_dict(item)
+                for item in (
+                    outputs if isinstance(outputs, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            evidence_refs=_strings(raw.get("evidence_refs")),
+            blocker_ids=_strings(raw.get("blocker_ids")),
+            cost_usd=float(str(raw.get("cost_usd") or 0.0)),
+            usage_known=bool(raw.get("usage_known", True)),
+            outcome=str(raw.get("outcome") or ""),
+            plan_revision_id=str(raw.get("plan_revision_id") or ""),
+            requirement_revision_id=str(
+                raw.get("requirement_revision_id") or ""),
+            requirement_digest=str(
+                raw.get("requirement_digest") or ""),
+            started_at=float(str(raw.get("started_at") or 0.0)),
+            ended_at=float(str(raw.get("ended_at") or 0.0)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class WorkItemBlocker:
+    blocker_id: str
+    work_item_id: str
+    kind: WorkItemBlockerKind | str
+    reason: str
+    required_condition: str = ""
+    wait_kind: str = ""
+    resume_token: str = ""
+    deadline_at: float | None = None
+    status: WorkItemBlockerStatus | str = WorkItemBlockerStatus.OPEN
+    evidence_refs: tuple[str, ...] = ()
+    created_at: float = field(default_factory=time.time)
+    resolved_at: float = 0.0
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "blocker_id",
+            str(self.blocker_id or f"work-blocker-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "blocker_id", "work_item_id", "reason",
+            "required_condition", "wait_kind", "resume_token",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.work_item_id or not self.reason:
+            raise ValueError("WorkItemBlocker 缺少 work_item/reason")
+        object.__setattr__(
+            self, "kind", WorkItemBlockerKind(self.kind))
+        object.__setattr__(
+            self, "status", WorkItemBlockerStatus(self.status))
+        if self.deadline_at is not None:
+            object.__setattr__(
+                self, "deadline_at", max(0.0, float(self.deadline_at)))
+        object.__setattr__(
+            self, "evidence_refs", _strings(self.evidence_refs))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(
+            self, "resolved_at", max(0.0, float(self.resolved_at)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def resolve(self) -> "WorkItemBlocker":
+        return replace(
+            self,
+            status=WorkItemBlockerStatus.RESOLVED,
+            resolved_at=time.time(),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "blocker_id": self.blocker_id,
+            "work_item_id": self.work_item_id,
+            "kind": WorkItemBlockerKind(self.kind).value,
+            "reason": self.reason,
+            "required_condition": self.required_condition,
+            "wait_kind": self.wait_kind,
+            "resume_token": self.resume_token,
+            "deadline_at": self.deadline_at,
+            "status": WorkItemBlockerStatus(self.status).value,
+            "evidence_refs": list(self.evidence_refs),
+            "created_at": self.created_at,
+            "resolved_at": self.resolved_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "WorkItemBlocker":
+        deadline = raw.get("deadline_at")
+        return cls(
+            blocker_id=str(raw.get("blocker_id") or ""),
+            work_item_id=str(raw.get("work_item_id") or ""),
+            kind=str(raw.get("kind") or "other"),
+            reason=str(raw.get("reason") or ""),
+            required_condition=str(
+                raw.get("required_condition") or ""),
+            wait_kind=str(raw.get("wait_kind") or ""),
+            resume_token=str(raw.get("resume_token") or ""),
+            deadline_at=(
+                float(str(deadline))
+                if deadline not in (None, "") else None),
+            status=str(raw.get("status") or "open"),
+            evidence_refs=_strings(raw.get("evidence_refs")),
+            created_at=float(str(raw.get("created_at") or 0.0)),
+            resolved_at=float(str(raw.get("resolved_at") or 0.0)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class TeamStopPolicy:
+    max_wall_seconds: float = 0.0
+    max_cost: float = 0.0
+    max_work_items: int = 0
+    max_total_runs: int = 0
+    max_delegation_depth: int = 0
+    max_retries_per_work_item: int = 0
+    max_rework_rounds: int = 0
+    max_no_progress_rounds: int = 0
+    on_stop: TeamStopAction | str = TeamStopAction.NEEDS_USER
+
+    def __post_init__(self) -> None:
+        for name in (
+            "max_work_items", "max_total_runs", "max_delegation_depth",
+            "max_retries_per_work_item", "max_rework_rounds",
+            "max_no_progress_rounds",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        for name in ("max_wall_seconds", "max_cost"):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+        object.__setattr__(self, "on_stop", TeamStopAction(self.on_stop))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "max_wall_seconds": self.max_wall_seconds,
+            "max_cost": self.max_cost,
+            "max_work_items": self.max_work_items,
+            "max_total_runs": self.max_total_runs,
+            "max_delegation_depth": self.max_delegation_depth,
+            "max_retries_per_work_item": (
+                self.max_retries_per_work_item),
+            "max_rework_rounds": self.max_rework_rounds,
+            "max_no_progress_rounds": self.max_no_progress_rounds,
+            "on_stop": TeamStopAction(self.on_stop).value,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "TeamStopPolicy":
+        return cls(
+            max_wall_seconds=float(str(
+                raw.get("max_wall_seconds") or 0.0)),
+            max_cost=float(str(raw.get("max_cost") or 0.0)),
+            max_work_items=int(str(raw.get("max_work_items") or 0)),
+            max_total_runs=int(str(raw.get("max_total_runs") or 0)),
+            max_delegation_depth=int(str(
+                raw.get("max_delegation_depth") or 0)),
+            max_retries_per_work_item=int(str(
+                raw.get("max_retries_per_work_item") or 0)),
+            max_rework_rounds=int(str(
+                raw.get("max_rework_rounds") or 0)),
+            max_no_progress_rounds=int(str(
+                raw.get("max_no_progress_rounds") or 0)),
+            on_stop=str(raw.get("on_stop") or "needs_user"),
+        )
+
+
+@dataclass(frozen=True)
+class TeamStopDecision:
+    should_stop: bool
+    reasons: tuple[str, ...] = ()
+    action: TeamStopAction | str = TeamStopAction.NEEDS_USER
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "reasons", _strings(self.reasons))
+        object.__setattr__(self, "action", TeamStopAction(self.action))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "should_stop": self.should_stop,
+            "reasons": list(self.reasons),
+            "action": TeamStopAction(self.action).value,
+        }
+
+
+@dataclass(frozen=True)
+class TeamRevision:
+    revision_id: str
+    parent_revision_id: str
+    kind: TeamRevisionKind | str
+    summary: str
+    affected_work_item_ids: tuple[str, ...] = ()
+    preserved_work_item_ids: tuple[str, ...] = ()
+    actor_member_id: str = ""
+    digest: str = ""
+    created_at: float = field(default_factory=time.time)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "revision_id", "parent_revision_id", "summary",
+            "actor_member_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.revision_id or not self.summary:
+            raise ValueError("TeamRevision 缺少 revision_id/summary")
+        object.__setattr__(self, "kind", TeamRevisionKind(self.kind))
+        object.__setattr__(
+            self,
+            "affected_work_item_ids",
+            _strings(self.affected_work_item_ids),
+        )
+        object.__setattr__(
+            self,
+            "preserved_work_item_ids",
+            _strings(self.preserved_work_item_ids),
+        )
+        object.__setattr__(
+            self, "digest", str(self.digest or "").strip())
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "revision_id": self.revision_id,
+            "parent_revision_id": self.parent_revision_id,
+            "kind": TeamRevisionKind(self.kind).value,
+            "summary": self.summary,
+            "affected_work_item_ids": list(
+                self.affected_work_item_ids),
+            "preserved_work_item_ids": list(
+                self.preserved_work_item_ids),
+            "actor_member_id": self.actor_member_id,
+            "digest": self.digest,
+            "created_at": self.created_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "TeamRevision":
+        return cls(
+            revision_id=str(raw.get("revision_id") or ""),
+            parent_revision_id=str(
+                raw.get("parent_revision_id") or ""),
+            kind=str(raw.get("kind") or "plan"),
+            summary=str(raw.get("summary") or ""),
+            affected_work_item_ids=_strings(
+                raw.get("affected_work_item_ids")),
+            preserved_work_item_ids=_strings(
+                raw.get("preserved_work_item_ids")),
+            actor_member_id=str(
+                raw.get("actor_member_id") or ""),
+            digest=str(raw.get("digest") or ""),
+            created_at=float(str(raw.get("created_at") or 0.0)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+def _merge_input_bindings(
+    existing: Sequence[WorkItemInputArtifactBinding],
+    additions: Sequence[WorkItemInputArtifactBinding],
+) -> tuple[WorkItemInputArtifactBinding, ...]:
+    values = list(existing)
+    for binding in additions:
+        values = [
+            item for item in values
+            if item.binding_id != binding.binding_id
+            and (not binding.name or item.name != binding.name)
+        ]
+        values.append(binding)
+    return tuple(values)
+
+
+def _merge_output_bindings(
+    existing: Sequence[WorkItemOutputArtifactBinding],
+    additions: Sequence[WorkItemOutputArtifactBinding],
+) -> tuple[WorkItemOutputArtifactBinding, ...]:
+    values: list[WorkItemOutputArtifactBinding] = list(existing)
+    for binding in additions:
+        previous = next((
+            item for item in reversed(values)
+            if item.current
+            and item.role == binding.role
+        ), None)
+        supersedes = (
+            binding.supersedes_artifact_id
+            or (previous.artifact_id if previous is not None else "")
+        )
+        if previous is not None:
+            values = [
+                replace(item, current=False)
+                if item.binding_id == previous.binding_id else item
+                for item in values
+            ]
+        values = [
+            item for item in values
+            if item.binding_id != binding.binding_id
+            and item.artifact_id != binding.artifact_id
+        ]
+        values.append(replace(
+            binding,
+            supersedes_artifact_id=supersedes,
+            current=True,
+        ))
+    return tuple(values)
+
+
+@dataclass(frozen=True)
 class TeamWorkItem:
     work_item_id: str
     objective: str
@@ -603,6 +1251,16 @@ class TeamWorkItem:
     result_ref: str = ""
     handoffs: tuple[TeamHandoff, ...] = ()
     reviews: tuple[WorkItemReview, ...] = ()
+    current_run_id: str = ""
+    next_run_reason: WorkItemRunReason | str = WorkItemRunReason.INITIAL
+    next_run_reason_detail: str = ""
+    plan_revision_id: str = ""
+    requirement_revision_id: str = ""
+    requirement_digest: str = ""
+    input_bindings: tuple[WorkItemInputArtifactBinding, ...] = ()
+    output_bindings: tuple[WorkItemOutputArtifactBinding, ...] = ()
+    runs: tuple[WorkItemRun, ...] = ()
+    blockers: tuple[WorkItemBlocker, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -610,7 +1268,10 @@ class TeamWorkItem:
     def __post_init__(self) -> None:
         for name in (
             "work_item_id", "objective", "role", "owner_member_id",
-            "runtime_task_id", "result_ref",
+            "runtime_task_id", "result_ref", "current_run_id",
+            "next_run_reason_detail",
+            "plan_revision_id", "requirement_revision_id",
+            "requirement_digest",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -646,11 +1307,63 @@ class TeamWorkItem:
             self, "handoffs", tuple(self.handoffs or ()))
         object.__setattr__(
             self, "reviews", tuple(self.reviews or ()))
+        object.__setattr__(
+            self,
+            "next_run_reason",
+            WorkItemRunReason(self.next_run_reason),
+        )
+        object.__setattr__(
+            self,
+            "input_bindings",
+            tuple(self.input_bindings or ()),
+        )
+        object.__setattr__(
+            self,
+            "output_bindings",
+            tuple(self.output_bindings or ()),
+        )
+        object.__setattr__(self, "runs", tuple(self.runs or ()))
+        object.__setattr__(self, "blockers", tuple(self.blockers or ()))
+        if not self.current_run_id and self.runs:
+            object.__setattr__(
+                self, "current_run_id", self.runs[-1].run_id)
+        if self.current_run_id and not any(
+            item.run_id == self.current_run_id for item in self.runs
+        ):
+            raise ValueError(
+                "TeamWorkItem.current_run_id 不在 Run 历史中")
         object.__setattr__(self, "metadata", _mapping(self.metadata))
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
             self, "updated_at", max(0.0, float(self.updated_at)))
+
+    def run(self, run_id: str | None = None) -> WorkItemRun | None:
+        resolved = (
+            self.current_run_id
+            if run_id is None else str(run_id or "").strip())
+        return next((
+            item for item in reversed(self.runs)
+            if item.run_id == resolved
+        ), None)
+
+    @property
+    def open_blockers(self) -> tuple[WorkItemBlocker, ...]:
+        return tuple(
+            item for item in self.blockers
+            if item.status is WorkItemBlockerStatus.OPEN
+        )
+
+    @property
+    def current_outputs(
+        self,
+    ) -> tuple[WorkItemOutputArtifactBinding, ...]:
+        return tuple(
+            item for item in self.output_bindings if item.current)
+
+    @property
+    def known_cost_usd(self) -> float:
+        return round(sum(item.cost_usd for item in self.runs), 8)
 
     def advance(
         self,
@@ -664,8 +1377,61 @@ class TeamWorkItem:
         handoff: TeamHandoff | None = None,
         assignment: WorkItemAssignment | None = None,
         review: WorkItemReview | None = None,
+        current_run_id: str | None = None,
+        next_run_reason: WorkItemRunReason | str | None = None,
+        next_run_reason_detail: str | None = None,
+        plan_revision_id: str | None = None,
+        requirement_revision_id: str | None = None,
+        requirement_digest: str | None = None,
+        input_bindings: Sequence[WorkItemInputArtifactBinding] = (),
+        output_bindings: Sequence[WorkItemOutputArtifactBinding] = (),
+        run: WorkItemRun | None = None,
+        blocker: WorkItemBlocker | None = None,
         increment_attempt: bool = False,
     ) -> "TeamWorkItem":
+        runs = list(self.runs)
+        if run is not None:
+            runs = [
+                item for item in runs if item.run_id != run.run_id
+            ]
+            runs.append(run)
+        merged_inputs = _merge_input_bindings(
+            self.input_bindings, input_bindings)
+        merged_outputs = _merge_output_bindings(
+            self.output_bindings, output_bindings)
+        blockers = list(self.blockers)
+        if blocker is not None:
+            blockers = [
+                item for item in blockers
+                if item.blocker_id != blocker.blocker_id
+            ]
+            blockers.append(blocker)
+        resolved_run_id = (
+            self.current_run_id
+            if current_run_id is None else current_run_id)
+        if run is not None and current_run_id is None:
+            resolved_run_id = run.run_id
+        if merged_outputs != self.output_bindings:
+            runs = [
+                replace(item, output_bindings=tuple(
+                    binding for binding in merged_outputs
+                    if binding.run_id in {"", item.run_id}))
+                if item.run_id == resolved_run_id else item
+                for item in runs
+            ]
+        if merged_inputs != self.input_bindings:
+            runs = [
+                replace(item, input_bindings=merged_inputs)
+                if item.run_id == resolved_run_id else item
+                for item in runs
+            ]
+        projected_refs = (
+            self.artifact_refs
+            if artifact_refs is None else _strings(artifact_refs))
+        projected_refs = _strings((
+            *projected_refs,
+            *(item.artifact_id for item in merged_outputs),
+        ))
         return replace(
             self,
             status=TeamWorkItemStatus(status),
@@ -680,9 +1446,7 @@ class TeamWorkItem:
                 if runtime_task_id is None else runtime_task_id),
             result_ref=(
                 self.result_ref if result_ref is None else result_ref),
-            artifact_refs=(
-                self.artifact_refs
-                if artifact_refs is None else _strings(artifact_refs)),
+            artifact_refs=projected_refs,
             evidence_refs=(
                 self.evidence_refs
                 if evidence_refs is None else _strings(evidence_refs)),
@@ -692,6 +1456,31 @@ class TeamWorkItem:
             reviews=(
                 self.reviews + (review,) if review is not None
                 else self.reviews),
+            current_run_id=resolved_run_id,
+            next_run_reason=(
+                self.next_run_reason
+                if next_run_reason is None
+                else WorkItemRunReason(next_run_reason)),
+            next_run_reason_detail=(
+                self.next_run_reason_detail
+                if next_run_reason_detail is None
+                else str(next_run_reason_detail or "").strip()),
+            plan_revision_id=(
+                self.plan_revision_id
+                if plan_revision_id is None
+                else str(plan_revision_id or "").strip()),
+            requirement_revision_id=(
+                self.requirement_revision_id
+                if requirement_revision_id is None
+                else str(requirement_revision_id or "").strip()),
+            requirement_digest=(
+                self.requirement_digest
+                if requirement_digest is None
+                else str(requirement_digest or "").strip()),
+            input_bindings=merged_inputs,
+            output_bindings=merged_outputs,
+            runs=tuple(runs),
+            blockers=tuple(blockers),
             attempts=self.attempts + (1 if increment_attempt else 0),
             updated_at=time.time(),
         )
@@ -715,6 +1504,21 @@ class TeamWorkItem:
             "result_ref": self.result_ref,
             "handoffs": [item.to_dict() for item in self.handoffs],
             "reviews": [item.to_dict() for item in self.reviews],
+            "current_run_id": self.current_run_id,
+            "next_run_reason": WorkItemRunReason(
+                self.next_run_reason).value,
+            "next_run_reason_detail": self.next_run_reason_detail,
+            "plan_revision_id": self.plan_revision_id,
+            "requirement_revision_id": self.requirement_revision_id,
+            "requirement_digest": self.requirement_digest,
+            "input_bindings": [
+                item.to_dict() for item in self.input_bindings
+            ],
+            "output_bindings": [
+                item.to_dict() for item in self.output_bindings
+            ],
+            "runs": [item.to_dict() for item in self.runs],
+            "blockers": [item.to_dict() for item in self.blockers],
             "metadata": dict(self.metadata),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -725,6 +1529,10 @@ class TeamWorkItem:
         handoffs_raw = raw.get("handoffs")
         assignment_raw = raw.get("assignment")
         reviews_raw = raw.get("reviews")
+        inputs_raw = raw.get("input_bindings")
+        outputs_raw = raw.get("output_bindings")
+        runs_raw = raw.get("runs")
+        blockers_raw = raw.get("blockers")
         return cls(
             work_item_id=str(raw.get("work_item_id") or ""),
             objective=str(raw.get("objective") or ""),
@@ -756,6 +1564,39 @@ class TeamWorkItem:
                 WorkItemReview.from_dict(item)
                 for item in (
                     reviews_raw if isinstance(reviews_raw, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            current_run_id=str(raw.get("current_run_id") or ""),
+            next_run_reason=str(raw.get("next_run_reason") or "initial"),
+            next_run_reason_detail=str(
+                raw.get("next_run_reason_detail") or ""),
+            plan_revision_id=str(raw.get("plan_revision_id") or ""),
+            requirement_revision_id=str(
+                raw.get("requirement_revision_id") or ""),
+            requirement_digest=str(
+                raw.get("requirement_digest") or ""),
+            input_bindings=tuple(
+                WorkItemInputArtifactBinding.from_dict(item)
+                for item in (
+                    inputs_raw if isinstance(inputs_raw, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            output_bindings=tuple(
+                WorkItemOutputArtifactBinding.from_dict(item)
+                for item in (
+                    outputs_raw if isinstance(outputs_raw, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            runs=tuple(
+                WorkItemRun.from_dict(item)
+                for item in (
+                    runs_raw if isinstance(runs_raw, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            blockers=tuple(
+                WorkItemBlocker.from_dict(item)
+                for item in (
+                    blockers_raw if isinstance(blockers_raw, list) else ())
                 if isinstance(item, Mapping)
             ),
             metadata=_mapping(raw.get("metadata")),
@@ -1534,6 +2375,7 @@ class TeamManifest:
     required_evidence: tuple[str, ...] = ()
     constraints: tuple[str, ...] = ()
     stop_conditions: tuple[str, ...] = ()
+    stop_policy: TeamStopPolicy = field(default_factory=TeamStopPolicy)
     version: int = 1
     metadata: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -1560,6 +2402,10 @@ class TeamManifest:
             raise ValueError("TeamManifest role_id 必须唯一")
         object.__setattr__(self, "roles", roles)
         object.__setattr__(self, "topology", TeamTopology(self.topology))
+        stop_policy = self.stop_policy
+        if not isinstance(stop_policy, TeamStopPolicy):
+            stop_policy = TeamStopPolicy.from_dict(stop_policy)
+        object.__setattr__(self, "stop_policy", stop_policy)
         object.__setattr__(self, "subteam_ids", _strings(self.subteam_ids))
         for name in (
             "acceptance_criteria", "required_evidence", "constraints",
@@ -1628,6 +2474,7 @@ class TeamManifest:
             "required_evidence": list(self.required_evidence),
             "constraints": list(self.constraints),
             "stop_conditions": list(self.stop_conditions),
+            "stop_policy": self.stop_policy.to_dict(),
             "version": self.version,
             "metadata": dict(self.metadata),
             "created_at": self.created_at,
@@ -1640,6 +2487,7 @@ class TeamManifest:
     def from_dict(cls, raw: Mapping[str, object]) -> "TeamManifest":
         members_raw = raw.get("members")
         roles_raw = raw.get("roles")
+        stop_policy_raw = raw.get("stop_policy")
         return cls(
             team_id=str(raw.get("team_id") or ""),
             objective=str(raw.get("objective") or ""),
@@ -1667,6 +2515,10 @@ class TeamManifest:
             required_evidence=_strings(raw.get("required_evidence")),
             constraints=_strings(raw.get("constraints")),
             stop_conditions=_strings(raw.get("stop_conditions")),
+            stop_policy=TeamStopPolicy.from_dict(
+                stop_policy_raw
+                if isinstance(stop_policy_raw, Mapping)
+                else {}),
             version=int(str(raw.get("version") or 1)),
             metadata=_mapping(raw.get("metadata")),
             created_at=float(str(raw.get("created_at") or 0.0)),
@@ -1686,7 +2538,15 @@ class TeamState:
     artifact_deliveries: tuple[TeamArtifactDelivery, ...] = ()
     membership_revisions: tuple[TeamMembershipRevision, ...] = ()
     interfaces: tuple[TeamInterface, ...] = ()
+    revisions: tuple[TeamRevision, ...] = ()
     status: TeamStatus | str = TeamStatus.ACTIVE
+    plan_revision_id: str = ""
+    requirement_revision_id: str = ""
+    requirement_digest: str = ""
+    no_progress_rounds: int = 0
+    last_progress_at: float = 0.0
+    stop_decision: TeamStopDecision = field(
+        default_factory=lambda: TeamStopDecision(should_stop=False))
     accepted_by: str = ""
     accepted_at: float = 0.0
     acceptance_evidence: tuple[str, ...] = ()
@@ -1716,6 +2576,29 @@ class TeamState:
                 if unknown:
                     raise ValueError(
                         f"WorkItem participant 不在团队中: {unknown}")
+        for name in (
+            "plan_revision_id", "requirement_revision_id",
+            "requirement_digest",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self, "no_progress_rounds",
+            max(0, int(self.no_progress_rounds)))
+        object.__setattr__(
+            self, "last_progress_at",
+            max(0.0, float(self.last_progress_at)))
+        stop_decision = self.stop_decision
+        if not isinstance(stop_decision, TeamStopDecision):
+            raw_stop = (
+                stop_decision if isinstance(stop_decision, Mapping)
+                else {})
+            stop_decision = TeamStopDecision(
+                should_stop=bool(raw_stop.get("should_stop", False)),
+                reasons=_strings(raw_stop.get("reasons")),
+                action=str(raw_stop.get("action") or "needs_user"),
+            )
+        object.__setattr__(self, "stop_decision", stop_decision)
         object.__setattr__(self, "accepted_by", str(
             self.accepted_by or "").strip())
         object.__setattr__(self, "accepted_at", max(
@@ -1740,6 +2623,7 @@ class TeamState:
             self, "membership_revisions", tuple(
                 self.membership_revisions))
         object.__setattr__(self, "interfaces", tuple(self.interfaces))
+        object.__setattr__(self, "revisions", tuple(self.revisions))
 
     def work_item(self, work_item_id: str) -> TeamWorkItem | None:
         return next((
@@ -1755,6 +2639,23 @@ class TeamState:
                 for current in self.work_items
             ),
             updated_at=time.time(),
+        )
+
+    @property
+    def total_run_count(self) -> int:
+        return sum(len(item.runs) for item in self.work_items)
+
+    @property
+    def known_cost_usd(self) -> float:
+        return round(
+            sum(item.known_cost_usd for item in self.work_items), 8)
+
+    @property
+    def open_work_item_blockers(self) -> tuple[WorkItemBlocker, ...]:
+        return tuple(
+            blocker
+            for item in self.work_items
+            for blocker in item.open_blockers
         )
 
     def add_finding(self, finding: TeamFinding) -> "TeamState":
@@ -1860,7 +2761,16 @@ class TeamState:
             "interfaces": [
                 item.to_dict() for item in self.interfaces
             ],
+            "revisions": [
+                item.to_dict() for item in self.revisions
+            ],
             "status": TeamStatus(self.status).value,
+            "plan_revision_id": self.plan_revision_id,
+            "requirement_revision_id": self.requirement_revision_id,
+            "requirement_digest": self.requirement_digest,
+            "no_progress_rounds": self.no_progress_rounds,
+            "last_progress_at": self.last_progress_at,
+            "stop_decision": self.stop_decision.to_dict(),
             "accepted_by": self.accepted_by,
             "accepted_at": self.accepted_at,
             "acceptance_evidence": list(self.acceptance_evidence),
@@ -1880,6 +2790,8 @@ class TeamState:
                 if isinstance(item, Mapping)
             ] if isinstance(value, list) else []
 
+        stop_raw = raw.get("stop_decision")
+        stop_mapping = stop_raw if isinstance(stop_raw, Mapping) else {}
         return cls(
             manifest=TeamManifest.from_dict(manifest_raw),
             work_items=tuple(
@@ -1912,7 +2824,25 @@ class TeamState:
             interfaces=tuple(
                 TeamInterface.from_dict(item)
                 for item in records("interfaces")),
+            revisions=tuple(
+                TeamRevision.from_dict(item)
+                for item in records("revisions")),
             status=str(raw.get("status") or "active"),
+            plan_revision_id=str(
+                raw.get("plan_revision_id") or ""),
+            requirement_revision_id=str(
+                raw.get("requirement_revision_id") or ""),
+            requirement_digest=str(
+                raw.get("requirement_digest") or ""),
+            no_progress_rounds=int(
+                str(raw.get("no_progress_rounds") or 0)),
+            last_progress_at=float(
+                str(raw.get("last_progress_at") or 0.0)),
+            stop_decision=TeamStopDecision(
+                should_stop=bool(stop_mapping.get("should_stop", False)),
+                reasons=_strings(stop_mapping.get("reasons")),
+                action=str(stop_mapping.get("action") or "needs_user"),
+            ),
             accepted_by=str(raw.get("accepted_by") or ""),
             accepted_at=float(str(raw.get("accepted_at") or 0.0)),
             acceptance_evidence=_strings(
@@ -1969,15 +2899,28 @@ __all__ = [
     "TeamMessage",
     "TeamMessageKind",
     "TeamMessageVisibility",
+    "TeamRevision",
+    "TeamRevisionKind",
     "TeamReviewDecision",
     "TeamRoleDefinition",
     "TeamState",
     "TeamStatus",
+    "TeamStopAction",
+    "TeamStopDecision",
+    "TeamStopPolicy",
     "TeamTopology",
     "TeamTopologyDecision",
     "TeamWorkItem",
     "TeamWorkItemStatus",
     "TopologySelectionContext",
     "WorkItemAssignment",
+    "WorkItemBlocker",
+    "WorkItemBlockerKind",
+    "WorkItemBlockerStatus",
+    "WorkItemInputArtifactBinding",
+    "WorkItemOutputArtifactBinding",
     "WorkItemReview",
+    "WorkItemRun",
+    "WorkItemRunReason",
+    "WorkItemRunStatus",
 ]

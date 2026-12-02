@@ -58,7 +58,7 @@ Topology-specific rules:
 - Peer: creation requires an arbitration member or final approver; peer
   conflicts are owned/escalated to that arbiter;
 - Hierarchical: parent completion waits for every declared child Team to reach
-  `completed` and carry explicit acceptance.
+  `accepted` (or `archived`) with explicit acceptance.
 
 `TeamTopologyPolicy.validate()` rejects peer topology without arbitration,
 peer topology over a shared write Workspace, and hierarchical topology without
@@ -112,8 +112,20 @@ Three adapter classes cover the common attachment modes:
 
 ## Ownership and reassignment
 
-Each `TeamWorkItem` persists owner, Runtime Task ID, attempts, result and
-Artifact/Evidence references. Reassignment:
+Each `TeamWorkItem` persists the stable objective, current owner, revision
+inputs, blockers and current result. Its `WorkItemRun` history records every
+attempt independently:
+
+- `INITIAL`, `RETRY`, `RECOVERY`, `REASSIGNMENT`, `REWORK`,
+  `PLAN_CHANGE` and `REQUIREMENT_CHANGE`;
+- executor, Runtime Task, Session, Workspace and Environment identities;
+- input and output Artifact bindings, Evidence, cost and final outcome.
+
+A retry never overwrites an earlier Run. An active Run that is reassigned,
+blocked and recovered, or invalidated by a revision becomes `superseded`; a
+completed or failed Run remains historical evidence.
+
+Reassignment:
 
 - checks the target member's role and capabilities;
 - cancels the previous Runtime Task when still active;
@@ -122,6 +134,53 @@ Artifact/Evidence references. Reassignment:
 - queues a Handoff team message.
 
 The historical handoff chain remains in Team State.
+
+## Artifact validity
+
+`WorkItemInputArtifactBinding` records the Artifact ID, digest and version
+group used by an execution. This makes a test report explicitly refer to the
+patch version that was tested instead of relying on a mutable WorkItem-level
+Artifact list.
+
+`WorkItemOutputArtifactBinding` records output role (`patch`, `report`,
+`test_report`, and so on), digest, producing Run and supersession chain.
+Publishing a newer output for the same role marks the earlier binding
+non-current while preserving it for audit. `artifact_refs` remains a
+compatibility projection; consumers making acceptance decisions should use
+current typed bindings.
+
+## Structured blockers
+
+`WorkItemBlocker` separates "waiting" from a generic failure or chat message.
+It persists the blocker kind, required continuation condition, wait kind,
+resume token, deadline and Evidence. Resolving the last open blocker returns
+the WorkItem to `ready` and records the next Run reason as `RECOVERY`.
+
+## Stop policy and progress
+
+`TeamStopPolicy` applies at team scope, independently of an individual child
+Task's retry budget:
+
+- wall-clock duration;
+- known model/tool/environment cost;
+- WorkItem and total Run counts;
+- delegation depth;
+- retries per WorkItem;
+- rework and no-progress rounds.
+
+The policy is evaluated before dispatching another Run and after state sync.
+Exceeding it prevents new delegation and transitions the Team to `blocked`,
+`failed` or `needs_user`. Completed work, blockers, the stop reasons and the
+remaining execution history stay available.
+
+## Plan and requirement revisions
+
+`TeamRevision` records Plan and Requirement changes as append-only revisions.
+`apply_plan_control_revision()`, `apply_plan_revision()` and
+`apply_requirement_revision()` mark affected outputs non-current, supersede an
+interrupted Run, retain historical Runs and Evidence, and return only affected
+WorkItems to `ready`. Unaffected WorkItems remain valid. The next Run carries
+the revision ID and requirement digest.
 
 Membership changes are append-only `TeamMembershipRevision` records. When a
 member leaves, active execution and review assignments are replaced or
@@ -140,12 +199,20 @@ Open conflicts and blocking findings appear in
 to an authorized human target, which changes durable status and queues an A2A
 escalation message.
 
-## Acceptance
+## Acceptance lifecycle
 
 All Work Items completed, no open conflicts and no blocking findings are still
 not enough when the manifest declares an approver or acceptance evidence.
-`accept_team()` additionally checks the authorized actor and records acceptance
-evidence. A Team never self-signs business acceptance.
+The Team lifecycle is explicit:
+
+1. execution completion enters `ready_for_acceptance`;
+2. authorized `accept_team()` records Evidence and enters `accepted`;
+3. `reject_team_for_revision()` records `rejected_for_revision` until a new
+   Plan or Requirement revision is applied;
+4. `archive_team()` is allowed only after acceptance.
+
+A Team never self-signs business acceptance, and archiving is not a synonym
+for successful execution.
 
 ## A2A and cross-process messages
 
