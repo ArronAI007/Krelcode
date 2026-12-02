@@ -88,6 +88,11 @@ class BusinessOutcome:
     artifact_ids: tuple[str, ...] = ()
     tenant_id: str = ""
     agent_release_id: str = ""
+    release_batch_id: str = ""
+    release_stage: str = ""
+    routing_rule_id: str = ""
+    release_assignment_digest: str = ""
+    release_assignment_source: str = ""
     model: str = ""
     metrics: Mapping[str, float] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -99,6 +104,11 @@ class BusinessOutcome:
             "task_id",
             "tenant_id",
             "agent_release_id",
+            "release_batch_id",
+            "release_stage",
+            "routing_rule_id",
+            "release_assignment_digest",
+            "release_assignment_source",
             "model",
         ):
             object.__setattr__(
@@ -150,6 +160,11 @@ class BusinessOutcome:
             "artifact_ids": list(self.artifact_ids),
             "tenant_id": self.tenant_id,
             "agent_release_id": self.agent_release_id,
+            "release_batch_id": self.release_batch_id,
+            "release_stage": self.release_stage,
+            "routing_rule_id": self.routing_rule_id,
+            "release_assignment_digest": self.release_assignment_digest,
+            "release_assignment_source": self.release_assignment_source,
             "model": self.model,
             "metrics": dict(self.metrics),
             "metadata": dict(self.metadata),
@@ -178,6 +193,13 @@ class BusinessOutcome:
             ),
             tenant_id=str(raw.get("tenant_id") or ""),
             agent_release_id=str(raw.get("agent_release_id") or ""),
+            release_batch_id=str(raw.get("release_batch_id") or ""),
+            release_stage=str(raw.get("release_stage") or ""),
+            routing_rule_id=str(raw.get("routing_rule_id") or ""),
+            release_assignment_digest=str(
+                raw.get("release_assignment_digest") or ""),
+            release_assignment_source=str(
+                raw.get("release_assignment_source") or ""),
             model=str(raw.get("model") or ""),
             metrics={
                 str(key): float(value)

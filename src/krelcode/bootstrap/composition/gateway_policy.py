@@ -11,6 +11,8 @@ from ...observability.models import stable_hash
 def build_gateway_policy_snapshot(
     loop: object,
     config: Mapping[str, object] | None,
+    *,
+    enterprise_mode: bool = False,
 ) -> GatewayPolicySnapshot:
     root = config if isinstance(config, Mapping) else {}
     llm = getattr(loop, "llm", None)
@@ -79,6 +81,15 @@ def build_gateway_policy_snapshot(
             else ["success_rate", "latency", "failures"]
         ),
     }
+    dependency_policy = {
+        "profile": str(
+            gateway_config.get("dependency_policy")
+            or ("strict" if enterprise_mode else "best_effort")),
+        "observability_failure": "continue_with_evidence",
+        "metrics_failure": "continue_with_evidence",
+        "derived_view_failure": "read_authoritative_only",
+        "authentication_failure": "fail_closed",
+    }
     mcp_routing = {
         "server_names": sorted(
             str(name) for name in _mapping(
@@ -98,6 +109,7 @@ def build_gateway_policy_snapshot(
         tool_schema_digests=schemas,
         mcp_routing=mcp_routing,
         adaptive_endpoint_policy=adaptive,
+        dependency_failure_policy=dependency_policy,
         metadata={
             "source": "runtime-composition",
             "content_light": True,

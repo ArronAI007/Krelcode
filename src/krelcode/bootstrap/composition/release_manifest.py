@@ -56,7 +56,10 @@ def build_runtime_release_manifest(
     prompt_snapshot = loop.prompt_snapshot
     registry = loop.registry
     gateway_policy = build_gateway_policy_snapshot(
-        loop, gateway_config).to_dict()
+        loop,
+        gateway_config,
+        enterprise_mode=enterprise_policy.enabled,
+    ).to_dict()
     names = tuple(sorted(str(name) for name in tool_names))
     tool_prompt_hashes = {
         name: str(getattr(registry.prompt_spec(name), "content_hash", "") or "")

@@ -11,11 +11,17 @@ from collections.abc import Set
 from typing import Callable, Mapping, Optional, Sequence
 
 from krelcode.contracts.application import (
+    RiskLevel,
     TaskBudget,
 )
 from krelcode.contracts.agent import AgentContractFactory
 from krelcode.contracts.attribution import stable_project_id
 from krelcode.contracts.concurrency import ConcurrencySnapshot
+from krelcode.contracts.dependency_policy import (
+    DependencyFailurePolicy,
+    DependencyKind,
+    default_dependency_failure_policy,
+)
 from krelcode.contracts.gateway import (
     AgentGatewayPort,
     AgentGatewayRequest,
@@ -37,12 +43,19 @@ from krelcode.contracts.runtime import (
     RuntimeTaskState,
     RuntimeSandboxBinding,
 )
+from krelcode.contracts.release_rollback import (
+    ReleaseRollbackRuntimeSnapshot,
+    RollbackBudgetSummary,
+    RollbackSideEffectSummary,
+    RollbackTaskMode,
+)
 from krelcode.contracts.task_observability import (
     TaskRuntimeMetrics,
     TaskRuntimeObservation,
 )
 from .agent_routing import AgentRoute, AgentRouteHealth, select_agent_route
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .dependency import blocking_dependency_reason
 from .principal import (
     PrincipalVerificationError,
     resolve_gateway_principal,
@@ -137,6 +150,7 @@ class AgentGateway(AgentGatewayPort):
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
         affinity_store: Optional[object] = None,
         release_control: Optional[object] = None,
+        dependency_policy: Optional[DependencyFailurePolicy] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
         enterprise_mode: bool = False,
@@ -161,6 +175,12 @@ class AgentGateway(AgentGatewayPort):
         self.quota = quota
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
         self.enterprise_mode = bool(enterprise_mode)
+        self.dependency_policy = (
+            dependency_policy
+            or default_dependency_failure_policy(
+                strict=(
+                    self.dependency_mode is GatewayDependencyMode.STRICT))
+        )
         resolved_audit = audit or NullGatewayAudit()
         self.audit = (
             StrictGatewayAudit(resolved_audit)
@@ -174,6 +194,7 @@ class AgentGateway(AgentGatewayPort):
         self.affinity_store = affinity_store
         self.release_control = release_control
         self._task_correlations: dict[str, GatewayCorrelation] = {}
+        self._task_releases: dict[str, HarnessReleaseIdentity] = {}
         self.last_execution_audit_error = ""
 
     async def submit(
@@ -524,6 +545,7 @@ class AgentGateway(AgentGatewayPort):
             )
             raise
         task_id = handle.task_id
+        self._task_releases[task_id] = contract.harness_release
         state = handle.state
         business_task_id = state.business_task_id
         runtime_execution_id = state.runtime_execution_id or task_id
@@ -702,6 +724,87 @@ class AgentGateway(AgentGatewayPort):
 
     async def resume(self, task_id: str) -> bool:
         return await self.runtime.resume(task_id)
+
+    async def prepare_release_rollback(
+        self,
+        batch_id: str,
+        *,
+        mode: RollbackTaskMode | str,
+    ) -> ReleaseRollbackRuntimeSnapshot:
+        selected_mode = RollbackTaskMode(mode)
+        affected: list[str] = []
+        cancelled: list[str] = []
+        paused: list[str] = []
+        running: list[str] = []
+        side_effect_tasks: list[str] = []
+        counts = {
+            "committed": 0,
+            "pending": 0,
+            "unknown": 0,
+            "compensation_failed": 0,
+        }
+        errors: list[str] = []
+        for task_id, release in sorted(self._task_releases.items()):
+            if release.release_batch_id != batch_id:
+                continue
+            affected.append(task_id)
+            try:
+                state = self.runtime.inspect(task_id)
+            except Exception as exc:
+                errors.append(
+                    f"{task_id}:inspect:{type(exc).__name__}:{exc}")
+                running.append(task_id)
+                continue
+            for effect in state.side_effects:
+                status = str(getattr(effect.status, "value", effect.status))
+                if status in counts:
+                    counts[status] += 1
+            if state.side_effects:
+                side_effect_tasks.append(task_id)
+            if state.status.terminal:
+                continue
+            try:
+                if selected_mode is RollbackTaskMode.CANCEL:
+                    if await self.cancel(task_id):
+                        cancelled.append(task_id)
+                elif selected_mode is RollbackTaskMode.PAUSE:
+                    if await self.pause(task_id):
+                        paused.append(task_id)
+            except Exception as exc:
+                errors.append(
+                    f"{task_id}:{selected_mode.value}:"
+                    f"{type(exc).__name__}:{exc}")
+            try:
+                updated = self.runtime.inspect(task_id)
+            except Exception:
+                updated = state
+            if not updated.status.terminal:
+                running.append(task_id)
+        budget = RollbackBudgetSummary(
+            status="settled" if not affected else "unknown",
+            task_ids=tuple(dict.fromkeys((*affected, *side_effect_tasks))),
+        )
+        return ReleaseRollbackRuntimeSnapshot(
+            batch_id=batch_id,
+            affected_task_ids=tuple(affected),
+            cancelled_task_ids=tuple(cancelled),
+            paused_task_ids=tuple(paused),
+            running_task_ids=tuple(dict.fromkeys(running)),
+            side_effects=RollbackSideEffectSummary(
+                committed=counts["committed"],
+                pending=counts["pending"],
+                unknown=counts["unknown"],
+                compensation_failed=counts["compensation_failed"],
+                task_ids=tuple(dict.fromkeys(side_effect_tasks)),
+            ),
+            budget=budget,
+            errors=tuple(errors),
+            metadata={
+                "mode": selected_mode.value,
+                "budget_source": (
+                    "unavailable_per_task" if affected else "not_applicable"),
+            },
+        )
 
     def _select_route(
         self,
@@ -892,21 +995,48 @@ class AgentGateway(AgentGatewayPort):
         self,
         request: AgentGatewayRequest,
     ) -> str:
-        if self.dependency_mode is not GatewayDependencyMode.STRICT:
-            return ""
-        if not bool(getattr(self.audit, "available", True)):
-            return "strict gateway dependency unavailable: audit"
-        if self.quota is None or not callable(
-            getattr(self.quota, "reserve", None)
-        ) or not callable(getattr(self.quota, "settle", None)):
-            return "strict gateway dependency unavailable: quota"
-        if (
-            self.allowed_agents is None
-            and not _string_values(
-                request.context.metadata.get("agent_allowlist"))
-        ):
-            return "strict gateway dependency unavailable: agent policy"
-        return ""
+        risk_profile = (
+            request.application.risk
+            if request.application is not None else None)
+        risk = RiskLevel(
+            getattr(risk_profile, "level", risk_profile)
+            or request.context.metadata.get("risk", "medium")
+        )
+        return blocking_dependency_reason(
+            self.dependency_policy,
+            (
+                (
+                    DependencyKind.AUDIT,
+                    bool(getattr(self.audit, "available", True)),
+                    "audit",
+                ),
+                (
+                    DependencyKind.QUOTA,
+                    bool(
+                        self.quota is not None
+                        and callable(getattr(self.quota, "reserve", None))
+                        and callable(getattr(self.quota, "settle", None))
+                    ),
+                    "quota",
+                ),
+                (
+                    DependencyKind.POLICY,
+                    bool(
+                        self.allowed_agents is not None
+                        or _string_values(request.context.metadata.get(
+                            "agent_allowlist"))
+                    ),
+                    "agent policy",
+                ),
+            ),
+            risk=risk,
+            enterprise_mode=self.enterprise_mode,
+            prefix=(
+                "strict gateway dependency unavailable"
+                if self.dependency_mode is GatewayDependencyMode.STRICT
+                else "gateway dependency unavailable"
+            ),
+        )
 
     def _audit(
         self,

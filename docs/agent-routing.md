@@ -69,6 +69,23 @@ Model evaluation scores remain diagnostic inputs. Business Outcomes are the
 authoritative release gate, and missing Outcomes produce conditional or
 insufficient-evidence decisions rather than an automatic release.
 
+## Dependency failure and rollback
+
+Dependency failure policy is selected per dependency and task risk. Policy,
+authentication, strict quota, approval and high-risk audit dependencies fail
+closed. Observability and metric export failures may continue with an explicit
+coverage gap; derived views must fall back to authoritative reads.
+
+`ReleaseRollbackOrchestrator` first stops new assignments, then cancels, pauses
+or drains affected tasks according to policy. Its report keeps configuration
+rollback separate from business rollback and lists running tasks, committed or
+unknown side effects, unavailable per-task budget state and targets that have
+not confirmed the restored release.
+
+Propagation summaries remain local in the single-process implementation.
+Desired/effective version confirmation is retained as a contract for future
+multi-instance deployment.
+
 ## Deferred plan registry
 
 A stable plan registry and pinned plan-version selection are deferred until

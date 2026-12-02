@@ -147,6 +147,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     approval_consumption_store: Optional[object] = None
     release_control: Optional[object] = None
     release_control_store: Optional[object] = None
+    release_rollback: Optional[object] = None
 
     def __init__(
         self,

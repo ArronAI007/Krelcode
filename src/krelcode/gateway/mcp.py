@@ -21,6 +21,12 @@ from krelcode.contracts.gateway import (
     MCPGatewayResult,
     TenantQuotaPort,
 )
+from krelcode.contracts.application import RiskLevel
+from krelcode.contracts.dependency_policy import (
+    DependencyFailurePolicy,
+    DependencyKind,
+    default_dependency_failure_policy,
+)
 from krelcode.contracts.mcp_context import (
     CallerIdentity,
     MCPForwardingPlan,
@@ -29,6 +35,7 @@ from krelcode.contracts.mcp_context import (
 )
 from krelcode.mcp.client import SUPPORTED_PROTOCOL_VERSIONS
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .dependency import blocking_dependency_reason
 from .quota import normalize_quota_decision
 from .principal import verified_principal_from_caller
 
@@ -82,6 +89,7 @@ class MCPGateway(MCPGatewayPort):
         audit: Optional[GatewayAuditPort] = None,
         caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
         require_caller_auth: bool = False,
+        dependency_policy: Optional[DependencyFailurePolicy] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
         enterprise_mode: bool = False,
@@ -91,6 +99,12 @@ class MCPGateway(MCPGatewayPort):
         self.tool_policy = tool_policy
         self.quota = quota
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
+        self.dependency_policy = (
+            dependency_policy
+            or default_dependency_failure_policy(
+                strict=(
+                    self.dependency_mode is GatewayDependencyMode.STRICT))
+        )
         resolved_audit = audit or NullGatewayAudit()
         self.audit = (
             StrictGatewayAudit(resolved_audit)
@@ -116,7 +130,7 @@ class MCPGateway(MCPGatewayPort):
 
     async def execute(self, request: MCPGatewayRequest) -> MCPGatewayResult:
         audit_id = f"mcp-{uuid.uuid4().hex}"
-        dependency_reason = self._dependency_reason()
+        dependency_reason = self._dependency_reason(request)
         if dependency_reason:
             decision = GatewayDecision(
                 layer=GatewayLayer.MCP,
@@ -674,20 +688,33 @@ class MCPGateway(MCPGatewayPort):
             )
         return normalize_quota_decision(decision, GatewayLayer.MCP)
 
-    def _dependency_reason(self) -> str:
+    def _dependency_reason(self, request: MCPGatewayRequest) -> str:
         if self.require_caller_auth and self.caller_authenticator is None:
             return "strict gateway dependency unavailable: caller authenticator"
-        if self.dependency_mode is not GatewayDependencyMode.STRICT:
-            return ""
-        if not bool(getattr(self.audit, "available", True)):
-            return "strict gateway dependency unavailable: audit"
-        if self.quota is None or not callable(
-            getattr(self.quota, "reserve", None)
-        ) or not callable(getattr(self.quota, "settle", None)):
-            return "strict gateway dependency unavailable: quota"
-        if self.allowed_tools is None and self.tool_policy is None:
-            return "strict gateway dependency unavailable: tool policy"
-        return ""
+        risk = RiskLevel(str(
+            request.context.metadata.get("risk", "medium")))
+        audit_available = bool(getattr(self.audit, "available", True))
+        quota_available = bool(
+            self.quota is not None
+            and callable(getattr(self.quota, "reserve", None))
+            and callable(getattr(self.quota, "settle", None)))
+        policy_available = (
+            self.allowed_tools is not None or self.tool_policy is not None)
+        return blocking_dependency_reason(
+            self.dependency_policy,
+            (
+                (DependencyKind.AUDIT, audit_available, "audit"),
+                (DependencyKind.QUOTA, quota_available, "quota"),
+                (DependencyKind.POLICY, policy_available, "tool policy"),
+            ),
+            risk=risk,
+            enterprise_mode=self.enterprise_mode,
+            prefix=(
+                "strict gateway dependency unavailable"
+                if self.dependency_mode is GatewayDependencyMode.STRICT
+                else "gateway dependency unavailable"
+            ),
+        )
 
     def _audit(
         self,

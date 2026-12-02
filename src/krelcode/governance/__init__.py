@@ -5,6 +5,7 @@ from .change_pipeline import AdmissionGate, DefaultAdmissionGate
 from .asset_registry import AssetDependencyGraph, AssetGovernanceRegistry
 from .control_plane.helpers import governance_for_change
 from .release_control import ReleaseControlPlane
+from .release_rollback import ReleaseRollbackOrchestrator
 
 __all__ = [
     "AdmissionGate",
@@ -14,5 +15,6 @@ __all__ = [
     "DefaultAdmissionGate",
     "DefaultControlPlane",
     "ReleaseControlPlane",
+    "ReleaseRollbackOrchestrator",
     "governance_for_change",
 ]

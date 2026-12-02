@@ -131,6 +131,8 @@ class OutcomeEvaluator:
         for outcome in values:
             grouped[
                 f"release={outcome.agent_release_id or '-'}:"
+                f"batch={outcome.release_batch_id or '-'}:"
+                f"stage={outcome.release_stage or '-'}:"
                 f"model={outcome.model or '-'}:"
                 f"tenant={outcome.tenant_id or '-'}"
             ].append(outcome)

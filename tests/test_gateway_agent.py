@@ -13,6 +13,7 @@ from krelcode.contracts.gateway import (
     TenantQuota,
 )
 from krelcode.contracts.application import ApplicationRequestFactory
+from krelcode.contracts.release_rollback import RollbackTaskMode
 from krelcode.contracts.runtime import (
     HarnessReleaseIdentity,
     RuntimeTask,
@@ -21,6 +22,10 @@ from krelcode.contracts.runtime import (
     RuntimeTaskRuntimePort,
     RuntimeTaskState,
     RuntimeTaskStatus,
+)
+from krelcode.contracts.task_lifecycle import (
+    SideEffectStatus,
+    TaskSideEffectRecord,
 )
 from krelcode.gateway.agent import AgentGateway, AgentRoute, AgentRouteHealth
 from krelcode.gateway.audit import InMemoryGatewayAudit
@@ -497,3 +502,66 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
     assert release_control.routing_keys[0] == release_control.routing_keys[1]
     assert second.metadata["routing"]["release_routing"][
         "routing_key_source"] == "authenticated_task_id"
+
+
+def test_agent_gateway_release_rollback_reports_task_residuals() -> None:
+    class RollbackRuntime(FakeRuntime):
+        def __init__(self) -> None:
+            super().__init__()
+            self.status = RuntimeTaskStatus.RUNNING
+
+        def inspect(self, task_id: str) -> RuntimeTaskState:
+            return RuntimeTaskState(
+                task_id,
+                "turn-1",
+                self.status,
+                side_effects=(
+                    TaskSideEffectRecord(
+                        "effect-1",
+                        task_id,
+                        "file",
+                        "README.md",
+                        status=SideEffectStatus.COMMITTED,
+                    ),
+                    TaskSideEffectRecord(
+                        "effect-2",
+                        task_id,
+                        "mcp",
+                        "remote-object",
+                        status=SideEffectStatus.UNKNOWN,
+                    ),
+                ),
+            )
+
+        async def cancel(self, task_id: str) -> bool:
+            self.status = RuntimeTaskStatus.CANCELLED
+            return True
+
+    runtime = RollbackRuntime()
+    gateway = AgentGateway(
+        runtime,
+        default_executor=FakeExecutor(),
+        harness_release=HarnessReleaseIdentity(
+            release_id="runtime-rollback",
+            release_hash="hash-rollback",
+            release_batch_id="batch-rollback",
+            release_stage="canary",
+        ),
+    )
+    result = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(request_id="rollback-task"),
+        message="implement",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="implement"),
+    )))
+    assert result.accepted
+
+    snapshot = asyncio.run(gateway.prepare_release_rollback(
+        "batch-rollback",
+        mode=RollbackTaskMode.CANCEL,
+    ))
+
+    assert snapshot.cancelled_task_ids == ("task-1",)
+    assert snapshot.side_effects.committed == 1
+    assert snapshot.side_effects.unknown == 1
+    assert snapshot.budget.status == "unknown"

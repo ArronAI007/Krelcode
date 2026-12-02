@@ -313,6 +313,30 @@ def test_outcome_store_and_evaluator_link_business_feedback(
         assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
 
 
+def test_business_outcome_records_release_and_canary_assignment() -> None:
+    outcome = BusinessOutcome(
+        trace_id="a" * 32,
+        task_id="task-release",
+        status=OutcomeStatus.SUCCESS,
+        source=OutcomeSource.USER,
+        agent_release_id="runtime-release-1",
+        release_batch_id="batch-canary",
+        release_stage="canary",
+        routing_rule_id="model-route-v2",
+        release_assignment_digest="assignment-digest",
+        release_assignment_source="authenticated_task_id",
+        model="mock",
+        tenant_id="tenant-1",
+    )
+    restored = BusinessOutcome.from_mapping(outcome.to_dict())
+
+    assert restored.release_batch_id == "batch-canary"
+    assert restored.release_stage == "canary"
+    assert restored.routing_rule_id == "model-route-v2"
+    assert restored.release_assignment_digest == "assignment-digest"
+    assert restored.release_assignment_source == "authenticated_task_id"
+
+
 def test_slo_monitor_emits_actionable_alerts(tmp_path: Path) -> None:
     outcome = BusinessOutcome(
         trace_id="a" * 32,

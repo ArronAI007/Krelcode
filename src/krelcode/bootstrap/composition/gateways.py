@@ -25,6 +25,7 @@ from ...contracts.runtime import (
     RuntimeTaskExecutorPort,
     RuntimeTaskRuntimePort,
 )
+from ...contracts.dependency_policy import DependencyFailurePolicy
 from ...contracts.tool import ToolExecutionRuntime
 from ...gateway.agent import AgentGateway, AgentRoute
 from ...gateway.mcp import MCPGateway
@@ -55,6 +56,7 @@ def install_mcp_gateway(
     tool_policy: Optional[Callable[[MCPGatewayRequest], bool]] = None,
     caller_authenticator: Optional[MCPCallerAuthenticatorPort] = None,
     require_caller_auth: bool = False,
+    dependency_policy: Optional[DependencyFailurePolicy] = None,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
     enterprise_mode: bool = False,
@@ -76,6 +78,7 @@ def install_mcp_gateway(
         tool_policy=tool_policy,
         caller_authenticator=caller_authenticator,
         require_caller_auth=require_caller_auth,
+        dependency_policy=dependency_policy,
         dependency_mode=resolved_mode,
         enterprise_mode=enterprise_mode,
     )
@@ -190,6 +193,7 @@ def install_agent_gateway(
     quota: Optional[TenantQuotaPort] = None,
     audit: Optional[GatewayAuditPort] = None,
     release_control: Optional[object] = None,
+    dependency_policy: Optional[DependencyFailurePolicy] = None,
     dependency_mode: GatewayDependencyMode | str = (
         GatewayDependencyMode.BEST_EFFORT),
     enterprise_mode: bool = False,
@@ -206,6 +210,7 @@ def install_agent_gateway(
         quota=quota,
         audit=audit,
         release_control=release_control,
+        dependency_policy=dependency_policy,
         identity=identity,
         harness_release=harness_release,
         retry_policy=retry_policy,

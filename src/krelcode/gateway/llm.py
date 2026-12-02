@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from typing import AsyncIterator, Optional
 
 from krelcode.contracts.application import TaskBudget
+from krelcode.contracts.application import RiskLevel
 from krelcode.contracts.budget import (
     BillingEstimate,
     BudgetGuarantee,
@@ -52,6 +53,11 @@ from krelcode.contracts.gateway import (
     TenantQuotaPort,
 )
 from krelcode.contracts.outcome import BusinessOutcome
+from krelcode.contracts.dependency_policy import (
+    DependencyFailurePolicy,
+    DependencyKind,
+    default_dependency_failure_policy,
+)
 from krelcode.core.messages import Message
 from krelcode.core.pricing import price_quote as _price_quote
 from krelcode.llm.base import (
@@ -83,6 +89,7 @@ from krelcode.llm.streaming import (
     controlled_stream,
 )
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .dependency import blocking_dependency_reason
 from .principal import (
     PrincipalVerificationError,
     resolve_gateway_principal,
@@ -146,6 +153,7 @@ class LLMGateway:
         adaptive_endpoint_policy: Optional[
             AdaptiveEndpointSelectionPolicy
         ] = None,
+        dependency_policy: Optional[DependencyFailurePolicy] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
         enterprise_mode: bool = False,
@@ -200,6 +208,12 @@ class LLMGateway:
             self.quota = InMemoryTenantQuota(quota_policy)
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
         self.enterprise_mode = bool(enterprise_mode)
+        self.dependency_policy = (
+            dependency_policy
+            or default_dependency_failure_policy(
+                strict=(
+                    self.dependency_mode is GatewayDependencyMode.STRICT))
+        )
         resolved_audit = audit or NullGatewayAudit()
         self.audit = (
             StrictGatewayAudit(resolved_audit)
@@ -3597,49 +3611,41 @@ class LLMGateway:
         self,
         request: LLMGatewayRequest,
     ) -> None:
-        if self.dependency_mode is not GatewayDependencyMode.STRICT:
-            return
-        if not bool(getattr(self.audit, "available", True)):
+        risk = RiskLevel(str(
+            request.context.metadata.get("risk", "medium")))
+        audit_available = bool(getattr(self.audit, "available", True))
+        quota_available = bool(
+            self.quota is not None
+            and callable(getattr(self.quota, "reserve", None))
+            and callable(getattr(self.quota, "settle", None)))
+        policy_available = self.request_policy is not None
+        reason = blocking_dependency_reason(
+            self.dependency_policy,
+            (
+                (DependencyKind.AUDIT, audit_available, "audit"),
+                (DependencyKind.QUOTA, quota_available, "quota"),
+                (DependencyKind.POLICY, policy_available, "policy"),
+            ),
+            risk=risk,
+            enterprise_mode=self.enterprise_mode,
+            prefix=(
+                "strict gateway dependency unavailable"
+                if self.dependency_mode is GatewayDependencyMode.STRICT
+                else "gateway dependency unavailable"
+            ),
+        )
+        if reason:
             self._audit(
                 request.context,
                 "llm.dependency_deny",
                 GatewayDecision(
                     layer=GatewayLayer.LLM,
                     allowed=False,
-                    reason="strict gateway dependency unavailable: audit",
+                    reason=reason,
                 ),
                 {},
             )
-            raise LLMGatewayDenied(
-                "strict gateway dependency unavailable: audit")
-        if self.quota is None or not callable(
-            getattr(self.quota, "reserve", None)
-        ) or not callable(getattr(self.quota, "settle", None)):
-            self._audit(
-                request.context,
-                "llm.dependency_deny",
-                GatewayDecision(
-                    layer=GatewayLayer.LLM,
-                    allowed=False,
-                    reason="strict gateway dependency unavailable: quota",
-                ),
-                {},
-            )
-            raise LLMGatewayDenied(
-                "strict gateway dependency unavailable: quota")
-        if self.request_policy is None:
-            self._audit(
-                request.context,
-                "llm.dependency_deny",
-                GatewayDecision(
-                    layer=GatewayLayer.LLM,
-                    allowed=False,
-                    reason="strict gateway dependency unavailable: policy",
-                ),
-                {},
-            )
-            raise LLMGatewayDenied(
-                "strict gateway dependency unavailable: policy")
+            raise LLMGatewayDenied(reason)
 
     def _policy_decision(
         self,
@@ -3650,7 +3656,14 @@ class LLMGateway:
         try:
             allowed, reason = self.request_policy(request)
         except Exception as exc:
-            if self.dependency_mode is GatewayDependencyMode.STRICT:
+            risk = RiskLevel(str(
+                request.context.metadata.get("risk", "medium")))
+            if blocking_dependency_reason(
+                self.dependency_policy,
+                ((DependencyKind.POLICY, False, "policy"),),
+                risk=risk,
+                enterprise_mode=self.enterprise_mode,
+            ):
                 return False, (
                     "gateway policy failed: "
                     f"{type(exc).__name__}")

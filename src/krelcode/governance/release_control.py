@@ -48,6 +48,7 @@ from ..contracts.release_lifecycle import (
     transition_release_batch,
 )
 from ..contracts.runtime_release import RuntimeReleaseManifest
+from ..contracts.release_rollback import ReleasePropagationSummary
 
 
 class ReleaseControlPlane:
@@ -585,6 +586,49 @@ class ReleaseControlPlane:
             item for item in self.store.list_acknowledgements(batch_id)
             if item.target_id == target_id
         ), None)
+
+    def acknowledgements(
+        self, batch_id: str
+    ) -> tuple[ReleaseTargetAcknowledgement, ...]:
+        return self.store.list_acknowledgements(batch_id)
+
+    def propagation(self, batch_id: str) -> ReleasePropagationSummary:
+        batch = self._batch(batch_id)
+        values = self.store.list_acknowledgements(batch_id)
+        confirmed = tuple(
+            item.target_id for item in values
+            if (
+                item.status is ReleaseTargetStatus.ACTIVE
+                and item.effective_release_id == batch.runtime_release_id
+                and item.effective_release_hash
+                == batch.runtime_release_hash
+            )
+        )
+        pending = tuple(
+            item.target_id for item in values
+            if item.status is ReleaseTargetStatus.PENDING)
+        failed = tuple(
+            item.target_id for item in values
+            if item.status in {
+                ReleaseTargetStatus.FAILED,
+                ReleaseTargetStatus.ROLLED_BACK,
+            }
+        )
+        observed = tuple(sorted({
+            item.effective_release_id for item in values
+            if item.effective_release_id
+        }))
+        return ReleasePropagationSummary(
+            batch_id=batch_id,
+            desired_release_id=batch.runtime_release_id,
+            desired_release_hash=batch.runtime_release_hash,
+            confirmed_targets=confirmed,
+            pending_targets=pending,
+            failed_targets=failed,
+            observed_release_ids=observed,
+            complete=bool(values) and not pending and not failed,
+            mixed=len(observed) > 1,
+        )
 
     def _batch(self, batch_id: str) -> ReleaseBatch:
         batch = self.store.get_batch(batch_id)

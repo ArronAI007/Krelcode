@@ -407,6 +407,13 @@ from .gateway_policy import (
     GATEWAY_POLICY_SCHEMA_VERSION,
     GatewayPolicySnapshot,
 )
+from .dependency_policy import (
+    DependencyFailureMode,
+    DependencyFailurePolicy,
+    DependencyFailureRule,
+    DependencyKind,
+    default_dependency_failure_policy,
+)
 from .release_components import (
     ReleaseComponent,
     ReleaseComponentRequirement,
@@ -434,6 +441,16 @@ from .release_lifecycle import (
     canary_bucket,
     evaluate_canary_control,
     transition_release_batch,
+)
+from .release_rollback import (
+    ReleasePropagationSummary,
+    ReleaseRollbackReport,
+    ReleaseRollbackRuntimePort,
+    ReleaseRollbackRuntimeSnapshot,
+    RollbackBudgetSummary,
+    RollbackPhaseStatus,
+    RollbackSideEffectSummary,
+    RollbackTaskMode,
 )
 from .governance import (
     AuditCorrelation,
@@ -1014,6 +1031,11 @@ __all__ = [
     "validate_metric_label_names",
     "GATEWAY_POLICY_SCHEMA_VERSION",
     "GatewayPolicySnapshot",
+    "DependencyFailureMode",
+    "DependencyFailurePolicy",
+    "DependencyFailureRule",
+    "DependencyKind",
+    "default_dependency_failure_policy",
     "CanaryControlAction",
     "CanaryControlDecision",
     "ReleaseBatch",
@@ -1036,6 +1058,14 @@ __all__ = [
     "evaluate_release_compatibility",
     "release_components_from_manifest",
     "transition_release_batch",
+    "ReleaseRollbackReport",
+    "ReleasePropagationSummary",
+    "ReleaseRollbackRuntimePort",
+    "ReleaseRollbackRuntimeSnapshot",
+    "RollbackBudgetSummary",
+    "RollbackPhaseStatus",
+    "RollbackSideEffectSummary",
+    "RollbackTaskMode",
     "MCPProtocolContext",
     "MCPProtocolGeneration",
     "aggregate_health_status",

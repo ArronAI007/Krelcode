@@ -34,9 +34,16 @@ from krelcode.contracts.release_lifecycle import (
     ReleaseTargetStatus,
     canary_bucket,
 )
+from krelcode.contracts.release_rollback import (
+    ReleaseRollbackRuntimeSnapshot,
+    RollbackBudgetSummary,
+    RollbackSideEffectSummary,
+    RollbackTaskMode,
+)
 from krelcode.contracts.runtime import RuntimeTask
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.governance.release_control import ReleaseControlPlane
+from krelcode.governance.release_rollback import ReleaseRollbackOrchestrator
 from krelcode.storage.release_lifecycle import LocalReleaseControlStore
 
 
@@ -323,6 +330,10 @@ def test_canary_routing_is_deterministic_and_acknowledged(
     by_target = {item.target_id: item for item in acknowledgement}
     assert by_target["runtime-a"].status is ReleaseTargetStatus.ACTIVE
     assert by_target["runtime-b"].status is ReleaseTargetStatus.FAILED
+    propagation = controller.propagation(batch.batch_id)
+    assert propagation.complete is False
+    assert propagation.failed_targets == ("runtime-b",)
+    assert propagation.mixed is True
 
 
 class _Turn:
@@ -435,3 +446,69 @@ def test_release_state_transition_uses_compare_and_set(
     first.activate(batch.batch_id, actor="reviewer-a")
     with pytest.raises(ReleaseLifecycleError, match="状态已变化"):
         second.activate(batch.batch_id, actor="reviewer-b")
+
+
+def test_rollback_orchestrator_reports_residual_effects_and_budgets(
+    tmp_path: Path,
+) -> None:
+    control = ReleaseControlPlane(LocalReleaseControlStore(
+        tmp_path / "releases.jsonl"))
+    candidate = control.register_candidate(
+        _candidate(),
+        admission=_admission(),
+        recommendation=_recommendation(),
+        runtime_release=_runtime_release(),
+    )
+    batch = control.create_batch(candidate.candidate_id, actor="reviewer")
+    control.start_canary(batch.batch_id, actor="reviewer")
+    control.acknowledge_target(
+        batch.batch_id,
+        target_id="runtime-a",
+        status="active",
+        effective_release_id=candidate.runtime_release_id,
+        effective_release_hash=candidate.runtime_release_hash,
+    )
+
+    class Runtime:
+        async def prepare_release_rollback(
+            self,
+            batch_id: str,
+            *,
+            mode: object,
+        ) -> ReleaseRollbackRuntimeSnapshot:
+            assert batch_id == batch.batch_id
+            assert mode is RollbackTaskMode.CANCEL
+            return ReleaseRollbackRuntimeSnapshot(
+                batch_id=batch_id,
+                affected_task_ids=("task-1",),
+                cancelled_task_ids=("task-1",),
+                side_effects=RollbackSideEffectSummary(
+                    committed=1,
+                    unknown=1,
+                    task_ids=("task-1",),
+                ),
+                budget=RollbackBudgetSummary(
+                    status="unknown_hold",
+                    unknown_hold_count=1,
+                    unknown_cost_usd=0.3,
+                    task_ids=("task-1",),
+                ),
+                metadata={"budget_source": "test"},
+            )
+
+    report = asyncio.run(ReleaseRollbackOrchestrator(
+        control,
+        Runtime(),
+    ).execute(
+        batch.batch_id,
+        actor="operator",
+        reason="canary regression",
+        mode=RollbackTaskMode.CANCEL,
+    ))
+
+    assert report.complete is False
+    assert report.phases["traffic_stopped"].value == "completed"
+    assert report.phases["side_effects_reviewed"].value == "unknown"
+    assert report.phases["budget_settled"].value == "unknown"
+    assert report.phases["targets_confirmed"].value == "pending"
+    assert report.runtime.budget.unknown_hold_count == 1

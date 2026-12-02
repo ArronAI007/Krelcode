@@ -42,6 +42,7 @@ from ...enterprise.policy import EnterprisePolicyError, PolicyViolation
 from ...gateway.agent import AgentGateway
 from ...gateway.audit import ComplianceAuditGatewayAdapter
 from ...governance.release_control import ReleaseControlPlane
+from ...governance.release_rollback import ReleaseRollbackOrchestrator
 from ...observability import ObservabilitySink, RunManifest
 from ...observability.metric_export import InMemoryMetricExporter
 from ...observability.models import stable_hash
@@ -633,6 +634,10 @@ async def build_core_services(
             enterprise_enabled=context.enterprise_policy.enabled),
         release_control=release_control,
         enterprise_mode=context.enterprise_policy.enabled,
+    )
+    runtime.release_rollback = ReleaseRollbackOrchestrator(
+        release_control,
+        agent_gateway,
     )
     observability: Optional[ObservabilitySink] = None
     options = ObservabilityOptions.from_args_and_config(

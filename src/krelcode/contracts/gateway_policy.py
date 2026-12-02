@@ -22,6 +22,8 @@ class GatewayPolicySnapshot:
     mcp_routing: Mapping[str, object] = field(default_factory=dict)
     adaptive_endpoint_policy: Mapping[str, object] = field(
         default_factory=dict)
+    dependency_failure_policy: Mapping[str, object] = field(
+        default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
     schema_version: int = GATEWAY_POLICY_SCHEMA_VERSION
 
@@ -35,6 +37,7 @@ class GatewayPolicySnapshot:
             "tool_schema_digests",
             "mcp_routing",
             "adaptive_endpoint_policy",
+            "dependency_failure_policy",
             "metadata",
         ):
             value = getattr(self, name)
@@ -68,6 +71,8 @@ class GatewayPolicySnapshot:
             "mcp_routing": dict(self.mcp_routing),
             "adaptive_endpoint_policy": dict(
                 self.adaptive_endpoint_policy),
+            "dependency_failure_policy": dict(
+                self.dependency_failure_policy),
             "metadata": dict(self.metadata),
         }
         if include_hash:
