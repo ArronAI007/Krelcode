@@ -89,6 +89,7 @@ from krelcode.contracts.workspace_control import (
     WorkspaceFencingEventType,
 )
 from krelcode.contracts.environment_models import MountMode, NetworkMode
+from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.task_lifecycle import (
     RuntimeStateCommit,
@@ -110,7 +111,7 @@ from krelcode.contracts.task_notifications import (
     TaskNotificationSinkPort,
     TaskStateNotification,
 )
-from krelcode.contracts.waiting import WaitRecord
+from krelcode.contracts.waiting import WaitRecord, WakeEvent
 from .task_state_store import (
     RUNTIME_TASK_STATE_VERSION,
     RuntimeStateStoreCorrupted,
@@ -130,6 +131,10 @@ from .task_commit_queue import (
 from .fair_scheduler import LocalFairTaskScheduler
 from .state_tiering import LocalStateTierManager
 from .task_events import LocalTaskEventJournal
+from .wait_gate import (
+    PendingWaitGateAction,
+    evaluate_pending_wait_gate,
+)
 from .task_rebuild import (
     TaskRebuildAction,
     TaskSchedulableRebuildResult,
@@ -187,6 +192,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         checkpoint_metrics_store: object | None = None,
         state_tier_manager: object | None = None,
         notification_sink: TaskNotificationSinkPort | None = None,
+        wait_store: object | None = None,
+        approval_case_store: object | None = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -233,6 +240,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.recovery_probe = recovery_probe
         self.notification_sink = notification_sink
         self.last_notification_error = ""
+        self.wait_store = wait_store
+        self.approval_case_store = approval_case_store
         self.capacity = capacity_controller or LocalCapacityController(
             CapacityLimits(
                 max_active_tasks=self.max_concurrency,
@@ -258,7 +267,6 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 Path(state_directory).parent / "state-tiers")
             if state_directory is not None else None
         )
-        self.wait_store: object | None = None
         self.object_reference_registry: object | None = None
         self.fence_acquired_callback: (
             Callable[[RuntimeTaskState], None] | None) = None
@@ -447,6 +455,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         executor: RuntimeTaskExecutorPort,
         *,
         fence: ExecutionFence | None = None,
+        resume_pending_wait: bool = False,
+        wake_event: WakeEvent | None = None,
     ) -> RuntimeTaskHandle:
         """Resume an interrupted task from its last checkpoint reference."""
         if self._closed:
@@ -458,11 +468,40 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if state.status not in {
             RuntimeTaskStatus.INTERRUPTED,
             RuntimeTaskStatus.PAUSED,
+            RuntimeTaskStatus.WAITING,
             RuntimeTaskStatus.WAITING_STORAGE,
         }:
             raise RuntimeError(
-                "只有 interrupted/paused/waiting_storage task 可恢复，"
+                "只有 interrupted/paused/waiting/waiting_storage "
+                "task 可恢复，"
                 f"当前为 {state.status.value}")
+        wait_gate = evaluate_pending_wait_gate(
+            state=state,
+            wait_store=self.wait_store,
+            approval_case_store=self.approval_case_store,
+            wake_event=wake_event,
+            allow_resume=resume_pending_wait,
+        )
+        if wait_gate.action is PendingWaitGateAction.BLOCK:
+            raise RuntimeTaskRecoveryBlocked(TaskRecoveryDecision(
+                allowed=False,
+                requires_user=True,
+                checks=wait_gate.checks,
+                continuation=state.continuation or task.continuation,
+                metadata={
+                    "failure_class": "pending_wait",
+                    "reason": wait_gate.reason,
+                },
+            ))
+        budget_check = _wait_resume_budget_check(task, state)
+        if not budget_check.passed:
+            raise RuntimeTaskRecoveryBlocked(TaskRecoveryDecision(
+                allowed=False,
+                requires_user=True,
+                checks=(budget_check,),
+                continuation=state.continuation or task.continuation,
+                metadata={"failure_class": "budget_exhausted"},
+            ))
         state = (
             self._adopt_recovery_fence(task, state, fence)
             if fence is not None
@@ -487,6 +526,53 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             self._fence_trace_payload(state),
         )
         self._notify_fence_acquired(state)
+        if wait_gate.action is PendingWaitGateAction.REJECT:
+            self._executors[task_id] = executor
+            self._transition(
+                task_id,
+                RuntimeTaskStatus.FAILED,
+                lease=None,
+                reason=wait_gate.reason,
+                error=wait_gate.reason,
+            )
+            self._set_error_info(task_id, wait_gate.reason)
+            error = RuntimeError(wait_gate.reason)
+            self._set_completion_exception(task_id, error)
+            handle = self._handles.get(task_id)
+            if handle is None:
+                handle = LocalRuntimeTaskHandle(
+                    self, task_id, task.turn_id)
+                self._handles[task_id] = handle
+            return handle
+        if wait_gate.action is PendingWaitGateAction.HOLD:
+            wait = wait_gate.selected_wait or wait_gate.waits[0]
+            self._executors[task_id] = executor
+            state = self.record_waiting(
+                task_id,
+                WaitCondition(
+                    kind=wait.kind or WaitKind.EXTERNAL_EVENT.value,
+                    request_id=wait.resume_token or wait.wait_id,
+                    reason=wait.reason or wait_gate.reason,
+                    resume_token=wait.resume_token or wait.wait_id,
+                    deadline_at=wait.deadline_at,
+                ),
+                allow_terminal=True,
+            )
+            self._trace_runtime_event(
+                task_id,
+                "recovery_waiting",
+                {
+                    "wait_id": wait.wait_id,
+                    "wait_kind": wait.kind,
+                    "reason": wait_gate.reason,
+                },
+            )
+            handle = self._handles.get(task_id)
+            if handle is None:
+                handle = LocalRuntimeTaskHandle(
+                    self, task_id, task.turn_id)
+                self._handles[task_id] = handle
+            return handle
         decision = await prepare_and_verify_recovery(
             self,
             task_id, task, state, executor)
@@ -551,6 +637,27 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._ensure_heartbeat()
         self._schedule(handle, task)
         return handle
+
+    async def resume_waiting_task(
+        self,
+        task_id: str,
+        wake_event: WakeEvent,
+        executor: RuntimeTaskExecutorPort | None = None,
+    ) -> bool:
+        """Resume one durable wait only after a verified matching wake."""
+        selected = executor or self._executors.get(task_id)
+        if selected is None:
+            return False
+        try:
+            await self.recover(
+                task_id,
+                selected,
+                resume_pending_wait=True,
+                wake_event=wake_event,
+            )
+        except (KeyError, RuntimeError, RuntimeTaskRecoveryBlocked):
+            return False
+        return True
 
     async def recover_latest(
         self,
@@ -732,10 +839,19 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     checks=tuple(checks),
                 ))
             else:
+                rebuilt_state = self.inspect(task_id)
                 results.append(TaskSchedulableRebuildResult(
                     task_id,
-                    TaskRebuildAction.SCHEDULED,
-                    reason="recovery preflight passed",
+                    (
+                        TaskRebuildAction.WAITING
+                        if rebuilt_state.status is RuntimeTaskStatus.WAITING
+                        else TaskRebuildAction.SCHEDULED
+                    ),
+                    reason=(
+                        "pending wait gate restored task to WAITING"
+                        if rebuilt_state.status is RuntimeTaskStatus.WAITING
+                        else "recovery preflight passed"
+                    ),
                     checks=tuple(checks),
                 ))
         return tuple(results)
@@ -3876,6 +3992,55 @@ def _capability_grant_for_task(
             "agent_id": task.attribution.agent_id,
             "project_id": task.attribution.project_id,
             "workload_id": task.attribution.workload_id,
+        },
+    )
+
+
+def _wait_resume_budget_check(
+    task: RuntimeTask,
+    state: RuntimeTaskState,
+) -> TaskRecoveryCheck:
+    continuation = state.continuation or task.continuation
+    budget = (
+        continuation.remaining_budget
+        if continuation is not None
+        else task.application.budget
+    )
+    exhausted = [
+        name for name in (
+            "max_steps",
+            "max_tokens",
+            "max_cost_usd",
+            "max_tool_calls",
+            "max_subagents",
+            "max_high_risk_actions",
+        )
+        if (
+            getattr(budget, name, None) is not None
+            and float(getattr(budget, name)) <= 0
+        )
+    ]
+    now = time.time()
+    deadline_exhausted = (
+        state.deadline_at is not None
+        and state.deadline_at <= now
+    )
+    passed = not exhausted and not deadline_exhausted
+    return TaskRecoveryCheck(
+        code="wait.budget_revalidation",
+        passed=passed,
+        reason=(
+            ""
+            if passed
+            else (
+                "task deadline exhausted"
+                if deadline_exhausted
+                else "task budget exhausted: " + ", ".join(exhausted)
+            )
+        ),
+        evidence={
+            "exhausted_dimensions": exhausted,
+            "deadline_at": state.deadline_at,
         },
     )
 

@@ -21,6 +21,12 @@ from .fair_scheduler import LocalFairTaskScheduler
 from .task_errors import RuntimeCapacityExceeded
 from .task_notifications import LocalTaskNotificationHub
 from .task_reconciler import TaskSchedulingReconciler
+from .hitl_metrics import build_hitl_metrics
+from .wait_gate import (
+    PendingWaitGateAction,
+    PendingWaitGateDecision,
+    evaluate_pending_wait_gate,
+)
 from .task_rebuild import (
     TaskRebuildAction,
     TaskSchedulableRebuildResult,
@@ -49,5 +55,9 @@ __all__ = [
     "TaskRebuildAction",
     "TaskSchedulableRebuildResult",
     "TaskSchedulingRebuildPolicy",
+    "build_hitl_metrics",
+    "PendingWaitGateAction",
+    "PendingWaitGateDecision",
+    "evaluate_pending_wait_gate",
     "SandboxRuntime",
 ]

@@ -190,9 +190,11 @@ class TaskStateControlMixin:
         self,
         task_id: str,
         condition: WaitCondition,
+        *,
+        allow_terminal: bool = False,
     ) -> RuntimeTaskState:
         state = self.inspect(task_id)
-        if state.status.terminal:
+        if state.status.terminal and not allow_terminal:
             return state
         transition = getattr(self, "_transition", None)
         if callable(transition):

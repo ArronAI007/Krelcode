@@ -17,6 +17,10 @@ class WakeInboxError(RuntimeError):
     pass
 
 
+class WakeInboxConflict(WakeInboxError):
+    """The same event id was reused with different content."""
+
+
 class LocalWakeInbox:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -26,6 +30,12 @@ class LocalWakeInbox:
 
     def enqueue(self, event: WakeEvent) -> WakeEvent:
         with self._lock:
+            existing = self._events.get(event.event_id)
+            if existing is not None:
+                if existing.content_digest != event.content_digest:
+                    raise WakeInboxConflict(
+                        f"WakeEvent id 冲突: {event.event_id}")
+                return existing
             self._events[event.event_id] = event
             self._save()
             return event
@@ -133,4 +143,4 @@ class LocalWakeInbox:
         os.replace(temporary, self.path)
 
 
-__all__ = ["LocalWakeInbox", "WakeInboxError"]
+__all__ = ["LocalWakeInbox", "WakeInboxConflict", "WakeInboxError"]

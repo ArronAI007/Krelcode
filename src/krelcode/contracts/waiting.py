@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 import uuid
+import hashlib
+import json
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
@@ -471,6 +473,8 @@ class WaitRecordStorePort(Protocol):
         session_id: str = "",
     ) -> tuple[WaitRecord, ...]: ...
 
+    def list_all(self) -> tuple[WaitRecord, ...]: ...
+
     def resolve(self, wait_id: str) -> WaitRecord | None: ...
 
     def expire(self, wait_id: str) -> WaitRecord | None: ...
@@ -536,6 +540,25 @@ class WakeEvent:
             "delivered_at": self.delivered_at,
             "metadata": dict(self.metadata),
         }
+
+    @property
+    def content_digest(self) -> str:
+        return hashlib.sha256(json.dumps(
+            {
+                "task_id": self.task_id,
+                "source": WakeSource(self.source).value,
+                "wait_id": self.wait_id,
+                "resume_token": self.resume_token,
+                "session_id": self.session_id,
+                "event_type": self.event_type,
+                "payload": dict(self.payload),
+                "metadata": dict(self.metadata),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")).hexdigest()
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object]) -> "WakeEvent":

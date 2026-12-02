@@ -75,12 +75,15 @@ from krelcode.contracts.workspace_storage import (
 from krelcode.contracts.waiting import (
     WaitExecutionHandlerPort,
     WaitExecutionPolicy,
+    WaitExecutionStrategy,
     WaitRecord,
     WaitRecordStorePort,
     WaitSuspendResult,
     WakeEvent,
     WakeInboxPort,
 )
+from krelcode.contracts.hitl_metrics import HITLMetricsSnapshot
+from krelcode.contracts.approval_wake import ApprovalWakePayload
 from krelcode.contracts.tool import SideEffectKind
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.turn.loop import AgentLoop
@@ -107,6 +110,7 @@ from krelcode.agent.turn.runtime_control_adapters import (
     build_runtime_control_ports,
 )
 from krelcode.agent.turn.wait_executor import WaitRecordExecutor
+from krelcode.runtime.execution.hitl_metrics import build_hitl_metrics
 from krelcode.agent.turn.wait_resume import ResumeProbe, WaitResumeVerifier
 
 
@@ -223,6 +227,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self._environment_leases: dict[str, EnvironmentLease] = {}
         self._suspended_environments: dict[str, EnvironmentLease] = {}
         self._environment_suspend_lock = asyncio.Lock()
+        self._hitl_failure_counts: dict[str, int] = {}
         self.resource_registry = (
             resource_registry or InlineRuntimeResourceRegistry())
         self.query_engine = QueryEngine(
@@ -277,6 +282,12 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.approval_resolver = approval_resolver
         self.approval_case_store = approval_case_store
         self.approval_consumption_store = approval_consumption_store
+        if self.task_runtime is not None:
+            setattr(
+                self.task_runtime,
+                "approval_case_store",
+                approval_case_store,
+            )
         self.task_session_bindings = task_session_bindings
         set_evidence_store = getattr(
             self._turn, "set_evidence_lifecycle_store", None)
@@ -642,6 +653,32 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             payload=payload or {},
         ))
 
+    async def submit_approval_wake(
+        self,
+        payload: ApprovalWakePayload,
+    ) -> WakeEvent:
+        if self.wake_inbox is None:
+            raise RuntimeError("Wake Inbox 未配置")
+        get_case = getattr(self.approval_case_store, "get", None)
+        case = get_case(payload.approval_case_id) if callable(get_case) else None
+        get_wait = getattr(self.wait_store, "get", None)
+        wait = get_wait(payload.wait_id) if callable(get_wait) else None
+        if case is None or wait is None:
+            raise ValueError("approval wake references unknown case or wait")
+        errors = payload.validate(case=case, wait=wait)
+        if errors:
+            raise ValueError("; ".join(errors))
+        return self.wake_inbox.enqueue(WakeEvent(
+            event_id=payload.event_id,
+            task_id=payload.task_id,
+            session_id=wait.session_id,
+            source="business_event",
+            wait_id=payload.wait_id,
+            resume_token=wait.resume_token,
+            event_type="approval",
+            payload=payload.to_mapping(),
+        ))
+
     async def resume_wait(self, record: WaitRecord) -> bool:
         if (
             self._query is None
@@ -679,6 +716,19 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         record: WaitRecord,
     ) -> bool:
         if self._query is None or self._query.task_id != record.task_id:
+            resume_runtime_wait = getattr(
+                self.task_runtime, "resume_waiting_task", None)
+            if callable(resume_runtime_wait):
+                resumed = bool(await resume_runtime_wait(
+                    record.task_id,
+                    event,
+                ))
+                if not resumed:
+                    self._record_hitl_failure(
+                        "approval_resume"
+                        if event.event_type == "approval"
+                        else "resume")
+                return resumed
             return False
         payload = dict(event.payload)
         if event.event_type == "approval":
@@ -711,6 +761,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self,
         record: WaitRecord,
     ) -> None:
+        self._record_hitl_failure("approval_resume")
         case_id = str(record.approval_case_id or "")
         if not case_id or self.approval_case_store is None:
             return
@@ -722,6 +773,49 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     def approval_metrics(self, *, now: float | None = None) -> object | None:
         metrics = getattr(self.approval_case_store, "metrics", None)
         return metrics(now=now) if callable(metrics) else None
+
+    def hitl_metrics(
+        self,
+        *,
+        workflow_total_seconds: float | None = None,
+        now: float | None = None,
+    ) -> HITLMetricsSnapshot:
+        list_waits = getattr(self.wait_store, "list_all", None)
+        wait_records = (
+            tuple(list_waits()) if callable(list_waits) else ())
+        list_cases = getattr(self.approval_case_store, "list_all", None)
+        approval_cases = (
+            tuple(list_cases()) if callable(list_cases) else ())
+        shell_jobs = _active_count(self.shell_jobs)
+        subagents = _active_count(self.subagents)
+        connections = (
+            sum(
+                1 for item in self.mcp_supervisor.status()
+                if item.get("alive")
+            )
+            if self.mcp_supervisor is not None else 0
+        )
+        return build_hitl_metrics(
+            wait_records=wait_records,
+            approval_cases=approval_cases,
+            failure_counts=self._hitl_failure_counts,
+            live_processes=shell_jobs,
+            live_environments=(
+                len(self._environment_leases)
+                + len(self._suspended_environments)
+            ),
+            live_connections=connections,
+            live_background_tasks=shell_jobs + subagents,
+            workflow_total_seconds=workflow_total_seconds,
+            now=now,
+        )
+
+    def _record_hitl_failure(self, kind: str) -> None:
+        key = str(kind or "").strip()
+        if not key:
+            return
+        self._hitl_failure_counts[key] = (
+            self._hitl_failure_counts.get(key, 0) + 1)
 
     def set_continuation(
         self,
@@ -803,6 +897,11 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                     self._query.task_id,
                     wait,
                 )
+                if (
+                    suspend_result.decision.allowed_to_suspend
+                    and not suspend_result.suspended
+                ):
+                    self._record_hitl_failure("suspend")
                 if callable(capture):
                     try:
                         continuation = capture(
@@ -866,10 +965,25 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                     wait_pending = find_pending(
                         task_id=self._query.task_id)
                 record = wait_pending[0] if wait_pending else None
-                await self._resume_environment_from_waiting(
-                    self._query.task_id,
-                    record,
-                )
+                try:
+                    await self._resume_environment_from_waiting(
+                        self._query.task_id,
+                        record,
+                    )
+                except Exception:
+                    strategy = (
+                        record.strategy if record is not None
+                        else WaitExecutionStrategy.RUNNING
+                    )
+                    self._record_hitl_failure(
+                        "restore"
+                        if WaitExecutionStrategy(strategy) in {
+                            WaitExecutionStrategy.DEEP_SUSPEND,
+                            WaitExecutionStrategy.WORKSPACE_ONLY,
+                        }
+                        else "resume"
+                    )
+                    raise
                 resolve_wait_record(self.wait_store, self._query.task_id)
                 self.task_runtime.record_resumed(self._query.task_id)
             return

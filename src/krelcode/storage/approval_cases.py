@@ -58,6 +58,12 @@ class LocalApprovalCaseStore:
     def get(self, case_id: str) -> ApprovalCase | None:
         return self._cases.get(str(case_id or ""))
 
+    def list_all(self) -> tuple[ApprovalCase, ...]:
+        return tuple(sorted(
+            self._cases.values(),
+            key=lambda item: item.created_at,
+        ))
+
     def find_pending(self) -> tuple[ApprovalCase, ...]:
         return tuple(sorted(
             (

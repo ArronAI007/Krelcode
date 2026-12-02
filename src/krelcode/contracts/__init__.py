@@ -434,6 +434,8 @@ from .approval_consumption import (
     ApprovalGrantConsumptionStatus,
     ApprovalGrantConsumptionStorePort,
 )
+from .approval_wake import ApprovalWakeDecision, ApprovalWakePayload
+from .hitl_metrics import HITLMetricsSnapshot
 from .policy_evaluation import (
     PolicyEvaluationStage,
     PolicyEvaluationStep,
@@ -1087,6 +1089,9 @@ __all__ = [
     "ApprovalConsumptionStoreError",
     "ApprovalGrantConsumption",
     "ApprovalGrantConsumptionStatus",
+    "ApprovalWakeDecision",
+    "ApprovalWakePayload",
+    "HITLMetricsSnapshot",
     "ApprovalGrantConsumptionStorePort",
     "PolicyEvaluationStage",
     "PolicyEvaluationStep",

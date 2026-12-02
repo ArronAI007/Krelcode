@@ -10,6 +10,7 @@ from ...contracts.task_lifecycle import TaskRecoveryCheck
 
 class TaskRebuildAction(str, Enum):
     SCHEDULED = "scheduled"
+    WAITING = "waiting"
     BLOCKED = "blocked"
     SKIPPED = "skipped"
 

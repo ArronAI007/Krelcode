@@ -324,6 +324,7 @@ TASK_STATUS_TRANSITIONS: Mapping[
     RuntimeTaskStatus.PAUSED: frozenset({
         RuntimeTaskStatus.QUEUED,
         RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.WAITING,
         RuntimeTaskStatus.WAITING_STORAGE,
         RuntimeTaskStatus.CANCELLING,
         RuntimeTaskStatus.INTERRUPTED,
@@ -346,6 +347,7 @@ TASK_STATUS_TRANSITIONS: Mapping[
     RuntimeTaskStatus.INTERRUPTED: frozenset({
         RuntimeTaskStatus.QUEUED,
         RuntimeTaskStatus.RUNNING,
+        RuntimeTaskStatus.WAITING,
         RuntimeTaskStatus.WAITING_STORAGE,
         RuntimeTaskStatus.CANCELLING,
         RuntimeTaskStatus.FAILED,

@@ -61,6 +61,13 @@ class LocalWaitRecordStore:
                 and (not session_id or item.session_id == session_id)
             ), key=lambda item: item.created_at))
 
+    def list_all(self) -> tuple[WaitRecord, ...]:
+        with self._lock:
+            return tuple(sorted(
+                self._records.values(),
+                key=lambda item: item.created_at,
+            ))
+
     def update(self, record: WaitRecord) -> WaitRecord:
         with self._lock:
             self._records[record.wait_id] = record

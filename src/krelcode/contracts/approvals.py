@@ -327,6 +327,10 @@ class ApprovalGrant:
     def expired(self) -> bool:
         return self.expires_at > 0 and time.time() >= self.expires_at
 
+    @property
+    def digest(self) -> str:
+        return canonical_approval_digest(self.to_dict())
+
     def to_dict(self) -> dict[str, object]:
         return {
             "grant_id": self.grant_id,
