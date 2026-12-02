@@ -32,6 +32,8 @@ from krelcode.contracts.runtime import (
     RuntimeTaskRuntimePort,
     RuntimeTaskState,
     RuntimeTaskStatus,
+    TaskPriority,
+    TaskSubmission,
     TaskRecoveryBundle,
     validate_task_status_transition,
 )
@@ -102,6 +104,11 @@ from krelcode.contracts.task_lifecycle import (
     TaskSideEffectRecord,
     TaskStatusTransition,
     classify_task_error,
+    evaluate_side_effect_replay,
+)
+from krelcode.contracts.task_notifications import (
+    TaskNotificationSinkPort,
+    TaskStateNotification,
 )
 from krelcode.contracts.waiting import WaitRecord
 from .task_state_store import (
@@ -123,6 +130,11 @@ from .task_commit_queue import (
 from .fair_scheduler import LocalFairTaskScheduler
 from .state_tiering import LocalStateTierManager
 from .task_events import LocalTaskEventJournal
+from .task_rebuild import (
+    TaskRebuildAction,
+    TaskSchedulableRebuildResult,
+    TaskSchedulingRebuildPolicy,
+)
 from .task_errors import (
     RuntimeCapacityExceeded,
     RuntimeSideEffectRecoveryRequired,
@@ -174,6 +186,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         checkpoint_policy: CheckpointPolicy | None = None,
         checkpoint_metrics_store: object | None = None,
         state_tier_manager: object | None = None,
+        notification_sink: TaskNotificationSinkPort | None = None,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds 必须大于 0")
@@ -218,6 +231,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.fence_store = fence_store
         self.authoritative_query = authoritative_query
         self.recovery_probe = recovery_probe
+        self.notification_sink = notification_sink
+        self.last_notification_error = ""
         self.capacity = capacity_controller or LocalCapacityController(
             CapacityLimits(
                 max_active_tasks=self.max_concurrency,
@@ -311,10 +326,13 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             ))
         queued = sum(
             1 for state in self._states.values()
+            if state.status is RuntimeTaskStatus.QUEUED
+        )
+        active = sum(
+            1 for state in self._states.values()
             if state.status in {
-                RuntimeTaskStatus.QUEUED,
-                RuntimeTaskStatus.RETRYING,
                 RuntimeTaskStatus.RUNNING,
+                RuntimeTaskStatus.RETRYING,
             }
         )
         if task.idempotency_key:
@@ -351,14 +369,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     return handle
             raise RuntimeTaskConflict(
                 f"task_id 已存在且 idempotency_key 不一致: {task_id}")
-        active = sum(
-            1 for state in self._states.values()
-            if state.status in {
-                RuntimeTaskStatus.RUNNING,
-                RuntimeTaskStatus.RETRYING,
-            }
-        )
         scheduling_class = self._scheduling_class(task)
+        queue_wait_p95_ms, queue_wait_p99_ms = (
+            self._fair_scheduler.wait_percentiles())
         decision = self.capacity.admit(
             task_id=task_id,
             tenant_id=task.identity.tenant_id,
@@ -367,6 +380,8 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             ready=0,
             submitted_at=submitted_at,
             scheduling_class=scheduling_class,
+            queue_wait_p95_ms=queue_wait_p95_ms,
+            queue_wait_p99_ms=queue_wait_p99_ms,
         )
         if not decision.allowed:
             raise RuntimeCapacityExceeded(decision)
@@ -417,6 +432,14 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if persisted:
             self._schedule(handle, task)
         return handle
+
+    def submit_submission(
+        self,
+        submission: TaskSubmission,
+        executor: RuntimeTaskExecutorPort,
+    ) -> RuntimeTaskHandle:
+        """Submit the explicit async API envelope while preserving one task."""
+        return self.submit(submission.to_runtime_task(), executor)
 
     async def recover(
         self,
@@ -544,6 +567,178 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             return None
         latest = max(interrupted, key=lambda item: item.updated_at)
         return await self.recover(latest.task_id, executor)
+
+    async def rebuild_schedulable_tasks(
+        self,
+        executors: Mapping[str, RuntimeTaskExecutorPort],
+        *,
+        policy: TaskSchedulingRebuildPolicy | None = None,
+    ) -> tuple[TaskSchedulableRebuildResult, ...]:
+        """Rebuild dispatch only from durable, verified task facts."""
+        resolved = policy or TaskSchedulingRebuildPolicy()
+        results: list[TaskSchedulableRebuildResult] = []
+        for task_id in sorted(self._task_specs):
+            task = self._task_specs.get(task_id)
+            state = self._states.get(task_id)
+            if task is None or state is None:
+                results.append(TaskSchedulableRebuildResult(
+                    task_id,
+                    TaskRebuildAction.BLOCKED,
+                    reason="task state missing during scheduler rebuild",
+                ))
+                continue
+            if state.status is not RuntimeTaskStatus.INTERRUPTED:
+                results.append(TaskSchedulableRebuildResult(
+                    task_id,
+                    TaskRebuildAction.SKIPPED,
+                    reason=f"state is not rebuildable: {state.status.value}",
+                ))
+                continue
+            existing = self._tasks.get(task_id)
+            if existing is not None and not existing.done():
+                results.append(TaskSchedulableRebuildResult(
+                    task_id,
+                    TaskRebuildAction.SKIPPED,
+                    reason="task is already scheduled",
+                ))
+                continue
+            checks: list[TaskRecoveryCheck] = []
+            business_ok = bool(task.business_task_id)
+            checks.append(TaskRecoveryCheck(
+                code="scheduler.business_task",
+                passed=business_ok or not resolved.require_business_task,
+                reason=(
+                    "" if business_ok or not resolved.require_business_task
+                    else "business task id is missing"
+                ),
+                evidence={"business_task_id": task.business_task_id},
+            ))
+            restart_ok = bool(task.resume_on_restart)
+            checks.append(TaskRecoveryCheck(
+                code="scheduler.restart_opt_in",
+                passed=restart_ok or not resolved.require_restart_opt_in,
+                reason=(
+                    ""
+                    if restart_ok or not resolved.require_restart_opt_in
+                    else "task did not opt in to automatic restart"
+                ),
+                evidence={"resume_on_restart": task.resume_on_restart},
+            ))
+            checkpoint_ok = bool(
+                state.checkpoint is not None
+                and state.checkpoint.task_id == task_id
+            )
+            checks.append(TaskRecoveryCheck(
+                code="scheduler.checkpoint",
+                passed=checkpoint_ok or not resolved.require_checkpoint,
+                reason=(
+                    "" if checkpoint_ok or not resolved.require_checkpoint
+                    else "task has no matching recovery checkpoint"
+                ),
+                evidence={
+                    "checkpoint_id": (
+                        state.checkpoint.checkpoint_id
+                        if state.checkpoint is not None else ""),
+                },
+            ))
+            fence_check = TaskRecoveryCheck(
+                code="scheduler.fence_reacquire",
+                passed=(
+                    self.fence_store is None
+                    or state.execution_epoch > 0
+                ),
+                reason=(
+                    ""
+                    if self.fence_store is None or state.execution_epoch > 0
+                    else "durable task has no execution epoch to hand off"
+                ),
+                evidence={
+                    "execution_epoch": state.execution_epoch,
+                    "action": "acquire_new_recovery_fence",
+                },
+            )
+            checks.append(fence_check)
+            replay = evaluate_side_effect_replay(state.side_effects)
+            unresolved_effects = tuple(
+                effect for effect in state.side_effects
+                if SideEffectStatus(effect.status) not in {
+                    SideEffectStatus.NOT_APPLIED,
+                    SideEffectStatus.COMPENSATED,
+                }
+            )
+            queryable = bool(
+                replay.allowed
+                or (
+                    self.authoritative_query is not None
+                    and unresolved_effects
+                    and all(
+                        effect.external_object_id
+                        and effect.authoritative_query
+                        for effect in unresolved_effects
+                    )
+                )
+            )
+            checks.append(TaskRecoveryCheck(
+                code="scheduler.side_effects",
+                passed=(
+                    queryable
+                    or not resolved.require_authoritative_side_effect_query
+                ),
+                reason=(
+                    ""
+                    if queryable
+                    or not resolved.require_authoritative_side_effect_query
+                    else replay.reason or "side effects cannot be reconciled"
+                ),
+                evidence={
+                    "effect_ids": [
+                        effect.effect_id for effect in unresolved_effects
+                    ],
+                },
+            ))
+            executor = executors.get(task_id)
+            checks.append(TaskRecoveryCheck(
+                code="scheduler.executor",
+                passed=executor is not None,
+                reason="" if executor is not None else "executor is missing",
+            ))
+            blocked = next(
+                (item for item in checks if not item.passed), None)
+            if blocked is not None or executor is None:
+                results.append(TaskSchedulableRebuildResult(
+                    task_id,
+                    TaskRebuildAction.BLOCKED,
+                    reason=(
+                        blocked.reason if blocked is not None
+                        else "executor is missing"),
+                    checks=tuple(checks),
+                ))
+                continue
+            try:
+                await self.recover(task_id, executor)
+            except RuntimeTaskRecoveryBlocked as exc:
+                results.append(TaskSchedulableRebuildResult(
+                    task_id,
+                    TaskRebuildAction.BLOCKED,
+                    reason=exc.decision.checks[0].reason
+                    if exc.decision.checks else "recovery blocked",
+                    checks=tuple((*checks, *exc.decision.checks)),
+                ))
+            except FenceConflictError as exc:
+                results.append(TaskSchedulableRebuildResult(
+                    task_id,
+                    TaskRebuildAction.BLOCKED,
+                    reason=str(exc),
+                    checks=tuple(checks),
+                ))
+            else:
+                results.append(TaskSchedulableRebuildResult(
+                    task_id,
+                    TaskRebuildAction.SCHEDULED,
+                    reason="recovery preflight passed",
+                    checks=tuple(checks),
+                ))
+        return tuple(results)
 
     async def recover_from_bundle(
         self,
@@ -1073,11 +1268,22 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         if existing is not None and not existing.done():
             return
         asyncio_task = asyncio.get_running_loop().create_task(
-            self._run_task(handle.task_id, task),
+            self._run_task_not_before(handle.task_id, task),
             name=f"krelcode-task-{handle.task_id}",
         )
         self._tasks[handle.task_id] = asyncio_task
         handle.set_task(asyncio_task)
+
+    async def _run_task_not_before(
+        self,
+        task_id: str,
+        task: RuntimeTask,
+    ) -> str:
+        if task.not_before is not None:
+            delay = task.not_before - time.time()
+            if delay > 0:
+                await asyncio.sleep(delay)
+        return await self._run_task(task_id, task)
 
     def _scheduling_class(self, task: RuntimeTask) -> TaskSchedulingClass:
         raw = str(task.metadata.get("scheduling_class") or "").strip()
@@ -1086,6 +1292,16 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 return TaskSchedulingClass(raw)
             except ValueError:
                 pass
+        priority = TaskPriority(task.priority)
+        if (
+            priority is not TaskPriority.NORMAL
+            or "task_submission" in task.metadata
+        ):
+            if priority in {TaskPriority.URGENT, TaskPriority.HIGH}:
+                return TaskSchedulingClass.INTERACTIVE
+            if priority is TaskPriority.LOW:
+                return TaskSchedulingClass.BACKGROUND
+            return TaskSchedulingClass.NORMAL
         if bool(task.metadata.get("interactive", False)):
             return TaskSchedulingClass.INTERACTIVE
         if task.parent_task_id:
@@ -1104,6 +1320,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 tenant_id=task.identity.tenant_id,
                 scheduling_class=self._scheduling_class(task),
                 attribution=task.attribution,
+                priority=task.priority,
             )
             acquired = True
             self.capacity.record_stage(
@@ -1277,6 +1494,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     tenant_id=task.identity.tenant_id,
                     scheduling_class=self._scheduling_class(task),
                     attribution=task.attribution,
+                    priority=task.priority,
                 )
             if self.is_done(task_id):
                 self._tasks.pop(task_id, None)
@@ -2664,13 +2882,39 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             event_digest=cursor.digest,
         )
         self._event_commits[task_id] = resolved_commit
-        self._states[task_id] = replace(
+        updated_state = replace(
             state,
             event_cursor=cursor,
             sequence=resulting_sequence,
             updated_at=time.time(),
         )
+        self._states[task_id] = updated_state
+        self._publish_task_notification(updated_state, event_type)
         return cursor
+
+    def _publish_task_notification(
+        self,
+        state: RuntimeTaskState,
+        event_type: str,
+    ) -> None:
+        sink = self.notification_sink
+        if sink is None:
+            return
+        try:
+            sink.publish(TaskStateNotification(
+                task_id=state.task_id,
+                state_sequence=state.sequence,
+                cursor=state.event_cursor,
+                status=state.status,
+                event_type=event_type,
+                wait_kind=state.wait_kind,
+                resume_token=state.resume_token,
+                worker_id=state.worker_id,
+                execution_epoch=state.execution_epoch,
+            ))
+        except Exception as exc:
+            self.last_notification_error = (
+                f"{type(exc).__name__}: {exc}")
 
     def _state_projection_patch(
         self,

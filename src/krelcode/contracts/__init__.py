@@ -20,6 +20,8 @@ from .attribution import (
     stable_project_id,
 )
 from .capacity import (
+    BackpressureMode,
+    BackpressureSnapshot,
     CapacityDecision,
     CapacityReasonCode,
     CapacityResourceSnapshot,
@@ -597,6 +599,7 @@ from .knowledge import (
     KnowledgeVersion,
 )
 from .runtime import (
+    AcceptanceContractReference,
     ArtifactIdentity,
     DurabilityProfile,
     HarnessTurnControlPort,
@@ -626,9 +629,22 @@ from .runtime import (
     RuntimeTaskState,
     RuntimeTaskStatus,
     RuntimeTaskTransitionError,
+    TaskPriority,
+    TaskSelectionConstraints,
+    TaskSubmission,
     TaskStatePartitionStorePort,
     TaskRecoveryBundle,
+    acceptance_contract_digest,
     validate_task_status_transition,
+)
+from .task_notifications import (
+    TaskExecutorObservationPort,
+    TaskNotificationPage,
+    TaskNotificationSinkPort,
+    TaskNotificationSourcePort,
+    TaskReconciliationAction,
+    TaskReconciliationResult,
+    TaskStateNotification,
 )
 from .state import (
     StateCheckpointBundle,
@@ -1219,6 +1235,18 @@ __all__ = [
     "RuntimeTaskState",
     "RuntimeTaskStatus",
     "RuntimeTaskTransitionError",
+    "AcceptanceContractReference",
+    "TaskPriority",
+    "TaskSelectionConstraints",
+    "TaskSubmission",
+    "TaskNotificationPage",
+    "TaskNotificationSinkPort",
+    "TaskNotificationSourcePort",
+    "TaskStateNotification",
+    "TaskExecutorObservationPort",
+    "TaskReconciliationAction",
+    "TaskReconciliationResult",
+    "acceptance_contract_digest",
     "TaskStatePartitionStorePort",
     "TaskRecoveryBundle",
     "TASK_STATUS_TRANSITIONS",
@@ -1550,6 +1578,8 @@ __all__ = [
     "ResourceRef",
     "RuntimeResponsibilityManifest",
     "TracePlaneContext",
+    "BackpressureMode",
+    "BackpressureSnapshot",
     "CapacityDecision",
     "CapacityReasonCode",
     "CapacityResourceSnapshot",

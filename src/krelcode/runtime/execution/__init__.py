@@ -19,6 +19,13 @@ from .partitioned_task_store import LocalPartitionedTaskStateStore
 from .task_commit_queue import LocalTaskCommitQueue
 from .fair_scheduler import LocalFairTaskScheduler
 from .task_errors import RuntimeCapacityExceeded
+from .task_notifications import LocalTaskNotificationHub
+from .task_reconciler import TaskSchedulingReconciler
+from .task_rebuild import (
+    TaskRebuildAction,
+    TaskSchedulableRebuildResult,
+    TaskSchedulingRebuildPolicy,
+)
 
 __all__ = [
     "ExecutionRuntimeRouter",
@@ -37,5 +44,10 @@ __all__ = [
     "LocalPartitionedTaskStateStore",
     "LocalTaskCommitQueue",
     "LocalFairTaskScheduler",
+    "LocalTaskNotificationHub",
+    "TaskSchedulingReconciler",
+    "TaskRebuildAction",
+    "TaskSchedulableRebuildResult",
+    "TaskSchedulingRebuildPolicy",
     "SandboxRuntime",
 ]

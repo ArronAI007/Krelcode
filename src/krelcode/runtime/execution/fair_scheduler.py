@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from ...contracts.capacity import TaskSchedulingClass
 from ...contracts.attribution import UsageAttribution
 from ...contracts.concurrency import FairnessMetrics
+from ...contracts.runtime import TaskPriority
 
 
 @dataclass
@@ -22,6 +23,7 @@ class _Waiter:
     future: asyncio.Future[None]
     attribution: UsageAttribution
     queued_at: float
+    priority: TaskPriority
 
 
 class LocalFairTaskScheduler:
@@ -31,6 +33,8 @@ class LocalFairTaskScheduler:
         max_active: int,
         max_active_per_tenant: int,
         background_reserved_slots: int = 1,
+        priority_aging_interval_seconds: float = 30.0,
+        max_priority_boost: int = 3,
     ) -> None:
         self.max_active = max(1, int(max_active))
         self.max_active_per_tenant = max(1, int(max_active_per_tenant))
@@ -49,6 +53,10 @@ class LocalFairTaskScheduler:
         self._queues: dict[str, deque[_Waiter]] = defaultdict(deque)
         self._sequence = itertools.count()
         self._last_served: dict[str, float] = {}
+        self._completion_times: deque[float] = deque(maxlen=4096)
+        self.priority_aging_interval_seconds = max(
+            0.001, float(priority_aging_interval_seconds))
+        self.max_priority_boost = max(0, int(max_priority_boost))
         self._condition = asyncio.Condition()
 
     async def acquire(
@@ -58,6 +66,7 @@ class LocalFairTaskScheduler:
         tenant_id: str,
         scheduling_class: TaskSchedulingClass | str,
         attribution: UsageAttribution | None = None,
+        priority: TaskPriority | str = TaskPriority.NORMAL,
     ) -> None:
         resolved = TaskSchedulingClass(scheduling_class)
         loop = asyncio.get_running_loop()
@@ -70,6 +79,7 @@ class LocalFairTaskScheduler:
             attribution=attribution or UsageAttribution(
                 tenant_id=tenant_id or "__default__"),
             queued_at=time.monotonic(),
+            priority=TaskPriority(priority),
         )
         async with self._condition:
             self._queues[waiter.tenant_id].append(waiter)
@@ -83,6 +93,7 @@ class LocalFairTaskScheduler:
         tenant_id: str,
         scheduling_class: TaskSchedulingClass | str,
         attribution: UsageAttribution | None = None,
+        priority: TaskPriority | str = TaskPriority.NORMAL,
     ) -> None:
         resolved = TaskSchedulingClass(scheduling_class)
         tenant = tenant_id or "__default__"
@@ -100,18 +111,38 @@ class LocalFairTaskScheduler:
                 attribution or UsageAttribution(
                     tenant_id=tenant_id or "__default__"))
             self._last_served[tenant] = time.monotonic()
+            self._completion_times.append(time.monotonic())
             self._dispatch()
             self._condition.notify_all()
 
     def snapshot(self) -> dict[str, float]:
+        queued = sum(len(queue) for queue in self._queues.values())
+        waits = self.wait_percentiles()
         return {
             "active": float(self._active),
             "max_active": float(self.max_active),
-            "queued": float(sum(
-                len(queue) for queue in self._queues.values())),
+            "queued": float(queued),
             "saturation": self._active / self.max_active,
             "active_background": float(self._active_background),
+            "queue_wait_p95_ms": waits[0],
+            "queue_wait_p99_ms": waits[1],
+            "completion_rate_per_second": self.completion_rate_per_second(),
         }
+
+    def wait_percentiles(self) -> tuple[float, float]:
+        samples = tuple(
+            sample
+            for values in self._wait_samples.values()
+            for sample in values
+        )
+        if not samples:
+            return 0.0, 0.0
+        return _percentile(samples, 0.95), _percentile(samples, 0.99)
+
+    def completion_rate_per_second(self, window_seconds: float = 60.0) -> float:
+        cutoff = time.monotonic() - max(1.0, float(window_seconds))
+        recent = [item for item in self._completion_times if item >= cutoff]
+        return len(recent) / max(1.0, float(window_seconds))
 
     def fairness_snapshot(self) -> tuple[FairnessMetrics, ...]:
         keys = set(self._active_by_dimension)
@@ -193,25 +224,72 @@ class LocalFairTaskScheduler:
         excluded_tenants: set[str] | None = None,
     ) -> tuple[str, _Waiter | None]:
         excluded = excluded_tenants or set()
+        now = time.monotonic()
+        self._prune_cancelled()
         candidates = [
-            tenant for tenant, queue in self._queues.items()
-            if tenant not in excluded
-            if any(not item.future.cancelled() for item in queue)
+            tenant for tenant in self._queues
+            if tenant not in excluded and self._queues[tenant]
         ]
         if not candidates:
             return "", None
-        candidates.sort(key=lambda tenant: (
-            self._last_served.get(tenant, 0.0),
-            tenant,
-        ))
-        tenant_id = candidates[0]
+        highest = max(
+            self._effective_priority(item, now)
+            for tenant in candidates
+            for item in self._queues[tenant]
+            if not item.future.cancelled()
+        )
+        candidates = [
+            tenant for tenant in candidates
+            if any(
+                not item.future.cancelled()
+                and self._effective_priority(item, now) == highest
+                for item in self._queues[tenant]
+            )
+        ]
+        tenant_id = min(
+            candidates,
+            key=lambda tenant: (
+                self._last_served.get(tenant, 0.0),
+                tenant,
+            ),
+        )
         queue = self._queues[tenant_id]
-        while queue and queue[0].future.cancelled():
-            queue.popleft()
         if not queue:
             self._queues.pop(tenant_id, None)
             return tenant_id, None
-        return tenant_id, queue.popleft()
+        waiter = min(
+            (
+                item for item in queue
+                if not item.future.cancelled()
+                and self._effective_priority(item, now) == highest
+            ),
+            key=lambda item: item.sequence,
+        )
+        queue.remove(waiter)
+        if not queue:
+            self._queues.pop(tenant_id, None)
+        return tenant_id, waiter
+
+    def _effective_priority(
+        self,
+        waiter: _Waiter,
+        now: float,
+    ) -> int:
+        waited = max(0.0, now - waiter.queued_at)
+        aging = int(waited / self.priority_aging_interval_seconds)
+        return waiter.priority.score + min(
+            self.max_priority_boost, aging)
+
+    def _prune_cancelled(self) -> None:
+        for tenant_id, queue in list(self._queues.items()):
+            active = deque(
+                item for item in queue
+                if not item.future.cancelled()
+            )
+            if active:
+                self._queues[tenant_id] = active
+            else:
+                self._queues.pop(tenant_id, None)
 
     def _has_non_background_waiter(
         self,

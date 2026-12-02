@@ -40,6 +40,53 @@ class TaskSchedulingClass(str, Enum):
     BACKGROUND = "background"
 
 
+class BackpressureMode(str, Enum):
+    NORMAL = "normal"
+    CONSTRAINED = "constrained"
+    SHED_LOW_PRIORITY = "shed_low_priority"
+
+
+@dataclass(frozen=True)
+class BackpressureSnapshot:
+    mode: BackpressureMode | str
+    queue_depth: int = 0
+    queue_wait_p95_ms: float = 0.0
+    queue_wait_p99_ms: float = 0.0
+    completion_rate_per_second: float = 0.0
+    reason: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode", BackpressureMode(self.mode))
+        object.__setattr__(
+            self, "queue_depth", max(0, int(self.queue_depth)))
+        object.__setattr__(
+            self,
+            "queue_wait_p95_ms",
+            max(0.0, float(self.queue_wait_p95_ms)),
+        )
+        object.__setattr__(
+            self,
+            "queue_wait_p99_ms",
+            max(0.0, float(self.queue_wait_p99_ms)),
+        )
+        object.__setattr__(
+            self,
+            "completion_rate_per_second",
+            max(0.0, float(self.completion_rate_per_second)),
+        )
+        object.__setattr__(self, "reason", str(self.reason or ""))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "mode": BackpressureMode(self.mode).value,
+            "queue_depth": self.queue_depth,
+            "queue_wait_p95_ms": self.queue_wait_p95_ms,
+            "queue_wait_p99_ms": self.queue_wait_p99_ms,
+            "completion_rate_per_second": self.completion_rate_per_second,
+            "reason": self.reason,
+        }
+
+
 @dataclass(frozen=True)
 class TaskReadyTimeline:
     task_id: str
@@ -131,6 +178,7 @@ class CapacityReasonCode(str, Enum):
     TENANT_QUOTA_EXHAUSTED = "tenant_quota_exhausted"
     STORAGE_PRESSURE = "storage_pressure"
     CONTROL_PLANE_PRESSURE = "control_plane_pressure"
+    BACKPRESSURE = "backpressure"
     DRAINING = "draining"
     CLOSED = "closed"
 
@@ -377,6 +425,7 @@ class CapacitySnapshot:
     fairness: tuple[FairnessMetrics, ...] = ()
     created_at: float = field(default_factory=time.time)
     metadata: Mapping[str, object] = field(default_factory=dict)
+    backpressure: BackpressureSnapshot | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -429,6 +478,12 @@ class CapacitySnapshot:
             )),
         )
         object.__setattr__(self, "fairness", tuple(self.fairness))
+        if (
+            self.backpressure is not None
+            and not isinstance(self.backpressure, BackpressureSnapshot)
+        ):
+            raise TypeError(
+                "CapacitySnapshot.backpressure 必须是 BackpressureSnapshot")
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
@@ -445,6 +500,9 @@ class CapacitySnapshot:
             "tenant_reservations": dict(self.tenant_reservations),
             "bottlenecks": list(self.bottlenecks),
             "fairness": [item.to_dict() for item in self.fairness],
+            "backpressure": (
+                self.backpressure.to_dict()
+                if self.backpressure is not None else None),
             "created_at": self.created_at,
             "metadata": dict(self.metadata),
         }
@@ -464,6 +522,8 @@ def _strings(value: object) -> tuple[str, ...]:
 
 
 __all__ = [
+    "BackpressureMode",
+    "BackpressureSnapshot",
     "CapacityDecision",
     "CapacityReasonCode",
     "CapacityResourceSnapshot",

@@ -22,6 +22,7 @@ from krelcode.contracts.environment import (
     EnvironmentInstance,
 )
 from krelcode.contracts.runtime import (
+    AcceptanceContractReference,
     HarnessReleaseIdentity,
     RuntimeCheckpointRef,
     RuntimeIdentity,
@@ -31,6 +32,8 @@ from krelcode.contracts.runtime import (
     RuntimeTask,
     RuntimeTaskState,
     RuntimeTaskStatus,
+    TaskPriority,
+    TaskSelectionConstraints,
 )
 from krelcode.contracts.task_lifecycle import (
     TaskCancelMode,
@@ -47,13 +50,14 @@ from krelcode.core.messages import ImageRef
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.durable_files import atomic_write_text
 
-RUNTIME_TASK_STATE_VERSION = 7
-IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 6
+RUNTIME_TASK_STATE_VERSION = 8
+IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 7
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
 OLDER_RUNTIME_TASK_STATE_VERSION = 2
-PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION = 5
-PREVIOUS_RUNTIME_TASK_STATE_VERSION = 4
-OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 3
+PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION = 6
+PREVIOUS_RUNTIME_TASK_STATE_VERSION = 5
+OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 4
+ANCIENT_RUNTIME_TASK_STATE_VERSION = 3
 
 FenceValidator = Callable[[str, int, str], tuple[bool, str]]
 
@@ -169,6 +173,7 @@ def load_runtime_task_records(
         PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION,
         IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION,
+        ANCIENT_RUNTIME_TASK_STATE_VERSION,
         RUNTIME_TASK_STATE_VERSION,
     }:
         raise RuntimeStateStoreCorrupted(
@@ -302,6 +307,14 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
         "capability_grant": (
             task.capability_grant.to_dict()
             if task.capability_grant is not None else None),
+        "display_name": task.display_name,
+        "not_before": task.not_before,
+        "priority": TaskPriority(task.priority).value,
+        "selection": task.selection.to_dict(),
+        "acceptance_ref": (
+            task.acceptance_ref.to_dict()
+            if task.acceptance_ref is not None else None),
+        "resume_on_restart": task.resume_on_restart,
     }
 
 
@@ -415,6 +428,17 @@ def task_from_mapping(raw: object) -> RuntimeTask:
             raw.get("execution_topology")),
         capability_grant=_grant_from_mapping(
             raw.get("capability_grant")),
+        display_name=str(raw.get("display_name") or ""),
+        not_before=_optional_float(raw.get("not_before")),
+        priority=str(raw.get("priority") or "normal"),
+        selection=TaskSelectionConstraints.from_mapping(
+            raw.get("selection")),
+        acceptance_ref=(
+            AcceptanceContractReference.from_mapping(
+                raw.get("acceptance_ref"))
+            if isinstance(raw.get("acceptance_ref"), Mapping) else None
+        ),
+        resume_on_restart=bool(raw.get("resume_on_restart", False)),
     )
 
 
@@ -889,6 +913,7 @@ __all__ = [
     "IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "OLDER_RUNTIME_TASK_STATE_VERSION",
     "OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION",
+    "ANCIENT_RUNTIME_TASK_STATE_VERSION",
     "PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION",
     "PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "RUNTIME_TASK_STATE_VERSION",

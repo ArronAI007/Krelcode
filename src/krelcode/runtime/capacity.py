@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -12,6 +13,8 @@ from ..contracts.capacity import (
     CapacityReasonCode,
     CapacityResourceSnapshot,
     CapacitySnapshot,
+    BackpressureMode,
+    BackpressureSnapshot,
     PrewarmPoolSpec,
     TaskReadyStage,
     TaskReadyTimeline,
@@ -33,6 +36,12 @@ class CapacityLimits:
     max_queued_per_tenant: int = 32
     storage_pressure: float = 0.0
     control_plane_pressure: float = 0.0
+    backpressure_queue_ratio: float = 0.8
+    shed_low_priority_queue_ratio: float = 0.95
+    backpressure_wait_p95_ms: int = 5_000
+    backpressure_wait_p99_ms: int = 15_000
+    minimum_completion_rate_per_second: float = 0.02
+    completion_rate_window_seconds: float = 60.0
 
     def __post_init__(self) -> None:
         for name in (
@@ -50,6 +59,31 @@ class CapacityLimits:
                 name,
                 min(1.0, max(0.0, float(getattr(self, name)))),
             )
+        for name in (
+            "backpressure_queue_ratio",
+            "shed_low_priority_queue_ratio",
+        ):
+            object.__setattr__(
+                self,
+                name,
+                min(1.0, max(0.0, float(getattr(self, name)))),
+            )
+        for name in (
+            "backpressure_wait_p95_ms",
+            "backpressure_wait_p99_ms",
+        ):
+            object.__setattr__(
+                self, name, max(0, int(getattr(self, name))))
+        object.__setattr__(
+            self,
+            "minimum_completion_rate_per_second",
+            max(0.0, float(self.minimum_completion_rate_per_second)),
+        )
+        object.__setattr__(
+            self,
+            "completion_rate_window_seconds",
+            max(1.0, float(self.completion_rate_window_seconds)),
+        )
 
 
 class LocalCapacityController:
@@ -70,6 +104,7 @@ class LocalCapacityController:
         self._cold_start_samples: list[int] = []
         self._last_rejection: CapacityDecision | None = None
         self._storage_pressure = self.limits.storage_pressure
+        self._completion_times: deque[float] = deque(maxlen=4096)
 
     @property
     def drain_state(self) -> str:
@@ -107,6 +142,8 @@ class LocalCapacityController:
         submitted_at: float | None = None,
         scheduling_class: TaskSchedulingClass | str = (
             TaskSchedulingClass.NORMAL),
+        queue_wait_p95_ms: float = 0.0,
+        queue_wait_p99_ms: float = 0.0,
     ) -> CapacityDecision:
         with self._lock:
             if self._drain_state == "draining":
@@ -165,6 +202,25 @@ class LocalCapacityController:
                     tenant_quota_remaining,
                 )
             resolved_class = TaskSchedulingClass(scheduling_class)
+            backpressure = self.backpressure_snapshot(
+                task_queued=queued,
+                queue_wait_p95_ms=queue_wait_p95_ms,
+                queue_wait_p99_ms=queue_wait_p99_ms,
+            )
+            if (
+                backpressure.mode is BackpressureMode.SHED_LOW_PRIORITY
+                and resolved_class is TaskSchedulingClass.BACKGROUND
+            ):
+                return self._reject(
+                    task_id,
+                    tenant_id,
+                    CapacityReasonCode.BACKPRESSURE,
+                    "backpressure",
+                    active,
+                    queued,
+                    ready,
+                    tenant_quota_remaining,
+                )
             tenant_load = self._tenant_active.get(tenant_id, 0)
             tenant_limit = (
                 self.limits.max_active_per_tenant
@@ -224,7 +280,10 @@ class LocalCapacityController:
                 ready=ready,
                 tenant_quota_remaining=tenant_quota_remaining,
                 limiting_resource="",
-                metadata={"scheduling_class": resolved_class.value},
+                metadata={
+                    "scheduling_class": resolved_class.value,
+                    "backpressure": backpressure.to_dict(),
+                },
             )
 
     def record_stage(
@@ -268,6 +327,7 @@ class LocalCapacityController:
                 if timeline.cold_start_ms:
                     self._cold_start_samples.append(timeline.cold_start_ms)
             self._completed += 1
+            self._completion_times.append(time.time())
             if tenant_id:
                 active = self._tenant_active.get(tenant_id, 0)
                 if active <= 1:
@@ -316,6 +376,9 @@ class LocalCapacityController:
                 "ttfu_p95_ms": float(self.p95(self._ttfu_samples)),
                 "queue_wait_p50_ms": float(self.p50(self._queue_samples)),
                 "queue_wait_p95_ms": float(self.p95(self._queue_samples)),
+                "queue_wait_p99_ms": float(self.p99(self._queue_samples)),
+                "completion_rate_per_second": (
+                    self.completion_rate_per_second()),
                 "cold_start_p95_ms": float(
                     self.p95(self._cold_start_samples)),
                 **dict(env_metrics or {}),
@@ -371,7 +434,81 @@ class LocalCapacityController:
                 per_template_ready=dict(per_template_ready or {}),
                 tenant_reservations=dict(self._tenant_active),
                 fairness=tuple(fairness),
+                backpressure=self.backpressure_snapshot(
+                    task_queued=task_queued,
+                    queue_wait_p95_ms=float(
+                        self.p95(self._queue_samples)),
+                    queue_wait_p99_ms=float(
+                        self.p99(self._queue_samples)),
+                ),
                 bottlenecks=bottlenecks,
+            )
+
+    def completion_rate_per_second(self) -> float:
+        with self._lock:
+            cutoff = time.time() - self.limits.completion_rate_window_seconds
+            recent = [
+                item for item in self._completion_times if item >= cutoff
+            ]
+            return len(recent) / (
+                self.limits.completion_rate_window_seconds)
+
+    def backpressure_snapshot(
+        self,
+        *,
+        task_queued: int,
+        queue_wait_p95_ms: float,
+        queue_wait_p99_ms: float,
+    ) -> BackpressureSnapshot:
+        with self._lock:
+            queue_depth = max(0, int(task_queued))
+            limit = max(1, self.limits.max_queued_tasks)
+            queue_ratio = min(1.0, queue_depth / limit)
+            completion_rate = self.completion_rate_per_second()
+            stalled = (
+                queue_depth > 0
+                and self._completed > 0
+                and completion_rate
+                < self.limits.minimum_completion_rate_per_second
+            )
+            if (
+                queue_ratio >= self.limits.shed_low_priority_queue_ratio
+                and (
+                    queue_wait_p99_ms
+                    >= self.limits.backpressure_wait_p99_ms
+                    or stalled
+                )
+            ):
+                return BackpressureSnapshot(
+                    mode=BackpressureMode.SHED_LOW_PRIORITY,
+                    queue_depth=queue_depth,
+                    queue_wait_p95_ms=queue_wait_p95_ms,
+                    queue_wait_p99_ms=queue_wait_p99_ms,
+                    completion_rate_per_second=completion_rate,
+                    reason="queue and completion pressure require low-priority shedding",
+                )
+            if (
+                queue_ratio >= self.limits.backpressure_queue_ratio
+                or queue_wait_p95_ms
+                >= self.limits.backpressure_wait_p95_ms
+                or queue_wait_p99_ms
+                >= self.limits.backpressure_wait_p99_ms
+                or stalled
+            ):
+                return BackpressureSnapshot(
+                    mode=BackpressureMode.CONSTRAINED,
+                    queue_depth=queue_depth,
+                    queue_wait_p95_ms=queue_wait_p95_ms,
+                    queue_wait_p99_ms=queue_wait_p99_ms,
+                    completion_rate_per_second=completion_rate,
+                    reason="queue depth, wait latency or completion rate is constrained",
+                )
+            return BackpressureSnapshot(
+                mode=BackpressureMode.NORMAL,
+                queue_depth=queue_depth,
+                queue_wait_p95_ms=queue_wait_p95_ms,
+                queue_wait_p99_ms=queue_wait_p99_ms,
+                completion_rate_per_second=completion_rate,
             )
 
     def _reject(
@@ -418,6 +555,17 @@ class LocalCapacityController:
         index = min(
             len(ordered) - 1,
             max(0, int(round((len(ordered) - 1) * 0.95))),
+        )
+        return ordered[index]
+
+    @staticmethod
+    def p99(values: Sequence[int]) -> int:
+        if not values:
+            return 0
+        ordered = sorted(values)
+        index = min(
+            len(ordered) - 1,
+            max(0, int(round((len(ordered) - 1) * 0.99))),
         )
         return ordered[index]
 

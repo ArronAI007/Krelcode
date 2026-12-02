@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field as dataclass_field
+from dataclasses import dataclass, field as dataclass_field, replace
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -114,6 +114,163 @@ class RuntimeTaskStatus(str, Enum):
             RuntimeTaskStatus.TIMED_OUT,
             RuntimeTaskStatus.INTERRUPTED,
         }
+
+
+class TaskPriority(str, Enum):
+    """Business-facing priority tier independent from Runtime status."""
+
+    LOW = "low"
+    NORMAL = "normal"
+    HIGH = "high"
+    URGENT = "urgent"
+
+    @property
+    def score(self) -> int:
+        return {
+            TaskPriority.LOW: 0,
+            TaskPriority.NORMAL: 1,
+            TaskPriority.HIGH: 2,
+            TaskPriority.URGENT: 3,
+        }[self]
+
+
+@dataclass(frozen=True)
+class TaskSelectionConstraints:
+    """Declarative Agent/Runtime conditions attached to an async submission."""
+
+    route_key: str = ""
+    agent_definition: str = ""
+    capability_tags: tuple[str, ...] = ()
+    version_range: str = ""
+    environment_requirements: tuple[str, ...] = ()
+    workspace_id: str = ""
+    runtime_release_id: str = ""
+    runtime_release_hash: str = ""
+    metadata: Mapping[str, object] = dataclass_field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "route_key", "agent_definition", "version_range",
+            "workspace_id", "runtime_release_id", "runtime_release_hash",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        for name in ("capability_tags", "environment_requirements"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip().casefold()
+                    for item in getattr(self, name)
+                    if str(item).strip()
+                )),
+            )
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "route_key": self.route_key,
+            "agent_definition": self.agent_definition,
+            "capability_tags": list(self.capability_tags),
+            "version_range": self.version_range,
+            "environment_requirements": list(
+                self.environment_requirements),
+            "workspace_id": self.workspace_id,
+            "runtime_release_id": self.runtime_release_id,
+            "runtime_release_hash": self.runtime_release_hash,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_mapping(
+        cls,
+        raw: object,
+    ) -> "TaskSelectionConstraints":
+        value = raw if isinstance(raw, Mapping) else {}
+        return cls(
+            route_key=str(value.get("route_key") or ""),
+            agent_definition=str(value.get("agent_definition") or ""),
+            capability_tags=_runtime_string_tuple(
+                value.get("capability_tags")),
+            version_range=str(value.get("version_range") or ""),
+            environment_requirements=_runtime_string_tuple(
+                value.get("environment_requirements")),
+            workspace_id=str(value.get("workspace_id") or ""),
+            runtime_release_id=str(
+                value.get("runtime_release_id") or ""),
+            runtime_release_hash=str(
+                value.get("runtime_release_hash") or ""),
+            metadata=_runtime_mapping(value.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class AcceptanceContractReference:
+    """Reference to the existing ApplicationRequest acceptance contract."""
+
+    contract_id: str
+    version: str = ""
+    digest: str = ""
+
+    def __post_init__(self) -> None:
+        for name in ("contract_id", "version", "digest"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.contract_id:
+            raise ValueError(
+                "AcceptanceContractReference.contract_id 不能为空")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "contract_id": self.contract_id,
+            "version": self.version,
+            "digest": self.digest,
+        }
+
+    @classmethod
+    def from_mapping(
+        cls,
+        raw: object,
+    ) -> "AcceptanceContractReference":
+        value = raw if isinstance(raw, Mapping) else {}
+        return cls(
+            contract_id=str(value.get("contract_id") or ""),
+            version=str(value.get("version") or ""),
+            digest=str(value.get("digest") or ""),
+        )
+
+
+def acceptance_contract_digest(acceptance: object) -> str:
+    to_dict = getattr(acceptance, "to_dict", None)
+    payload = to_dict() if callable(to_dict) else {}
+    return hashlib.sha256(json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")).hexdigest()
+
+
+def _runtime_string_tuple(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        values: Sequence[object] = (value,)
+    elif isinstance(value, Sequence) and not isinstance(
+        value, (str, bytes, bytearray)
+    ):
+        values = value
+    else:
+        values = ()
+    return tuple(dict.fromkeys(
+        str(item).strip()
+        for item in values
+        if str(item).strip()
+    ))
+
+
+def _runtime_mapping(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 class DurabilityProfile(str, Enum):
@@ -676,6 +833,13 @@ class RuntimeTask:
     responsibility_manifest: Optional[RuntimeResponsibilityManifest] = None
     execution_topology: Optional[ExecutionTopology] = None
     capability_grant: Optional[TaskCapabilityGrant] = None
+    display_name: str = ""
+    not_before: Optional[float] = None
+    priority: TaskPriority | str = TaskPriority.NORMAL
+    selection: TaskSelectionConstraints = dataclass_field(
+        default_factory=TaskSelectionConstraints)
+    acceptance_ref: Optional[AcceptanceContractReference] = None
+    resume_on_restart: bool = False
 
     def __post_init__(self) -> None:
         for name in (
@@ -729,6 +893,62 @@ class RuntimeTask:
         )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self,
+            "display_name",
+            str(
+                self.display_name
+                or self.metadata.get("display_name")
+                or self.metadata.get("task_name")
+                or ""
+            ).strip(),
+        )
+        object.__setattr__(
+            self,
+            "priority",
+            TaskPriority(
+                self.priority
+                or self.metadata.get("priority")
+                or TaskPriority.NORMAL
+            ),
+        )
+        selection = self.selection
+        if not isinstance(selection, TaskSelectionConstraints):
+            selection = TaskSelectionConstraints.from_mapping(selection)
+        object.__setattr__(self, "selection", selection)
+        not_before = (
+            self.not_before
+            if self.not_before is not None
+            else self.metadata.get("not_before")
+        )
+        try:
+            object.__setattr__(
+                self,
+                "not_before",
+                max(0.0, float(str(not_before)))
+                if not_before is not None else None,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("RuntimeTask.not_before 必须是时间戳") from exc
+        if (
+            self.acceptance_ref is not None
+            and not isinstance(
+                self.acceptance_ref, AcceptanceContractReference)
+        ):
+            object.__setattr__(
+                self,
+                "acceptance_ref",
+                AcceptanceContractReference.from_mapping(
+                    self.acceptance_ref),
+            )
+        object.__setattr__(
+            self,
+            "resume_on_restart",
+            bool(
+                self.resume_on_restart
+                or self.metadata.get("resume_on_restart") is True
+            ),
+        )
         workspace_id = (
             self.workspace_id
             or str(self.metadata.get("workspace_id") or "")
@@ -890,6 +1110,118 @@ class RuntimeTask:
         return self.agent_contract
 
 
+@dataclass(frozen=True)
+class TaskSubmission:
+    """Async API envelope around a RuntimeTask.
+
+    The execution payload remains RuntimeTask.application. ``acceptance_ref``
+    identifies that existing AcceptanceContract and never duplicates criteria.
+    """
+
+    name: str
+    task: RuntimeTask
+    acceptance_ref: AcceptanceContractReference
+    not_before: Optional[float] = None
+    priority: TaskPriority | str = TaskPriority.NORMAL
+    selection: TaskSelectionConstraints = dataclass_field(
+        default_factory=TaskSelectionConstraints)
+    session_id: str = ""
+    resume_on_restart: bool = False
+    metadata: Mapping[str, object] = dataclass_field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        name = " ".join(str(self.name or "").split())
+        if not name:
+            raise ValueError("TaskSubmission.name 不能为空")
+        object.__setattr__(self, "name", name)
+        if not isinstance(self.task, RuntimeTask):
+            raise TypeError("TaskSubmission.task 必须是 RuntimeTask")
+        if not isinstance(
+            self.acceptance_ref, AcceptanceContractReference):
+            raise TypeError(
+                "TaskSubmission.acceptance_ref 必须是 "
+                "AcceptanceContractReference")
+        object.__setattr__(self, "priority", TaskPriority(self.priority))
+        selection = self.selection
+        if not isinstance(selection, TaskSelectionConstraints):
+            selection = TaskSelectionConstraints.from_mapping(selection)
+        object.__setattr__(self, "selection", selection)
+        object.__setattr__(
+            self, "session_id", str(self.session_id or "").strip())
+        object.__setattr__(
+            self, "resume_on_restart", bool(self.resume_on_restart))
+        if self.not_before is not None:
+            object.__setattr__(
+                self, "not_before", max(0.0, float(self.not_before)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+        expected_digest = acceptance_contract_digest(
+            self.task.application.acceptance)
+        if (
+            self.acceptance_ref.digest
+            and self.acceptance_ref.digest != expected_digest
+        ):
+            raise ValueError(
+                "TaskSubmission.acceptance_ref digest 与 "
+                "RuntimeTask.application.acceptance 不一致")
+
+    def to_runtime_task(self) -> RuntimeTask:
+        if (
+            self.session_id
+            and self.task.origin_session_id
+            and self.session_id != self.task.origin_session_id
+        ):
+            raise ValueError(
+                "TaskSubmission.session_id 与 RuntimeTask.origin_session_id "
+                "不一致")
+        if (
+            self.task.not_before is not None
+            and self.not_before is not None
+            and self.task.not_before != self.not_before
+        ):
+            raise ValueError(
+                "TaskSubmission.not_before 与 RuntimeTask.not_before 不一致")
+        return replace(
+            self.task,
+            display_name=self.name,
+            not_before=(
+                self.not_before
+                if self.not_before is not None
+                else self.task.not_before),
+            priority=self.priority,
+            selection=self.selection,
+            acceptance_ref=self.acceptance_ref,
+            resume_on_restart=self.resume_on_restart,
+            origin_session_id=(
+                self.session_id or self.task.origin_session_id),
+            metadata={
+                **dict(self.task.metadata),
+                "task_submission": self.to_dict(),
+            },
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "task_id": self.task.task_id,
+            "task": {
+                "turn_id": self.task.turn_id,
+                "task_id": self.task.task_id,
+                "business_task_id": self.task.business_task_id,
+                "runtime_execution_id": self.task.runtime_execution_id,
+                "origin_session_id": self.task.origin_session_id,
+                "idempotency_key": self.task.idempotency_key,
+            },
+            "acceptance_ref": self.acceptance_ref.to_dict(),
+            "not_before": self.not_before,
+            "priority": TaskPriority(self.priority).value,
+            "selection": self.selection.to_dict(),
+            "session_id": self.session_id,
+            "resume_on_restart": self.resume_on_restart,
+            "metadata": dict(self.metadata),
+        }
+
+
 class RuntimeTaskHandle(Protocol):
     """Control surface returned by a runtime after task submission."""
 
@@ -945,6 +1277,12 @@ class RuntimeTaskRuntimePort(Protocol):
     def submit(
         self,
         task: RuntimeTask,
+        executor: RuntimeTaskExecutorPort,
+    ) -> RuntimeTaskHandle: ...
+
+    def submit_submission(
+        self,
+        submission: "TaskSubmission",
         executor: RuntimeTaskExecutorPort,
     ) -> RuntimeTaskHandle: ...
 
@@ -1398,6 +1736,7 @@ class ArtifactIdentity:
 
 
 __all__ = [
+    "AcceptanceContractReference",
     "ArtifactIdentity",
     "HarnessReleaseIdentity",
     "HarnessTurnControlPort",
@@ -1427,7 +1766,11 @@ __all__ = [
     "RuntimeTaskState",
     "RuntimeTaskStatus",
     "RuntimeTaskTransitionError",
+    "TaskPriority",
+    "TaskSelectionConstraints",
+    "TaskSubmission",
     "TaskStatePartitionStorePort",
     "TaskRecoveryBundle",
     "validate_task_status_transition",
+    "acceptance_contract_digest",
 ]
