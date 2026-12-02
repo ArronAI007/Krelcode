@@ -125,6 +125,23 @@ A retry never overwrites an earlier Run. An active Run that is reassigned,
 blocked and recovered, or invalidated by a revision becomes `superseded`; a
 completed or failed Run remains historical evidence.
 
+### Member-scoped context
+
+Team tasks carry a `TeamContextView` in application metadata. The view is built
+from Team State for one member and one WorkItem and contains only:
+
+- shared objective, constraints and acceptance criteria;
+- the assigned WorkItem, current Run and membership revision;
+- direct dependency results;
+- current typed input/output Artifact bindings;
+- open blockers and the latest incoming typed Handoff.
+
+`TeamContextSource` renders this bounded projection through the normal
+`ContextSource -> ContextAssembler -> ContextManifest` path. Full message
+history, unrelated WorkItems, historical Runs and superseded Artifact bindings
+are listed as omissions rather than copied into the prompt. The view is
+contextual coordination state, not a new system-prompt authority.
+
 Reassignment:
 
 - checks the target member's role and capabilities;
@@ -132,6 +149,14 @@ Reassignment:
 - records a durable `TeamHandoff` with known state, artifacts and checkpoint;
 - changes owner and returns the item to `ready`;
 - queues a Handoff team message.
+
+`TeamHandoff` is a typed continuation package. Besides the compatibility
+`known_state` mapping it records confirmed facts, assumptions, decisions,
+completed work, blockers and prior attempts through `DelegationKnownContext`.
+It also binds the source Run, current input/output Artifact bindings, open
+blocker IDs, accepted review IDs and Plan/Requirement revisions. Reassignment
+therefore carries current artifacts rather than the WorkItem's historical
+Artifact projection.
 
 The historical handoff chain remains in Team State.
 
@@ -221,6 +246,11 @@ Escalation and Result messages have stable deduplication keys.
 `deliver_pending()` passes pending messages to a caller-supplied
 `TeamMessageTransportPort`, then marks successful deliveries.
 
+Messages carry `state_ref`, current `artifact_refs` and `revision_ids`.
+Assignment, Handoff, Conflict and Escalation payloads contain event identifiers
+and bounded event details, not a copy of mutable WorkItem state. A recipient
+reads Team State and referenced Artifacts after receiving the notification.
+
 The transport can be backed by the existing A2A/remote-agent gateway, a local
 process bridge or another connector. Team Store remains authoritative for
 message history and retry state; the transport does not own team membership or
@@ -241,6 +271,15 @@ the deliverable identity.
 A local path outside the allowed roots is rejected. Empty personal Tool
 allowlists are rejected by the personal workspace adapter. Workspace identity
 does not replace Sandbox, Environment Contract or credential scoping.
+
+### Team-bound Memory
+
+`TeamContextView` narrows the existing `MemoryAccessGrant` with the current
+Team and WorkItem. Memory tagged for another Team or WorkItem is filtered from
+index/search results, while project-wide memory without a Team tag remains
+available. This reuses the existing Memory revision, validation, expiry,
+rejection and revalidation lifecycle rather than introducing a team-specific
+memory database.
 
 ## Boundaries
 

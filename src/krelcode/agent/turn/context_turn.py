@@ -24,6 +24,7 @@ from krelcode.core.events import (
 from krelcode.agent.turn.context_memory_events import emit_memory_loaded, runtime_memory_access
 from krelcode.agent.turn.context_turn_request import ContextTurnRequest
 from krelcode.core.messages import Message, sanitize_history
+from krelcode.contracts.memory_governance import scope_memory_access_to_team
 from krelcode.llm.base import PreparedLLMRequest, ToolSpec, supports_keyword_argument
 from krelcode.agent.context.attachments import (
     ContextAttachment,
@@ -43,7 +44,10 @@ from krelcode.agent.context.workspace import WorkspaceContext, build_workspace_c
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
 from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
 from krelcode.agent.context.context_source import ContextAssembly, ContextRequest, MemoryContextSource
-from krelcode.agent.context.context_request import resolve_runtime_identity
+from krelcode.agent.context.context_request import (
+    resolve_runtime_identity,
+    resolve_team_context,
+)
 from krelcode.agent.context.context_turn_observability import (
     dropped_context_items,
     knowledge_selection,
@@ -551,6 +555,14 @@ class ContextTurnCoordinator:
         )
         resolved_principal = resolve_runtime_identity(
             deps.tool_context.principal)
+        team_context = resolve_team_context(host.application_request)
+        memory_access = runtime_memory_access(deps.tool_context.runtime)
+        if team_context is not None:
+            memory_access = scope_memory_access_to_team(
+                memory_access,
+                team_id=team_context.team_id,
+                work_item_id=team_context.work_item_id,
+            )
         context_request = ContextRequest(
             turn_id=host._current_turn_id,
             step=step,
@@ -572,7 +584,8 @@ class ContextTurnCoordinator:
             project_id=str(deps.workspace_root),
             session_id=deps.tool_context.runtime.session_id or "",
             task_id=deps.tool_context.runtime.turn_id or "",
-            memory_access=runtime_memory_access(deps.tool_context.runtime),
+            memory_access=memory_access,
+            team_context=team_context,
         )
         reminder_selection = self.select_turn_reminders()
         prompt_plan = await deps.prompt_assembler.assemble(

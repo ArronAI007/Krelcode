@@ -1055,10 +1055,10 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             and (
                 memory_access is None
                 or memory_access.allows(
-                    memory_id=entry.id,
-                    scope=entry.scope_value,
+                    memory_id=entry.id, scope=entry.scope_value,
                     memory_type=entry.memory_type_value,
                     sensitivity=entry.sensitivity_value,
+                    metadata=entry.metadata,
                 )
             )
         )

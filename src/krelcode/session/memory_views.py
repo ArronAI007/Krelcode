@@ -58,6 +58,7 @@ class MemoryStoreViewMixin(MemoryStoreBase):
                     scope=entry.scope_value,
                     memory_type=entry.memory_type_value,
                     sensitivity=entry.sensitivity_value,
+                    metadata=entry.metadata,
                 )
             )
         ]

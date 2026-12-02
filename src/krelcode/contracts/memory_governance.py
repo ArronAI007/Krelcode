@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
@@ -47,6 +47,8 @@ class MemoryAccessGrant:
     memory_types: tuple[str, ...] = ()
     sensitivities: tuple[str, ...] = ()
     memory_ids: tuple[str, ...] = ()
+    team_ids: tuple[str, ...] = ()
+    work_item_ids: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -57,6 +59,7 @@ class MemoryAccessGrant:
         )
         for name in (
             "scopes", "memory_types", "sensitivities", "memory_ids",
+            "team_ids", "work_item_ids",
         ):
             object.__setattr__(
                 self, name, _strings(getattr(self, name)))
@@ -82,8 +85,27 @@ class MemoryAccessGrant:
         scope: str,
         memory_type: str,
         sensitivity: str,
+        metadata: Mapping[str, object] | None = None,
     ) -> bool:
         if not self.read:
+            return False
+        values = metadata if isinstance(metadata, Mapping) else {}
+        memory_team_ids = _strings(
+            values.get("team_ids") or values.get("team_id"))
+        memory_work_item_ids = _strings(
+            values.get("work_item_ids") or values.get("work_item_id"))
+        if (
+            memory_team_ids
+            and self.team_ids
+            and not set(memory_team_ids).intersection(self.team_ids)
+        ):
+            return False
+        if (
+            memory_work_item_ids
+            and self.work_item_ids
+            and not set(memory_work_item_ids).intersection(
+                self.work_item_ids)
+        ):
             return False
         if self.allow_all:
             return True
@@ -92,6 +114,8 @@ class MemoryAccessGrant:
             self.memory_types,
             self.sensitivities,
             self.memory_ids,
+            self.team_ids,
+            self.work_item_ids,
         )):
             return False
         if self.scopes and scope not in self.scopes:
@@ -117,6 +141,8 @@ class MemoryAccessGrant:
             "memory_types": list(self.memory_types),
             "sensitivities": list(self.sensitivities),
             "memory_ids": list(self.memory_ids),
+            "team_ids": list(self.team_ids),
+            "work_item_ids": list(self.work_item_ids),
             "metadata": dict(self.metadata),
         }
 
@@ -140,6 +166,8 @@ class MemoryAccessGrant:
             memory_types=_strings(values.get("memory_types")),
             sensitivities=_strings(values.get("sensitivities")),
             memory_ids=_strings(values.get("memory_ids")),
+            team_ids=_strings(values.get("team_ids")),
+            work_item_ids=_strings(values.get("work_item_ids")),
             metadata=(
                 dict(raw_metadata)
                 if isinstance(raw_metadata, Mapping) else {}
@@ -162,6 +190,7 @@ def narrow_memory_access_grant(
         raise ValueError("Memory access grant 不能从列表扩大到 allow_all")
     for name in (
         "scopes", "memory_types", "sensitivities", "memory_ids",
+        "team_ids", "work_item_ids",
     ):
         parent_values = set(getattr(parent, name))
         child_values = set(getattr(child, name))
@@ -177,8 +206,52 @@ def narrow_memory_access_grant(
             and child_values
         ):
             raise ValueError(
-                f"父级 Memory access grant 在 {name} 上拒绝全部，不能继续放行")
+                f"父级 Memory access grant 在 {name} 上拒绝全部，"
+                "不能继续放行")
     return child
+
+
+def scope_memory_access_to_team(
+    parent: MemoryAccessGrant | None,
+    *,
+    team_id: str,
+    work_item_id: str,
+) -> MemoryAccessGrant:
+    """Attach a non-widening Team/WorkItem boundary to Memory reads."""
+    resolved_team = str(team_id or "").strip()
+    resolved_item = str(work_item_id or "").strip()
+    if not resolved_team or not resolved_item:
+        raise ValueError("Team Memory boundary 需要 team/work_item")
+    if parent is None:
+        return MemoryAccessGrant(
+            allow_all=True,
+            team_ids=(resolved_team,),
+            work_item_ids=(resolved_item,),
+            metadata={"boundary_source": "team_context_view"},
+        )
+    if parent.team_ids and resolved_team not in parent.team_ids:
+        raise ValueError("Team Memory access 超出父级 team 范围")
+    if parent.work_item_ids and resolved_item not in parent.work_item_ids:
+        raise ValueError("Team Memory access 超出父级 WorkItem 范围")
+    if (
+        not parent.allow_all
+        and not any((
+            parent.scopes,
+            parent.memory_types,
+            parent.sensitivities,
+            parent.memory_ids,
+        ))
+    ):
+        return parent
+    return replace(
+        parent,
+        team_ids=parent.team_ids or (resolved_team,),
+        work_item_ids=parent.work_item_ids or (resolved_item,),
+        metadata={
+            **dict(parent.metadata),
+            "boundary_source": "team_context_view",
+        },
+    )
 
 
 __all__ = [
@@ -186,4 +259,5 @@ __all__ = [
     "MEMORY_TYPES",
     "MemoryAccessGrant",
     "narrow_memory_access_grant",
+    "scope_memory_access_to_team",
 ]

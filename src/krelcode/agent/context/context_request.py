@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Mapping, Optional, Tuple
 
 from ...contracts.runtime import RuntimeIdentity
 from ...contracts.memory_governance import MemoryAccessGrant
+from ...contracts.team import TeamContextView
 from ...core.messages import Message
 
 if TYPE_CHECKING:
@@ -44,6 +45,7 @@ class ContextRequest:
     session_id: str = ""
     task_id: str = ""
     memory_access: Optional[MemoryAccessGrant] = None
+    team_context: Optional["TeamContextView"] = None
 
 
 def resolve_runtime_identity(value: object) -> RuntimeIdentity:
@@ -58,4 +60,18 @@ def resolve_runtime_identity(value: object) -> RuntimeIdentity:
     )
 
 
-__all__ = ["ContextRequest", "resolve_runtime_identity"]
+def resolve_team_context(value: object) -> TeamContextView | None:
+    metadata = getattr(value, "metadata", None)
+    if not isinstance(metadata, Mapping):
+        return None
+    raw = metadata.get("team_context_view")
+    if not isinstance(raw, Mapping):
+        return None
+    return TeamContextView.from_dict(raw)
+
+
+__all__ = [
+    "ContextRequest",
+    "resolve_runtime_identity",
+    "resolve_team_context",
+]

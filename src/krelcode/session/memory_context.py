@@ -329,6 +329,7 @@ class MemoryStoreContextMixin(MemoryStoreBase):
                         scope=item.scope_value,
                         memory_type=item.memory_type_value,
                         sensitivity=item.sensitivity_value,
+                        metadata=item.metadata,
                     )
                 )
             ]

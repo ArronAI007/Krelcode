@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -280,16 +281,27 @@ def test_framework_and_personal_adapters_expose_distinct_capabilities(
         )
         personal_probe = await personal.probe(personal_member)
         assert personal_probe.healthy()
-        submission = personal.build_submission(
+        personal_manifest = replace(
             _manifest("personal-local"),
-            TeamWorkItem(
-                work_item_id="personal-change",
-                objective="change",
-                role="implementation",
-                required_capabilities=("code",),
+            members=(
+                *_manifest("personal-local").members,
+                personal_member,
             ),
+        )
+        personal_item = TeamWorkItem(
+            work_item_id="personal-change",
+            objective="change",
+            role="implementation",
+            required_capabilities=("code",),
+        )
+        submission = personal.build_submission(
+            personal_manifest,
+            personal_item,
             personal_member,
-            TeamState(manifest=_manifest("personal-local")),
+            TeamState(
+                manifest=personal_manifest,
+                work_items=(personal_item,),
+            ),
         )
         assert submission.task.tool_allowlist == ("read_file",)
         assert submission.workspace_ref == str(personal_workspace)

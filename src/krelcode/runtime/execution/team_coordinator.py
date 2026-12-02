@@ -15,10 +15,12 @@ from ...contracts.runtime import (
     RuntimeTaskStatus,
 )
 from ...contracts.plan import PlanRevision
+from ...contracts.delegation_primitives import DelegationKnownContext
 from ...contracts.team import (
     TeamCompletionProjection,
     TeamConflict,
     TeamConflictStatus,
+    TeamContextView,
     TeamFinding,
     TeamFindingSeverity,
     TeamFindingStatus,
@@ -1350,6 +1352,8 @@ class TeamCoordinator:
                     await self.runtime.cancel(old_task_id)
             except KeyError:
                 pass
+        current_run = item.run()
+        current_outputs = item.current_outputs
         handoff = TeamHandoff(
             handoff_id="",
             work_item_id=work_item_id,
@@ -1357,7 +1361,22 @@ class TeamCoordinator:
             to_member_id=member_id,
             reason=reason,
             known_state=known_state or {},
-            artifact_refs=item.artifact_refs,
+            known_context=self._handoff_known_context(
+                item, known_state or {}),
+            artifact_refs=tuple(
+                binding.artifact_id for binding in current_outputs),
+            input_bindings=item.input_bindings,
+            output_bindings=current_outputs,
+            blocker_ids=tuple(
+                blocker.blocker_id for blocker in item.open_blockers),
+            review_ids=tuple(
+                review.review_id for review in item.reviews
+                if review.decision is TeamReviewDecision.ACCEPTED),
+            source_run_id=(
+                current_run.run_id if current_run is not None else ""),
+            plan_revision_id=item.plan_revision_id,
+            requirement_revision_id=item.requirement_revision_id,
+            requirement_digest=item.requirement_digest,
             recovery_checkpoint_id=checkpoint_id,
         )
         run = item.run()
@@ -1397,8 +1416,17 @@ class TeamCoordinator:
                     sender_member_id=old_owner,
                     recipient_member_id=member_id,
                     kind=TeamMessageKind.HANDOFF,
-                    payload=handoff.to_dict(),
+                    payload={
+                        "event": "handoff",
+                        "handoff_id": handoff.handoff_id,
+                        "source_run_id": handoff.source_run_id,
+                    },
                     work_item_id=updated.work_item_id,
+                    state_ref=self._work_item_state_ref(updated),
+                    artifact_refs=tuple(
+                        binding.artifact_id
+                        for binding in updated.current_outputs),
+                    revision_ids=self._work_item_revision_ids(updated),
                     visibility=TeamMessageVisibility.WORK_ITEM,
                     visible_member_ids=(
                         *updated.assignment.participants,
@@ -1442,9 +1470,9 @@ class TeamCoordinator:
                     or state.manifest.arbitration_member_id
                 ),
             )
-            state = self.store.mutate(
-                team_id,
-                lambda value: self._append_message(
+            def record_conflict_message(value: TeamState) -> TeamState:
+                item = value.work_item(finding.work_item_id)
+                return self._append_message(
                     value.add_conflict(conflict),
                     TeamMessage(
                         message_id="",
@@ -1453,8 +1481,22 @@ class TeamCoordinator:
                         recipient_member_id=(
                             value.manifest.owner_member_id),
                         kind=TeamMessageKind.CONFLICT,
-                        payload=conflict.to_dict(),
+                        payload={
+                            "event": "conflict",
+                            "conflict_id": conflict.conflict_id,
+                            "finding_ids": list(conflict.finding_ids),
+                        },
                         work_item_id=finding.work_item_id,
+                        state_ref=(
+                            self._work_item_state_ref(item)
+                            if item is not None else ""),
+                        artifact_refs=(
+                            tuple(binding.artifact_id
+                                  for binding in item.current_outputs)
+                            if item is not None else ()),
+                        revision_ids=(
+                            self._work_item_revision_ids(item)
+                            if item is not None else ()),
                         visibility=TeamMessageVisibility.WORK_ITEM,
                         visible_member_ids=(
                             *self._work_item_participants(
@@ -1464,8 +1506,9 @@ class TeamCoordinator:
                         deduplication_key=(
                             f"conflict:{conflict.conflict_id}"),
                     ),
-                ),
-            )
+                )
+
+            state = self.store.mutate(team_id, record_conflict_message)
         return state
 
     def add_conflict(
@@ -1485,9 +1528,12 @@ class TeamCoordinator:
                     or state.manifest.arbitration_member_id
                     or state.manifest.final_approver),
             )
-        return self.store.mutate(
-            team_id,
-            lambda value: self._append_message(
+        def apply(value: TeamState) -> TeamState:
+            work_item_id = (
+                conflict.work_item_ids[0]
+                if conflict.work_item_ids else "")
+            item = value.work_item(work_item_id)
+            return self._append_message(
                 value.add_conflict(conflict),
                 TeamMessage(
                     message_id="",
@@ -1497,24 +1543,34 @@ class TeamCoordinator:
                         conflict.escalation_target
                         or value.manifest.owner_member_id),
                     kind=TeamMessageKind.CONFLICT,
-                    payload=conflict.to_dict(),
-                    work_item_id=(
-                        conflict.work_item_ids[0]
-                        if conflict.work_item_ids else ""),
+                    payload={
+                        "event": "conflict",
+                        "conflict_id": conflict.conflict_id,
+                        "finding_ids": list(conflict.finding_ids),
+                    },
+                    work_item_id=work_item_id,
+                    state_ref=(
+                        self._work_item_state_ref(item)
+                        if item is not None else ""),
+                    artifact_refs=(
+                        tuple(binding.artifact_id
+                              for binding in item.current_outputs)
+                        if item is not None else ()),
+                    revision_ids=(
+                        self._work_item_revision_ids(item)
+                        if item is not None else ()),
                     visibility=TeamMessageVisibility.WORK_ITEM,
                     visible_member_ids=(
                         *self._work_item_participants(
-                            value,
-                            conflict.work_item_ids[0]
-                            if conflict.work_item_ids else "",
-                        ),
+                            value, work_item_id),
                         value.manifest.owner_member_id,
                         conflict.escalation_target,
                     ),
                     deduplication_key=f"conflict:{conflict.conflict_id}",
                 ),
-            ),
-        )
+            )
+
+        return self.store.mutate(team_id, apply)
 
     def resolve_finding(
         self,
@@ -1559,16 +1615,20 @@ class TeamCoordinator:
         def apply(value: TeamState) -> TeamState:
             conflicts: list[TeamConflict] = []
             target_conflict: TeamConflict | None = None
-            for item in value.conflicts:
-                if item.conflict_id == conflict_id:
-                    target_conflict = item.escalate(target)
+            for conflict_item in value.conflicts:
+                if conflict_item.conflict_id == conflict_id:
+                    target_conflict = conflict_item.escalate(target)
                     conflicts.append(target_conflict)
                 else:
-                    conflicts.append(item)
+                    conflicts.append(conflict_item)
             updated = replace(
                 value, conflicts=tuple(conflicts), updated_at=time.time())
             if target_conflict is None:
                 return updated
+            work_item_id = (
+                target_conflict.work_item_ids[0]
+                if target_conflict.work_item_ids else "")
+            work_item = updated.work_item(work_item_id)
             return self._append_message(
                 updated,
                 TeamMessage(
@@ -1577,10 +1637,22 @@ class TeamCoordinator:
                     sender_member_id=value.manifest.owner_member_id,
                     recipient_member_id=target,
                     kind=TeamMessageKind.ESCALATION,
-                    payload=target_conflict.to_dict(),
-                    work_item_id=(
-                        target_conflict.work_item_ids[0]
-                        if target_conflict.work_item_ids else ""),
+                    payload={
+                        "event": "conflict_escalated",
+                        "conflict_id": target_conflict.conflict_id,
+                        "escalation_target": target,
+                    },
+                    work_item_id=work_item_id,
+                    state_ref=(
+                        self._work_item_state_ref(work_item)
+                        if work_item is not None else ""),
+                    artifact_refs=(
+                        tuple(binding.artifact_id
+                              for binding in work_item.current_outputs)
+                        if work_item is not None else ()),
+                    revision_ids=(
+                        self._work_item_revision_ids(work_item)
+                        if work_item is not None else ()),
                     visibility=TeamMessageVisibility.WORK_ITEM,
                     visible_member_ids=(target,),
                     deduplication_key=(
@@ -2069,6 +2141,65 @@ class TeamCoordinator:
 
         return self.store.mutate(team_id, apply)
 
+    @staticmethod
+    def _handoff_known_context(
+        item: TeamWorkItem,
+        known_state: Mapping[str, object],
+    ) -> DelegationKnownContext:
+        raw_context = known_state.get("known_context")
+        base = DelegationKnownContext.from_mapping(
+            raw_context if isinstance(raw_context, Mapping) else None)
+
+        def values(name: str) -> tuple[str, ...]:
+            raw = known_state.get(name)
+            if isinstance(raw, str):
+                return (raw,)
+            if isinstance(raw, (list, tuple, set, frozenset)):
+                return tuple(
+                    str(value).strip() for value in raw
+                    if str(value).strip())
+            return ()
+
+        current_run = item.run()
+        completed = tuple(dict.fromkeys((
+            *base.completed_work,
+            *values("completed_work"),
+            *(
+                f"{binding.role}:{binding.artifact_id}"
+                for binding in item.current_outputs
+            ),
+        )))
+        blockers = tuple(dict.fromkeys((
+            *base.blockers,
+            *values("blockers"),
+            *(blocker.reason for blocker in item.open_blockers),
+        )))
+        attempted = tuple(dict.fromkeys((
+            *base.attempted,
+            *values("attempted"),
+            *(
+                f"{WorkItemRunReason(run.reason).value}:"
+                f"{run.reason_detail or run.outcome}"
+                for run in item.runs
+                if current_run is None or run.run_id != current_run.run_id
+            ),
+        )))
+        return DelegationKnownContext(
+            facts=tuple(dict.fromkeys((*base.facts, *values("facts")))),
+            assumptions=tuple(dict.fromkeys((
+                *base.assumptions, *values("assumptions")))),
+            decisions=tuple(dict.fromkeys((
+                *base.decisions, *values("decisions")))),
+            completed_work=completed,
+            blockers=blockers,
+            attempted=attempted,
+            metadata={
+                **dict(base.metadata),
+                "source_run_id": (
+                    current_run.run_id if current_run is not None else ""),
+            },
+        )
+
     def _evaluate_stop(
         self,
         state: TeamState,
@@ -2391,8 +2522,18 @@ class TeamCoordinator:
                     sender_member_id=value.manifest.owner_member_id,
                     recipient_member_id=conflict.escalation_target,
                     kind=TeamMessageKind.ESCALATION,
-                    payload=conflict.to_dict(),
+                    payload={
+                        "event": "no_eligible_member",
+                        "conflict_id": conflict.conflict_id,
+                        "role": item.role,
+                        "capabilities": list(item.required_capabilities),
+                    },
                     work_item_id=item.work_item_id,
+                    state_ref=self._work_item_state_ref(updated_item),
+                    artifact_refs=tuple(
+                        binding.artifact_id
+                        for binding in updated_item.current_outputs),
+                    revision_ids=self._work_item_revision_ids(updated_item),
                     visibility=TeamMessageVisibility.WORK_ITEM,
                     visible_member_ids=(
                         *item.assignment.participants,
@@ -2424,8 +2565,16 @@ class TeamCoordinator:
             sender_member_id=manifest.owner_member_id,
             recipient_member_id=member.agent_id,
             kind=TeamMessageKind.TASK_ASSIGNMENT,
-            payload=item.to_dict(),
+            payload={
+                "event": "work_item_assigned",
+                "work_item_id": item.work_item_id,
+                "run_id": item.current_run_id,
+            },
             work_item_id=item.work_item_id,
+            state_ref=TeamCoordinator._work_item_state_ref(item),
+            artifact_refs=tuple(
+                binding.artifact_id for binding in item.current_outputs),
+            revision_ids=TeamCoordinator._work_item_revision_ids(item),
             visibility=TeamMessageVisibility.WORK_ITEM,
             visible_member_ids=(
                 *item.assignment.participants,
@@ -2434,6 +2583,20 @@ class TeamCoordinator:
             deduplication_key=(
                 f"assignment:{item.work_item_id}:{item.attempts}"),
         )
+
+    @staticmethod
+    def _work_item_state_ref(item: TeamWorkItem) -> str:
+        return (
+            f"team-state:work-item:{item.work_item_id}@{item.state_digest}")
+
+    @staticmethod
+    def _work_item_revision_ids(
+        item: TeamWorkItem,
+    ) -> tuple[str, ...]:
+        return tuple(value for value in (
+            item.plan_revision_id,
+            item.requirement_revision_id,
+        ) if value)
 
     @staticmethod
     def _append_message(
@@ -2470,7 +2633,11 @@ class TemplateTeamSubmissionFactory:
         member: TeamMember,
         team_state: TeamState,
     ) -> TeamRuntimeSubmission:
-        del team_state
+        team_context = TeamContextView.from_state(
+            team_state,
+            member_id=member.agent_id,
+            work_item_id=work_item.work_item_id,
+        )
         current_run = work_item.run()
         run_key = (
             current_run.run_id
@@ -2484,6 +2651,10 @@ class TemplateTeamSubmissionFactory:
         application = replace(
             self.template.application,
             goal=work_item.objective,
+            metadata={
+                **dict(self.template.application.metadata),
+                "team_context_view": team_context.to_dict(),
+            },
             acceptance=replace(
                 self.template.application.acceptance,
                 criteria=(
