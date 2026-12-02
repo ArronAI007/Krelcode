@@ -504,7 +504,7 @@ def _plan_next_steps(plan: Mapping[str, object]) -> tuple[str, ...]:
         if not isinstance(node, Mapping):
             continue
         if str(node.get("status") or "") in {
-            "pending", "in_progress", "blocked", "failed",
+            "pending", "waiting", "in_progress", "blocked", "failed",
         }:
             objective = str(node.get("objective") or "").strip()
             if objective:

@@ -474,7 +474,7 @@ class InMemoryEvidenceLifecycleStore:
 class InMemoryWorkflowCheckpointBindingStore:
     def __init__(self) -> None:
         self._bindings: dict[str, WorkflowNodeCheckpointBinding] = {}
-        self._node_binding: dict[tuple[str, str], str] = {}
+        self._node_binding: dict[tuple[str, str, str], str] = {}
         self._lock = threading.RLock()
 
     def bind(
@@ -482,12 +482,17 @@ class InMemoryWorkflowCheckpointBindingStore:
         binding: WorkflowNodeCheckpointBinding,
         checkpoint: RuntimeCheckpointRef,
     ) -> WorkflowNodeCheckpointBinding:
-        if checkpoint.task_id and checkpoint.task_id != binding.task_id:
+        runtime_task_id = binding.runtime_task_id or binding.task_id
+        if checkpoint.task_id and checkpoint.task_id != runtime_task_id:
             raise ValueError("Checkpoint task 与 Workflow binding 不匹配")
         if checkpoint.checkpoint_id != binding.checkpoint_id:
             raise ValueError("Checkpoint ID 与 Workflow binding 不匹配")
         with self._lock:
-            key = (binding.task_id, binding.node_id)
+            key = (
+                binding.task_id,
+                binding.plan_revision_id,
+                binding.node_id,
+            )
             existing_id = self._node_binding.get(key)
             if existing_id is not None:
                 existing = self._bindings[existing_id]
@@ -507,11 +512,24 @@ class InMemoryWorkflowCheckpointBindingStore:
         self,
         task_id: str,
         node_id: str,
+        plan_revision_id: str = "",
     ) -> WorkflowNodeCheckpointBinding | None:
         with self._lock:
-            binding_id = self._node_binding.get(
-                (str(task_id), str(node_id)))
-            return self._bindings.get(binding_id or "")
+            if plan_revision_id:
+                binding_id = self._node_binding.get((
+                    str(task_id), str(plan_revision_id), str(node_id)))
+                return self._bindings.get(binding_id or "")
+            for binding in sorted(
+                self._bindings.values(),
+                key=lambda item: item.created_at,
+                reverse=True,
+            ):
+                if (
+                    binding.task_id == str(task_id)
+                    and binding.node_id == str(node_id)
+                ):
+                    return binding
+            return None
 
 
 def ingest_acceptance_evidence(

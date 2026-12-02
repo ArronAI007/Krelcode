@@ -93,6 +93,10 @@ from .delegation_grants import (
 from .approval_consumptions import LocalApprovalGrantConsumptionStore
 from .release_lifecycle import LocalReleaseControlStore
 from .wake_store import LocalWakeInbox, WakeInboxConflict, WakeInboxError
+from .workflow_checkpoint_store import (
+    LocalWorkflowCheckpointBindingStore,
+    WorkflowCheckpointBindingStoreError,
+)
 from .state_store import (
     LocalTransactionalStateStore,
     LocalStateStore,
@@ -198,6 +202,8 @@ __all__ = [
     "LocalWakeInbox",
     "WakeInboxConflict",
     "WakeInboxError",
+    "LocalWorkflowCheckpointBindingStore",
+    "WorkflowCheckpointBindingStoreError",
     "StateCommitError",
     "StateIntegrityError",
     "StateStoreError",

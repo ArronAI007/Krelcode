@@ -816,7 +816,7 @@ def _plan_steps(content: str, meta: Mapping[str, Any]) -> list[str]:
             status = (
                 str(statuses[index]) if isinstance(statuses, list)
                 and index < len(statuses) else "pending")
-            if status in {"pending", "in_progress"}:
+            if status in {"pending", "waiting", "in_progress"}:
                 result.append(f"[{status}] {item}")
         return result
     return [line.strip("- ○▶✓ ") for line in content.splitlines() if line.strip()][:8]

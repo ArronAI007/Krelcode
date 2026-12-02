@@ -10,8 +10,13 @@ from .model import Panel, PanelItem
 
 _TASK_MARKS = {
     "pending": "○",
+    "waiting": "◷",
     "in_progress": "▶",
     "completed": "✓",
+    "blocked": "!",
+    "failed": "×",
+    "cancelled": "−",
+    "skipped": "↷",
 }
 
 

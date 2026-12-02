@@ -58,6 +58,21 @@ def parse_plan_nodes(
             acceptance_checks=_string_tuple(record.get("acceptance_checks")),
             evidence_refs=_string_tuple(record.get("evidence_refs")),
             metadata=_mapping(record.get("metadata")),
+            dependency_policy=str(
+                record.get("dependency_policy") or "all_success"),
+            min_successful_dependencies=int(str(
+                record.get("min_successful_dependencies") or 0)),
+            runtime_task_id=str(record.get("runtime_task_id") or ""),
+            checkpoint_id=str(record.get("checkpoint_id") or ""),
+            wait_id=str(record.get("wait_id") or ""),
+            approval_case_id=str(record.get("approval_case_id") or ""),
+            started_at=max(0.0, float(str(
+                record.get("started_at") or 0.0))),
+            completed_at=max(0.0, float(str(
+                record.get("completed_at") or 0.0))),
+            retry_count=max(0, int(str(
+                record.get("retry_count") or 0))),
+            cancel_reason=str(record.get("cancel_reason") or ""),
         ))
     return tuple(nodes)
 
@@ -131,7 +146,10 @@ def plan_snapshot_views(
     active = next(
         (
             index for index, node in enumerate(control.nodes)
-            if node.status is PlanNodeStatus.IN_PROGRESS
+            if node.status in {
+                PlanNodeStatus.WAITING,
+                PlanNodeStatus.IN_PROGRESS,
+            }
         ),
         -1,
     )

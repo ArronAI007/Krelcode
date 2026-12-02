@@ -18,6 +18,7 @@ from ..core.events import ShellJobFinished
 from ..contracts.plan import (
     PlanControl,
     PlanControlMode,
+    PlanDependencyPolicy,
 )
 from ..contracts.plan_ops import plan_snapshot_views
 from ..safety.runtime import PlanApprovalCoordinator
@@ -192,7 +193,16 @@ def format_plan_lines(state: SessionViewState) -> list[str]:
             "in_progress" if index == state.plan_active_index else "pending"
             for index in range(len(state.plan_items))
         ]
-    marks = {"pending": "[ ]", "in_progress": "[>]", "completed": "[x]"}
+    marks = {
+        "pending": "[ ]",
+        "waiting": "[~]",
+        "in_progress": "[>]",
+        "completed": "[x]",
+        "blocked": "[!]",
+        "failed": "[f]",
+        "cancelled": "[-]",
+        "skipped": "[s]",
+    }
     completed = sum(status == "completed" for status in statuses)
     header = f"当前执行计划（{completed}/{len(statuses)} 完成）"
     if structured is not None:
@@ -214,6 +224,24 @@ def format_plan_lines(state: SessionViewState) -> list[str]:
                 suffix.append("depends=" + ",".join(node.depends_on))
             if node.parallel_group:
                 suffix.append(f"group={node.parallel_group}")
+            if node.dependency_policy is not (
+                PlanDependencyPolicy.ALL_SUCCESS
+            ):
+                suffix.append(
+                    f"join={PlanDependencyPolicy(node.dependency_policy).value}")
+            if node.retry_count:
+                suffix.append(f"retry={node.retry_count}")
+            if node.started_at and node.completed_at >= node.started_at:
+                suffix.append(
+                    f"elapsed={node.completed_at - node.started_at:.1f}s")
+            if node.wait_id:
+                suffix.append(f"wait={node.wait_id}")
+            if node.approval_case_id:
+                suffix.append(f"approval={node.approval_case_id}")
+            if node.checkpoint_id:
+                suffix.append(f"checkpoint={node.checkpoint_id[:18]}")
+            if node.cancel_reason:
+                suffix.append(f"reason={node.cancel_reason}")
             detail = f" [id={node.id}]"
             if suffix:
                 detail += " · " + " · ".join(suffix)

@@ -28,11 +28,30 @@ class PlanApprovalStatus(str, Enum):
 
 class PlanNodeStatus(str, Enum):
     PENDING = "pending"
+    WAITING = "waiting"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     BLOCKED = "blocked"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    SKIPPED = "skipped"
+
+    @property
+    def terminal(self) -> bool:
+        return self in {
+            PlanNodeStatus.COMPLETED,
+            PlanNodeStatus.FAILED,
+            PlanNodeStatus.CANCELLED,
+            PlanNodeStatus.SKIPPED,
+        }
+
+
+class PlanDependencyPolicy(str, Enum):
+    """How a node's incoming dependency branches form a join."""
+
+    ALL_SUCCESS = "all_success"
+    ALL_TERMINAL = "all_terminal"
+    ANY_SUCCESS = "any_success"
 
 
 class PlanRole(str, Enum):
@@ -54,9 +73,25 @@ class PlanNode:
     acceptance_checks: tuple[str, ...] = ()
     evidence_refs: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
+    dependency_policy: PlanDependencyPolicy | str = (
+        PlanDependencyPolicy.ALL_SUCCESS)
+    min_successful_dependencies: int = 0
+    runtime_task_id: str = ""
+    checkpoint_id: str = ""
+    wait_id: str = ""
+    approval_case_id: str = ""
+    started_at: float = 0.0
+    completed_at: float = 0.0
+    retry_count: int = 0
+    cancel_reason: str = ""
 
     def __post_init__(self) -> None:
-        for name in ("id", "objective", "parallel_group", "owner"):
+        for name in (
+            "id", "objective", "parallel_group", "owner",
+            "runtime_task_id", "checkpoint_id", "wait_id",
+            "approval_case_id",
+            "cancel_reason",
+        ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         if not self.id:
@@ -79,6 +114,22 @@ class PlanNode:
             )
         if self.id in self.depends_on:
             raise ValueError(f"PlanNode 不能依赖自己: {self.id}")
+        object.__setattr__(
+            self,
+            "dependency_policy",
+            PlanDependencyPolicy(self.dependency_policy),
+        )
+        object.__setattr__(
+            self,
+            "min_successful_dependencies",
+            max(0, int(self.min_successful_dependencies)),
+        )
+        if self.min_successful_dependencies > len(self.depends_on):
+            raise ValueError(
+                f"PlanNode {self.id} 的最小成功依赖数超过依赖总数")
+        for name in ("started_at", "completed_at", "retry_count"):
+            object.__setattr__(
+                self, name, max(0, getattr(self, name)))
         if (
             PlanNodeStatus(self.status) is PlanNodeStatus.COMPLETED
             and self.acceptance_checks
@@ -116,6 +167,17 @@ class PlanNode:
             "acceptance_checks": list(self.acceptance_checks),
             "evidence_refs": list(self.evidence_refs),
             "metadata": dict(self.metadata),
+            "dependency_policy": PlanDependencyPolicy(
+                self.dependency_policy).value,
+            "min_successful_dependencies": self.min_successful_dependencies,
+            "runtime_task_id": self.runtime_task_id,
+            "checkpoint_id": self.checkpoint_id,
+            "wait_id": self.wait_id,
+            "approval_case_id": self.approval_case_id,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
+            "retry_count": self.retry_count,
+            "cancel_reason": self.cancel_reason,
         }
 
     @classmethod
@@ -130,7 +192,79 @@ class PlanNode:
             acceptance_checks=_string_tuple(raw.get("acceptance_checks")),
             evidence_refs=_string_tuple(raw.get("evidence_refs")),
             metadata=_mapping(raw.get("metadata")),
+            dependency_policy=str(
+                raw.get("dependency_policy") or "all_success"),
+            min_successful_dependencies=int(str(
+                raw.get("min_successful_dependencies") or 0)),
+            runtime_task_id=str(raw.get("runtime_task_id") or ""),
+            checkpoint_id=str(raw.get("checkpoint_id") or ""),
+            wait_id=str(raw.get("wait_id") or ""),
+            approval_case_id=str(raw.get("approval_case_id") or ""),
+            started_at=_coerce_float(raw.get("started_at")),
+            completed_at=_coerce_float(raw.get("completed_at")),
+            retry_count=max(0, int(str(raw.get("retry_count") or 0))),
+            cancel_reason=str(raw.get("cancel_reason") or ""),
         )
+
+
+@dataclass(frozen=True)
+class PlanJoinDecision:
+    """Deterministic readiness and branch-control result for one node."""
+
+    node_id: str
+    policy: PlanDependencyPolicy | str
+    ready: bool
+    dependency_statuses: Mapping[str, PlanNodeStatus] = field(
+        default_factory=dict)
+    selected_dependency_ids: tuple[str, ...] = ()
+    cancellation_node_ids: tuple[str, ...] = ()
+    required_successes: int = 0
+    reason: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "node_id", str(self.node_id or "").strip())
+        if not self.node_id:
+            raise ValueError("PlanJoinDecision.node_id 不能为空")
+        object.__setattr__(
+            self, "policy", PlanDependencyPolicy(self.policy))
+        object.__setattr__(
+            self,
+            "dependency_statuses",
+            MappingProxyType({
+                str(key): PlanNodeStatus(value)
+                for key, value in self.dependency_statuses.items()
+            }),
+        )
+        for name in (
+            "selected_dependency_ids",
+            "cancellation_node_ids",
+        ):
+            object.__setattr__(
+                self, name, _string_tuple(getattr(self, name)))
+        object.__setattr__(
+            self,
+            "required_successes",
+            max(0, int(self.required_successes)),
+        )
+        object.__setattr__(self, "ready", bool(self.ready))
+        object.__setattr__(self, "reason", str(self.reason or ""))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "node_id": self.node_id,
+            "policy": PlanDependencyPolicy(self.policy).value,
+            "ready": self.ready,
+            "dependency_statuses": {
+                key: PlanNodeStatus(value).value
+                for key, value in self.dependency_statuses.items()
+            },
+            "selected_dependency_ids": list(
+                self.selected_dependency_ids),
+            "cancellation_node_ids": list(self.cancellation_node_ids),
+            "required_successes": self.required_successes,
+            "reason": self.reason,
+        }
 
 
 @dataclass(frozen=True)
@@ -222,7 +356,10 @@ class PlanControl:
     def active_nodes(self) -> tuple[PlanNode, ...]:
         return tuple(
             node for node in self.nodes
-            if node.status is PlanNodeStatus.IN_PROGRESS)
+            if node.status in {
+                PlanNodeStatus.WAITING,
+                PlanNodeStatus.IN_PROGRESS,
+            })
 
     @property
     def completed_ids(self) -> tuple[str, ...]:
@@ -290,7 +427,8 @@ class PlanControl:
             new = current[node_id]
             immutable = (
                 "objective", "depends_on", "parallel_group", "owner",
-                "acceptance_checks",
+                "acceptance_checks", "dependency_policy",
+                "min_successful_dependencies",
             )
             changed = tuple(
                 name for name in immutable
@@ -514,12 +652,18 @@ class PlannerExecutorControl:
 class PlanScheduler:
     """Return nodes that can run under dependency and parallel constraints."""
 
+    def dependency_decision(
+        self,
+        control: PlanControl,
+        node: PlanNode,
+    ) -> PlanJoinDecision:
+        return _plan_join_decision(node, control.nodes)
+
     def ready_nodes(self, control: PlanControl) -> tuple[PlanNode, ...]:
-        completed = set(control.completed_ids)
         ready = [
             node for node in control.nodes
             if node.status is PlanNodeStatus.PENDING
-            and all(dep in completed for dep in node.depends_on)
+            and self.dependency_decision(control, node).ready
         ]
         return tuple(sorted(
             ready,
@@ -551,6 +695,136 @@ class PlanScheduler:
         return self.runnable_nodes(control)
 
 
+def _plan_join_decision(
+    node: PlanNode,
+    nodes: Sequence[PlanNode],
+) -> PlanJoinDecision:
+    by_id = {item.id: item for item in nodes}
+    missing = tuple(
+        dependency for dependency in node.depends_on
+        if dependency not in by_id
+    )
+    if missing:
+        raise ValueError(
+            f"PlanNode {node.id} 依赖未知节点: "
+            + ", ".join(missing))
+    statuses = MappingProxyType({
+        dependency: PlanNodeStatus(by_id[dependency].status)
+        for dependency in node.depends_on
+    })
+    policy = PlanDependencyPolicy(node.dependency_policy)
+    if not statuses:
+        return PlanJoinDecision(
+            node_id=node.id,
+            policy=policy,
+            ready=True,
+            dependency_statuses=statuses,
+            reason="root node",
+        )
+    completed = [
+        dependency for dependency in node.depends_on
+        if statuses[dependency] is PlanNodeStatus.COMPLETED
+    ]
+    completed.sort(key=lambda dependency: (
+        by_id[dependency].completed_at
+        if by_id[dependency].completed_at > 0 else float("inf"),
+        dependency,
+    ))
+    if policy is PlanDependencyPolicy.ALL_SUCCESS:
+        missing_success = [
+            dependency for dependency in node.depends_on
+            if statuses[dependency] is not PlanNodeStatus.COMPLETED
+        ]
+        return PlanJoinDecision(
+            node_id=node.id,
+            policy=policy,
+            ready=not missing_success,
+            dependency_statuses=statuses,
+            selected_dependency_ids=(
+                tuple(node.depends_on) if not missing_success else ()),
+            required_successes=len(node.depends_on),
+            reason=(
+                "all dependencies succeeded"
+                if not missing_success else
+                "waiting for dependencies: " + ", ".join(missing_success)
+            ),
+        )
+    required = (
+        max(1, node.min_successful_dependencies)
+        if policy is PlanDependencyPolicy.ANY_SUCCESS
+        else node.min_successful_dependencies
+    )
+    if policy is PlanDependencyPolicy.ANY_SUCCESS:
+        pinned = _string_tuple(node.metadata.get("join_winner_ids"))
+        selected = (
+            tuple(
+                dependency for dependency in pinned
+                if dependency in statuses
+                and statuses[dependency] is PlanNodeStatus.COMPLETED
+            )
+            if pinned else tuple(completed[:required])
+        )
+        ready = len(selected) >= required
+        selected_set = set(selected)
+        persisted_cancellations = _string_tuple(
+            node.metadata.get("join_cancelled_branch_ids"))
+        cancellations = (
+            tuple(
+                dependency for dependency in persisted_cancellations
+                if dependency in statuses
+                and dependency not in selected_set
+            )
+            if persisted_cancellations and ready else
+            tuple(
+                dependency for dependency in node.depends_on
+                if dependency not in selected_set
+                and not statuses[dependency].terminal
+            ) if ready else ()
+        )
+        if ready:
+            reason = (
+                (
+                    "pinned any-success join selected branch: "
+                    if pinned else
+                    "any-success join selected branch: "
+                )
+                + ", ".join(selected))
+        elif all(status.terminal for status in statuses.values()):
+            reason = "all dependency branches terminated without enough success"
+        else:
+            reason = "waiting for at least one successful branch"
+        return PlanJoinDecision(
+            node_id=node.id,
+            policy=policy,
+            ready=ready,
+            dependency_statuses=statuses,
+            selected_dependency_ids=selected,
+            cancellation_node_ids=cancellations,
+            required_successes=required,
+            reason=reason,
+        )
+    all_terminal = all(status.terminal for status in statuses.values())
+    enough_success = len(completed) >= required
+    return PlanJoinDecision(
+        node_id=node.id,
+        policy=policy,
+        ready=all_terminal and enough_success,
+        dependency_statuses=statuses,
+        selected_dependency_ids=(
+            tuple(completed) if all_terminal and enough_success else ()),
+        required_successes=required,
+        reason=(
+            "all dependencies reached terminal state"
+            if all_terminal and enough_success else
+            (
+                "waiting for all dependency branches to terminate"
+                if not all_terminal else
+                "not enough dependency branches succeeded"
+            )
+        ),
+    )
+
+
 def _validate_nodes(
     nodes: tuple[PlanNode, ...],
     mode: PlanControlMode,
@@ -566,18 +840,15 @@ def _validate_nodes(
                 f"PlanNode {node.id} 依赖未知节点: "
                 + ", ".join(sorted(missing)))
         if node.status in {
+            PlanNodeStatus.WAITING,
             PlanNodeStatus.IN_PROGRESS,
             PlanNodeStatus.COMPLETED,
-        }:
-            incomplete_dependencies = tuple(
-                dependency
-                for dependency in node.depends_on
-                if by_id_status(nodes, dependency) is not PlanNodeStatus.COMPLETED
-            )
-            if incomplete_dependencies:
+        } and not _plan_join_decision(node, nodes).ready:
+            dependencies = ", ".join(node.depends_on)
+            if dependencies:
                 raise ValueError(
-                    f"PlanNode {node.id} 已开始但依赖未完成: "
-                    + ", ".join(incomplete_dependencies))
+                    f"PlanNode {node.id} 已开始但依赖策略未满足: "
+                    + dependencies)
     visiting: set[str] = set()
     visited: set[str] = set()
     by_id = {node.id: node for node in nodes}
@@ -668,6 +939,8 @@ __all__ = [
     "PlanApprovalStatus",
     "PlanControl",
     "PlanControlMode",
+    "PlanDependencyPolicy",
+    "PlanJoinDecision",
     "PlanModeControl",
     "PlanNode",
     "PlanNodeStatus",

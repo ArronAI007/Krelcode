@@ -38,7 +38,9 @@ change. planner_executor plans require planner, executor and verifier role
 owners (for example "planner", "executor:backend", "verifier"). Use mode=todo
 for short work, plan_mode for read-only exploration with human approval, and
 planner_executor for dependent or parallel long-horizon work. The plan is a
-control object, not proof that work is complete.
+control object, not proof that work is complete. Incoming branches default to
+all_success. Use all_terminal with min_successful_dependencies, or any_success,
+only when the node's join semantics are explicit.
 """
     when_to_use = (
         "A task has several meaningful stages or benefits from visible progress tracking.",
@@ -83,7 +85,7 @@ control object, not proof that work is complete.
             ),
         ),
     )
-    prompt_version = "2"
+    prompt_version = "3"
     parameters: Dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -110,6 +112,18 @@ control object, not proof that work is complete.
                             "items": {"type": "string"},
                         },
                         "parallel_group": {"type": "string", "maxLength": 160},
+                        "dependency_policy": {
+                            "type": "string",
+                            "enum": [
+                                "all_success",
+                                "all_terminal",
+                                "any_success",
+                            ],
+                        },
+                        "min_successful_dependencies": {
+                            "type": "integer",
+                            "minimum": 0,
+                        },
                         "owner": {"type": "string", "maxLength": 160},
                         "acceptance_checks": {
                             "type": "array",
@@ -252,9 +266,11 @@ control object, not proof that work is complete.
 def _status_mark(status: str) -> str:
     return {
         "pending": "[ ]",
+        "waiting": "[~]",
         "in_progress": "[>]",
         "completed": "[x]",
         "blocked": "[!]",
         "failed": "[✗]",
         "cancelled": "[-]",
+        "skipped": "[s]",
     }[status]

@@ -662,7 +662,7 @@ def _plan_next_steps(plan: Mapping[str, object]) -> tuple[str, ...]:
         status = str(node.get("status") or "")
         objective = str(node.get("objective") or "").strip()
         if objective and status in {
-            "pending", "in_progress", "blocked", "failed",
+            "pending", "waiting", "in_progress", "blocked", "failed",
         }:
             steps.append(objective)
     return tuple(steps[:12])

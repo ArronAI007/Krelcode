@@ -1,0 +1,80 @@
+# Workflow Execution Contract
+
+Krelcode keeps two different concepts separate:
+
+- `TaskWorkflowDefinition` classifies a task and supplies turn-scoped guidance.
+- `PlanControl` is the executable DAG contract used by `LocalWorkflowRunner`.
+
+The workflow runner does not implement another Agent runtime. Each business
+node is submitted as a child `TaskSubmission` through the existing
+`RuntimeTaskRuntimePort`.
+
+## Dependency policies
+
+`PlanNode.dependency_policy` controls incoming joins:
+
+- `all_success`: every dependency must be `completed`.
+- `all_terminal`: every dependency must be terminal and at least
+  `min_successful_dependencies` must be completed.
+- `any_success`: the earliest completed branch wins; deterministic Node ID
+  ordering breaks timestamp ties. Other active branches become cancellation
+  candidates and the winner is pinned in Node metadata.
+
+`failed`, `cancelled` and `skipped` are terminal but not successful.
+`waiting` and `blocked` are not terminal.
+
+An `any_success` join records the selected branch, decision basis and cancelled
+branches. Its metadata also records the winning checkpoint and output digest
+references. Cancellation results retain Runtime Task ID, affected side effects,
+compensation need and failure reason. Results arriving after the join decision
+are stored as late-result audit events and never replace the pinned winner.
+
+## Checkpoint reuse
+
+Checkpoint reuse requires all of the following:
+
+1. The binding belongs to the current Plan and Plan revision.
+2. The current Node input digest matches the stored digest.
+3. The referenced checkpoint exists and is safe to reuse.
+4. The binding contains an output digest.
+5. No side effect is pending, unknown or failed to compensate.
+
+Unresolved side effects produce `query_side_effect`; the runner does not replay
+the node. The authoritative resource query must resolve the effect first.
+
+Reusable bindings are content-free: they store digests and references rather
+than node input/output bodies or raw model responses.
+
+## Runtime execution and HITL
+
+Every executable node receives:
+
+- a stable child Task ID derived from run, Plan revision and Node ID;
+- a stable idempotency key;
+- parent/root Task IDs and workflow identity metadata;
+- the existing acceptance, budget, Sandbox, retry and side-effect contracts
+  supplied by the node submission factory.
+
+`TemplateWorkflowSubmissionFactory` is the default integration helper: it
+clones a parent `TaskSubmission`, keeps its identity, Session, budget and
+Sandbox policy, replaces the goal with the Node objective, and narrows
+acceptance criteria from the Node when present.
+
+Runtime `waiting` states are projected to `PlanNodeStatus.WAITING` with the
+existing `wait_id` and `approval_case_id` resolved from `WaitRecord`. Approval
+resume remains owned by `LocalTaskRuntime`; it still rechecks identity,
+delegation, request digest, grant lifetime, budget and pending waits.
+
+`interrupted` and `paused` Runtime states map to `BLOCKED`, not normal waiting.
+
+## Iteration and storage boundaries
+
+The DAG remains acyclic. Future `ForEach` or quality loops must expand into
+bounded child Tasks or child workflows with explicit iteration limits rather
+than adding edges back into the parent graph. Approval rejection remains a new
+Action or Plan revision.
+
+`LocalWorkflowCheckpointBindingStore` and
+`LocalWorkflowNodeExecutionStore` coordinate processes on one host. A
+multi-host deployment must provide shared implementations of the corresponding
+ports; these JSON files are not distributed workflow locks.

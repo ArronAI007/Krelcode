@@ -1,0 +1,774 @@
+"""Plan DAG join semantics, checkpoint reuse and Runtime node execution."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Mapping, Sequence, cast
+
+from krelcode.contracts.application import (
+    ApplicationRequestFactory,
+    TaskBudget,
+)
+from krelcode.contracts.plan import (
+    PlanApprovalStatus,
+    PlanControl,
+    PlanControlMode,
+    PlanDependencyPolicy,
+    PlanNode,
+    PlanNodeStatus,
+    PlanScheduler,
+)
+from krelcode.contracts.plan_ops import parse_plan_nodes
+from krelcode.contracts.runtime import (
+    AcceptanceContractReference,
+    RuntimeCheckpointRef,
+    RuntimeTask,
+    RuntimeTaskExecutorPort,
+    RuntimeTaskRuntimePort,
+    RuntimeTaskState,
+    RuntimeTaskStatus,
+    TaskSubmission,
+    TaskResultLocation,
+    acceptance_contract_digest,
+)
+from krelcode.contracts.task_lifecycle import (
+    SideEffectStatus,
+    TaskSideEffectRecord,
+)
+from krelcode.contracts.workflow_checkpoint import (
+    WorkflowCheckpointReuseStatus,
+    bind_plan_node_checkpoint,
+    evaluate_workflow_checkpoint_reuse,
+)
+from krelcode.contracts.workflow_execution import (
+    WorkflowBranchCancellationStatus,
+    WorkflowNodeExecution,
+    WorkflowNodeExecutionStatus,
+    WorkflowNodeSubmissionFactoryPort,
+)
+from krelcode.governance.authority_lifecycle import (
+    InMemoryWorkflowCheckpointBindingStore,
+)
+from krelcode.runtime.execution import (
+    InMemoryWorkflowNodeExecutionStore,
+    LocalWorkflowNodeExecutionStore,
+    LocalTaskRuntime,
+    LocalWorkflowRunner,
+    TemplateWorkflowSubmissionFactory,
+    WaitStoreWorkflowWaitResolver,
+)
+from krelcode.session.state import SessionViewState
+from krelcode.storage import LocalWorkflowCheckpointBindingStore
+from krelcode.ui.repl_surface import format_plan_lines
+
+
+class _RecordingExecutor(RuntimeTaskExecutorPort):
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def execute(self, task: RuntimeTask) -> str:
+        self.calls.append(task.task_id)
+        return f"result:{task.message}"
+
+
+class _SubmissionFactory:
+    def build_submission(
+        self,
+        *,
+        run_id: str,
+        plan: PlanControl,
+        node: PlanNode,
+        inputs: Mapping[str, object],
+        prior_executions: Sequence[object],
+        existing_task_id: str = "",
+    ) -> TaskSubmission | None:
+        del run_id, plan, inputs, prior_executions, existing_task_id
+        application = ApplicationRequestFactory.from_input_source(
+            "headless",
+            goal=node.objective,
+            metadata={"workflow_node_id": node.id},
+        )
+        task = RuntimeTask(
+            turn_id=f"turn:{node.id}",
+            message=node.objective,
+            application=application,
+        )
+        return TaskSubmission(
+            name=node.objective,
+            task=task,
+            acceptance_ref=AcceptanceContractReference(
+                contract_id=f"acceptance:{node.id}",
+                digest=acceptance_contract_digest(
+                    application.acceptance),
+            ),
+            resume_on_restart=True,
+        )
+
+
+def _factory() -> WorkflowNodeSubmissionFactoryPort:
+    return cast(WorkflowNodeSubmissionFactoryPort, _SubmissionFactory())
+
+
+def test_join_policies_cover_skipped_threshold_and_or_winner() -> None:
+    dependency = PlanNode(
+        id="inspect",
+        objective="Inspect",
+        status=PlanNodeStatus.COMPLETED,
+    )
+    success = PlanNode(
+        id="fast",
+        objective="Fast branch",
+        status=PlanNodeStatus.COMPLETED,
+        depends_on=("inspect",),
+        completed_at=20.0,
+    )
+    skipped = PlanNode(
+        id="skipped",
+        objective="Skipped branch",
+        status=PlanNodeStatus.SKIPPED,
+        depends_on=("inspect",),
+    )
+    waiting = PlanNode(
+        id="slow",
+        objective="Slow branch",
+        status=PlanNodeStatus.IN_PROGRESS,
+        depends_on=("inspect",),
+    )
+    join = PlanNode(
+        id="join",
+        objective="Join branches",
+        depends_on=("fast", "skipped", "slow"),
+        dependency_policy=PlanDependencyPolicy.ANY_SUCCESS,
+    )
+    control = PlanControl.from_nodes(
+        (dependency, success, skipped, waiting, join),
+        mode=PlanControlMode.TODO,
+        trigger_fact="join policy test",
+    )
+
+    decision = PlanScheduler().dependency_decision(control, join)
+    assert decision.ready is True
+    assert decision.selected_dependency_ids == ("fast",)
+    assert decision.cancellation_node_ids == ("slow",)
+    assert [node.id for node in PlanScheduler().ready_nodes(control)] == [
+        "join"]
+
+    terminal_join = PlanNode(
+        id="terminal-join",
+        objective="Continue after all terminal",
+        depends_on=("fast", "skipped"),
+        dependency_policy=PlanDependencyPolicy.ALL_TERMINAL,
+        min_successful_dependencies=1,
+    )
+    terminal_control = PlanControl.from_nodes(
+        (dependency, success, skipped, terminal_join),
+        mode=PlanControlMode.TODO,
+        trigger_fact="all terminal test",
+    )
+    terminal = PlanScheduler().dependency_decision(
+        terminal_control, terminal_join)
+    assert terminal.ready is True
+    assert terminal.selected_dependency_ids == ("fast",)
+
+    strict_join = PlanNode(
+        id="strict-join",
+        objective="Require success",
+        depends_on=("fast", "skipped"),
+    )
+    strict_control = PlanControl.from_nodes(
+        (dependency, success, skipped, strict_join),
+        mode=PlanControlMode.TODO,
+        trigger_fact="all success test",
+    )
+    strict = PlanScheduler().dependency_decision(
+        strict_control, strict_join)
+    assert strict.ready is False
+
+    failed = PlanNode(
+        id="failed",
+        objective="Failed branch",
+        status=PlanNodeStatus.FAILED,
+        depends_on=("inspect",),
+    )
+    any_join = PlanNode(
+        id="any-join",
+        objective="Any failed join",
+        depends_on=("skipped", "failed"),
+        dependency_policy=PlanDependencyPolicy.ANY_SUCCESS,
+    )
+    failed_control = PlanControl.from_nodes(
+        (dependency, skipped, failed, any_join),
+        mode=PlanControlMode.TODO,
+        trigger_fact="no successful branch",
+    )
+    no_winner = PlanScheduler().dependency_decision(
+        failed_control, any_join)
+    assert no_winner.ready is False
+    assert no_winner.selected_dependency_ids == ()
+
+
+def test_plan_parser_preserves_explicit_join_policy() -> None:
+    nodes = parse_plan_nodes([
+        {"id": "a", "objective": "A", "status": "completed"},
+        {"id": "b", "objective": "B", "status": "failed"},
+        {
+            "id": "join",
+            "objective": "Join",
+            "depends_on": ["a", "b"],
+            "dependency_policy": "all_terminal",
+            "min_successful_dependencies": 1,
+        },
+    ])
+    assert nodes[2].dependency_policy is (
+        PlanDependencyPolicy.ALL_TERMINAL)
+    assert nodes[2].min_successful_dependencies == 1
+
+
+def test_checkpoint_reuse_is_revision_input_and_side_effect_aware() -> None:
+    checkpoint = RuntimeCheckpointRef(
+        checkpoint_id="checkpoint-node",
+        kind="workflow_node",
+        task_id="runtime-node",
+        digest="state-digest",
+        safe_to_resume=True,
+    )
+    node = PlanNode(id="node", objective="Run node")
+    binding = bind_plan_node_checkpoint(
+        task_id="parent-task",
+        runtime_task_id="runtime-node",
+        plan_id="plan-1",
+        plan_revision_id="revision-1",
+        node=node,
+        checkpoint=checkpoint,
+        inputs={"prompt": "same"},
+        outputs={"result": "value"},
+    )
+    assert binding.runtime_task_id == "runtime-node"
+    reusable = evaluate_workflow_checkpoint_reuse(
+        node_id=node.id,
+        binding=binding,
+        checkpoint=checkpoint,
+        plan_id="plan-1",
+        plan_revision_id="revision-1",
+        inputs={"prompt": "same"},
+    )
+    assert reusable.status is WorkflowCheckpointReuseStatus.REUSE
+
+    changed = evaluate_workflow_checkpoint_reuse(
+        node_id=node.id,
+        binding=binding,
+        checkpoint=checkpoint,
+        plan_id="plan-1",
+        plan_revision_id="revision-1",
+        inputs={"prompt": "changed"},
+    )
+    assert changed.status is WorkflowCheckpointReuseStatus.REEXECUTE
+
+    stale_revision = evaluate_workflow_checkpoint_reuse(
+        node_id=node.id,
+        binding=binding,
+        checkpoint=checkpoint,
+        plan_id="plan-1",
+        plan_revision_id="revision-2",
+        inputs={"prompt": "same"},
+    )
+    assert stale_revision.status is WorkflowCheckpointReuseStatus.REEXECUTE
+
+    unsafe = evaluate_workflow_checkpoint_reuse(
+        node_id=node.id,
+        binding=binding,
+        checkpoint=RuntimeCheckpointRef(
+            checkpoint_id="checkpoint-node",
+            kind="workflow_node",
+            task_id="runtime-node",
+            digest="state-digest",
+            safe_to_resume=False,
+        ),
+        plan_id="plan-1",
+        plan_revision_id="revision-1",
+        inputs={"prompt": "same"},
+    )
+    assert unsafe.status is WorkflowCheckpointReuseStatus.REEXECUTE
+
+    missing_output = evaluate_workflow_checkpoint_reuse(
+        node_id=node.id,
+        binding=replace(binding, output_digest=""),
+        checkpoint=checkpoint,
+        plan_id="plan-1",
+        plan_revision_id="revision-1",
+        inputs={"prompt": "same"},
+    )
+    assert missing_output.status is (
+        WorkflowCheckpointReuseStatus.REEXECUTE)
+    assert "output" in missing_output.reason
+
+    unknown_effect = TaskSideEffectRecord(
+        effect_id="effect-unknown",
+        task_id="runtime-node",
+        kind="write",
+        resource="repo",
+        status=SideEffectStatus.UNKNOWN,
+    )
+    queried = evaluate_workflow_checkpoint_reuse(
+        node_id=node.id,
+        binding=binding,
+        checkpoint=checkpoint,
+        plan_id="plan-1",
+        plan_revision_id="revision-1",
+        inputs={"prompt": "same"},
+        side_effects=(unknown_effect,),
+    )
+    assert queried.status is WorkflowCheckpointReuseStatus.QUERY_SIDE_EFFECT
+    assert queried.side_effect_ids == ("effect-unknown",)
+
+
+def test_workflow_runner_uses_runtime_tasks_and_reuses_checkpoint(
+    tmp_path,
+) -> None:
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(max_concurrency=2)
+        executor = _RecordingExecutor()
+        binding_path = tmp_path / "workflow-bindings.json"
+        bindings = LocalWorkflowCheckpointBindingStore(binding_path)
+        executions = InMemoryWorkflowNodeExecutionStore()
+        plan = PlanControl.from_nodes(
+            (
+                PlanNode(id="inspect", objective="Inspect repository"),
+                PlanNode(
+                    id="implement",
+                    objective="Implement change",
+                    depends_on=("inspect",),
+                ),
+            ),
+            mode=PlanControlMode.TODO,
+            trigger_fact="workflow runner test",
+        )
+        runner = LocalWorkflowRunner(
+            runtime,
+            run_id="task-parent",
+            binding_store=bindings,
+            execution_store=executions,
+            submission_factory=_factory(),
+            executors={"inspect": executor, "implement": executor},
+        )
+        first = await runner.run_once(plan)
+        inspect_execution = next(
+            item for item in first.executions
+            if item.node_id == "inspect")
+        assert inspect_execution.runtime_task_id.startswith(
+            "workflow-node-")
+        await runtime.wait(inspect_execution.runtime_task_id)
+        second = await runner.run_once(plan)
+        inspect = next(
+            item for item in second.plan.nodes if item.id == "inspect")
+        assert inspect.status is PlanNodeStatus.COMPLETED
+        binding = bindings.for_node(
+            "task-parent", "inspect", plan.revision.revision_id)
+        assert binding is not None
+        assert binding.runtime_task_id == inspect_execution.runtime_task_id
+        restored_bindings = LocalWorkflowCheckpointBindingStore(
+            binding_path)
+        assert restored_bindings.for_node(
+            "task-parent", "inspect", plan.revision.revision_id
+        ) == binding
+
+        replay_runner = LocalWorkflowRunner(
+            runtime,
+            run_id="task-parent",
+            binding_store=restored_bindings,
+            execution_store=InMemoryWorkflowNodeExecutionStore(),
+            submission_factory=_factory(),
+            executors={"inspect": executor, "implement": executor},
+        )
+        calls_before_reuse = len(executor.calls)
+        reused = await replay_runner.run_once(plan)
+        inspect_reused = next(
+            item for item in reused.executions
+            if item.node_id == "inspect")
+        assert inspect_reused.status is WorkflowNodeExecutionStatus.REUSED
+        assert len(executor.calls) == calls_before_reuse
+        assert next(
+            item for item in reused.plan.nodes if item.id == "inspect"
+        ).status is PlanNodeStatus.COMPLETED
+
+    asyncio.run(scenario())
+
+
+def test_template_workflow_factory_preserves_parent_runtime_contract() -> None:
+    application = ApplicationRequestFactory.from_input_source(
+        "headless",
+        goal="Parent workflow",
+        budget=TaskBudget(max_steps=12),
+    )
+    task = RuntimeTask(
+        turn_id="parent-turn",
+        message="Parent workflow",
+        application=application,
+    )
+    template = TaskSubmission(
+        name="Parent workflow",
+        task=task,
+        acceptance_ref=AcceptanceContractReference(
+            contract_id="acceptance:parent",
+            digest=acceptance_contract_digest(application.acceptance),
+        ),
+        session_id="session-1",
+        resume_on_restart=True,
+    )
+    factory = TemplateWorkflowSubmissionFactory(template)
+    plan = PlanControl.from_nodes(
+        (
+            PlanNode(
+                id="verify",
+                objective="Verify migration rollback",
+                acceptance_checks=("rollback succeeds",),
+            ),
+        ),
+        mode=PlanControlMode.TODO,
+        trigger_fact="template factory",
+    )
+    submission = factory.build_submission(
+        run_id="task-parent",
+        plan=plan,
+        node=plan.nodes[0],
+        inputs={},
+        prior_executions=(),
+    )
+    assert submission.name == "Verify migration rollback"
+    assert submission.task.application.budget.max_steps == 12
+    assert submission.task.application.acceptance.criteria == (
+        "rollback succeeds",)
+    assert submission.task.identity == template.task.identity
+    assert submission.task.sandbox == template.task.sandbox
+    assert submission.session_id == "session-1"
+
+
+def test_local_workflow_execution_store_round_trips(tmp_path) -> None:
+    path = tmp_path / "workflow-executions.json"
+    store = LocalWorkflowNodeExecutionStore(path)
+    execution = WorkflowNodeExecution(
+        run_id="task-parent",
+        plan_id="plan-1",
+        plan_revision_id="revision-1",
+        node_id="inspect",
+        status=WorkflowNodeExecutionStatus.WAITING,
+        runtime_task_id="runtime-node",
+        wait_id="wait-1",
+        approval_case_id="case-1",
+        submitted_at=1.0,
+        updated_at=2.0,
+    )
+    store.put(execution)
+    restored = LocalWorkflowNodeExecutionStore(path).for_node(
+        "task-parent", "revision-1", "inspect")
+    assert restored == execution
+
+
+class _FakeRuntime:
+    def __init__(self) -> None:
+        self.states: dict[str, RuntimeTaskState] = {}
+        self.cancel_succeeds = False
+        self.events: list[tuple[str, str, Mapping[str, object]]] = []
+
+    def submit_submission(
+        self,
+        submission: TaskSubmission,
+        executor: RuntimeTaskExecutorPort,
+    ) -> object:
+        del executor
+        task = submission.to_runtime_task()
+        self.states[task.task_id] = RuntimeTaskState(
+            task_id=task.task_id,
+            turn_id=task.turn_id,
+            status=RuntimeTaskStatus.RUNNING,
+            parent_task_id=task.parent_task_id,
+            root_task_id=task.root_task_id,
+            updated_at=time.time(),
+        )
+        return SimpleNamespace(task_id=task.task_id, turn_id=task.turn_id)
+
+    def inspect(self, task_id: str) -> RuntimeTaskState:
+        return self.states[task_id]
+
+    async def cancel(self, task_id: str) -> bool:
+        state = self.states[task_id]
+        if self.cancel_succeeds:
+            self.states[task_id] = RuntimeTaskState(
+                task_id=state.task_id,
+                turn_id=state.turn_id,
+                status=RuntimeTaskStatus.CANCELLED,
+                parent_task_id=state.parent_task_id,
+                root_task_id=state.root_task_id,
+                updated_at=time.time(),
+            )
+            return True
+        return False
+
+    def state_ref(self, task_id: str):
+        state = self.states[task_id]
+        return SimpleNamespace(state_id=f"{task_id}:{state.sequence}")
+
+    def request_checkpoint(
+        self,
+        task_id: str,
+        trigger: object,
+        *,
+        reason: str = "",
+        metadata: Mapping[str, object] | None = None,
+    ) -> RuntimeCheckpointRef:
+        del trigger, reason, metadata
+        return RuntimeCheckpointRef(
+            checkpoint_id=f"checkpoint-{task_id}",
+            kind="workflow_node",
+            task_id=task_id,
+            digest="runtime-digest",
+            safe_to_resume=True,
+        )
+
+    def record_checkpoint(
+        self,
+        task_id: str,
+        checkpoint: RuntimeCheckpointRef,
+    ) -> RuntimeTaskState:
+        state = self.states[task_id]
+        self.states[task_id] = RuntimeTaskState(
+            task_id=state.task_id,
+            turn_id=state.turn_id,
+            status=state.status,
+            checkpoint=checkpoint,
+            parent_task_id=state.parent_task_id,
+            root_task_id=state.root_task_id,
+            updated_at=state.updated_at,
+        )
+        return self.states[task_id]
+
+    def record_event(
+        self,
+        task_id: str,
+        payload: Mapping[str, object],
+        *,
+        event_type: str = "",
+        event_id: str = "",
+    ) -> object:
+        del event_id
+        self.events.append((task_id, event_type, payload))
+        return SimpleNamespace(sequence=len(self.events))
+
+
+def test_any_success_cancel_failure_is_reported_and_late_result_audited(
+) -> None:
+    async def scenario() -> None:
+        runtime = _FakeRuntime()
+        runner = LocalWorkflowRunner(
+            cast(RuntimeTaskRuntimePort, runtime),
+            run_id="task-parent",
+            binding_store=InMemoryWorkflowCheckpointBindingStore(),
+            execution_store=InMemoryWorkflowNodeExecutionStore(),
+            submission_factory=_factory(),
+            executors={
+                "fast": _RecordingExecutor(),
+                "slow": _RecordingExecutor(),
+                "join": _RecordingExecutor(),
+            },
+        )
+        plan = PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="root",
+                    objective="Root",
+                    status=PlanNodeStatus.COMPLETED,
+                    owner="planner",
+                ),
+                PlanNode(
+                    id="fast",
+                    objective="Fast",
+                    depends_on=("root",),
+                    parallel_group="race",
+                    owner="executor",
+                ),
+                PlanNode(
+                    id="slow",
+                    objective="Slow",
+                    depends_on=("root",),
+                    parallel_group="race",
+                    owner="executor",
+                ),
+                PlanNode(
+                    id="join",
+                    objective="Join",
+                    depends_on=("fast", "slow"),
+                    dependency_policy=PlanDependencyPolicy.ANY_SUCCESS,
+                    owner="verifier",
+                ),
+            ),
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="any success race",
+        )
+        started = await runner.run_once(plan)
+        fast = next(
+            item for item in started.executions if item.node_id == "fast")
+        fast_state = runtime.states[fast.runtime_task_id]
+        runtime.states[fast.runtime_task_id] = RuntimeTaskState(
+            task_id=fast_state.task_id,
+            turn_id=fast_state.turn_id,
+            status=RuntimeTaskStatus.COMPLETED,
+            parent_task_id=fast_state.parent_task_id,
+            root_task_id=fast_state.root_task_id,
+            result=TaskResultLocation(
+                kind="inline",
+                uri=f"task:{fast_state.task_id}:result",
+                artifact_ids=(),
+                digest="fast-result",
+                summary="fast",
+            ),
+            updated_at=time.time(),
+        )
+        selected = await runner.run_once(started.plan)
+        cancellation = next(
+            item for item in selected.cancellations
+            if item.branch_node_id == "slow")
+        assert cancellation.status is WorkflowBranchCancellationStatus.FAILED
+        assert selected.requires_reconciliation is True
+        join = next(
+            item for item in selected.plan.nodes if item.id == "join")
+        assert join.metadata["join_winner_ids"] == ["fast"]
+        assert join.metadata["join_winner_binding_ids"]
+        assert join.metadata["join_winner_checkpoint_ids"] == [
+            f"checkpoint-{fast.runtime_task_id}"]
+
+        slow = next(
+            item for item in selected.executions if item.node_id == "slow")
+        slow_state = runtime.states[slow.runtime_task_id]
+        runtime.states[slow.runtime_task_id] = RuntimeTaskState(
+            task_id=slow_state.task_id,
+            turn_id=slow_state.turn_id,
+            status=RuntimeTaskStatus.COMPLETED,
+            parent_task_id=slow_state.parent_task_id,
+            root_task_id=slow_state.root_task_id,
+            updated_at=time.time() + 1,
+        )
+        late_cycle = await runner.run_once(selected.plan)
+        assert any(
+            item.branch_node_id == "slow"
+            for item in late_cycle.late_results
+        )
+        assert any(
+            event_type == "workflow_branch_late_result"
+            for _, event_type, _ in runtime.events
+        )
+        late_join = next(
+            item for item in late_cycle.plan.nodes if item.id == "join")
+        assert late_join.metadata["join_winner_ids"] == ["fast"]
+        late_slow = next(
+            item for item in late_cycle.plan.nodes if item.id == "slow")
+        assert late_slow.status is PlanNodeStatus.CANCELLED
+
+    asyncio.run(scenario())
+
+
+def test_workflow_wait_maps_existing_wait_and_approval_ids() -> None:
+    async def scenario() -> None:
+        runtime = _FakeRuntime()
+        runner = LocalWorkflowRunner(
+            cast(RuntimeTaskRuntimePort, runtime),
+            run_id="task-parent",
+            binding_store=InMemoryWorkflowCheckpointBindingStore(),
+            execution_store=InMemoryWorkflowNodeExecutionStore(),
+            submission_factory=_factory(),
+            executors={"approve": _RecordingExecutor()},
+            wait_resolver=WaitStoreWorkflowWaitResolver(SimpleNamespace(
+                find_pending=lambda **_kwargs: (
+                    SimpleNamespace(
+                        wait_id="wait-1",
+                        approval_case_id="case-1",
+                    ),
+                ),
+            )),
+        )
+        plan = PlanControl.from_nodes(
+            (PlanNode(id="approve", objective="Approve"),),
+            mode=PlanControlMode.TODO,
+            trigger_fact="wait mapping",
+        )
+        started = await runner.run_once(plan)
+        execution = started.executions[0]
+        state = runtime.states[execution.runtime_task_id]
+        runtime.states[execution.runtime_task_id] = RuntimeTaskState(
+            task_id=state.task_id,
+            turn_id=state.turn_id,
+            status=RuntimeTaskStatus.WAITING,
+            parent_task_id=state.parent_task_id,
+            root_task_id=state.root_task_id,
+            wait_reason="approval",
+            wait_kind="approval",
+            resume_token="wait-1",
+            waiting_since=time.time(),
+            updated_at=time.time(),
+        )
+        waited = await runner.run_once(started.plan)
+        node = waited.plan.nodes[0]
+        assert node.status is PlanNodeStatus.WAITING
+        assert node.wait_id == "wait-1"
+        assert node.approval_case_id == "case-1"
+
+    asyncio.run(scenario())
+
+
+def test_workflow_runner_does_not_execute_pending_plan_approval() -> None:
+    async def scenario() -> None:
+        runtime = _FakeRuntime()
+        runner = LocalWorkflowRunner(
+            cast(RuntimeTaskRuntimePort, runtime),
+            run_id="task-parent",
+            binding_store=InMemoryWorkflowCheckpointBindingStore(),
+            execution_store=InMemoryWorkflowNodeExecutionStore(),
+            submission_factory=_factory(),
+            executors={"apply": _RecordingExecutor()},
+        )
+        plan = PlanControl.from_nodes(
+            (PlanNode(id="apply", objective="Apply risky change"),),
+            mode=PlanControlMode.PLAN_MODE,
+            approval=PlanApprovalStatus.PENDING,
+            trigger_fact="requires approval",
+        )
+        cycle = await runner.run_once(plan)
+        assert cycle.executions == ()
+        assert cycle.reason == "workflow approval is not executable"
+        assert runtime.states == {}
+
+    asyncio.run(scenario())
+
+
+def test_plan_view_exposes_wait_retry_checkpoint_and_cancel_reason() -> None:
+    node = PlanNode(
+        id="approval",
+        objective="Approve deployment",
+        status=PlanNodeStatus.WAITING,
+        dependency_policy=PlanDependencyPolicy.ALL_TERMINAL,
+        wait_id="wait-1",
+        approval_case_id="case-1",
+        checkpoint_id="checkpoint-1234567890",
+        retry_count=2,
+        cancel_reason="awaiting approver",
+    )
+    control = PlanControl.from_nodes(
+        (node,),
+        mode=PlanControlMode.TODO,
+        trigger_fact="waiting for approval",
+    )
+    state = SessionViewState()
+    state.plan_items = ("Approve deployment",)
+    state.plan_statuses = ("waiting",)
+    state.plan_control = control.as_dict()
+
+    rendered = "\n".join(format_plan_lines(state))
+    assert "[~]" in rendered
+    assert "join=all_terminal" in rendered
+    assert "retry=2" in rendered
+    assert "wait=wait-1" in rendered
+    assert "approval=case-1" in rendered
+    assert "checkpoint=checkpoint-1234567" in rendered
+    assert "reason=awaiting approver" in rendered
