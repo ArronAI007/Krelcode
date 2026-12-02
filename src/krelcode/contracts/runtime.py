@@ -1411,6 +1411,9 @@ class RuntimeTaskRuntimePort(Protocol):
         phase: TaskPhaseDescriptor | Mapping[str, object],
         *,
         event_id: str = "",
+        event_type: str = "task_phase",
+        payload: Mapping[str, object] | None = None,
+        publish_notification: bool = True,
     ) -> RuntimeTaskState: ...
 
     def record_progress(

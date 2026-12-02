@@ -65,7 +65,14 @@ from krelcode.contracts.session_commit import (
     SessionCommitEnvelopeStorePort,
     SessionCommitRequest,
 )
-from krelcode.contracts.task_phase import TaskPhaseDescriptor
+from krelcode.contracts.task_phase import (
+    TaskPhaseDescriptor,
+    TaskPhaseStatus,
+)
+from krelcode.contracts.tool_invocation import (
+    ModelToolDispatch,
+    ToolInvocationStatus,
+)
 from krelcode.contracts.state_objects import CrossStoreCommitResult
 from krelcode.contracts.task_lifecycle import (
     EventLogIntegrityResult,
@@ -97,10 +104,15 @@ from krelcode.contracts.waiting import (
     WakeInboxPort,
 )
 from krelcode.contracts.external_state import ExternalObjectRef
-from krelcode.contracts.model_phase import ModelPhaseRecord
+from krelcode.contracts.model_phase import (
+    ModelAttemptLimitExceeded,
+    ModelPhaseRecord,
+    ModelPhaseStatus,
+)
 from krelcode.contracts.hitl_metrics import HITLMetricsSnapshot
 from krelcode.contracts.approval_wake import ApprovalWakePayload
 from krelcode.contracts.tool import DurableToolOperation, SideEffectKind
+from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.runtime.execution.session_commit import (
     SessionCommitService,
     SessionTaskRuntimePort,
@@ -228,6 +240,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         approval_consumption_store: Optional[object] = None,
         task_session_bindings: TaskSessionBindingStorePort | None = None,
         business_documents: BusinessDocumentStorePort | None = None,
+        max_model_phase_restarts: int = 3,
         evidence_lifecycle_store: object | None = None,
         release_control: Optional[object] = None,
         release_control_store: Optional[object] = None,
@@ -316,6 +329,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             )
         self.task_session_bindings = task_session_bindings
         self.business_documents = business_documents
+        self.max_model_phase_restarts = max(
+            1, int(max_model_phase_restarts))
         set_evidence_store = getattr(
             self._turn, "set_evidence_lifecycle_store", None)
         if callable(set_evidence_store):
@@ -342,6 +357,15 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         if callable(set_durable_operation_recorder):
             set_durable_operation_recorder(
                 self._record_durable_tool_operation)
+        set_tool_result_recorder = getattr(
+            self._turn, "set_tool_invocation_result_recorder", None)
+        if callable(set_tool_result_recorder):
+            set_tool_result_recorder(
+                self._record_tool_invocation_result)
+        set_tool_dispatch_loader = getattr(
+            self._turn, "set_pending_tool_dispatch_loader", None)
+        if callable(set_tool_dispatch_loader):
+            set_tool_dispatch_loader(self._load_pending_tool_dispatch)
         self.resource_registry.register(AsyncCloseResource(
             "harness",
             self._turn.close_runtime_resources,
@@ -1027,6 +1051,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         phase: TaskPhaseDescriptor | Mapping[str, object],
         *,
         event_id: str = "",
+        event_type: str = "task_phase",
+        payload: Mapping[str, object] | None = None,
+        publish_notification: bool = True,
     ) -> RuntimeTaskState:
         if self.task_runtime is None:
             raise RuntimeError("Runtime 未配置 task runtime")
@@ -1034,6 +1061,9 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             task_id,
             phase,
             event_id=event_id,
+            event_type=event_type,
+            payload=payload,
+            publish_notification=publish_notification,
         )
 
     def task_phase(self, task_id: str) -> TaskPhaseDescriptor | None:
@@ -1198,11 +1228,166 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     ) -> None:
         if self.task_runtime is None or self._query is None:
             return
+        attempts = self._model_phase_attempts(
+            self._query.task_id, record.request_id)
+        if record.phase is ModelPhaseStatus.REQUEST_PREPARED:
+            attempts += 1
+            if attempts > self.max_model_phase_restarts:
+                raise ModelAttemptLimitExceeded(
+                    self._query.task_id,
+                    record.request_id,
+                    attempts,
+                )
+        record = replace(record, attempt=max(1, attempts))
+        if (
+            record.phase is ModelPhaseStatus.RESPONSE_COMMITTED
+            and record.tool_invocations
+        ):
+            state = self.task_runtime.inspect(self._query.task_id)
+            descriptor = state.phase or TaskPhaseDescriptor(
+                kind="agent-loop",
+                version=1,
+                phase="model",
+                status=TaskPhaseStatus.RUNNING,
+                session_id=self._session_id,
+            )
+            checkpoint = {
+                **dict(descriptor.checkpoint),
+                "model_tool_dispatch": ModelToolDispatch(
+                    step=record.step,
+                    request_id=record.request_id,
+                    response=record.response,
+                    finish_reason=record.finish_reason,
+                    invocations=record.tool_invocations,
+                ).to_dict(),
+            }
+            self.task_runtime.record_task_phase(
+                self._query.task_id,
+                descriptor.advance(
+                    phase=descriptor.phase,
+                    status=TaskPhaseStatus.WAITING,
+                    checkpoint=checkpoint,
+                ).with_join(
+                    dependency_task_ids=tuple(
+                        item.invocation_id
+                        for item in record.tool_invocations
+                    ),
+                    join_policy="all_terminal",
+                ),
+                event_id=record.record_id,
+                event_type="model_phase",
+                payload=record.to_dict(),
+            )
+            return
         self.task_runtime.record_event(
             self._query.task_id,
             record.to_dict(),
             event_type="model_phase",
         )
+
+    def _model_phase_attempts(
+        self,
+        task_id: str,
+        request_id: str,
+    ) -> int:
+        if self.task_runtime is None:
+            return 0
+        matching = 0
+        for event in self.task_runtime.read_events(
+                task_id,
+                after_sequence=0,
+                limit=100_000,
+        ):
+            payload = event.get("payload")
+            if not (
+                event.get("event_type") == "model_phase"
+                and isinstance(payload, Mapping)
+                and str(payload.get("phase") or "")
+                == ModelPhaseStatus.REQUEST_PREPARED.value
+                and str(payload.get("request_id") or "") == request_id
+            ):
+                continue
+            matching += 1
+        return matching
+
+    async def _record_tool_invocation_result(
+        self,
+        tool_call: object,
+        result: ToolExecutionResult,
+    ) -> None:
+        if self.task_runtime is None or self._query is None:
+            return
+        tool_call_id = str(getattr(tool_call, "id", "") or "")
+        phase = self.task_runtime.inspect(self._query.task_id).phase
+        if phase is None:
+            return
+        raw_dispatch = phase.checkpoint.get("model_tool_dispatch")
+        if not isinstance(raw_dispatch, Mapping):
+            return
+        dispatch = ModelToolDispatch.from_dict(raw_dispatch)
+        invocations = list(dispatch.invocations)
+        target = next((
+            item for item in invocations
+            if item.tool_call_id == tool_call_id
+        ), None)
+        if target is None:
+            return
+        completed = target.complete(result)
+        resolved = tuple(
+            completed if item.tool_call_id == tool_call_id else item
+            for item in invocations
+        )
+        all_terminal = all(
+            ToolInvocationStatus(item.status).terminal
+            for item in resolved
+        )
+        checkpoint = {
+            **dict(phase.checkpoint),
+            "model_tool_dispatch": ModelToolDispatch(
+                step=dispatch.step,
+                request_id=dispatch.request_id,
+                response=dispatch.response,
+                finish_reason=dispatch.finish_reason,
+                invocations=resolved,
+            ).to_dict(),
+        }
+        advanced = phase.advance(
+            phase=phase.phase,
+            status=(
+                TaskPhaseStatus.RUNNING
+                if all_terminal else TaskPhaseStatus.WAITING
+            ),
+            checkpoint=checkpoint,
+        )
+        if all_terminal:
+            advanced = advanced.with_join(
+                dependency_task_ids=(), join_policy="")
+        self.task_runtime.record_task_phase(
+            self._query.task_id,
+            advanced,
+            event_id=(
+                f"{self._query.task_id}:tool:{tool_call_id}:result"),
+            event_type="tool_invocation_result",
+            payload={
+                "invocation": completed.to_dict(),
+                "all_terminal": all_terminal,
+            },
+        )
+
+    async def _load_pending_tool_dispatch(
+        self,
+        step: int,
+    ) -> ModelToolDispatch | None:
+        if self.task_runtime is None or self._query is None:
+            return None
+        phase = self.task_runtime.inspect(self._query.task_id).phase
+        if phase is None:
+            return None
+        raw = phase.checkpoint.get("model_tool_dispatch")
+        if not isinstance(raw, Mapping):
+            return None
+        dispatch = ModelToolDispatch.from_dict(raw)
+        return dispatch if dispatch.step == step else None
 
     async def _record_checkpoint_event(self, event: AgentEvent) -> None:
         """Project Harness checkpoint events into physical task state."""

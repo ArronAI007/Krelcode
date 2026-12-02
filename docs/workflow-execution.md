@@ -163,6 +163,32 @@ entry rather than at an arbitrary instruction.
 Workflow DAG dependencies and joins remain owned by `LocalWorkflowRunner`; the
 phase descriptor does not duplicate that scheduler.
 
+## Durable model and Tool invocations
+
+When a model response contains Tool calls, Krelcode commits these facts in one
+Task-phase event:
+
+- the complete normalized model response;
+- one `ToolInvocationRecord` per call, with stable invocation ID, arguments,
+  descriptor version/digest and replay policy;
+- the parent phase's dependency IDs and `all_terminal` join policy.
+
+The original call stack is not required to rediscover that dispatch. A resumed
+step loads the dispatch by Task, turn and step. Completed invocation results are
+reused; read-only or side-effect-free calls can execute again. A side-effecting
+call is replayed only when both its saved policy and current descriptor policy
+are replay-safe. Other interrupted calls produce an `unknown` result and keep
+the parent phase waiting rather than risking a duplicate external action.
+
+Each completed invocation updates the durable dispatch and its result. The
+result event's runtime state projection also carries the current side-effect
+records, so Task progress cannot claim that all Tools finished while the side
+effect is still unknown. Parent dependency IDs clear only when every invocation
+has a non-unknown terminal result.
+
+This is a lightweight invocation graph for ordinary calls. Long-running or
+internally multi-stage tools still use DurableTool and its operation handle.
+
 ## Lossy progress writes
 
 `LocalTaskRuntime.record_progress()` accepts only explicitly lossy event types

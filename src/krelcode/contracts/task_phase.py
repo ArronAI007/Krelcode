@@ -126,6 +126,19 @@ class TaskPhaseDescriptor:
             updated_at=time.time(),
         )
 
+    def with_join(
+        self,
+        *,
+        dependency_task_ids: Sequence[str],
+        join_policy: str,
+    ) -> "TaskPhaseDescriptor":
+        return replace(
+            self,
+            dependency_task_ids=_strings(dependency_task_ids),
+            join_policy=str(join_policy or "").strip(),
+            updated_at=time.time(),
+        )
+
     def _payload(self, *, include_digest: bool) -> dict[str, object]:
         payload: dict[str, object] = {
             "kind": self.kind,

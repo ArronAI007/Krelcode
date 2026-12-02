@@ -46,10 +46,20 @@ from .durable_commit import (
     DurableCommitStorePort,
 )
 from .model_phase import (
+    ModelAttemptLimitExceeded,
     ModelPhaseRecord,
     ModelPhaseStatus,
     model_message_payload,
     model_request_digest,
+)
+from .tool_invocation import (
+    ModelToolDispatch,
+    ToolInvocationRecord,
+    ToolInvocationStatus,
+    tool_descriptor_digest,
+    tool_execution_result_from_mapping,
+    tool_execution_result_to_mapping,
+    tool_invocations_from_raw,
 )
 from .session_commit import (
     SessionCommitEnvelope,
@@ -1045,6 +1055,10 @@ __all__ = [
     "DurableCommitStorePort",
     "ModelPhaseRecord",
     "ModelPhaseStatus",
+    "ModelAttemptLimitExceeded",
+    "ModelToolDispatch",
+    "ToolInvocationRecord",
+    "ToolInvocationStatus",
     "SessionCommitRequest",
     "SessionCommitEnvelope",
     "SessionCommitEnvelopeStatus",
@@ -1054,6 +1068,10 @@ __all__ = [
     "TaskPhaseStatus",
     "model_message_payload",
     "model_request_digest",
+    "tool_descriptor_digest",
+    "tool_execution_result_from_mapping",
+    "tool_execution_result_to_mapping",
+    "tool_invocations_from_raw",
     "DurabilityProfile",
     "DurableTaskLocation",
     "StateTemperature",

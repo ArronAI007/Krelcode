@@ -80,6 +80,7 @@ class TaskStateControlMixin:
         event_type: str,
         payload: Mapping[str, object],
         event_id: str = "",
+        publish_notification: bool = True,
     ) -> RuntimeTaskState:
         flush = getattr(self, "_flush_progress_before_event", None)
         if callable(flush):
@@ -94,6 +95,7 @@ class TaskStateControlMixin:
                 event_id=event_id,
                 expected_state_sequence=previous.sequence,
                 resulting_state_sequence=updated.sequence,
+                publish_notification=publish_notification,
             )
             if cursor is None:
                 self._states[task_id] = previous
@@ -311,6 +313,9 @@ class TaskStateControlMixin:
         phase: TaskPhaseDescriptor | Mapping[str, object],
         *,
         event_id: str = "",
+        event_type: str = "task_phase",
+        payload: Mapping[str, object] | None = None,
+        publish_notification: bool = True,
     ) -> RuntimeTaskState:
         descriptor = (
             phase if isinstance(phase, TaskPhaseDescriptor)
@@ -347,12 +352,17 @@ class TaskStateControlMixin:
             task_id,
             previous,
             updated,
-            event_type="task_phase",
+            event_type=event_type,
             payload={
-                "phase": TaskPhaseStatus(descriptor.status).value,
+                **dict(payload or {}),
+                "phase": (
+                    payload.get("phase")
+                    if payload is not None and payload.get("phase")
+                    else TaskPhaseStatus(descriptor.status).value),
                 "task_phase": descriptor.to_dict(),
             },
             event_id=event_id,
+            publish_notification=publish_notification,
         )
 
     def read_events(

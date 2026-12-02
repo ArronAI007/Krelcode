@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         StatePatch,
     )
     from krelcode.contracts.model_phase import ModelPhaseRecord
+    from krelcode.contracts.tool_invocation import ModelToolDispatch
     from krelcode.contracts.tool_execution import ToolExecutionResult
     from krelcode.contracts.tool import (
         DurableToolOperation,
@@ -427,6 +428,17 @@ class ModelTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
         record: "ModelPhaseRecord",
     ) -> None: ...
 
+    async def load_pending_tool_dispatch(
+        self,
+        step: int,
+    ) -> "ModelToolDispatch | None": ...
+
+    async def _record_tool_invocation_result(
+        self,
+        tool_call: "ToolCall",
+        result: "ToolExecutionResult",
+    ) -> None: ...
+
 
 class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     """State and hook boundaries required for tool batch execution."""
@@ -485,6 +497,12 @@ class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
         self,
         tool_call: "ToolCall",
         operation: "DurableToolOperation",
+    ) -> None: ...
+
+    async def _record_tool_invocation_result(
+        self,
+        tool_call: "ToolCall",
+        result: "ToolExecutionResult",
     ) -> None: ...
 
 

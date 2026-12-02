@@ -106,6 +106,11 @@ Model attempts persist only meaningful recovery boundaries:
 - `response_committed`, with the complete normalized response and usage;
 - `failed`, with the error and recovery hint.
 
+Each model phase also records an attempt number. Re-entering the same
+`request_prepared` phase is bounded by `max_model_phase_restarts`; reaching the
+limit raises a durable task failure instead of restarting the same broken
+request forever.
+
 These records deliberately omit token deltas, thinking deltas and partial
 stream buffers. Retrying an interrupted provider request is cheaper and safer
 than reconstructing half an inference. Once a response is committed, the next
@@ -115,6 +120,11 @@ Lossy progress events may be coalesced by `task/type/key`. They never advance
 the semantic Task state sequence and are flushed before a critical Task event
 or Session commit. Missing unflushed progress is an allowed loss; missing
 final results, side effects or phase transitions are not.
+
+Tool dispatch is observable as `model_phase` plus
+`tool_invocation_result` Task events. The former carries the model response and
+all invocation intents; the latter carries one result and the recomputed
+`all_terminal` state.
 
 ## Task cost report
 

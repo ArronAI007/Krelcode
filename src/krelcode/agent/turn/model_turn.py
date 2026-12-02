@@ -8,20 +8,27 @@ soon as their arguments are complete, and returns a completed turn result.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, cast
+from typing import List, Mapping, Optional, cast
 
 from krelcode.core.events import (
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
 )
-from krelcode.core.messages import Message
+from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.contracts.model_phase import (
     ModelPhaseRecord,
     ModelPhaseStatus,
     model_message_payload,
     model_request_digest,
+)
+from krelcode.contracts.tool_invocation import (
+    ModelToolDispatch,
+    ToolInvocationRecord,
+    ToolInvocationStatus,
+    tool_descriptor_digest,
+    tool_execution_result_from_mapping,
 )
 from krelcode.llm.base import (
     FINISH_LENGTH,
@@ -37,6 +44,7 @@ from krelcode.agent.turn.context_turn import ContextTurnCoordinator
 from krelcode.agent.turn.dependencies import AgentDependencies
 from krelcode.agent.turn.runtime_ports import ModelTurnHostPort
 from krelcode.agent.turn.tool_turn import ToolBatchExecutor
+from krelcode.agent.turn.tool_pool import TurnToolPool
 
 
 @dataclass(frozen=True)
@@ -86,6 +94,12 @@ class ModelTurnExecutor:
         deps = self.dependencies
         capabilities = getattr(deps.llm, "capabilities", None)
         tool_pool = host._current_tool_pool()
+        pending_dispatch = await host.load_pending_tool_dispatch(step)
+        if pending_dispatch is not None:
+            return await self._resume_tool_dispatch(
+                pending_dispatch,
+                tool_pool=tool_pool,
+            )
         if capabilities is not None and not capabilities.supports_tools:
             tool_pool.clear_advertised()
             prompt_specs = []
@@ -161,6 +175,16 @@ class ModelTurnExecutor:
 
             final_calls = list(finished.message.tool_calls or [])
             executor.register_final(final_calls)
+            tool_invocations = tuple(
+                _tool_invocation(
+                    tool_call,
+                    tool_pool=tool_pool,
+                    parent_task_id=task_id,
+                    turn_id=turn_id,
+                    step=step,
+                )
+                for tool_call in final_calls
+            )
 
             host.history.append(finished.message)
             response_payload = model_message_payload(finished.message)
@@ -182,6 +206,8 @@ class ModelTurnExecutor:
                 response_digest=response_digest,
                 response=response_payload,
                 usage=dict(finished.usage),
+                tool_invocations=tool_invocations,
+                finish_reason=finished.finish_reason or "",
             ))
             usage = dict(finished.usage)
             host._token_total += usage.get("total_tokens") or (
@@ -236,6 +262,178 @@ class ModelTurnExecutor:
             except Exception:
                 pass
             raise
+
+    async def _resume_tool_dispatch(
+        self,
+        dispatch: ModelToolDispatch,
+        *,
+        tool_pool: TurnToolPool,
+    ) -> LLMTurnResult:
+        raw_calls = dispatch.response.get("tool_calls")
+        calls = tuple(
+            ToolCall(
+                str(item.get("id") or ""),
+                str(item.get("name") or ""),
+                dict(item.get("arguments") or {}),
+            )
+            for item in (
+                raw_calls if isinstance(raw_calls, list) else ())
+            if isinstance(item, Mapping)
+        )
+        message = Message.assistant(
+            str(dispatch.response.get("content") or "") or None,
+            list(calls),
+        )
+        if not self._history_has_dispatch(message):
+            self.host.history.append(message)
+
+        results: dict[str, ToolExecutionResult] = {}
+        runnable: list[tuple[int, ToolCall]] = []
+        for index, invocation in enumerate(dispatch.invocations):
+            invocation_status = ToolInvocationStatus(invocation.status)
+            if invocation_status is ToolInvocationStatus.UNKNOWN:
+                result = _interrupted_result(invocation)
+                results[invocation.tool_call_id] = result
+                await self.host._record_tool_invocation_result(
+                    ToolCall(
+                        invocation.tool_call_id,
+                        invocation.tool_name,
+                        dict(invocation.arguments),
+                    ),
+                    result,
+                )
+                continue
+            if invocation_status.terminal:
+                result = tool_execution_result_from_mapping(
+                    invocation.result
+                ) if invocation.result else _interrupted_result(invocation)
+                results[invocation.tool_call_id] = result
+                continue
+            descriptor_for = getattr(tool_pool, "descriptor", None)
+            descriptor = (
+                descriptor_for(invocation.tool_name)
+                if callable(descriptor_for) else None)
+            current_replay_safe = bool(getattr(
+                getattr(descriptor, "side_effect", None),
+                "replay_safe",
+                False,
+            ))
+            replayable = (
+                invocation.read_only
+                or not invocation.side_effect_kind
+                or invocation.side_effect_kind == "none"
+                or (invocation.replay_safe and current_replay_safe)
+            )
+            call = next((
+                item for item in calls
+                if item.id == invocation.tool_call_id
+            ), None)
+            if not replayable or call is None:
+                result = _interrupted_result(invocation)
+                results[invocation.tool_call_id] = result
+                await self.host._record_tool_invocation_result(call or ToolCall(
+                    invocation.tool_call_id,
+                    invocation.tool_name,
+                    dict(invocation.arguments),
+                ), result)
+                continue
+            runnable.append((index, call))
+
+        if runnable:
+            executor = self.tools.streaming_executor(tool_pool)
+            for local_index, (_, call) in enumerate(runnable):
+                executor.register(local_index, call)
+            executed = await executor.wait_results(len(runnable))
+            for (_, call), result in zip(runnable, executed):
+                results[call.id] = result
+
+        ordered = [
+            results[item.tool_call_id]
+            for item in dispatch.invocations
+            if item.tool_call_id in results
+        ]
+        return LLMTurnResult(
+            message=message,
+            tool_results=ordered,
+            finish_reason=dispatch.finish_reason or "tool_calls",
+            usage={},
+        )
+
+    def _history_has_dispatch(self, message: Message) -> bool:
+        history = self.host.history
+        if not history:
+            return False
+        previous = history[-1]
+        if previous.role != message.role:
+            return False
+        previous_calls = tuple(
+            item.id for item in (previous.tool_calls or ()))
+        current_calls = tuple(
+            item.id for item in (message.tool_calls or ()))
+        return (
+            previous.content == message.content
+            and previous_calls == current_calls
+        )
+
+
+def _interrupted_result(
+    invocation: ToolInvocationRecord,
+) -> ToolExecutionResult:
+    return ToolExecutionResult(
+        content=(
+            "工具执行在进程中断时未确认。"
+            f"调用 {invocation.tool_name}/{invocation.tool_call_id} "
+            "需要核实外部状态后再继续。"
+        ),
+        is_error=True,
+        status="unknown",
+        error_category="resume_requires_confirmation",
+        diagnostics={
+            "error_kind": "interrupted_invocation",
+            "invocation_id": invocation.invocation_id,
+            "replay_safe": invocation.replay_safe,
+        },
+    )
+
+
+def _tool_invocation(
+    tool_call: object,
+    *,
+    tool_pool: object,
+    parent_task_id: str,
+    turn_id: str,
+    step: int,
+) -> ToolInvocationRecord:
+    call_id = str(getattr(tool_call, "id", "") or "")
+    tool_name = str(getattr(tool_call, "name", "") or "")
+    arguments = getattr(tool_call, "arguments", {})
+    descriptor_for = getattr(tool_pool, "descriptor", None)
+    descriptor = (
+        descriptor_for(tool_name) if callable(descriptor_for) else None)
+    side_effect = getattr(descriptor, "side_effect", None)
+    side_effect_kind = getattr(side_effect, "kind", "")
+    if hasattr(side_effect_kind, "value"):
+        side_effect_kind = side_effect_kind.value
+    return ToolInvocationRecord(
+        invocation_id=(
+            f"{parent_task_id}:{turn_id}:{step}:tool:{call_id}"),
+        parent_task_id=parent_task_id,
+        turn_id=turn_id,
+        step=step,
+        tool_call_id=call_id,
+        tool_name=tool_name,
+        arguments=(
+            dict(arguments) if isinstance(arguments, Mapping) else {}),
+        descriptor_version=(
+            str(descriptor.version) if descriptor is not None else ""),
+        descriptor_digest=(
+            tool_descriptor_digest(descriptor, tool_name)
+            if descriptor is not None else ""),
+        read_only=bool(
+            getattr(descriptor, "read_only", False)),
+        replay_safe=bool(getattr(side_effect, "replay_safe", False)),
+        side_effect_kind=str(side_effect_kind or ""),
+    )
 
 
 __all__ = [

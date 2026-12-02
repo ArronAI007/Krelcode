@@ -11,6 +11,11 @@ from types import MappingProxyType
 from typing import Mapping, Optional
 from uuid import uuid4
 
+from .tool_invocation import (
+    ToolInvocationRecord,
+    tool_invocations_from_raw,
+)
+
 
 def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(
@@ -28,6 +33,21 @@ class ModelPhaseStatus(str, Enum):
     FAILED = "failed"
 
 
+class ModelAttemptLimitExceeded(RuntimeError):
+    def __init__(
+        self,
+        task_id: str,
+        request_id: str,
+        attempts: int,
+    ) -> None:
+        self.task_id = task_id
+        self.request_id = request_id
+        self.attempts = attempts
+        super().__init__(
+            "模型请求阶段达到重启上限: "
+            f"{request_id} attempts={attempts}")
+
+
 @dataclass(frozen=True)
 class ModelPhaseRecord:
     task_id: str
@@ -41,6 +61,9 @@ class ModelPhaseRecord:
     response_digest: str = ""
     response: Mapping[str, object] = field(default_factory=dict)
     usage: Mapping[str, object] = field(default_factory=dict)
+    tool_invocations: tuple[ToolInvocationRecord, ...] = ()
+    finish_reason: str = ""
+    attempt: int = 1
     error: str = ""
     recovery_action: str = ""
     created_at: float = field(default_factory=time.time)
@@ -52,18 +75,24 @@ class ModelPhaseRecord:
         for name in (
             "task_id", "turn_id", "request_id", "provider", "model",
             "request_digest", "response_digest", "error",
-            "recovery_action", "record_id",
+            "recovery_action", "record_id", "finish_reason",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(self, "phase", ModelPhaseStatus(self.phase))
         object.__setattr__(self, "step", max(0, int(self.step)))
+        object.__setattr__(self, "attempt", max(1, int(self.attempt)))
         object.__setattr__(
             self, "response", MappingProxyType(dict(self.response)))
         object.__setattr__(
             self, "usage", MappingProxyType(dict(self.usage)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        object.__setattr__(
+            self,
+            "tool_invocations",
+            tuple(self.tool_invocations),
+        )
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
 
@@ -81,6 +110,11 @@ class ModelPhaseRecord:
             "response_digest": self.response_digest,
             "response": dict(self.response),
             "usage": dict(self.usage),
+            "tool_invocations": [
+                item.to_dict() for item in self.tool_invocations
+            ],
+            "finish_reason": self.finish_reason,
+            "attempt": self.attempt,
             "error": self.error,
             "recovery_action": self.recovery_action,
             "created_at": self.created_at,
@@ -107,6 +141,10 @@ class ModelPhaseRecord:
             response=(
                 dict(response) if isinstance(response, Mapping) else {}),
             usage=dict(usage) if isinstance(usage, Mapping) else {},
+            tool_invocations=tool_invocations_from_raw(
+                raw.get("tool_invocations")),
+            finish_reason=str(raw.get("finish_reason") or ""),
+            attempt=int(str(raw.get("attempt") or 1)),
             error=str(raw.get("error") or ""),
             recovery_action=str(raw.get("recovery_action") or ""),
             created_at=float(str(raw.get("created_at") or 0.0)),
@@ -155,6 +193,7 @@ def model_request_digest(
 
 
 __all__ = [
+    "ModelAttemptLimitExceeded",
     "ModelPhaseRecord",
     "ModelPhaseStatus",
     "model_message_payload",

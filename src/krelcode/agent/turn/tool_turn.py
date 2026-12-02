@@ -102,7 +102,15 @@ class ToolBatchExecutor:
         self.dependencies = dependencies
 
     def streaming_executor(self, pool: TurnToolPool) -> StreamingToolExecutor:
-        return StreamingToolExecutor(pool, self.run_stream_tool)
+        async def run_and_record(
+            tool_call: ToolCall,
+        ) -> ToolExecutionResult:
+            result = await self.run_stream_tool(tool_call)
+            await self.host._record_tool_invocation_result(
+                tool_call, result)
+            return result
+
+        return StreamingToolExecutor(pool, run_and_record)
 
     async def apply_results(
         self,

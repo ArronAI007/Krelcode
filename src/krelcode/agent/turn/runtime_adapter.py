@@ -23,6 +23,7 @@ from krelcode.contracts.runtime import (
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.contracts.evidence_lifecycle import EvidenceLifecycleStorePort
 from krelcode.contracts.model_phase import ModelPhaseRecord
+from krelcode.contracts.tool_invocation import ModelToolDispatch
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
     EnvironmentContract,
@@ -31,7 +32,8 @@ from krelcode.contracts.environment import (
     evaluate_environment_contract,
 )
 from krelcode.core.events import EventBus
-from krelcode.core.messages import ImageRef, SteeringInput
+from krelcode.core.messages import ImageRef, SteeringInput, ToolCall
+from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.agent.turn.loop import AgentLoop
 
 
@@ -207,6 +209,25 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         ],
     ) -> None:
         self._loop.set_durable_operation_recorder(recorder)
+
+    def set_tool_invocation_result_recorder(
+        self,
+        recorder: Optional[
+            Callable[
+                [ToolCall, ToolExecutionResult],
+                Awaitable[None],
+            ]
+        ],
+    ) -> None:
+        self._loop.set_tool_invocation_result_recorder(recorder)
+
+    def set_pending_tool_dispatch_loader(
+        self,
+        loader: Optional[
+            Callable[[int], Awaitable[ModelToolDispatch | None]]
+        ],
+    ) -> None:
+        self._loop.set_pending_tool_dispatch_loader(loader)
 
     def set_evidence_lifecycle_store(self, store: object | None) -> None:
         self._loop.evidence_lifecycle_store = cast(

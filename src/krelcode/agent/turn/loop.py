@@ -121,6 +121,7 @@ from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, Tu
 from krelcode.contracts.tool import DurableToolOperation
 from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutionResult
 from krelcode.contracts.model_phase import ModelPhaseRecord
+from krelcode.contracts.tool_invocation import ModelToolDispatch
 from krelcode.tools.registry import ToolRegistry
 
 DEFAULT_MAX_STEPS = 64
@@ -250,6 +251,15 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
                 [ToolCall, DurableToolOperation],
                 Awaitable[None],
             ]
+        ] = None
+        self._tool_invocation_result_recorder: Optional[
+            Callable[
+                [ToolCall, ToolExecutionResult],
+                Awaitable[None],
+            ]
+        ] = None
+        self._pending_tool_dispatch_loader: Optional[
+            Callable[[int], Awaitable[ModelToolDispatch | None]]
         ] = None
 
         # Mutable state is initialized by AgentRuntimeState.  Only constructor
@@ -381,6 +391,41 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
     ) -> None:
         if self._durable_operation_recorder is not None:
             await self._durable_operation_recorder(tool_call, operation)
+
+    def set_tool_invocation_result_recorder(
+        self,
+        recorder: Optional[
+            Callable[
+                [ToolCall, ToolExecutionResult],
+                Awaitable[None],
+            ]
+        ],
+    ) -> None:
+        self._tool_invocation_result_recorder = recorder
+
+    async def _record_tool_invocation_result(
+        self,
+        tool_call: ToolCall,
+        result: ToolExecutionResult,
+    ) -> None:
+        if self._tool_invocation_result_recorder is not None:
+            await self._tool_invocation_result_recorder(tool_call, result)
+
+    def set_pending_tool_dispatch_loader(
+        self,
+        loader: Optional[
+            Callable[[int], Awaitable[ModelToolDispatch | None]]
+        ],
+    ) -> None:
+        self._pending_tool_dispatch_loader = loader
+
+    async def load_pending_tool_dispatch(
+        self,
+        step: int,
+    ) -> ModelToolDispatch | None:
+        if self._pending_tool_dispatch_loader is None:
+            return None
+        return await self._pending_tool_dispatch_loader(step)
 
     def restore_model_routing_state(
         self,
