@@ -22,6 +22,10 @@ from krelcode.core.events import (
     KnowledgeLoaded,
 )
 from krelcode.agent.turn.context_memory_events import emit_memory_loaded, runtime_memory_access
+from krelcode.agent.context.compaction_attempt import (
+    compaction_attempt_keys,
+    compaction_summary_attempt,
+)
 from krelcode.agent.turn.context_turn_request import ContextTurnRequest
 from krelcode.core.messages import Message, sanitize_history
 from krelcode.contracts.memory_governance import scope_memory_access_to_team
@@ -342,6 +346,8 @@ class ContextTurnCoordinator:
         pre_compact_history = deepcopy(host.history)
         manager.last_compact_result = None
         host.last_compact_checkpoint = None
+        summary_attempt_before = compaction_attempt_keys(
+            self.dependencies.llm)
         changed = await manager.maybe_compress(
             host.history,
             force=force,
@@ -352,6 +358,10 @@ class ContextTurnCoordinator:
             current_turn_id=host._current_turn_id,
             focus=focus,
             authoritative_summary=(commit := build_compaction_commit_snapshot(host)).to_compact_summary(compacted_messages=0),
+        )
+        summary_attempt = compaction_summary_attempt(
+            self.dependencies.llm,
+            summary_attempt_before,
         )
         report = manager.last_microcompact_report
         if report is not None and report.changed and not pre_microcompacted:
@@ -429,6 +439,7 @@ class ContextTurnCoordinator:
             source_savings=(
                 result.source_savings if result is not None else ()),
             checkpoint_id=checkpoint.id if checkpoint is not None else "",
+            summary_attempt=summary_attempt,
         ))
         if rehydration is not None:
             await emit_compaction_rehydration(host, rehydration)
@@ -794,7 +805,17 @@ class ContextTurnCoordinator:
                     "",
                 ) or ""),
         )
-        document_ids, chunk_ids, knowledge_sources, knowledge_scopes, knowledge_tokens = (
+        (
+            document_ids,
+            chunk_ids,
+            knowledge_sources,
+            knowledge_scopes,
+            knowledge_tokens,
+            knowledge_query_digest,
+            knowledge_query_chars,
+            knowledge_retrieval_ms,
+            knowledge_status,
+        ) = (
             knowledge_selection(context_assembly)
         )
         if document_ids or chunk_ids or knowledge_sources or knowledge_tokens:
@@ -804,6 +825,10 @@ class ContextTurnCoordinator:
                 sources=knowledge_sources,
                 scope_counts=knowledge_scopes,
                 tokens=knowledge_tokens,
+                query_digest=knowledge_query_digest,
+                query_chars=knowledge_query_chars,
+                retrieval_ms=knowledge_retrieval_ms,
+                status=knowledge_status,
             ))
         return ContextTurnRequest(
             messages=messages,

@@ -8,6 +8,11 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
 
+from ..contracts.agent_semantics import (
+    AgentSemanticKind,
+    AgentSemanticSpan,
+    AgentSemanticStatus,
+)
 from ..contracts.observability_metrics import MetricObservation
 
 OTEL_GENAI_MAPPING_VERSION = "krelcode-otel-genai-development-v1"
@@ -121,6 +126,44 @@ class OTelSemanticMapper:
             ).encode("utf-8")
         ).hexdigest()
         return MappingProxyType(payload)
+
+    def map_span(self, span: AgentSemanticSpan) -> Mapping[str, object]:
+        kind = AgentSemanticKind(span.kind)
+        name = {
+            AgentSemanticKind.ENTRY: "entry",
+            AgentSemanticKind.AGENT: "invoke_agent",
+            AgentSemanticKind.WORKFLOW: "invoke_workflow",
+            AgentSemanticKind.STEP: "agent.step",
+            AgentSemanticKind.LLM: "chat",
+            AgentSemanticKind.RETRIEVAL: "retrieve",
+            AgentSemanticKind.MEMORY: "memory",
+            AgentSemanticKind.TOOL: "execute_tool",
+            AgentSemanticKind.GUARDRAIL: "guardrail",
+            AgentSemanticKind.COMPACTION: "compaction",
+            AgentSemanticKind.HITL: "human_in_the_loop",
+            AgentSemanticKind.INTERRUPT: "interrupt",
+        }[kind]
+        attributes = {
+            "krelcode.semantic.kind": kind.value,
+            "krelcode.semantic.status": AgentSemanticStatus(
+                span.status).value,
+            "gen_ai.operation.name": name,
+        }
+        for key in ("agent_id", "agent_role", "model", "provider", "tool_name"):
+            value = span.attributes.get(key)
+            if value not in (None, ""):
+                attributes[f"krelcode.semantic.{key}"] = str(value)
+        return MappingProxyType({
+            "name": span.name,
+            "kind": kind.value,
+            "status": AgentSemanticStatus(span.status).value,
+            "started_at": span.started_at,
+            "ended_at": span.ended_at,
+            "trace_id": span.trace_id,
+            "span_id": span.span_id,
+            "parent_span_id": span.parent_span_id,
+            "attributes": attributes,
+        })
 
 
 __all__ = [

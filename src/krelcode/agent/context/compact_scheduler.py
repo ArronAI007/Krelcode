@@ -16,6 +16,10 @@ from ...core.events import (
 )
 from ...core.messages import Message
 from ...core.tokens import estimate_history_tokens
+from .compaction_attempt import (
+    compaction_attempt_keys,
+    compaction_summary_attempt,
+)
 from .context_plan import history_digest
 
 
@@ -130,6 +134,8 @@ class BackgroundCompactScheduler:
         before_tokens = estimate_history_tokens(snapshot)
         self._last_attempt_digest = base_digest
         worker = list(deepcopy(snapshot))
+        llm = getattr(self.manager, "llm", None)
+        summary_attempt_before = compaction_attempt_keys(llm)
         try:
             changed = await self.manager.maybe_compress(
                 worker,
@@ -139,6 +145,10 @@ class BackgroundCompactScheduler:
             raise
         except Exception:
             return CompactScheduleReport(scheduled=True)
+        summary_attempt = compaction_summary_attempt(
+            llm,
+            summary_attempt_before,
+        )
         if not changed:
             return CompactScheduleReport(scheduled=True)
         current_history = self._current_history()
@@ -172,6 +182,7 @@ class BackgroundCompactScheduler:
                 low_watermark_tokens=int(getattr(
                     result, "low_watermark_tokens", 0)),
                 source_savings=tuple(getattr(result, "source_savings", ())),
+                summary_attempt=summary_attempt,
             ))
         if self.on_committed is not None and result is not None:
             await self.on_committed(

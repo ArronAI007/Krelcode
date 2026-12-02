@@ -670,6 +670,19 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             agent_contract=(
                 self.agent_contract.to_dict()
                 if self.agent_contract is not None else {}),
+            workflow=(
+                {
+                    "id": self._turn_workflow.definition.id,
+                    "title": self._turn_workflow.definition.title,
+                    "version": self._turn_workflow.definition.version,
+                    "definition_hash": (
+                        self._turn_workflow.definition.definition_hash),
+                    "task_type": self._turn_workflow.task_type.value,
+                    "confidence": self._turn_workflow.classification.confidence,
+                    "signals": list(self._turn_workflow.classification.signals),
+                }
+                if self._turn_workflow is not None else {}
+            ),
             trace_links=tuple(
                 getattr(self, "pending_trace_links", ()) or ()),
         ))

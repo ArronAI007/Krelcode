@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import time
 from typing import Sequence
 
 from ...contracts.knowledge import (
@@ -39,6 +41,7 @@ class KnowledgeContextSource:
         query_text = _knowledge_query_text(request)
         if not query_text:
             return ()
+        started = time.perf_counter()
         result = self.retriever.search(KnowledgeQuery(
             query=query_text,
             limit=4,
@@ -51,6 +54,7 @@ class KnowledgeContextSource:
             max_tokens=1_400,
             include_expired=False,
         ))
+        retrieval_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
         if not result.hits:
             return ()
         records = tuple(
@@ -67,6 +71,11 @@ class KnowledgeContextSource:
                     hit.document.source_id for hit in result.hits})),
                 "knowledge_tokens": estimate_text_tokens(
                     "\n".join(record.content for record in records)),
+                "knowledge_query_digest": hashlib.sha256(
+                    query_text.encode("utf-8")).hexdigest(),
+                "knowledge_query_chars": len(query_text),
+                "knowledge_retrieval_ms": retrieval_ms,
+                "knowledge_retrieval_status": "ok",
                 "knowledge_hits": tuple({
                     "id": hit.chunk.chunk_id,
                     "document_id": hit.document.document_id,

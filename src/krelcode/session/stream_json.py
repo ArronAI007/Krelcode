@@ -158,6 +158,7 @@ class StreamJsonEncoder:
                 "content": event.user_input,
                 "application": dict(event.application),
                 "agent_contract": dict(event.agent_contract),
+                "workflow": dict(event.workflow),
             }
         elif isinstance(event, AcceptanceEvaluated):
             payload = {
@@ -366,6 +367,10 @@ class StreamJsonEncoder:
                 "sources": list(event.sources),
                 "scope_counts": dict(event.scope_counts),
                 "tokens": event.tokens,
+                "query_digest": event.query_digest,
+                "query_chars": event.query_chars,
+                "retrieval_ms": event.retrieval_ms,
+                "status": event.status,
             }
         elif isinstance(event, CompactCheckpointCreated):
             payload = {
@@ -407,6 +412,7 @@ class StreamJsonEncoder:
                 "low_watermark_tokens": event.low_watermark_tokens,
                 "source_savings": dict(event.source_savings),
                 "checkpoint_id": event.checkpoint_id,
+                "summary_attempt": dict(event.summary_attempt),
             }
         elif isinstance(event, CompactionRehydrated):
             payload = compaction_rehydrated_payload(event)
@@ -436,6 +442,7 @@ class StreamJsonEncoder:
                 "parent_task_id": event.parent_task_id,
                 "parent_turn_id": event.parent_turn_id,
                 "parent_session_id": event.parent_session_id,
+                "parent_tool_call_id": event.parent_tool_call_id,
                 "relation_kind": event.relation_kind,
                 "responsibility_owner": event.responsibility_owner,
                 "contract_hash": event.contract_hash,

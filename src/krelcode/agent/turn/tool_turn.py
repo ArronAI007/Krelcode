@@ -449,7 +449,10 @@ class ToolBatchExecutor:
             host._turn_tool_context, plan_control=control,
             plan_control_mode=control.mode)
             await host._emit(event)
-        delegation_parent, usage_recorder = build_parent_delegation_context(host)
+        delegation_parent, usage_recorder = build_parent_delegation_context(
+            host,
+            tool_call.id,
+        )
         contract_metadata = (
             host.agent_contract.metadata
             if host.agent_contract is not None else {}

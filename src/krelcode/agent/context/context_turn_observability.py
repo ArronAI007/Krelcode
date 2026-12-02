@@ -24,7 +24,7 @@ def _non_negative_int(value: object) -> int:
 
 def memory_selection(
     assembly: ContextAssembly,
-) -> tuple[tuple[str, ...], dict[str, int], int]:
+) -> tuple[tuple[str, ...], dict[str, int], int, float, str]:
     """Extract memory IDs, scope counts and tokens from assembly metadata."""
     for layer in assembly.layers:
         metadata = layer.metadata or {}
@@ -37,9 +37,14 @@ def memory_selection(
             for key, value in raw_scopes.items()
         } if isinstance(raw_scopes, dict) else {}
         tokens = _non_negative_int(metadata.get("memory_tokens", 0))
+        retrieval_ms = max(
+            0.0,
+            float(str(metadata.get("memory_retrieval_ms") or 0.0)),
+        )
+        status = str(metadata.get("memory_retrieval_status") or "ok")
         if ids or scopes or tokens:
-            return ids, scopes, tokens
-    return (), {}, 0
+            return ids, scopes, tokens, retrieval_ms, status
+    return (), {}, 0, 0.0, "empty"
 
 
 def knowledge_selection(
@@ -50,6 +55,10 @@ def knowledge_selection(
     tuple[str, ...],
     tuple[tuple[str, int], ...],
     int,
+    str,
+    int,
+    float,
+    str,
 ]:
     """Extract knowledge document/chunk/source identities and token usage."""
     for layer in assembly.layers:
@@ -73,6 +82,14 @@ def knowledge_selection(
                 if scope:
                     scope_counts[scope] = scope_counts.get(scope, 0) + 1
         tokens = _non_negative_int(metadata.get("knowledge_tokens", 0))
+        query_digest = str(metadata.get("knowledge_query_digest") or "")
+        query_chars = _non_negative_int(
+            metadata.get("knowledge_query_chars", 0))
+        retrieval_ms = max(
+            0.0,
+            float(str(metadata.get("knowledge_retrieval_ms") or 0.0)),
+        )
+        status = str(metadata.get("knowledge_retrieval_status") or "ok")
         if documents or chunks or sources or tokens:
             return (
                 documents,
@@ -80,8 +97,12 @@ def knowledge_selection(
                 sources,
                 tuple(sorted(scope_counts.items())),
                 tokens,
+                query_digest,
+                query_chars,
+                retrieval_ms,
+                status,
             )
-    return (), (), (), (), 0
+    return (), (), (), (), 0, "", 0, 0.0, "empty"
 
 
 __all__ = [

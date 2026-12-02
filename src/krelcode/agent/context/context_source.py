@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -545,6 +546,7 @@ class MemoryContextSource:
     def collect(self, request: ContextRequest) -> Sequence[ContextLayer]:
         if self.store is None:
             return ()
+        started = time.perf_counter()
         content, selected, topics = self.store.index_view(
             principal_id=request.principal.principal_id,
             tenant_id=request.principal.tenant_id,
@@ -554,6 +556,7 @@ class MemoryContextSource:
             task_id=request.task_id,
             memory_access=request.memory_access,
         )
+        retrieval_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
         if not content:
             return ()
         scope_counts = {
@@ -576,6 +579,8 @@ class MemoryContextSource:
                 "memory_topics": tuple(
                     topic.relative_path for topic in topics),
                 "memory_tokens": estimate_text_tokens(content),
+                "memory_retrieval_ms": retrieval_ms,
+                "memory_retrieval_status": "ok",
                 "memory_hits": tuple({
                     "id": record.id,
                     "source": "memory",

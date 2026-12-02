@@ -529,6 +529,12 @@ Trace 保留策略支持：
 Gateway Attempt 生成独立 Span，并与指标和成本账本共享 `call_id/attempt_id`。
 普通 Session 恢复通过 `resumed_from` Trace Link 关联前序执行。
 
+规范执行语义统一为 `ENTRY / AGENT / WORKFLOW / STEP / LLM / RETRIEVAL / MEMORY /
+TOOL / GUARDRAIL / COMPACTION / HITL / INTERRUPT`。语义 Trace 按真实调用关系生成树：
+工具和 Guardrail 位于 Step 下，子 Agent 位于派发 Tool 下，摘要模型位于 Compaction 下；
+审批等待不计入 TOOL 的实际执行窗口。Web **Semantic Trace** 页签和
+`GET /api/v1/runs/{run_id}/trace` 使用同一规范结构。
+
 生产业务系统、工单、CI、事故和人工反馈可通过 Web UI API 写回：
 
 ```text

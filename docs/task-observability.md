@@ -120,6 +120,12 @@ a `resumed_from` Trace Link. This follows the existing Team Span Link model:
 the new active execution is a new Trace rather than an unbounded continuation
 of the prior process.
 
+`build_semantic_trace()` turns persisted event envelopes into the canonical
+`ENTRY / AGENT / WORKFLOW / STEP / LLM / RETRIEVAL / MEMORY / TOOL /
+GUARDRAIL / COMPACTION / HITL / INTERRUPT` hierarchy. Tool execution windows
+use real execution timestamps, sub-Agent feeds are attached to their dispatch
+Tool, and model-generated compaction summaries are nested under COMPACTION.
+
 ## Coarse model phases
 
 Model attempts persist only meaningful recovery boundaries:

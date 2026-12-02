@@ -16,6 +16,7 @@ from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,
 )
+from krelcode.observability.semantic_trace import build_semantic_trace
 from krelcode.observability.metrics import (
     SLOMonitor,
     SLOThresholds,
@@ -336,6 +337,11 @@ class DashboardStore:
             "errors": errors,
             "event_kinds": counts,
         }
+
+    def semantic_trace(self, run_id: str) -> dict[str, object]:
+        run_id = safe_run_id(run_id)
+        events = self.events_after(run_id, 0, limit=50_000)
+        return build_semantic_trace(events).to_dict()
 
     def _run_summary(self, manifest: RunManifest) -> dict[str, object]:
         return {

@@ -34,6 +34,7 @@ from krelcode.core.events import (
     HookTriggered,
     InterruptAcknowledged,
     InterruptRequested,
+    KnowledgeLoaded,
     LLMAttemptCompleted,
     LLMResponseReceived,
     LLMStreamDelta,
@@ -126,6 +127,7 @@ _KIND_BY_EVENT: tuple[tuple[type[AgentEvent], str], ...] = (
     (ContextManifestCreated, "context"),
     (ContextDropped, "context"),
     (MemoryLoaded, "memory"),
+    (KnowledgeLoaded, "retrieval"),
     (MemoryCandidateObserved, "memory"),
     (MemoryGovernanceChanged, "memory"),
     (MemoryWritten, "memory"),
@@ -296,7 +298,8 @@ class EventProjector:
         if isinstance(event, (ToolCallStarted, ToolCallCompleted)):
             tool_id = _safe_identifier(event.tool_call.id)
             if tool_id:
-                return tool_id, self.run_id
+                return tool_id, (
+                    f"step-{self.step}" if self.step else self.run_id)
         if isinstance(event, StepStarted):
             return f"step-{event.step}", self.run_id
         if self.step:
@@ -410,6 +413,7 @@ class EventProjector:
                 "input_chars": len(event.user_input),
                 "application": self._value(
                     event.application, category="paths"),
+                "workflow": self._value(event.workflow),
                 "task_id": self._text(event.task_id),
                 "parent_task_id": self._text(event.parent_task_id),
             }

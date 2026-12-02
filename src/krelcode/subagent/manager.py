@@ -852,6 +852,8 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
             parent_task_id=parent_context.parent_task_id,
             parent_turn_id=parent_context.parent_turn_id,
             parent_session_id=parent_context.parent_session_id,
+            parent_tool_call_id=str(
+                parent_context.metadata.get("tool_call_id") or ""),
             relation_kind=relation_kind.value,
             responsibility_owner=responsibility_owner,
             contract_hash=effective_contract.contract_hash,

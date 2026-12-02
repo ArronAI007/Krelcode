@@ -16,6 +16,7 @@ from .otel_semconv import (
     OTelSemanticMapper,
 )
 from .retention import RetentionResult, TraceRetentionPolicy
+from .semantic_trace import build_semantic_trace
 
 __all__ = [
     "EventEnvelope",
@@ -35,4 +36,5 @@ __all__ = [
     "SLOSnapshot",
     "SLOThresholds",
     "TraceRetentionPolicy",
+    "build_semantic_trace",
 ]

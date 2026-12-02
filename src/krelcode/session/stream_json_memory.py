@@ -25,6 +25,8 @@ def memory_event_payload(event: AgentEvent) -> dict[str, Any] | None:
             "source": event.source,
             "request_hash": event.request_hash,
             "principal_id": event.principal_id,
+            "retrieval_ms": event.retrieval_ms,
+            "status": event.status,
         }
     if isinstance(event, MemoryCandidateObserved):
         return {

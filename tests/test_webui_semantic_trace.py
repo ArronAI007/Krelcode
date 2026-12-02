@@ -1,0 +1,91 @@
+"""WebUI semantic trace projection from persisted observability events."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from krelcode.observability.models import EventEnvelope, RunManifest
+from krelcode.webui.store import DashboardStore
+
+
+def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
+    store = DashboardStore(tmp_path)
+    run_dir = tmp_path / ".krelcode" / "observability" / "runs" / "run-1"
+    run_dir.mkdir(parents=True)
+    manifest = RunManifest(
+        run_id="run-1",
+        started_at=1.0,
+        workspace_root=str(tmp_path),
+        code_version="test",
+        provider="mock",
+        model="mock",
+        run_mode="test",
+        permission_mode="default",
+        config_hash="c",
+        tool_catalog_hash="t",
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(manifest.to_dict()), encoding="utf-8")
+
+    def envelope(
+        sequence: int,
+        timestamp: float,
+        name: str,
+        kind: str,
+        payload: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        return EventEnvelope(
+            run_id="run-1",
+            sequence=sequence,
+            timestamp=timestamp,
+            source_timestamp=timestamp,
+            observed_at=timestamp,
+            event_id=f"event-{sequence}",
+            trace_id="a" * 32,
+            kind=kind,
+            name=name,
+            payload=payload or {},
+        ).to_dict()
+
+    rows = [
+        envelope(1, 1.0, "run_started", "run", {
+            "workflow": {
+                "id": "bug-fix",
+                "title": "Bug fix",
+                "task_type": "bug_fix",
+            },
+        }),
+        envelope(2, 1.1, "step_started", "step", {"step": 1}),
+        envelope(3, 2.0, "tool_call_started", "tool", {
+            "tool_call": {"id": "tool-1", "name": "read_file"},
+        }),
+        envelope(4, 2.5, "tool_call_completed", "tool", {
+            "tool_call": {"id": "tool-1", "name": "read_file"},
+            "is_error": False,
+            "execution": {
+                "status": "success",
+                "started_at": 2.1,
+                "ended_at": 2.5,
+            },
+        }),
+        envelope(5, 3.0, "run_finished", "run"),
+    ]
+    (run_dir / "events.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+    trace = store.semantic_trace("run-1")
+
+    assert trace["trace_id"] == "a" * 32
+    root = trace["tree"][0]
+    assert root["kind"] == "ENTRY"
+    assert root["children"][0]["kind"] == "AGENT"
+    workflow = root["children"][0]["children"][0]
+    step = workflow["children"][0]
+    tool = step["children"][0]
+    assert workflow["kind"] == "WORKFLOW"
+    assert step["kind"] == "STEP"
+    assert tool["kind"] == "TOOL"
+    assert tool["started_at"] == 2.1

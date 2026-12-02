@@ -9,6 +9,7 @@ const state = {
   knobs: [],
   profile: null,
   channel: null,
+  semanticTrace: null,
   knownSequences: new Set(),
   refreshTimer: null,
 };
@@ -195,11 +196,14 @@ async function selectRun(runId) {
     state.eventSource = null;
   }
   try {
-    const [runPayload, eventPayload] = await Promise.all([
+    const [runPayload, eventPayload, tracePayload] = await Promise.all([
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}`),
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/events?after=0&limit=50000`),
+      fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/trace`),
     ]);
     renderRunHeader(runPayload);
+    state.semanticTrace = tracePayload;
+    renderSemanticTrace(tracePayload);
     for (const event of eventPayload.events || []) appendEvent(event, false);
     renderTimeline();
     renderContext();
@@ -274,6 +278,40 @@ function renderChannel(channel) {
   }
 }
 
+function renderSemanticTrace(trace) {
+  const root = $("semantic-trace");
+  root.replaceChildren();
+  const tree = trace && Array.isArray(trace.tree) ? trace.tree : [];
+  if (!tree.length) {
+    root.className = "semantic-trace empty";
+    root.textContent = "暂无语义 Trace";
+    return;
+  }
+  root.className = "semantic-trace";
+  for (const node of tree) root.append(renderSemanticNode(node, 0));
+}
+
+function renderSemanticNode(node, depth) {
+  const box = make("div", "semantic-node");
+  box.style.setProperty("--depth", String(depth));
+  const row = make("div", "semantic-row");
+  row.append(make("span", `semantic-kind kind-${String(node.kind || "").toLowerCase()}`, node.kind || "—"));
+  row.append(make("span", "semantic-name", node.name || "—"));
+  row.append(make("span", `semantic-status status-${String(node.status || "unknown").toLowerCase()}`, node.status || "unknown"));
+  if (node.duration_ms !== null && node.duration_ms !== undefined) {
+    row.append(make("span", "semantic-duration", formatDuration(node.duration_ms)));
+  }
+  const attrs = node.attributes || {};
+  const detail = node.error || node.output_summary || node.input_summary
+    || attrs.model || attrs.tool_name || attrs.agent_role || attrs.strategy || attrs.request_id;
+  if (detail) row.append(make("span", "semantic-detail", String(detail)));
+  box.append(row);
+  for (const child of node.children || []) {
+    box.append(renderSemanticNode(child, depth + 1));
+  }
+  return box;
+}
+
 function connectStream(runId) {
   const after = state.events.length
     ? Math.max(...state.events.map((event) => Number(event.sequence || 0)))
@@ -322,8 +360,13 @@ function scheduleMetricsRefresh() {
     state.refreshTimer = null;
     if (!state.currentRunId) return;
     try {
-      const payload = await fetchJSON(`/api/v1/runs/${encodeURIComponent(state.currentRunId)}`);
+      const [payload, trace] = await Promise.all([
+        fetchJSON(`/api/v1/runs/${encodeURIComponent(state.currentRunId)}`),
+        fetchJSON(`/api/v1/runs/${encodeURIComponent(state.currentRunId)}/trace`),
+      ]);
       renderRunHeader(payload);
+      state.semanticTrace = trace;
+      renderSemanticTrace(trace);
     } catch (error) {
       console.warn(error);
     }

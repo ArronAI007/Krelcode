@@ -10,6 +10,7 @@ from ..core.events import (
     ErrorOccurred,
     LLMStreamDelta,
     LLMThinkingDelta,
+    LLMAttemptCompleted,
     QueryPhaseChanged,
     RunCancelled,
     RunFinished,
@@ -32,6 +33,29 @@ def project_feed_event(
             "turn_id": event.turn_id, "session_id": event.session_id}
     if isinstance(event, StepStarted):
         return "step_started", f"step {event.step}", {"step": event.step}
+    if isinstance(event, LLMAttemptCompleted):
+        return "llm_completed", f"chat {event.model}", {
+            "call_id": event.call_id,
+            "attempt_id": event.attempt_id,
+            "attempt_index": event.attempt_index,
+            "provider": event.provider,
+            "model": event.model,
+            "requested_model": event.requested_model,
+            "outcome": event.outcome,
+            "started_at": event.started_at,
+            "finished_at": event.finished_at,
+            "ttft_ms": event.ttft_ms,
+            "total_duration_ms": event.total_duration_ms,
+            "input_tokens": event.input_tokens,
+            "output_tokens": event.output_tokens,
+            "cache_read_tokens": event.cache_read_tokens,
+            "cache_creation_tokens": event.cache_creation_tokens,
+            "usage_source": event.usage_source,
+            "settlement_status": event.settlement_status,
+            "actual_cost_usd": event.actual_cost_usd,
+            "error_kind": event.error_kind,
+            "recovery_action": event.recovery_action,
+        }
     if isinstance(event, QueryPhaseChanged):
         return "phase", event.detail or event.phase, {"phase": event.phase}
     if isinstance(event, LLMStreamDelta):
@@ -64,6 +88,9 @@ def project_feed_event(
             "tool_name": event.tool_call.name,
             "is_error": event.is_error,
             **dict(event.data),
+            "execution": dict(event.execution),
+            "source_timestamp": event.source_timestamp,
+            "observed_at": event.observed_at,
         }
     if isinstance(event, RunFinished):
         return "run_finished", event.final_text, {"turn_id": event.turn_id}
@@ -82,6 +109,7 @@ def project_feed_event(
             "low_watermark_tokens": event.low_watermark_tokens,
             "source_savings": dict(event.source_savings),
             "checkpoint_id": event.checkpoint_id,
+            "summary_attempt": dict(event.summary_attempt),
         }
     if isinstance(event, ErrorOccurred):
         return "error", event.error, {"context": event.context}

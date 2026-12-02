@@ -237,6 +237,11 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "budget": _FIELD_OBJECT,
     "unfinished": _FIELD_OBJECT,
     "execution": _FIELD_OBJECT,
+    "workflow": _FIELD_OBJECT,
+    "summary_attempt": _FIELD_OBJECT,
+    "query_digest": {"type": "string"},
+    "query_chars": {"type": "integer"},
+    "retrieval_ms": {"type": "number"},
     "source_timestamp": {"type": "number"},
     "observed_at": {"type": "number"},
 }
@@ -269,7 +274,8 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
     ),
     ("system", "session_end"): _event(
         "system", "session_end", "session_id", "reason", envelope=()),
-    ("system", "turn_started"): _event("system", "turn_started", "content"),
+    ("system", "turn_started"): _event(
+        "system", "turn_started", "content", optional=("workflow",)),
     ("acceptance", "evaluated"): _event(
         "acceptance", "evaluated", "acceptance"),
     ("loop", "phase_changed"): _event(
@@ -351,10 +357,15 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
     ("context", "compressed"): _event(
         "context", "compressed", "before_tokens", "after_tokens", "strategy",
         "summary_source", "generation", "high_watermark_tokens",
-        "low_watermark_tokens", "source_savings", "checkpoint_id"),
+        "low_watermark_tokens", "source_savings", "checkpoint_id",
+        optional=("summary_attempt",)),
     ("memory", "loaded"): _event(
         "memory", "loaded", "event", "entry_ids", "scope_counts", "tokens",
-        "source"),
+        "source", optional=("retrieval_ms", "status")),
+    ("knowledge", "loaded"): _event(
+        "knowledge", "loaded", "event", "document_ids", "chunk_ids",
+        "sources", "scope_counts", "tokens",
+        optional=("query_digest", "query_chars", "retrieval_ms", "status")),
     ("memory", "candidate"): _event(
         "memory", "candidate", "event", "candidate_id", "status", "trigger",
         "confidence", "conflict_count", "digest"),
@@ -387,8 +398,8 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
         "subagent", "started", "agent_id", "task", "definition",
         optional=(
             "delegation_id", "parent_task_id", "parent_turn_id",
-            "parent_session_id", "relation_kind", "responsibility_owner",
-            "contract_hash",
+            "parent_session_id", "parent_tool_call_id", "relation_kind",
+            "responsibility_owner", "contract_hash",
         )),
     ("subagent", "feed"): _event(
         "subagent", "feed", "agent_id", "agent_sequence", "kind", "text",

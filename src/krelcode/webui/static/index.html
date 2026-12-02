@@ -51,12 +51,20 @@
       </section>
 
       <nav class="tabs">
+        <button class="tab" data-tab="trace">Semantic Trace</button>
         <button class="tab active" data-tab="timeline">Live Timeline</button>
         <button class="tab" data-tab="channel">Channel</button>
         <button class="tab" data-tab="context">Context</button>
         <button class="tab" data-tab="slo">SLO</button>
         <button class="tab" data-tab="experiments">Experiments</button>
       </nav>
+
+      <section id="panel-trace" class="panel">
+        <article class="card">
+          <div class="card-title">Agent Execution Semantics</div>
+          <div id="semantic-trace" class="semantic-trace empty">选择 Run 查看语义 Trace</div>
+        </article>
+      </section>
 
       <section id="panel-timeline" class="panel active">
         <div class="panel-toolbar">

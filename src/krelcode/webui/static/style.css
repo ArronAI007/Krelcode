@@ -132,6 +132,24 @@ button { cursor: pointer; }
 .multi-options label { border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; color: var(--muted); font-size: 11px; font-weight: 500; }
 .multi-options input { margin-right: 4px; }
 .warnings { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: rgba(255,201,107,.08); border: 1px solid rgba(255,201,107,.3); color: #ffe1a9; }
+.semantic-trace { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px; max-height: 68vh; overflow: auto; }
+.semantic-node { margin-left: calc(var(--depth) * 22px); border-left: 1px solid rgba(122,167,255,.2); padding-left: 10px; }
+.semantic-row { display: grid; grid-template-columns: 84px minmax(170px, 1fr) 82px 74px minmax(100px, 260px); gap: 9px; align-items: center; padding: 6px 8px; border-radius: 7px; font-size: 11px; }
+.semantic-row:hover { background: rgba(255,255,255,.025); }
+.semantic-kind { border-radius: 5px; padding: 2px 6px; text-align: center; font-size: 9px; font-weight: 850; letter-spacing: .06em; color: var(--accent-2); background: rgba(122,167,255,.1); }
+.semantic-kind.kind-entry { color: #d6e5a7; background: rgba(196,229,109,.1); }
+.semantic-kind.kind-agent { color: var(--accent); background: rgba(103,232,184,.1); }
+.semantic-kind.kind-llm { color: #ffc96b; background: rgba(255,201,107,.1); }
+.semantic-kind.kind-tool { color: #ff9bb0; background: rgba(255,107,129,.1); }
+.semantic-kind.kind-guardrail, .semantic-kind.kind-hitl { color: #f5a8ff; background: rgba(245,168,255,.1); }
+.semantic-kind.kind-compaction, .semantic-kind.kind-memory, .semantic-kind.kind-retrieval { color: #a8d8ff; background: rgba(168,216,255,.1); }
+.semantic-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.semantic-status { font-size: 9px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.semantic-status.status-failed, .semantic-status.status-denied, .semantic-status.status-interrupted { color: var(--danger); }
+.semantic-status.status-succeeded { color: var(--accent); }
+.semantic-status.status-waiting { color: var(--warning); }
+.semantic-duration { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.semantic-detail { color: #748198; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1100px) {
   .metrics { grid-template-columns: repeat(3, 1fr); }
   .two-column { grid-template-columns: 1fr; }
@@ -145,4 +163,6 @@ button { cursor: pointer; }
   .event-row { grid-template-columns: 60px 70px minmax(0, 1fr); }
   .span-id { display: none; }
   .panel-toolbar, .experiment-header { flex-direction: column; align-items: stretch; }
+  .semantic-row { grid-template-columns: 74px minmax(120px, 1fr) 70px 60px; }
+  .semantic-detail { display: none; }
 }

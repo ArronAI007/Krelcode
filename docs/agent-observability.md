@@ -134,6 +134,51 @@ evidence_digest / evidence_keys / cost
 `model_call_id`、`attempt_id` 与 Gateway Attempt 指标和成本账本使用同一组标识，
 并携带 provider/model、route、TTFT、Token、usage source、结算状态和错误类别。
 
+### 规范 Agent 执行语义
+
+原始事件名是传输与兼容协议；跨应用查询和 Trace 展示使用独立的规范语义层：
+
+| 语义 | Krelcode 映射 |
+|---|---|
+| `ENTRY` | 一次 `RunStarted` 到 `RunFinished/RunFailed/RunCancelled` |
+| `AGENT` | 主 Agent，以及 `SubagentSpawned/Finished` 建立的独立子 Agent |
+| `WORKFLOW` | `RunStarted.workflow` 中冻结的任务工作流 |
+| `STEP` | 显式 `LoopPhase` 中的一轮 `StepStarted` 迭代 |
+| `LLM` | 每个 `LLMAttemptCompleted`，包括正常调用、重试、回退和摘要调用 |
+| `TOOL` | 每次实际工具执行；起止优先使用 `ToolExecutionResult.started_at/ended_at` |
+| `RETRIEVAL` | Knowledge 检索与召回 |
+| `MEMORY` | 明确的 Memory 查询、写入和治理操作 |
+| `GUARDRAIL` | Security Decision、Hook、Middleware、Permission、Acceptance |
+| `COMPACTION` | Microcompact/Structured Compact；摘要模型是它的 `LLM` 子节点 |
+| `HITL` | 审批、补充信息和人工审核；等待状态可跨 Trace 通过 Link 关联 |
+| `INTERRUPT` | 用户、模型、工具或 Action 的中断及已产生结果 |
+
+规范 Span 的父子关系来自真实调用关系：
+
+```text
+ENTRY
+└── AGENT main
+    ├── WORKFLOW
+    │   └── STEP
+    │       ├── GUARDRAIL
+    │       ├── LLM
+    │       ├── TOOL
+    │       │   ├── HITL / GUARDRAIL
+    │       │   ├── RETRIEVAL / MEMORY
+    │       │   └── AGENT subagent
+    │       │       ├── STEP
+    │       │       │   ├── LLM
+    │       │       │   └── TOOL
+    │       │       └── COMPACTION
+    │       └── COMPACTION
+    │           └── LLM summary
+    └── STEP
+```
+
+工具 Span 不把审批等待算入实际执行窗口；Guardrail 和 HITL 保持独立节点，并通过
+`target_span_id` 指向被保护的 LLM、TOOL 或 AGENT。子 Agent 的模型与工具节点来自
+带父 `tool_call_id` 的子事件 Feed，并真实挂在派发 TOOL 下。
+
 ## 5. RunManifest
 
 每次运行在首个事件前冻结以下信息：
@@ -191,6 +236,7 @@ GET /api/v1/runs
 GET /api/v1/runs/{run_id}
 GET /api/v1/runs/{run_id}/events?after=N
 GET /api/v1/runs/{run_id}/stream?after=N
+GET /api/v1/runs/{run_id}/trace
 GET /api/v1/experiments/knobs
 GET /api/v1/experiments/active
 PUT /api/v1/experiments/active
@@ -198,6 +244,9 @@ PUT /api/v1/experiments/active
 
 实时事件使用 SSE。`after` 或 `Last-Event-ID` 对应 EventEnvelope sequence，浏览器断线重连后
 从断点继续；缺口仍可从事件序列中检测。
+
+`trace` 返回规范语义 Span 的扁平列表和嵌套 `tree`，Web 的 **Semantic Trace** 页签直接
+消费该结构。原始 `events` 仍保留，用于审计、重放和下钻。
 
 ## 9. 隐私边界
 
@@ -228,6 +277,10 @@ Gateway 的 TTFT、Attempt 时长和流式空闲时间通过固定桶直方图�
 OpenTelemetry 映射位于 `observability/otel_semconv.py`，使用固定映射版本。GenAI
 语义约定仍按 Development 状态处理；核心契约不依赖 OTel SDK。需要导出时由外层适配器
 消费映射结果。
+
+`OTelSemanticMapper.map_span()` 将规范语义 Span 映射为 OpenTelemetry 风格的
+operation 属性，保留 `ENTRY/AGENT/WORKFLOW/STEP/LLM/TOOL/...` 类型与原始
+`trace_id/span_id/parent_span_id`；OTel SDK/OTLP 仍保持为外层可选依赖。
 
 模型 Attempt Span 以 `attempt_id` 为 Span ID，以当前模型 Step 为父 Span；其
 `model_call_id` 与 Gateway 指标、成本账本和最终 `llm_response_received` 事件一致。

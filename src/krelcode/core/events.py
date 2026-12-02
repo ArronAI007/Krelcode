@@ -46,6 +46,8 @@ class RunStarted(AgentEvent):
     application: Mapping[str, object] = field(default_factory=dict, compare=False)
     agent_contract: Mapping[str, object] = field(
         default_factory=dict, compare=False)
+    workflow: Mapping[str, object] = field(
+        default_factory=dict, compare=False)
     trace_links: tuple[Mapping[str, object], ...] = field(
         default_factory=tuple, compare=False)
 
@@ -459,6 +461,7 @@ class ContextCompressed(AgentEvent):
     low_watermark_tokens: int = 0
     source_savings: Tuple[Tuple[str, int], ...] = ()
     checkpoint_id: str = ""
+    summary_attempt: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -547,6 +550,8 @@ class MemoryLoaded(AgentEvent):
     source: str = "scoped_memory"
     request_hash: str = ""
     principal_id: str = ""
+    retrieval_ms: float = 0.0
+    status: str = "ok"
 
 
 @dataclass(frozen=True)
@@ -558,6 +563,10 @@ class KnowledgeLoaded(AgentEvent):
     sources: Tuple[str, ...] = ()
     scope_counts: Tuple[Tuple[str, int], ...] = ()
     tokens: int = 0
+    query_digest: str = ""
+    query_chars: int = 0
+    retrieval_ms: float = 0.0
+    status: str = "ok"
 
 
 @dataclass(frozen=True)
@@ -718,6 +727,7 @@ class SubagentSpawned(AgentEvent):
     parent_task_id: str = ""
     parent_turn_id: str = ""
     parent_session_id: str = ""
+    parent_tool_call_id: str = ""
     relation_kind: str = "delegation"
     responsibility_owner: str = ""
     contract_hash: str = ""

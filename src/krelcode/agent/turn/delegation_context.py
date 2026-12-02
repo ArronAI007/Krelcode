@@ -21,6 +21,7 @@ class DelegationContextHost(Protocol):
 
 def build_parent_delegation_context(
     host: DelegationContextHost,
+    tool_call_id: str = "",
 ) -> tuple[
     DelegationParentContext,
     Optional[Callable[[Mapping[str, float]], None]],
@@ -56,6 +57,7 @@ def build_parent_delegation_context(
         ),
         budget=budget,
         trace_id=trace_id,
+        metadata={"tool_call_id": tool_call_id} if tool_call_id else {},
     )
     recorder = (
         ledger.record_external_usage if ledger is not None else None

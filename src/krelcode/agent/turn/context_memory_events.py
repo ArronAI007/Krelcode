@@ -30,6 +30,8 @@ def memory_loaded_event(
     memory_scopes: Mapping[str, int],
     memory_tokens: int,
     principal_id: str,
+    retrieval_ms: float = 0.0,
+    status: str = "ok",
 ) -> MemoryLoaded:
     return MemoryLoaded(
         entry_ids=memory_ids,
@@ -39,6 +41,8 @@ def memory_loaded_event(
             context_snapshot.request_digest
             or context_snapshot.full_hash),
         principal_id=principal_id,
+        retrieval_ms=retrieval_ms,
+        status=status,
     )
 
 
@@ -49,8 +53,13 @@ async def emit_memory_loaded(
     context_snapshot: ContextUsageSnapshot,
     principal_id: str,
 ) -> None:
-    memory_ids, memory_scopes, memory_tokens = memory_selection(
-        context_assembly)
+    (
+        memory_ids,
+        memory_scopes,
+        memory_tokens,
+        retrieval_ms,
+        status,
+    ) = memory_selection(context_assembly)
     if memory_ids or memory_scopes or memory_tokens:
         await host._emit(memory_loaded_event(
             context_snapshot=context_snapshot,
@@ -58,6 +67,8 @@ async def emit_memory_loaded(
             memory_scopes=memory_scopes,
             memory_tokens=memory_tokens,
             principal_id=principal_id,
+            retrieval_ms=retrieval_ms,
+            status=status,
         ))
 
 
