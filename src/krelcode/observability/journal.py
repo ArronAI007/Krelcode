@@ -22,6 +22,7 @@ from krelcode.contracts.observability_metrics import (
 from .models import EventEnvelope, RunManifest
 from .projection import EventProjector
 from .retention import TraceRetentionPolicy
+from .tool_sandbox_metrics import ToolSandboxMetricRecorder
 
 
 def atomic_write_json(path: Path, value: Mapping[str, Any]) -> None:
@@ -198,6 +199,10 @@ class ObservabilitySink:
             capture_policy=capture_policy,
         )
         self.metric_exporter = metric_exporter
+        self.tool_sandbox_metrics = (
+            ToolSandboxMetricRecorder(metric_exporter)
+            if metric_exporter is not None else None
+        )
         self._writer = _JournalWriter(
             self.run_dir,
             manifest,
@@ -261,6 +266,8 @@ class ObservabilitySink:
             )
             self._note_drop("projection_error")
             return
+        if self.tool_sandbox_metrics is not None:
+            self.tool_sandbox_metrics.record(envelope)
         self._enqueue_envelope(envelope)
 
     async def submit(self, event: AgentEvent) -> bool:
@@ -270,6 +277,8 @@ class ObservabilitySink:
         try:
             self._sequence += 1
             envelope = self.projector.project(event, self._sequence)
+            if self.tool_sandbox_metrics is not None:
+                self.tool_sandbox_metrics.record(envelope)
             retained = self._retained_envelopes(envelope)
             accepted = True
             for item in retained:

@@ -51,6 +51,16 @@ _LABEL_NAMES = {
     "settlement_status": "krelcode.usage.settlement_status",
     "reason": "krelcode.reason",
     "kind": "krelcode.kind",
+    "tool_name": "gen_ai.tool.name",
+    "runtime": "krelcode.runtime",
+    "outcome": "krelcode.outcome",
+    "error_class": "error.type",
+    "termination": "krelcode.process.termination",
+    "exit_class": "krelcode.process.exit_class",
+    "backend": "krelcode.environment.backend",
+    "action": "krelcode.environment.action",
+    "phase": "krelcode.environment.phase",
+    "state": "krelcode.environment.state",
 }
 
 
@@ -148,6 +158,7 @@ class OTelSemanticMapper:
             AgentSemanticKind.RETRIEVAL: "retrieve",
             AgentSemanticKind.MEMORY: "memory",
             AgentSemanticKind.TOOL: "execute_tool",
+            AgentSemanticKind.INFRASTRUCTURE: "infrastructure",
             AgentSemanticKind.GUARDRAIL: "guardrail",
             AgentSemanticKind.COMPACTION: "compaction",
             AgentSemanticKind.HITL: "human_in_the_loop",

@@ -25,6 +25,7 @@ from ...contracts.environment_runtime import (
     EnvironmentCompletion,
     EnvironmentDeploymentMode,
     EnvironmentLease,
+    EnvironmentLifecyclePhase,
     EnvironmentLoadProfile,
 )
 from ...contracts.isolation import TaskCapabilityGrant
@@ -42,6 +43,10 @@ from .workspace import (
 
 class EnvironmentLifecycleError(RuntimeError):
     pass
+
+
+def _elapsed_ms(started: float) -> float:
+    return max(0.0, (time.perf_counter() - started) * 1000.0)
 
 
 def _capability_grant(
@@ -132,6 +137,7 @@ class EnvironmentLifecycleDriver:
                 **dict(metadata or {}),
                 "isolation_conformance": report.to_dict(),
             }
+        create_started = time.perf_counter()
         instance = await self.provisioner.create(EnvironmentCreateRequest(
             contract=contract,
             task_id=task_id,
@@ -142,6 +148,7 @@ class EnvironmentLifecycleDriver:
                 **dict(metadata or {}),
             },
         ))
+        create_duration_ms = _elapsed_ms(create_started)
         egress_grant = None
         if (
             self.egress_proxy is not None
@@ -180,6 +187,8 @@ class EnvironmentLifecycleDriver:
             environment_id=instance.instance_id,
             action="create",
             state=instance.state,
+            phase=EnvironmentLifecyclePhase.CREATE,
+            duration_ms=create_duration_ms,
             task_id=task_id,
             session_id=session_id,
             contract_digest=instance.contract_digest,
@@ -193,12 +202,15 @@ class EnvironmentLifecycleDriver:
                 finally:
                     raise EnvironmentLifecycleError(
                         "Workspace Snapshot 与当前 Environment Contract 不一致")
+            restore_started = time.perf_counter()
             instance = await self.provisioner.restore(
                 instance.instance_id, restore_snapshot)
             await self.events.emit_async(
                 environment_id=instance.instance_id,
                 action="restore",
                 state=instance.state,
+                phase=EnvironmentLifecyclePhase.RESTORE,
+                duration_ms=_elapsed_ms(restore_started),
                 task_id=task_id,
                 session_id=session_id,
                 contract_digest=instance.contract_digest,
@@ -209,11 +221,14 @@ class EnvironmentLifecycleDriver:
                     **trace_detail,
                 },
             )
+        prepare_started = time.perf_counter()
         instance = await self.provisioner.prepare(instance.instance_id)
         await self.events.emit_async(
             environment_id=instance.instance_id,
             action="prepare",
             state=instance.state,
+            phase=EnvironmentLifecyclePhase.PREPARE,
+            duration_ms=_elapsed_ms(prepare_started),
             task_id=task_id,
             session_id=session_id,
             contract_digest=instance.contract_digest,
@@ -242,11 +257,14 @@ class EnvironmentLifecycleDriver:
     async def bind_environment(self, instance: EnvironmentInstance) -> None:
         if self.resources is None:
             return
+        started = time.perf_counter()
         await self.resources.bind_environment(instance)
         await self.events.emit_async(
             environment_id=instance.instance_id,
             action="resource_bind",
             state=instance.state,
+            phase=EnvironmentLifecyclePhase.BIND,
+            duration_ms=_elapsed_ms(started),
             task_id=instance.task_id,
             session_id=instance.session_id,
             contract_digest=instance.contract_digest,
@@ -267,6 +285,7 @@ class EnvironmentLifecycleDriver:
     ) -> tuple[str, ...]:
         if self.resources is None:
             return ()
+        started = time.perf_counter()
         closed = await self.resources.close_environment(instance_id)
         errors = self.resources.last_errors
         if closed or errors:
@@ -274,6 +293,8 @@ class EnvironmentLifecycleDriver:
                 environment_id=instance_id,
                 action="resource_cleanup",
                 state=state,
+                phase=EnvironmentLifecyclePhase.RESOURCE_CLEANUP,
+                duration_ms=_elapsed_ms(started),
                 task_id=task_id,
                 session_id=session_id,
                 contract_digest=contract_digest,
@@ -304,6 +325,7 @@ class EnvironmentLifecycleDriver:
         workspace_verification: dict[str, object] = {}
         transfer_policy = self.artifact_policy
         if lease.contract.workspace.enabled:
+            workspace_verify_started = time.perf_counter()
             manifest = build_task_workspace_manifest(
                 Path(instance.workspace_root),
                 lease.contract.workspace,
@@ -323,6 +345,8 @@ class EnvironmentLifecycleDriver:
                 environment_id=instance.instance_id,
                 action="workspace_verification",
                 state=instance.state,
+                phase=EnvironmentLifecyclePhase.WORKSPACE_VERIFY,
+                duration_ms=_elapsed_ms(workspace_verify_started),
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 contract_digest=instance.contract_digest,
@@ -358,6 +382,7 @@ class EnvironmentLifecycleDriver:
                 manifest_filename=lease.contract.workspace.manifest_filename,
             )
         try:
+            transfer_started = time.perf_counter()
             artifacts = await self.artifact_transfer.transfer(
                 instance,
                 task_id=lease.task_id,
@@ -389,6 +414,8 @@ class EnvironmentLifecycleDriver:
                 environment_id=instance.instance_id,
                 action="artifact_transfer",
                 state=instance.state,
+                phase=EnvironmentLifecyclePhase.ARTIFACT_TRANSFER,
+                duration_ms=_elapsed_ms(transfer_started),
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 contract_digest=instance.contract_digest,
@@ -417,6 +444,7 @@ class EnvironmentLifecycleDriver:
             if capture_snapshot is None else capture_snapshot
         )
         if should_snapshot:
+            snapshot_started = time.perf_counter()
             snapshot = await self.provisioner.snapshot(instance.instance_id)
             snapshot_id = snapshot.snapshot_id
             snapshot_ref = snapshot
@@ -424,6 +452,8 @@ class EnvironmentLifecycleDriver:
                 environment_id=instance.instance_id,
                 action="snapshot",
                 state=instance.state,
+                phase=EnvironmentLifecyclePhase.SNAPSHOT,
+                duration_ms=_elapsed_ms(snapshot_started),
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 contract_digest=instance.contract_digest,
@@ -453,11 +483,14 @@ class EnvironmentLifecycleDriver:
         }
         disposed = False
         if should_dispose:
+            dispose_started = time.perf_counter()
             disposed = await self.provisioner.dispose(instance.instance_id)
             await self.events.emit_async(
                 environment_id=instance.instance_id,
                 action="dispose",
                 state="disposed",
+                phase=EnvironmentLifecyclePhase.DISPOSE,
+                duration_ms=_elapsed_ms(dispose_started),
                 task_id=lease.task_id,
                 session_id=lease.session_id,
                 contract_digest=instance.contract_digest,

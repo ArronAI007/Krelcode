@@ -110,6 +110,92 @@ def process_isolation_kwargs() -> ProcessIsolationKwargs:
     return current_process_platform().subprocess_kwargs()
 
 
+def process_group_id(pid: int) -> int:
+    """Return the POSIX process group, or zero when unavailable."""
+
+    if os.name == "nt":
+        return 0
+    try:
+        return int(os.getpgid(pid))
+    except (AttributeError, OSError):
+        return int(pid)
+
+
+def command_termination_facts(
+    *,
+    exit_code: Optional[int],
+    root_pid: int = 0,
+    parent_pid: int = 0,
+    group_id: int = 0,
+    duration_ms: float = 0.0,
+    output_bytes: int = 0,
+    output_truncated: bool = False,
+    timed_out: bool = False,
+    cancelled: bool = False,
+    oom: Optional[bool] = None,
+    resource_usage: Optional[Mapping[str, object]] = None,
+) -> dict[str, object]:
+    """Describe command termination without inferring unobserved causes."""
+
+    termination = (
+        "cancelled"
+        if cancelled
+        else "timeout"
+        if timed_out
+        else "success"
+        if exit_code == 0
+        else "signal"
+        if os.name != "nt" and exit_code is not None and exit_code < 0
+        else "nonzero_exit"
+        if exit_code is not None
+        else "unknown"
+    )
+    signal_name = ""
+    signal_number: Optional[int] = None
+    if termination == "signal" and exit_code is not None:
+        signal_number = abs(int(exit_code))
+        try:
+            signal_name = signal.Signals(signal_number).name
+        except (ValueError, AttributeError):
+            signal_name = f"SIG{signal_number}"
+    if oom is None and termination in {
+        "success", "nonzero_exit", "timeout", "cancelled",
+    }:
+        oom = False
+    resources = {
+        str(key): float(str(value))
+        for key, value in dict(resource_usage or {}).items()
+        if not isinstance(value, bool) and _nonnegative_number(value)
+    }
+    return {
+        "termination": termination,
+        "exit_code": exit_code,
+        "signal": signal_name,
+        "signal_number": signal_number,
+        "timed_out": bool(timed_out),
+        "cancelled": bool(cancelled),
+        "oom": oom,
+        "root_pid": max(0, int(root_pid)),
+        "parent_pid": max(0, int(parent_pid)),
+        "process_group_id": max(0, int(group_id)),
+        "process_tree": (
+            [{"pid": int(root_pid), "parent_pid": int(parent_pid)}]
+            if root_pid > 0 else []
+        ),
+        "duration_ms": max(0.0, float(duration_ms)),
+        "output_bytes": max(0, int(output_bytes)),
+        "output_truncated": bool(output_truncated),
+        "resource_usage": resources,
+    }
+
+
+def _nonnegative_number(value: object) -> bool:
+    try:
+        return float(str(value)) >= 0
+    except (TypeError, ValueError):
+        return False
+
+
 def quote_shell_value(
     value: str, *, platform: Optional[ProcessPlatform] = None,
 ) -> str:
@@ -226,9 +312,11 @@ def _terminate_windows_tree(pid: int, *, force: bool) -> bool:
 __all__ = [
     "ProcessPlatform",
     "ProcessIsolationKwargs",
+    "command_termination_facts",
     "current_process_platform",
     "detect_process_platform",
     "process_isolation_kwargs",
+    "process_group_id",
     "quote_shell_value",
     "shell_argv",
     "stop_process_tree",

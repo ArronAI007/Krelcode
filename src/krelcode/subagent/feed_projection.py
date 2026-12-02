@@ -89,6 +89,7 @@ def project_feed_event(
             "is_error": event.is_error,
             **dict(event.data),
             "execution": dict(event.execution),
+            "diagnostics": dict(event.diagnostics),
             "source_timestamp": event.source_timestamp,
             "observed_at": event.observed_at,
         }

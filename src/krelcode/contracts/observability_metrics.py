@@ -77,6 +77,24 @@ _MCP_LABELS = (
     "outcome",
     "error_class",
 )
+_TOOL_LABELS = (
+    "tool_name",
+    "runtime",
+    "outcome",
+)
+_TOOL_FAILURE_LABELS = _TOOL_LABELS + ("error_class",)
+_COMMAND_LABELS = (
+    "tool_name",
+    "runtime",
+    "termination",
+    "exit_class",
+)
+_ENVIRONMENT_LABELS = (
+    "backend",
+    "action",
+    "phase",
+    "state",
+)
 _INFRASTRUCTURE_LABELS = (
     "instance_id",
     "outcome",
@@ -195,6 +213,72 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_MCP_LABELS,
+    ),
+    "krelcode.tool.calls": MetricDefinition(
+        "krelcode.tool.calls",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_TOOL_LABELS,
+    ),
+    "krelcode.tool.duration": MetricDefinition(
+        "krelcode.tool.duration",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_TOOL_LABELS,
+    ),
+    "krelcode.tool.failures": MetricDefinition(
+        "krelcode.tool.failures",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_TOOL_FAILURE_LABELS,
+    ),
+    "krelcode.tool.timeouts": MetricDefinition(
+        "krelcode.tool.timeouts",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_TOOL_FAILURE_LABELS,
+    ),
+    "krelcode.tool.cancellations": MetricDefinition(
+        "krelcode.tool.cancellations",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_TOOL_FAILURE_LABELS,
+    ),
+    "krelcode.tool.command.duration": MetricDefinition(
+        "krelcode.tool.command.duration",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_TOOL_LABELS,
+    ),
+    "krelcode.tool.command.terminations": MetricDefinition(
+        "krelcode.tool.command.terminations",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_COMMAND_LABELS,
+    ),
+    "krelcode.tool.command.peak_memory": MetricDefinition(
+        "krelcode.tool.command.peak_memory",
+        MetricKind.HISTOGRAM,
+        unit="By",
+        allowed_labels=("tool_name", "runtime"),
+    ),
+    "krelcode.tool.command.peak_cpu": MetricDefinition(
+        "krelcode.tool.command.peak_cpu",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=("tool_name", "runtime"),
+    ),
+    "krelcode.environment.transitions": MetricDefinition(
+        "krelcode.environment.transitions",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_ENVIRONMENT_LABELS,
+    ),
+    "krelcode.environment.stage.duration": MetricDefinition(
+        "krelcode.environment.stage.duration",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ENVIRONMENT_LABELS,
     ),
     "krelcode.gateway.infrastructure.active_connections": MetricDefinition(
         "krelcode.gateway.infrastructure.active_connections",

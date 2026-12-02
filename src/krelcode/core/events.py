@@ -419,6 +419,8 @@ class EnvironmentLifecycleChanged(AgentEvent):
     environment_id: str
     action: str
     state: str
+    phase: str = "other"
+    duration_ms: Optional[float] = None
     task_id: str = ""
     session_id: str = ""
     contract_digest: str = ""

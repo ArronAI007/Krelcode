@@ -29,6 +29,9 @@ from krelcode.observability.execution_health import (
     build_execution_health,
     build_session_usage,
 )
+from krelcode.observability.tool_diagnostics import (
+    build_tool_execution_diagnosis,
+)
 from krelcode.observability.metrics import (
     SLOMonitor,
     SLOThresholds,
@@ -56,6 +59,7 @@ class DashboardStore:
         workspace_root: Path,
         *,
         slo_thresholds: SLOThresholds | None = None,
+        audit_path: Path | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.runs_root = (
@@ -66,6 +70,11 @@ class DashboardStore:
         self.channel_bindings_path = (
             self.workspace_root / ".krelcode" / "channel" / "bindings.json")
         self.outcome_store = OutcomeStore(self.workspace_root)
+        self.audit_path = (
+            Path(audit_path)
+            if audit_path is not None
+            else self.workspace_root / ".krelcode" / "audit" / "audit.jsonl"
+        )
         self.outcome_evaluator = OutcomeEvaluator()
         self.slo_monitor = SLOMonitor(slo_thresholds or SLOThresholds())
         self._visible_output_lock = threading.Lock()
@@ -379,6 +388,40 @@ class DashboardStore:
             business_outcome=outcome,
             session_usage=session_usage,
             request_started_at=manifest.started_at,
+        ).to_dict()
+
+    def tool_execution_diagnosis(
+        self,
+        run_id: str,
+    ) -> dict[str, object]:
+        """Project one run's Tool execution evidence without changing it."""
+
+        run_id = safe_run_id(run_id)
+        events = self.events_after(run_id, 0, limit=50_000)
+        audit_records: tuple[Mapping[str, object], ...] = ()
+        audit_chain_valid = False
+        audit_error = ""
+        try:
+            from importlib import import_module
+
+            archive_module = import_module(
+                "krelcode.enterprise.audit_archive")
+            query_module = import_module("krelcode.contracts.audit")
+            archive = archive_module.AuditArchive(self.audit_path)
+            audit_records = archive.query(
+                query_module.AuditEntityQuery(
+                    run_id=run_id,
+                    event_type="runtime_side_effect",
+                    limit=50_000,
+                ))
+            audit_chain_valid = self.audit_path.is_file()
+        except Exception as exc:
+            audit_error = f"{type(exc).__name__}: {exc}"
+        return build_tool_execution_diagnosis(
+            events,
+            audit_records=audit_records,
+            audit_chain_valid=audit_chain_valid,
+            audit_error=audit_error,
         ).to_dict()
 
     def visible_output_observations(

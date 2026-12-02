@@ -29,12 +29,21 @@ def test_run_command_success_merged_output(ws):
     r = run(RunCommandTool().execute({"command": "echo hello && echo err >&2"}, ws))
     assert not r.is_error
     assert r.data["exit_code"] == 0
+    termination = r.data["termination"]
+    assert termination["termination"] == "success"
+    assert termination["root_pid"] > 0
+    assert termination["process_group_id"] > 0
+    assert termination["duration_ms"] > 0
+    assert termination["oom"] is False
+    assert termination["output_truncated"] is False
     assert "hello" in r.content and "err" in r.content  # stdout+stderr 合并
 
 
 def test_run_command_nonzero_exit_is_error(ws):
     r = run(RunCommandTool().execute({"command": "exit 3"}, ws))
     assert r.is_error and r.data["exit_code"] == 3
+    assert r.data["termination"]["termination"] == "nonzero_exit"
+    assert r.data["termination"]["oom"] is False
     assert r.content.startswith("exit_code: 3")
 
 
@@ -56,6 +65,11 @@ def test_run_command_timeout_kills(ws):
     r = run(RunCommandTool().execute({"command": "sleep 30", "timeout": 1}, ws))
     elapsed = time.monotonic() - start
     assert r.is_error and r.data["timed_out"] and "超时" in r.content
+    termination = r.data["termination"]
+    assert termination["termination"] == "timeout"
+    assert termination["timed_out"] is True
+    assert termination["oom"] is False
+    assert termination["process_group_id"] > 0
     assert elapsed < 10  # 确实被及时终止
 
 
@@ -73,6 +87,22 @@ def test_run_command_output_truncated(ws):
         {"command": "python3 -c \"print('y'*100000)\""}, ws))
     assert not r.is_error
     assert "中间截断" in r.content and len(r.content) < 40_000
+    assert r.data["termination"]["output_truncated"] is True
+    assert r.data["termination"]["output_bytes"] > 30_000
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal semantics")
+def test_run_command_records_signal_termination(ws):
+    r = run(RunCommandTool().execute(
+        {"command": "kill -TERM $$"}, ws))
+
+    assert r.is_error
+    assert r.data["exit_code"] == -15
+    termination = r.data["termination"]
+    assert termination["termination"] == "signal"
+    assert termination["signal"] == "SIGTERM"
+    assert termination["signal_number"] == 15
+    assert termination["oom"] is None
 
 
 def test_run_command_empty_command(ws):

@@ -7,7 +7,7 @@ import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Mapping, Protocol
+from typing import Mapping, Optional, Protocol
 
 from .environment import (
     EnvironmentCompatibility,
@@ -136,11 +136,33 @@ class ArtifactTransferPolicy:
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
 
+class EnvironmentLifecyclePhase(str, Enum):
+    """Stable phase names for lifecycle timing and diagnosis."""
+
+    ACQUIRE = "acquire"
+    RELEASE = "release"
+    RESET = "reset"
+    FORK = "fork"
+    PREWARM = "prewarm"
+    CREATE = "create"
+    RESTORE = "restore"
+    PREPARE = "prepare"
+    BIND = "bind"
+    WORKSPACE_VERIFY = "workspace_verify"
+    ARTIFACT_TRANSFER = "artifact_transfer"
+    SNAPSHOT = "snapshot"
+    RESOURCE_CLEANUP = "resource_cleanup"
+    DISPOSE = "dispose"
+    OTHER = "other"
+
+
 @dataclass(frozen=True)
 class EnvironmentLifecycleRecord:
     environment_id: str
     action: str
     state: str
+    phase: EnvironmentLifecyclePhase | str = EnvironmentLifecyclePhase.OTHER
+    duration_ms: Optional[float] = None
     task_id: str = ""
     session_id: str = ""
     contract_digest: str = ""
@@ -159,6 +181,17 @@ class EnvironmentLifecycleRecord:
             object.__setattr__(
                 self, name, str(value or "").strip())
         object.__setattr__(
+            self, "phase", EnvironmentLifecyclePhase(self.phase))
+        object.__setattr__(
+            self,
+            "duration_ms",
+            (
+                max(0.0, float(self.duration_ms))
+                if self.duration_ms is not None
+                else None
+            ),
+        )
+        object.__setattr__(
             self, "detail", MappingProxyType(dict(self.detail)))
         object.__setattr__(
             self, "timestamp", max(0.0, float(self.timestamp)))
@@ -168,6 +201,8 @@ class EnvironmentLifecycleRecord:
             "environment_id": self.environment_id,
             "action": self.action,
             "state": self.state,
+            "phase": EnvironmentLifecyclePhase(self.phase).value,
+            "duration_ms": self.duration_ms,
             "task_id": self.task_id,
             "session_id": self.session_id,
             "contract_digest": self.contract_digest,
@@ -495,6 +530,7 @@ __all__ = [
     "EnvironmentDeploymentMode",
     "EnvironmentLease",
     "EnvironmentLifecycleRecord",
+    "EnvironmentLifecyclePhase",
     "EnvironmentLifecyclePort",
     "EnvironmentLoadProfile",
     "EnvironmentPoolMetrics",

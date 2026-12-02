@@ -39,6 +39,7 @@ from ...contracts.workspace_runtime import (
 )
 from .pool import EnvironmentPool
 from ...contracts.isolation import TaskCapabilityGrant
+from ...core.process import command_termination_facts, process_group_id
 
 
 class LocalEnvironmentApi:
@@ -348,6 +349,8 @@ class LocalEnvironmentApi:
             stderr=asyncio.subprocess.PIPE,
             **dict(getattr(prepared, "process_kwargs", {})),
         )
+        root_pid = int(process.pid)
+        group_id = process_group_id(root_pid)
         try:
             stdout, stderr = await asyncio.wait_for(
                 process.communicate(),
@@ -363,12 +366,25 @@ class LocalEnvironmentApi:
                 operation="execute",
                 retryable=True,
             ) from exc
+        exit_code = int(
+            process.returncode if process.returncode is not None else -1)
+        duration_ms = max(
+            0, int((time.monotonic() - started) * 1000))
+        termination = command_termination_facts(
+            exit_code=exit_code,
+            root_pid=root_pid,
+            parent_pid=os.getpid(),
+            group_id=group_id,
+            duration_ms=duration_ms,
+            output_bytes=len(stdout) + len(stderr),
+            resource_usage={"output_bytes": len(stdout) + len(stderr)},
+        )
         result = EnvironmentExecResult(
-            exit_code=int(process.returncode or 0),
+            exit_code=exit_code,
             stdout=stdout.decode("utf-8", errors="replace"),
             stderr=stderr.decode("utf-8", errors="replace"),
-            duration_ms=max(
-                0, int((time.monotonic() - started) * 1000)),
+            duration_ms=duration_ms,
+            termination=termination,
         )
         updated = self._record_event(
             environment_id,
@@ -376,6 +392,7 @@ class LocalEnvironmentApi:
             {
                 "exit_code": result.exit_code,
                 "duration_ms": result.duration_ms,
+                "termination": dict(result.termination),
             },
         )
         return replace(result, event_cursor=updated.event_cursor)

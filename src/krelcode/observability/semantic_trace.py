@@ -21,6 +21,7 @@ from .semantic_state import (
     tool_semantic_kind as _tool_semantic_kind,
 )
 from .semantic_subagent import consume_subagent_event
+from .tool_diagnostics import infrastructure_boundary
 
 
 @dataclass
@@ -387,6 +388,9 @@ class _Builder:
             return
         execution = event.payload.get("execution")
         execution = execution if isinstance(execution, Mapping) else {}
+        diagnostics = event.payload.get("diagnostics")
+        diagnostics = (
+            diagnostics if isinstance(diagnostics, Mapping) else {})
         started = float(execution.get("started_at") or span.started_at)
         ended = float(execution.get("ended_at") or at)
         if started > 0:
@@ -431,6 +435,39 @@ class _Builder:
                 },
             )
             child.close(
+                ended,
+                status,
+                source_event_id=event.event_id,
+            )
+        environment = execution.get("environment")
+        environment = (
+            environment if isinstance(environment, Mapping) else {})
+        boundary = infrastructure_boundary(
+            execution, diagnostics, environment)
+        if boundary is not None:
+            infrastructure = self._add(
+                self._span_id(
+                    "infrastructure",
+                    f"{call_id}:{boundary.kind}",
+                ),
+                span.span_id,
+                AgentSemanticKind.INFRASTRUCTURE,
+                f"{boundary.kind}.call",
+                started,
+                event,
+                {
+                    "tool_call_id": call_id,
+                    "tool_name": tool_call.get("name", ""),
+                    "runtime": boundary.runtime,
+                    "boundary_kind": boundary.kind,
+                    "mcp_server": boundary.mcp_server,
+                    "sandbox_backend": boundary.sandbox_backend,
+                    "environment_id": boundary.environment_id,
+                },
+                input_summary=str(tool_call.get("name") or "tool"),
+                output_summary=boundary.kind,
+            )
+            infrastructure.close(
                 ended,
                 status,
                 source_event_id=event.event_id,

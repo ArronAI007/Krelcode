@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from ..contracts.agent_semantics import AgentSemanticKind, AgentSemanticStatus
 from .models import EventEnvelope
 from .semantic_state import semantic_status, semantic_tool_status
+from .tool_diagnostics import infrastructure_boundary
 
 
 def consume_subagent_event(
@@ -135,6 +136,9 @@ def _feed(builder: Any, event: EventEnvelope, at: float) -> None:
             return
         execution = data.get("execution")
         execution = execution if isinstance(execution, Mapping) else {}
+        diagnostics = data.get("diagnostics")
+        diagnostics = (
+            diagnostics if isinstance(diagnostics, Mapping) else {})
         started = float(execution.get("started_at") or completed_tool.started_at)
         ended = float(execution.get("ended_at") or at)
         completed_tool.started_at = started
@@ -149,6 +153,38 @@ def _feed(builder: Any, event: EventEnvelope, at: float) -> None:
             ),
             attributes={"execution": dict(execution)},
         )
+        environment = execution.get("environment")
+        environment = (
+            environment if isinstance(environment, Mapping) else {})
+        boundary = infrastructure_boundary(
+            execution, diagnostics, environment)
+        if boundary is not None:
+            infrastructure = builder._add(
+                builder._span_id(
+                    "infrastructure",
+                    f"{agent_id}:{call_id}:{boundary.kind}",
+                ),
+                completed_tool.span_id,
+                AgentSemanticKind.INFRASTRUCTURE,
+                f"{boundary.kind}.call",
+                started,
+                event,
+                {
+                    "agent_id": agent_id,
+                    "tool_call_id": call_id,
+                    "tool_name": data.get("tool_name", ""),
+                    "runtime": boundary.runtime,
+                    "boundary_kind": boundary.kind,
+                    "mcp_server": boundary.mcp_server,
+                    "sandbox_backend": boundary.sandbox_backend,
+                    "environment_id": boundary.environment_id,
+                },
+            )
+            infrastructure.close(
+                ended,
+                semantic_tool_status(execution, data),
+                source_event_id=event.event_id,
+            )
     elif kind == "context_compressed":
         step_parent = builder.sub_steps.get(agent_id, parent)
         attempt = data.get("summary_attempt")

@@ -279,7 +279,12 @@ class ToolBatchExecutor:
         )
         started_at = time.time()
         host.current_action_id = action.action_id if action is not None else ""
-        await emit_action_state(host, action, ActionStatus.REQUESTED)
+        await emit_action_state(
+            host,
+            action,
+            ActionStatus.REQUESTED,
+            detail={"tool_call_id": tool_call.id},
+        )
         try:
             result = await self._execute_one_impl(
                 tool_call, action, started_at)
@@ -299,6 +304,7 @@ class ToolBatchExecutor:
                 action,
                 action_final_status(result.status),
                 detail={
+                    "tool_call_id": tool_call.id,
                     "retryable": result.retryable,
                     "error_kind": result.diagnostics.get("error_kind", ""),
                     "result_status": ActionResultStatus(result.status).value,
@@ -611,6 +617,7 @@ class ToolBatchExecutor:
         policy_id = "governance"
         approval_id = ""
         policy_reason = ""
+        matched_rule_ids: tuple[str, ...] = ()
         high_risk_action = False
         approval_grant = None
         if deps.policy is not None:
@@ -652,6 +659,7 @@ class ToolBatchExecutor:
             approval_id = policy_decision.approval_id
             policy_reason = policy_decision.reason
             approval_grant = policy_decision.grant
+            matched_rule_ids = tuple(policy_decision.matched_rule_ids)
             requires_contract_approval = (
                 governance_decision.security_decision.decision
                 is SecurityDecisionValue.REQUIRE_APPROVAL
@@ -793,7 +801,7 @@ class ToolBatchExecutor:
             policy_id=policy_id,
             approval_id=approval_id,
             reason=policy_reason or governance_decision.reason,
-            matched_rule_ids=(policy_decision.matched_rule_ids),
+            matched_rule_ids=matched_rule_ids,
         )
         security_decision = await emit_authorized_action(
             host, action, security_decision, approval_grant)

@@ -10,7 +10,10 @@ import threading
 from pathlib import Path
 from typing import Awaitable, Callable, Mapping, Optional
 
-from ...contracts.environment_runtime import EnvironmentLifecycleRecord
+from ...contracts.environment_runtime import (
+    EnvironmentLifecyclePhase,
+    EnvironmentLifecycleRecord,
+)
 from ...core.events import EnvironmentLifecycleChanged, EventBus
 
 
@@ -101,6 +104,8 @@ class EnvironmentBusEventSink(EnvironmentEventSink):
             environment_id=event.environment_id,
             action=event.action,
             state=event.state,
+            phase=EnvironmentLifecyclePhase(event.phase).value,
+            duration_ms=event.duration_ms,
             task_id=event.task_id,
             session_id=event.session_id,
             contract_digest=event.contract_digest,
@@ -110,8 +115,8 @@ class EnvironmentBusEventSink(EnvironmentEventSink):
             span_id=str(event.detail.get("span_id") or ""),
             parent_span_id=str(event.detail.get("parent_span_id") or ""),
             traceparent=str(event.detail.get("traceparent") or ""),
-            source_timestamp=float(
-                event.detail.get("source_timestamp") or 0.0),
+            source_timestamp=float(str(
+                event.detail.get("source_timestamp") or 0.0)),
         ))
 
 
@@ -125,6 +130,9 @@ class EnvironmentEventRecorder:
         environment_id: str,
         action: str,
         state: str,
+        phase: EnvironmentLifecyclePhase | str = (
+            EnvironmentLifecyclePhase.OTHER),
+        duration_ms: Optional[float] = None,
         task_id: str = "",
         session_id: str = "",
         contract_digest: str = "",
@@ -137,6 +145,8 @@ class EnvironmentEventRecorder:
             environment_id=environment_id,
             action=action,
             state=state,
+            phase=phase,
+            duration_ms=duration_ms,
             task_id=task_id,
             session_id=session_id,
             contract_digest=contract_digest,
@@ -158,6 +168,9 @@ class EnvironmentEventRecorder:
         environment_id: str,
         action: str,
         state: str,
+        phase: EnvironmentLifecyclePhase | str = (
+            EnvironmentLifecyclePhase.OTHER),
+        duration_ms: Optional[float] = None,
         task_id: str = "",
         session_id: str = "",
         contract_digest: str = "",
@@ -170,6 +183,8 @@ class EnvironmentEventRecorder:
             environment_id=environment_id,
             action=action,
             state=state,
+            phase=phase,
+            duration_ms=duration_ms,
             task_id=task_id,
             session_id=session_id,
             contract_digest=contract_digest,
@@ -183,6 +198,8 @@ class EnvironmentEventRecorder:
         environment_id: str,
         action: str,
         state: str,
+        phase: EnvironmentLifecyclePhase | str,
+        duration_ms: Optional[float],
         task_id: str,
         session_id: str,
         contract_digest: str,
@@ -193,6 +210,8 @@ class EnvironmentEventRecorder:
             environment_id=environment_id,
             action=action,
             state=state,
+            phase=phase,
+            duration_ms=duration_ms,
             task_id=task_id,
             session_id=session_id,
             contract_digest=contract_digest,

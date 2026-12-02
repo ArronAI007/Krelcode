@@ -248,6 +248,7 @@ class EnvironmentExecResult:
     stdout: str = ""
     stderr: str = ""
     duration_ms: int = 0
+    termination: Mapping[str, object] = field(default_factory=dict)
     artifacts: tuple[ResourceRef, ...] = ()
     event_cursor: int = 0
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -258,6 +259,7 @@ class EnvironmentExecResult:
             "stdout": self.stdout,
             "stderr": self.stderr,
             "duration_ms": self.duration_ms,
+            "termination": dict(self.termination),
             "artifacts": [item.to_dict() for item in self.artifacts],
             "event_cursor": self.event_cursor,
             "metadata": dict(self.metadata),

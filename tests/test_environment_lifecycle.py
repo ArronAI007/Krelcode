@@ -140,6 +140,14 @@ def test_lifecycle_transfers_artifacts_and_keeps_snapshot(
     assert {item["action"] for item in events} >= {
         "create", "prepare", "artifact_transfer", "snapshot", "dispose",
     }
+    assert all(item["phase"] != "other" for item in events)
+    assert all(
+        item["duration_ms"] is not None and item["duration_ms"] >= 0
+        for item in events
+        if item["action"] in {
+            "create", "prepare", "artifact_transfer", "snapshot", "dispose",
+        }
+    )
 
 
 def test_contract_conformance_fails_closed_for_unsupported_fields() -> None:
@@ -305,4 +313,9 @@ def test_lifecycle_records_are_projected_to_typed_agent_events(
     assert {"create", "prepare", "artifact_transfer"} <= {
         event.action for event in received
     }
+    assert all(event.phase != "other" for event in received)
+    assert all(
+        event.duration_ms is not None and event.duration_ms >= 0
+        for event in received
+    )
     assert all(event.task_id == "task-events" for event in received)

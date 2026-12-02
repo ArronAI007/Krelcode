@@ -188,6 +188,9 @@ def test_local_environment_api_exec_files_events_and_matrix(
         )
         assert executed.exit_code == 0
         assert executed.stdout == "hello"
+        assert executed.termination["termination"] == "success"
+        assert executed.termination["root_pid"] > 0
+        assert executed.termination["oom"] is False
         events = client.events(
             session.environment_id,
             after_sequence=0,

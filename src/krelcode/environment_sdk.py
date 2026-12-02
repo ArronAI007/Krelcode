@@ -214,11 +214,17 @@ class HttpEnvironmentClient(EnvironmentApiPort):
                 "env": dict(request.env),
             },
         )
+        termination = data.get("termination")
         return EnvironmentExecResult(
             exit_code=int(data.get("exit_code", 1)),
             stdout=str(data.get("stdout") or ""),
             stderr=str(data.get("stderr") or ""),
             duration_ms=int(data.get("duration_ms", 0)),
+            termination=(
+                dict(termination)
+                if isinstance(termination, Mapping)
+                else {}
+            ),
             event_cursor=int(data.get("event_cursor", 0)),
             metadata=dict(data.get("metadata") or {}),
         )

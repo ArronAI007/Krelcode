@@ -21,6 +21,7 @@ from ...contracts.environment_runtime import (
     EnvironmentLease,
     EnvironmentCompletion,
     EnvironmentLoadProfile,
+    EnvironmentLifecyclePhase,
     EnvironmentPoolMetrics,
     ResetMode,
     SandboxBranch,
@@ -372,8 +373,26 @@ class EnvironmentPool:
             self._metrics["cold_starts"] += 1
             self._cold_start_ms[contract.digest] = _elapsed_ms(started)
         self._metrics["acquire_count"] += 1
-        self._metrics["acquire_ms_total"] += _elapsed_ms(started)
+        acquire_ms = _elapsed_ms(started)
+        self._metrics["acquire_ms_total"] += acquire_ms
         self._leases[lease.lease_id] = lease
+        await self.lifecycle.events.emit_async(
+            environment_id=lease.instance.instance_id,
+            action="pool_acquire",
+            state=lease.instance.state,
+            phase=EnvironmentLifecyclePhase.ACQUIRE,
+            duration_ms=acquire_ms,
+            task_id=task_id,
+            session_id=session_id,
+            contract_digest=lease.instance.contract_digest,
+            backend=lease.instance.backend,
+            detail={
+                "pool_reuse": bool(
+                    lease.metadata.get("pool_reuse", False)),
+                "cold_start": not bool(
+                    lease.metadata.get("pool_reuse", False)),
+            },
+        )
         return lease
 
     async def acquire_template(
@@ -642,7 +661,24 @@ class EnvironmentPool:
                     },
                 )
         self._metrics["released"] += 1
-        self._metrics["release_ms_total"] += _elapsed_ms(started)
+        release_ms = _elapsed_ms(started)
+        self._metrics["release_ms_total"] += release_ms
+        await self.lifecycle.events.emit_async(
+            environment_id=lease.instance.instance_id,
+            action="pool_release",
+            state="disposed" if completion.disposed else "ready",
+            phase=EnvironmentLifecyclePhase.RELEASE,
+            duration_ms=release_ms,
+            task_id=lease.task_id,
+            session_id=lease.session_id,
+            contract_digest=lease.instance.contract_digest,
+            backend=lease.instance.backend,
+            detail={
+                "success": success,
+                "disposed": completion.disposed,
+                "keep_for_reuse": bool(keep_for_reuse),
+            },
+        )
         if completion.disposed:
             return completion
         instance = self.provisioner.inspect(lease.instance.instance_id)
@@ -904,10 +940,13 @@ class EnvironmentPool:
             },
         )
         self._leases[lease.lease_id] = reset_lease
+        reset_ms = _elapsed_ms(started)
         await self.lifecycle.events.emit_async(
             environment_id=instance.instance_id,
             action="reset",
             state=instance.state,
+            phase=EnvironmentLifecyclePhase.RESET,
+            duration_ms=reset_ms,
             task_id=lease.task_id,
             session_id=lease.session_id,
             contract_digest=instance.contract_digest,
@@ -928,7 +967,7 @@ class EnvironmentPool:
             },
         )
         self._metrics["resets"] += 1
-        self._metrics["reset_ms_total"] += _elapsed_ms(started)
+        self._metrics["reset_ms_total"] += reset_ms
         return instance
 
     async def fork(
@@ -991,6 +1030,7 @@ class EnvironmentPool:
         self._metrics["forks"] += len(instances)
         output: list[EnvironmentLease] = []
         for index, instance in enumerate(instances):
+            branch_started = time.monotonic()
             meta = branch_metadata[index] if index < len(branch_metadata) else {}
             try:
                 await self.lifecycle.bind_environment(instance)
@@ -1041,6 +1081,8 @@ class EnvironmentPool:
                 environment_id=instance.instance_id,
                 action="fork",
                 state=instance.state,
+                phase=EnvironmentLifecyclePhase.FORK,
+                duration_ms=_elapsed_ms(branch_started),
                 task_id=child.task_id,
                 session_id=child.session_id,
                 contract_digest=instance.contract_digest,

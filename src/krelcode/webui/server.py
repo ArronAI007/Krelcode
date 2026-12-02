@@ -166,6 +166,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if (
                 len(parts) == 5
                 and parts[:3] == ["api", "v1", "runs"]
+                and parts[4] == "diagnosis"
+            ):
+                self._send_json(
+                    self.dashboard.store.tool_execution_diagnosis(parts[3]))
+                return
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "v1", "runs"]
                 and parts[4] == "application"
             ):
                 self._send_json(

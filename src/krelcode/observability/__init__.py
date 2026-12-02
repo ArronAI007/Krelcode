@@ -18,6 +18,8 @@ from .otel_semconv import (
 )
 from .retention import RetentionResult, TraceRetentionPolicy
 from .semantic_trace import build_semantic_trace
+from .tool_diagnostics import build_tool_execution_diagnosis
+from .tool_sandbox_metrics import ToolSandboxMetricRecorder
 
 __all__ = [
     "EventEnvelope",
@@ -37,7 +39,9 @@ __all__ = [
     "SLOSnapshot",
     "SLOThresholds",
     "TraceRetentionPolicy",
+    "ToolSandboxMetricRecorder",
     "build_execution_health",
     "build_session_usage",
     "build_semantic_trace",
+    "build_tool_execution_diagnosis",
 ]

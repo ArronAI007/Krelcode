@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import os
+import time
 from dataclasses import replace
 from typing import Any, Dict
 
@@ -25,6 +26,8 @@ from ...contracts.credentials import (
 )
 from krelcode.contracts.tool import ToolResult
 from ...core.process import (
+    command_termination_facts,
+    process_group_id,
     process_isolation_kwargs,
     shell_argv,
     stop_process_tree,
@@ -343,6 +346,7 @@ Sandbox and safety:
         profile = getattr(prepared, "permission_profile", None) if sandbox is not None else None
         profile_value = getattr(profile, "value", "workspace")
 
+        command_started = time.perf_counter()
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
@@ -355,7 +359,22 @@ Sandbox and safety:
         except OSError as e:
             if credential_broker is not None and credential_grant is not None:
                 await credential_broker.revoke(credential_grant.grant_id)
-            return ToolResult(content=f"无法启动命令: {e}", is_error=True)
+            return ToolResult(
+                content=f"无法启动命令: {e}",
+                is_error=True,
+                data=_command_data(
+                    termination="launch_error",
+                    exit_code=None,
+                    root_pid=0,
+                    parent_pid=os.getpid(),
+                    process_group_id=0,
+                    duration_ms=_elapsed_ms(command_started),
+                    output_bytes=0,
+                    output_truncated=False,
+                ),
+            )
+        root_pid = int(proc.pid)
+        process_group = process_group_id(root_pid)
         if credential_broker is not None and credential_grant is not None:
             await credential_broker.revoke(credential_grant.grant_id)
 
@@ -396,7 +415,13 @@ Sandbox and safety:
         try:
             await ctx.emit_progress(
                 f"命令运行中（超时 {timeout:g}s）",
-                {"pid": proc.pid, "cwd": str(cwd), "timeout": timeout},
+                {
+                    "pid": root_pid,
+                    "parent_pid": os.getpid(),
+                    "process_group_id": process_group,
+                    "cwd": str(cwd),
+                    "timeout": timeout,
+                },
             )
             reader_task = asyncio.create_task(consume_output())
             await asyncio.wait_for(reader_task, timeout=timeout)
@@ -404,10 +429,23 @@ Sandbox and safety:
         except asyncio.TimeoutError:
             await stop_process_tree(proc, force=True, timeout=5)
             await ctx.emit_progress("命令超时，已终止整个进程组")
+            raw = b"".join(chunks)
+            output, truncated = _bounded_output(raw)
+            exit_code = proc.returncode
             return ToolResult(
                 content=f"命令超时（>{timeout:g}s），已终止进程组: {command}",
                 is_error=True,
-                data={"exit_code": None, "timed_out": True},
+                data=_command_data(
+                    termination="timeout",
+                    exit_code=exit_code,
+                    timed_out=True,
+                    root_pid=root_pid,
+                    parent_pid=os.getpid(),
+                    process_group_id=process_group,
+                    duration_ms=_elapsed_ms(command_started),
+                    output_bytes=len(raw),
+                    output_truncated=truncated,
+                ),
             )
         except asyncio.CancelledError:
             await stop_process_tree(proc, force=True, timeout=5)
@@ -418,8 +456,7 @@ Sandbox and safety:
             raise
 
         raw = b"".join(chunks)
-        output = raw.decode("utf-8", "replace")
-        output = truncate_middle(output, MAX_OUTPUT_CHARS)
+        output, truncated = _bounded_output(raw)
         exit_code = proc.returncode if proc.returncode is not None else -1
         content = f"exit_code: {exit_code}\n{output if output.strip() else '（无输出）'}"
         if profile_value == "user-install":
@@ -433,8 +470,16 @@ Sandbox and safety:
         return ToolResult(
             content=content,
             is_error=exit_code != 0,
-            data={
-                "exit_code": exit_code, "timed_out": False,
+            data=_command_data(
+                exit_code=exit_code,
+                timed_out=False,
+                root_pid=root_pid,
+                parent_pid=os.getpid(),
+                process_group_id=process_group,
+                duration_ms=_elapsed_ms(command_started),
+                output_bytes=len(raw),
+                output_truncated=truncated,
+            ) | {
                 "sandbox_backend": getattr(sandbox, "backend", "none"),
                 "sandbox_permission_profile": profile_value,
                 "sandbox_auto_user_install": auto_user_install,
@@ -448,6 +493,54 @@ def _clamp_timeout(value: Any) -> float:
     except (TypeError, ValueError):
         return DEFAULT_TIMEOUT
     return max(1.0, min(t, MAX_TIMEOUT))
+
+
+def _elapsed_ms(started: float) -> float:
+    return max(0.0, (time.perf_counter() - started) * 1000.0)
+
+
+def _bounded_output(raw: bytes) -> tuple[str, bool]:
+    decoded = raw.decode("utf-8", "replace")
+    output = truncate_middle(decoded, MAX_OUTPUT_CHARS)
+    return output, output != decoded
+
+
+def _command_data(
+    *,
+    termination: str | None = None,
+    exit_code: int | None,
+    root_pid: int,
+    parent_pid: int,
+    process_group_id: int,
+    duration_ms: float,
+    output_bytes: int,
+    output_truncated: bool,
+    timed_out: bool = False,
+) -> Dict[str, Any]:
+    """Build content-light command termination facts for diagnostics."""
+
+    facts = command_termination_facts(
+        exit_code=exit_code,
+        root_pid=root_pid,
+        parent_pid=parent_pid,
+        group_id=process_group_id,
+        duration_ms=duration_ms,
+        output_bytes=output_bytes,
+        output_truncated=output_truncated,
+        timed_out=timed_out,
+        resource_usage={
+            "wall_time_ms": duration_ms,
+            "output_bytes": output_bytes,
+        },
+    )
+    if termination == "launch_error":
+        facts.update({"termination": "launch_error", "oom": False})
+    return {
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "cancelled": False,
+        "termination": facts,
+    }
 
 
 def _looks_like_user_install(command: str) -> bool:

@@ -5,6 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from krelcode.contracts.audit import (
+    RuntimeSideEffectEvidence,
+    RuntimeSideEffectKind,
+)
+from krelcode.enterprise.audit import ComplianceAuditor
 from krelcode.observability.models import EventEnvelope, RunManifest
 from krelcode.webui.store import DashboardStore
 
@@ -75,6 +80,22 @@ def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
         "\n".join(json.dumps(row) for row in rows) + "\n",
         encoding="utf-8",
     )
+    auditor = ComplianceAuditor(
+        tmp_path / ".krelcode" / "audit" / "audit.jsonl",
+        enabled=True,
+        required=True,
+    )
+    auditor.runtime_evidence_adapter(high_assurance=True).record(
+        RuntimeSideEffectEvidence(
+            evidence_id="os-1",
+            backend="test-os",
+            kind=RuntimeSideEffectKind.FILE_READ,
+            run_id="run-1",
+            tool_call_id="tool-1",
+            path="README.md",
+            occurred_at=2.4,
+            observed_at=2.45,
+        ))
 
     trace = store.semantic_trace("run-1")
 
@@ -98,6 +119,7 @@ def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
         "source": "webui",
     })
     health = store.execution_health("run-1")
+    diagnosis = store.tool_execution_diagnosis("run-1")
 
     assert observation["run_id"] == "run-1"
     assert health["run_id"] == "run-1"
@@ -105,3 +127,9 @@ def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
     assert health["latency"]["visibility_basis"] == "client_ack"
     assert round(health["latency"]["first_visible_progress_ms"]) == 200
     assert health["session_usage"]["scope"] == "session"
+    assert diagnosis["run_id"] == "run-1"
+    assert diagnosis["tool_count"] == 1
+    assert diagnosis["tools"][0]["tool_name"] == "read_file"
+    assert diagnosis["coverage"]["read_only"] is True
+    assert diagnosis["coverage"]["os_side_effects"] == "verified"
+    assert diagnosis["tools"][0]["side_effects"][0]["evidence_id"] == "os-1"
