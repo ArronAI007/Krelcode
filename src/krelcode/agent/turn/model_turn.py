@@ -17,6 +17,12 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message
 from krelcode.contracts.tool_execution import ToolExecutionResult
+from krelcode.contracts.model_phase import (
+    ModelPhaseRecord,
+    ModelPhaseStatus,
+    model_message_payload,
+    model_request_digest,
+)
 from krelcode.llm.base import (
     FINISH_LENGTH,
     FINISH_TOOLS,
@@ -96,6 +102,30 @@ class ModelTurnExecutor:
             tools=tools,
         )
         host._apply_model_routing_context(step)
+        provider_name = str(getattr(deps.llm, "name", "") or "")
+        model_name = str(getattr(deps.llm, "model", "") or "")
+        turn_id = str(getattr(host, "_current_turn_id", "") or "")
+        task_id = str(getattr(host, "current_task_id", "") or "")
+        request_id = f"{turn_id}:model:{step}"
+        request_digest = model_request_digest(
+            request.messages,
+            tools,
+            provider=provider_name,
+            model=model_name,
+        )
+        await host.record_model_phase(ModelPhaseRecord(
+            task_id=task_id,
+            turn_id=turn_id,
+            phase=ModelPhaseStatus.REQUEST_PREPARED,
+            step=step,
+            request_id=request_id,
+            provider=provider_name,
+            model=model_name,
+            request_digest=request_digest,
+            metadata={
+                "prepared_request": request.prepared is not None,
+            },
+        ))
         finished: Optional[StreamFinished] = None
         executor = self.tools.streaming_executor(tool_pool)
         if request.prepared is not None:
@@ -133,6 +163,26 @@ class ModelTurnExecutor:
             executor.register_final(final_calls)
 
             host.history.append(finished.message)
+            response_payload = model_message_payload(finished.message)
+            response_digest = model_request_digest(
+                [finished.message],
+                None,
+                provider=provider_name,
+                model=model_name,
+            )
+            await host.record_model_phase(ModelPhaseRecord(
+                task_id=task_id,
+                turn_id=turn_id,
+                phase=ModelPhaseStatus.RESPONSE_COMMITTED,
+                step=step,
+                request_id=request_id,
+                provider=provider_name,
+                model=model_name,
+                request_digest=request_digest,
+                response_digest=response_digest,
+                response=response_payload,
+                usage=dict(finished.usage),
+            ))
             usage = dict(finished.usage)
             host._token_total += usage.get("total_tokens") or (
                 usage.get("input_tokens", 0) + usage.get("output_tokens", 0))
@@ -167,8 +217,24 @@ class ModelTurnExecutor:
                 finish_reason=finished.finish_reason,
                 usage=usage,
             )
-        except BaseException:
+        except BaseException as exc:
             await executor.abort()
+            try:
+                await host.record_model_phase(ModelPhaseRecord(
+                    task_id=task_id,
+                    turn_id=turn_id,
+                    phase=ModelPhaseStatus.FAILED,
+                    step=step,
+                    request_id=request_id,
+                    provider=provider_name,
+                    model=model_name,
+                    request_digest=request_digest,
+                    error=f"{type(exc).__name__}: {exc}",
+                    recovery_action=str(
+                        getattr(exc, "recovery_action", "") or ""),
+                ))
+            except Exception:
+                pass
             raise
 
 

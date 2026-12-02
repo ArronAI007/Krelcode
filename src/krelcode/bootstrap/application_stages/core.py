@@ -92,6 +92,8 @@ from ...safety.egress import (
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
+from ...storage.durable_commit_store import LocalDurableCommitStore
+from ...storage.business_document_store import LocalBusinessDocumentStore
 from ...storage.task_session_binding_store import (
     LocalTaskSessionBindingStore,
 )
@@ -127,7 +129,9 @@ from ...contracts.knowledge import (
     knowledge_index_storage_capabilities,
     knowledge_storage_capabilities,
 )
-from ...runtime.state_consistency import LocalCrossStoreCommitCoordinator
+from ...runtime.state_consistency import (
+    DurableCrossStoreCommitCoordinator,
+)
 from ...storage.project_workspace_store import (
     LocalPartitionedProjectWorkspaceStore,
 )
@@ -617,6 +621,9 @@ async def build_core_services(
             runtime_state_path.with_name(
                 "task-session-bindings.json"),
         ),
+        business_documents=LocalBusinessDocumentStore(
+            runtime_state_path.with_name("business-documents.json"),
+        ),
         approval_consumption_store=getattr(
             loop.dependencies.policy,
             "approval_consumption_store",
@@ -1100,8 +1107,14 @@ async def build_core_services(
     setattr(
         runtime.task_runtime,
         "commit_coordinator",
-        LocalCrossStoreCommitCoordinator(),
+        DurableCrossStoreCommitCoordinator(
+            LocalDurableCommitStore(
+                runtime_state_path.with_name("durable-commits.json"),
+            ),
+            owner=cast(LocalTaskRuntime, runtime.task_runtime).owner,
+        ),
     )
+    runtime.recover_pending_commits()
     memory_service = getattr(
         loop.services.core.tool_context.services, "memory", None)
     list_memory = getattr(memory_service, "list", None)

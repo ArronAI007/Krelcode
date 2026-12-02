@@ -32,6 +32,29 @@ from .capacity import (
     TaskSchedulingClass,
 )
 from .concurrency import ConcurrencySnapshot, FairnessMetrics
+from .business_document import (
+    BusinessDocument,
+    BusinessDocumentMigration,
+    BusinessDocumentPatch,
+    BusinessDocumentRef,
+    BusinessDocumentSchema,
+    BusinessDocumentStorePort,
+)
+from .durable_commit import (
+    DurableCommitRecord,
+    DurableCommitStatus,
+    DurableCommitStorePort,
+)
+from .model_phase import (
+    ModelPhaseRecord,
+    ModelPhaseStatus,
+    model_message_payload,
+    model_request_digest,
+)
+from .session_commit import (
+    SessionCommitRequest,
+    SessionTaskUpdate,
+)
 from .checkpoint import (
     CheckpointDecision,
     CheckpointMetrics,
@@ -1007,6 +1030,21 @@ __all__ = [
     "RecoveryObjective",
     "RecoveryObjectiveEvaluation",
     "DurableExecutionMetrics",
+    "BusinessDocument",
+    "BusinessDocumentMigration",
+    "BusinessDocumentPatch",
+    "BusinessDocumentRef",
+    "BusinessDocumentSchema",
+    "BusinessDocumentStorePort",
+    "DurableCommitRecord",
+    "DurableCommitStatus",
+    "DurableCommitStorePort",
+    "ModelPhaseRecord",
+    "ModelPhaseStatus",
+    "SessionCommitRequest",
+    "SessionTaskUpdate",
+    "model_message_payload",
+    "model_request_digest",
     "DurabilityProfile",
     "DurableTaskLocation",
     "StateTemperature",

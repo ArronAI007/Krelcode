@@ -9,6 +9,17 @@ from .artifact_store import (
     ArtifactTransitionError,
     LocalArtifactStore,
 )
+from .business_document_store import (
+    BusinessDocumentConflict,
+    BusinessDocumentPermissionError,
+    BusinessDocumentSchemaError,
+    BusinessDocumentStoreError,
+    LocalBusinessDocumentStore,
+)
+from .durable_commit_store import (
+    DurableCommitStoreError,
+    LocalDurableCommitStore,
+)
 from .evidence_store import LocalEvidenceStore
 from .event_log import EVENT_LOG_META_KEY, EVENT_LOG_VERSION, LocalEventLog
 from .external_event_inbox import (
@@ -143,6 +154,13 @@ __all__ = [
     "ArtifactNotFound",
     "ArtifactStoreError",
     "ArtifactTransitionError",
+    "BusinessDocumentConflict",
+    "BusinessDocumentPermissionError",
+    "BusinessDocumentSchemaError",
+    "BusinessDocumentStoreError",
+    "LocalBusinessDocumentStore",
+    "DurableCommitStoreError",
+    "LocalDurableCommitStore",
     "EVENT_LOG_META_KEY",
     "EVENT_LOG_VERSION",
     "LocalArtifactStore",

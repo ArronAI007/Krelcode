@@ -22,6 +22,7 @@ from krelcode.contracts.runtime import (
 )
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.contracts.evidence_lifecycle import EvidenceLifecycleStorePort
+from krelcode.contracts.model_phase import ModelPhaseRecord
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
     EnvironmentContract,
@@ -190,6 +191,22 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
                 sink,
             )
         )
+
+    def set_model_phase_recorder(
+        self,
+        recorder: Optional[
+            Callable[[ModelPhaseRecord], Awaitable[None]]
+        ],
+    ) -> None:
+        self._loop.set_model_phase_recorder(recorder)
+
+    def set_durable_operation_recorder(
+        self,
+        recorder: Optional[
+            Callable[[object, object], Awaitable[None]]
+        ],
+    ) -> None:
+        self._loop.set_durable_operation_recorder(recorder)
 
     def set_evidence_lifecycle_store(self, store: object | None) -> None:
         self._loop.evidence_lifecycle_store = cast(

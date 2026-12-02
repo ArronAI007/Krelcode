@@ -66,6 +66,7 @@ from krelcode.contracts.architecture import (
 from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.memory_governance import MemoryAccessGrant
 from krelcode.contracts.catalog import MetadataVisibility, PolicyRef
+from krelcode.contracts.durable_commit import DurableCommitRecord
 from krelcode.contracts.state_objects import (
     CrossStoreCommitPlan,
     RebuildCostClass,
@@ -76,7 +77,10 @@ from krelcode.contracts.state_objects import (
     StatePointer,
     StateScope,
 )
-from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
+from krelcode.runtime.state_consistency import (
+    DurableCrossStoreCommitCoordinator,
+    LocalCrossStoreCommitCoordinator,
+)
 from krelcode.contracts.execution_fence import (
     ExecutionFence,
     ExecutionFenceAcquireMode,
@@ -192,7 +196,11 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         capacity_controller: Optional[LocalCapacityController] = None,
         state_object_catalog: object | None = None,
         state_pointer_store: object | None = None,
-        commit_coordinator: LocalCrossStoreCommitCoordinator | None = None,
+        commit_coordinator: (
+            DurableCrossStoreCommitCoordinator
+            | LocalCrossStoreCommitCoordinator
+            | None
+        ) = None,
         recovery_bundle_store: object | None = None,
         checkpoint_policy: CheckpointPolicy | None = None,
         checkpoint_metrics_store: object | None = None,
@@ -305,8 +313,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         self._persisted_sequences: dict[str, int] = {}
         self._capacity_finalized: set[str] = set()
         self._heartbeat_task: Optional[asyncio.Task[None]] = None
+        self.recovered_commit_ids: tuple[str, ...] = ()
         if autoload:
             self._load()
+            self.recover_pending_commits()
 
     @property
     def active_task_id(self) -> str:
@@ -3395,6 +3405,10 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             result = self.commit_coordinator.commit(
                 CrossStoreCommitPlan(
                     plan_id="",
+                    session_id=(
+                        state.checkpoint.session_id
+                        if state.checkpoint is not None else ""),
+                    task_ids=(task_id,),
                     # Task facts are persisted by the terminal state
                     # transition. Completion coordination only advances the
                     # authoritative pointer; re-persisting here would run the
@@ -3402,6 +3416,15 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     atomic_components=("state_pointer",),
                     compensation_components=("state_pointer",),
                     derived_invalidation=(task_id,),
+                    expected_revisions={"state_pointer": str(state.sequence)},
+                    component_manifests={
+                        "state_pointer": {
+                            "task_id": task_id,
+                            "state_sequence": state.sequence,
+                            "event_cursor": state.event_cursor.sequence,
+                        },
+                    },
+                    metadata={"commit_kind": "terminal_state_pointer"},
                 ),
                 atomic_operations={
                     "state_pointer": lambda: self.update_state_pointer(
@@ -3420,6 +3443,53 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         else:
             self.update_state_pointer(task_id)
         self._revoke_fence(task_id, state)
+
+    def recover_pending_commits(self) -> tuple[str, ...]:
+        coordinator = self.commit_coordinator
+        if (
+            not isinstance(
+                coordinator, DurableCrossStoreCommitCoordinator)
+            or self.state_pointer_store is None
+        ):
+            return ()
+
+        def operation(
+            record: DurableCommitRecord,
+            component: str,
+        ) -> Callable[[], object] | None:
+            if component != "state_pointer":
+                return None
+            manifests = getattr(record, "component_manifests", {})
+            manifest = (
+                manifests.get(component)
+                if isinstance(manifests, Mapping) else None)
+            task_ids = getattr(record, "task_ids", ())
+            task_id = str(
+                manifest.get("task_id")
+                if isinstance(manifest, Mapping) else ""
+                or (task_ids[0] if task_ids else "")
+            )
+            if not task_id:
+                return None
+            return lambda: self.update_state_pointer(task_id)
+
+        def owns(record: DurableCommitRecord) -> bool:
+            return (
+                str(record.metadata.get("commit_kind") or "")
+                != "session_changes"
+                and "state_pointer" in record.atomic_components
+            )
+
+        results = coordinator.recover_pending(
+            record_filter=owns,
+            atomic_operation_factory=operation,
+        )
+        self.recovered_commit_ids = tuple(
+            str(result.metadata.get("transaction_id") or "")
+            for result in results
+            if result.metadata.get("transaction_id")
+        )
+        return self.recovered_commit_ids
 
     def _invalidate_derived_state(
         self,

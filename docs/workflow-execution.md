@@ -97,6 +97,59 @@ output schemas, side-effect contract, authority fields and any MCP or
 implementation metadata. A continuation captured with fingerprint schema 2
 rejects a same-named tool whose semantics changed.
 
+## Durable Session commits
+
+A Session change may span a typed business document, a completed child Task,
+parent Task progress and invalidated derived views. Krelcode journals this
+change before executing it:
+
+1. write `prepared` with Session, Task, component, revision and manifest data;
+2. advance to `committing`;
+3. execute one component and journal it as `completed`;
+4. publish `committed`, `aborted` or `needs_attention`.
+
+The order is durable and resumable, not an in-memory callback chain. If a
+process exits after the document but before the parent Task event, the next
+process reads `completed_components` and continues from the parent event. All
+operations are idempotent: the document store retains applied patch IDs and
+Task events use deterministic event IDs.
+
+`expected_revisions` rejects stale commits before work starts. A later revision
+while only part of a commit has landed produces `needs_attention`; it is never
+silently overwritten. This is a local, journaled transaction protocol across
+store adapters. It does not claim a distributed database transaction across
+remote systems; external side effects still require authoritative queries.
+
+The public API is `AgentRuntime.commit_session_changes()` with a
+`SessionCommitRequest`. Its components execute in this order when present:
+
+- `business_document`;
+- `task:<child-task-id>`;
+- `task:<parent-task-id>`.
+
+`AgentRuntime.recover_pending_commits()` resumes pending Session commits and
+ordinary terminal state-pointer commits from the same journal.
+
+## Typed business documents
+
+`BusinessDocument` is structured application state, separate from model
+context and generic checkpoint projections. A schema declares:
+
+- stable kind and current version;
+- document owner and allowed writer principals;
+- optional metadata.
+
+Each document has a stable object ID, Session/Task references, a baseline and
+an ordered patch log. Commits use generation compare-and-swap and require an
+authorized actor. Field set/delete patches make normal updates incremental;
+the baseline is compacted after a bounded patch count while applied patch IDs
+remain available for crash replay.
+
+Schema migrations run one version at a time on read and commit. Reopening a
+document with an older baseline therefore produces the current shape without
+rewriting the whole checkpoint. A checkpoint references the document ID,
+schema version, generation and digest.
+
 ## Runtime execution and HITL
 
 Every executable node receives:

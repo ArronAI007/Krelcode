@@ -67,6 +67,41 @@ Continuing the same Task from another Session requires an explicit, authorized
 the Runtime state directory and verifies task, Session, principal, tenant,
 checkpoint, Workspace and Environment scope.
 
+## Durable commit journal
+
+Cross-store changes are observable through their durable transaction ID and
+status:
+
+- `prepared`: intent, Session/Task identity, expected revisions and component
+  manifests are durable, but execution has not started;
+- `committing`: at least one component may have landed; recovery reads
+  `completed_components` and resumes only the remaining components;
+- `committed`: every atomic component and required invalidation completed;
+- `aborted`: compensation completed;
+- `needs_attention`: revisions conflicted, an operation failed without
+  compensation, or required invalidation authority is unavailable.
+
+A `needs_attention` record is an audit fact, not something the next process may
+guess through. Operators can inspect the component manifests and decide whether
+to confirm, compensate or retry under a new expected revision.
+
+The journal is stored under the Runtime state directory and uses atomic file
+replacement. It coordinates one host. A multi-host deployment needs a shared
+store implementation with the same revision and fencing guarantees.
+
+## Coarse model phases
+
+Model attempts persist only meaningful recovery boundaries:
+
+- `request_prepared`, with a request digest after context and routing are fixed;
+- `response_committed`, with the complete normalized response and usage;
+- `failed`, with the error and recovery hint.
+
+These records deliberately omit token deltas, thinking deltas and partial
+stream buffers. Retrying an interrupted provider request is cheaper and safer
+than reconstructing half an inference. Once a response is committed, the next
+model/Tool phase can reuse it without replaying the provider call.
+
 ## Task cost report
 
 `build_task_cost_report()` produces a read-only report covering:

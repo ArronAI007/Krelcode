@@ -54,6 +54,15 @@ from krelcode.contracts.task_session_binding import (
     TaskSessionBinding,
     TaskSessionBindingStorePort,
 )
+from krelcode.contracts.business_document import (
+    BusinessDocument,
+    BusinessDocumentMigration,
+    BusinessDocumentPatch,
+    BusinessDocumentSchema,
+    BusinessDocumentStorePort,
+)
+from krelcode.contracts.session_commit import SessionCommitRequest
+from krelcode.contracts.state_objects import CrossStoreCommitResult
 from krelcode.contracts.task_lifecycle import (
     EventLogIntegrityResult,
     SideEffectStatus,
@@ -84,9 +93,17 @@ from krelcode.contracts.waiting import (
     WakeInboxPort,
 )
 from krelcode.contracts.external_state import ExternalObjectRef
+from krelcode.contracts.model_phase import ModelPhaseRecord
 from krelcode.contracts.hitl_metrics import HITLMetricsSnapshot
 from krelcode.contracts.approval_wake import ApprovalWakePayload
 from krelcode.contracts.tool import DurableToolOperation, SideEffectKind
+from krelcode.runtime.execution.session_commit import (
+    SessionCommitService,
+    SessionTaskRuntimePort,
+)
+from krelcode.runtime.state_consistency import (
+    DurableCrossStoreCommitCoordinator,
+)
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.query import QueryEngine, QuerySession
@@ -206,6 +223,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         approval_case_store: Optional[object] = None,
         approval_consumption_store: Optional[object] = None,
         task_session_bindings: TaskSessionBindingStorePort | None = None,
+        business_documents: BusinessDocumentStorePort | None = None,
         evidence_lifecycle_store: object | None = None,
         release_control: Optional[object] = None,
         release_control_store: Optional[object] = None,
@@ -293,6 +311,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                 approval_case_store,
             )
         self.task_session_bindings = task_session_bindings
+        self.business_documents = business_documents
         set_evidence_store = getattr(
             self._turn, "set_evidence_lifecycle_store", None)
         if callable(set_evidence_store):
@@ -310,6 +329,15 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             self._turn, "set_routing_state_sink", None)
         if callable(set_routing_sink):
             set_routing_sink(self._persist_routing_state)
+        set_model_phase_recorder = getattr(
+            self._turn, "set_model_phase_recorder", None)
+        if callable(set_model_phase_recorder):
+            set_model_phase_recorder(self._record_model_phase)
+        set_durable_operation_recorder = getattr(
+            self._turn, "set_durable_operation_recorder", None)
+        if callable(set_durable_operation_recorder):
+            set_durable_operation_recorder(
+                self._record_durable_tool_operation)
         self.resource_registry.register(AsyncCloseResource(
             "harness",
             self._turn.close_runtime_resources,
@@ -938,6 +966,102 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             reason=reason,
         )
 
+    def register_business_document_schema(
+        self,
+        schema: BusinessDocumentSchema,
+    ) -> None:
+        if self.business_documents is None:
+            raise RuntimeError("BusinessDocument store 未配置")
+        register = getattr(self.business_documents, "register_schema", None)
+        if not callable(register):
+            raise RuntimeError("BusinessDocument schema registry unavailable")
+        register(schema)
+
+    def register_business_document_migration(
+        self,
+        migration: BusinessDocumentMigration,
+    ) -> None:
+        if self.business_documents is None:
+            raise RuntimeError("BusinessDocument store 未配置")
+        register = getattr(
+            self.business_documents, "register_migration", None)
+        if not callable(register):
+            raise RuntimeError(
+                "BusinessDocument migration registry unavailable")
+        register(migration)
+
+    def create_business_document(
+        self,
+        document: BusinessDocument,
+    ) -> BusinessDocument:
+        if self.business_documents is None:
+            raise RuntimeError("BusinessDocument store 未配置")
+        create = getattr(self.business_documents, "create", None)
+        if not callable(create):
+            raise RuntimeError("BusinessDocument create unavailable")
+        return cast(BusinessDocument, create(document))
+
+    def commit_business_document(
+        self,
+        patch: BusinessDocumentPatch,
+    ) -> BusinessDocument:
+        if self.business_documents is None:
+            raise RuntimeError("BusinessDocument store 未配置")
+        return self.business_documents.commit(patch)
+
+    def business_document(
+        self,
+        document_id: str,
+    ) -> BusinessDocument | None:
+        if self.business_documents is None:
+            return None
+        return self.business_documents.get(document_id)
+
+    def commit_session_changes(
+        self,
+        request: SessionCommitRequest,
+        *,
+        invalidate: Callable[[str], object] | None = None,
+    ) -> CrossStoreCommitResult:
+        """Commit a document patch and ordered Task events as one Session change."""
+        return self._session_commit_service(
+            invalidate=invalidate,
+        ).commit(request)
+
+    def recover_pending_commits(
+        self,
+        *,
+        invalidate: Callable[[str], object] | None = None,
+    ) -> tuple[str, ...]:
+        service = self._session_commit_service(invalidate=invalidate)
+        results = service.recover_pending()
+        return tuple(
+            str(result.metadata.get("transaction_id") or "")
+            for result in results
+            if result.metadata.get("transaction_id")
+        )
+
+    def _session_commit_service(
+        self,
+        *,
+        invalidate: Callable[[str], object] | None,
+    ) -> SessionCommitService:
+        if self.business_documents is None:
+            raise RuntimeError("BusinessDocument store 未配置")
+        if self.task_runtime is None:
+            raise RuntimeError("Runtime 未配置 task runtime")
+        coordinator = getattr(
+            self.task_runtime, "commit_coordinator", None)
+        if not isinstance(
+            coordinator, DurableCrossStoreCommitCoordinator):
+            raise RuntimeError("Durable commit coordinator 未配置")
+        return SessionCommitService(
+            coordinator,
+            self.business_documents,
+            cast(SessionTaskRuntimePort, self.task_runtime),
+            invalidate=invalidate,
+        )
+
     def register_side_effect_query(
         self,
         system: str,
@@ -1037,6 +1161,18 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self.task_runtime.record_routing_state(
             self._query.task_id,
             routing_state,
+        )
+
+    async def _record_model_phase(
+        self,
+        record: ModelPhaseRecord,
+    ) -> None:
+        if self.task_runtime is None or self._query is None:
+            return
+        self.task_runtime.record_event(
+            self._query.task_id,
+            record.to_dict(),
+            event_type="model_phase",
         )
 
     async def _record_checkpoint_event(self, event: AgentEvent) -> None:

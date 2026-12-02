@@ -1,0 +1,340 @@
+"""Session commits spanning a business document and multiple Tasks."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from krelcode.contracts.application import ApplicationRequestFactory
+from krelcode.agent.loop import AgentLoop
+from krelcode.agent.runtime import AgentRuntime
+from krelcode.contracts.business_document import (
+    BusinessDocument,
+    BusinessDocumentPatch,
+    BusinessDocumentSchema,
+)
+from krelcode.contracts.durable_commit import DurableCommitStatus
+from krelcode.contracts.runtime import (
+    RuntimeTask,
+    RuntimeTaskExecutorPort,
+)
+from krelcode.contracts.session_commit import (
+    SessionCommitRequest,
+    SessionTaskUpdate,
+)
+from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.runtime.execution.session_commit import SessionCommitService
+from krelcode.runtime.state_consistency import (
+    DurableCrossStoreCommitCoordinator,
+)
+from krelcode.storage.business_document_store import LocalBusinessDocumentStore
+from krelcode.storage.durable_commit_store import LocalDurableCommitStore
+from krelcode.safety.policy import AllowAllPolicy
+from krelcode.tools.base import ToolContext
+from krelcode.tools.registry import ToolRegistry
+
+
+class SimulatedCrash(BaseException):
+    pass
+
+
+class ImmediateExecutor(RuntimeTaskExecutorPort):
+    async def execute(self, task: RuntimeTask) -> str:
+        return f"done:{task.task_id}"
+
+
+def _task(task_id: str, *, parent_task_id: str = "") -> RuntimeTask:
+    return RuntimeTask(
+        task_id=task_id,
+        parent_task_id=parent_task_id,
+        root_task_id="parent-task" if parent_task_id else "",
+        origin_session_id="session-1",
+        turn_id=f"turn-{task_id}",
+        message=task_id,
+        application=ApplicationRequestFactory.from_input_source(
+            "headless",
+            goal=task_id,
+        ),
+    )
+
+
+def _document_store(path: Path) -> LocalBusinessDocumentStore:
+    store = LocalBusinessDocumentStore(path)
+    store.register_schema(BusinessDocumentSchema(
+        kind="repair-plan",
+        current_version=1,
+        owner="alice",
+        write_principals=("coder",),
+    ))
+    if store.get("repair-1") is None:
+        store.create(BusinessDocument(
+            document_id="repair-1",
+            kind="repair-plan",
+            schema_version=1,
+            generation=0,
+            data={"files": [], "verification": "pending"},
+            owner="alice",
+            session_id="session-1",
+            task_ids=("parent-task",),
+        ))
+    return store
+
+
+def _agent_runtime(
+    tmp_path: Path,
+    task_runtime: LocalTaskRuntime,
+    documents: LocalBusinessDocumentStore,
+) -> AgentRuntime:
+    loop = AgentLoop(
+        llm=object(),  # type: ignore[arg-type]
+        registry=ToolRegistry([]),
+        tool_context=ToolContext(
+            workspace_root=tmp_path,
+            sandbox_enabled=False,
+        ),
+        policy=AllowAllPolicy(),
+        system_prompt="SYS",
+    )
+    return AgentRuntime(
+        loop,
+        task_runtime=task_runtime,
+        business_documents=documents,
+    )
+
+
+def _request(
+    runtime: LocalTaskRuntime,
+    *,
+    request_id: str = "commit-request-1",
+) -> SessionCommitRequest:
+    child = runtime.inspect("child-task")
+    parent = runtime.inspect("parent-task")
+    return SessionCommitRequest(
+        request_id=request_id,
+        session_id="session-1",
+        actor_id="coder",
+        document_patch=BusinessDocumentPatch(
+            document_id="repair-1",
+            expected_generation=0,
+            schema_version=1,
+            set_fields={
+                "files": ["src/a.py", "src/b.py"],
+                "verification": "passed",
+            },
+            actor_id="coder",
+            task_id="parent-task",
+        ),
+        task_updates=(
+            SessionTaskUpdate(
+                task_id="child-task",
+                expected_sequence=child.sequence,
+                event_type="session_node_completed",
+                payload={"node_id": "repair-worker"},
+                require_terminal=True,
+            ),
+            SessionTaskUpdate(
+                task_id="parent-task",
+                expected_sequence=parent.sequence,
+                event_type="session_workflow_progress",
+                payload={"completed_nodes": ["repair-worker"]},
+            ),
+        ),
+    )
+
+
+def test_session_commit_updates_document_child_and_parent(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(
+            state_path=tmp_path / "runtime" / "tasks.json")
+        parent = runtime.submit(
+            _task("parent-task"), ImmediateExecutor())
+        child = runtime.submit(
+            _task("child-task", parent_task_id="parent-task"),
+            ImmediateExecutor(),
+        )
+        await parent.wait()
+        await child.wait()
+
+        documents = _document_store(
+            tmp_path / "runtime" / "documents.json")
+        journal = LocalDurableCommitStore(
+            tmp_path / "runtime" / "commits.json")
+        setattr(
+            runtime,
+            "commit_coordinator",
+            DurableCrossStoreCommitCoordinator(journal),
+        )
+        harness = _agent_runtime(tmp_path, runtime, documents)
+        result = harness.commit_session_changes(_request(runtime))
+
+        assert result.committed
+        assert result.atomic_components == (
+            "business_document",
+            "task:child-task",
+            "task:parent-task",
+        )
+        document = documents.get("repair-1")
+        assert document is not None
+        assert document.generation == 1
+        assert document.data["verification"] == "passed"
+        for task_id in ("child-task", "parent-task"):
+            events = runtime.read_events(task_id)
+            commit_event = next(
+                event for event in events
+                if event.get("event_id") == (
+                    f"commit-request-1:task:{task_id}")
+            )
+            payload = commit_event["payload"]
+            reference = payload["business_documents"][0]
+            assert reference["document_id"] == "repair-1"
+            assert reference["generation"] == 1
+        record = journal.list_all()[0]
+        assert record.session_id == "session-1"
+        assert record.task_ids == ("child-task", "parent-task")
+        assert record.status is DurableCommitStatus.COMMITTED
+
+    asyncio.run(scenario())
+
+
+def test_session_commit_resumes_after_crash_and_replays_idempotently(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        state_path = tmp_path / "runtime" / "tasks.json"
+        runtime = LocalTaskRuntime(state_path=state_path)
+        parent = runtime.submit(
+            _task("parent-task"), ImmediateExecutor())
+        child = runtime.submit(
+            _task("child-task", parent_task_id="parent-task"),
+            ImmediateExecutor(),
+        )
+        await parent.wait()
+        await child.wait()
+        request = _request(runtime)
+
+        documents = _document_store(
+            tmp_path / "runtime" / "documents.json")
+        journal = LocalDurableCommitStore(
+            tmp_path / "runtime" / "commits.json")
+        service = SessionCommitService(
+            DurableCrossStoreCommitCoordinator(journal),
+            documents,
+            runtime,
+        )
+        original = runtime.record_event
+
+        def crash_on_parent(
+            task_id: str,
+            payload,
+            *,
+            event_type: str = "",
+            event_id: str = "",
+        ):
+            if task_id == "parent-task":
+                raise SimulatedCrash("crash before parent progress")
+            return original(
+                task_id,
+                payload,
+                event_type=event_type,
+                event_id=event_id,
+            )
+
+        monkeypatch.setattr(runtime, "record_event", crash_on_parent)
+        with pytest.raises(SimulatedCrash):
+            service.commit(request)
+        monkeypatch.setattr(runtime, "record_event", original)
+
+        pending = journal.list_pending()
+        assert len(pending) == 1
+        assert pending[0].completed_components == (
+            "business_document",
+            "task:child-task",
+        )
+        assert _count_events(
+            runtime, "child-task", request.task_updates[0].event_id) == 1
+
+        restarted = LocalTaskRuntime(state_path=state_path)
+        restarted_documents = _document_store(
+            tmp_path / "runtime" / "documents.json")
+        restarted_journal = LocalDurableCommitStore(
+            tmp_path / "runtime" / "commits.json")
+        setattr(
+            restarted,
+            "commit_coordinator",
+            DurableCrossStoreCommitCoordinator(restarted_journal),
+        )
+        harness = _agent_runtime(
+            tmp_path, restarted, restarted_documents)
+        recovered_ids = harness.recover_pending_commits()
+
+        assert len(recovered_ids) == 1
+        assert restarted_documents.get("repair-1").generation == 1  # type: ignore[union-attr]
+        assert _count_events(
+            restarted, "child-task", request.task_updates[0].event_id) == 1
+        assert _count_events(
+            restarted, "parent-task", request.task_updates[1].event_id) == 1
+        assert restarted_journal.list_all()[0].status is (
+            DurableCommitStatus.COMMITTED)
+
+    asyncio.run(scenario())
+
+
+def test_session_commit_rejects_stale_task_revision_before_any_write(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(
+            state_path=tmp_path / "runtime" / "tasks.json")
+        parent = runtime.submit(
+            _task("parent-task"), ImmediateExecutor())
+        child = runtime.submit(
+            _task("child-task", parent_task_id="parent-task"),
+            ImmediateExecutor(),
+        )
+        await parent.wait()
+        await child.wait()
+        documents = _document_store(
+            tmp_path / "runtime" / "documents.json")
+        journal = LocalDurableCommitStore(
+            tmp_path / "runtime" / "commits.json")
+        setattr(
+            runtime,
+            "commit_coordinator",
+            DurableCrossStoreCommitCoordinator(journal),
+        )
+        harness = _agent_runtime(tmp_path, runtime, documents)
+        request = _request(runtime)
+        stale_child = replace(
+            request.task_updates[0],
+            expected_sequence=request.task_updates[0].expected_sequence + 1,
+        )
+
+        result = harness.commit_session_changes(replace(
+            request,
+            task_updates=(stale_child, request.task_updates[1]),
+        ))
+
+        assert not result.committed
+        assert result.metadata["status"] == "needs_attention"
+        assert documents.get("repair-1").generation == 0  # type: ignore[union-attr]
+        assert _count_events(
+            runtime, "child-task", stale_child.event_id) == 0
+
+    asyncio.run(scenario())
+
+
+def _count_events(
+    runtime: LocalTaskRuntime,
+    task_id: str,
+    event_id: str,
+) -> int:
+    return sum(
+        1 for event in runtime.read_events(task_id)
+        if event.get("event_id") == event_id
+    )

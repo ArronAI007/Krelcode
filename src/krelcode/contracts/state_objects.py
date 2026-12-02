@@ -748,10 +748,16 @@ class DistributedObjectStoragePort(Protocol):
 @dataclass(frozen=True)
 class CrossStoreCommitPlan:
     plan_id: str
+    session_id: str = ""
+    task_ids: tuple[str, ...] = ()
     atomic_components: tuple[str, ...] = ()
     eventual_components: tuple[str, ...] = ()
     compensation_components: tuple[str, ...] = ()
     derived_invalidation: tuple[str, ...] = ()
+    expected_revisions: Mapping[str, str] = field(default_factory=dict)
+    component_manifests: Mapping[
+        str, Mapping[str, object]
+    ] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -760,22 +766,48 @@ class CrossStoreCommitPlan:
             "plan_id",
             str(self.plan_id or f"commit-{uuid.uuid4().hex[:16]}").strip(),
         )
+        object.__setattr__(
+            self, "session_id", str(self.session_id or "").strip())
         for name in (
-            "atomic_components", "eventual_components",
+            "task_ids", "atomic_components", "eventual_components",
             "compensation_components", "derived_invalidation",
         ):
             object.__setattr__(
                 self, name, _strings(getattr(self, name)))
+        object.__setattr__(
+            self,
+            "expected_revisions",
+            MappingProxyType({
+                str(key): str(value)
+                for key, value in self.expected_revisions.items()
+            }),
+        )
+        object.__setattr__(
+            self,
+            "component_manifests",
+            MappingProxyType({
+                str(key): MappingProxyType(dict(value))
+                for key, value in self.component_manifests.items()
+                if isinstance(value, Mapping)
+            }),
+        )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
     def to_dict(self) -> dict[str, object]:
         return {
             "plan_id": self.plan_id,
+            "session_id": self.session_id,
+            "task_ids": list(self.task_ids),
             "atomic_components": list(self.atomic_components),
             "eventual_components": list(self.eventual_components),
             "compensation_components": list(self.compensation_components),
             "derived_invalidation": list(self.derived_invalidation),
+            "expected_revisions": dict(self.expected_revisions),
+            "component_manifests": {
+                key: dict(value)
+                for key, value in self.component_manifests.items()
+            },
             "metadata": dict(self.metadata),
         }
 

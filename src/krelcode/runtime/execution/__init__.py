@@ -10,6 +10,11 @@ from krelcode.tools.runtime.router import ExecutionRuntimeRouter
 from .resources import LocalRuntimeResourceRegistry, RuntimeResourceAdapter
 from .task_runtime import LocalRuntimeTaskHandle, LocalTaskRuntime
 from .task_state_store import RuntimeStateStoreCorrupted
+from .session_commit import (
+    SessionCommitError,
+    SessionCommitService,
+    SessionTaskRuntimePort,
+)
 from .durable_recovery import (
     DurableTaskLocator,
     DurableTaskTakeoverCoordinator,
@@ -54,6 +59,9 @@ __all__ = [
     "RuntimeResourceAdapter",
     "RuntimeCapacityExceeded",
     "RuntimeStateStoreCorrupted",
+    "SessionCommitError",
+    "SessionCommitService",
+    "SessionTaskRuntimePort",
     "DurableTaskLocator",
     "DurableTaskTakeoverCoordinator",
     "LocalStateTierManager",

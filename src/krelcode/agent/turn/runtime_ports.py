@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         MiddlewarePipelineResult,
         StatePatch,
     )
+    from krelcode.contracts.model_phase import ModelPhaseRecord
     from krelcode.contracts.tool_execution import ToolExecutionResult
     from krelcode.contracts.tool import (
         DurableToolOperation,
@@ -420,6 +421,11 @@ class ModelTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     last_provider_messages: Optional["PromptProviderMessages"]
 
     def _apply_model_routing_context(self, step: int) -> None: ...
+
+    async def record_model_phase(
+        self,
+        record: "ModelPhaseRecord",
+    ) -> None: ...
 
 
 class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):

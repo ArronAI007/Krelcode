@@ -610,6 +610,12 @@ compact_checkpoint context_compressed context_microcompacted
 - 每次 continuation 会生成 `StateCheckpointBundle`，统一引用 context/compact checkpoint、
   Working Context sequence、history digest、plan、todo 和 RuntimeTaskState；实际存储位于
   `.krelcode/state/checkpoints/`，可用 `/state` 查看最近 bundle。
+- 模型请求只在上下文与路由固定后记录 `request_prepared`，完整响应保存为
+  `response_committed`，失败保存为 `failed`；不保存逐 token 增量、thinking delta 或半截
+  流式缓冲。恢复边界是完整模型响应和 Tool call，而不是一次尚未完成的推理。
+- 业务计划、测试批次、审查 findings 等多 Task 状态使用有类型的
+  `BusinessDocument`，以 baseline + field patch 保存；checkpoint 只引用其 schema version、
+  generation 和 digest，不把完整业务文档重复塞回上下文。
 - 子代理继承基础/用户/项目指令与父任务筛选出的 Memory，拥有自己的 Working Context；不继承
   父代理完整 history，sidechain 也不会自动回灌主上下文。
 

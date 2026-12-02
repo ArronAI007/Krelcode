@@ -118,7 +118,9 @@ from krelcode.agent.turn.workflows import TaskWorkflowSelection, select_task_wor
 from krelcode.governance.authority_lifecycle import ingest_acceptance_evidence
 from krelcode.safety.policy import ApprovalPolicy
 from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, TurnAbortSignal
+from krelcode.contracts.tool import DurableToolOperation
 from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutionResult
+from krelcode.contracts.model_phase import ModelPhaseRecord
 from krelcode.tools.registry import ToolRegistry
 
 DEFAULT_MAX_STEPS = 64
@@ -240,6 +242,15 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self._last_gateway_route_decision_id = ""
         self._routing_persist_scheduled = False
         self._routing_persistence_tasks: set[asyncio.Task[None]] = set()
+        self._model_phase_recorder: Optional[
+            Callable[[ModelPhaseRecord], Awaitable[None]]
+        ] = None
+        self._durable_operation_recorder: Optional[
+            Callable[
+                [ToolCall, DurableToolOperation],
+                Awaitable[None],
+            ]
+        ] = None
 
         # Mutable state is initialized by AgentRuntimeState.  Only constructor
         # inputs override the typed defaults here.
@@ -336,6 +347,40 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         ],
     ) -> None:
         self._routing_state_sink = sink
+
+    def set_model_phase_recorder(
+        self,
+        recorder: Optional[
+            Callable[[ModelPhaseRecord], Awaitable[None]]
+        ],
+    ) -> None:
+        self._model_phase_recorder = recorder
+
+    async def record_model_phase(
+        self,
+        record: ModelPhaseRecord,
+    ) -> None:
+        if self._model_phase_recorder is not None:
+            await self._model_phase_recorder(record)
+
+    def set_durable_operation_recorder(
+        self,
+        recorder: Optional[
+            Callable[
+                [ToolCall, DurableToolOperation],
+                Awaitable[None],
+            ]
+        ],
+    ) -> None:
+        self._durable_operation_recorder = recorder
+
+    async def _record_durable_tool_operation(
+        self,
+        tool_call: ToolCall,
+        operation: DurableToolOperation,
+    ) -> None:
+        if self._durable_operation_recorder is not None:
+            await self._durable_operation_recorder(tool_call, operation)
 
     def restore_model_routing_state(
         self,
