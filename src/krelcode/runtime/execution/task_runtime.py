@@ -380,10 +380,16 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         task = replace(
             task,
             task_id=task_id,
+            runtime_execution_id=task_id,
             root_task_id=root_task_id,
             creator=task.creator or task.identity.principal_id,
             executor=task.executor or self.owner,
-            attribution=task.attribution.merged(task_id=task_id),
+            attribution=task.attribution.merged(
+                task_id=task.business_task_id,
+                business_task_id=task.business_task_id,
+                runtime_execution_id=task_id,
+                attribution_status=task.attribution_status,
+            ),
         )
         self._task_specs[task_id] = task
         self._executors[task_id] = executor
@@ -1304,6 +1310,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         state = RuntimeTaskState(
             task_id=task_id, turn_id=task.turn_id,
             status=RuntimeTaskStatus.QUEUED,
+            business_task_id=task.business_task_id,
+            runtime_execution_id=task.runtime_execution_id,
+            attribution_status=task.attribution_status,
             lease=lease,
             sequence=1,
             deadline_at=deadline_at,

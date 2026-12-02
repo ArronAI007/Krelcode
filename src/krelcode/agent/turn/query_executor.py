@@ -60,6 +60,8 @@ class LoopTurnExecutor(RuntimeTaskExecutorPort):
         self.turn.bind_call_context(
             self.call_id or task.call_id,
             task_id=task.task_id,
+            business_task_id=task.business_task_id,
+            runtime_execution_id=task.runtime_execution_id,
             parent_task_id=task.parent_task_id,
         )
         self.turn.bind_runtime_identity(task.identity)

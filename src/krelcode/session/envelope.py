@@ -43,7 +43,8 @@ def event_payload(
         "step", "phase", "turn_id", "request_id", "tool_call_id",
         "tool_name", "is_error", "job_id", "agent_id", "checkpoint_id",
         "memory_id", "candidate_id", "generation", "tokens", "status",
-        "call_id", "task_id", "parent_task_id",
+        "call_id", "task_id", "business_task_id", "runtime_execution_id",
+        "parent_task_id",
         "environment_id", "action", "state", "contract_digest", "backend",
     )
     for name in common_fields:
@@ -112,6 +113,8 @@ class SessionEnvelope:
     payload: Mapping[str, Any] = field(default_factory=dict)
     event_kind: SessionEventKind = SessionEventKind.RUN
     task_id: str = ""
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
     parent_task_id: str = ""
     call_id: str = ""
     timestamp: float = field(default_factory=time.time)
@@ -138,6 +141,8 @@ class SessionEnvelope:
             payload=event_payload(event, redactor=redactor),
             event_kind=session_event_kind(event),
             task_id=session_event.task_id,
+            business_task_id=session_event.business_task_id,
+            runtime_execution_id=session_event.runtime_execution_id,
             parent_task_id=session_event.parent_task_id,
             call_id=session_event.call_id,
             timestamp=session_event.timestamp,

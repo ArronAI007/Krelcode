@@ -31,6 +31,8 @@ class RunStarted(AgentEvent):
     turn_id: str = ""
     session_id: str = ""
     task_id: str = field(default="", compare=False)
+    business_task_id: str = field(default="", compare=False)
+    runtime_execution_id: str = field(default="", compare=False)
     parent_task_id: str = field(default="", compare=False)
     call_id: str = field(default="", compare=False)
     application: Mapping[str, object] = field(default_factory=dict, compare=False)
@@ -87,6 +89,14 @@ class LLMThinkingDelta(AgentEvent):
 class LLMResponseReceived(AgentEvent):
     message: Message
     usage: Dict[str, int] = field(default_factory=dict)
+    call_id: str = ""
+    attempt_id: str = ""
+    task_id: str = ""
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
+    session_id: str = ""
+    turn_id: str = ""
+    step: int = 0
 
 
 @dataclass(frozen=True)

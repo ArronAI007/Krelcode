@@ -53,6 +53,7 @@ from ...storage.data_plane import LocalDataPlaneCatalog
 from ...storage.state_objects import LocalStateObjectCatalog
 from ...storage.catalog_lifecycle import LocalCatalogLifecyclePlanner
 from ...observability.cost_governance import LocalCostLedger
+from ...observability.task_cost_ledger import LocalTaskCostLedger
 from ...storage.runtime_catalog import (
     register_existing_artifacts,
     register_existing_evidence,
@@ -582,6 +583,10 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "cost-ledger.jsonl",
         catalog=state_object_catalog,
+    )
+    agent_runtime.task_cost_ledger = LocalTaskCostLedger(
+        loop.tool_context.workspace_root
+        / ".krelcode" / "task-cost-ledger.jsonl",
     )
     for capability in (
         StorageCapabilities(

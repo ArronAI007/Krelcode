@@ -227,6 +227,14 @@ class RuntimeStateView:
         return self.runtime_state.turn.current_task_id
 
     @property
+    def current_business_task_id(self) -> str:
+        return self.runtime_state.turn.current_business_task_id
+
+    @property
+    def current_runtime_execution_id(self) -> str:
+        return self.runtime_state.turn.current_runtime_execution_id
+
+    @property
     def current_action_id(self) -> str:
         return self.runtime_state.turn.current_action_id
 
@@ -243,11 +251,17 @@ class RuntimeStateView:
         call_id: str,
         *,
         task_id: str = "",
+        business_task_id: str = "",
+        runtime_execution_id: str = "",
         parent_task_id: str = "",
     ) -> None:
         turn = self.runtime_state.turn
         turn.current_call_id = str(call_id or "").strip()
         turn.current_task_id = str(task_id or "").strip()
+        turn.current_business_task_id = str(
+            business_task_id or "").strip()
+        turn.current_runtime_execution_id = str(
+            runtime_execution_id or task_id or "").strip()
         turn.current_parent_task_id = str(parent_task_id or "").strip()
 
     @property

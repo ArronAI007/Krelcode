@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
+from ..contracts.cost_governance import CostDimensions
 from ..contracts.gateway import (
     GatewayAttemptMetrics,
     GatewayMetricsPort,
@@ -30,12 +31,18 @@ class NullGatewayMetrics(GatewayMetricsPort):
 
 
 class InMemoryGatewayMetrics(GatewayMetricsPort):
-    def __init__(self, limit: int = 10_000) -> None:
+    def __init__(
+        self,
+        limit: int = 10_000,
+        *,
+        cost_ledger: object | None = None,
+    ) -> None:
         self.limit = max(1, int(limit))
         self.records: list[GatewayStreamMetrics] = []
         self.attempts: list[GatewayAttemptMetrics] = []
         self.recovery_events: list[GatewayRecoveryEvent] = []
         self.outcomes: list[BusinessOutcome] = []
+        self.cost_ledger = cost_ledger
 
     def record_stream(self, metrics: GatewayStreamMetrics) -> None:
         self.records.append(metrics)
@@ -43,9 +50,57 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             del self.records[:len(self.records) - self.limit]
 
     def record_attempt(self, metrics: GatewayAttemptMetrics) -> None:
+        attempt_key = metrics.attempt_id or metrics.call_id
+        if attempt_key and any(
+            (item.attempt_id or item.call_id) == attempt_key
+            for item in self.attempts
+        ):
+            return
         self.attempts.append(metrics)
         if len(self.attempts) > self.limit:
             del self.attempts[:len(self.attempts) - self.limit]
+        record_model = getattr(
+            self.cost_ledger, "record_model_usage", None)
+        if not callable(record_model):
+            return
+        correlation = metrics.correlation
+        usage_known = _attempt_usage_known(metrics)
+        record_model(
+            tokens=metrics.input_tokens + metrics.output_tokens,
+            amount_usd=metrics.actual_cost_usd if usage_known else 0.0,
+            dimensions=CostDimensions(
+                tenant_id=correlation.tenant_id,
+                principal_id=correlation.principal_id,
+                project_id=correlation.project_id,
+                workspace_id=correlation.workspace_id,
+                agent_id=correlation.agent_id,
+                workload_id=correlation.workload_id,
+                task_id=correlation.task_id,
+                business_task_id=correlation.task_id,
+                runtime_execution_id=correlation.execution_id,
+                attribution_status=(
+                    "attributed"
+                    if correlation.task_id else "unattributed"
+                ),
+            ),
+            source_system="gateway-attempt",
+            object_id=correlation.task_id or correlation.execution_id,
+            entry_id=f"model-attempt-{attempt_key}",
+            attempt_id=metrics.attempt_id,
+            call_id=metrics.call_id or correlation.call_id,
+            usage_known=usage_known,
+            metadata={
+                "ledger_role": "primary_model_cost",
+                "provider": metrics.provider,
+                "model": metrics.model,
+                "adapter_version": metrics.adapter_version,
+                "usage_source": metrics.usage_source,
+                "settlement_status": metrics.settlement_status,
+                "price_version": metrics.price_version,
+                "business_task_id": correlation.task_id,
+                "runtime_execution_id": correlation.execution_id,
+            },
+        )
 
     def record_recovery(self, event: GatewayRecoveryEvent) -> None:
         self.recovery_events.append(event)
@@ -174,6 +229,18 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             "routing_stability": routing.to_dict(),
             "by_provider": by_provider,
         }
+
+
+def _attempt_usage_known(metrics: GatewayAttemptMetrics) -> bool:
+    source = str(metrics.usage_source or "").strip().lower()
+    settlement = str(metrics.settlement_status or "").strip().lower()
+    return bool(
+        source
+        and source not in {"unknown", "unavailable", "missing"}
+        and settlement
+        and settlement not in {"unknown", "unknown_hold"}
+        and not metrics.unknown_hold
+    )
 
 
 __all__ = ["InMemoryGatewayMetrics", "NullGatewayMetrics"]

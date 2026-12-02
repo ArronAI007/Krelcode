@@ -27,13 +27,18 @@ def build_task_runtime_metrics(
     observed_now = time.time() if now is None else float(now)
     latest: dict[str, TaskRuntimeObservation] = {}
     for observation in observations:
-        task_id = observation.correlation.task_id
-        previous = latest.get(task_id)
+        runtime_execution_id = (
+            observation.correlation.execution_id
+            or observation.state.runtime_execution_id
+            or observation.state.task_id
+            or observation.correlation.task_id
+        )
+        previous = latest.get(runtime_execution_id)
         if (
             previous is None
             or observation.observed_at >= previous.observed_at
         ):
-            latest[task_id] = observation
+            latest[runtime_execution_id] = observation
 
     active = queued = waiting = paused = retrying = 0
     completed = failed = active_leases = expired_leases = 0

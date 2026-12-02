@@ -135,7 +135,26 @@ class ModelTurnExecutor:
             usage = dict(finished.usage)
             host._token_total += usage.get("total_tokens") or (
                 usage.get("input_tokens", 0) + usage.get("output_tokens", 0))
-            await host._emit(LLMResponseReceived(finished.message, usage))
+            runtime_execution_id = str(
+                getattr(host, "current_runtime_execution_id", "")
+                or getattr(host, "current_task_id", "")
+                or ""
+            )
+            business_task_id = str(
+                getattr(host, "current_business_task_id", "") or "")
+            call_id = str(
+                getattr(host, "current_call_id", "") or "")
+            await host._emit(LLMResponseReceived(
+                finished.message,
+                usage,
+                call_id=call_id,
+                task_id=business_task_id,
+                business_task_id=business_task_id,
+                runtime_execution_id=runtime_execution_id,
+                turn_id=str(
+                    getattr(host, "_current_turn_id", "") or ""),
+                step=max(0, int(step)),
+            ))
 
             results = (
                 await executor.wait_results(len(final_calls))

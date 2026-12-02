@@ -363,6 +363,11 @@ def _task_state_to_dict(state: RuntimeTaskState) -> dict[str, object]:
     lease = state.lease
     return {
         "task_id": state.task_id,
+        "business_task_id": state.business_task_id,
+        "runtime_execution_id": state.runtime_execution_id,
+        "attribution_status": str(
+            getattr(state.attribution_status, "value", ""))
+        or str(state.attribution_status),
         "turn_id": state.turn_id,
         "status": state.status.value,
         "lease": (
@@ -512,6 +517,10 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
         task_id=str(raw.get("task_id") or ""),
         turn_id=str(raw.get("turn_id") or ""),
         status=RuntimeTaskStatus(str(raw.get("status") or "interrupted")),
+        business_task_id=str(raw.get("business_task_id") or ""),
+        runtime_execution_id=str(raw.get("runtime_execution_id") or ""),
+        attribution_status=str(
+            raw.get("attribution_status") or "unattributed"),
         lease=lease,
         checkpoint=_checkpoint_from_mapping(raw.get("checkpoint")),
         sequence=_int_value(raw.get("sequence"), 0),

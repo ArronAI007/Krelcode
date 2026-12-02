@@ -29,7 +29,7 @@ from ..core.events import EventBus
 from ..core.messages import ImageRef, SteeringInput
 from .application import ApplicationRequest, TaskBudget
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
-from .attribution import UsageAttribution, stable_project_id
+from .attribution import AttributionStatus, UsageAttribution, stable_project_id
 from .execution_fence import ExecutionFence
 from .checkpoint import (
     CheckpointMetricsSummary,
@@ -327,6 +327,10 @@ class RuntimeTaskState:
     task_id: str
     turn_id: str
     status: RuntimeTaskStatus
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
+    attribution_status: AttributionStatus | str = (
+        AttributionStatus.UNATTRIBUTED)
     lease: Optional[RuntimeLease] = None
     checkpoint: Optional[RuntimeCheckpointRef] = None
     sequence: int = 0
@@ -380,6 +384,56 @@ class RuntimeTaskState:
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RuntimeTaskStatus(self.status))
         object.__setattr__(self, "cancel_mode", TaskCancelMode(self.cancel_mode))
+        for name in (
+            "task_id", "turn_id", "business_task_id", "runtime_execution_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        business_task_id = (
+            self.business_task_id or self.attribution.business_task_id)
+        runtime_execution_id = self.runtime_execution_id or self.task_id
+        object.__setattr__(self, "business_task_id", business_task_id)
+        object.__setattr__(
+            self, "runtime_execution_id", runtime_execution_id)
+        object.__setattr__(
+            self,
+            "attribution_status",
+            AttributionStatus(
+                AttributionStatus.ATTRIBUTED
+                if business_task_id else (
+                    self.attribution_status
+                    if not self.attribution.business_task_id
+                    else self.attribution.attribution_status
+                )
+            ),
+        )
+        if business_task_id:
+            object.__setattr__(
+                self,
+                "attribution",
+                self.attribution.merged(
+                    business_task_id=business_task_id,
+                    runtime_execution_id=runtime_execution_id,
+                    attribution_status=AttributionStatus.ATTRIBUTED,
+                ),
+            )
+        else:
+            object.__setattr__(
+                self,
+                "attribution",
+                UsageAttribution(
+                    principal_id=self.attribution.principal_id,
+                    tenant_id=self.attribution.tenant_id,
+                    organization_id=self.attribution.organization_id,
+                    project_id=self.attribution.project_id,
+                    workspace_id=self.attribution.workspace_id,
+                    agent_id=self.attribution.agent_id,
+                    workload_id=self.attribution.workload_id,
+                    task_type=self.attribution.task_type,
+                    runtime_execution_id=runtime_execution_id,
+                    attribution_status=AttributionStatus.UNATTRIBUTED,
+                ),
+            )
         object.__setattr__(
             self,
             "side_effects",
@@ -592,6 +646,10 @@ class RuntimeTask:
     metadata: Mapping[str, object] = dataclass_field(default_factory=dict)
     agent_contract: Optional["AgentContract"] = None
     task_id: str = ""
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
+    attribution_status: AttributionStatus | str = (
+        AttributionStatus.UNATTRIBUTED)
     parent_task_id: str = ""
     root_task_id: str = ""
     origin_session_id: str = ""
@@ -618,7 +676,8 @@ class RuntimeTask:
 
     def __post_init__(self) -> None:
         for name in (
-            "task_id", "parent_task_id", "root_task_id", "origin_session_id",
+            "task_id", "business_task_id", "runtime_execution_id",
+            "parent_task_id", "root_task_id", "origin_session_id",
             "call_id", "idempotency_key", "creator", "executor",
             "workspace_id", "fence_token",
             "environment_template_id", "environment_template_version",
@@ -627,6 +686,31 @@ class RuntimeTask:
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
+        legacy_task_id = self.task_id
+        if self.runtime_execution_id:
+            runtime_execution_id = self.runtime_execution_id
+            business_task_id = (
+                self.business_task_id or self.attribution.business_task_id)
+        else:
+            business_task_id = (
+                self.business_task_id
+                or self.attribution.business_task_id
+                or legacy_task_id
+            )
+            runtime_execution_id = legacy_task_id
+        object.__setattr__(self, "business_task_id", business_task_id)
+        object.__setattr__(
+            self, "runtime_execution_id", runtime_execution_id)
+        object.__setattr__(
+            self, "task_id", runtime_execution_id or legacy_task_id)
+        object.__setattr__(
+            self,
+            "attribution_status",
+            AttributionStatus(
+                AttributionStatus.ATTRIBUTED
+                if business_task_id else AttributionStatus.UNATTRIBUTED
+            ),
+        )
         object.__setattr__(self, "turn_id", str(self.turn_id or ""))
         object.__setattr__(self, "message", str(self.message or ""))
         object.__setattr__(self, "images", tuple(self.images or ()))
@@ -678,9 +762,16 @@ class RuntimeTask:
                 ),
                 workload_id=str(
                     self.metadata.get("workload_id") or ""),
-                task_id=self.task_id,
+                task_id=business_task_id,
                 task_type=str(
                     self.metadata.get("task_type") or ""),
+                business_task_id=business_task_id,
+                runtime_execution_id=runtime_execution_id,
+                attribution_status=(
+                    AttributionStatus.ATTRIBUTED
+                    if business_task_id
+                    else AttributionStatus.UNATTRIBUTED
+                ),
             ).merged(
                 project_id=explicit_project_id,
                 workspace_id=self.attribution.workspace_id,
@@ -688,6 +779,16 @@ class RuntimeTask:
                 workload_id=self.attribution.workload_id,
                 task_id=self.attribution.task_id,
                 task_type=self.attribution.task_type,
+                business_task_id=(
+                    business_task_id or self.attribution.business_task_id),
+                runtime_execution_id=(
+                    runtime_execution_id
+                    or self.attribution.runtime_execution_id),
+                attribution_status=(
+                    AttributionStatus.ATTRIBUTED
+                    if business_task_id
+                    else AttributionStatus.UNATTRIBUTED
+                ),
             ),
         )
         object.__setattr__(
@@ -1087,6 +1188,8 @@ class HarnessTurnControlPort(Protocol):
         call_id: str,
         *,
         task_id: str = "",
+        business_task_id: str = "",
+        runtime_execution_id: str = "",
         parent_task_id: str = "",
     ) -> None: ...
 

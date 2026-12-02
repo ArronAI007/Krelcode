@@ -30,6 +30,9 @@ ALL_COST_DIMENSIONS = (
     "workload_id",
     "task_id",
     "task_type",
+    "business_task_id",
+    "runtime_execution_id",
+    "attribution_status",
 )
 
 
@@ -53,9 +56,13 @@ class LocalCostLedger:
         self.catalog = catalog
         self._lock = threading.RLock()
         self._entries: list[CostLedgerEntry] | None = None
+        self._by_entry_id: dict[str, CostLedgerEntry] | None = None
 
     def append(self, entry: CostLedgerEntry) -> CostLedgerEntry:
         with self._lock:
+            existing = self._entry(entry.entry_id)
+            if existing is not None:
+                return existing
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with self.path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(
@@ -68,6 +75,8 @@ class LocalCostLedger:
             fsync_directory(self.path.parent)
             if self._entries is not None:
                 self._entries.append(entry)
+                if self._by_entry_id is not None:
+                    self._by_entry_id[entry.entry_id] = entry
             return entry
 
     def record_storage_event(
@@ -137,8 +146,14 @@ class LocalCostLedger:
         dimensions: CostDimensions,
         source_system: str = "model-runtime",
         object_id: str = "",
+        entry_id: str = "",
+        attempt_id: str = "",
+        call_id: str = "",
+        usage_known: bool = True,
         metadata: Mapping[str, object] | None = None,
     ) -> CostLedgerEntry:
+        selected_metadata = dict(metadata or {})
+        selected_metadata["usage_known"] = bool(usage_known)
         return self.append(CostLedgerEntry(
             category=CostCategory.MODEL,
             dimensions=dimensions,
@@ -146,7 +161,10 @@ class LocalCostLedger:
             tokens=max(0, int(tokens)),
             source_system=source_system,
             object_id=object_id,
-            metadata=metadata or {},
+            entry_id=entry_id,
+            attempt_id=attempt_id,
+            call_id=call_id,
+            metadata=selected_metadata,
         ))
 
     def ingest_storage_events(
@@ -223,7 +241,24 @@ class LocalCostLedger:
         with self._lock:
             if self._entries is None:
                 self._entries = list(self._load())
+                self._by_entry_id = {
+                    entry.entry_id: entry for entry in self._entries
+                }
             return tuple(self._entries)
+
+    def get(self, entry_id: str) -> CostLedgerEntry | None:
+        with self._lock:
+            return self._entry(str(entry_id or "").strip())
+
+    def _entry(self, entry_id: str) -> CostLedgerEntry | None:
+        if not entry_id:
+            return None
+        if self._entries is None:
+            self.entries()
+        return (
+            self._by_entry_id.get(entry_id)
+            if self._by_entry_id is not None else None
+        )
 
     def _load(self) -> Iterable[CostLedgerEntry]:
         if not self.path.is_file():
@@ -267,6 +302,11 @@ class LocalCostLedger:
                     manifest.metadata.get("workload_id") or ""),
                 task_id=manifest.task_id,
                 task_type=str(manifest.metadata.get("task_type") or ""),
+                business_task_id=manifest.task_id,
+                runtime_execution_id=str(
+                    manifest.metadata.get("runtime_execution_id") or ""),
+                attribution_status=(
+                    "attributed" if manifest.task_id else "unattributed"),
             )
         return CostDimensions(
             tenant_id=str(metadata.get("tenant_id") or ""),
@@ -277,6 +317,11 @@ class LocalCostLedger:
             workload_id=str(metadata.get("workload_id") or ""),
             task_id=str(metadata.get("task_id") or ""),
             task_type=str(metadata.get("task_type") or ""),
+            business_task_id=str(metadata.get("business_task_id") or ""),
+            runtime_execution_id=str(
+                metadata.get("runtime_execution_id") or ""),
+            attribution_status=str(
+                metadata.get("attribution_status") or "unattributed"),
         )
 
     @staticmethod

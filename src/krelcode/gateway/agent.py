@@ -352,6 +352,8 @@ class AgentGateway(AgentGatewayPort):
             sandbox=contract.sandbox,
             deadline_at=deadline_at,
             agent_contract=contract,
+            business_task_id=request.context.task_id,
+            runtime_execution_id=request.context.execution_id,
             metadata={
                 "gateway_request_id": request.context.request_id,
                 "gateway_trace_id": request.context.trace_id,
@@ -383,10 +385,19 @@ class AgentGateway(AgentGatewayPort):
             executor.release()
             raise
         task_id = handle.task_id
-        attribution = attribution.merged(task_id=task_id)
+        state = handle.state
+        business_task_id = state.business_task_id
+        runtime_execution_id = state.runtime_execution_id or task_id
+        attribution = attribution.merged(
+            task_id=business_task_id,
+            business_task_id=business_task_id,
+            runtime_execution_id=runtime_execution_id,
+            attribution_status=state.attribution_status,
+        )
         self.register_task_correlation(
             replace(request.context, turn_id=turn_id).correlation(
-                task_id=task_id,
+                task_id=business_task_id,
+                execution_id=runtime_execution_id,
                 agent_id=route.agent_definition,
             )
         )
@@ -396,6 +407,8 @@ class AgentGateway(AgentGatewayPort):
             route_decision,
             {
                 "task_id": task_id,
+                "business_task_id": business_task_id,
+                "runtime_execution_id": runtime_execution_id,
                 "turn_id": turn_id,
                 "route": route.name,
                 "agent_definition": route.agent_definition,
@@ -404,11 +417,20 @@ class AgentGateway(AgentGatewayPort):
         return AgentGatewayResult(
             accepted=True,
             task_id=task_id,
+            business_task_id=business_task_id,
+            runtime_execution_id=runtime_execution_id,
             route=route.name,
             handle=handle,
             decision=route_decision,
             metadata={
                 "turn_id": turn_id,
+                "business_task_id": business_task_id,
+                "runtime_execution_id": runtime_execution_id,
+                "attribution_status": str(getattr(
+                    state.attribution_status,
+                    "value",
+                    state.attribution_status,
+                )),
                 "agent_definition": route.agent_definition,
                 "session_id": request.session_id,
                 "routing": routing,
@@ -426,11 +448,13 @@ class AgentGateway(AgentGatewayPort):
         self,
         correlation: GatewayCorrelation,
     ) -> None:
-        task_id = str(correlation.task_id or "").strip()
-        if not task_id:
+        runtime_execution_id = str(
+            correlation.execution_id or correlation.task_id).strip()
+        if not runtime_execution_id:
             raise ValueError(
-                "Gateway task correlation 需要权威 task_id")
-        self._task_correlations[task_id] = correlation
+                "Gateway task correlation 需要 "
+                "runtime_execution_id 或 task_id")
+        self._task_correlations[runtime_execution_id] = correlation
 
     def runtime_metrics(
         self,
@@ -441,16 +465,18 @@ class AgentGateway(AgentGatewayPort):
     ) -> TaskRuntimeMetrics:
         observations: list[TaskRuntimeObservation] = []
         event_window_limited_tasks = 0
-        for task_id, correlation in sorted(self._task_correlations.items()):
+        for runtime_execution_id, correlation in sorted(
+            self._task_correlations.items()
+        ):
             try:
-                state = self.runtime.inspect(task_id)
+                state = self.runtime.inspect(runtime_execution_id)
             except KeyError:
                 continue
             events: Sequence[Mapping[str, object]] = ()
             reader = getattr(self.runtime, "read_events", None)
             if callable(reader):
                 events = reader(
-                    task_id,
+                    runtime_execution_id,
                     after_sequence=0,
                     limit=max(1, int(event_limit)),
                 )

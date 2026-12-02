@@ -23,6 +23,7 @@ def build_task_cost_report(
     entries: list[TaskCostEntry] = []
     untasked_attempts = 0
     ignored_attempts = 0
+    seen_attempts: set[str] = set()
     for attempt in model_attempts:
         attempt_task = str(attempt.correlation.task_id or "").strip()
         if not attempt_task:
@@ -31,10 +32,18 @@ def build_task_cost_report(
         if attempt_task != normalized_task_id:
             ignored_attempts += 1
             continue
+        attempt_key = attempt.attempt_id or attempt.call_id
+        if attempt_key and attempt_key in seen_attempts:
+            continue
+        if attempt_key:
+            seen_attempts.add(attempt_key)
         entries.append(TaskCostEntry(
             task_id=attempt_task,
             component=TaskCostComponent.MODEL,
             source_id=attempt.attempt_id or attempt.call_id,
+            business_task_id=attempt_task,
+            runtime_execution_id=attempt.correlation.execution_id,
+            attribution_status="attributed",
             cost_usd=attempt.actual_cost_usd,
             usage_known=_model_usage_known(attempt),
             occurred_at=attempt.finished_at or attempt.started_at,
@@ -46,10 +55,20 @@ def build_task_cost_report(
             },
         ))
     ignored_components = 0
+    seen_components: set[tuple[str, str, str, str]] = set()
     for entry in component_entries:
         if entry.task_id != normalized_task_id:
             ignored_components += 1
             continue
+        entry_key = (
+            str(entry.component),
+            entry.source_id,
+            entry.business_task_id,
+            entry.runtime_execution_id,
+        )
+        if entry_key in seen_components:
+            continue
+        seen_components.add(entry_key)
         entries.append(entry)
 
     by_component: dict[TaskCostComponent, list[TaskCostEntry]] = {
@@ -101,6 +120,8 @@ def build_task_cost_report(
             "ignored_model_attempts": ignored_attempts,
             "ignored_component_entries": ignored_components,
             "known_cost_is_total_task_cost": complete,
+            "primary_model_ledger": "gateway_attempt",
+            "attempt_deduplication": "attempt_id_or_call_id",
             "cost_scope": [
                 "model",
                 "mcp",

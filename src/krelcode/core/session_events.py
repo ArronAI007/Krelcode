@@ -282,6 +282,8 @@ class SessionEvent:
     session_id: str = ""
     timestamp: float = field(default_factory=time.time)
     task_id: str = ""
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
     parent_task_id: str = ""
     call_id: str = ""
 

@@ -428,6 +428,12 @@ class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
 
     @property
     def current_call_id(self) -> str: ...
+
+    @property
+    def current_business_task_id(self) -> str: ...
+
+    @property
+    def current_runtime_execution_id(self) -> str: ...
     _failure_counts: dict[str, int]
     _input_counter: Iterator[int]
     _turn_tool_context: "ToolContext"

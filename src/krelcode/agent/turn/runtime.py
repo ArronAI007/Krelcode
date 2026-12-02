@@ -142,6 +142,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     storage_lifecycle_reaper: Optional[object] = None
     storage_lifecycle_metrics_store: Optional[object] = None
     cost_ledger: Optional[object] = None
+    task_cost_ledger: Optional[object] = None
 
     def __init__(
         self,
@@ -525,6 +526,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         application_request: Optional[ApplicationRequest] = None,
         agent_contract: Optional[AgentContract] = None,
         task_id: str = "",
+        runtime_execution_id: str = "",
         parent_task_id: str = "",
         idempotency_key: str = "",
         call_id: str = "",
@@ -541,6 +543,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             application_request=application_request,
             agent_contract=agent_contract,
             task_id=task_id,
+            runtime_execution_id=runtime_execution_id,
             parent_task_id=parent_task_id,
             idempotency_key=idempotency_key,
             call_id=call_id,
@@ -837,6 +840,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         application_request: Optional[ApplicationRequest] = None,
         agent_contract: Optional[AgentContract] = None,
         task_id: str = "",
+        runtime_execution_id: str = "",
         parent_task_id: str = "",
         session_id: str = "",
         idempotency_key: str = "",
@@ -868,6 +872,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             application_request=application_request,
             agent_contract=agent_contract,
             task_id=task_id,
+            runtime_execution_id=runtime_execution_id,
             parent_task_id=parent_task_id,
             session_id=session_id or self._session_id,
             idempotency_key=idempotency_key,

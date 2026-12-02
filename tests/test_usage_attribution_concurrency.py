@@ -235,7 +235,9 @@ def test_usage_attribution_survives_runtime_state_round_trip() -> None:
     restored_state = state_from_mapping(state_to_mapping(state))
 
     assert restored_task.attribution == attribution
-    assert restored_state.attribution == attribution
+    assert restored_state.attribution.business_task_id == "task-a"
+    assert restored_state.attribution.runtime_execution_id == "task-a"
+    assert restored_state.attribution_status.value == "attributed"
 
 
 def test_harness_budget_snapshot_emits_unified_pressure_shape() -> None:

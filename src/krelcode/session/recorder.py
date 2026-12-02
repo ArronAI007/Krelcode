@@ -25,6 +25,7 @@ from ..core.events import (
     BudgetThresholdReached,
     BudgetUpdated,
     AgentEvent,
+    ApprovalRequested,
     ApprovalResolved,
     ArtifactLifecycleChanged,
     CompactCheckpointCreated,
@@ -98,6 +99,8 @@ class SessionRecorder:
         self._current_session_id = str(
             self.metadata.get("session_id") or "")
         self._current_task_id = ""
+        self._current_business_task_id = ""
+        self._current_runtime_execution_id = ""
         self._current_parent_task_id = ""
         self._current_call_id = ""
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -185,6 +188,9 @@ class SessionRecorder:
         if isinstance(event, RunStarted):
             self._current_session_id = event.session_id or self._current_session_id
             self._current_task_id = event.task_id
+            self._current_business_task_id = event.business_task_id
+            self._current_runtime_execution_id = (
+                event.runtime_execution_id or event.task_id)
             self._current_parent_task_id = event.parent_task_id
             self._current_call_id = event.call_id
             record = {"type": "user_input", "ts": ts, "content": event.user_input}
@@ -194,6 +200,10 @@ class SessionRecorder:
                 record["session_id"] = event.session_id
             if event.task_id:
                 record["task_id"] = event.task_id
+            if event.business_task_id:
+                record["business_task_id"] = event.business_task_id
+            if event.runtime_execution_id:
+                record["runtime_execution_id"] = event.runtime_execution_id
             if event.parent_task_id:
                 record["parent_task_id"] = event.parent_task_id
             if event.call_id:
@@ -326,6 +336,15 @@ class SessionRecorder:
                 "total": event.total,
                 "percent": event.percent,
                 "step": event.step,
+            }
+        if isinstance(event, ApprovalRequested):
+            return {
+                "type": "approval_requested",
+                "ts": ts,
+                "request_id": event.request_id or event.tool_call.id,
+                "tool_call_id": event.tool_call.id,
+                "tool_name": event.tool_call.name,
+                "reason": event.reason[:300],
             }
         if isinstance(event, ApprovalResolved):
             return {
@@ -678,6 +697,8 @@ class SessionRecorder:
         correlation = {
             "session_id": self._current_session_id,
             "task_id": self._current_task_id,
+            "business_task_id": self._current_business_task_id,
+            "runtime_execution_id": self._current_runtime_execution_id,
             "parent_task_id": self._current_parent_task_id,
             "call_id": self._current_call_id,
         }

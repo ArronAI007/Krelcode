@@ -14,7 +14,11 @@ from .architecture import (
     RuntimeResponsibilityManifest,
     TracePlaneContext,
 )
-from .attribution import UsageAttribution, stable_project_id
+from .attribution import (
+    AttributionStatus,
+    UsageAttribution,
+    stable_project_id,
+)
 from .capacity import (
     CapacityDecision,
     CapacityReasonCode,
@@ -351,6 +355,13 @@ from .task_observability import (
     TaskCostReport,
     TaskRuntimeMetrics,
     TaskRuntimeObservation,
+)
+from .task_ledger import (
+    TaskAggregationMode,
+    TaskLedgerReport,
+    TaskSessionTurnIndex,
+    TaskTurnLink,
+    TaskUsageAllocationMode,
 )
 from .governance import (
     AuditCorrelation,
@@ -893,6 +904,12 @@ __all__ = [
     "TaskCostReport",
     "TaskRuntimeMetrics",
     "TaskRuntimeObservation",
+    "AttributionStatus",
+    "TaskAggregationMode",
+    "TaskLedgerReport",
+    "TaskSessionTurnIndex",
+    "TaskTurnLink",
+    "TaskUsageAllocationMode",
     "MCPProtocolContext",
     "MCPProtocolGeneration",
     "aggregate_health_status",

@@ -48,6 +48,14 @@ class QuerySession:
         return self.runtime_handle.task_id
 
     @property
+    def business_task_id(self) -> str:
+        return self.state.business_task_id
+
+    @property
+    def runtime_execution_id(self) -> str:
+        return self.state.runtime_execution_id or self.task_id
+
+    @property
     def turn_id(self) -> str:
         return self.runtime_handle.turn_id
 

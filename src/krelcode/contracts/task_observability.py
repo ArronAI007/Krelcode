@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from .gateway import GatewayCorrelation
+from .attribution import AttributionStatus
 from .runtime import RuntimeTaskState
 
 
@@ -20,12 +21,34 @@ class TaskRuntimeObservation:
 
     def __post_init__(self) -> None:
         task_id = str(self.correlation.task_id or "").strip()
-        if not task_id:
+        correlated_runtime_execution_id = str(
+            self.correlation.execution_id or "").strip()
+        if not task_id and not correlated_runtime_execution_id:
             raise ValueError(
-                "TaskRuntimeObservation 需要权威 task_id")
-        if task_id != str(self.state.task_id or "").strip():
+                "TaskRuntimeObservation 需要 "
+                "business_task_id 或 runtime_execution_id")
+        runtime_execution_id = (
+            correlated_runtime_execution_id
+            or str(
+                self.state.runtime_execution_id
+                or self.state.task_id
+                or ""
+            ).strip()
+        )
+        if (
+            task_id
+            and self.state.business_task_id
+            and task_id != self.state.business_task_id
+        ):
             raise ValueError(
-                "TaskRuntimeObservation correlation/state task_id 不一致")
+                "TaskRuntimeObservation business_task_id 不一致")
+        if (
+            runtime_execution_id
+            and runtime_execution_id != (
+                self.state.runtime_execution_id or self.state.task_id)
+        ):
+            raise ValueError(
+                "TaskRuntimeObservation runtime_execution_id 不一致")
         object.__setattr__(
             self,
             "events",
@@ -132,16 +155,43 @@ class TaskCostEntry:
     task_id: str
     component: TaskCostComponent | str
     source_id: str
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
+    attribution_status: AttributionStatus | str = (
+        AttributionStatus.UNATTRIBUTED)
     cost_usd: float = 0.0
     usage_known: bool = True
+    execution_completed: bool = True
     occurred_at: float = 0.0
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        runtime_execution_id = str(
+            self.runtime_execution_id or "").strip()
+        business_task_id = str(
+            self.business_task_id
+            or (self.task_id if not runtime_execution_id else "")
+            or ""
+        ).strip()
+        if not self.task_id and business_task_id:
+            object.__setattr__(self, "task_id", business_task_id)
         object.__setattr__(
             self, "task_id", str(self.task_id or "").strip())
-        if not self.task_id:
-            raise ValueError("TaskCostEntry.task_id 不能为空")
+        if not self.task_id and not runtime_execution_id:
+            raise ValueError(
+                "TaskCostEntry 需要 business_task_id 或 "
+                "runtime_execution_id")
+        object.__setattr__(
+            self, "business_task_id", business_task_id)
+        object.__setattr__(
+            self, "runtime_execution_id", runtime_execution_id)
+        object.__setattr__(
+            self,
+            "attribution_status",
+            AttributionStatus(
+                AttributionStatus.ATTRIBUTED
+                if business_task_id else self.attribution_status),
+        )
         object.__setattr__(
             self, "component", TaskCostComponent(self.component))
         object.__setattr__(
@@ -151,6 +201,8 @@ class TaskCostEntry:
         object.__setattr__(
             self, "usage_known", bool(self.usage_known))
         object.__setattr__(
+            self, "execution_completed", bool(self.execution_completed))
+        object.__setattr__(
             self, "occurred_at", max(0.0, float(self.occurred_at)))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
@@ -158,10 +210,15 @@ class TaskCostEntry:
     def to_dict(self) -> dict[str, object]:
         return {
             "task_id": self.task_id,
+            "business_task_id": self.business_task_id,
+            "runtime_execution_id": self.runtime_execution_id,
+            "attribution_status": AttributionStatus(
+                self.attribution_status).value,
             "component": TaskCostComponent(self.component).value,
             "source_id": self.source_id,
             "cost_usd": self.cost_usd,
             "usage_known": self.usage_known,
+            "execution_completed": self.execution_completed,
             "occurred_at": self.occurred_at,
             "metadata": dict(self.metadata),
         }

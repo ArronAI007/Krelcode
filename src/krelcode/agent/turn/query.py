@@ -134,7 +134,11 @@ class _InlineTaskRuntime:
         task: RuntimeTask,
         executor: RuntimeTaskExecutorPort,
     ) -> RuntimeTaskHandle:
-        task_id = task.task_id or f"inline-{next(self._counter)}"
+        task_id = (
+            task.runtime_execution_id
+            or task.task_id
+            or f"execution-{next(self._counter)}"
+        )
         asyncio_task = asyncio.get_running_loop().create_task(
             executor.execute(task),
             name=f"krelcode-inline-{task_id}",
@@ -144,6 +148,9 @@ class _InlineTaskRuntime:
             task_id=task_id,
             turn_id=task.turn_id,
             status=RuntimeTaskStatus.RUNNING,
+            business_task_id=task.business_task_id,
+            runtime_execution_id=task_id,
+            attribution_status=task.attribution_status,
             sequence=1,
             parent_task_id=task.parent_task_id,
             root_task_id=task.root_task_id or task_id,
@@ -151,6 +158,12 @@ class _InlineTaskRuntime:
             executor=task.executor or "inline",
             continuation=task.continuation,
             cancel_mode=task.cancel_mode,
+            attribution=task.attribution.merged(
+                task_id=task.business_task_id,
+                business_task_id=task.business_task_id,
+                runtime_execution_id=task_id,
+                attribution_status=task.attribution_status,
+            ),
             updated_at=time.time(),
         )
         self._events[task_id] = []
@@ -465,6 +478,7 @@ class QueryEngine:
         application_request: Optional[ApplicationRequest] = None,
         agent_contract: Optional[AgentContract] = None,
         task_id: str = "",
+        runtime_execution_id: str = "",
         parent_task_id: str = "",
         session_id: str = "",
         idempotency_key: str = "",
@@ -512,9 +526,11 @@ class QueryEngine:
             if tool_allowlist is not None
             else resolved_contract.authority.allowed_tools
         )
-        resolved_task_id = (
-            str(task_id or "").strip()
-            or f"task-{uuid.uuid4().hex[:16]}"
+        resolved_business_task_id = str(task_id or "").strip()
+        resolved_runtime_execution_id = (
+            str(runtime_execution_id or "").strip()
+            or resolved_business_task_id
+            or f"execution-{uuid.uuid4().hex[:16]}"
         )
         resolved_call_id = (
             str(call_id or idempotency_key).strip()
@@ -523,7 +539,7 @@ class QueryEngine:
         call_context = CallContext(
             call_id=resolved_call_id,
             session_id=session_id,
-            task_id=resolved_task_id,
+            task_id=resolved_runtime_execution_id,
             principal=resolved_contract.principal,
             channel=resolved_application.trigger.value,
             metadata={"entrypoint": resolved_application.trigger.value},
@@ -541,7 +557,9 @@ class QueryEngine:
             sandbox=resolved_contract.sandbox,
             metadata={"agent_contract_id": resolved_contract.contract_id},
             agent_contract=resolved_contract,
-            task_id=resolved_task_id,
+            task_id=resolved_runtime_execution_id,
+            business_task_id=resolved_business_task_id,
+            runtime_execution_id=resolved_runtime_execution_id,
             parent_task_id=parent_task_id,
             origin_session_id=session_id,
             call_id=resolved_call_id,
@@ -574,7 +592,10 @@ class QueryEngine:
         sequence = count()
         marker_tasks: list[asyncio.Task[None]] = []
         detach_control = DetachControl()
-        task_id_ref: list[str] = [resolved_task_id]
+        task_id_ref: list[str] = [resolved_runtime_execution_id]
+        business_task_id_ref: list[str] = [resolved_business_task_id]
+        runtime_execution_id_ref: list[str] = [
+            resolved_runtime_execution_id]
         parent_task_id_ref: list[str] = [parent_task_id]
         pending_journal: list[tuple[int, QueryEvent]] = []
 
@@ -589,6 +610,8 @@ class QueryEngine:
                     "session_event": _jsonable(item.event),
                     "session_id": item.session_id,
                     "call_id": item.call_id,
+                    "business_task_id": item.business_task_id,
+                    "runtime_execution_id": item.runtime_execution_id,
                     "timestamp": item.timestamp,
                 },
                 event_type=item.event_type,
@@ -603,6 +626,12 @@ class QueryEngine:
                 event=as_session_event_payload(event),
                 task_id=(
                     task_id_ref[0] if task_id_ref else ""),
+                business_task_id=(
+                    business_task_id_ref[0]
+                    if business_task_id_ref else ""),
+                runtime_execution_id=(
+                    runtime_execution_id_ref[0]
+                    if runtime_execution_id_ref else ""),
                 parent_task_id=(
                     parent_task_id_ref[0]
                     if parent_task_id_ref else ""),
@@ -625,6 +654,9 @@ class QueryEngine:
             LoopTurnExecutor(self.turn, self.continuation),
         )
         task_id_ref[0] = handle.task_id
+        business_task_id_ref[0] = handle.state.business_task_id
+        runtime_execution_id_ref[0] = (
+            handle.state.runtime_execution_id or handle.task_id)
         parent_task_id_ref[0] = handle.state.parent_task_id
         for _sequence, pending in pending_journal:
             journal_event(handle.task_id, pending)
@@ -702,6 +734,9 @@ class QueryEngine:
                 sequence=next(sequence),
                 event=as_session_event_payload(event),
                 task_id=handle.task_id,
+                business_task_id=handle.state.business_task_id,
+                runtime_execution_id=(
+                    handle.state.runtime_execution_id or handle.task_id),
                 parent_task_id=handle.state.parent_task_id,
                 session_id=session_id,
                 call_id=recovered_call.call_id,
@@ -715,6 +750,8 @@ class QueryEngine:
                         "session_event": _jsonable(item.event),
                         "session_id": item.session_id,
                         "call_id": item.call_id,
+                        "business_task_id": item.business_task_id,
+                        "runtime_execution_id": item.runtime_execution_id,
                         "timestamp": item.timestamp,
                     },
                     event_type=item.event_type,

@@ -8,6 +8,7 @@ input_tokens/output_tokens/total_tokens；provider 拿不到时为空 dict，
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from typing import Callable, Dict, Optional, Protocol
 
 from ..contracts.cost_governance import CostDimensions
@@ -50,6 +51,10 @@ class ModelCostLedgerPort(Protocol):
         dimensions: CostDimensions,
         source_system: str = ...,
         object_id: str = ...,
+        entry_id: str = ...,
+        attempt_id: str = ...,
+        call_id: str = ...,
+        usage_known: bool = ...,
         metadata: Dict[str, object] | None = ...,
     ) -> object: ...
 
@@ -67,6 +72,7 @@ class UsageTracker:
         self.turn = UsageTotals()      # 当前/最近一轮
         self.cost_ledger = cost_ledger
         self.dimensions_provider = dimensions_provider
+        self._seen_model_calls: set[str] = set()
 
     def attach_cost_ledger(
         self,
@@ -83,6 +89,11 @@ class UsageTracker:
         if isinstance(event, RunStarted):
             self.turn = UsageTotals()
         elif isinstance(event, LLMResponseReceived):
+            event_key = self._model_event_key(event)
+            if event_key and event_key in self._seen_model_calls:
+                return
+            if event_key:
+                self._seen_model_calls.add(event_key)
             self.session.add(event.usage)
             self.turn.add(event.usage)
             cost = estimate_cost(self.model, event.usage)
@@ -103,11 +114,39 @@ class UsageTracker:
                     amount_usd=0.0 if cost is None else cost,
                     dimensions=self.dimensions_provider(),
                     source_system="usage-tracker",
+                    object_id=(
+                        event.business_task_id
+                        or event.runtime_execution_id
+                        or event.task_id),
+                    entry_id=(
+                        f"model-attempt-{event.attempt_id}"
+                        if event.attempt_id
+                        else f"model-call-{event_key}"
+                        if event_key else ""),
+                    attempt_id=event.attempt_id,
+                    call_id=event.call_id,
+                    usage_known=cost is not None,
                     metadata={
                         "model": str(self.model or ""),
                         "cost_estimated": cost is not None,
+                        "ledger_role": "usage_tracker_compatibility",
+                        "business_task_id": event.business_task_id,
+                        "runtime_execution_id": event.runtime_execution_id,
+                        "step": event.step,
                     },
                 )
+
+    @staticmethod
+    def _model_event_key(event: LLMResponseReceived) -> str:
+        if event.attempt_id:
+            return event.attempt_id
+        if not event.call_id:
+            return ""
+        if event.step > 0:
+            return f"{event.call_id}:step:{event.step}"
+        digest = hashlib.sha256(
+            repr(event.message).encode("utf-8")).hexdigest()[:16]
+        return f"{event.call_id}:message:{digest}"
 
     @property
     def cost_usd(self) -> Optional[float]:

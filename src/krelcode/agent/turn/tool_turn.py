@@ -218,6 +218,19 @@ class ToolBatchExecutor:
                 dict(result.diagnostics),
             )
         )
+        task_cost_ledger = getattr(self.host, "task_cost_ledger", None)
+        record_tool_execution = getattr(
+            task_cost_ledger, "record_tool_execution", None)
+        if callable(record_tool_execution):
+            record_tool_execution(
+                business_task_id=self.host.current_business_task_id,
+                runtime_execution_id=(
+                    self.host.current_runtime_execution_id
+                    or self.host.current_task_id),
+                tool_call_id=tool_call.id,
+                tool_name=tool_call.name,
+                result=result,
+            )
         return replace(
             result,
             content=legacy.content,

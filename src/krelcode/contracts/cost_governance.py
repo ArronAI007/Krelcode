@@ -9,7 +9,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
-from .attribution import UsageAttribution
+from .attribution import AttributionStatus, UsageAttribution
 
 
 class CostCategory(str, Enum):
@@ -29,6 +29,10 @@ class CostDimensions:
     workload_id: str = ""
     task_id: str = ""
     task_type: str = ""
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
+    attribution_status: AttributionStatus | str = (
+        AttributionStatus.UNATTRIBUTED)
 
     def __post_init__(self) -> None:
         for name in (
@@ -41,18 +45,35 @@ class CostDimensions:
             "workload_id",
             "task_id",
             "task_type",
+            "business_task_id",
+            "runtime_execution_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
+        business_task_id = self.business_task_id or self.task_id
+        if business_task_id:
+            object.__setattr__(self, "business_task_id", business_task_id)
+            object.__setattr__(self, "task_id", business_task_id)
+        object.__setattr__(
+            self,
+            "attribution_status",
+            AttributionStatus(
+                AttributionStatus.ATTRIBUTED
+                if business_task_id else self.attribution_status),
+        )
 
     def key(
         self,
         group_by: Sequence[str],
     ) -> tuple[str, ...]:
-        return tuple(
-            str(getattr(self, name) or "")
-            for name in group_by
-        )
+        values: list[str] = []
+        for name in group_by:
+            value = getattr(self, name) or ""
+            if name == "attribution_status":
+                values.append(AttributionStatus(value).value)
+            else:
+                values.append(str(value))
+        return tuple(values)
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -65,6 +86,10 @@ class CostDimensions:
             "workload_id": self.workload_id,
             "task_id": self.task_id,
             "task_type": self.task_type,
+            "business_task_id": self.business_task_id,
+            "runtime_execution_id": self.runtime_execution_id,
+            "attribution_status": AttributionStatus(
+                self.attribution_status).value,
         }
 
     @classmethod
@@ -82,6 +107,9 @@ class CostDimensions:
             workload_id=attribution.workload_id,
             task_id=attribution.task_id,
             task_type=attribution.task_type,
+            business_task_id=attribution.business_task_id,
+            runtime_execution_id=attribution.runtime_execution_id,
+            attribution_status=attribution.attribution_status,
         )
 
 
@@ -98,11 +126,15 @@ class CostLedgerEntry:
     source_system: str = ""
     object_id: str = ""
     entry_id: str = ""
+    attempt_id: str = ""
+    call_id: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "category", CostCategory(self.category))
-        for name in ("source_system", "object_id", "entry_id"):
+        for name in (
+            "source_system", "object_id", "entry_id", "attempt_id", "call_id",
+        ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(
@@ -145,6 +177,8 @@ class CostLedgerEntry:
             "at": self.at,
             "source_system": self.source_system,
             "object_id": self.object_id,
+            "attempt_id": self.attempt_id,
+            "call_id": self.call_id,
             "metadata": dict(self.metadata),
         }
 
@@ -172,6 +206,8 @@ class CostLedgerEntry:
             at=float(str(raw.get("at") or 0.0)),
             source_system=str(raw.get("source_system") or ""),
             object_id=str(raw.get("object_id") or ""),
+            attempt_id=str(raw.get("attempt_id") or ""),
+            call_id=str(raw.get("call_id") or ""),
             metadata=(
                 dict(metadata) if isinstance(metadata, Mapping) else {}
             ),

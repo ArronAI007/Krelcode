@@ -243,6 +243,8 @@ class GatewayContext:
         agent_id: str = "",
         workload_id: str = "",
         task_type: str = "",
+        business_task_id: str = "",
+        runtime_execution_id: str = "",
     ) -> UsageAttribution:
         explicit_project_id = (
             stable_project_id(
@@ -267,8 +269,17 @@ class GatewayContext:
                 workload_id
                 or str(self.metadata.get("workload_id") or "")
             ),
-            task_id=task_id or self.task_id,
+            task_id=business_task_id or task_id or self.task_id,
             task_type=task_type,
+            business_task_id=(
+                business_task_id or task_id or self.task_id),
+            runtime_execution_id=(
+                runtime_execution_id or self.execution_id),
+            attribution_status=(
+                "attributed"
+                if business_task_id or task_id or self.task_id
+                else "unattributed"
+            ),
         ).merged(
             project_id=stable_project_id(
                 self.workspace_id or ".",
@@ -279,6 +290,11 @@ class GatewayContext:
             workload_id=self.attribution.workload_id,
             task_id=self.attribution.task_id,
             task_type=self.attribution.task_type,
+            business_task_id=self.attribution.business_task_id,
+            runtime_execution_id=(
+                self.attribution.runtime_execution_id
+                or self.execution_id),
+            attribution_status=self.attribution.attribution_status,
         )
 
     def correlation(
@@ -293,6 +309,7 @@ class GatewayContext:
         attribution = self.usage_attribution(
             task_id=task_id,
             agent_id=agent_id,
+            runtime_execution_id=execution_id,
         )
         return GatewayCorrelation(
             request_id=self.request_id,
@@ -568,6 +585,8 @@ class AgentGatewayRequest:
 class AgentGatewayResult:
     accepted: bool
     task_id: str = ""
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
     route: str = ""
     reason: str = ""
     handle: object | None = None
@@ -576,7 +595,14 @@ class AgentGatewayResult:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "accepted", bool(self.accepted))
-        object.__setattr__(self, "task_id", str(self.task_id or "").strip())
+        task_id = str(self.task_id or "").strip()
+        business_task_id = str(self.business_task_id or "").strip()
+        runtime_execution_id = str(
+            self.runtime_execution_id or task_id).strip()
+        object.__setattr__(self, "task_id", runtime_execution_id or task_id)
+        object.__setattr__(self, "business_task_id", business_task_id)
+        object.__setattr__(
+            self, "runtime_execution_id", runtime_execution_id)
         object.__setattr__(self, "route", str(self.route or "").strip())
         object.__setattr__(self, "reason", str(self.reason or "").strip())
         object.__setattr__(

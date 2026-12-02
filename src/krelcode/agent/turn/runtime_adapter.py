@@ -76,11 +76,15 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         call_id: str,
         *,
         task_id: str = "",
+        business_task_id: str = "",
+        runtime_execution_id: str = "",
         parent_task_id: str = "",
     ) -> None:
         self._loop.bind_call_context(
             call_id,
             task_id=task_id,
+            business_task_id=business_task_id,
+            runtime_execution_id=runtime_execution_id,
             parent_task_id=parent_task_id,
         )
 

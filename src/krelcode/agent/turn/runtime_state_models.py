@@ -173,6 +173,8 @@ class TurnRuntimeState:
     current_turn_id: str = ""
     current_call_id: str = ""
     current_task_id: str = ""
+    current_business_task_id: str = ""
+    current_runtime_execution_id: str = ""
     current_parent_task_id: str = ""
     current_action_id: str = ""
     input_counter: Iterator[int] = field(default_factory=lambda: count(1))
@@ -197,6 +199,8 @@ class TurnRuntimeState:
         return {
             "session_id": str(session_id or ""),
             "task_id": self.current_task_id,
+            "business_task_id": self.current_business_task_id,
+            "runtime_execution_id": self.current_runtime_execution_id,
             "parent_task_id": self.current_parent_task_id,
             "call_id": self.current_call_id,
         }

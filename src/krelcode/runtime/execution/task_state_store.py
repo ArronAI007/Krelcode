@@ -11,7 +11,7 @@ from typing import Callable, Iterator, Mapping, Optional
 
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
-from krelcode.contracts.attribution import UsageAttribution
+from krelcode.contracts.attribution import AttributionStatus, UsageAttribution
 from krelcode.contracts.architecture import (
     ExecutionTopology,
     RuntimeResponsibilityManifest,
@@ -46,9 +46,10 @@ from krelcode.core.messages import ImageRef
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.durable_files import atomic_write_text
 
-RUNTIME_TASK_STATE_VERSION = 5
+RUNTIME_TASK_STATE_VERSION = 6
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
 OLDER_RUNTIME_TASK_STATE_VERSION = 2
+PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION = 5
 PREVIOUS_RUNTIME_TASK_STATE_VERSION = 4
 OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 3
 
@@ -164,6 +165,7 @@ def load_runtime_task_records(
         OLDER_RUNTIME_TASK_STATE_VERSION,
         OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         PREVIOUS_RUNTIME_TASK_STATE_VERSION,
+        PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION,
         RUNTIME_TASK_STATE_VERSION,
     }:
         raise RuntimeStateStoreCorrupted(
@@ -230,6 +232,10 @@ def _exclusive_state_lock(path: Path) -> Iterator[None]:
 def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
     return {
         "task_id": task.task_id,
+        "business_task_id": task.business_task_id,
+        "runtime_execution_id": task.runtime_execution_id,
+        "attribution_status": AttributionStatus(
+            task.attribution_status).value,
         "parent_task_id": task.parent_task_id,
         "root_task_id": task.root_task_id,
         "origin_session_id": task.origin_session_id,
@@ -359,6 +365,10 @@ def task_from_mapping(raw: object) -> RuntimeTask:
             if isinstance(metadata_raw, Mapping) else {}),
         agent_contract=agent_contract,
         task_id=str(raw.get("task_id") or ""),
+        business_task_id=str(raw.get("business_task_id") or ""),
+        runtime_execution_id=str(raw.get("runtime_execution_id") or ""),
+        attribution_status=str(
+            raw.get("attribution_status") or "unattributed"),
         parent_task_id=str(raw.get("parent_task_id") or ""),
         root_task_id=str(raw.get("root_task_id") or ""),
         origin_session_id=str(raw.get("origin_session_id") or ""),
@@ -421,6 +431,10 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
         }
     return {
         "task_id": state.task_id,
+        "business_task_id": state.business_task_id,
+        "runtime_execution_id": state.runtime_execution_id,
+        "attribution_status": AttributionStatus(
+            state.attribution_status).value,
         "turn_id": state.turn_id,
         "status": state.status.value,
         "lease": lease,
@@ -511,6 +525,10 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
         task_id=str(raw.get("task_id") or ""),
         turn_id=str(raw.get("turn_id") or ""),
         status=RuntimeTaskStatus(str(raw.get("status") or "interrupted")),
+        business_task_id=str(raw.get("business_task_id") or ""),
+        runtime_execution_id=str(raw.get("runtime_execution_id") or ""),
+        attribution_status=str(
+            raw.get("attribution_status") or "unattributed"),
         lease=lease,
         checkpoint=checkpoint_from_mapping(raw.get("checkpoint")),
         sequence=int(str(raw.get("sequence") or 0)),
@@ -856,6 +874,7 @@ __all__ = [
     "LEGACY_RUNTIME_TASK_STATE_VERSION",
     "OLDER_RUNTIME_TASK_STATE_VERSION",
     "OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION",
+    "PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION",
     "PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "RUNTIME_TASK_STATE_VERSION",
     "build_runtime_task_payload",

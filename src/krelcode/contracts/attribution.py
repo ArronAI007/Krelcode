@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Mapping
+
+
+class AttributionStatus(str, Enum):
+    """Whether a usage record can be assigned to a business Task."""
+
+    ATTRIBUTED = "attributed"
+    UNATTRIBUTED = "unattributed"
 
 
 @dataclass(frozen=True)
@@ -25,6 +33,10 @@ class UsageAttribution:
     workload_id: str = ""
     task_id: str = ""
     task_type: str = ""
+    business_task_id: str = ""
+    runtime_execution_id: str = ""
+    attribution_status: AttributionStatus | str = (
+        AttributionStatus.UNATTRIBUTED)
 
     def __post_init__(self) -> None:
         for name in (
@@ -37,9 +49,21 @@ class UsageAttribution:
             "workload_id",
             "task_id",
             "task_type",
+            "business_task_id",
+            "runtime_execution_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
+        business_task_id = self.business_task_id or self.task_id
+        if business_task_id:
+            object.__setattr__(self, "business_task_id", business_task_id)
+            object.__setattr__(self, "task_id", business_task_id)
+        status = (
+            AttributionStatus.ATTRIBUTED
+            if business_task_id
+            else AttributionStatus(self.attribution_status)
+        )
+        object.__setattr__(self, "attribution_status", status)
 
     @property
     def billing_key(self) -> tuple[str, str]:
@@ -51,7 +75,18 @@ class UsageAttribution:
 
     @property
     def execution_key(self) -> tuple[str, str, str]:
-        return (self.tenant_id, self.agent_id, self.task_id)
+        return (
+            self.tenant_id,
+            self.agent_id,
+            self.business_task_id or self.runtime_execution_id,
+        )
+
+    @property
+    def attributed(self) -> bool:
+        return (
+            AttributionStatus(self.attribution_status)
+            is AttributionStatus.ATTRIBUTED
+        )
 
     def merged(
         self,
@@ -65,7 +100,13 @@ class UsageAttribution:
         workload_id: str = "",
         task_id: str = "",
         task_type: str = "",
+        business_task_id: str = "",
+        runtime_execution_id: str = "",
+        attribution_status: AttributionStatus | str = "",
     ) -> "UsageAttribution":
+        resolved_business_task_id = (
+            business_task_id or task_id or self.business_task_id
+        )
         return UsageAttribution(
             principal_id=principal_id or self.principal_id,
             tenant_id=tenant_id or self.tenant_id,
@@ -74,8 +115,19 @@ class UsageAttribution:
             workspace_id=workspace_id or self.workspace_id,
             agent_id=agent_id or self.agent_id,
             workload_id=workload_id or self.workload_id,
-            task_id=task_id or self.task_id,
+            task_id=resolved_business_task_id,
             task_type=task_type or self.task_type,
+            business_task_id=resolved_business_task_id,
+            runtime_execution_id=(
+                runtime_execution_id or self.runtime_execution_id),
+            attribution_status=(
+                attribution_status
+                or (
+                    AttributionStatus.ATTRIBUTED
+                    if resolved_business_task_id
+                    else self.attribution_status
+                )
+            ),
         )
 
     def to_dict(self) -> dict[str, str]:
@@ -89,6 +141,10 @@ class UsageAttribution:
             "workload_id": self.workload_id,
             "task_id": self.task_id,
             "task_type": self.task_type,
+            "business_task_id": self.business_task_id,
+            "runtime_execution_id": self.runtime_execution_id,
+            "attribution_status": AttributionStatus(
+                self.attribution_status).value,
         }
 
     @classmethod
@@ -105,6 +161,10 @@ class UsageAttribution:
             workload_id=str(raw.get("workload_id") or ""),
             task_id=str(raw.get("task_id") or ""),
             task_type=str(raw.get("task_type") or ""),
+            business_task_id=str(raw.get("business_task_id") or ""),
+            runtime_execution_id=str(raw.get("runtime_execution_id") or ""),
+            attribution_status=str(
+                raw.get("attribution_status") or "unattributed"),
         )
 
 
@@ -129,4 +189,8 @@ def _looks_like_path(value: str) -> bool:
     )
 
 
-__all__ = ["UsageAttribution", "stable_project_id"]
+__all__ = [
+    "AttributionStatus",
+    "UsageAttribution",
+    "stable_project_id",
+]
