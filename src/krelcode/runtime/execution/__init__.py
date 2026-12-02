@@ -32,7 +32,7 @@ from .task_rebuild import (
     TaskSchedulableRebuildResult,
     TaskSchedulingRebuildPolicy,
 )
-from .schedule_store import LocalScheduleStore
+from .schedule_store import LocalScheduleLeaseStore, LocalScheduleStore
 from .schedule_scheduler import LocalScheduleScheduler
 
 __all__ = [
@@ -57,6 +57,7 @@ __all__ = [
     "TaskRebuildAction",
     "TaskSchedulableRebuildResult",
     "TaskSchedulingRebuildPolicy",
+    "LocalScheduleLeaseStore",
     "LocalScheduleStore",
     "LocalScheduleScheduler",
     "build_hitl_metrics",

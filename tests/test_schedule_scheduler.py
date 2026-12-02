@@ -24,13 +24,19 @@ from krelcode.contracts.scheduling import (
     CronHourMinuteExpression,
     FixedRateBasis,
     ScheduleDefinition,
+    ScheduleFenceConflict,
+    ScheduleLeaseConflict,
     ScheduleMisfirePolicy,
     ScheduleOccurrence,
     ScheduleOccurrenceStatus,
     ScheduleOverlapPolicy,
     ScheduleTriggerType,
+    TriggerEnvelope,
+    TriggerProducerPort,
+    TriggerSource,
 )
 from krelcode.runtime.execution import (
+    LocalScheduleLeaseStore,
     LocalScheduleScheduler,
     LocalScheduleStore,
     LocalTaskRuntime,
@@ -77,6 +83,18 @@ class _BlockingExecutor(RuntimeTaskExecutorPort):
         self.started.set()
         await asyncio.sleep(30)
         return "never"
+
+
+class _FakeTriggerProducer:
+    def __init__(self, envelopes: list[TriggerEnvelope]) -> None:
+        self.envelopes = list(envelopes)
+
+    async def poll_triggers(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[TriggerEnvelope]:
+        return self.envelopes[:max(0, limit)]
 
 
 def _definition(
@@ -129,6 +147,234 @@ def test_schedule_store_round_trip_and_atomic_claim(tmp_path: Path) -> None:
     restored = LocalScheduleStore(path).get_definition(definition.schedule_id)
     assert restored is not None
     assert restored.submission.task.message == "scheduled task"
+
+
+def test_local_schedule_lease_blocks_live_owner_and_advances_epoch(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "scheduler-lease.json"
+    first = LocalScheduleLeaseStore(path)
+    second = LocalScheduleLeaseStore(path)
+    lease = first.acquire_lease(
+        scope_id="schedule-dispatcher",
+        owner_id="scheduler-a",
+        lease_id="lease-a",
+        ttl_seconds=10,
+        now=100.0,
+    )
+    assert lease.execution_epoch == 1
+    with pytest.raises(ScheduleLeaseConflict):
+        second.acquire_lease(
+            scope_id="schedule-dispatcher",
+            owner_id="scheduler-b",
+            lease_id="lease-b",
+            ttl_seconds=10,
+            now=105.0,
+        )
+    renewed = first.heartbeat_lease(
+        scope_id=lease.scope_id,
+        fence_token=lease.fence_token,
+        ttl_seconds=10,
+        now=105.0,
+    )
+    assert renewed.expires_at == 115.0
+    takeover = second.acquire_lease(
+        scope_id="schedule-dispatcher",
+        owner_id="scheduler-b",
+        lease_id="lease-b",
+        ttl_seconds=10,
+        now=116.0,
+    )
+    assert takeover.execution_epoch == 2
+    assert takeover.fence_token != lease.fence_token
+    with pytest.raises(ScheduleFenceConflict):
+        first.heartbeat_lease(
+            scope_id=lease.scope_id,
+            fence_token=lease.fence_token,
+            ttl_seconds=10,
+            now=117.0,
+        )
+
+
+def test_scheduler_run_once_fails_closed_when_scope_lease_is_held(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        base = time.time()
+        store = LocalScheduleStore(tmp_path / "lease-held-schedules.json")
+        lease_store = LocalScheduleLeaseStore(
+            tmp_path / "lease-held-scheduler.json")
+        definition = _definition(
+            "lease-held",
+            trigger=ScheduleTriggerType.SCHEDULED_AT,
+            scheduled_at=base,
+        )
+        store.upsert_definition(definition)
+        first = LocalScheduleScheduler(
+            LocalTaskRuntime(),
+            store,
+            {"lease-held": _ImmediateExecutor()},
+            owner_id="scheduler-a",
+            lease_store=lease_store,
+        )
+        second = LocalScheduleScheduler(
+            LocalTaskRuntime(),
+            store,
+            {"lease-held": _ImmediateExecutor()},
+            owner_id="scheduler-b",
+            lease_store=lease_store,
+        )
+        held = await first.acquire_scope_lease()
+        assert held is not None
+        with pytest.raises(ScheduleLeaseConflict):
+            await second.run_once(now=base + 1)
+        assert store.list_occurrences() == ()
+        await first.release_scope_lease(held)
+
+    asyncio.run(scenario())
+
+
+def test_stale_dispatcher_fence_cannot_mutate_reclaimed_occurrence(
+    tmp_path: Path,
+) -> None:
+    store = LocalScheduleStore(tmp_path / "fenced-schedules.json")
+    lease_store = LocalScheduleLeaseStore(
+        tmp_path / "fenced-scheduler-lease.json")
+    definition = _definition(
+        "fenced",
+        trigger=ScheduleTriggerType.SCHEDULED_AT,
+        scheduled_at=100.0,
+    )
+    store.upsert_definition(definition)
+    occurrence = store.ensure_occurrence(ScheduleOccurrence.create(
+        schedule_id=definition.schedule_id,
+        scheduled_for_utc=100.0,
+    ))
+    first = lease_store.acquire_lease(
+        scope_id="schedule-dispatcher",
+        owner_id="scheduler-a",
+        lease_id="lease-a",
+        ttl_seconds=10,
+        now=100.0,
+    )
+    claimed = store.claim(
+        definition.schedule_id,
+        occurrence.occurrence_id,
+        claim_id="claim-a",
+        now=101.0,
+        dispatcher_epoch=first.execution_epoch,
+        fence_token=first.fence_token,
+    )
+    assert claimed is not None
+    second = lease_store.acquire_lease(
+        scope_id="schedule-dispatcher",
+        owner_id="scheduler-b",
+        lease_id="lease-b",
+        ttl_seconds=10,
+        now=111.0,
+    )
+    reclaimed = store.claim(
+        definition.schedule_id,
+        occurrence.occurrence_id,
+        claim_id="claim-b",
+        now=112.0,
+        dispatcher_epoch=second.execution_epoch,
+        fence_token=second.fence_token,
+        reclaim_unbound=True,
+    )
+    assert reclaimed is not None
+    assert reclaimed.fence_token == second.fence_token
+    store.set_cursor(
+        definition.schedule_id,
+        100.0,
+        expected_fence_token=second.fence_token,
+        dispatcher_epoch=second.execution_epoch,
+    )
+    with pytest.raises(ScheduleFenceConflict):
+        store.set_cursor(
+            definition.schedule_id,
+            101.0,
+            expected_fence_token=first.fence_token,
+            dispatcher_epoch=first.execution_epoch,
+        )
+    with pytest.raises(ScheduleFenceConflict):
+        store.mark_dispatched(
+            occurrence.occurrence_id,
+            task_id="task-stale",
+            expected_fence_token=first.fence_token,
+            dispatcher_epoch=first.execution_epoch,
+        )
+    dispatched = store.mark_dispatched(
+        occurrence.occurrence_id,
+        task_id="task-current",
+        expected_fence_token=second.fence_token,
+        dispatcher_epoch=second.execution_epoch,
+    )
+    assert dispatched.status is ScheduleOccurrenceStatus.DISPATCHED
+    with pytest.raises(ScheduleFenceConflict):
+        store.mark_failed(
+            occurrence.occurrence_id,
+            reason="stale failure",
+            expected_fence_token=first.fence_token,
+            dispatcher_epoch=first.execution_epoch,
+        )
+    with pytest.raises(ScheduleFenceConflict):
+        store.mark_completed(
+            occurrence.occurrence_id,
+            expected_fence_token=first.fence_token,
+            dispatcher_epoch=first.execution_epoch,
+        )
+
+    lease_store.release_lease(
+        scope_id=second.scope_id,
+        fence_token=second.fence_token,
+    )
+    third = lease_store.acquire_lease(
+        scope_id="schedule-dispatcher",
+        owner_id="scheduler-c",
+        lease_id="lease-c",
+        ttl_seconds=10,
+        now=120.0,
+    )
+    adopted = store.adopt_claim(
+        occurrence.occurrence_id,
+        dispatcher_epoch=third.execution_epoch,
+        fence_token=third.fence_token,
+        expected_task_id="task-current",
+    )
+    assert adopted is not None
+    with pytest.raises(ScheduleFenceConflict):
+        store.mark_completed(
+            occurrence.occurrence_id,
+            expected_fence_token=second.fence_token,
+            dispatcher_epoch=second.execution_epoch,
+        )
+    completed = store.mark_completed(
+        occurrence.occurrence_id,
+        expected_fence_token=third.fence_token,
+        dispatcher_epoch=third.execution_epoch,
+    )
+    assert completed.status is ScheduleOccurrenceStatus.COMPLETED
+
+
+def test_trigger_producer_port_emits_unified_task_submission() -> None:
+    async def scenario() -> None:
+        submission = _submission("event-template")
+        producer: TriggerProducerPort = _FakeTriggerProducer([
+            TriggerEnvelope(
+                trigger_id="event-1",
+                source=TriggerSource.INTERNAL_EVENT,
+                submission=submission,
+                metadata={"cursor": 7},
+            )
+        ])
+        envelopes = await producer.poll_triggers(limit=1)
+        assert len(envelopes) == 1
+        assert envelopes[0].source is TriggerSource.INTERNAL_EVENT
+        assert envelopes[0].submission.task.task_id == "event-template"
+        assert envelopes[0].metadata["cursor"] == 7
+
+    asyncio.run(scenario())
 
 
 def test_scheduled_at_misfire_skip_and_run_latest(tmp_path: Path) -> None:
@@ -263,6 +509,60 @@ def test_claimed_occurrence_recovers_after_submit_before_dispatch_mark(
     asyncio.run(scenario())
 
 
+def test_fenced_scheduler_reclaims_unbound_claim_and_reuses_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        base = time.time()
+        store = LocalScheduleStore(tmp_path / "fenced-recover.json")
+        lease_store = LocalScheduleLeaseStore(
+            tmp_path / "fenced-recover-lease.json")
+        definition = _definition(
+            "fenced-recover-once",
+            trigger=ScheduleTriggerType.SCHEDULED_AT,
+            scheduled_at=base,
+            misfire_grace_seconds=1_000,
+        )
+        store.upsert_definition(definition)
+        runtime = LocalTaskRuntime()
+        first = LocalScheduleScheduler(
+            runtime,
+            store,
+            {"fenced-recover-once": _ImmediateExecutor()},
+            owner_id="scheduler-a",
+            lease_store=lease_store,
+        )
+        original = store.mark_dispatched
+
+        def fail_once(*args: object, **kwargs: object) -> object:
+            raise RuntimeError("crash after task submit")
+
+        monkeypatch.setattr(store, "mark_dispatched", fail_once)
+        with pytest.raises(RuntimeError):
+            await first.run_once(now=base + 1)
+        claimed = store.list_occurrences()[0]
+        assert claimed.status is ScheduleOccurrenceStatus.CLAIMED
+        assert claimed.task_id == ""
+        assert len(runtime._task_specs) == 1
+
+        monkeypatch.setattr(store, "mark_dispatched", original)
+        second = LocalScheduleScheduler(
+            runtime,
+            store,
+            {"fenced-recover-once": _ImmediateExecutor()},
+            owner_id="scheduler-b",
+            lease_store=lease_store,
+        )
+        await second.run_once(now=base + 2)
+        recovered = store.list_occurrences()[0]
+        assert recovered.status is ScheduleOccurrenceStatus.DISPATCHED
+        assert recovered.task_id
+        assert len(runtime._task_specs) == 1
+
+    asyncio.run(scenario())
+
+
 def test_fixed_rate_uses_scheduled_or_completion_basis(tmp_path: Path) -> None:
     async def scenario() -> None:
         base = time.time()
@@ -340,7 +640,7 @@ def test_fixed_rate_run_latest_dispatches_only_latest_missed(
     asyncio.run(scenario())
 
 
-def test_schedule_metrics_track_latency_and_acceptance(
+def test_schedule_metrics_report_runtime_completion_not_business_outcome(
     tmp_path: Path,
 ) -> None:
     async def scenario() -> None:
@@ -362,12 +662,21 @@ def test_schedule_metrics_track_latency_and_acceptance(
         await scheduler.run_once(now=base + 2)
         occurrence = store.list_occurrences()[0]
         assert occurrence.task_id
+        task_spec = runtime._task_specs[occurrence.task_id]
+        assert task_spec.metadata["trigger_idempotency_scope"] == (
+            "task_submission_only")
+        assert task_spec.metadata["side_effect_deduplication"] == (
+            "resource_receipt_required")
         await runtime.wait(occurrence.task_id)
         await scheduler.run_once(now=base + 3)
         metrics = scheduler.metrics("metrics", now=base + 3)
         assert metrics.completed == 1
         assert metrics.dispatched == 1
-        assert metrics.scheduled_acceptance_rate == 1.0
+        assert metrics.runtime_completion_rate == 1.0
+        assert metrics.business_outcome_rate is None
+        assert metrics.metadata["completion_basis"] == (
+            "runtime_task_status")
+        assert metrics.metadata["business_outcome_available"] is False
         assert metrics.trigger_latency_p50_ms >= 900.0
         assert metrics.next_due_at is None
 

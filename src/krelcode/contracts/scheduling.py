@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, Protocol, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .runtime import TaskSubmission
@@ -55,6 +55,135 @@ class ScheduleOccurrenceStatus(str, Enum):
     REPLACED = "replaced"
     PROMPT_REQUIRED = "prompt_required"
 
+
+class TriggerSource(str, Enum):
+    SCHEDULE = "schedule"
+    WEBHOOK = "webhook"
+    MESSAGE_QUEUE = "message_queue"
+    INTERNAL_EVENT = "internal_event"
+
+
+@dataclass(frozen=True)
+class TriggerEnvelope:
+    trigger_id: str
+    source: TriggerSource | str
+    submission: TaskSubmission
+    occurred_at: float = field(default_factory=time.time)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not str(self.trigger_id or "").strip():
+            raise ValueError("TriggerEnvelope.trigger_id 不能为空")
+        if not isinstance(self.submission, TaskSubmission):
+            raise TypeError(
+                "TriggerEnvelope.submission 必须是 TaskSubmission")
+        object.__setattr__(
+            self, "trigger_id", str(self.trigger_id).strip())
+        object.__setattr__(self, "source", TriggerSource(self.source))
+        object.__setattr__(
+            self, "occurred_at", max(0.0, float(self.occurred_at)))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+
+class TriggerProducerPort(Protocol):
+    async def poll_triggers(
+        self,
+        *,
+        limit: int = 100,
+    ) -> Sequence[TriggerEnvelope]: ...
+
+
+@dataclass(frozen=True)
+class ScheduleLease:
+    scope_id: str
+    lease_id: str
+    owner_id: str
+    execution_epoch: int
+    fence_token: str
+    acquired_at: float = field(default_factory=time.time)
+    heartbeat_at: float = field(default_factory=time.time)
+    expires_at: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in ("scope_id", "lease_id", "owner_id", "fence_token"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.scope_id or not self.fence_token:
+            raise ValueError("ScheduleLease 缺少 scope/fence token")
+        object.__setattr__(
+            self, "execution_epoch", max(1, int(self.execution_epoch)))
+        for name in ("acquired_at", "heartbeat_at", "expires_at"):
+            object.__setattr__(
+                self, name, max(0.0, float(getattr(self, name))))
+
+    @property
+    def active(self) -> bool:
+        return self.expires_at <= 0 or time.time() < self.expires_at
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "scope_id": self.scope_id,
+            "lease_id": self.lease_id,
+            "owner_id": self.owner_id,
+            "execution_epoch": self.execution_epoch,
+            "fence_token": self.fence_token,
+            "acquired_at": self.acquired_at,
+            "heartbeat_at": self.heartbeat_at,
+            "expires_at": self.expires_at,
+            "active": self.active,
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "ScheduleLease":
+        return cls(
+            scope_id=str(raw.get("scope_id") or ""),
+            lease_id=str(raw.get("lease_id") or ""),
+            owner_id=str(raw.get("owner_id") or ""),
+            execution_epoch=int(str(raw.get("execution_epoch") or 0)),
+            fence_token=str(raw.get("fence_token") or ""),
+            acquired_at=float(str(raw.get("acquired_at") or 0.0)),
+            heartbeat_at=float(str(raw.get("heartbeat_at") or 0.0)),
+            expires_at=float(str(raw.get("expires_at") or 0.0)),
+        )
+
+
+class ScheduleLeaseConflict(RuntimeError):
+    """Another live scheduler owns the trigger scope."""
+
+
+class ScheduleFenceConflict(RuntimeError):
+    """A stale scheduler attempted to mutate a fenced occurrence."""
+
+
+class ScheduleLeasePort(Protocol):
+    def acquire_lease(
+        self,
+        *,
+        scope_id: str,
+        owner_id: str,
+        lease_id: str,
+        ttl_seconds: float,
+        expected_execution_epoch: int = 0,
+        now: float | None = None,
+    ) -> ScheduleLease: ...
+
+    def heartbeat_lease(
+        self,
+        *,
+        scope_id: str,
+        fence_token: str,
+        ttl_seconds: float,
+        now: float | None = None,
+    ) -> ScheduleLease: ...
+
+    def release_lease(
+        self,
+        *,
+        scope_id: str,
+        fence_token: str,
+        now: float | None = None,
+    ) -> bool: ...
 
 @dataclass(frozen=True)
 class CronHourMinuteExpression:
@@ -245,6 +374,8 @@ class ScheduleOccurrence:
     status: ScheduleOccurrenceStatus | str = (
         ScheduleOccurrenceStatus.PENDING)
     claim_id: str = ""
+    dispatcher_epoch: int = 0
+    fence_token: str = ""
     claimed_at: float = 0.0
     dispatched_at: float = 0.0
     task_id: str = ""
@@ -261,6 +392,7 @@ class ScheduleOccurrence:
             "timezone",
             "expression",
             "claim_id",
+            "fence_token",
             "task_id",
             "reason",
             "replaced_by_id",
@@ -279,6 +411,8 @@ class ScheduleOccurrence:
             raise ValueError("ScheduleOccurrence occurrence_id 不匹配")
         object.__setattr__(
             self, "status", ScheduleOccurrenceStatus(self.status))
+        object.__setattr__(
+            self, "dispatcher_epoch", max(0, int(self.dispatcher_epoch)))
         for name in (
             "claimed_at", "dispatched_at", "completed_at",
         ):
@@ -319,6 +453,8 @@ class ScheduleOccurrence:
             "expression": self.expression,
             "status": ScheduleOccurrenceStatus(self.status).value,
             "claim_id": self.claim_id,
+            "dispatcher_epoch": self.dispatcher_epoch,
+            "fence_token": self.fence_token,
             "claimed_at": self.claimed_at,
             "dispatched_at": self.dispatched_at,
             "task_id": self.task_id,
@@ -346,6 +482,8 @@ class ScheduleOccurrence:
                 else str(status_raw)
             ),
             claim_id=str(raw.get("claim_id") or ""),
+            dispatcher_epoch=int(str(raw.get("dispatcher_epoch") or 0)),
+            fence_token=str(raw.get("fence_token") or ""),
             claimed_at=float(str(raw.get("claimed_at") or 0.0)),
             dispatched_at=float(str(raw.get("dispatched_at") or 0.0)),
             task_id=str(raw.get("task_id") or ""),
@@ -361,6 +499,14 @@ class ScheduleOccurrence:
 
 @dataclass(frozen=True)
 class ScheduleMetrics:
+    """Runtime scheduling metrics, not business Outcome metrics.
+
+    ``runtime_completion_rate`` is derived from Runtime Task terminal states.
+    A business acceptance ratio belongs in ``business_outcome_rate`` and is
+    intentionally unavailable until schedule occurrences are linked to the
+    authoritative Outcome ledger.
+    """
+
     schedule_id: str
     occurrences: int = 0
     dispatched: int = 0
@@ -375,7 +521,8 @@ class ScheduleMetrics:
     trigger_latency_p50_ms: float = 0.0
     trigger_latency_p95_ms: float = 0.0
     next_due_at: float | None = None
-    scheduled_acceptance_rate: float = 0.0
+    runtime_completion_rate: float = 0.0
+    business_outcome_rate: float | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -394,9 +541,15 @@ class ScheduleMetrics:
                 self, name, max(0.0, float(getattr(self, name))))
         object.__setattr__(
             self,
-            "scheduled_acceptance_rate",
-            min(1.0, max(0.0, float(self.scheduled_acceptance_rate))),
+            "runtime_completion_rate",
+            min(1.0, max(0.0, float(self.runtime_completion_rate))),
         )
+        if self.business_outcome_rate is not None:
+            object.__setattr__(
+                self,
+                "business_outcome_rate",
+                min(1.0, max(0.0, float(self.business_outcome_rate))),
+            )
         if self.next_due_at is not None:
             object.__setattr__(
                 self, "next_due_at", float(self.next_due_at))
@@ -419,8 +572,8 @@ class ScheduleMetrics:
             "trigger_latency_p50_ms": self.trigger_latency_p50_ms,
             "trigger_latency_p95_ms": self.trigger_latency_p95_ms,
             "next_due_at": self.next_due_at,
-            "scheduled_acceptance_rate": (
-                self.scheduled_acceptance_rate),
+            "runtime_completion_rate": self.runtime_completion_rate,
+            "business_outcome_rate": self.business_outcome_rate,
             "metadata": dict(self.metadata),
         }
 
@@ -460,6 +613,120 @@ class ScheduleCycleResult:
         object.__setattr__(self, "reason", str(self.reason or ""))
 
 
+class ScheduleStorePort(Protocol):
+    def upsert_definition(
+        self, definition: ScheduleDefinition,
+    ) -> ScheduleDefinition: ...
+
+    def get_definition(
+        self, schedule_id: str,
+    ) -> ScheduleDefinition | None: ...
+
+    def list_definitions(self) -> tuple[ScheduleDefinition, ...]: ...
+
+    def ensure_occurrence(
+        self, occurrence: ScheduleOccurrence,
+    ) -> ScheduleOccurrence: ...
+
+    def get_occurrence(
+        self, occurrence_id: str,
+    ) -> ScheduleOccurrence | None: ...
+
+    def claim(
+        self,
+        schedule_id: str,
+        occurrence_id: str,
+        *,
+        claim_id: str,
+        now: float | None = None,
+        dispatcher_epoch: int = 0,
+        fence_token: str = "",
+        reclaim_unbound: bool = False,
+    ) -> ScheduleOccurrence | None: ...
+
+    def adopt_claim(
+        self,
+        occurrence_id: str,
+        *,
+        dispatcher_epoch: int,
+        fence_token: str,
+        expected_task_id: str = "",
+    ) -> ScheduleOccurrence | None: ...
+
+    def mark_dispatched(
+        self,
+        occurrence_id: str,
+        *,
+        task_id: str,
+        dispatched_at: float | None = None,
+        expected_fence_token: str = "",
+        dispatcher_epoch: int = 0,
+    ) -> ScheduleOccurrence: ...
+
+    def mark_completed(
+        self,
+        occurrence_id: str,
+        *,
+        completed_at: float | None = None,
+        expected_fence_token: str = "",
+        dispatcher_epoch: int = 0,
+    ) -> ScheduleOccurrence: ...
+
+    def mark_skipped(
+        self,
+        occurrence_id: str,
+        *,
+        reason: str,
+        expected_fence_token: str = "",
+        dispatcher_epoch: int = 0,
+    ) -> ScheduleOccurrence: ...
+
+    def mark_failed(
+        self,
+        occurrence_id: str,
+        *,
+        reason: str,
+        expected_fence_token: str = "",
+        dispatcher_epoch: int = 0,
+    ) -> ScheduleOccurrence: ...
+
+    def mark_replaced(
+        self,
+        occurrence_id: str,
+        *,
+        replaced_by_id: str,
+        reason: str = "coalesced into newer occurrence",
+        expected_fence_token: str = "",
+        dispatcher_epoch: int = 0,
+    ) -> ScheduleOccurrence: ...
+
+    def mark_prompt_required(
+        self,
+        occurrence_id: str,
+        *,
+        reason: str,
+        expected_fence_token: str = "",
+        dispatcher_epoch: int = 0,
+    ) -> ScheduleOccurrence: ...
+
+    def list_occurrences(
+        self, schedule_id: str = "",
+    ) -> tuple[ScheduleOccurrence, ...]: ...
+
+    def cursor(self, schedule_id: str) -> float: ...
+
+    def set_cursor(
+        self,
+        schedule_id: str,
+        cursor: float,
+        *,
+        expected_fence_token: str = "",
+        dispatcher_epoch: int = 0,
+    ) -> None: ...
+
+    def claim_conflicts(self, schedule_id: str) -> int: ...
+
+
 def occurrence_id(schedule_id: str, scheduled_for_utc: float) -> str:
     return "occurrence-" + hashlib.sha256(
         f"{schedule_id}:{float(scheduled_for_utc):.9f}".encode("utf-8")
@@ -469,6 +736,14 @@ def occurrence_id(schedule_id: str, scheduled_for_utc: float) -> str:
 def schedule_occurrence_idempotency_key(
     occurrence: ScheduleOccurrence,
 ) -> str:
+    """Return the Task-submission key for one scheduled occurrence.
+
+    This deduplicates trigger fan-out into one Runtime Task. It does not make
+    external writes, notifications or payments exactly-once; those operations
+    still require the resource-side receipt, authoritative lookup or business
+    idempotency mechanism owned by the executing tool.
+    """
+
     return f"schedule:{occurrence.schedule_id}:{occurrence.occurrence_id}"
 
 
@@ -503,12 +778,20 @@ __all__ = [
     "FixedRateBasis",
     "ScheduleDefinition",
     "ScheduleCycleResult",
+    "ScheduleFenceConflict",
+    "ScheduleLease",
+    "ScheduleLeaseConflict",
+    "ScheduleLeasePort",
     "ScheduleMetrics",
     "ScheduleMisfirePolicy",
     "ScheduleOccurrence",
     "ScheduleOccurrenceStatus",
     "ScheduleOverlapPolicy",
+    "ScheduleStorePort",
     "ScheduleTriggerType",
+    "TriggerEnvelope",
+    "TriggerProducerPort",
+    "TriggerSource",
     "occurrence_id",
     "schedule_occurrence_idempotency_key",
 ]

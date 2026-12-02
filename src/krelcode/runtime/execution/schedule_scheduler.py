@@ -6,7 +6,8 @@ import asyncio
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Mapping, Protocol
+from typing import Mapping, Protocol, TypedDict
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from ...contracts.runtime import (
@@ -22,15 +23,19 @@ from ...contracts.scheduling import (
     FixedRateBasis,
     ScheduleCycleResult,
     ScheduleDefinition,
+    ScheduleFenceConflict,
+    ScheduleLease,
+    ScheduleLeaseConflict,
+    ScheduleLeasePort,
     ScheduleMetrics,
     ScheduleMisfirePolicy,
     ScheduleOccurrence,
     ScheduleOccurrenceStatus,
     ScheduleOverlapPolicy,
+    ScheduleStorePort,
     ScheduleTriggerType,
     schedule_occurrence_idempotency_key,
 )
-from .schedule_store import LocalScheduleStore
 
 
 class ScheduleRuntimePort(Protocol):
@@ -43,21 +48,35 @@ class ScheduleRuntimePort(Protocol):
     def inspect(self, task_id: str) -> RuntimeTaskState: ...
 
 
+class _FenceKwargs(TypedDict):
+    expected_fence_token: str
+    dispatcher_epoch: int
+
+
 class LocalScheduleScheduler:
     """Materialize due occurrences, claim them and submit one Task each."""
 
     def __init__(
         self,
         runtime: ScheduleRuntimePort,
-        store: LocalScheduleStore,
+        store: ScheduleStorePort,
         executors: Mapping[str, RuntimeTaskExecutorPort],
         *,
         owner_id: str = "local-scheduler",
+        lease_store: ScheduleLeasePort | None = None,
+        lease_scope_id: str = "schedule-dispatcher",
+        lease_ttl_seconds: float = 60.0,
     ) -> None:
         self.runtime = runtime
         self.store = store
         self.executors = dict(executors)
-        self.owner_id = str(owner_id or "local-scheduler")
+        self.owner_id = str(owner_id or "local-scheduler").strip()
+        self.lease_store = lease_store
+        self.lease_scope_id = str(
+            lease_scope_id or "schedule-dispatcher").strip()
+        self.lease_ttl_seconds = float(lease_ttl_seconds)
+        if self.lease_ttl_seconds <= 0:
+            raise ValueError("lease_ttl_seconds 必须大于 0")
 
     async def run_once(
         self,
@@ -65,11 +84,73 @@ class LocalScheduleScheduler:
         now: float | None = None,
     ) -> tuple[ScheduleCycleResult, ...]:
         current = time.time() if now is None else float(now)
-        results = [
-            await self._run_schedule(definition, current)
-            for definition in self.store.list_definitions()
-        ]
-        return tuple(results)
+        lease = await self.acquire_scope_lease()
+        if lease is None:
+            unfenced_results = [
+                await self._run_schedule(definition, current, None)
+                for definition in self.store.list_definitions()
+            ]
+            return tuple(unfenced_results)
+        try:
+            lease = await self.heartbeat_scope_lease(lease)
+            fenced_results: list[ScheduleCycleResult] = []
+            for definition in self.store.list_definitions():
+                lease = await self.heartbeat_scope_lease(lease)
+                fenced_results.append(await self._run_schedule(
+                    definition, current, lease))
+        except BaseException:
+            try:
+                await self.release_scope_lease(lease)
+            except (ScheduleLeaseConflict, ScheduleFenceConflict):
+                pass
+            raise
+        else:
+            await self.release_scope_lease(lease)
+            return tuple(fenced_results)
+
+    async def acquire_scope_lease(
+        self,
+        *,
+        now: float | None = None,
+    ) -> ScheduleLease | None:
+        if self.lease_store is None:
+            return None
+        return self.lease_store.acquire_lease(
+            scope_id=self.lease_scope_id,
+            owner_id=self.owner_id,
+            lease_id=f"{self.owner_id}:{time.time_ns()}:{uuid4().hex[:12]}",
+            ttl_seconds=self.lease_ttl_seconds,
+            now=now,
+        )
+
+    async def heartbeat_scope_lease(
+        self,
+        lease: ScheduleLease,
+        *,
+        now: float | None = None,
+    ) -> ScheduleLease:
+        if self.lease_store is None:
+            return lease
+        return self.lease_store.heartbeat_lease(
+            scope_id=lease.scope_id,
+            fence_token=lease.fence_token,
+            ttl_seconds=self.lease_ttl_seconds,
+            now=now,
+        )
+
+    async def release_scope_lease(
+        self,
+        lease: ScheduleLease,
+        *,
+        now: float | None = None,
+    ) -> bool:
+        if self.lease_store is None:
+            return True
+        return self.lease_store.release_lease(
+            scope_id=lease.scope_id,
+            fence_token=lease.fence_token,
+            now=now,
+        )
 
     async def run(
         self,
@@ -78,7 +159,11 @@ class LocalScheduleScheduler:
         interval_seconds: float = 5.0,
     ) -> None:
         while not stop_event.is_set():
-            await self.run_once()
+            try:
+                await self.run_once()
+            except ScheduleLeaseConflict:
+                # A standby scheduler keeps polling for the next epoch.
+                pass
             try:
                 await asyncio.wait_for(
                     stop_event.wait(),
@@ -166,16 +251,22 @@ class LocalScheduleScheduler:
                 self._next_due_at(definition, current)
                 if definition is not None else None
             ),
-            scheduled_acceptance_rate=(
+            runtime_completion_rate=(
                 completed / terminal if terminal else 0.0),
+            business_outcome_rate=None,
+            metadata={
+                "completion_basis": "runtime_task_status",
+                "business_outcome_available": False,
+            },
         )
 
     async def _run_schedule(
         self,
         definition: ScheduleDefinition,
         now: float,
+        lease: ScheduleLease | None,
     ) -> ScheduleCycleResult:
-        completed = self._reconcile_dispatched(definition, now)
+        completed = self._reconcile_dispatched(definition, now, lease)
         if not definition.enabled:
             return ScheduleCycleResult(
                 definition.schedule_id,
@@ -194,11 +285,16 @@ class LocalScheduleScheduler:
             self.store.set_cursor(
                 definition.schedule_id,
                 max(item.scheduled_for_utc for item in planned),
+                **self._fence_kwargs(lease),
             )
         elif ScheduleTriggerType(definition.trigger_type) is (
             ScheduleTriggerType.CRON
         ):
-            self.store.set_cursor(definition.schedule_id, now)
+            self.store.set_cursor(
+                definition.schedule_id,
+                now,
+                **self._fence_kwargs(lease),
+            )
         pending = [
             item for item in self.store.list_occurrences(
                 definition.schedule_id)
@@ -210,12 +306,12 @@ class LocalScheduleScheduler:
             and item.scheduled_for_utc <= now
         ]
         skipped, prompt, candidates = self._apply_misfire_policy(
-            definition, pending, now)
+            definition, pending, now, lease)
         replaced = 0
         active = self._active_occurrences(definition.schedule_id)
         if len(active) >= definition.max_concurrency and candidates:
             candidates, replaced = self._apply_overlap_policy(
-                definition, candidates, active)
+                definition, candidates, active, lease)
         claimed = 0
         dispatched = 0
         failed = 0
@@ -235,16 +331,11 @@ class LocalScheduleScheduler:
                 definition.max_concurrency
             ):
                 break
-            claimed_occurrence = (
-                occurrence
-                if ScheduleOccurrenceStatus(occurrence.status)
-                is ScheduleOccurrenceStatus.CLAIMED
-                else self.store.claim(
-                    definition.schedule_id,
-                    occurrence.occurrence_id,
-                    claim_id=self._claim_id(occurrence),
-                    now=now,
-                )
+            claimed_occurrence = self._claim_for_dispatch(
+                definition,
+                occurrence,
+                now=now,
+                lease=lease,
             )
             if claimed_occurrence is None:
                 continue
@@ -252,8 +343,9 @@ class LocalScheduleScheduler:
             executor = self.executors.get(definition.schedule_id)
             if executor is None:
                 self.store.mark_failed(
-                    occurrence.occurrence_id,
+                    claimed_occurrence.occurrence_id,
                     reason="schedule executor is missing",
+                    **self._fence_kwargs(lease),
                 )
                 failed += 1
                 continue
@@ -263,15 +355,23 @@ class LocalScheduleScheduler:
                 handle = self.runtime.submit_submission(submission, executor)
             except Exception as exc:
                 self.store.mark_failed(
-                    occurrence.occurrence_id,
+                    claimed_occurrence.occurrence_id,
                     reason=f"{type(exc).__name__}: {exc}",
+                    **self._fence_kwargs(lease),
                 )
                 failed += 1
                 continue
+            if (
+                claimed_occurrence.task_id
+                and claimed_occurrence.task_id != str(handle.task_id)
+            ):
+                raise ScheduleFenceConflict(
+                    "调度幂等键返回了不同的 Task，拒绝绑定 occurrence")
             self.store.mark_dispatched(
-                occurrence.occurrence_id,
+                claimed_occurrence.occurrence_id,
                 task_id=str(handle.task_id),
                 dispatched_at=now,
+                **self._fence_kwargs(lease),
             )
             dispatched += 1
         return ScheduleCycleResult(
@@ -291,6 +391,7 @@ class LocalScheduleScheduler:
         self,
         definition: ScheduleDefinition,
         now: float,
+        lease: ScheduleLease | None,
     ) -> int:
         completed = 0
         for occurrence in self.store.list_occurrences(definition.schedule_id):
@@ -310,16 +411,30 @@ class LocalScheduleScheduler:
                 # Runtime rebuild owns recovery; do not turn a recoverable
                 # scheduled task into a failed occurrence prematurely.
                 continue
+            if (
+                lease is not None
+                and occurrence.fence_token != lease.fence_token
+            ):
+                adopted = self.store.adopt_claim(
+                    occurrence.occurrence_id,
+                    dispatcher_epoch=lease.execution_epoch,
+                    fence_token=lease.fence_token,
+                    expected_task_id=occurrence.task_id,
+                )
+                if adopted is None:
+                    continue
             if state.status is RuntimeTaskStatus.COMPLETED:
                 self.store.mark_completed(
                     occurrence.occurrence_id,
                     completed_at=state.updated_at or now,
+                    **self._fence_kwargs(lease),
                 )
                 completed += 1
             else:
                 self.store.mark_failed(
                     occurrence.occurrence_id,
                     reason=f"task ended as {state.status.value}",
+                    **self._fence_kwargs(lease),
                 )
         return completed
 
@@ -457,6 +572,7 @@ class LocalScheduleScheduler:
         definition: ScheduleDefinition,
         pending: list[ScheduleOccurrence],
         now: float,
+        lease: ScheduleLease | None,
     ) -> tuple[int, int, list[ScheduleOccurrence]]:
         policy = ScheduleMisfirePolicy(definition.misfire_policy)
         missed = [
@@ -473,17 +589,27 @@ class LocalScheduleScheduler:
             return skipped, prompt, candidates
         if policy is ScheduleMisfirePolicy.SKIP:
             for item in missed:
-                self.store.mark_skipped(item.occurrence_id, reason="missed")
+                self.store.mark_skipped(
+                    item.occurrence_id,
+                    reason="missed",
+                    **self._fence_kwargs(lease),
+                )
                 skipped += 1
         elif policy is ScheduleMisfirePolicy.PROMPT:
             for item in missed:
                 self.store.mark_prompt_required(
-                    item.occurrence_id, reason="misfire requires prompt")
+                    item.occurrence_id,
+                    reason="misfire requires prompt",
+                    **self._fence_kwargs(lease),
+                )
                 prompt += 1
         elif policy is ScheduleMisfirePolicy.RUN_LATEST:
             for item in missed[:-1]:
                 self.store.mark_skipped(
-                    item.occurrence_id, reason="superseded by run_latest")
+                    item.occurrence_id,
+                    reason="superseded by run_latest",
+                    **self._fence_kwargs(lease),
+                )
                 skipped += 1
             candidates.append(missed[-1])
         else:
@@ -492,6 +618,7 @@ class LocalScheduleScheduler:
                 self.store.mark_skipped(
                     item.occurrence_id,
                     reason="run_all catch-up limit exceeded",
+                    **self._fence_kwargs(lease),
                 )
                 skipped += 1
             candidates.extend(selected)
@@ -503,6 +630,7 @@ class LocalScheduleScheduler:
         definition: ScheduleDefinition,
         candidates: list[ScheduleOccurrence],
         active: list[ScheduleOccurrence],
+        lease: ScheduleLease | None,
     ) -> tuple[list[ScheduleOccurrence], int]:
         del active
         policy = ScheduleOverlapPolicy(definition.overlap_policy)
@@ -513,6 +641,7 @@ class LocalScheduleScheduler:
                 self.store.mark_skipped(
                     item.occurrence_id,
                     reason="schedule concurrency limit reached",
+                    **self._fence_kwargs(lease),
                 )
             return [], 0
         latest = candidates[-1]
@@ -521,6 +650,7 @@ class LocalScheduleScheduler:
             self.store.mark_replaced(
                 item.occurrence_id,
                 replaced_by_id=latest.occurrence_id,
+                **self._fence_kwargs(lease),
             )
             replaced += 1
         return [], replaced
@@ -556,6 +686,60 @@ class LocalScheduleScheduler:
             and item.dispatched_at >= now - 60.0
         )
 
+    def _claim_for_dispatch(
+        self,
+        definition: ScheduleDefinition,
+        occurrence: ScheduleOccurrence,
+        *,
+        now: float,
+        lease: ScheduleLease | None,
+    ) -> ScheduleOccurrence | None:
+        status = ScheduleOccurrenceStatus(occurrence.status)
+        if lease is None:
+            if status is ScheduleOccurrenceStatus.CLAIMED:
+                return occurrence
+            return self.store.claim(
+                definition.schedule_id,
+                occurrence.occurrence_id,
+                claim_id=self._claim_id(occurrence),
+                now=now,
+            )
+        if status is ScheduleOccurrenceStatus.PENDING:
+            return self.store.claim(
+                definition.schedule_id,
+                occurrence.occurrence_id,
+                claim_id=self._claim_id(occurrence),
+                now=now,
+                dispatcher_epoch=lease.execution_epoch,
+                fence_token=lease.fence_token,
+            )
+        if status is not ScheduleOccurrenceStatus.CLAIMED:
+            return None
+        if not occurrence.task_id:
+            return self.store.claim(
+                definition.schedule_id,
+                occurrence.occurrence_id,
+                claim_id=self._claim_id(occurrence),
+                now=now,
+                dispatcher_epoch=lease.execution_epoch,
+                fence_token=lease.fence_token,
+                reclaim_unbound=True,
+            )
+        return self.store.adopt_claim(
+            occurrence.occurrence_id,
+            dispatcher_epoch=lease.execution_epoch,
+            fence_token=lease.fence_token,
+            expected_task_id=occurrence.task_id,
+        )
+
+    def _fence_kwargs(self, lease: ScheduleLease | None) -> _FenceKwargs:
+        return {
+            "expected_fence_token": (
+                lease.fence_token if lease is not None else ""),
+            "dispatcher_epoch": (
+                lease.execution_epoch if lease is not None else 0),
+        }
+
     def _claim_id(self, occurrence: ScheduleOccurrence) -> str:
         return (
             f"{self.owner_id}:{occurrence.occurrence_id}:"
@@ -589,6 +773,8 @@ class LocalScheduleScheduler:
                 "schedule_id": occurrence.schedule_id,
                 "scheduled_for_utc": occurrence.scheduled_for_utc,
                 "template_idempotency_key": template.task.idempotency_key,
+                "trigger_idempotency_scope": "task_submission_only",
+                "side_effect_deduplication": "resource_receipt_required",
             },
         )
         return replace(
