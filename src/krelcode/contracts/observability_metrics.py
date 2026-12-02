@@ -94,6 +94,7 @@ _ENVIRONMENT_LABELS = (
     "action",
     "phase",
     "state",
+    "reuse_class",
 )
 _INFRASTRUCTURE_LABELS = (
     "instance_id",

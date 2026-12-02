@@ -129,11 +129,20 @@ class ToolSandboxMetricRecorder:
 
     def _environment_changed(self, event: EventEnvelope) -> None:
         payload = event.payload
+        detail = payload.get("detail")
+        detail = detail if isinstance(detail, Mapping) else {}
         labels = {
             "backend": _bounded(str(payload.get("backend") or "unknown")),
             "action": _bounded(str(payload.get("action") or "unknown")),
             "phase": _bounded(str(payload.get("phase") or "other")),
             "state": _bounded(str(payload.get("state") or "unknown")),
+            "reuse_class": (
+                "reuse"
+                if bool(detail.get("pool_reuse"))
+                else "cold_start"
+                if bool(detail.get("cold_start"))
+                else "not_applicable"
+            ),
         }
         self._record("krelcode.environment.transitions", 1.0, labels)
         duration = _number(payload.get("duration_ms"))

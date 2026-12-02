@@ -217,6 +217,7 @@ def test_tool_sandbox_metrics_use_bounded_dimensions() -> None:
         "action": "prepare",
         "phase": "prepare",
         "state": "ready",
+        "reuse_class": "not_applicable",
     }) == 1
     assert exporter.histogram_values(
         "krelcode.environment.stage.duration") == (80.0,)

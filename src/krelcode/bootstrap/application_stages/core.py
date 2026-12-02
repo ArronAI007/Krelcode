@@ -732,6 +732,11 @@ async def build_core_services(
             loop.tool_context.workspace_root,
             webui_options,
             note=context.note,
+            audit_path=(
+                auditor.path
+                if auditor is not None and auditor.enabled
+                else None
+            ),
         )
         if webui_options.enabled else None
     )
