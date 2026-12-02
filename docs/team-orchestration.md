@@ -17,6 +17,24 @@ The manifest is persisted with `TeamState` in `LocalTeamStore`. A restarted
 process can therefore recover membership and responsibility without replaying
 the conversation that originally formed the team.
 
+`TeamRoleDefinition` separates professional capability from organizational
+mandate. A role declares responsibilities, deliverables, required capabilities,
+decision scope, escalation triggers, and whether it can execute, review or
+accept work.
+
+`WorkItemAssignment` separately records:
+
+- executor member IDs;
+- reviewer member IDs;
+- observer member IDs;
+- decision owner;
+- required review roles.
+
+Observers can inspect an assigned WorkItem but gain no execution or acceptance
+authority. Reviewers may submit `WorkItemReview`; completion requires a latest
+accepted review for every required review role and for the decision owner when
+one is configured.
+
 ## Topology selection
 
 `TeamTopologyPolicy` derives topology from work properties instead of letting a
@@ -105,6 +123,11 @@ Artifact/Evidence references. Reassignment:
 
 The historical handoff chain remains in Team State.
 
+Membership changes are append-only `TeamMembershipRevision` records. When a
+member leaves, active execution and review assignments are replaced or
+escalated, governance roles require an explicit successor, and observers are
+removed without receiving authority.
+
 ## Findings and conflicts
 
 `TeamFinding` stores severity, claim, evidence and resolution state. High,
@@ -135,6 +158,11 @@ The transport can be backed by the existing A2A/remote-agent gateway, a local
 process bridge or another connector. Team Store remains authoritative for
 message history and retry state; the transport does not own team membership or
 work status.
+
+Messages may be visible to the whole Team, one WorkItem's participants, an
+explicit participant set, or a registered `TeamInterface`. Interface scope
+lists provider/consumer members and related WorkItems. Visibility never grants
+execution, review or acceptance authority (`authority_effect` remains `none`).
 
 ## Artifact delivery and workspace boundary
 

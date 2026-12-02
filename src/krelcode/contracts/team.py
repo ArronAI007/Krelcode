@@ -229,12 +229,31 @@ class TeamArtifactStatus(str, Enum):
     FAILED = "failed"
 
 
+class TeamReviewDecision(str, Enum):
+    ACCEPTED = "accepted"
+    CHANGES_REQUESTED = "changes_requested"
+    REJECTED = "rejected"
+
+
+class TeamMembershipStatus(str, Enum):
+    ACTIVE = "active"
+    LEFT = "left"
+
+
+class TeamMessageVisibility(str, Enum):
+    TEAM = "team"
+    WORK_ITEM = "work_item"
+    PARTICIPANTS = "participants"
+    INTERFACE = "interface"
+
+
 @dataclass(frozen=True)
 class TeamMember:
     agent_id: str
     role: str
     definition: str = "general-purpose"
     capabilities: tuple[str, ...] = ()
+    role_ids: tuple[str, ...] = ()
     allowed_tools: tuple[str, ...] = ()
     permission_mode: str = ""
     mcp_servers: tuple[str, ...] = ()
@@ -260,6 +279,7 @@ class TeamMember:
         for name in ("capabilities", "allowed_tools", "mcp_servers"):
             object.__setattr__(
                 self, name, _strings(getattr(self, name)))
+        object.__setattr__(self, "role_ids", _strings(self.role_ids))
         object.__setattr__(
             self, "max_concurrency",
             max(1, int(self.max_concurrency)))
@@ -273,11 +293,16 @@ class TeamMember:
     ) -> bool:
         required_role = str(role or "").strip()
         available = set(self.capabilities)
+        roles = set(self.role_ids) | {self.role}
         return (
             self.kind is not TeamMemberKind.HUMAN
-            and (not required_role or self.role == required_role)
+            and (not required_role or required_role in roles)
             and set(capabilities).issubset(available)
         )
+
+    @property
+    def all_role_ids(self) -> tuple[str, ...]:
+        return _strings((self.role, *self.role_ids))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -285,6 +310,7 @@ class TeamMember:
             "role": self.role,
             "definition": self.definition,
             "capabilities": list(self.capabilities),
+            "role_ids": list(self.role_ids),
             "allowed_tools": list(self.allowed_tools),
             "permission_mode": self.permission_mode,
             "mcp_servers": list(self.mcp_servers),
@@ -304,6 +330,7 @@ class TeamMember:
             role=str(raw.get("role") or ""),
             definition=str(raw.get("definition") or "general-purpose"),
             capabilities=_strings(raw.get("capabilities")),
+            role_ids=_strings(raw.get("role_ids")),
             allowed_tools=_strings(raw.get("allowed_tools")),
             permission_mode=str(raw.get("permission_mode") or ""),
             mcp_servers=_strings(raw.get("mcp_servers")),
@@ -313,6 +340,67 @@ class TeamMember:
             protocol=str(raw.get("protocol") or "a2a"),
             adapter_id=str(raw.get("adapter_id") or ""),
             max_concurrency=int(str(raw.get("max_concurrency") or 1)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class TeamRoleDefinition:
+    role_id: str
+    responsibilities: tuple[str, ...] = ()
+    deliverables: tuple[str, ...] = ()
+    required_capabilities: tuple[str, ...] = ()
+    decision_scope: tuple[str, ...] = ()
+    escalation_triggers: tuple[str, ...] = ()
+    can_execute: bool = True
+    can_review: bool = False
+    can_accept: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "role_id", str(self.role_id or "").strip())
+        if not self.role_id:
+            raise ValueError("TeamRoleDefinition.role_id 不能为空")
+        for name in (
+            "responsibilities", "deliverables", "required_capabilities",
+            "decision_scope", "escalation_triggers",
+        ):
+            object.__setattr__(
+                self, name, _strings(getattr(self, name)))
+        for name in ("can_execute", "can_review", "can_accept"):
+            object.__setattr__(
+                self, name, bool(getattr(self, name)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "role_id": self.role_id,
+            "responsibilities": list(self.responsibilities),
+            "deliverables": list(self.deliverables),
+            "required_capabilities": list(self.required_capabilities),
+            "decision_scope": list(self.decision_scope),
+            "escalation_triggers": list(self.escalation_triggers),
+            "can_execute": self.can_execute,
+            "can_review": self.can_review,
+            "can_accept": self.can_accept,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "TeamRoleDefinition":
+        return cls(
+            role_id=str(raw.get("role_id") or ""),
+            responsibilities=_strings(raw.get("responsibilities")),
+            deliverables=_strings(raw.get("deliverables")),
+            required_capabilities=_strings(
+                raw.get("required_capabilities")),
+            decision_scope=_strings(raw.get("decision_scope")),
+            escalation_triggers=_strings(
+                raw.get("escalation_triggers")),
+            can_execute=bool(raw.get("can_execute", True)),
+            can_review=bool(raw.get("can_review", False)),
+            can_accept=bool(raw.get("can_accept", False)),
             metadata=_mapping(raw.get("metadata")),
         )
 
@@ -379,6 +467,123 @@ class TeamHandoff:
 
 
 @dataclass(frozen=True)
+class WorkItemAssignment:
+    executor_member_ids: tuple[str, ...] = ()
+    reviewer_member_ids: tuple[str, ...] = ()
+    observer_member_ids: tuple[str, ...] = ()
+    decision_owner: str = ""
+    required_review_roles: tuple[str, ...] = ()
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "executor_member_ids", "reviewer_member_ids",
+            "observer_member_ids", "required_review_roles",
+        ):
+            object.__setattr__(
+                self, name, _strings(getattr(self, name)))
+        object.__setattr__(
+            self,
+            "decision_owner",
+            str(self.decision_owner or "").strip(),
+        )
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    @property
+    def participants(self) -> tuple[str, ...]:
+        return _strings((
+            *self.executor_member_ids,
+            *self.reviewer_member_ids,
+            *self.observer_member_ids,
+            self.decision_owner,
+        ))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "executor_member_ids": list(self.executor_member_ids),
+            "reviewer_member_ids": list(self.reviewer_member_ids),
+            "observer_member_ids": list(self.observer_member_ids),
+            "decision_owner": self.decision_owner,
+            "required_review_roles": list(self.required_review_roles),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "WorkItemAssignment":
+        return cls(
+            executor_member_ids=_strings(
+                raw.get("executor_member_ids")),
+            reviewer_member_ids=_strings(
+                raw.get("reviewer_member_ids")),
+            observer_member_ids=_strings(
+                raw.get("observer_member_ids")),
+            decision_owner=str(raw.get("decision_owner") or ""),
+            required_review_roles=_strings(
+                raw.get("required_review_roles")),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class WorkItemReview:
+    review_id: str
+    work_item_id: str
+    reviewer_member_id: str
+    role_id: str
+    decision: TeamReviewDecision | str
+    evidence_refs: tuple[str, ...] = ()
+    statement: str = ""
+    created_at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "review_id",
+            str(self.review_id or f"work-review-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "review_id", "work_item_id", "reviewer_member_id",
+            "role_id", "statement",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.work_item_id or not self.reviewer_member_id:
+            raise ValueError("WorkItemReview 缺少 work_item/reviewer")
+        object.__setattr__(
+            self, "decision", TeamReviewDecision(self.decision))
+        object.__setattr__(
+            self, "evidence_refs", _strings(self.evidence_refs))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "review_id": self.review_id,
+            "work_item_id": self.work_item_id,
+            "reviewer_member_id": self.reviewer_member_id,
+            "role_id": self.role_id,
+            "decision": TeamReviewDecision(self.decision).value,
+            "evidence_refs": list(self.evidence_refs),
+            "statement": self.statement,
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "WorkItemReview":
+        return cls(
+            review_id=str(raw.get("review_id") or ""),
+            work_item_id=str(raw.get("work_item_id") or ""),
+            reviewer_member_id=str(
+                raw.get("reviewer_member_id") or ""),
+            role_id=str(raw.get("role_id") or ""),
+            decision=str(raw.get("decision") or "rejected"),
+            evidence_refs=_strings(raw.get("evidence_refs")),
+            statement=str(raw.get("statement") or ""),
+            created_at=float(str(raw.get("created_at") or 0.0)),
+        )
+
+
+@dataclass(frozen=True)
 class TeamWorkItem:
     work_item_id: str
     objective: str
@@ -386,6 +591,8 @@ class TeamWorkItem:
     required_capabilities: tuple[str, ...] = ()
     depends_on: tuple[str, ...] = ()
     owner_member_id: str = ""
+    assignment: WorkItemAssignment = field(
+        default_factory=WorkItemAssignment)
     status: TeamWorkItemStatus | str = TeamWorkItemStatus.PENDING
     runtime_task_id: str = ""
     acceptance_criteria: tuple[str, ...] = ()
@@ -395,6 +602,7 @@ class TeamWorkItem:
     evidence_refs: tuple[str, ...] = ()
     result_ref: str = ""
     handoffs: tuple[TeamHandoff, ...] = ()
+    reviews: tuple[WorkItemReview, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -421,11 +629,23 @@ class TeamWorkItem:
                 self, name, _strings(getattr(self, name)))
         if self.work_item_id in self.depends_on:
             raise ValueError("TeamWorkItem 不能依赖自己")
+        assignment = self.assignment
+        if not isinstance(assignment, WorkItemAssignment):
+            assignment = WorkItemAssignment.from_dict(assignment)
+        object.__setattr__(self, "assignment", assignment)
+        if (
+            not self.owner_member_id
+            and assignment.executor_member_ids
+        ):
+            object.__setattr__(
+                self, "owner_member_id", assignment.executor_member_ids[0])
         object.__setattr__(self, "status", TeamWorkItemStatus(self.status))
         object.__setattr__(
             self, "attempts", max(0, int(self.attempts)))
         object.__setattr__(
             self, "handoffs", tuple(self.handoffs or ()))
+        object.__setattr__(
+            self, "reviews", tuple(self.reviews or ()))
         object.__setattr__(self, "metadata", _mapping(self.metadata))
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
@@ -442,6 +662,8 @@ class TeamWorkItem:
         artifact_refs: Sequence[str] | None = None,
         evidence_refs: Sequence[str] | None = None,
         handoff: TeamHandoff | None = None,
+        assignment: WorkItemAssignment | None = None,
+        review: WorkItemReview | None = None,
         increment_attempt: bool = False,
     ) -> "TeamWorkItem":
         return replace(
@@ -450,6 +672,9 @@ class TeamWorkItem:
             owner_member_id=(
                 self.owner_member_id
                 if owner_member_id is None else owner_member_id),
+            assignment=(
+                self.assignment
+                if assignment is None else assignment),
             runtime_task_id=(
                 self.runtime_task_id
                 if runtime_task_id is None else runtime_task_id),
@@ -464,6 +689,9 @@ class TeamWorkItem:
             handoffs=(
                 self.handoffs + (handoff,) if handoff is not None
                 else self.handoffs),
+            reviews=(
+                self.reviews + (review,) if review is not None
+                else self.reviews),
             attempts=self.attempts + (1 if increment_attempt else 0),
             updated_at=time.time(),
         )
@@ -476,6 +704,7 @@ class TeamWorkItem:
             "required_capabilities": list(self.required_capabilities),
             "depends_on": list(self.depends_on),
             "owner_member_id": self.owner_member_id,
+            "assignment": self.assignment.to_dict(),
             "status": TeamWorkItemStatus(self.status).value,
             "runtime_task_id": self.runtime_task_id,
             "acceptance_criteria": list(self.acceptance_criteria),
@@ -485,6 +714,7 @@ class TeamWorkItem:
             "evidence_refs": list(self.evidence_refs),
             "result_ref": self.result_ref,
             "handoffs": [item.to_dict() for item in self.handoffs],
+            "reviews": [item.to_dict() for item in self.reviews],
             "metadata": dict(self.metadata),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -493,6 +723,8 @@ class TeamWorkItem:
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> "TeamWorkItem":
         handoffs_raw = raw.get("handoffs")
+        assignment_raw = raw.get("assignment")
+        reviews_raw = raw.get("reviews")
         return cls(
             work_item_id=str(raw.get("work_item_id") or ""),
             objective=str(raw.get("objective") or ""),
@@ -501,6 +733,10 @@ class TeamWorkItem:
                 raw.get("required_capabilities")),
             depends_on=_strings(raw.get("depends_on")),
             owner_member_id=str(raw.get("owner_member_id") or ""),
+            assignment=WorkItemAssignment.from_dict(
+                assignment_raw
+                if isinstance(assignment_raw, Mapping)
+                else {}),
             status=str(raw.get("status") or "pending"),
             runtime_task_id=str(raw.get("runtime_task_id") or ""),
             acceptance_criteria=_strings(
@@ -514,6 +750,12 @@ class TeamWorkItem:
                 TeamHandoff.from_dict(item)
                 for item in (
                     handoffs_raw if isinstance(handoffs_raw, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            reviews=tuple(
+                WorkItemReview.from_dict(item)
+                for item in (
+                    reviews_raw if isinstance(reviews_raw, list) else ())
                 if isinstance(item, Mapping)
             ),
             metadata=_mapping(raw.get("metadata")),
@@ -712,6 +954,12 @@ class TeamMessage:
     recipient_member_id: str
     kind: TeamMessageKind | str
     payload: Mapping[str, object] = field(default_factory=dict)
+    work_item_id: str = ""
+    thread_id: str = ""
+    visibility: TeamMessageVisibility | str = TeamMessageVisibility.TEAM
+    visible_member_ids: tuple[str, ...] = ()
+    interface_id: str = ""
+    authority_effect: str = "none"
     deduplication_key: str = ""
     delivered_at: float = 0.0
     created_at: float = field(default_factory=time.time)
@@ -724,14 +972,19 @@ class TeamMessage:
         )
         for name in (
             "message_id", "team_id", "sender_member_id",
-            "recipient_member_id", "deduplication_key",
+            "recipient_member_id", "work_item_id", "thread_id",
+            "interface_id", "authority_effect", "deduplication_key",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(self, "kind", TeamMessageKind(self.kind))
+        object.__setattr__(
+            self, "visibility", TeamMessageVisibility(self.visibility))
         if not self.team_id or not self.recipient_member_id:
             raise ValueError("TeamMessage 缺少 team/recipient")
         object.__setattr__(self, "payload", _mapping(self.payload))
+        object.__setattr__(
+            self, "visible_member_ids", _strings(self.visible_member_ids))
         object.__setattr__(
             self, "delivered_at", max(0.0, float(self.delivered_at)))
         object.__setattr__(
@@ -752,6 +1005,12 @@ class TeamMessage:
             "recipient_member_id": self.recipient_member_id,
             "kind": TeamMessageKind(self.kind).value,
             "payload": dict(self.payload),
+            "work_item_id": self.work_item_id,
+            "thread_id": self.thread_id,
+            "visibility": TeamMessageVisibility(self.visibility).value,
+            "visible_member_ids": list(self.visible_member_ids),
+            "interface_id": self.interface_id,
+            "authority_effect": self.authority_effect,
             "deduplication_key": self.deduplication_key,
             "delivered_at": self.delivered_at,
             "created_at": self.created_at,
@@ -766,6 +1025,12 @@ class TeamMessage:
             recipient_member_id=str(raw.get("recipient_member_id") or ""),
             kind=str(raw.get("kind") or "status"),
             payload=_mapping(raw.get("payload")),
+            work_item_id=str(raw.get("work_item_id") or ""),
+            thread_id=str(raw.get("thread_id") or ""),
+            visibility=str(raw.get("visibility") or "team"),
+            visible_member_ids=_strings(raw.get("visible_member_ids")),
+            interface_id=str(raw.get("interface_id") or ""),
+            authority_effect=str(raw.get("authority_effect") or "none"),
             deduplication_key=str(raw.get("deduplication_key") or ""),
             delivered_at=float(str(raw.get("delivered_at") or 0.0)),
             created_at=float(str(raw.get("created_at") or 0.0)),
@@ -1117,10 +1382,148 @@ class TeamArtifactDelivery:
 
 
 @dataclass(frozen=True)
+class TeamMembershipRevision:
+    revision_id: str
+    team_id: str
+    member_id: str
+    role_ids: tuple[str, ...]
+    status: TeamMembershipStatus | str = TeamMembershipStatus.ACTIVE
+    actor_id: str = ""
+    reason: str = ""
+    previous_revision_id: str = ""
+    changed_at: float = field(default_factory=time.time)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "revision_id",
+            str(self.revision_id or f"membership-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "revision_id", "team_id", "member_id", "actor_id", "reason",
+            "previous_revision_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.team_id or not self.member_id:
+            raise ValueError("TeamMembershipRevision 缺少 team/member")
+        object.__setattr__(self, "role_ids", _strings(self.role_ids))
+        object.__setattr__(
+            self, "status", TeamMembershipStatus(self.status))
+        object.__setattr__(
+            self, "changed_at", max(0.0, float(self.changed_at)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "revision_id": self.revision_id,
+            "team_id": self.team_id,
+            "member_id": self.member_id,
+            "role_ids": list(self.role_ids),
+            "status": TeamMembershipStatus(self.status).value,
+            "actor_id": self.actor_id,
+            "reason": self.reason,
+            "previous_revision_id": self.previous_revision_id,
+            "changed_at": self.changed_at,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "TeamMembershipRevision":
+        return cls(
+            revision_id=str(raw.get("revision_id") or ""),
+            team_id=str(raw.get("team_id") or ""),
+            member_id=str(raw.get("member_id") or ""),
+            role_ids=_strings(raw.get("role_ids")),
+            status=str(raw.get("status") or "active"),
+            actor_id=str(raw.get("actor_id") or ""),
+            reason=str(raw.get("reason") or ""),
+            previous_revision_id=str(
+                raw.get("previous_revision_id") or ""),
+            changed_at=float(str(raw.get("changed_at") or 0.0)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class TeamInterface:
+    interface_id: str
+    team_id: str
+    name: str
+    provider_member_ids: tuple[str, ...] = ()
+    consumer_member_ids: tuple[str, ...] = ()
+    work_item_ids: tuple[str, ...] = ()
+    can_message: bool = True
+    can_share_artifacts: bool = True
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "interface_id",
+            str(self.interface_id or f"team-interface-{uuid4().hex[:16]}"),
+        )
+        for name in ("interface_id", "team_id", "name"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.team_id or not self.name:
+            raise ValueError("TeamInterface 缺少 team/name")
+        for name in (
+            "provider_member_ids", "consumer_member_ids", "work_item_ids",
+        ):
+            object.__setattr__(
+                self, name, _strings(getattr(self, name)))
+        object.__setattr__(self, "can_message", bool(self.can_message))
+        object.__setattr__(
+            self, "can_share_artifacts",
+            bool(self.can_share_artifacts))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def includes(self, member_id: str) -> bool:
+        return member_id in {
+            *self.provider_member_ids, *self.consumer_member_ids}
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "interface_id": self.interface_id,
+            "team_id": self.team_id,
+            "name": self.name,
+            "provider_member_ids": list(self.provider_member_ids),
+            "consumer_member_ids": list(self.consumer_member_ids),
+            "work_item_ids": list(self.work_item_ids),
+            "can_message": self.can_message,
+            "can_share_artifacts": self.can_share_artifacts,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "TeamInterface":
+        return cls(
+            interface_id=str(raw.get("interface_id") or ""),
+            team_id=str(raw.get("team_id") or ""),
+            name=str(raw.get("name") or ""),
+            provider_member_ids=_strings(
+                raw.get("provider_member_ids")),
+            consumer_member_ids=_strings(
+                raw.get("consumer_member_ids")),
+            work_item_ids=_strings(raw.get("work_item_ids")),
+            can_message=bool(raw.get("can_message", True)),
+            can_share_artifacts=bool(
+                raw.get("can_share_artifacts", True)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
 class TeamManifest:
     team_id: str
     objective: str
     members: tuple[TeamMember, ...]
+    roles: tuple[TeamRoleDefinition, ...] = ()
     topology: TeamTopology | str = TeamTopology.SUPERVISOR_WORKER
     owner_member_id: str = ""
     final_approver: str = ""
@@ -1151,6 +1554,11 @@ class TeamManifest:
         if len(member_ids) != len(set(member_ids)):
             raise ValueError("TeamManifest 成员 ID 必须唯一")
         object.__setattr__(self, "members", members)
+        roles = tuple(self.roles or ())
+        role_ids = tuple(item.role_id for item in roles)
+        if len(role_ids) != len(set(role_ids)):
+            raise ValueError("TeamManifest role_id 必须唯一")
+        object.__setattr__(self, "roles", roles)
         object.__setattr__(self, "topology", TeamTopology(self.topology))
         object.__setattr__(self, "subteam_ids", _strings(self.subteam_ids))
         for name in (
@@ -1184,6 +1592,11 @@ class TeamManifest:
             if item.agent_id == member_id
         ), None)
 
+    def role_definition(self, role_id: str) -> TeamRoleDefinition | None:
+        return next((
+            item for item in self.roles if item.role_id == role_id
+        ), None)
+
     def eligible_members(
         self,
         *,
@@ -1204,6 +1617,7 @@ class TeamManifest:
             "team_id": self.team_id,
             "objective": self.objective,
             "members": [item.to_dict() for item in self.members],
+            "roles": [item.to_dict() for item in self.roles],
             "topology": TeamTopology(self.topology).value,
             "owner_member_id": self.owner_member_id,
             "final_approver": self.final_approver,
@@ -1225,6 +1639,7 @@ class TeamManifest:
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> "TeamManifest":
         members_raw = raw.get("members")
+        roles_raw = raw.get("roles")
         return cls(
             team_id=str(raw.get("team_id") or ""),
             objective=str(raw.get("objective") or ""),
@@ -1232,6 +1647,12 @@ class TeamManifest:
                 TeamMember.from_dict(item)
                 for item in (
                     members_raw if isinstance(members_raw, list) else ())
+                if isinstance(item, Mapping)
+            ),
+            roles=tuple(
+                TeamRoleDefinition.from_dict(item)
+                for item in (
+                    roles_raw if isinstance(roles_raw, list) else ())
                 if isinstance(item, Mapping)
             ),
             topology=str(raw.get("topology") or "supervisor_worker"),
@@ -1263,6 +1684,8 @@ class TeamState:
     adapter_probes: tuple[MemberAdapterProbe, ...] = ()
     runtime_bindings: tuple[TeamMemberRuntimeBinding, ...] = ()
     artifact_deliveries: tuple[TeamArtifactDelivery, ...] = ()
+    membership_revisions: tuple[TeamMembershipRevision, ...] = ()
+    interfaces: tuple[TeamInterface, ...] = ()
     status: TeamStatus | str = TeamStatus.ACTIVE
     accepted_by: str = ""
     accepted_at: float = 0.0
@@ -1280,11 +1703,19 @@ class TeamState:
                 raise ValueError(
                     f"WorkItem {item.work_item_id} 依赖不存在: {missing}")
             if (
+                not TeamWorkItemStatus(item.status).terminal
+                and
                 item.owner_member_id
                 and self.manifest.member(item.owner_member_id) is None
             ):
                 raise ValueError(
                     f"WorkItem owner 不在团队中: {item.owner_member_id}")
+            if not TeamWorkItemStatus(item.status).terminal:
+                unknown = set(item.assignment.participants) - {
+                    member.agent_id for member in self.manifest.members}
+                if unknown:
+                    raise ValueError(
+                        f"WorkItem participant 不在团队中: {unknown}")
         object.__setattr__(self, "accepted_by", str(
             self.accepted_by or "").strip())
         object.__setattr__(self, "accepted_at", max(
@@ -1305,6 +1736,10 @@ class TeamState:
         object.__setattr__(
             self, "artifact_deliveries", tuple(
                 self.artifact_deliveries))
+        object.__setattr__(
+            self, "membership_revisions", tuple(
+                self.membership_revisions))
+        object.__setattr__(self, "interfaces", tuple(self.interfaces))
 
     def work_item(self, work_item_id: str) -> TeamWorkItem | None:
         return next((
@@ -1369,6 +1804,25 @@ class TeamState:
             if item.work_item_id == work_item_id
         ), None)
 
+    def interface(self, interface_id: str) -> TeamInterface | None:
+        return next((
+            item for item in self.interfaces
+            if item.interface_id == interface_id
+        ), None)
+
+    def latest_membership(
+        self,
+        member_id: str,
+    ) -> TeamMembershipRevision | None:
+        matches = [
+            item for item in self.membership_revisions
+            if item.member_id == member_id
+        ]
+        return (
+            max(matches, key=lambda item: item.changed_at)
+            if matches else None
+        )
+
     @property
     def open_conflicts(self) -> tuple[TeamConflict, ...]:
         return tuple(
@@ -1399,6 +1853,12 @@ class TeamState:
             ],
             "artifact_deliveries": [
                 item.to_dict() for item in self.artifact_deliveries
+            ],
+            "membership_revisions": [
+                item.to_dict() for item in self.membership_revisions
+            ],
+            "interfaces": [
+                item.to_dict() for item in self.interfaces
             ],
             "status": TeamStatus(self.status).value,
             "accepted_by": self.accepted_by,
@@ -1446,6 +1906,12 @@ class TeamState:
             artifact_deliveries=tuple(
                 TeamArtifactDelivery.from_dict(item)
                 for item in records("artifact_deliveries")),
+            membership_revisions=tuple(
+                TeamMembershipRevision.from_dict(item)
+                for item in records("membership_revisions")),
+            interfaces=tuple(
+                TeamInterface.from_dict(item)
+                for item in records("interfaces")),
             status=str(raw.get("status") or "active"),
             accepted_by=str(raw.get("accepted_by") or ""),
             accepted_at=float(str(raw.get("accepted_at") or 0.0)),
@@ -1484,6 +1950,7 @@ __all__ = [
     "MemberAdapterOperation",
     "MemberAdapterProbe",
     "MemberAvailability",
+    "TeamInterface",
     "TeamArtifactDelivery",
     "TeamArtifactStatus",
     "TeamCompletionProjection",
@@ -1497,8 +1964,13 @@ __all__ = [
     "TeamMember",
     "TeamMemberKind",
     "TeamMemberRuntimeBinding",
+    "TeamMembershipRevision",
+    "TeamMembershipStatus",
     "TeamMessage",
     "TeamMessageKind",
+    "TeamMessageVisibility",
+    "TeamReviewDecision",
+    "TeamRoleDefinition",
     "TeamState",
     "TeamStatus",
     "TeamTopology",
@@ -1506,4 +1978,6 @@ __all__ = [
     "TeamWorkItem",
     "TeamWorkItemStatus",
     "TopologySelectionContext",
+    "WorkItemAssignment",
+    "WorkItemReview",
 ]

@@ -34,8 +34,16 @@ from ...contracts.team import (
     TeamStatus,
     TeamMemberRuntimeBinding,
     TeamTopology,
+    TeamInterface,
+    TeamMembershipRevision,
+    TeamMembershipStatus,
     TeamWorkItem,
     TeamWorkItemStatus,
+    TeamMessageVisibility,
+    TeamReviewDecision,
+    TeamRoleDefinition,
+    WorkItemAssignment,
+    WorkItemReview,
     TopologySelectionContext,
 )
 from ...storage.team_store import LocalTeamStore
@@ -163,6 +171,18 @@ class TeamCoordinator:
         state = TeamState(
             manifest=manifest,
             work_items=tuple(work_items),
+            membership_revisions=tuple(
+                TeamMembershipRevision(
+                    revision_id="",
+                    team_id=manifest.team_id,
+                    member_id=member.agent_id,
+                    role_ids=member.all_role_ids,
+                    status=TeamMembershipStatus.ACTIVE,
+                    actor_id=manifest.owner_member_id,
+                    reason="initial membership",
+                )
+                for member in manifest.members
+            ),
             status=TeamStatus.ACTIVE,
         )
         for item in state.work_items:
@@ -370,6 +390,280 @@ class TeamCoordinator:
 
         self.store.mutate(team_id, apply)
         return delivery
+
+    def record_review(
+        self,
+        team_id: str,
+        review: WorkItemReview,
+    ) -> TeamState:
+        state = self.state(team_id)
+        item = state.work_item(review.work_item_id)
+        member = state.manifest.member(review.reviewer_member_id)
+        if item is None or member is None:
+            raise KeyError(
+                f"{review.work_item_id}/{review.reviewer_member_id}")
+        if (
+            item.assignment.reviewer_member_ids
+            and member.agent_id not in item.assignment.reviewer_member_ids
+            and member.agent_id != item.assignment.decision_owner
+        ):
+            raise PermissionError(
+                f"{member.agent_id} 不是该 WorkItem 的 reviewer")
+        if item.assignment.required_review_roles and not review.role_id:
+            raise ValueError("required review 必须指定审核角色")
+        if (
+            review.role_id
+            and review.role_id not in member.all_role_ids
+        ):
+            raise PermissionError(
+                f"{member.agent_id} 没有审核角色 {review.role_id}")
+        role = state.manifest.role_definition(review.role_id)
+        if role is not None and not role.can_review:
+            raise PermissionError(
+                f"角色 {review.role_id} 没有审核权限")
+        updated = item.advance(
+            status=item.status,
+            review=review,
+        )
+        return self.store.mutate(
+            team_id,
+            lambda value: self._replace_item(value, updated),
+        )
+
+    def register_interface(
+        self,
+        interface: TeamInterface,
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            member_ids = {
+                member.agent_id for member in value.manifest.members}
+            unknown = {
+                *interface.provider_member_ids,
+                *interface.consumer_member_ids,
+            } - member_ids
+            if unknown:
+                raise ValueError(
+                    f"TeamInterface 成员不存在: {unknown}")
+            work_item_ids = {
+                item.work_item_id for item in value.work_items}
+            missing = set(interface.work_item_ids) - work_item_ids
+            if missing:
+                raise ValueError(
+                    f"TeamInterface WorkItem 不存在: {missing}")
+            interfaces = tuple(
+                item for item in value.interfaces
+                if item.interface_id != interface.interface_id
+            )
+            return replace(
+                value,
+                interfaces=(*interfaces, interface),
+                updated_at=time.time(),
+            )
+
+        return self.store.mutate(interface.team_id, apply)
+
+    def add_member(
+        self,
+        team_id: str,
+        member: TeamMember,
+        *,
+        actor_id: str,
+        role_ids: Sequence[str] = (),
+    ) -> TeamState:
+        state = self.state(team_id)
+        if state.manifest.member(member.agent_id) is not None:
+            raise ValueError(f"成员已加入 Team: {member.agent_id}")
+        roles = tuple(role_ids) or member.all_role_ids
+        self._validate_member_roles(state.manifest, roles)
+        previous = state.latest_membership(member.agent_id)
+        revision = TeamMembershipRevision(
+            revision_id="",
+            team_id=team_id,
+            member_id=member.agent_id,
+            role_ids=roles,
+            status=TeamMembershipStatus.ACTIVE,
+            actor_id=actor_id,
+            reason="membership added",
+            previous_revision_id=(
+                previous.revision_id if previous is not None else ""),
+        )
+        resolved_member = replace(member, role_ids=roles)
+        manifest = replace(
+            state.manifest,
+            members=(*state.manifest.members, resolved_member),
+            version=state.manifest.version + 1,
+        )
+        return self.store.mutate(
+            team_id,
+            lambda value: replace(
+                value,
+                manifest=manifest,
+                membership_revisions=(
+                    *value.membership_revisions, revision),
+                updated_at=time.time(),
+            ),
+        )
+
+    async def leave_member(
+        self,
+        team_id: str,
+        member_id: str,
+        *,
+        actor_id: str,
+        reason: str,
+        replacements: Mapping[str, str] | None = None,
+        governance_successor: str = "",
+    ) -> TeamState:
+        state = self.state(team_id)
+        member = state.manifest.member(member_id)
+        if member is None:
+            raise KeyError(member_id)
+        replacement_map = dict(replacements or {})
+        for item in state.work_items:
+            assigned = {
+                item.owner_member_id,
+                *item.assignment.executor_member_ids,
+                *item.assignment.reviewer_member_ids,
+            }
+            if (
+                member_id not in assigned
+                or TeamWorkItemStatus(item.status).terminal
+            ):
+                continue
+            replacement = replacement_map.get(item.work_item_id)
+            if replacement is None:
+                replacement = self._replacement_member_id(
+                    state, item, member_id)
+            if replacement and member_id in {
+                item.owner_member_id,
+                *item.assignment.executor_member_ids,
+            }:
+                await self.reassign(
+                    team_id,
+                    item.work_item_id,
+                    member_id=replacement,
+                    reason=reason,
+                    known_state={
+                        "membership_revision": "member_left",
+                        "left_member_id": member_id,
+                    },
+                )
+            elif member_id in {
+                item.owner_member_id,
+                *item.assignment.executor_member_ids,
+            }:
+                self._escalate_no_member(state, item)
+            elif item.assignment.reviewer_member_ids:
+                current = self.state(team_id).work_item(
+                    item.work_item_id)
+                if current is None:
+                    continue
+                reviewers = tuple(
+                    replacement if value == member_id else value
+                    for value in current.assignment.reviewer_member_ids
+                )
+                assignment = replace(
+                    current.assignment,
+                    reviewer_member_ids=reviewers,
+                )
+                updated = current.advance(
+                    status=current.status,
+                    assignment=assignment,
+                )
+                def apply_reviewer_replacement(
+                    value: TeamState,
+                ) -> TeamState:
+                    return self._replace_item(value, updated)
+
+                self.store.mutate(team_id, apply_reviewer_replacement)
+        state = self.state(team_id)
+        governance_fields = {
+            "owner_member_id": state.manifest.owner_member_id,
+            "arbitration_member_id": (
+                state.manifest.arbitration_member_id),
+            "final_approver": state.manifest.final_approver,
+        }
+        for field_name, governance_current in tuple(
+            governance_fields.items()
+        ):
+            if governance_current != member_id:
+                continue
+            if not governance_successor:
+                raise ValueError(
+                    f"{field_name} 转移需要 governance_successor")
+            if state.manifest.member(governance_successor) is None:
+                raise ValueError("governance successor 不在团队中")
+            governance_fields[field_name] = governance_successor
+        previous = state.latest_membership(member_id)
+        revision = TeamMembershipRevision(
+            revision_id="",
+            team_id=team_id,
+            member_id=member_id,
+            role_ids=member.all_role_ids,
+            status=TeamMembershipStatus.LEFT,
+            actor_id=actor_id,
+            reason=reason,
+            previous_revision_id=(
+                previous.revision_id if previous is not None else ""),
+        )
+        remaining = tuple(
+            item for item in state.manifest.members
+            if item.agent_id != member_id
+        )
+        final_work_items: list[TeamWorkItem] = []
+        for item in state.work_items:
+            replacement = (
+                replacement_map.get(item.work_item_id)
+                or governance_successor
+            )
+
+            def replace_participant(values: Sequence[str]) -> tuple[str, ...]:
+                output: list[str] = []
+                for value in values:
+                    if value != member_id:
+                        output.append(value)
+                    elif replacement:
+                        output.append(replacement)
+                return tuple(dict.fromkeys(output))
+
+            assignment = replace(
+                item.assignment,
+                executor_member_ids=replace_participant(
+                    item.assignment.executor_member_ids),
+                reviewer_member_ids=replace_participant(
+                    item.assignment.reviewer_member_ids),
+                observer_member_ids=tuple(
+                    value for value in (
+                        item.assignment.observer_member_ids)
+                    if value != member_id),
+                decision_owner=(
+                    replacement
+                    if item.assignment.decision_owner == member_id
+                    else item.assignment.decision_owner),
+            )
+            final_work_items.append(replace(
+                item, assignment=assignment))
+        work_items = tuple(final_work_items)
+        manifest = replace(
+            state.manifest,
+            members=remaining,
+            version=state.manifest.version + 1,
+            owner_member_id=governance_fields["owner_member_id"],
+            arbitration_member_id=governance_fields[
+                "arbitration_member_id"],
+            final_approver=governance_fields["final_approver"],
+        )
+        return self.store.mutate(
+            team_id,
+            lambda value: replace(
+                value,
+                manifest=manifest,
+                work_items=work_items,
+                membership_revisions=(
+                    *value.membership_revisions, revision),
+                updated_at=time.time(),
+            ),
+        )
 
     def dispatch_ready(self, team_id: str) -> tuple[RuntimeTaskHandle, ...]:
         state = self.state(team_id)
@@ -622,6 +916,13 @@ class TeamCoordinator:
             status=TeamWorkItemStatus.READY,
             owner_member_id=member_id,
             runtime_task_id="",
+            assignment=replace(
+                item.assignment,
+                executor_member_ids=tuple(
+                    member_id if value == old_owner else value
+                    for value in item.assignment.executor_member_ids
+                ),
+            ),
             handoff=handoff,
         )
 
@@ -636,6 +937,12 @@ class TeamCoordinator:
                     recipient_member_id=member_id,
                     kind=TeamMessageKind.HANDOFF,
                     payload=handoff.to_dict(),
+                    work_item_id=updated.work_item_id,
+                    visibility=TeamMessageVisibility.WORK_ITEM,
+                    visible_member_ids=(
+                        *updated.assignment.participants,
+                        updated.owner_member_id,
+                    ),
                     deduplication_key=f"handoff:{handoff.handoff_id}",
                 ),
             )
@@ -681,6 +988,13 @@ class TeamCoordinator:
                             value.manifest.owner_member_id),
                         kind=TeamMessageKind.CONFLICT,
                         payload=conflict.to_dict(),
+                        work_item_id=finding.work_item_id,
+                        visibility=TeamMessageVisibility.WORK_ITEM,
+                        visible_member_ids=(
+                            *self._work_item_participants(
+                                value, finding.work_item_id),
+                            value.manifest.owner_member_id,
+                        ),
                         deduplication_key=(
                             f"conflict:{conflict.conflict_id}"),
                     ),
@@ -718,6 +1032,19 @@ class TeamCoordinator:
                         or value.manifest.owner_member_id),
                     kind=TeamMessageKind.CONFLICT,
                     payload=conflict.to_dict(),
+                    work_item_id=(
+                        conflict.work_item_ids[0]
+                        if conflict.work_item_ids else ""),
+                    visibility=TeamMessageVisibility.WORK_ITEM,
+                    visible_member_ids=(
+                        *self._work_item_participants(
+                            value,
+                            conflict.work_item_ids[0]
+                            if conflict.work_item_ids else "",
+                        ),
+                        value.manifest.owner_member_id,
+                        conflict.escalation_target,
+                    ),
                     deduplication_key=f"conflict:{conflict.conflict_id}",
                 ),
             ),
@@ -785,6 +1112,11 @@ class TeamCoordinator:
                     recipient_member_id=target,
                     kind=TeamMessageKind.ESCALATION,
                     payload=target_conflict.to_dict(),
+                    work_item_id=(
+                        target_conflict.work_item_ids[0]
+                        if target_conflict.work_item_ids else ""),
+                    visibility=TeamMessageVisibility.WORK_ITEM,
+                    visible_member_ids=(target,),
                     deduplication_key=(
                         f"escalation:{target_conflict.conflict_id}"),
                 ),
@@ -805,6 +1137,31 @@ class TeamCoordinator:
             item.conflict_id for item in state.open_conflicts)
         findings = tuple(
             item.finding_id for item in state.blocking_findings)
+        review_blockers: list[str] = []
+        for item in state.work_items:
+            latest: dict[
+                tuple[str, str], WorkItemReview
+            ] = {}
+            for review in item.reviews:
+                latest[(review.reviewer_member_id, review.role_id)] = review
+            for role_id in item.assignment.required_review_roles:
+                accepted = any(
+                    review.role_id == role_id
+                    and review.decision is TeamReviewDecision.ACCEPTED
+                    for review in latest.values()
+                )
+                if not accepted:
+                    review_blockers.append(
+                        f"review_required:{item.work_item_id}:{role_id}")
+            decision_owner = item.assignment.decision_owner
+            if decision_owner and not any(
+                review.reviewer_member_id == decision_owner
+                and review.decision is TeamReviewDecision.ACCEPTED
+                for review in latest.values()
+            ):
+                review_blockers.append(
+                    f"decision_owner_acceptance_missing:"
+                    f"{item.work_item_id}")
         requires_acceptance = bool(
             state.manifest.final_approver
             or state.manifest.acceptance_criteria
@@ -817,6 +1174,7 @@ class TeamCoordinator:
             blockers.append("open_conflicts")
         if findings:
             blockers.append("blocking_findings")
+        blockers.extend(review_blockers)
         if TeamTopology(state.manifest.topology) is TeamTopology.HIERARCHICAL:
             for subteam_id in state.manifest.subteam_ids:
                 child = self.store.get(subteam_id)
@@ -874,11 +1232,29 @@ class TeamCoordinator:
         )
 
     def queue_message(self, message: TeamMessage) -> TeamMessage:
+        state = self.state(message.team_id)
+        self._validate_message_visibility(state, message)
         self.store.mutate(
             message.team_id,
             lambda value: self._append_message(value, message),
         )
         return message
+
+    def message_visible_to(
+        self,
+        team_id: str,
+        message_id: str,
+        member_id: str,
+    ) -> bool:
+        state = self.state(team_id)
+        message = next((
+            item for item in state.messages
+            if item.message_id == message_id
+        ), None)
+        if message is None:
+            return False
+        return self._member_can_see_message(
+            state, message, member_id)
 
     async def deliver_pending(
         self,
@@ -919,7 +1295,12 @@ class TeamCoordinator:
             role=item.role,
             capabilities=item.required_capabilities,
         )
-        if item.owner_member_id:
+        if item.assignment.executor_member_ids:
+            eligible = tuple(
+                member for member in eligible
+                if member.agent_id in item.assignment.executor_member_ids
+            )
+        elif item.owner_member_id:
             eligible = tuple(
                 member for member in eligible
                 if member.agent_id == item.owner_member_id
@@ -934,6 +1315,9 @@ class TeamCoordinator:
                     member for member in eligible
                     if member.agent_id != owner.agent_id
                 ))
+        role = state.manifest.role_definition(item.role)
+        if role is not None and not role.can_execute:
+            eligible = ()
         running: dict[str, int] = {}
         for work_item in state.work_items:
             if work_item.status in {
@@ -954,6 +1338,102 @@ class TeamCoordinator:
             member for member in eligible
             if running.get(member.agent_id, 0) < member.max_concurrency
         ), None)
+
+    def _validate_message_visibility(
+        self,
+        state: TeamState,
+        message: TeamMessage,
+    ) -> None:
+        visibility = TeamMessageVisibility(message.visibility)
+        if visibility is TeamMessageVisibility.TEAM:
+            return
+        if visibility is TeamMessageVisibility.WORK_ITEM:
+            item = state.work_item(message.work_item_id)
+            if item is None:
+                raise ValueError(
+                    f"消息 WorkItem 不存在: {message.work_item_id}")
+        elif visibility is TeamMessageVisibility.PARTICIPANTS:
+            if not message.visible_member_ids:
+                raise ValueError("participants visibility 需要成员列表")
+        elif visibility is TeamMessageVisibility.INTERFACE:
+            interface = state.interface(message.interface_id)
+            if interface is None or not interface.can_message:
+                raise PermissionError("TeamInterface 不允许消息")
+        if not self._member_can_see_message(
+            state, message, message.recipient_member_id
+        ):
+            raise PermissionError(
+                f"{message.recipient_member_id} 不可见该消息")
+
+    def _member_can_see_message(
+        self,
+        state: TeamState,
+        message: TeamMessage,
+        member_id: str,
+    ) -> bool:
+        visibility = TeamMessageVisibility(message.visibility)
+        if visibility is TeamMessageVisibility.TEAM:
+            return True
+        if visibility is TeamMessageVisibility.PARTICIPANTS:
+            return member_id in message.visible_member_ids
+        if visibility is TeamMessageVisibility.INTERFACE:
+            interface = state.interface(message.interface_id)
+            return (
+                interface is not None
+                and interface.can_message
+                and interface.includes(member_id)
+            )
+        if visibility is TeamMessageVisibility.WORK_ITEM:
+            item = state.work_item(message.work_item_id)
+            if item is None:
+                return False
+            visible = {
+                *item.assignment.participants,
+                item.owner_member_id,
+                *message.visible_member_ids,
+            }
+            return member_id in visible
+        return False
+
+    @staticmethod
+    def _validate_member_roles(
+        manifest: TeamManifest,
+        role_ids: Sequence[str],
+    ) -> None:
+        defined = {item.role_id for item in manifest.roles}
+        if defined:
+            missing = set(role_ids) - defined
+            if missing:
+                raise ValueError(
+                    f"Team roles 未定义: {missing}")
+
+    def _replacement_member_id(
+        self,
+        state: TeamState,
+        item: TeamWorkItem,
+        leaving_member_id: str,
+    ) -> str:
+        candidates = [
+            member for member in state.manifest.eligible_members(
+                role=item.role,
+                capabilities=item.required_capabilities,
+            )
+            if member.agent_id != leaving_member_id
+        ]
+        explicit = [
+            member for member in candidates
+            if member.agent_id in item.assignment.executor_member_ids
+        ]
+        selected = explicit or candidates
+        return selected[0].agent_id if selected else ""
+
+    @staticmethod
+    def _work_item_participants(
+        state: TeamState,
+        work_item_id: str,
+    ) -> tuple[str, ...]:
+        item = state.work_item(work_item_id)
+        return item.assignment.participants if item is not None else ()
 
     def _escalate_no_member(
         self,
@@ -988,6 +1468,12 @@ class TeamCoordinator:
                     recipient_member_id=conflict.escalation_target,
                     kind=TeamMessageKind.ESCALATION,
                     payload=conflict.to_dict(),
+                    work_item_id=item.work_item_id,
+                    visibility=TeamMessageVisibility.WORK_ITEM,
+                    visible_member_ids=(
+                        *item.assignment.participants,
+                        conflict.escalation_target,
+                    ),
                     deduplication_key=(
                         f"no-member:{item.work_item_id}"),
                 ),
@@ -1015,6 +1501,12 @@ class TeamCoordinator:
             recipient_member_id=member.agent_id,
             kind=TeamMessageKind.TASK_ASSIGNMENT,
             payload=item.to_dict(),
+            work_item_id=item.work_item_id,
+            visibility=TeamMessageVisibility.WORK_ITEM,
+            visible_member_ids=(
+                *item.assignment.participants,
+                member.agent_id,
+            ),
             deduplication_key=(
                 f"assignment:{item.work_item_id}:{item.attempts}"),
         )
