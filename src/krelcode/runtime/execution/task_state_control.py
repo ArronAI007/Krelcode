@@ -15,6 +15,7 @@ from ...contracts.runtime import (
     RuntimeTaskStatus,
 )
 from ...contracts.loop import WaitCondition, WaitKind
+from ...contracts.gateway_routing_policy import RoutingTaskState
 from ...contracts.task_lifecycle import (
     EventLogIntegrityResult,
     SideEffectStatus,
@@ -93,6 +94,7 @@ class TaskStateControlMixin:
                 "workspace_state",
                 "task_result",
                 "task_state_transition",
+                "routing_state",
             ))
             profile = str(getattr(
                 self,
@@ -370,6 +372,39 @@ class TaskStateControlMixin:
             event_type="task_result_recorded",
             payload={
                 "result": result.to_dict(),
+            },
+        )
+
+    def record_routing_state(
+        self,
+        task_id: str,
+        routing_state: RoutingTaskState,
+    ) -> RuntimeTaskState:
+        state = self.inspect(task_id)
+        if state.status.terminal:
+            return state
+        updated = replace(
+            state,
+            routing_state=replace(
+                routing_state,
+                updated_at=time.time(),
+            ),
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+        return self._commit_mutation(
+            task_id,
+            state,
+            updated,
+            event_type="routing_state_changed",
+            payload={
+                "cache_epoch": routing_state.cache_epoch,
+                "cache_epoch_reason": routing_state.cache_epoch_reason,
+                "task_family": routing_state.task_family,
+                "turn_model_pin": (
+                    routing_state.turn_model_pin.to_dict()
+                    if routing_state.turn_model_pin is not None else None
+                ),
             },
         )
 

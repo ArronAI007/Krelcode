@@ -266,6 +266,7 @@ def build_model_switcher(
                 f"（{admission.status.value}: {admission.reason}）"
             )
         loop.set_llm(provider)
+        loop.mark_model_routing_cache_epoch("manual_switch")
         if subagents is not None:
             subagents.llm = provider
             subagents.prompt_profile = prompt_profile_from_config(config)

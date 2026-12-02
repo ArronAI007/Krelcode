@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from itertools import count
 from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Protocol, Sequence, cast
@@ -20,6 +21,7 @@ from krelcode.core.events import (
     ErrorOccurred,
     EventBus,
     HookTriggered,
+    ModelRouteSelected,
     QueryPhaseChanged,
     RunStarted,
     TaskStateChanged,
@@ -33,9 +35,20 @@ from krelcode.contracts import (
     UsageAttribution,
     stable_project_id,
 )
+from krelcode.contracts.gateway import GatewayContext
+from krelcode.contracts.gateway_routing_policy import (
+    RoutingTaskState,
+    StepEvidenceSource,
+    StepRoutingOutcome,
+    StepScoreStatus,
+)
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.contracts.external_event import ExternalEventPort
-from krelcode.contracts.application import ApplicationRequest, ApplicationRequestFactory
+from krelcode.contracts.application import (
+    ApplicationRequest,
+    ApplicationRequestFactory,
+    TaskBudget,
+)
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.loop import Observation, VerificationGap, WaitCondition
 from krelcode.contracts.middleware import LoopMiddlewarePort
@@ -92,6 +105,10 @@ from krelcode.agent.turn.runtime_ports import (
 )
 from krelcode.agent.turn.runtime_state import AgentRuntimeState, RuntimeStateHost
 from krelcode.agent.turn.runtime_composition import build_agent_services
+from krelcode.agent.turn.routing import (
+    HarnessRoutingTracker,
+    task_family_key,
+)
 from krelcode.agent.turn.runtime_services import MediaMemoryServicePort
 from krelcode.agent.turn.media_turn import ingest_user_images_for_turn
 from krelcode.agent.context.working_context import WorkingContextSnapshot, WorkingContextStore
@@ -212,6 +229,13 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.acceptance_evaluator: Optional[AcceptanceEvaluatorPort] = None
         self.middleware_pipeline: LoopMiddlewarePort = middleware_pipeline or LoopMiddlewarePipeline()
         self.verification_ports = dict(verification_ports or {})
+        self.routing_tracker = HarnessRoutingTracker()
+        self._routing_state_sink: Optional[
+            Callable[[RoutingTaskState], Awaitable[None]]
+        ] = None
+        self._last_gateway_route_decision_id = ""
+        self._routing_persist_scheduled = False
+        self._routing_persistence_tasks: set[asyncio.Task[None]] = set()
 
         # Mutable state is initialized by AgentRuntimeState.  Only constructor
         # inputs override the typed defaults here.
@@ -268,7 +292,84 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.context_coordinator.sync_mode_permission_contract()
 
     async def _emit(self, event: AgentEvent) -> None:
+        previous_state = self._routing_state_key()
+        outcomes = self.routing_tracker.observe(event)
+        for outcome in outcomes:
+            self._record_step_routing_outcome(outcome)
         await self.services.core.bus.emit(event)
+        if self._routing_state_key() != previous_state:
+            await self._notify_routing_state_changed()
+
+    def _routing_state_key(self) -> tuple[object, ...]:
+        state = self.routing_tracker.state()
+        pin = state.turn_model_pin
+        return (
+            state.cache_epoch,
+            state.cache_epoch_reason,
+            state.task_family,
+            pin.route_decision_id if pin is not None else "",
+            pin.model_alias if pin is not None else "",
+        )
+
+    def _record_step_routing_outcome(
+        self,
+        outcome: StepRoutingOutcome,
+    ) -> None:
+        record = getattr(
+            self.dependencies.llm, "record_step_outcome", None)
+        if callable(record):
+            record(outcome)
+
+    async def _notify_routing_state_changed(self) -> None:
+        if self._routing_state_sink is None:
+            return
+        await self._routing_state_sink(self.routing_tracker.state())
+
+    def set_routing_state_sink(
+        self,
+        sink: Optional[
+            Callable[[RoutingTaskState], Awaitable[None]]
+        ],
+    ) -> None:
+        self._routing_state_sink = sink
+
+    def restore_model_routing_state(
+        self,
+        state: RoutingTaskState | Mapping[str, object],
+    ) -> None:
+        resolved = (
+            state if isinstance(state, RoutingTaskState)
+            else RoutingTaskState.from_mapping(state)
+        )
+        self.routing_tracker.restore(resolved)
+        restore = getattr(
+            self.dependencies.llm, "restore_turn_model_pin", None)
+        if callable(restore) and resolved.turn_model_pin is not None:
+            restore(resolved.turn_model_pin)
+
+    def mark_model_routing_cache_epoch(self, reason: str) -> None:
+        self.routing_tracker.advance_cache_epoch(reason)
+
+    def record_user_routing_feedback(
+        self,
+        accepted: bool,
+        *,
+        comment: str = "",
+    ) -> StepRoutingOutcome | None:
+        step = self.routing_tracker.current_step
+        if step is None or not self.routing_tracker.task_id:
+            return None
+        step.status = (
+            StepScoreStatus.ACCEPTED
+            if accepted else StepScoreStatus.REJECTED
+        )
+        step.evidence_source = StepEvidenceSource.USER_FEEDBACK
+        step.metadata["feedback_comment"] = str(comment or "")[:500]
+        outcome = self.routing_tracker.current_outcome()
+        if outcome is None:
+            return None
+        self._record_step_routing_outcome(outcome)
+        return outcome
     def reset(self) -> None:
         """Clear history while preserving the system prompt."""
         self.history = (
@@ -439,6 +540,19 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             self.services.core.tool_context.workspace_root, user_input)
         self._turn_workflow = select_task_workflow(
             user_input, intent=self._turn_intent)
+        attribution = self.usage_attribution()
+        task_type = (
+            self._turn_workflow.task_type.value
+            if self._turn_workflow is not None else "general"
+        )
+        self.routing_tracker.set_task_context(
+            task_type=task_type,
+            task_family=task_family_key(
+                project_id=attribution.project_id,
+                task_type=task_type,
+                workspace_id=attribution.workspace_id,
+            ),
+        )
         self.services.context.working_context.begin_turn(
             self._current_turn_id, user_input)
         # 一轮只构建一次：后续每个模型 step 和每次工具执行共用同一份能力快照。
@@ -748,7 +862,102 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         )
 
     async def _llm_turn(self, step: int) -> LLMTurnResult:
-        return await self.model_executor.run(step)
+        self._apply_model_routing_context(step)
+        result = await self.model_executor.run(step)
+        route = getattr(self.dependencies.llm, "last_model_route", None)
+        if route is not None and hasattr(route, "to_dict"):
+            self._observe_gateway_model_route(route)
+            await self._flush_routing_persistence()
+        return result
+
+    def _observe_gateway_model_route(self, route: object) -> None:
+        if not hasattr(route, "to_dict"):
+            return
+        route_mapping = cast(Mapping[str, object], route.to_dict())
+        step_id = str(route_mapping.get("step_id") or "")
+        decision_id = str(
+            route_mapping.get("route_decision_id") or "")
+        route_key = f"{step_id}\0{decision_id}"
+        if route_key == self._last_gateway_route_decision_id:
+            return
+        self._last_gateway_route_decision_id = route_key
+        selected = ModelRouteSelected(model_route=route_mapping)
+        for outcome in self.routing_tracker.observe(selected):
+            self._record_step_routing_outcome(outcome)
+
+    def _handle_gateway_model_route(self, route: object) -> None:
+        self._observe_gateway_model_route(route)
+        try:
+            task = asyncio.create_task(
+                self._notify_routing_state_changed())
+        except RuntimeError:
+            return
+        self._routing_persist_scheduled = True
+        self._routing_persistence_tasks.add(task)
+        task.add_done_callback(
+            self._routing_persistence_tasks.discard)
+
+    async def _flush_routing_persistence(self) -> None:
+        if self._routing_persistence_tasks:
+            pending = tuple(self._routing_persistence_tasks)
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        if self._routing_persist_scheduled:
+            self._routing_persist_scheduled = False
+            return
+        await self._notify_routing_state_changed()
+
+    def _apply_model_routing_context(self, step: int) -> None:
+        set_context = getattr(self.dependencies.llm, "set_context", None)
+        if not callable(set_context):
+            return
+        set_route_callback = getattr(
+            self.dependencies.llm,
+            "set_model_route_callback",
+            None,
+        )
+        if callable(set_route_callback):
+            set_route_callback(self._handle_gateway_model_route)
+        attribution = self.usage_attribution()
+        existing = getattr(self.dependencies.llm, "context", None)
+        metadata = (
+            dict(existing.metadata)
+            if isinstance(existing, GatewayContext) else {}
+        )
+        signals = self.routing_tracker.signals(step)
+        step_id = signals.step_id
+        metadata.update({
+            "step_routing_signals": signals.to_dict(),
+            "step_id": step_id,
+            "context_cache_epoch": self.routing_tracker.cache_epoch,
+            "routing_task_family": self.routing_tracker.task_family,
+        })
+        set_context(GatewayContext(
+            request_id=f"{self._current_turn_id}:{step_id}",
+            tenant_id=attribution.tenant_id or "local",
+            principal_id=attribution.principal_id or "local",
+            budget=(
+                existing.budget
+                if isinstance(existing, GatewayContext) else (
+                    self.application_request.budget
+                    if self.application_request is not None else None
+                )
+            ) or TaskBudget(),
+            metadata=metadata,
+            session_id=str(
+                self._turn_tool_context.runtime.session_id or ""),
+            turn_id=self._current_turn_id,
+            step_id=step_id,
+            task_id=attribution.task_id,
+            execution_id=attribution.runtime_execution_id,
+            workspace_id=attribution.workspace_id,
+            agent_id=attribution.agent_id,
+            project_id=attribution.project_id,
+            verified_principal=(
+                existing.verified_principal
+                if isinstance(existing, GatewayContext) else None
+            ),
+        ))
 
     def _current_tool_pool(self) -> TurnToolPool:
         if self._active_tool_pool is None:

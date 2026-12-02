@@ -46,6 +46,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="openai / anthropic / gemini / mock（默认: KRELCODE_PROVIDER 或配置文件 default_provider 或 openai）")
     p.add_argument("--mock", action="store_true", help="等价于 --provider mock（含演示脚本），无需 API key")
     p.add_argument("--model", default=None, help="模型名（默认: 配置文件 / KRELCODE_MODEL / provider 默认）")
+    p.add_argument(
+        "--model-routing",
+        choices=("off", "shadow", "enabled"),
+        default=None,
+        help=(
+            "模型路由模式：off=单 Provider；shadow=只记录推荐；"
+            "enabled=按 Task/Turn/Step 路由（默认: "
+            "gateway.model_routing.mode；有 plan 未指定时为 shadow）"
+        ),
+    )
     p.add_argument("--base-url", default=None, help="覆盖 provider 的 base_url（任意兼容端点）")
     p.add_argument("--config", default=None, help="TOML 配置文件路径（默认 krelcode.toml 或 ~/.krelcode/config.toml）")
     p.add_argument("--workspace", default=".", help="工作区根目录（默认当前目录）")

@@ -95,6 +95,7 @@ class ModelTurnExecutor:
             specs=specs,
             tools=tools,
         )
+        host._apply_model_routing_context(step)
         finished: Optional[StreamFinished] = None
         executor = self.tools.streaming_executor(tool_pool)
         if request.prepared is not None:

@@ -43,6 +43,9 @@ _ATTEMPT_LABELS = (
     "termination",
     "usage_source",
     "settlement_status",
+    "route_tier",
+    "routing_mode",
+    "switch_reason",
 )
 _STREAM_LABELS = (
     "layer",
@@ -174,6 +177,9 @@ HIGH_CARDINALITY_LABELS = frozenset({
     "turn_id",
     "call_id",
     "attempt_id",
+    "step_id",
+    "route_decision_id",
+    "route_epoch_id",
     "request_id",
     "trace_id",
     "traceparent",

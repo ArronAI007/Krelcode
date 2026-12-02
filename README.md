@@ -183,6 +183,36 @@ model = "gemini-2.5-flash"
 api_key_env = "GEMINI_API_KEY"
 ```
 
+### 模型路由
+
+模型路由只在配置了 `gateway.model_routing` 时启用。未写 `mode` 时默认使用
+`shadow`：只记录推荐模型和路由证据，不改变实际模型；验证稳定后再改为
+`enabled`。
+
+```toml
+[gateway.model_routing]
+mode = "shadow"  # off / shadow / enabled
+plan_id = "coding-default"
+version = "1"
+purpose = "coding"
+quality_floor = 0.80
+
+[gateway.model_routing.profiles.economy]
+model_alias = "coding-economy"
+cost_weight = 0.2
+
+[gateway.model_routing.profiles.standard]
+model_alias = "coding-standard"
+cost_weight = 1.0
+
+[gateway.model_routing.profiles.premium]
+model_alias = "coding-premium"
+cost_weight = 4.0
+```
+
+每个 `model_alias` 的 targets、质量门槛和 provider 映射见
+`krelcode init` 生成的配置模板。
+
 OpenAI-compatible 服务可以使用任意兼容端点：
 
 ```toml

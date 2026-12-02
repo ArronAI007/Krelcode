@@ -19,6 +19,7 @@ from krelcode.core.events import (
     ContextCheckpointCreated,
     EventBus,
     LoopPhaseChanged,
+    RunStarted,
     TaskStateChanged,
 )
 from krelcode.contracts.loop import WaitCondition, WaitKind
@@ -48,6 +49,7 @@ from krelcode.contracts.runtime import (
     RuntimeStateRef, RuntimeTaskRuntimePort, RuntimeContinuationPort,
     RuntimeRetryPolicy, RuntimeSandboxBinding, RuntimeTaskState,
 )
+from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.contracts.task_lifecycle import (
     EventLogIntegrityResult,
     SideEffectStatus,
@@ -278,6 +280,10 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self._turn.set_verification_ports(verification_ports)
         self._turn.set_control_plane(control_plane)
         self._turn.set_runtime_snapshot_provider(self._runtime_snapshot)
+        set_routing_sink = getattr(
+            self._turn, "set_routing_state_sink", None)
+        if callable(set_routing_sink):
+            set_routing_sink(self._persist_routing_state)
         self.resource_registry.register(AsyncCloseResource(
             "harness",
             self._turn.close_runtime_resources,
@@ -303,6 +309,8 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             self._record_side_effect_event)
         self._unsubscribe_directives = self.bus.subscribe(
             self._record_directive_event)
+        self._unsubscribe_routing = self.bus.subscribe(
+            self._record_routing_state_event)
 
     @property
     def loop(self) -> AgentLoop:
@@ -710,6 +718,35 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     ) -> None:
         self.query_engine.continuation = continuation
 
+    async def _record_routing_state_event(self, event: AgentEvent) -> None:
+        if self.task_runtime is None or self._query is None:
+            return
+        if isinstance(event, RunStarted):
+            state = self.task_runtime.inspect(self._query.task_id)
+            routing = state.routing_state
+            if (
+                routing.turn_model_pin is None
+                and routing.cache_epoch in {"", "0"}
+                and not routing.cache_epoch_reason
+            ):
+                return
+            restore = getattr(
+                self._turn, "restore_model_routing_state", None)
+            if callable(restore):
+                restore(routing)
+            return
+
+    async def _persist_routing_state(
+        self,
+        routing_state: RoutingTaskState,
+    ) -> None:
+        if self.task_runtime is None or self._query is None:
+            return
+        self.task_runtime.record_routing_state(
+            self._query.task_id,
+            routing_state,
+        )
+
     async def _record_checkpoint_event(self, event: AgentEvent) -> None:
         """Project Harness checkpoint events into physical task state."""
         if self.task_runtime is None or self._query is None:
@@ -1060,6 +1097,7 @@ class HarnessRuntimeFacade(EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         self._unsubscribe_checkpoints()
         self._unsubscribe_side_effects()
         self._unsubscribe_directives()
+        self._unsubscribe_routing()
         self.last_close_errors = await self.resource_registry.close_all()
 
     def inspect_task(self, task_id: Optional[str] = None) -> Optional[RuntimeTaskState]:

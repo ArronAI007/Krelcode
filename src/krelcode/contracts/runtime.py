@@ -31,6 +31,7 @@ from .application import ApplicationRequest, TaskBudget
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
 from .attribution import AttributionStatus, UsageAttribution, stable_project_id
 from .execution_fence import ExecutionFence
+from .gateway_routing_policy import RoutingTaskState
 from .checkpoint import (
     CheckpointMetricsSummary,
     CheckpointPruneResult,
@@ -380,6 +381,8 @@ class RuntimeTaskState:
     capability_grant: Optional[TaskCapabilityGrant] = None
     attribution: UsageAttribution = dataclass_field(
         default_factory=UsageAttribution)
+    routing_state: RoutingTaskState = dataclass_field(
+        default_factory=RoutingTaskState)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RuntimeTaskStatus(self.status))
@@ -1053,6 +1056,12 @@ class RuntimeTaskRuntimePort(Protocol):
         result: TaskResultLocation,
     ) -> RuntimeTaskState: ...
 
+    def record_routing_state(
+        self,
+        task_id: str,
+        routing_state: RoutingTaskState,
+    ) -> RuntimeTaskState: ...
+
     def record_side_effect(
         self,
         task_id: str,
@@ -1223,6 +1232,18 @@ class HarnessTurnControlPort(Protocol):
     def set_runtime_snapshot_provider(
         self,
         provider: Optional[Callable[[RuntimeSnapshot], RuntimeSnapshot]],
+    ) -> None: ...
+
+    def restore_model_routing_state(
+        self,
+        state: RoutingTaskState | Mapping[str, object],
+    ) -> None: ...
+
+    def set_routing_state_sink(
+        self,
+        sink: Optional[
+            Callable[[RoutingTaskState], object]
+        ],
     ) -> None: ...
 
     def validate_sandbox_binding(

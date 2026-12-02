@@ -135,8 +135,15 @@ async def build_runtime_foundation(
         raise PolicyViolation("企业策略要求 SSO，但当前没有有效身份")
     bus = EventBus()
     llm = build_llm(args, config, log=log)
-    policy.validate_provider(str(getattr(llm, "name", "") or ""))
+    providers_to_validate = getattr(llm, "provider_names", None)
+    if isinstance(providers_to_validate, tuple) and providers_to_validate:
+        for provider_name in providers_to_validate:
+            policy.validate_provider(str(provider_name))
+    else:
+        policy.validate_provider(str(getattr(llm, "name", "") or ""))
     redactor = SecretRedactor()
+    for api_key in getattr(llm, "api_keys", ()):
+        redactor.add(api_key)
     redactor.add(getattr(llm, "api_key", None))
     context_options = ContextOptions.from_config(config.get("context"))
     rule_loader = RuleLoader(

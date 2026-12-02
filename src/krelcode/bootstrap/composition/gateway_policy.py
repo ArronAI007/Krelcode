@@ -100,6 +100,24 @@ def build_gateway_policy_snapshot(
         ),
         "mode": str(gateway_config.get("mcp_routing_mode") or "gateway"),
     }
+    routing_plans = getattr(llm, "model_routing_plans", None)
+    routing_mode = getattr(llm, "routing_mode", "off")
+    model_routing = {
+        "mode": str(getattr(routing_mode, "value", routing_mode) or "off"),
+        "plan_ids": sorted(
+            str(item) for item in routing_plans
+        ) if isinstance(routing_plans, Mapping) else [],
+        "plans_digest": (
+            stable_hash({
+                str(key): (
+                    value.to_dict()
+                    if hasattr(value, "to_dict") else str(value)
+                )
+                for key, value in routing_plans.items()
+            })
+            if isinstance(routing_plans, Mapping) else ""
+        ),
+    }
     return GatewayPolicySnapshot(
         model_aliases=aliases,
         routing_rules=routes,
@@ -115,6 +133,7 @@ def build_gateway_policy_snapshot(
             "content_light": True,
             "provider": str(getattr(llm, "name", "") or ""),
             "model": str(getattr(llm, "model", "") or ""),
+            "model_routing": model_routing,
         },
     )
 

@@ -100,6 +100,13 @@ class LLMResponseReceived(AgentEvent):
 
 
 @dataclass(frozen=True)
+class ModelRouteSelected(AgentEvent):
+    """One Gateway route decision observed by the Harness."""
+
+    model_route: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class QueryPhaseChanged(AgentEvent):
     """查询推进层进入了一个新的可观察阶段。
 

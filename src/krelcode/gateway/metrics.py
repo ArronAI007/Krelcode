@@ -12,6 +12,7 @@ from ..contracts.gateway import (
     GatewayStreamMetrics,
 )
 from ..contracts.gateway_analytics import GatewayRoutingAnalytics
+from ..contracts.gateway_routing_policy import StepRoutingOutcome
 from ..contracts.observability_metrics import (
     HistogramSnapshot,
     MetricExporterPort,
@@ -34,6 +35,9 @@ class NullGatewayMetrics(GatewayMetricsPort):
     def record_outcome(self, outcome: BusinessOutcome) -> None:
         return None
 
+    def record_step_outcome(self, outcome: StepRoutingOutcome) -> None:
+        return None
+
 
 class InMemoryGatewayMetrics(GatewayMetricsPort):
     def __init__(
@@ -49,6 +53,7 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         self.attempts: list[GatewayAttemptMetrics] = []
         self.recovery_events: list[GatewayRecoveryEvent] = []
         self.outcomes: list[BusinessOutcome] = []
+        self.step_outcomes: list[StepRoutingOutcome] = []
         self.cost_ledger = cost_ledger
         self.telemetry = GatewayMetricTelemetry(
             metric_exporter,
@@ -115,6 +120,15 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
                 "price_version": metrics.price_version,
                 "business_task_id": correlation.task_id,
                 "runtime_execution_id": correlation.execution_id,
+                "routing_plan_id": metrics.routing_plan_id,
+                "routing_plan_version": metrics.routing_plan_version,
+                "route_tier": metrics.route_tier,
+                "route_decision_id": metrics.route_decision_id,
+                "route_epoch_id": metrics.route_epoch_id,
+                "switch_reason": metrics.switch_reason,
+                "step_id": metrics.step_id,
+                "task_family": metrics.task_family,
+                "routing_mode": metrics.routing_mode,
             },
         )
 
@@ -134,12 +148,31 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         if len(self.outcomes) > self.limit:
             del self.outcomes[:len(self.outcomes) - self.limit]
 
+    def record_step_outcome(self, outcome: StepRoutingOutcome) -> None:
+        key = (
+            outcome.tenant_id,
+            outcome.task_id,
+            outcome.step_id,
+        )
+        self.step_outcomes = [
+            item for item in self.step_outcomes
+            if (
+                item.tenant_id,
+                item.task_id,
+                item.step_id,
+            ) != key
+        ]
+        self.step_outcomes.append(outcome)
+        if len(self.step_outcomes) > self.limit:
+            del self.step_outcomes[:len(self.step_outcomes) - self.limit]
+
     def routing_analytics(self) -> GatewayRoutingAnalytics:
         route_histograms = self._route_histograms()
         return build_routing_analytics(
             self.attempts,
             self.records,
             self.outcomes,
+            step_outcomes=self.step_outcomes,
             route_histograms=route_histograms,
         )
 
@@ -262,6 +295,23 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             "model_switch_rate": routing.model_switch_rate,
             "attempt_route_switch_rate": (
                 routing.attempt_route_switch_rate),
+            "turn_model_switch_rate": (
+                routing.turn_model_switch_rate),
+            "cache_epoch_changes_per_turn": (
+                routing.cache_epoch_changes_per_turn),
+            "step_score_coverage": routing.step_score_coverage,
+            "economy_step_acceptance_rate": (
+                routing.economy_step_acceptance_rate),
+            "return_to_premium_rate": routing.return_to_premium_rate,
+            "switch_induced_rework_rate": (
+                routing.switch_induced_rework_rate),
+            "cost_per_accepted_step_usd": (
+                routing.cost_per_accepted_step_usd),
+            "cheap_model_false_acceptance_rate": (
+                routing.cheap_model_false_acceptance_rate),
+            "escalation_recall_rate": routing.escalation_recall_rate,
+            "net_cost_after_cache_and_rework_usd": (
+                routing.net_cost_after_cache_and_rework_usd),
             "fallback_request_success_rate": (
                 routing.fallback_request_success_rate),
             "fallback_task_acceptance_rate": (
@@ -272,6 +322,10 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
                 for item in routing.cache_modes
             },
             "routing_stability": routing.to_dict(),
+            "task_family_routing": {
+                item.task_family: item.to_dict()
+                for item in routing.task_families
+            },
             "histograms": {
                 route: {
                     name: (

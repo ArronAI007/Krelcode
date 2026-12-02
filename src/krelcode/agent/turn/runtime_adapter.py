@@ -20,6 +20,7 @@ from krelcode.contracts.runtime import (
     RuntimeSandboxBinding,
     RuntimeSnapshot,
 )
+from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
     EnvironmentContract,
@@ -171,6 +172,23 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         provider: Optional[Callable[[RuntimeSnapshot], RuntimeSnapshot]],
     ) -> None:
         self._loop.runtime_snapshot_provider = provider
+
+    def restore_model_routing_state(
+        self,
+        state: RoutingTaskState | Mapping[str, object],
+    ) -> None:
+        self._loop.restore_model_routing_state(state)
+
+    def set_routing_state_sink(
+        self,
+        sink: Optional[Callable[[RoutingTaskState], object]],
+    ) -> None:
+        self._loop.set_routing_state_sink(
+            cast(
+                Optional[Callable[[RoutingTaskState], Awaitable[None]]],
+                sink,
+            )
+        )
 
     def validate_sandbox_binding(
         self,

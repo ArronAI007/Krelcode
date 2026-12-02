@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -53,6 +54,17 @@ from krelcode.contracts.gateway import (
     TenantQuotaPort,
 )
 from krelcode.contracts.outcome import BusinessOutcome
+from krelcode.contracts.gateway_routing_policy import (
+    ModelRouteSwitchReason,
+    ModelRouteTier,
+    ModelRoutingMode,
+    ModelRoutingPlan,
+    RouteAutonomyReport,
+    StepRoutingDecision,
+    StepRoutingOutcome,
+    StepRoutingSignals,
+    TurnModelPin,
+)
 from krelcode.contracts.dependency_policy import (
     DependencyFailurePolicy,
     DependencyKind,
@@ -116,6 +128,10 @@ from .llm_errors import (
     LLMGatewayError,
 )
 from .metrics import NullGatewayMetrics
+from .model_routing import (
+    assess_route_switch_cost,
+    decide_step_route,
+)
 from .quota import InMemoryTenantQuota, normalize_quota_decision
 
 
@@ -141,6 +157,10 @@ class LLMGateway:
         default_provider: str = "",
         routes: Optional[Mapping[str, str]] = None,
         model_aliases: Optional[Mapping[str, ModelAlias]] = None,
+        model_routing_plans: Optional[
+            Mapping[str, ModelRoutingPlan]
+        ] = None,
+        routing_mode: ModelRoutingMode | str = ModelRoutingMode.ENABLED,
         fallback_providers: (
             Mapping[str, Sequence[str]] | Sequence[str] | None
         ) = None,
@@ -201,7 +221,15 @@ class LLMGateway:
             if str(key) and str(value)
         }
         self.model_aliases = dict(model_aliases or {})
+        self.model_routing_plans = dict(model_routing_plans or {})
+        self.routing_mode = ModelRoutingMode(routing_mode)
         self._validate_model_aliases()
+        self._validate_model_routing_plans()
+        self._turn_model_pins: dict[str, TurnModelPin] = {}
+        self._task_model_routing_plans: dict[str, ModelRoutingPlan] = {}
+        self._task_last_model_pins: dict[str, TurnModelPin] = {}
+        self._economy_route_enabled: dict[str, bool] = {}
+        self._model_routing_lock = threading.RLock()
         self._fallback_config = fallback_providers
         self.quota = quota
         if self.quota is None and quota_policy is not None:
@@ -267,6 +295,10 @@ class LLMGateway:
         ] = {}
         self._prepared_model_routes: dict[
             str, ModelRouteDecision] = {}
+        self.last_model_route: ModelRouteDecision | None = None
+        self._model_route_callback: (
+            Callable[[ModelRouteDecision], None] | None
+        ) = None
 
     @property
     def name(self) -> str:
@@ -285,17 +317,40 @@ class LLMGateway:
         return tuple(sorted(self.providers))
 
     @property
+    def api_keys(self) -> tuple[str, ...]:
+        values = {
+            str(getattr(provider, "api_key", "") or "")
+            for provider in self.providers.values()
+        }
+        return tuple(sorted(value for value in values if value))
+
+    @property
     def _primary(self) -> LLMProvider:
         return self.providers[self.default_provider]
 
     def set_context(self, context: GatewayContext) -> None:
         self.context = context
 
+    def set_model_route_callback(
+        self,
+        callback: Callable[[ModelRouteDecision], None] | None,
+    ) -> None:
+        self._model_route_callback = callback
+
+    def _publish_model_route(
+        self,
+        route: ModelRouteDecision,
+    ) -> None:
+        self.last_model_route = route
+        if self._model_route_callback is not None:
+            self._model_route_callback(route)
+
     def route(self, request: LLMGatewayRequest) -> LLMGatewayRoute:
         request = replace(
             request,
             context=self._resolve_context_principal(request.context),
         )
+        request, turn_pin = self._apply_model_routing_plan(request)
         signal_at = self._now()
         alias = (
             self.model_aliases.get(request.model)
@@ -327,6 +382,8 @@ class LLMGateway:
                 signal_at=signal_at,
                 alias_applied=alias is not None,
             )
+            model_route = self._annotate_turn_route(model_route, turn_pin)
+            self._publish_model_route(model_route)
             decision = GatewayDecision(
                 layer=GatewayLayer.LLM,
                 allowed=False,
@@ -397,6 +454,8 @@ class LLMGateway:
                 signal_at=signal_at,
                 alias_applied=alias is not None,
             )
+            model_route = self._annotate_turn_route(model_route, turn_pin)
+            self._publish_model_route(model_route)
             decision = GatewayDecision(
                 layer=GatewayLayer.LLM,
                 allowed=False,
@@ -439,6 +498,8 @@ class LLMGateway:
                 item.route_id for item in ordered[1:]),
             metadata={"router": "static_model_alias"},
         )
+        model_route = self._annotate_turn_route(model_route, turn_pin)
+        self._publish_model_route(model_route)
         fallbacks = tuple(
             item.provider for item in ordered[1:])
         decision = GatewayDecision(
@@ -472,6 +533,470 @@ class LLMGateway:
             model_route=model_route,
         )
 
+    def record_step_outcome(self, outcome: StepRoutingOutcome) -> None:
+        record = getattr(self.metrics, "record_step_outcome", None)
+        if callable(record):
+            record(outcome)
+
+    def set_economy_route_enabled(
+        self,
+        plan_id: str,
+        enabled: bool,
+        *,
+        task_family: str = "",
+    ) -> None:
+        selected = str(plan_id or "").strip()
+        if selected not in self.model_routing_plans:
+            raise ValueError(f"未知模型路由计划: {selected}")
+        with self._model_routing_lock:
+            key = (
+                f"{selected}\0{str(task_family).strip()}"
+                if str(task_family).strip() else selected
+            )
+            self._economy_route_enabled[key] = bool(enabled)
+
+    def restore_turn_model_pin(self, pin: TurnModelPin) -> None:
+        with self._model_routing_lock:
+            self._turn_model_pins[pin.turn_route_key] = pin
+            if pin.task_binding_key:
+                self._task_last_model_pins[pin.task_binding_key] = pin
+                plan = self.model_routing_plans.get(pin.plan_id)
+                if plan is not None and plan.version == pin.plan_version:
+                    self._task_model_routing_plans[
+                        pin.task_binding_key
+                    ] = plan
+
+    def apply_route_autonomy_report(
+        self,
+        plan_id: str,
+        report: RouteAutonomyReport,
+    ) -> bool | None:
+        family = str(report.task_family or "").strip()
+        if not family:
+            raise ValueError(
+                "自动应用放权结果必须提供 task_family")
+        if report.revoke:
+            self.set_economy_route_enabled(
+                plan_id, False, task_family=family)
+            return False
+        if report.promote:
+            self.set_economy_route_enabled(
+                plan_id, True, task_family=family)
+            return True
+        return None
+
+    def _apply_model_routing_plan(
+        self,
+        request: LLMGatewayRequest,
+    ) -> tuple[LLMGatewayRequest, TurnModelPin | None]:
+        plan = self._selected_model_routing_plan(request)
+        if plan is None:
+            return request, None
+        task_plan_key = self._task_plan_key(request.context)
+        with self._model_routing_lock:
+            if task_plan_key:
+                pinned_plan = self._task_model_routing_plans.get(
+                    task_plan_key)
+                if pinned_plan is None:
+                    self._task_model_routing_plans[task_plan_key] = plan
+                elif pinned_plan.plan_id != plan.plan_id:
+                    raise LLMGatewayDenied(
+                        "Task 已固定其他模型路由计划: "
+                        f"{pinned_plan.plan_id} != {plan.plan_id}")
+                else:
+                    plan = pinned_plan
+        requested_model = request.model
+        signal_payload = self._metadata_mapping(
+            request, "step_routing_signals")
+        signals = StepRoutingSignals.from_mapping(signal_payload)
+        step_id = (
+            signals.step_id
+            or self._metadata_text(request, "step_id")
+            or request.context.step_id
+            or "step-0"
+        )
+        cache_epoch = (
+            signals.cache_epoch
+            or self._metadata_text(request, "context_cache_epoch")
+            or "0"
+        )
+        task_family = (
+            signals.task_family
+            or self._metadata_text(request, "routing_task_family")
+        )
+        signals = replace(
+            signals,
+            step_id=step_id,
+            cache_epoch=cache_epoch,
+            task_family=task_family,
+        )
+        turn_key = self._turn_route_key(request.context, plan)
+        requested_switch_reason = self._metadata_text(
+            request, "route_switch_reason")
+        economy_flag = self._metadata_optional_bool(
+            request, "economy_enabled")
+        if (
+            economy_flag is None
+            and self.routing_mode is ModelRoutingMode.SHADOW
+        ):
+            economy_flag = True
+        elif economy_flag is None:
+            economy_flag = self._economy_route_enabled.get(
+                f"{plan.plan_id}\0{task_family}",
+                self._economy_route_enabled.get(plan.plan_id, False),
+            )
+        with self._model_routing_lock:
+            existing = (
+                self._turn_model_pins.get(turn_key)
+                if turn_key else None
+            )
+            if (
+                existing is not None
+                and existing.plan_id == plan.plan_id
+                and existing.cache_epoch == cache_epoch
+                and not requested_switch_reason
+            ):
+                active = replace(existing, step_id=step_id)
+                if turn_key:
+                    self._turn_model_pins[turn_key] = active
+                return (
+                    self._request_for_plan_model(
+                        request, active.model_alias, plan),
+                    active,
+                )
+            switch_reason = self._switch_reason(
+                existing,
+                requested_switch_reason,
+                cache_epoch,
+                has_turn=bool(turn_key),
+            )
+            decision = decide_step_route(
+                plan, signals, economy_enabled=economy_flag)
+            baseline = existing or (
+                self._task_last_model_pins.get(task_plan_key)
+                if task_plan_key else None
+            )
+            if baseline is not None and ModelRouteTier(
+                decision.tier
+            ) is not ModelRouteTier(baseline.tier):
+                candidate = ModelRouteTier(decision.tier)
+                current = ModelRouteTier(baseline.tier)
+                quality_escalation = (
+                    self._tier_rank(candidate) > self._tier_rank(current)
+                )
+                assessment = assess_route_switch_cost(
+                    plan,
+                    current,
+                    candidate,
+                    reference_cost_usd=(
+                        self._metadata_float(
+                            request, "expected_step_cost_usd")
+                        or request.estimated_cost_usd
+                    ),
+                    cache_rebuild_cost_usd=(
+                        self._metadata_float(
+                            request,
+                            "expected_cache_rebuild_cost_usd",
+                        )
+                        or self._historical_cache_rebuild_cost(
+                            task_family)
+                        or 0.0
+                    ),
+                    expected_rework_cost_usd=(
+                        self._metadata_float(
+                            request, "expected_rework_cost_usd")
+                        or self._historical_rework_cost(task_family)
+                        or 0.0
+                    ),
+                    quality_escalation=quality_escalation,
+                )
+                if assessment.switch_allowed is False:
+                    current_profile = plan.profile(current)
+                    if current_profile is None:
+                        raise ValueError(
+                            "路由切换回退缺少当前 tier profile")
+                    decision = replace(
+                        decision,
+                        tier=current,
+                        model_alias=current_profile.model_alias,
+                        reason=(
+                            f"{decision.reason}+"
+                            f"{assessment.reason}"),
+                        decision_id=(
+                            "route-" + hashlib.sha256(
+                                f"{decision.decision_id}:{current.value}"
+                                .encode("utf-8")
+                            ).hexdigest()[:24]
+                        ),
+                        metadata={
+                            **dict(decision.metadata),
+                            "switch_assessment": assessment.to_dict(),
+                        },
+                    )
+                else:
+                    decision = replace(
+                        decision,
+                        metadata={
+                            **dict(decision.metadata),
+                            "switch_assessment": assessment.to_dict(),
+                        },
+                    )
+            pin = TurnModelPin(
+                turn_route_key=turn_key or (
+                    f"unpinned:{request.context.request_id}"),
+                plan_id=plan.plan_id,
+                plan_version=plan.version,
+                step_id=step_id,
+                tier=decision.tier,
+                model_alias=decision.model_alias,
+                route_decision_id=decision.decision_id,
+                route_epoch_id=(
+                    f"epoch-{decision.decision_id.removeprefix('route-')}"
+                ),
+                cache_epoch=cache_epoch,
+                task_family=task_family,
+                task_binding_key=task_plan_key,
+                switch_reason=switch_reason,
+                metadata={
+                    "requested_model": requested_model,
+                    "plan_purpose": plan.purpose,
+                    "plan_quality_floor": plan.quality_floor,
+                    "acceptance_contract": list(plan.acceptance_contract),
+                    "routing_reason": decision.reason,
+                    "routing_mode": self.routing_mode.value,
+                    **dict(decision.metadata),
+                },
+            )
+            if turn_key:
+                self._turn_model_pins[turn_key] = pin
+            if task_plan_key:
+                self._task_last_model_pins[task_plan_key] = pin
+            return (
+                self._request_for_plan_model(
+                    request, decision.model_alias, plan),
+                pin,
+            )
+
+    def _request_for_plan_model(
+        self,
+        request: LLMGatewayRequest,
+        model_alias: str,
+        plan: ModelRoutingPlan,
+    ) -> LLMGatewayRequest:
+        metadata = dict(request.metadata)
+        try:
+            current_floor = float(str(
+                metadata.get("minimum_quality_score") or 0.0))
+        except (TypeError, ValueError):
+            current_floor = 0.0
+        metadata["minimum_quality_score"] = max(
+            current_floor, plan.quality_floor)
+        if self.routing_mode is ModelRoutingMode.SHADOW:
+            return replace(request, metadata=metadata)
+        return replace(
+            request,
+            provider="",
+            model=model_alias,
+            metadata=metadata,
+        )
+
+    def _selected_model_routing_plan(
+        self,
+        request: LLMGatewayRequest,
+    ) -> ModelRoutingPlan | None:
+        if self.routing_mode is ModelRoutingMode.OFF:
+            return None
+        plan_id = self._metadata_text(
+            request, "model_routing_plan_id")
+        if request.provider:
+            return None
+        if plan_id:
+            plan = self.model_routing_plans.get(plan_id)
+            if plan is None:
+                raise LLMGatewayDenied(
+                    f"未知模型路由计划: {plan_id}")
+            if request.model and request.model != plan_id:
+                return None
+            return plan
+        if request.model in self.model_routing_plans:
+            return self.model_routing_plans[request.model]
+        if not request.model and len(self.model_routing_plans) == 1:
+            return next(iter(self.model_routing_plans.values()))
+        return None
+
+    def _turn_route_key(
+        self,
+        context: GatewayContext,
+        plan: ModelRoutingPlan,
+    ) -> str:
+        if not context.turn_id:
+            return ""
+        return "\0".join((
+            context.tenant_id or "local",
+            context.principal_id or "local",
+            context.session_id,
+            context.turn_id,
+            context.task_id,
+            context.execution_id,
+            plan.plan_id,
+        ))
+
+    def _task_plan_key(self, context: GatewayContext) -> str:
+        subject = context.task_id or context.execution_id
+        if not subject:
+            return ""
+        return "\0".join((
+            context.tenant_id or "local",
+            context.principal_id or "local",
+            context.project_id,
+            subject,
+        ))
+
+    def _switch_reason(
+        self,
+        existing: TurnModelPin | None,
+        requested: str,
+        cache_epoch: str,
+        *,
+        has_turn: bool,
+    ) -> ModelRouteSwitchReason:
+        if requested:
+            return ModelRouteSwitchReason(requested)
+        if existing is None:
+            return (
+                ModelRouteSwitchReason.NEW_TURN
+                if has_turn else
+                ModelRouteSwitchReason.INITIAL_SELECTION
+            )
+        if existing.cache_epoch != cache_epoch:
+            return ModelRouteSwitchReason.CACHE_EPOCH_REFRESH
+        return ModelRouteSwitchReason.QUALITY_ESCALATION
+
+    def _annotate_turn_route(
+        self,
+        route: ModelRouteDecision,
+        pin: TurnModelPin | None,
+    ) -> ModelRouteDecision:
+        if pin is None:
+            return route
+        shadow = self.routing_mode is ModelRoutingMode.SHADOW
+        return replace(
+            route,
+            routing_plan_id=pin.plan_id,
+            routing_plan_version=pin.plan_version,
+            route_tier=ModelRouteTier(pin.tier).value,
+            route_decision_id=pin.route_decision_id,
+            route_epoch_id=pin.route_epoch_id,
+            turn_route_key=pin.turn_route_key,
+            cache_epoch=pin.cache_epoch,
+            task_family=pin.task_family,
+            routing_mode=self.routing_mode.value,
+            switch_reason=ModelRouteSwitchReason(pin.switch_reason).value,
+            step_id=pin.step_id,
+            metadata={
+                **dict(route.metadata),
+                **dict(pin.metadata),
+                "routing_mode": self.routing_mode.value,
+                "recommended_model_alias": (
+                    pin.model_alias if shadow else ""),
+                "turn_model_pin": pin.to_dict(),
+            },
+        )
+
+    def _metadata_mapping(
+        self,
+        request: LLMGatewayRequest,
+        key: str,
+    ) -> Mapping[str, object]:
+        for source in (request.metadata, request.context.metadata):
+            value = source.get(key)
+            if isinstance(value, Mapping):
+                return value
+        return {}
+
+    def _metadata_text(
+        self,
+        request: LLMGatewayRequest,
+        key: str,
+    ) -> str:
+        for source in (request.metadata, request.context.metadata):
+            value = str(source.get(key) or "").strip()
+            if value:
+                return value
+        return ""
+
+    def _metadata_optional_bool(
+        self,
+        request: LLMGatewayRequest,
+        key: str,
+    ) -> bool | None:
+        for source in (request.metadata, request.context.metadata):
+            if key not in source:
+                continue
+            value = source[key]
+            if isinstance(value, str):
+                return value.strip().lower() in {
+                    "1", "true", "yes", "on",
+                }
+            return bool(value)
+        return None
+
+    def _metadata_float(
+        self,
+        request: LLMGatewayRequest,
+        key: str,
+    ) -> float | None:
+        for source in (request.metadata, request.context.metadata):
+            if key not in source:
+                continue
+            try:
+                return max(0.0, float(str(source[key])))
+            except (TypeError, ValueError):
+                return None
+        return None
+
+    def _tier_rank(self, tier: ModelRouteTier) -> int:
+        return {
+            ModelRouteTier.ECONOMY: 0,
+            ModelRouteTier.STANDARD: 1,
+            ModelRouteTier.PREMIUM: 2,
+        }[tier]
+
+    def _historical_cache_rebuild_cost(self, task_family: str) -> float | None:
+        attempts = getattr(self.metrics, "attempts", None)
+        if not isinstance(attempts, list):
+            return None
+        values = [
+            float(item.creation_overhead_usd)
+            for item in attempts[-100:]
+            if (
+                (not task_family or item.task_family == task_family)
+                and item.creation_overhead_usd > 0
+            )
+        ]
+        return max(values) if values else None
+
+    def _historical_rework_cost(self, task_family: str) -> float | None:
+        attempts = getattr(self.metrics, "attempts", None)
+        if not isinstance(attempts, list):
+            return None
+        values = [
+            float(item.actual_cost_usd)
+            for item in attempts[-100:]
+            if (
+                (not task_family or item.task_family == task_family)
+                and (
+                    item.outcome != "completed"
+                    or bool(item.recovery_action)
+                )
+                and item.actual_cost_usd > 0
+            )
+        ]
+        return (
+            round(sum(values) / len(values), 9)
+            if values else None
+        )
+
     def _validate_model_aliases(self) -> None:
         for key, alias in self.model_aliases.items():
             if key != alias.alias:
@@ -493,6 +1018,27 @@ class LLMGateway:
                         "ModelAlias target.model 与 Provider 实际模型不一致: "
                         f"{target.provider} {target.model!r} != "
                         f"{getattr(provider, 'model', '')!r}")
+
+    def _validate_model_routing_plans(self) -> None:
+        for key, plan in self.model_routing_plans.items():
+            if key != plan.plan_id:
+                raise ValueError(
+                    "model_routing_plans key 必须与 plan_id 一致: "
+                    f"{key!r} != {plan.plan_id!r}")
+            for profile in plan.profiles:
+                alias = self.model_aliases.get(profile.model_alias)
+                if alias is None:
+                    raise ValueError(
+                        "ModelRoutingPlan 引用了未知 ModelAlias: "
+                        f"{plan.plan_id}/"
+                        f"{ModelRouteTier(profile.tier).value} -> "
+                        f"{profile.model_alias}")
+                if alias.minimum_quality_score < plan.quality_floor:
+                    raise ValueError(
+                        "ModelAlias 质量下限低于 ModelRoutingPlan: "
+                        f"{profile.model_alias} "
+                        f"{alias.minimum_quality_score} < "
+                        f"{plan.quality_floor}")
 
     def _model_route_targets(
         self,
@@ -748,6 +1294,17 @@ class LLMGateway:
             return max(0.0, float(str(value)))
         except (TypeError, ValueError):
             return 0.0
+
+    @classmethod
+    def _request_cost_estimate(
+        cls,
+        context: GatewayContext,
+        billing: BillingEstimate | None,
+    ) -> float:
+        return max(
+            cls._estimated_cost(context),
+            billing.max_billable_cost_usd if billing is not None else 0.0,
+        )
 
     def _budget_guarantee(self, context: GatewayContext) -> BudgetGuarantee:
         value = context.metadata.get("budget_guarantee")
@@ -1326,7 +1883,14 @@ class LLMGateway:
         estimated_output = _estimated_output_tokens(resolved_context)
         requested_model = str(
             resolved_context.metadata.get("model")
-            or getattr(self._primary, "model", "")
+            or (
+                ""
+                if (
+                    self.model_routing_plans
+                    and self.routing_mode is not ModelRoutingMode.OFF
+                )
+                else getattr(self._primary, "model", "")
+            )
             or ""
         )
         billing = self._billing_estimate(
@@ -1343,7 +1907,8 @@ class LLMGateway:
             estimated_input_tokens=estimated_input,
             estimated_output_tokens=estimated_output,
             call_budget=self._call_budget(resolved_context),
-            estimated_cost_usd=self._estimated_cost(resolved_context),
+            estimated_cost_usd=self._request_cost_estimate(
+                resolved_context, billing),
             max_billable_tokens=(
                 billing.max_billable_tokens
                 if billing is not None else None
@@ -1511,6 +2076,39 @@ class LLMGateway:
                             route.model_route.selection_reason
                             if route.model_route is not None else ""
                         ),
+                        routing_plan_id=(
+                            route.model_route.routing_plan_id
+                            if route.model_route is not None else ""),
+                        routing_plan_version=(
+                            route.model_route.routing_plan_version
+                            if route.model_route is not None else ""),
+                        route_tier=(
+                            route.model_route.route_tier
+                            if route.model_route is not None else ""),
+                        route_decision_id=(
+                            route.model_route.route_decision_id
+                            if route.model_route is not None else ""),
+                        route_epoch_id=(
+                            route.model_route.route_epoch_id
+                            if route.model_route is not None else ""),
+                        turn_route_key=(
+                            route.model_route.turn_route_key
+                            if route.model_route is not None else ""),
+                        cache_epoch=(
+                            route.model_route.cache_epoch
+                            if route.model_route is not None else ""),
+                        task_family=(
+                            route.model_route.task_family
+                            if route.model_route is not None else ""),
+                        routing_mode=(
+                            route.model_route.routing_mode
+                            if route.model_route is not None else ""),
+                        switch_reason=(
+                            route.model_route.switch_reason
+                            if route.model_route is not None else ""),
+                        step_id=(
+                            route.model_route.step_id
+                            if route.model_route is not None else ""),
                         call_id=budget.call_id,
                         error_kind=self._enum_value(classification.kind),
                         recovery_action=LLMRecoveryAction.FAIL.value,
@@ -2048,6 +2646,39 @@ class LLMGateway:
                             route.model_route.selection_reason
                             if route.model_route is not None else ""
                         ),
+                        routing_plan_id=(
+                            route.model_route.routing_plan_id
+                            if route.model_route is not None else ""),
+                        routing_plan_version=(
+                            route.model_route.routing_plan_version
+                            if route.model_route is not None else ""),
+                        route_tier=(
+                            route.model_route.route_tier
+                            if route.model_route is not None else ""),
+                        route_decision_id=(
+                            route.model_route.route_decision_id
+                            if route.model_route is not None else ""),
+                        route_epoch_id=(
+                            route.model_route.route_epoch_id
+                            if route.model_route is not None else ""),
+                        turn_route_key=(
+                            route.model_route.turn_route_key
+                            if route.model_route is not None else ""),
+                        cache_epoch=(
+                            route.model_route.cache_epoch
+                            if route.model_route is not None else ""),
+                        task_family=(
+                            route.model_route.task_family
+                            if route.model_route is not None else ""),
+                        routing_mode=(
+                            route.model_route.routing_mode
+                            if route.model_route is not None else ""),
+                        switch_reason=(
+                            route.model_route.switch_reason
+                            if route.model_route is not None else ""),
+                        step_id=(
+                            route.model_route.step_id
+                            if route.model_route is not None else ""),
                         call_id=budget.call_id,
                         error_kind=attempt_error_kind,
                         recovery_action=attempt_recovery_action,
@@ -2237,7 +2868,8 @@ class LLMGateway:
             estimated_input_tokens=estimated_input,
             estimated_output_tokens=estimated_output,
             call_budget=self._call_budget(resolved_context),
-            estimated_cost_usd=self._estimated_cost(resolved_context),
+            estimated_cost_usd=self._request_cost_estimate(
+                resolved_context, billing),
             max_billable_tokens=(
                 billing.max_billable_tokens
                 if billing is not None else None
@@ -2335,7 +2967,8 @@ class LLMGateway:
             estimated_input_tokens=prepared.request_body_tokens,
             estimated_output_tokens=prepared.output_limit_tokens,
             call_budget=self._call_budget(context),
-            estimated_cost_usd=self._estimated_cost(context),
+            estimated_cost_usd=self._request_cost_estimate(
+                context, billing),
             max_billable_tokens=(
                 billing.max_billable_tokens
                 if billing is not None else None
@@ -2519,6 +3152,39 @@ class LLMGateway:
                             model_route.selection_reason
                             if model_route is not None else ""
                         ),
+                        routing_plan_id=(
+                            model_route.routing_plan_id
+                            if model_route is not None else ""),
+                        routing_plan_version=(
+                            model_route.routing_plan_version
+                            if model_route is not None else ""),
+                        route_tier=(
+                            model_route.route_tier
+                            if model_route is not None else ""),
+                        route_decision_id=(
+                            model_route.route_decision_id
+                            if model_route is not None else ""),
+                        route_epoch_id=(
+                            model_route.route_epoch_id
+                            if model_route is not None else ""),
+                        turn_route_key=(
+                            model_route.turn_route_key
+                            if model_route is not None else ""),
+                        cache_epoch=(
+                            model_route.cache_epoch
+                            if model_route is not None else ""),
+                        task_family=(
+                            model_route.task_family
+                            if model_route is not None else ""),
+                        routing_mode=(
+                            model_route.routing_mode
+                            if model_route is not None else ""),
+                        switch_reason=(
+                            model_route.switch_reason
+                            if model_route is not None else ""),
+                        step_id=(
+                            model_route.step_id
+                            if model_route is not None else ""),
                         call_id=budget.call_id,
                         error_kind=LLMErrorKind.BUDGET_EXHAUSTED.value,
                         recovery_action=LLMRecoveryAction.FAIL.value,
@@ -3031,6 +3697,39 @@ class LLMGateway:
                             model_route.selection_reason
                             if model_route is not None else ""
                         ),
+                        routing_plan_id=(
+                            model_route.routing_plan_id
+                            if model_route is not None else ""),
+                        routing_plan_version=(
+                            model_route.routing_plan_version
+                            if model_route is not None else ""),
+                        route_tier=(
+                            model_route.route_tier
+                            if model_route is not None else ""),
+                        route_decision_id=(
+                            model_route.route_decision_id
+                            if model_route is not None else ""),
+                        route_epoch_id=(
+                            model_route.route_epoch_id
+                            if model_route is not None else ""),
+                        turn_route_key=(
+                            model_route.turn_route_key
+                            if model_route is not None else ""),
+                        cache_epoch=(
+                            model_route.cache_epoch
+                            if model_route is not None else ""),
+                        task_family=(
+                            model_route.task_family
+                            if model_route is not None else ""),
+                        routing_mode=(
+                            model_route.routing_mode
+                            if model_route is not None else ""),
+                        switch_reason=(
+                            model_route.switch_reason
+                            if model_route is not None else ""),
+                        step_id=(
+                            model_route.step_id
+                            if model_route is not None else ""),
                         call_id=budget.call_id,
                         error_kind=attempt_error_kind,
                         recovery_action=attempt_recovery_action,

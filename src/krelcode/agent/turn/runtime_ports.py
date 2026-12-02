@@ -414,6 +414,8 @@ class ModelTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     _token_total: int
     last_provider_messages: Optional["PromptProviderMessages"]
 
+    def _apply_model_routing_context(self, step: int) -> None: ...
+
 
 class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     """State and hook boundaries required for tool batch execution."""

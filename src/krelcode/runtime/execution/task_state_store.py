@@ -42,11 +42,13 @@ from krelcode.contracts.task_lifecycle import (
     TaskResultLocation,
     TaskSideEffectRecord,
 )
+from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.core.messages import ImageRef
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.durable_files import atomic_write_text
 
-RUNTIME_TASK_STATE_VERSION = 6
+RUNTIME_TASK_STATE_VERSION = 7
+IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 6
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
 OLDER_RUNTIME_TASK_STATE_VERSION = 2
 PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION = 5
@@ -166,6 +168,7 @@ def load_runtime_task_records(
         OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION,
+        IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         RUNTIME_TASK_STATE_VERSION,
     }:
         raise RuntimeStateStoreCorrupted(
@@ -500,6 +503,7 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
             state.capability_grant.to_dict()
             if state.capability_grant is not None else None),
         "attribution": state.attribution.to_dict(),
+        "routing_state": state.routing_state.to_dict(),
     }
 
 
@@ -508,6 +512,7 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
         raise TypeError("runtime task state 缺失")
     lease_raw = raw.get("lease")
     side_effects_raw = raw.get("side_effects")
+    routing_state_raw = raw.get("routing_state")
     lease = None
     if isinstance(lease_raw, Mapping):
         lease = RuntimeLease(
@@ -607,6 +612,11 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
         attribution=UsageAttribution.from_mapping(
             raw.get("attribution")
             if isinstance(raw.get("attribution"), Mapping) else None),
+        routing_state=(
+            RoutingTaskState.from_mapping(routing_state_raw)
+            if isinstance(routing_state_raw, Mapping)
+            else RoutingTaskState()
+        ),
     )
 
 
@@ -876,6 +886,7 @@ def _sequence(value: object) -> tuple[object, ...]:
 __all__ = [
     "commit_runtime_task_payload",
     "LEGACY_RUNTIME_TASK_STATE_VERSION",
+    "IMMEDIATE_PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "OLDER_RUNTIME_TASK_STATE_VERSION",
     "OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "PREVIOUS_MAJOR_RUNTIME_TASK_STATE_VERSION",

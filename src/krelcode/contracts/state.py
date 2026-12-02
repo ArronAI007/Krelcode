@@ -24,6 +24,7 @@ from .runtime import (
     RuntimeTaskState,
     RuntimeTaskStatus,
 )
+from .gateway_routing_policy import RoutingTaskState
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
 from .isolation import TaskCapabilityGrant
 from .task_lifecycle import (
@@ -440,6 +441,7 @@ def _task_state_to_dict(state: RuntimeTaskState) -> dict[str, object]:
         "capability_grant": (
             state.capability_grant.to_dict()
             if state.capability_grant is not None else None),
+        "routing_state": state.routing_state.to_dict(),
     }
 
 
@@ -497,6 +499,7 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
     if not isinstance(raw, Mapping):
         return None
     side_effects_raw = raw.get("side_effects")
+    routing_state_raw = raw.get("routing_state")
     lease = None
     lease_raw = raw.get("lease")
     if isinstance(lease_raw, Mapping):
@@ -588,6 +591,11 @@ def _task_state_from_mapping(raw: object) -> Optional[RuntimeTaskState]:
             raw.get("execution_topology")),
         capability_grant=_grant_from_mapping(
             raw.get("capability_grant")),
+        routing_state=(
+            RoutingTaskState.from_mapping(routing_state_raw)
+            if isinstance(routing_state_raw, Mapping)
+            else RoutingTaskState()
+        ),
     )
 
 

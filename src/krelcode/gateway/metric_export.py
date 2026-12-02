@@ -228,6 +228,9 @@ def attempt_labels(attempt: GatewayAttemptMetrics) -> dict[str, str]:
         "termination": attempt.termination,
         "usage_source": attempt.usage_source,
         "settlement_status": attempt.settlement_status,
+        "route_tier": attempt.route_tier,
+        "routing_mode": attempt.routing_mode,
+        "switch_reason": attempt.switch_reason,
     })
 
 

@@ -24,6 +24,12 @@ from .llm_errors import (
 )
 from .health import LocalProviderHealth
 from .metrics import InMemoryGatewayMetrics, NullGatewayMetrics
+from .model_routing import (
+    assess_route_switch_cost,
+    decide_step_route,
+    evaluate_route_autonomy,
+    evaluate_route_autonomy_by_family,
+)
 from .metric_export import GatewayMetricTelemetry
 from .mcp import MCPGateway, MCPGatewayError, ToolPolicy
 from .mcp_auth import (
@@ -71,6 +77,10 @@ __all__ = [
     "LocalProviderHealth",
     "MCPGateway",
     "MCPGatewayError",
+    "assess_route_switch_cost",
+    "decide_step_route",
+    "evaluate_route_autonomy",
+    "evaluate_route_autonomy_by_family",
     "bridge_conformance",
     "bridge_header_policy_summary",
     "rebuild_upstream_headers",

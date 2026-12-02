@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from typing import TypedDict
 
 from ..contracts.gateway import (
     GatewayAttemptMetrics,
@@ -14,9 +15,31 @@ from ..contracts.gateway_analytics import (
     GatewayCacheAnalytics,
     GatewayRouteAnalytics,
     GatewayRoutingAnalytics,
+    GatewayTaskFamilyRoutingAnalytics,
+)
+from ..contracts.gateway_routing_policy import (
+    ModelRouteTier,
+    StepRoutingOutcome,
 )
 from ..contracts.observability_metrics import HistogramSnapshot
 from ..contracts.outcome import BusinessOutcome, OutcomeStatus
+
+
+class _TurnAnalytics(TypedDict):
+    turn_model_switch_rate: float | None
+    cache_epoch_changes_per_turn: float | None
+    switch_reason_distribution: dict[str, int]
+
+
+class _StepAnalytics(TypedDict):
+    step_score_coverage: float | None
+    economy_step_acceptance_rate: float | None
+    return_to_premium_rate: float | None
+    switch_induced_rework_rate: float | None
+    cost_per_accepted_step_usd: float | None
+    cheap_model_false_acceptance_rate: float | None
+    escalation_recall_rate: float | None
+    metadata: dict[str, int]
 
 
 def build_routing_analytics(
@@ -24,6 +47,7 @@ def build_routing_analytics(
     records: Sequence[GatewayStreamMetrics],
     outcomes: Sequence[BusinessOutcome],
     *,
+    step_outcomes: Sequence[StepRoutingOutcome] = (),
     route_histograms: Mapping[
         str, Mapping[str, HistogramSnapshot]
     ] | None = None,
@@ -111,6 +135,19 @@ def build_routing_analytics(
         attempts, accepted_tasks, route_histograms or {})
     cache_modes = _cache_analytics(
         attempts, latest, accepted_tasks, rework_tasks)
+    turn_analytics = _turn_analytics(attempts)
+    step_analytics = _step_analytics(
+        attempts,
+        step_outcomes,
+        latest,
+        accepted_tasks,
+    )
+    task_families = _task_family_analytics(
+        attempts,
+        step_outcomes,
+        latest,
+        accepted_tasks,
+    )
 
     return GatewayRoutingAnalytics(
         tasks_with_gateway_attempts=len(attempts_by_task),
@@ -128,12 +165,36 @@ def build_routing_analytics(
         model_switch_rate=_rate(
             model_switch_tasks, len(attempts_by_task)),
         attempt_route_switch_rate=_rate(route_switches, transitions),
+        turn_model_switch_rate=turn_analytics["turn_model_switch_rate"],
+        switch_reason_distribution=(
+            turn_analytics["switch_reason_distribution"]),
+        cache_epoch_changes_per_turn=(
+            turn_analytics["cache_epoch_changes_per_turn"]),
         task_rework_rate=_rate(len(rework_tasks), len(latest)),
+        step_score_coverage=step_analytics["step_score_coverage"],
+        economy_step_acceptance_rate=(
+            step_analytics["economy_step_acceptance_rate"]),
+        return_to_premium_rate=(
+            step_analytics["return_to_premium_rate"]),
+        switch_induced_rework_rate=(
+            step_analytics["switch_induced_rework_rate"]),
+        cost_per_accepted_step_usd=(
+            step_analytics["cost_per_accepted_step_usd"]),
+        cheap_model_false_acceptance_rate=(
+            step_analytics["cheap_model_false_acceptance_rate"]),
+        escalation_recall_rate=(
+            step_analytics["escalation_recall_rate"]),
+        net_cost_after_cache_and_rework_usd=(
+            round(total_cost, 9)
+            if all(_attempt_cost_known(item) for item in attempts)
+            else None
+        ),
         gateway_cost_usd=round(total_cost, 9),
         accepted_task_cost_usd=round(accepted_cost, 9),
         cost_per_accepted_task_usd=_per_task_cost(
             accepted_cost, len(accepted_tasks)),
         routes=routes,
+        task_families=task_families,
         cache_modes=cache_modes,
         metadata={
             "scope": "gateway_model_attempts",
@@ -165,6 +226,30 @@ def build_routing_analytics(
                 "bounded_histogram"
                 if route_histograms else
                 "bounded_in_memory_sample"),
+            "turn_metric_scope": (
+                "trusted tenant/session/turn attempts; attempt retries are "
+                "ordered by route decision"),
+            "cache_epoch_change_formula": (
+                "distinct cache_epoch transitions per routed turn"),
+            "step_score_coverage_formula": (
+                "scored unique steps / routed unique steps"),
+            "return_to_premium_formula": (
+                "economy steps explicitly marked return_to_premium / "
+                "scored economy steps"),
+            "switch_induced_rework_formula": (
+                "return_to_premium steps marked rework / return_to_premium "
+                "steps"),
+            "cheap_model_false_acceptance_formula": (
+                "accepted economy steps whose latest business task outcome "
+                "is resolved and not accepted / accepted economy steps "
+                "with a resolved outcome"),
+            "escalation_recall_formula": (
+                "rejected steps explicitly escalated / rejected steps"),
+            "net_cost_formula": (
+                "settled attempt cost; cache savings and retry/rework are "
+                "already reflected and are not subtracted twice; null when "
+                "any attempt cost is unknown"),
+            **step_analytics["metadata"],
         },
     )
 
@@ -230,6 +315,270 @@ def _route_analytics(
                 fallback=_percentile(ttfts, 0.99)),
         ))
     return tuple(output)
+
+
+def _task_family_analytics(
+    attempts: Sequence[GatewayAttemptMetrics],
+    outcomes: Sequence[StepRoutingOutcome],
+    latest: Mapping[str, BusinessOutcome],
+    accepted_tasks: set[str],
+) -> tuple[GatewayTaskFamilyRoutingAnalytics, ...]:
+    attempt_groups: dict[str, list[GatewayAttemptMetrics]] = defaultdict(list)
+    for attempt in attempts:
+        attempt_groups[attempt.task_family or "unknown"].append(attempt)
+    outcome_groups: dict[str, list[StepRoutingOutcome]] = defaultdict(list)
+    for outcome in outcomes:
+        outcome_groups[outcome.task_family or "unknown"].append(outcome)
+    families = sorted(set(attempt_groups) | set(outcome_groups))
+    output: list[GatewayTaskFamilyRoutingAnalytics] = []
+    for family in families:
+        family_attempts = attempt_groups.get(family, [])
+        family_outcomes = outcome_groups.get(family, [])
+        accepted = {
+            _attempt_task_key(item)
+            for item in family_attempts
+            if _attempt_task_key(item) in accepted_tasks
+        }
+        accepted_cost = sum(
+            item.actual_cost_usd for item in family_attempts
+            if _attempt_task_key(item) in accepted_tasks
+        )
+        step = _step_analytics(
+            family_attempts,
+            family_outcomes,
+            latest,
+            accepted_tasks,
+        )
+        turn = _turn_analytics(family_attempts)
+        output.append(GatewayTaskFamilyRoutingAnalytics(
+            task_family=family,
+            attempts=len(family_attempts),
+            accepted_tasks=len(accepted),
+            gateway_cost_usd=round(sum(
+                item.actual_cost_usd for item in family_attempts), 9),
+            cost_per_accepted_task_usd=_per_task_cost(
+                accepted_cost, len(accepted)),
+            cost_per_accepted_step_usd=(
+                step["cost_per_accepted_step_usd"]),
+            step_score_coverage=step["step_score_coverage"],
+            economy_step_acceptance_rate=(
+                step["economy_step_acceptance_rate"]),
+            return_to_premium_rate=step["return_to_premium_rate"],
+            switch_induced_rework_rate=(
+                step["switch_induced_rework_rate"]),
+            turn_model_switch_rate=(
+                turn["turn_model_switch_rate"]),
+        ))
+    return tuple(output)
+
+
+def _turn_analytics(
+    attempts: Sequence[GatewayAttemptMetrics],
+) -> _TurnAnalytics:
+    groups: dict[str, list[GatewayAttemptMetrics]] = defaultdict(list)
+    reason_counts: dict[str, int] = defaultdict(int)
+    seen_decisions: set[str] = set()
+    for attempt in attempts:
+        turn_id = attempt.correlation.turn_id
+        if turn_id:
+            key = "\0".join((
+                attempt.correlation.tenant_id or "local",
+                attempt.correlation.session_id,
+                turn_id,
+            ))
+            groups[key].append(attempt)
+        decision_key = (
+            attempt.route_decision_id
+            or attempt.attempt_id
+            or attempt.call_id
+        )
+        if (
+            decision_key
+            and decision_key not in seen_decisions
+            and attempt.switch_reason
+        ):
+            seen_decisions.add(decision_key)
+            reason_counts[attempt.switch_reason] += 1
+
+    switched_turns = 0
+    epoch_transitions = 0
+    for items in groups.values():
+        ordered = sorted(items, key=lambda item: (
+            item.started_at,
+            item.attempt_index,
+            item.attempt_id,
+        ))
+        decisions: list[GatewayAttemptMetrics] = []
+        seen: set[str] = set()
+        for item in ordered:
+            key = item.route_decision_id or item.attempt_id or item.call_id
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            decisions.append(item)
+        if len({
+            _model_route_key(item) for item in decisions
+        }) > 1:
+            switched_turns += 1
+        epochs = [
+            item.cache_epoch for item in decisions if item.cache_epoch
+        ]
+        epoch_transitions += sum(
+            1 for left, right in zip(epochs, epochs[1:])
+            if left != right
+        )
+    return {
+        "turn_model_switch_rate": _rate(
+            switched_turns, len(groups)),
+        "cache_epoch_changes_per_turn": _rate(
+            epoch_transitions, len(groups)),
+        "switch_reason_distribution": dict(
+            sorted(reason_counts.items())),
+    }
+
+
+def _step_analytics(
+    attempts: Sequence[GatewayAttemptMetrics],
+    outcomes: Sequence[StepRoutingOutcome],
+    latest: Mapping[str, BusinessOutcome],
+    accepted_tasks: set[str],
+) -> _StepAnalytics:
+    unique_outcomes = _latest_step_outcomes(outcomes)
+    routed_keys = {
+        _attempt_step_key(item)
+        for item in attempts
+        if _attempt_step_key(item)
+    }
+    if not routed_keys:
+        routed_keys = {_step_outcome_key(item) for item in unique_outcomes}
+    scored = [item for item in unique_outcomes if item.scored]
+    accepted = [item for item in scored if item.accepted is True]
+    economy_scored = [
+        item for item in scored
+        if ModelRouteTier(item.tier) is ModelRouteTier.ECONOMY
+    ]
+    economy_accepted = [
+        item for item in economy_scored if item.accepted is True
+    ]
+    returned = [
+        item for item in unique_outcomes
+        if (
+            item.return_to_premium
+            and ModelRouteTier(item.tier) is ModelRouteTier.ECONOMY
+        )
+    ]
+    switch_rework = [
+        item for item in returned if item.rework
+    ]
+    rejected = [item for item in scored if item.accepted is False]
+    escalated_rejected = [
+        item for item in rejected if item.return_to_premium
+    ]
+    resolved_outcomes = {
+        task_key: outcome for task_key, outcome in latest.items()
+        if outcome.status is not OutcomeStatus.PENDING
+    }
+    linked_economy_accepted = [
+        item for item in economy_accepted
+        if (
+            _step_task_key(item) in resolved_outcomes
+            and _routing_plan_matches(
+                item, resolved_outcomes[_step_task_key(item)])
+        )
+    ]
+    false_acceptance = [
+        item for item in linked_economy_accepted
+        if _step_task_key(item) not in accepted_tasks
+    ]
+    accepted_costs, unknown_cost_steps = _accepted_step_costs(
+        accepted, attempts)
+    return {
+        "step_score_coverage": _rate(
+            len({_step_outcome_key(item) for item in scored}),
+            len(routed_keys),
+        ),
+        "economy_step_acceptance_rate": _rate(
+            len(economy_accepted), len(economy_scored)),
+        "return_to_premium_rate": _rate(
+            len(returned), len(economy_scored)),
+        "switch_induced_rework_rate": _rate(
+            len(switch_rework), len(returned)),
+        "cost_per_accepted_step_usd": (
+            _per_task_cost(accepted_costs, len(accepted))
+            if unknown_cost_steps == 0 else None
+        ),
+        "cheap_model_false_acceptance_rate": _rate(
+            len(false_acceptance), len(linked_economy_accepted)),
+        "escalation_recall_rate": _rate(
+            len(escalated_rejected), len(rejected)),
+        "metadata": {
+            "step_outcomes_total": len(unique_outcomes),
+            "step_outcomes_scored": len(scored),
+            "routed_steps": len(routed_keys),
+            "accepted_steps": len(accepted),
+            "economy_scored_steps": len(economy_scored),
+            "economy_accepted_steps": len(economy_accepted),
+            "return_to_premium_steps": len(returned),
+            "switch_rework_steps": len(switch_rework),
+            "rejected_steps": len(rejected),
+            "escalated_rejected_steps": len(escalated_rejected),
+            "cheap_false_acceptance_steps": len(false_acceptance),
+            "accepted_step_unknown_cost_count": unknown_cost_steps,
+        },
+    }
+
+
+def _latest_step_outcomes(
+    outcomes: Sequence[StepRoutingOutcome],
+) -> tuple[StepRoutingOutcome, ...]:
+    selected: dict[tuple[str, str, str], StepRoutingOutcome] = {}
+    for item in outcomes:
+        key = _step_outcome_key(item)
+        existing = selected.get(key)
+        if existing is None or item.recorded_at >= existing.recorded_at:
+            selected[key] = item
+    return tuple(selected.values())
+
+
+def _accepted_step_costs(
+    accepted: Sequence[StepRoutingOutcome],
+    attempts: Sequence[GatewayAttemptMetrics],
+) -> tuple[float, int]:
+    by_step: dict[tuple[str, str, str], list[GatewayAttemptMetrics]] = (
+        defaultdict(list))
+    for attempt in attempts:
+        key = _attempt_step_key(attempt)
+        if key:
+            by_step[key].append(attempt)
+    total = 0.0
+    unknown = 0
+    for item in accepted:
+        key = _step_outcome_key(item)
+        items = by_step.get(key)
+        if items:
+            known = all(_attempt_cost_known(attempt) for attempt in items)
+            total += (
+                sum(attempt.actual_cost_usd for attempt in items)
+                if known else 0.0
+            )
+            unknown += 0 if known else 1
+        else:
+            total += item.cost_usd if item.cost_known else 0.0
+            unknown += 0 if item.cost_known else 1
+    return total, unknown
+
+
+def _attempt_cost_known(attempt: GatewayAttemptMetrics) -> bool:
+    source = str(attempt.usage_source or "").strip().lower()
+    settlement = str(attempt.settlement_status or "").strip().lower()
+    return bool(
+        source
+        and source not in {"unknown", "unavailable", "missing"}
+        and settlement
+        and settlement not in {"unknown", "unknown_hold"}
+        and not attempt.unknown_hold
+    )
 
 
 def _cache_analytics(
@@ -308,6 +657,50 @@ def _record_task_key(record: GatewayStreamMetrics) -> str:
     task = record.correlation.task_id
     tenant = record.correlation.tenant_id or "local"
     return f"{tenant}\0{task}" if task else ""
+
+
+def _attempt_step_key(
+    attempt: GatewayAttemptMetrics,
+) -> tuple[str, str, str] | None:
+    if not attempt.step_id:
+        return None
+    return (
+        attempt.correlation.tenant_id or "local",
+        attempt.correlation.task_id,
+        attempt.step_id,
+    )
+
+
+def _step_outcome_key(
+    outcome: StepRoutingOutcome,
+) -> tuple[str, str, str]:
+    return (
+        outcome.tenant_id or "local",
+        outcome.task_id,
+        outcome.step_id,
+    )
+
+
+def _step_task_key(outcome: StepRoutingOutcome) -> str:
+    return f"{outcome.tenant_id or 'local'}\0{outcome.task_id}"
+
+
+def _routing_plan_matches(
+    step: StepRoutingOutcome,
+    outcome: BusinessOutcome,
+) -> bool:
+    return not (
+        (
+            step.routing_plan_id
+            and outcome.routing_plan_id
+            and step.routing_plan_id != outcome.routing_plan_id
+        )
+        or (
+            step.task_family
+            and outcome.task_family
+            and step.task_family != outcome.task_family
+        )
+    )
 
 
 def _outcome_task_key(outcome: BusinessOutcome) -> str:

@@ -712,6 +712,10 @@ class ContextTurnCoordinator:
         if d.context_manager is not None and not context_snapshot.input_fits:
             micro_report = await self.microcompact_tools(trigger="auto")
             if micro_report.changed:
+                refresh_routing = getattr(
+                    self.host, "_apply_model_routing_context", None)
+                if callable(refresh_routing):
+                    refresh_routing(step)
                 messages, context_assembly, prepared = await self.build_llm_request(
                     step=step,
                     prompt_specs=prompt_specs,
@@ -733,6 +737,10 @@ class ContextTurnCoordinator:
                     pre_microcompacted=True,
                 )
                 if changed:
+                    refresh_routing = getattr(
+                        self.host, "_apply_model_routing_context", None)
+                    if callable(refresh_routing):
+                        refresh_routing(step)
                     messages, context_assembly, prepared = await self.build_llm_request(
                         step=step,
                         prompt_specs=prompt_specs,

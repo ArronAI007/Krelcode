@@ -44,6 +44,21 @@ def test_run_once_records_physical_task_state(tmp_path):
     assert state.status.value == "completed"
 
 
+def test_runtime_persists_cache_epoch_and_task_family(tmp_path):
+    runtime = AgentRuntime(
+        make_loop(tmp_path),
+        task_runtime=LocalTaskRuntime(),
+    )
+
+    assert asyncio.run(runtime.run_once("解释这个项目")) == "完成"
+    state = runtime.inspect_task()
+
+    assert state is not None
+    assert int(state.routing_state.cache_epoch) >= 1
+    assert state.routing_state.cache_epoch_reason
+    assert state.routing_state.task_family
+
+
 def test_background_turn_steering_and_stop(tmp_path):
     loop = make_loop(tmp_path)
     started = asyncio.Event()

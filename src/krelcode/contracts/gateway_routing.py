@@ -174,6 +174,17 @@ class ModelRouteDecision:
     signal_at: float = 0.0
     alias_applied: bool = False
     fallback_chain: tuple[str, ...] = ()
+    routing_plan_id: str = ""
+    routing_plan_version: str = ""
+    route_tier: str = ""
+    route_decision_id: str = ""
+    route_epoch_id: str = ""
+    turn_route_key: str = ""
+    cache_epoch: str = ""
+    task_family: str = ""
+    routing_mode: str = ""
+    switch_reason: str = ""
+    step_id: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -185,6 +196,17 @@ class ModelRouteDecision:
             "selected_model",
             "selected_model_version",
             "selection_reason",
+            "routing_plan_id",
+            "routing_plan_version",
+            "route_tier",
+            "route_decision_id",
+            "route_epoch_id",
+            "turn_route_key",
+            "cache_epoch",
+            "task_family",
+            "routing_mode",
+            "switch_reason",
+            "step_id",
         ):
             object.__setattr__(
                 self, name, _text(getattr(self, name)))
@@ -241,6 +263,17 @@ class ModelRouteDecision:
             "signal_at": self.signal_at,
             "alias_applied": self.alias_applied,
             "fallback_chain": list(self.fallback_chain),
+            "routing_plan_id": self.routing_plan_id,
+            "routing_plan_version": self.routing_plan_version,
+            "route_tier": self.route_tier,
+            "route_decision_id": self.route_decision_id,
+            "route_epoch_id": self.route_epoch_id,
+            "turn_route_key": self.turn_route_key,
+            "cache_epoch": self.cache_epoch,
+            "task_family": self.task_family,
+            "routing_mode": self.routing_mode,
+            "switch_reason": self.switch_reason,
+            "step_id": self.step_id,
         }
 
 

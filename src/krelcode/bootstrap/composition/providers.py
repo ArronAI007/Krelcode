@@ -3,13 +3,27 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, cast
 
+from krelcode.contracts.gateway_routing_policy import ModelRoutingMode
+from krelcode.core.errors import ConfigError
 from krelcode.core.messages import Message, ToolCall
+from krelcode.gateway.llm import LLMGateway
+from krelcode.gateway.metrics import InMemoryGatewayMetrics
 from krelcode.llm.base import LLMProvider
 from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.registry import create_provider, resolve_settings
+from krelcode.llm.registry import (
+    ProviderSettings,
+    create_provider,
+    resolve_settings,
+)
 from krelcode.llm.retry import RetryingProvider, RetryPolicy
+from .model_routing import (
+    build_model_aliases,
+    build_model_routing_plans,
+    model_routing_mode,
+    routing_provider_targets,
+)
 
 
 def _default_log(message: str) -> None:
@@ -20,6 +34,11 @@ def build_llm(
     args: argparse.Namespace,
     config: Dict[str, Any],
     log: Callable[[str], None] = _default_log,
+    *,
+    settings_factory: Callable[..., ProviderSettings] = resolve_settings,
+    provider_factory: Callable[..., LLMProvider] = create_provider,
+    gateway_factory: Callable[..., LLMProvider] = cast(
+        Callable[..., LLMProvider], LLMGateway),
 ) -> LLMProvider:
     if args.provider == "mock" or args.mock:
         # 演示脚本：第一轮 LLM 决定调用 get_time，拿到结果后给出最终回复
@@ -36,13 +55,60 @@ def build_llm(
             fallback="[mock] 脚本已用完，但历史与工具循环依然正常工作。",
             chunk_size=12,  # 模拟流式分片
         )
-    settings = resolve_settings(
+    mode = model_routing_mode(
+        getattr(args, "model_routing", None),
+        config,
+    )
+    aliases = build_model_aliases(config) if mode is not ModelRoutingMode.OFF else {}
+    plans = (
+        build_model_routing_plans(config, aliases)
+        if mode is not ModelRoutingMode.OFF else {}
+    )
+    if mode is not ModelRoutingMode.OFF and not plans:
+        raise ConfigError(
+            f"model routing mode={mode.value} 但没有配置 profiles")
+    settings = settings_factory(
         provider=args.provider,
         model=args.model,
         base_url=args.base_url,
         config=config,
     )
-    provider = create_provider(settings)
+    provider = provider_factory(settings)
+    if mode is not ModelRoutingMode.OFF:
+        providers: dict[str, LLMProvider] = {
+            str(settings.provider): provider,
+        }
+        provider_models = routing_provider_targets(aliases)
+        for provider_name, model in provider_models.items():
+            if provider_name == settings.provider:
+                base_model = str(getattr(provider, "model", "") or "")
+                if base_model and model and base_model != model:
+                    raise ConfigError(
+                        "model routing 需要为每个模型档位使用独立 provider 名；"
+                        f"{provider_name} 同时映射到 {base_model} 和 {model}")
+                continue
+            target_settings = settings_factory(
+                provider=provider_name,
+                model=model,
+                base_url=(
+                    args.base_url
+                    if provider_name == settings.provider else None
+                ),
+                config=config,
+            )
+            providers[provider_name] = provider_factory(target_settings)
+        metrics = InMemoryGatewayMetrics()
+        gateway = gateway_factory(
+            providers,
+            default_provider=str(settings.provider),
+            model_aliases=aliases,
+            model_routing_plans=plans,
+            routing_mode=mode,
+            metrics=metrics,
+            max_total_attempts=max(1, int(args.retries) + 1),
+            max_attempts_per_target=1,
+        )
+        return gateway
     if args.retries > 0:
 
         def on_retry(attempt: int, delay: float, error: BaseException) -> None:

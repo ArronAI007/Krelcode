@@ -323,6 +323,11 @@ def test_business_outcome_records_release_and_canary_assignment() -> None:
         release_batch_id="batch-canary",
         release_stage="canary",
         routing_rule_id="model-route-v2",
+        routing_plan_id="coding-default",
+        routing_plan_version="3",
+        route_decision_id="route-abc",
+        route_epoch_id="epoch-abc",
+        task_family="repo:bug_fix",
         release_assignment_digest="assignment-digest",
         release_assignment_source="authenticated_task_id",
         model="mock",
@@ -333,6 +338,11 @@ def test_business_outcome_records_release_and_canary_assignment() -> None:
     assert restored.release_batch_id == "batch-canary"
     assert restored.release_stage == "canary"
     assert restored.routing_rule_id == "model-route-v2"
+    assert restored.routing_plan_id == "coding-default"
+    assert restored.routing_plan_version == "3"
+    assert restored.route_decision_id == "route-abc"
+    assert restored.route_epoch_id == "epoch-abc"
+    assert restored.task_family == "repo:bug_fix"
     assert restored.release_assignment_digest == "assignment-digest"
     assert restored.release_assignment_source == "authenticated_task_id"
 

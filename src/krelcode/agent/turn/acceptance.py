@@ -33,6 +33,12 @@ _TEST_COMMAND = re.compile(
 )
 
 
+def is_test_command(command: str) -> bool:
+    """Return whether a shell command is an explicit test invocation."""
+
+    return bool(_TEST_COMMAND.search(str(command or "")))
+
+
 class AcceptanceGateError(RuntimeError):
     """The production task did not satisfy its frozen acceptance contract."""
 
@@ -91,7 +97,7 @@ def acceptance_evidence_from_history(
         if (
             name in {"run_command", "job_output"}
             and not message.tool_is_error
-            and _TEST_COMMAND.search(command)
+            and is_test_command(command)
         ):
             evidence.append(AcceptanceEvidence(
                 kind="test-result",

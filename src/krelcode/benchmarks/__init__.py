@@ -53,6 +53,10 @@ __all__ = [
     "ProductionTraceReplayAdapter",
     "ReplayTrace",
     "TraceReplayReport",
+    "ModelRoutingReplayReport",
+    "RoutingReplayCase",
+    "RoutingReplayStep",
+    "replay_model_routing",
     "CanaryDecision",
     "CanaryEvaluator",
     "EvaluationRunManifest",
@@ -153,6 +157,15 @@ def __getattr__(name: str) -> Any:
         from . import trace_replay
 
         return getattr(trace_replay, name)
+    if name in {
+        "ModelRoutingReplayReport",
+        "RoutingReplayCase",
+        "RoutingReplayStep",
+        "replay_model_routing",
+    }:
+        from . import model_routing_replay
+
+        return getattr(model_routing_replay, name)
     if name in {
         "build_evaluation_manifest",
         "manifest_compatibility_errors",

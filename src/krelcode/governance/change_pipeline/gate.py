@@ -38,6 +38,7 @@ _GATEWAY_REGRESSION_CHECKS = (
     "ttft_p95_regression",
     "stream_error_regression",
     "fallback_path",
+    "routing_replay",
     "budget_exhaustion_path",
     "auth_policy_denial",
 )

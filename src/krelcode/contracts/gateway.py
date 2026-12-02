@@ -41,6 +41,7 @@ from .gateway_routing import (
     ModelRouteRejection,
     ModelRouteTarget,
 )
+from .gateway_routing_policy import StepRoutingOutcome
 from .outcome import BusinessOutcome
 from .principal import VerifiedPrincipal
 from .gateway_reliability import (
@@ -162,6 +163,7 @@ class GatewayContext:
     metadata: Mapping[str, object] = field(default_factory=dict)
     session_id: str = ""
     turn_id: str = ""
+    step_id: str = ""
     task_id: str = ""
     execution_id: str = ""
     workspace_id: str = ""
@@ -183,6 +185,7 @@ class GatewayContext:
             "principal_id",
             "session_id",
             "turn_id",
+            "step_id",
             "task_id",
             "execution_id",
             "workspace_id",
@@ -222,6 +225,7 @@ class GatewayContext:
             "principal_id": self.principal_id,
             "session_id": self.session_id,
             "turn_id": self.turn_id,
+            "step_id": self.step_id,
             "task_id": self.task_id,
             "execution_id": self.execution_id,
             "workspace_id": self.workspace_id,
@@ -1024,6 +1028,17 @@ class GatewayAttemptMetrics:
     selection_reason: str = ""
     signal_source: str = ""
     model_selection_reason: str = ""
+    routing_plan_id: str = ""
+    routing_plan_version: str = ""
+    route_tier: str = ""
+    route_decision_id: str = ""
+    route_epoch_id: str = ""
+    turn_route_key: str = ""
+    cache_epoch: str = ""
+    task_family: str = ""
+    routing_mode: str = ""
+    switch_reason: str = ""
+    step_id: str = ""
     call_id: str = ""
     error_kind: str = ""
     recovery_action: str = ""
@@ -1084,6 +1099,17 @@ class GatewayAttemptMetrics:
             "selection_reason",
             "signal_source",
             "model_selection_reason",
+            "routing_plan_id",
+            "routing_plan_version",
+            "route_tier",
+            "route_decision_id",
+            "route_epoch_id",
+            "turn_route_key",
+            "cache_epoch",
+            "task_family",
+            "routing_mode",
+            "switch_reason",
+            "step_id",
             "call_id",
             "error_kind",
             "recovery_action",
@@ -1208,6 +1234,17 @@ class GatewayAttemptMetrics:
             "selection_reason": self.selection_reason,
             "signal_source": self.signal_source,
             "model_selection_reason": self.model_selection_reason,
+            "routing_plan_id": self.routing_plan_id,
+            "routing_plan_version": self.routing_plan_version,
+            "route_tier": self.route_tier,
+            "route_decision_id": self.route_decision_id,
+            "route_epoch_id": self.route_epoch_id,
+            "turn_route_key": self.turn_route_key,
+            "cache_epoch": self.cache_epoch,
+            "task_family": self.task_family,
+            "routing_mode": self.routing_mode,
+            "switch_reason": self.switch_reason,
+            "step_id": self.step_id,
             "call_id": self.call_id,
             "error_kind": self.error_kind,
             "recovery_action": self.recovery_action,
@@ -1258,6 +1295,9 @@ class GatewayMetricsPort(Protocol):
     def record_recovery(self, event: GatewayRecoveryEvent) -> None: ...
 
     def record_outcome(self, outcome: BusinessOutcome) -> None: ...
+
+    def record_step_outcome(
+        self, outcome: StepRoutingOutcome) -> None: ...
 
 
 class ProviderHealthPort(Protocol):

@@ -91,6 +91,11 @@ class BusinessOutcome:
     release_batch_id: str = ""
     release_stage: str = ""
     routing_rule_id: str = ""
+    routing_plan_id: str = ""
+    routing_plan_version: str = ""
+    route_decision_id: str = ""
+    route_epoch_id: str = ""
+    task_family: str = ""
     release_assignment_digest: str = ""
     release_assignment_source: str = ""
     model: str = ""
@@ -107,6 +112,11 @@ class BusinessOutcome:
             "release_batch_id",
             "release_stage",
             "routing_rule_id",
+            "routing_plan_id",
+            "routing_plan_version",
+            "route_decision_id",
+            "route_epoch_id",
+            "task_family",
             "release_assignment_digest",
             "release_assignment_source",
             "model",
@@ -163,6 +173,11 @@ class BusinessOutcome:
             "release_batch_id": self.release_batch_id,
             "release_stage": self.release_stage,
             "routing_rule_id": self.routing_rule_id,
+            "routing_plan_id": self.routing_plan_id,
+            "routing_plan_version": self.routing_plan_version,
+            "route_decision_id": self.route_decision_id,
+            "route_epoch_id": self.route_epoch_id,
+            "task_family": self.task_family,
             "release_assignment_digest": self.release_assignment_digest,
             "release_assignment_source": self.release_assignment_source,
             "model": self.model,
@@ -196,6 +211,13 @@ class BusinessOutcome:
             release_batch_id=str(raw.get("release_batch_id") or ""),
             release_stage=str(raw.get("release_stage") or ""),
             routing_rule_id=str(raw.get("routing_rule_id") or ""),
+            routing_plan_id=str(raw.get("routing_plan_id") or ""),
+            routing_plan_version=str(
+                raw.get("routing_plan_version") or ""),
+            route_decision_id=str(
+                raw.get("route_decision_id") or ""),
+            route_epoch_id=str(raw.get("route_epoch_id") or ""),
+            task_family=str(raw.get("task_family") or ""),
             release_assignment_digest=str(
                 raw.get("release_assignment_digest") or ""),
             release_assignment_source=str(

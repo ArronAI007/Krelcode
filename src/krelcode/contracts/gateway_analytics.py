@@ -49,6 +49,40 @@ class GatewayRouteAnalytics:
 
 
 @dataclass(frozen=True)
+class GatewayTaskFamilyRoutingAnalytics:
+    task_family: str
+    attempts: int = 0
+    accepted_tasks: int = 0
+    gateway_cost_usd: float = 0.0
+    cost_per_accepted_task_usd: float | None = None
+    cost_per_accepted_step_usd: float | None = None
+    step_score_coverage: float | None = None
+    economy_step_acceptance_rate: float | None = None
+    return_to_premium_rate: float | None = None
+    switch_induced_rework_rate: float | None = None
+    turn_model_switch_rate: float | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_family": self.task_family,
+            "attempts": self.attempts,
+            "accepted_tasks": self.accepted_tasks,
+            "gateway_cost_usd": self.gateway_cost_usd,
+            "cost_per_accepted_task_usd": (
+                self.cost_per_accepted_task_usd),
+            "cost_per_accepted_step_usd": (
+                self.cost_per_accepted_step_usd),
+            "step_score_coverage": self.step_score_coverage,
+            "economy_step_acceptance_rate": (
+                self.economy_step_acceptance_rate),
+            "return_to_premium_rate": self.return_to_premium_rate,
+            "switch_induced_rework_rate": (
+                self.switch_induced_rework_rate),
+            "turn_model_switch_rate": self.turn_model_switch_rate,
+        }
+
+
+@dataclass(frozen=True)
 class GatewayCacheAnalytics:
     effective_mode: str
     attempts: int = 0
@@ -113,17 +147,39 @@ class GatewayRoutingAnalytics:
     fallback_task_acceptance_rate: float | None = None
     model_switch_rate: float | None = None
     attempt_route_switch_rate: float | None = None
+    turn_model_switch_rate: float | None = None
+    switch_reason_distribution: Mapping[str, int] = field(
+        default_factory=dict)
+    cache_epoch_changes_per_turn: float | None = None
     task_rework_rate: float | None = None
+    step_score_coverage: float | None = None
+    economy_step_acceptance_rate: float | None = None
+    return_to_premium_rate: float | None = None
+    switch_induced_rework_rate: float | None = None
+    cost_per_accepted_step_usd: float | None = None
+    cheap_model_false_acceptance_rate: float | None = None
+    escalation_recall_rate: float | None = None
+    net_cost_after_cache_and_rework_usd: float | None = None
     gateway_cost_usd: float = 0.0
     accepted_task_cost_usd: float = 0.0
     cost_per_accepted_task_usd: float | None = None
     routes: tuple[GatewayRouteAnalytics, ...] = ()
+    task_families: tuple[
+        GatewayTaskFamilyRoutingAnalytics, ...] = ()
     cache_modes: tuple[GatewayCacheAnalytics, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "metadata", MappingProxyType(dict(
             self.metadata)))
+        object.__setattr__(
+            self,
+            "switch_reason_distribution",
+            MappingProxyType({
+                str(key): int(value)
+                for key, value in self.switch_reason_distribution.items()
+            }),
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -144,12 +200,33 @@ class GatewayRoutingAnalytics:
             "model_switch_rate": self.model_switch_rate,
             "attempt_route_switch_rate": (
                 self.attempt_route_switch_rate),
+            "turn_model_switch_rate": self.turn_model_switch_rate,
+            "switch_reason_distribution": dict(
+                self.switch_reason_distribution),
+            "cache_epoch_changes_per_turn": (
+                self.cache_epoch_changes_per_turn),
             "task_rework_rate": self.task_rework_rate,
+            "step_score_coverage": self.step_score_coverage,
+            "economy_step_acceptance_rate": (
+                self.economy_step_acceptance_rate),
+            "return_to_premium_rate": self.return_to_premium_rate,
+            "switch_induced_rework_rate": (
+                self.switch_induced_rework_rate),
+            "cost_per_accepted_step_usd": (
+                self.cost_per_accepted_step_usd),
+            "cheap_model_false_acceptance_rate": (
+                self.cheap_model_false_acceptance_rate),
+            "escalation_recall_rate": self.escalation_recall_rate,
+            "net_cost_after_cache_and_rework_usd": (
+                self.net_cost_after_cache_and_rework_usd),
             "gateway_cost_usd": self.gateway_cost_usd,
             "accepted_task_cost_usd": self.accepted_task_cost_usd,
             "cost_per_accepted_task_usd": (
                 self.cost_per_accepted_task_usd),
             "routes": [item.to_dict() for item in self.routes],
+            "task_families": [
+                item.to_dict() for item in self.task_families
+            ],
             "cache_modes": [item.to_dict() for item in self.cache_modes],
             "metadata": dict(self.metadata),
         }
@@ -159,4 +236,5 @@ __all__ = [
     "GatewayCacheAnalytics",
     "GatewayRouteAnalytics",
     "GatewayRoutingAnalytics",
+    "GatewayTaskFamilyRoutingAnalytics",
 ]

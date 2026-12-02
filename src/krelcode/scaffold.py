@@ -47,6 +47,42 @@ api_key_env = "ANTHROPIC_API_KEY"
 api_key_env = "GEMINI_API_KEY"
 # prompt_cache = "auto"    # Gemini 2.5+ 协商为 server-managed implicit cache
 
+# ---- 模型路由计划（可选；有 profiles 但未写 mode 时默认 shadow）----
+# [llm.model_aliases.coding-economy]
+# version = "1"
+# minimum_quality_score = 0.80
+# targets = [{ provider = "openai", model = "gpt-4o-mini", quality_score = 0.84 }]
+#
+# [llm.model_aliases.coding-standard]
+# version = "1"
+# minimum_quality_score = 0.88
+# targets = [{ provider = "anthropic", model = "claude-sonnet-4-5", quality_score = 0.93 }]
+#
+# [llm.model_aliases.coding-premium]
+# version = "1"
+# minimum_quality_score = 0.94
+# targets = [{ provider = "gemini", model = "gemini-2.5-pro", quality_score = 0.97 }]
+#
+# [gateway.model_routing]
+# mode = "shadow"                  # off / shadow / enabled
+# plan_id = "coding-default"
+# version = "1"
+# purpose = "coding"
+# quality_floor = 0.80
+# economy_requires_autonomy = true
+#
+# [gateway.model_routing.profiles.economy]
+# model_alias = "coding-economy"
+# cost_weight = 0.20
+#
+# [gateway.model_routing.profiles.standard]
+# model_alias = "coding-standard"
+# cost_weight = 1.0
+#
+# [gateway.model_routing.profiles.premium]
+# model_alias = "coding-premium"
+# cost_weight = 4.0
+
 # ---- 内置 Agent 的逻辑模型档位映射（可选）----
 # Claude Code 兼容内置 Agent 使用 sonnet/haiku 档位。父 provider 为 anthropic
 # 时自动映射；DeepSeek/OpenAI 等环境默认继承父模型。下面的显式映射优先级最高。

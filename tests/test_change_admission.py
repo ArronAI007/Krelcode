@@ -60,6 +60,7 @@ def passing_report(item: ChangeCandidate) -> EvaluationReport:
         "ttft_p95_regression",
         "stream_error_regression",
         "fallback_path",
+        "routing_replay",
         "budget_exhaustion_path",
         "auth_policy_denial",
         "provider_policy",
@@ -183,6 +184,7 @@ def test_gateway_policy_requires_gateway_regression_checks() -> None:
     assert decision.status is AdmissionStatus.REJECTED
     assert "protocol_compatibility" in decision.reason
     assert "fallback_path" in decision.reason
+    assert "routing_replay" in decision.reason
 
 
 class Fixtures:

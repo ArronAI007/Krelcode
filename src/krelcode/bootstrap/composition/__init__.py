@@ -20,6 +20,12 @@ from .extensions import (
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
 from .memory import resolve_auto_memory_mode, resolve_auto_memory_thresholds
 from .model_switcher import build_model_switcher
+from .model_routing import (
+    build_model_aliases,
+    build_model_routing_plans,
+    model_routing_mode,
+    routing_provider_targets,
+)
 from .providers import build_llm
 from .release_manifest import build_runtime_release_manifest
 from .gateway_policy import build_gateway_policy_snapshot
@@ -54,6 +60,10 @@ __all__ = [
     "build_mcp_roots",
     "build_mcp_sampler",
     "build_model_switcher",
+    "build_model_aliases",
+    "build_model_routing_plans",
+    "model_routing_mode",
+    "routing_provider_targets",
     "build_parser",
     "build_policy",
     "build_runtime_release_manifest",
