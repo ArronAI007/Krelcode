@@ -17,12 +17,22 @@ from .task_phase import (
     TaskPhaseKey,
 )
 from .team_coordinator import (
+    MemberPreflightResult,
     NoEligibleTeamMember,
     TeamCoordinator,
     TeamMessageTransportPort,
     TeamRuntimeSubmission,
     TeamSubmissionFactoryPort,
     TemplateTeamSubmissionFactory,
+)
+from .team_adapters import (
+    CodingAgentMemberAdapter,
+    FrameworkAgentMemberAdapter,
+    LocalTeamArtifactPublisher,
+    PersonalAssistantMemberAdapter,
+    TeamArtifactPublisherPort,
+    TeamMemberAdapterPort,
+    TeamMemberAdapterRegistry,
 )
 from .progress_commit import (
     DurableProgressCoalescer,
@@ -83,11 +93,19 @@ __all__ = [
     "TaskPhaseHandlerRegistry",
     "TaskPhaseKey",
     "NoEligibleTeamMember",
+    "MemberPreflightResult",
     "TeamCoordinator",
     "TeamMessageTransportPort",
     "TeamRuntimeSubmission",
     "TeamSubmissionFactoryPort",
     "TemplateTeamSubmissionFactory",
+    "CodingAgentMemberAdapter",
+    "FrameworkAgentMemberAdapter",
+    "LocalTeamArtifactPublisher",
+    "PersonalAssistantMemberAdapter",
+    "TeamArtifactPublisherPort",
+    "TeamMemberAdapterPort",
+    "TeamMemberAdapterRegistry",
     "DurableProgressCoalescer",
     "PendingProgress",
     "ProgressSink",

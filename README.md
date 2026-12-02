@@ -20,7 +20,7 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - **Session 级持久提交**：跨业务文档、子 Task 和父 Task 进度的变化先写持久 Commit Journal，再按幂等步骤执行；进程中断后由新实例继续剩余步骤，版本冲突进入 `needs_attention`。
 - **可恢复 Task phase 与受限进度合并**：长流程可按 `kind/version/phase` 重新分派；仅 UI/Tool progress 等可丢失事件允许合并写入，并在关键提交前自动 flush。
 - **模型/Tool 调用图持久化**：模型响应、ToolInvocation 意图和父任务等待关系同次提交；恢复只重放安全调用，并为同阶段重启设置上限。
-- **持久 Agent 团队编排**：TeamManifest 统一成员、角色、能力和验收；Coordinator 按 capability 分派 child Task，并持久化 Handoff、Finding/Conflict 与 A2A 消息。
+- **持久 Agent 团队编排**：TeamManifest 统一成员、角色、能力和验收；Coordinator 经 Adapter probe、availability/workspace preflight 分派 child Task，并持久化绑定、Handoff、Conflict 与内容寻址 Artifact。
 - **多端接入**：支持交互式终端、单次执行、JSON、Stream JSON、Python SDK、TypeScript SDK、VS Code 和 JetBrains。
 - **多模型 Provider**：支持 OpenAI-compatible、DeepSeek、Anthropic 和 Gemini，并支持运行时模型切换。
 

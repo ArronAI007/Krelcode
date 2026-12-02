@@ -35,6 +35,34 @@ Work Item and member identity. Local executors and existing
 No supervisor model sits in the dispatch loop. Only missing capability, failed
 work, conflicts and high-risk decisions require coordination or human input.
 
+## Heterogeneous member adapters
+
+`MemberAdapterManifest` declares the operations a concrete adapter can support:
+submit, observe, stream, cancel, resume, retry, input requests and Artifact
+upload/download. It also declares workspace/input/output modes and whether
+Session continuation or remote Task binding is supported.
+
+Adapter probes are persisted as `MemberAdapterProbe` records with an expiry and
+individual checks. Coordinator preflight verifies:
+
+- role and capability match;
+- current adapter protocol supports `submit`;
+- the requested Workspace mode is supported;
+- the latest probe is healthy and unexpired;
+- an existing member binding is not stale.
+
+`TeamMemberRuntimeBinding` binds Team/WorkItem/member to local Runtime Task,
+remote Task, Session, Workspace, Environment, event cursor and availability.
+These identities remain separate even when one of them is empty.
+
+Three adapter classes cover the common attachment modes:
+
+- `CodingAgentMemberAdapter`: local Coding Agent using its native Harness;
+- `FrameworkAgentMemberAdapter`: existing framework service through
+  `RemoteAgentTransportPort` and `RemoteAgentTaskExecutor`;
+- `PersonalAssistantMemberAdapter`: restricted local workspace assistant whose
+  team Tools must be selected explicitly.
+
 ## Ownership and reassignment
 
 Each `TeamWorkItem` persists owner, Runtime Task ID, attempts, result and
@@ -78,6 +106,17 @@ The transport can be backed by the existing A2A/remote-agent gateway, a local
 process bridge or another connector. Team Store remains authoritative for
 message history and retry state; the transport does not own team membership or
 work status.
+
+## Artifact delivery and workspace boundary
+
+`LocalTeamArtifactPublisher` copies only files under explicitly allowed
+Workspace roots into the shared content-addressed Artifact Store. Team results
+carry `artifact_id`, digest, size and media type, never a host absolute path as
+the deliverable identity.
+
+A local path outside the allowed roots is rejected. Empty personal Tool
+allowlists are rejected by the personal workspace adapter. Workspace identity
+does not replace Sandbox, Environment Contract or credential scoping.
 
 ## Boundaries
 

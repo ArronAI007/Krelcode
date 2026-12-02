@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Callable, Mapping, Protocol, Sequence
 
 from ...contracts.runtime import (
@@ -23,10 +24,15 @@ from ...contracts.team import (
     TeamHandoff,
     TeamManifest,
     TeamMember,
+    MemberAdapterManifest,
+    MemberAdapterProbe,
+    MemberAvailability,
+    TeamArtifactDelivery,
     TeamMessage,
     TeamMessageKind,
     TeamState,
     TeamStatus,
+    TeamMemberRuntimeBinding,
     TeamWorkItem,
     TeamWorkItemStatus,
 )
@@ -37,6 +43,10 @@ from ...storage.team_store import LocalTeamStore
 class TeamRuntimeSubmission:
     task: RuntimeTask
     executor: RuntimeTaskExecutorPort
+    session_id: str = ""
+    workspace_ref: str = ""
+    environment_ref: str = ""
+    remote_task_id: str = ""
 
 
 class TeamSubmissionFactoryPort(Protocol):
@@ -53,6 +63,30 @@ class TeamMessageTransportPort(Protocol):
     async def send(self, message: TeamMessage) -> str: ...
 
 
+class TeamMemberAdapterRegistryPort(Protocol):
+    def get(self, adapter_id: str) -> object | None: ...
+
+
+class TeamArtifactPublisherPort(Protocol):
+    def publish(
+        self,
+        *,
+        team_id: str,
+        work_item: TeamWorkItem,
+        member: TeamMember,
+        path: Path,
+        source_scope: str = "",
+    ) -> TeamArtifactDelivery: ...
+
+
+@dataclass(frozen=True)
+class MemberPreflightResult:
+    allowed: bool
+    reasons: tuple[str, ...] = ()
+    adapter_id: str = ""
+    probe_id: str = ""
+
+
 class NoEligibleTeamMember(RuntimeError):
     pass
 
@@ -65,10 +99,16 @@ class TeamCoordinator:
         store: LocalTeamStore,
         runtime: RuntimeTaskRuntimePort,
         submission_factory: TeamSubmissionFactoryPort,
+        *,
+        adapter_registry: TeamMemberAdapterRegistryPort | None = None,
+        binding_stale_after_seconds: float = 300.0,
     ) -> None:
         self.store = store
         self.runtime = runtime
         self.submission_factory = submission_factory
+        self.adapter_registry = adapter_registry
+        self.binding_stale_after_seconds = max(
+            1.0, float(binding_stale_after_seconds))
 
     def create_team(
         self,
@@ -98,6 +138,195 @@ class TeamCoordinator:
         if state is None:
             raise KeyError(f"未知 Team: {team_id}")
         return state
+
+    def register_adapter_manifest(
+        self,
+        team_id: str,
+        manifest: MemberAdapterManifest,
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            manifests = tuple(
+                manifest if item.adapter_id == manifest.adapter_id else item
+                for item in value.adapter_manifests
+            )
+            if value.adapter_manifest(manifest.adapter_id) is None:
+                manifests = (*manifests, manifest)
+            return replace(
+                value,
+                adapter_manifests=manifests,
+                updated_at=time.time(),
+            )
+
+        return self.store.mutate(team_id, apply)
+
+    def record_adapter_probe(
+        self,
+        team_id: str,
+        probe: MemberAdapterProbe,
+    ) -> TeamState:
+        return self.store.mutate(
+            team_id,
+            lambda value: replace(
+                value,
+                adapter_probes=(*value.adapter_probes, probe),
+                updated_at=time.time(),
+            ),
+        )
+
+    async def probe_member(
+        self,
+        team_id: str,
+        member_id: str,
+        *,
+        workspace_ref: str = "",
+    ) -> MemberAdapterProbe:
+        if self.adapter_registry is None:
+            raise RuntimeError("Team adapter registry 未配置")
+        state = self.state(team_id)
+        member = state.manifest.member(member_id)
+        if member is None:
+            raise KeyError(member_id)
+        adapter = self.adapter_registry.get(member.adapter_id)
+        if adapter is None:
+            raise KeyError(member.adapter_id)
+        probe_method = getattr(adapter, "probe", None)
+        if not callable(probe_method):
+            raise RuntimeError("Member adapter 不支持 probe")
+        probe = await probe_method(member, workspace_ref=workspace_ref)
+        if not isinstance(probe, MemberAdapterProbe):
+            raise TypeError("Member adapter probe 返回值无效")
+        self.record_adapter_probe(team_id, probe)
+        return probe
+
+    def record_runtime_binding(
+        self,
+        binding: TeamMemberRuntimeBinding,
+    ) -> TeamState:
+        def apply(value: TeamState) -> TeamState:
+            bindings = tuple(
+                item for item in value.runtime_bindings
+                if item.binding_id != binding.binding_id
+            )
+            return replace(
+                value,
+                runtime_bindings=(*bindings, binding),
+                updated_at=time.time(),
+            )
+
+        return self.store.mutate(binding.team_id, apply)
+
+    def preflight(
+        self,
+        team_id: str,
+        work_item_id: str,
+        member_id: str,
+        *,
+        now: float | None = None,
+    ) -> MemberPreflightResult:
+        state = self.state(team_id)
+        item = state.work_item(work_item_id)
+        member = state.manifest.member(member_id)
+        if item is None or member is None:
+            return MemberPreflightResult(
+                allowed=False, reasons=("member_or_work_item_missing",))
+        if not member.accepts(
+            role=item.role,
+            capabilities=item.required_capabilities,
+        ):
+            return MemberPreflightResult(
+                allowed=False, reasons=("capability_mismatch",))
+        if not member.adapter_id:
+            return MemberPreflightResult(allowed=True)
+        adapter = state.adapter_manifest(member.adapter_id)
+        if adapter is None:
+            if self.adapter_registry is None:
+                return MemberPreflightResult(
+                    allowed=False,
+                    reasons=("adapter_manifest_missing",),
+                    adapter_id=member.adapter_id,
+                )
+            registry_adapter = self.adapter_registry.get(member.adapter_id)
+            adapter_manifest = getattr(
+                registry_adapter, "manifest", None)
+            if not isinstance(adapter_manifest, MemberAdapterManifest):
+                return MemberPreflightResult(
+                    allowed=False,
+                    reasons=("adapter_manifest_missing",),
+                    adapter_id=member.adapter_id,
+                )
+            adapter = adapter_manifest
+        reasons: list[str] = []
+        if not adapter.supports("submit"):
+            reasons.append("submit_unsupported")
+        workspace_mode = str(
+            item.metadata.get(
+                "workspace_mode",
+                state.manifest.metadata.get("workspace_mode", "none"),
+            ) or "none")
+        if not adapter.supports_workspace(workspace_mode):
+            reasons.append("workspace_mode_unsupported")
+        probe = state.latest_probe(member.adapter_id, member.agent_id)
+        current = time.time() if now is None else float(now)
+        if probe is None or not probe.healthy(now=current):
+            reasons.append("adapter_probe_unhealthy")
+        binding = next((
+            item for item in reversed(state.runtime_bindings)
+            if item.member_id == member.agent_id
+        ), None)
+        if binding is not None and not binding.available(
+            stale_after_seconds=self.binding_stale_after_seconds,
+            now=current,
+        ):
+            reasons.append("member_binding_stale")
+        return MemberPreflightResult(
+            allowed=not reasons,
+            reasons=tuple(reasons),
+            adapter_id=member.adapter_id,
+            probe_id=probe.probe_id if probe is not None else "",
+        )
+
+    def publish_artifact(
+        self,
+        team_id: str,
+        work_item_id: str,
+        member_id: str,
+        *,
+        path: Path,
+        publisher: TeamArtifactPublisherPort,
+        source_scope: str = "",
+    ) -> TeamArtifactDelivery:
+        state = self.state(team_id)
+        item = state.work_item(work_item_id)
+        member = state.manifest.member(member_id)
+        if item is None or member is None:
+            raise KeyError(f"{team_id}/{work_item_id}/{member_id}")
+        delivery = publisher.publish(
+            team_id=team_id,
+            work_item=item,
+            member=member,
+            path=path,
+            source_scope=source_scope,
+        )
+
+        def apply(value: TeamState) -> TeamState:
+            current = value.work_item(work_item_id)
+            if current is None:
+                return value
+            updated = current.advance(
+                status=current.status,
+                artifact_refs=(
+                    *current.artifact_refs, delivery.artifact_id),
+            )
+            value = value.replace_work_item(updated)
+            return replace(
+                value,
+                artifact_deliveries=(
+                    *value.artifact_deliveries, delivery),
+                updated_at=time.time(),
+            )
+
+        self.store.mutate(team_id, apply)
+        return delivery
 
     def dispatch_ready(self, team_id: str) -> tuple[RuntimeTaskHandle, ...]:
         state = self.state(team_id)
@@ -134,11 +363,26 @@ class TeamCoordinator:
                 lambda value: self._replace_item(value, reservation),
             )
             try:
-                submission = self.submission_factory.build(
-                    assigned.manifest,
-                    reservation,
-                    member,
-                    assigned,
+                adapter = (
+                    self.adapter_registry.get(member.adapter_id)
+                    if self.adapter_registry is not None
+                    and member.adapter_id else None)
+                build_submission = getattr(
+                    adapter, "build_submission", None)
+                submission = (
+                    build_submission(
+                        assigned.manifest,
+                        reservation,
+                        member,
+                        assigned,
+                    )
+                    if callable(build_submission)
+                    else self.submission_factory.build(
+                        assigned.manifest,
+                        reservation,
+                        member,
+                        assigned,
+                    )
                 )
                 if not submission.task.task_id:
                     raise ValueError("Team submission 必须提供稳定 task_id")
@@ -160,14 +404,35 @@ class TeamCoordinator:
                 status=TeamWorkItemStatus.RUNNING,
                 runtime_task_id=handle.task_id,
             )
-            self.store.mutate(
-                team_id,
-                lambda value: self._append_message(
-                    self._replace_item(value, updated),
+            binding = TeamMemberRuntimeBinding(
+                binding_id="",
+                team_id=team_id,
+                work_item_id=updated.work_item_id,
+                member_id=member.agent_id,
+                adapter_id=(
+                    member.adapter_id or "submission-factory"),
+                local_task_id=handle.task_id,
+                remote_task_id=submission.remote_task_id,
+                session_id=submission.session_id,
+                workspace_ref=submission.workspace_ref,
+                environment_ref=submission.environment_ref,
+            )
+
+            def record_assignment(value: TeamState) -> TeamState:
+                value = self._replace_item(value, updated)
+                value = replace(
+                    value,
+                    runtime_bindings=(
+                        *value.runtime_bindings, binding),
+                    updated_at=time.time(),
+                )
+                return self._append_message(
+                    value,
                     self._assignment_message(
                         value.manifest, updated, member),
-                ),
-            )
+                )
+
+            self.store.mutate(team_id, record_assignment)
             handles.append(handle)
         return tuple(handles)
 
@@ -216,6 +481,7 @@ class TeamCoordinator:
                 updates.append(item.advance(
                     status=TeamWorkItemStatus.RUNNING))
         by_id = {item.work_item_id: item for item in updates}
+        now = time.time()
         state = self.store.mutate(
             team_id,
             lambda value: replace(
@@ -224,7 +490,25 @@ class TeamCoordinator:
                     by_id.get(item.work_item_id, item)
                     for item in value.work_items
                 ),
-                updated_at=time.time(),
+                runtime_bindings=tuple(
+                    replace(
+                        binding,
+                        last_seen_at=now,
+                        availability=(
+                            MemberAvailability.ONLINE
+                            if by_id.get(
+                                binding.work_item_id
+                            ) is not None
+                            and by_id[binding.work_item_id].status in {
+                                TeamWorkItemStatus.RUNNING,
+                                TeamWorkItemStatus.WAITING,
+                            }
+                            else MemberAvailability.UNKNOWN
+                        ),
+                    )
+                    for binding in value.runtime_bindings
+                ),
+                updated_at=now,
             ),
         )
         team_status = (
@@ -584,6 +868,14 @@ class TeamCoordinator:
             } and work_item.owner_member_id:
                 running[work_item.owner_member_id] = (
                     running.get(work_item.owner_member_id, 0) + 1)
+        eligible = tuple(
+            member for member in eligible
+            if self.preflight(
+                state.manifest.team_id,
+                item.work_item_id,
+                member.agent_id,
+            ).allowed
+        )
         return next((
             member for member in eligible
             if running.get(member.agent_id, 0) < member.max_concurrency
@@ -739,6 +1031,7 @@ class TemplateTeamSubmissionFactory:
 
 
 __all__ = [
+    "MemberPreflightResult",
     "NoEligibleTeamMember",
     "TeamCoordinator",
     "TeamMessageTransportPort",

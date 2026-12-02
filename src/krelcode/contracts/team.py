@@ -94,6 +94,31 @@ class TeamMessageKind(str, Enum):
     RESULT = "result"
 
 
+class MemberAdapterOperation(str, Enum):
+    SUBMIT = "submit"
+    OBSERVE = "observe"
+    STREAM = "stream"
+    CANCEL = "cancel"
+    RESUME = "resume"
+    RETRY = "retry"
+    REQUEST_INPUT = "request_input"
+    UPLOAD_ARTIFACT = "upload_artifact"
+    DOWNLOAD_ARTIFACT = "download_artifact"
+
+
+class MemberAvailability(str, Enum):
+    ONLINE = "online"
+    STALE = "stale"
+    OFFLINE = "offline"
+    UNKNOWN = "unknown"
+
+
+class TeamArtifactStatus(str, Enum):
+    PENDING = "pending"
+    READY = "ready"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class TeamMember:
     agent_id: str
@@ -107,6 +132,7 @@ class TeamMember:
     kind: TeamMemberKind | str = TeamMemberKind.LOCAL
     endpoint: str = ""
     protocol: str = "a2a"
+    adapter_id: str = ""
     max_concurrency: int = 1
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -114,6 +140,7 @@ class TeamMember:
         for name in (
             "agent_id", "role", "definition", "permission_mode", "model",
             "endpoint", "protocol",
+            "adapter_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -155,6 +182,7 @@ class TeamMember:
             "kind": TeamMemberKind(self.kind).value,
             "endpoint": self.endpoint,
             "protocol": self.protocol,
+            "adapter_id": self.adapter_id,
             "max_concurrency": self.max_concurrency,
             "metadata": dict(self.metadata),
         }
@@ -173,6 +201,7 @@ class TeamMember:
             kind=str(raw.get("kind") or "local"),
             endpoint=str(raw.get("endpoint") or ""),
             protocol=str(raw.get("protocol") or "a2a"),
+            adapter_id=str(raw.get("adapter_id") or ""),
             max_concurrency=int(str(raw.get("max_concurrency") or 1)),
             metadata=_mapping(raw.get("metadata")),
         )
@@ -634,6 +663,350 @@ class TeamMessage:
 
 
 @dataclass(frozen=True)
+class MemberAdapterManifest:
+    adapter_id: str
+    protocol: str
+    operations: tuple[MemberAdapterOperation | str, ...]
+    workspace_modes: tuple[str, ...] = ()
+    input_modes: tuple[str, ...] = ("text",)
+    output_modes: tuple[str, ...] = ("text",)
+    auth_schemes: tuple[str, ...] = ()
+    supports_session_continuation: bool = False
+    supports_remote_task_binding: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("adapter_id", "protocol"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.adapter_id or not self.protocol:
+            raise ValueError("MemberAdapterManifest 缺少 adapter/protocol")
+        object.__setattr__(
+            self,
+            "operations",
+            tuple(MemberAdapterOperation(item) for item in self.operations),
+        )
+        for name in (
+            "workspace_modes", "input_modes", "output_modes",
+            "auth_schemes",
+        ):
+            object.__setattr__(
+                self, name, _strings(getattr(self, name)))
+        object.__setattr__(
+            self, "supports_session_continuation",
+            bool(self.supports_session_continuation))
+        object.__setattr__(
+            self, "supports_remote_task_binding",
+            bool(self.supports_remote_task_binding))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def supports(self, operation: MemberAdapterOperation | str) -> bool:
+        return MemberAdapterOperation(operation) in self.operations
+
+    def supports_workspace(self, mode: str) -> bool:
+        return not mode or mode in self.workspace_modes
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "adapter_id": self.adapter_id,
+            "protocol": self.protocol,
+            "operations": [
+                MemberAdapterOperation(item).value
+                for item in self.operations
+            ],
+            "workspace_modes": list(self.workspace_modes),
+            "input_modes": list(self.input_modes),
+            "output_modes": list(self.output_modes),
+            "auth_schemes": list(self.auth_schemes),
+            "supports_session_continuation": (
+                self.supports_session_continuation),
+            "supports_remote_task_binding": (
+                self.supports_remote_task_binding),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "MemberAdapterManifest":
+        operations = raw.get("operations")
+        return cls(
+            adapter_id=str(raw.get("adapter_id") or ""),
+            protocol=str(raw.get("protocol") or ""),
+            operations=tuple(
+                str(item) for item in (
+                    operations if isinstance(operations, list) else ())),
+            workspace_modes=_strings(raw.get("workspace_modes")),
+            input_modes=_strings(raw.get("input_modes")) or ("text",),
+            output_modes=_strings(raw.get("output_modes")) or ("text",),
+            auth_schemes=_strings(raw.get("auth_schemes")),
+            supports_session_continuation=bool(
+                raw.get("supports_session_continuation", False)),
+            supports_remote_task_binding=bool(
+                raw.get("supports_remote_task_binding", False)),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class MemberAdapterProbe:
+    probe_id: str
+    adapter_id: str
+    member_id: str
+    observed_at: float = field(default_factory=time.time)
+    expires_at: float = 0.0
+    checks: Mapping[str, bool] = field(default_factory=dict)
+    availability: MemberAvailability | str = MemberAvailability.ONLINE
+    details: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "probe_id",
+            str(self.probe_id or f"adapter-probe-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "probe_id", "adapter_id", "member_id", "details",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.adapter_id or not self.member_id:
+            raise ValueError("MemberAdapterProbe 缺少 adapter/member")
+        object.__setattr__(
+            self, "observed_at", max(0.0, float(self.observed_at)))
+        object.__setattr__(
+            self, "expires_at", max(0.0, float(self.expires_at)))
+        object.__setattr__(
+            self,
+            "checks",
+            MappingProxyType({
+                str(key): bool(value)
+                for key, value in self.checks.items()
+            }),
+        )
+        object.__setattr__(
+            self, "availability", MemberAvailability(self.availability))
+
+    def healthy(self, *, now: float | None = None) -> bool:
+        current = time.time() if now is None else float(now)
+        return (
+            MemberAvailability(self.availability)
+            is MemberAvailability.ONLINE
+            and (not self.expires_at or current < self.expires_at)
+            and all(self.checks.values())
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "probe_id": self.probe_id,
+            "adapter_id": self.adapter_id,
+            "member_id": self.member_id,
+            "observed_at": self.observed_at,
+            "expires_at": self.expires_at,
+            "checks": dict(self.checks),
+            "availability": MemberAvailability(self.availability).value,
+            "details": self.details,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "MemberAdapterProbe":
+        checks = raw.get("checks")
+        return cls(
+            probe_id=str(raw.get("probe_id") or ""),
+            adapter_id=str(raw.get("adapter_id") or ""),
+            member_id=str(raw.get("member_id") or ""),
+            observed_at=float(str(raw.get("observed_at") or 0.0)),
+            expires_at=float(str(raw.get("expires_at") or 0.0)),
+            checks=(
+                {str(key): bool(value) for key, value in checks.items()}
+                if isinstance(checks, Mapping) else {}),
+            availability=str(raw.get("availability") or "unknown"),
+            details=str(raw.get("details") or ""),
+        )
+
+
+@dataclass(frozen=True)
+class TeamMemberRuntimeBinding:
+    binding_id: str
+    team_id: str
+    work_item_id: str
+    member_id: str
+    adapter_id: str
+    local_task_id: str = ""
+    remote_task_id: str = ""
+    session_id: str = ""
+    workspace_ref: str = ""
+    environment_ref: str = ""
+    event_cursor: int = 0
+    last_seen_at: float = field(default_factory=time.time)
+    availability: MemberAvailability | str = MemberAvailability.ONLINE
+    artifact_refs: tuple[str, ...] = ()
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "binding_id",
+            str(self.binding_id or f"member-binding-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "binding_id", "team_id", "work_item_id", "member_id",
+            "adapter_id", "local_task_id", "remote_task_id", "session_id",
+            "workspace_ref", "environment_ref",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not all((
+            self.team_id, self.work_item_id, self.member_id,
+            self.adapter_id,
+        )):
+            raise ValueError("TeamMemberRuntimeBinding 缺少身份")
+        object.__setattr__(
+            self, "event_cursor", max(0, int(self.event_cursor)))
+        object.__setattr__(
+            self, "last_seen_at", max(0.0, float(self.last_seen_at)))
+        object.__setattr__(
+            self, "availability", MemberAvailability(self.availability))
+        object.__setattr__(
+            self, "artifact_refs", _strings(self.artifact_refs))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+
+    def available(
+        self,
+        *,
+        stale_after_seconds: float,
+        now: float | None = None,
+    ) -> bool:
+        current = time.time() if now is None else float(now)
+        return (
+            self.availability is MemberAvailability.ONLINE
+            and current - self.last_seen_at <= stale_after_seconds
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "binding_id": self.binding_id,
+            "team_id": self.team_id,
+            "work_item_id": self.work_item_id,
+            "member_id": self.member_id,
+            "adapter_id": self.adapter_id,
+            "local_task_id": self.local_task_id,
+            "remote_task_id": self.remote_task_id,
+            "session_id": self.session_id,
+            "workspace_ref": self.workspace_ref,
+            "environment_ref": self.environment_ref,
+            "event_cursor": self.event_cursor,
+            "last_seen_at": self.last_seen_at,
+            "availability": MemberAvailability(self.availability).value,
+            "artifact_refs": list(self.artifact_refs),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "TeamMemberRuntimeBinding":
+        return cls(
+            binding_id=str(raw.get("binding_id") or ""),
+            team_id=str(raw.get("team_id") or ""),
+            work_item_id=str(raw.get("work_item_id") or ""),
+            member_id=str(raw.get("member_id") or ""),
+            adapter_id=str(raw.get("adapter_id") or ""),
+            local_task_id=str(raw.get("local_task_id") or ""),
+            remote_task_id=str(raw.get("remote_task_id") or ""),
+            session_id=str(raw.get("session_id") or ""),
+            workspace_ref=str(raw.get("workspace_ref") or ""),
+            environment_ref=str(raw.get("environment_ref") or ""),
+            event_cursor=int(str(raw.get("event_cursor") or 0)),
+            last_seen_at=float(str(raw.get("last_seen_at") or 0.0)),
+            availability=str(raw.get("availability") or "unknown"),
+            artifact_refs=_strings(raw.get("artifact_refs")),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class TeamArtifactDelivery:
+    delivery_id: str
+    team_id: str
+    work_item_id: str
+    member_id: str
+    artifact_id: str
+    digest: str
+    uri: str
+    media_type: str = "application/octet-stream"
+    name: str = ""
+    size_bytes: int = 0
+    status: TeamArtifactStatus | str = TeamArtifactStatus.READY
+    source_scope: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+    created_at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "delivery_id",
+            str(self.delivery_id or f"team-artifact-{uuid4().hex[:16]}"),
+        )
+        for name in (
+            "delivery_id", "team_id", "work_item_id", "member_id",
+            "artifact_id", "digest", "uri", "media_type", "name",
+            "source_scope",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not all((
+            self.team_id, self.work_item_id, self.member_id,
+            self.artifact_id, self.digest,
+        )):
+            raise ValueError("TeamArtifactDelivery 缺少身份或 digest")
+        object.__setattr__(
+            self, "status", TeamArtifactStatus(self.status))
+        object.__setattr__(
+            self, "size_bytes", max(0, int(self.size_bytes)))
+        object.__setattr__(self, "metadata", _mapping(self.metadata))
+        object.__setattr__(
+            self, "created_at", max(0.0, float(self.created_at)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "delivery_id": self.delivery_id,
+            "team_id": self.team_id,
+            "work_item_id": self.work_item_id,
+            "member_id": self.member_id,
+            "artifact_id": self.artifact_id,
+            "digest": self.digest,
+            "uri": self.uri,
+            "media_type": self.media_type,
+            "name": self.name,
+            "size_bytes": self.size_bytes,
+            "status": TeamArtifactStatus(self.status).value,
+            "source_scope": self.source_scope,
+            "metadata": dict(self.metadata),
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "TeamArtifactDelivery":
+        return cls(
+            delivery_id=str(raw.get("delivery_id") or ""),
+            team_id=str(raw.get("team_id") or ""),
+            work_item_id=str(raw.get("work_item_id") or ""),
+            member_id=str(raw.get("member_id") or ""),
+            artifact_id=str(raw.get("artifact_id") or ""),
+            digest=str(raw.get("digest") or ""),
+            uri=str(raw.get("uri") or ""),
+            media_type=str(
+                raw.get("media_type") or "application/octet-stream"),
+            name=str(raw.get("name") or ""),
+            size_bytes=int(str(raw.get("size_bytes") or 0)),
+            status=str(raw.get("status") or "ready"),
+            source_scope=str(raw.get("source_scope") or ""),
+            metadata=_mapping(raw.get("metadata")),
+            created_at=float(str(raw.get("created_at") or 0.0)),
+        )
+
+
+@dataclass(frozen=True)
 class TeamManifest:
     team_id: str
     objective: str
@@ -758,6 +1131,10 @@ class TeamState:
     findings: tuple[TeamFinding, ...] = ()
     conflicts: tuple[TeamConflict, ...] = ()
     messages: tuple[TeamMessage, ...] = ()
+    adapter_manifests: tuple[MemberAdapterManifest, ...] = ()
+    adapter_probes: tuple[MemberAdapterProbe, ...] = ()
+    runtime_bindings: tuple[TeamMemberRuntimeBinding, ...] = ()
+    artifact_deliveries: tuple[TeamArtifactDelivery, ...] = ()
     status: TeamStatus | str = TeamStatus.ACTIVE
     accepted_by: str = ""
     accepted_at: float = 0.0
@@ -791,6 +1168,15 @@ class TeamState:
         )
         object.__setattr__(
             self, "updated_at", max(0.0, float(self.updated_at)))
+        object.__setattr__(
+            self, "adapter_manifests", tuple(self.adapter_manifests))
+        object.__setattr__(
+            self, "adapter_probes", tuple(self.adapter_probes))
+        object.__setattr__(
+            self, "runtime_bindings", tuple(self.runtime_bindings))
+        object.__setattr__(
+            self, "artifact_deliveries", tuple(
+                self.artifact_deliveries))
 
     def work_item(self, work_item_id: str) -> TeamWorkItem | None:
         return next((
@@ -822,6 +1208,39 @@ class TeamState:
             updated_at=time.time(),
         )
 
+    def adapter_manifest(
+        self,
+        adapter_id: str,
+    ) -> MemberAdapterManifest | None:
+        return next((
+            item for item in self.adapter_manifests
+            if item.adapter_id == adapter_id
+        ), None)
+
+    def latest_probe(
+        self,
+        adapter_id: str,
+        member_id: str,
+    ) -> MemberAdapterProbe | None:
+        matches = [
+            item for item in self.adapter_probes
+            if item.adapter_id == adapter_id
+            and item.member_id == member_id
+        ]
+        return (
+            max(matches, key=lambda item: item.observed_at)
+            if matches else None
+        )
+
+    def runtime_binding(
+        self,
+        work_item_id: str,
+    ) -> TeamMemberRuntimeBinding | None:
+        return next((
+            item for item in reversed(self.runtime_bindings)
+            if item.work_item_id == work_item_id
+        ), None)
+
     @property
     def open_conflicts(self) -> tuple[TeamConflict, ...]:
         return tuple(
@@ -841,6 +1260,18 @@ class TeamState:
             "findings": [item.to_dict() for item in self.findings],
             "conflicts": [item.to_dict() for item in self.conflicts],
             "messages": [item.to_dict() for item in self.messages],
+            "adapter_manifests": [
+                item.to_dict() for item in self.adapter_manifests
+            ],
+            "adapter_probes": [
+                item.to_dict() for item in self.adapter_probes
+            ],
+            "runtime_bindings": [
+                item.to_dict() for item in self.runtime_bindings
+            ],
+            "artifact_deliveries": [
+                item.to_dict() for item in self.artifact_deliveries
+            ],
             "status": TeamStatus(self.status).value,
             "accepted_by": self.accepted_by,
             "accepted_at": self.accepted_at,
@@ -875,6 +1306,18 @@ class TeamState:
             messages=tuple(
                 TeamMessage.from_dict(item)
                 for item in records("messages")),
+            adapter_manifests=tuple(
+                MemberAdapterManifest.from_dict(item)
+                for item in records("adapter_manifests")),
+            adapter_probes=tuple(
+                MemberAdapterProbe.from_dict(item)
+                for item in records("adapter_probes")),
+            runtime_bindings=tuple(
+                TeamMemberRuntimeBinding.from_dict(item)
+                for item in records("runtime_bindings")),
+            artifact_deliveries=tuple(
+                TeamArtifactDelivery.from_dict(item)
+                for item in records("artifact_deliveries")),
             status=str(raw.get("status") or "active"),
             accepted_by=str(raw.get("accepted_by") or ""),
             accepted_at=float(str(raw.get("accepted_at") or 0.0)),
@@ -909,6 +1352,12 @@ class TeamCompletionProjection:
 
 
 __all__ = [
+    "MemberAdapterManifest",
+    "MemberAdapterOperation",
+    "MemberAdapterProbe",
+    "MemberAvailability",
+    "TeamArtifactDelivery",
+    "TeamArtifactStatus",
     "TeamCompletionProjection",
     "TeamConflict",
     "TeamConflictStatus",
@@ -919,6 +1368,7 @@ __all__ = [
     "TeamManifest",
     "TeamMember",
     "TeamMemberKind",
+    "TeamMemberRuntimeBinding",
     "TeamMessage",
     "TeamMessageKind",
     "TeamState",
