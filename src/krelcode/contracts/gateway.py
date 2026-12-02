@@ -1102,6 +1102,8 @@ class GatewayAttemptMetrics:
     overage_cost_usd: float = 0.0
     unknown_hold: bool = False
     price_version: str = ""
+    provider_request_id: str = ""
+    upstream_http_status: int = 0
     actual_cost_usd: float = 0.0
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
@@ -1151,6 +1153,7 @@ class GatewayAttemptMetrics:
             "budget_guarantee",
             "budget_guarantee_after",
             "price_version",
+            "provider_request_id",
             "cache_requested_mode",
             "cache_effective_mode",
         ):
@@ -1189,6 +1192,7 @@ class GatewayAttemptMetrics:
             "overage_tokens",
             "cache_read_tokens",
             "cache_creation_tokens",
+            "upstream_http_status",
         ):
             object.__setattr__(
                 self, name, max(0, int(getattr(self, name))))
@@ -1308,6 +1312,8 @@ class GatewayAttemptMetrics:
             "overage_cost_usd": self.overage_cost_usd,
             "unknown_hold": self.unknown_hold,
             "price_version": self.price_version,
+            "provider_request_id": self.provider_request_id,
+            "upstream_http_status": self.upstream_http_status,
             "actual_cost_usd": self.actual_cost_usd,
             "cache_read_tokens": self.cache_read_tokens,
             "cache_creation_tokens": self.cache_creation_tokens,

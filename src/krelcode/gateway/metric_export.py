@@ -11,12 +11,26 @@ from ..contracts.gateway import (
     GatewayRecoveryEvent,
     GatewayStreamMetrics,
 )
+from ..contracts.gateway_diagnostics import (
+    GatewayDecisionObservation,
+    GatewayDecisionStage,
+    GatewayDeploymentProfile,
+    GatewayFailureOrigin,
+    GatewayInfrastructureObservation,
+    MCPCallObservation,
+    MCPTrafficClass,
+)
 from ..contracts.observability_metrics import (
+    DEFAULT_COUNT_BUCKETS,
     DEFAULT_LATENCY_BUCKETS_MS,
     DEFAULT_OUTPUT_RATE_BUCKETS,
     HistogramSnapshot,
     MetricExporterPort,
     MetricObservation,
+)
+from .attempt_diagnostics import (
+    attempt_failure_origin,
+    attempt_stage_durations,
 )
 
 
@@ -57,12 +71,14 @@ class GatewayMetricTelemetry:
         latency_buckets_ms: tuple[float, ...] = DEFAULT_LATENCY_BUCKETS_MS,
         output_rate_buckets: tuple[
             float, ...] = DEFAULT_OUTPUT_RATE_BUCKETS,
+        deployment: GatewayDeploymentProfile | None = None,
     ) -> None:
         self.exporter = exporter
         self.latency_buckets_ms = tuple(sorted(
             float(item) for item in latency_buckets_ms))
         self.output_rate_buckets = tuple(sorted(
             float(item) for item in output_rate_buckets))
+        self.deployment = deployment or GatewayDeploymentProfile()
         self._lock = threading.RLock()
         self._histograms: dict[
             tuple[str, tuple[tuple[str, str], ...]], _Histogram
@@ -82,6 +98,28 @@ class GatewayMetricTelemetry:
         if attempt.ttft_ms is not None:
             self.histogram(
                 "krelcode.gateway.ttft", attempt.ttft_ms, labels)
+        stages = attempt_stage_durations(attempt)
+        for name, value in (
+            ("gateway_pre_upstream", stages.gateway_pre_upstream_ms),
+            ("upstream_headers_wait", stages.upstream_headers_wait_ms),
+            ("headers_to_first_byte", stages.headers_to_first_byte_ms),
+            (
+                "first_byte_to_generation",
+                stages.first_byte_to_generation_ms,
+            ),
+            ("generation", stages.generation_ms),
+            ("post_generation", stages.post_generation_ms),
+        ):
+            if value is not None:
+                self.histogram(
+                    f"krelcode.gateway.stage.{name}", value, labels)
+        origin = attempt_failure_origin(attempt)
+        if origin is not GatewayFailureOrigin.COMPLETED:
+            failure_labels = {
+                **dict(labels),
+                "failure_origin": origin.value,
+            }
+            self.counter("krelcode.gateway.failures", failure_labels)
         generation = _generation_performance(attempt)
         if generation is not None:
             tpot_ms, tokens_per_second = generation
@@ -158,6 +196,68 @@ class GatewayMetricTelemetry:
             "outcome": kind,
         }
         self.counter(name, labels)
+
+    def record_decision(
+        self,
+        observation: GatewayDecisionObservation,
+    ) -> None:
+        self.counter("krelcode.gateway.decisions", _labels({
+            "layer": observation.layer,
+            "stage": GatewayDecisionStage(observation.stage).value,
+            "result": observation.result,
+            "action": observation.action,
+            "reason_code": observation.reason_code,
+            "provider": observation.provider,
+            "model": observation.model,
+            "route_id": observation.route_id,
+        }))
+
+    def record_mcp_call(self, observation: MCPCallObservation) -> None:
+        labels = _labels({
+            "server": observation.server,
+            "method": observation.method,
+            "traffic_class": MCPTrafficClass(observation.traffic_class).value,
+            "transport": observation.transport,
+            "protocol_version": observation.protocol_version,
+            "direction": observation.direction,
+            "outcome": observation.outcome,
+            "error_class": observation.error_class,
+        })
+        self.counter("krelcode.mcp.calls", labels)
+        if observation.duration_ms >= 0:
+            self.histogram(
+                "krelcode.mcp.call.duration",
+                observation.duration_ms,
+                labels,
+            )
+
+    def record_infrastructure(
+        self,
+        observation: GatewayInfrastructureObservation,
+    ) -> None:
+        if not self.deployment.external:
+            return
+        labels = _labels({
+            "instance_id": observation.instance_id,
+            "outcome": observation.outcome,
+        })
+        self.histogram(
+            "krelcode.gateway.infrastructure.active_connections",
+            float(observation.active_connections),
+            labels,
+            buckets=DEFAULT_COUNT_BUCKETS,
+        )
+        self.histogram(
+            "krelcode.gateway.infrastructure.connection_wait",
+            observation.connection_wait_ms,
+            labels,
+        )
+        self.histogram(
+            "krelcode.gateway.infrastructure.requests_running",
+            float(observation.requests_running),
+            labels,
+            buckets=DEFAULT_COUNT_BUCKETS,
+        )
 
     def counter(
         self,

@@ -101,6 +101,7 @@ from krelcode.llm.streaming import (
     controlled_stream,
 )
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .attempt_diagnostics import record_gateway_decision
 from .dependency import blocking_dependency_reason
 from .principal import (
     PrincipalVerificationError,
@@ -1932,6 +1933,17 @@ class LLMGateway:
         )
         self._require_strict_dependencies(request)
         policy_allowed, policy_reason = self._policy_decision(request)
+        if policy_allowed:
+            record_gateway_decision(
+                self.metrics,
+                GatewayLayer.LLM,
+                "llm.policy.allow",
+                GatewayDecision(
+                    layer=GatewayLayer.LLM,
+                    allowed=True,
+                    reason=policy_reason,
+                ),
+            )
         if not policy_allowed:
             decision = GatewayDecision(
                 layer=GatewayLayer.LLM,
@@ -1949,6 +1961,15 @@ class LLMGateway:
         if not decision.allowed:
             raise LLMGatewayDenied(decision.reason or "LLM gateway 拒绝请求")
         reserved = self._reserve_request(resolved_context, request)
+        if reserved.allowed:
+            record_gateway_decision(
+                self.metrics,
+                GatewayLayer.LLM,
+                "llm.quota.allow",
+                reserved,
+                provider=route.provider_name,
+                model=route.model,
+            )
         if not reserved.allowed:
             self._audit(
                 resolved_context,
@@ -2175,6 +2196,8 @@ class LLMGateway:
                 attempt_first_byte_at = 0.0
                 attempt_first_generation_at = 0.0
                 attempt_normal_finished_at = 0.0
+                attempt_provider_request_id = ""
+                attempt_upstream_http_status = 0
                 attempt_termination = ""
                 attempt_result_digest = ""
                 attempt_retention = self._empty_retention()
@@ -2205,6 +2228,10 @@ class LLMGateway:
                                     StreamTimingPhase.RESPONSE_HEADERS
                                 ):
                                     attempt_response_headers_at = event.at
+                                    attempt_provider_request_id = (
+                                        event.provider_request_id)
+                                    attempt_upstream_http_status = (
+                                        event.http_status)
                                     if not response_headers_at:
                                         response_headers_at = event.at
                                 elif event.phase is StreamTimingPhase.FIRST_BYTE:
@@ -2688,7 +2715,7 @@ class LLMGateway:
                         attempts_remaining=budget.attempts_remaining,
                         cost_remaining_usd=budget.cost_remaining_usd,
                         deadline_at=budget.deadline_at,
-                        request_started_at=attempt_started_at,
+                        request_started_at=started_at,
                         response_headers_at=attempt_response_headers_at,
                         first_byte_at=attempt_first_byte_at,
                         first_generation_at=(
@@ -2721,6 +2748,8 @@ class LLMGateway:
                         overage_cost_usd=attempt_overage_cost,
                         unknown_hold=attempt_unknown_hold,
                         price_version=attempt_price_version,
+                        provider_request_id=attempt_provider_request_id,
+                        upstream_http_status=attempt_upstream_http_status,
                         actual_cost_usd=attempt_actual_cost_usd,
                         cache_read_tokens=int(
                             attempt_cache_tokens.get(
@@ -3237,6 +3266,8 @@ class LLMGateway:
                 attempt_first_byte_at = 0.0
                 attempt_first_generation_at = 0.0
                 attempt_normal_finished_at = 0.0
+                attempt_provider_request_id = ""
+                attempt_upstream_http_status = 0
                 attempt_termination = ""
                 attempt_result_digest = ""
                 attempt_retention = self._empty_retention()
@@ -3260,6 +3291,10 @@ class LLMGateway:
                                     StreamTimingPhase.RESPONSE_HEADERS
                                 ):
                                     attempt_response_headers_at = event.at
+                                    attempt_provider_request_id = (
+                                        event.provider_request_id)
+                                    attempt_upstream_http_status = (
+                                        event.http_status)
                                     if not response_headers_at:
                                         response_headers_at = event.at
                                 elif event.phase is StreamTimingPhase.FIRST_BYTE:
@@ -3738,7 +3773,7 @@ class LLMGateway:
                         attempts_remaining=budget.attempts_remaining,
                         cost_remaining_usd=budget.cost_remaining_usd,
                         deadline_at=budget.deadline_at,
-                        request_started_at=attempt_started_at,
+                        request_started_at=started_at,
                         response_headers_at=attempt_response_headers_at,
                         first_byte_at=attempt_first_byte_at,
                         first_generation_at=(
@@ -3771,6 +3806,8 @@ class LLMGateway:
                         overage_cost_usd=attempt_overage_cost,
                         unknown_hold=attempt_unknown_hold,
                         price_version=attempt_price_version,
+                        provider_request_id=attempt_provider_request_id,
+                        upstream_http_status=attempt_upstream_http_status,
                         actual_cost_usd=attempt_actual_cost_usd,
                         cache_read_tokens=int(
                             attempt_cache_tokens.get(
@@ -4296,6 +4333,16 @@ class LLMGateway:
             )
             self._audit(context, "llm.identity_deny", decision, {})
             raise LLMGatewayDenied(str(exc)) from exc
+        record_gateway_decision(
+            self.metrics,
+            GatewayLayer.LLM,
+            "llm.authentication.allow",
+            GatewayDecision(
+                layer=GatewayLayer.LLM,
+                allowed=True,
+                reason="principal verified",
+            ),
+        )
         return replace(
             resolved,
             metadata={
@@ -4401,6 +4448,14 @@ class LLMGateway:
         decision: GatewayDecision,
         metadata: Mapping[str, object],
     ) -> None:
+        record_gateway_decision(
+            self.metrics,
+            GatewayLayer.LLM,
+            action,
+            decision,
+            provider=str(metadata.get("provider") or ""),
+            model=str(metadata.get("model") or ""),
+        )
         self.audit.record(
             GatewayLayer.LLM,
             context,

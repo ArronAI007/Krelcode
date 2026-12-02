@@ -66,6 +66,9 @@ def _trace():
             "usage_source": "provider",
             "settlement_status": "settled",
             "price_version": "price-v1",
+            "provider_request_id": "provider-request-1",
+            "upstream_http_status": 200,
+            "failure_origin": "completed",
         }, attempt_id="attempt-1"),
         event(4, "tool_call_started", 11.1, kind="tool", payload={
             "tool_call": {
@@ -192,6 +195,9 @@ def test_visibility_tpot_and_usage_are_derived_without_changing_source() -> None
     assert round(first.generation_duration_ms or 0.0) == 600
     assert round(first.tpot_ms or 0.0) == 120
     assert round(first.output_tokens_per_second or 0.0) == 10
+    assert first.provider_request_id == "provider-request-1"
+    assert first.upstream_http_status == 200
+    assert first.failure_origin == "completed"
     assert report.usage.input_tokens == 120
     assert report.usage.output_tokens == 8
     assert report.usage.cache_read_tokens == 40

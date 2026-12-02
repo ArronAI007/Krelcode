@@ -35,10 +35,41 @@ class StreamTimingPhase(str, Enum):
 class StreamTimingEvent:
     phase: StreamTimingPhase | str
     at: float
+    provider_request_id: str = ""
+    http_status: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "phase", StreamTimingPhase(self.phase))
         object.__setattr__(self, "at", max(0.0, float(self.at)))
+        object.__setattr__(
+            self, "provider_request_id",
+            str(self.provider_request_id or "").strip())
+        object.__setattr__(
+            self, "http_status", max(0, int(self.http_status or 0)))
+
+
+def response_request_id(headers: object) -> str:
+    if isinstance(headers, Mapping):
+        items = headers.items()
+    else:
+        raw_items = getattr(headers, "items", None)
+        if not callable(raw_items):
+            return ""
+        items = raw_items()
+    normalized = {
+        str(key).lower(): str(value or "").strip()
+        for key, value in items
+    }
+    for name in (
+        "x-request-id",
+        "request-id",
+        "x-goog-request-id",
+        "openai-request-id",
+        "anthropic-request-id",
+    ):
+        if normalized.get(name):
+            return normalized[name]
+    return ""
 
 
 @dataclass(frozen=True)
@@ -328,6 +359,7 @@ __all__ = [
     "StreamTermination",
     "StreamTimingEvent",
     "StreamTimingPhase",
+    "response_request_id",
     "check_stream_deadline",
     "controlled_stream",
     "current_stream_controls",

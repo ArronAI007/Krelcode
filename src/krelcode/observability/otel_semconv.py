@@ -29,6 +29,12 @@ _METRIC_NAMES = {
         "krelcode.gateway.tpot", "ms", 1.0),
     "krelcode.gateway.output_tokens_per_second": (
         "krelcode.gateway.output_tokens_per_second", "token/s", 1.0),
+    "krelcode.gateway.infrastructure.active_connections": (
+        "krelcode.gateway.infrastructure.active_connections", "1", 1.0),
+    "krelcode.gateway.infrastructure.connection_wait": (
+        "krelcode.gateway.infrastructure.connection_wait", "ms", 1.0),
+    "krelcode.gateway.infrastructure.requests_running": (
+        "krelcode.gateway.infrastructure.requests_running", "1", 1.0),
 }
 
 _LABEL_NAMES = {

@@ -36,6 +36,7 @@ from krelcode.contracts.mcp_context import (
 from krelcode.contracts.mcp_task import MCPTaskHandle
 from krelcode.mcp.client import SUPPORTED_PROTOCOL_VERSIONS
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .attempt_diagnostics import record_gateway_decision
 from .dependency import blocking_dependency_reason
 from .quota import normalize_quota_decision
 from .principal import verified_principal_from_caller
@@ -94,6 +95,7 @@ class MCPGateway(MCPGatewayPort):
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
         enterprise_mode: bool = False,
+        metrics: Optional[object] = None,
     ) -> None:
         self.supervisor = cast(_MCPSupervisorPort, supervisor)
         self.allowed_tools = allowed_tools
@@ -115,6 +117,7 @@ class MCPGateway(MCPGatewayPort):
         self.caller_authenticator = caller_authenticator
         self.require_caller_auth = bool(require_caller_auth)
         self.enterprise_mode = bool(enterprise_mode)
+        self.metrics = metrics
 
     @property
     def server_registry(self) -> tuple[Mapping[str, object], ...]:
@@ -176,6 +179,16 @@ class MCPGateway(MCPGatewayPort):
                 audit_id=audit_id,
                 decision=denied,
             )
+        record_gateway_decision(
+            self.metrics,
+            GatewayLayer.MCP,
+            "mcp.authentication.allow",
+            GatewayDecision(
+                layer=GatewayLayer.MCP,
+                allowed=True,
+                reason="caller authenticated",
+            ),
+        )
         protocol_context, protocol_reason = self._protocol_context(
             authenticated_request)
         if protocol_context is None:
@@ -199,12 +212,30 @@ class MCPGateway(MCPGatewayPort):
                 audit_id=audit_id,
                 decision=denied,
             )
+        record_gateway_decision(
+            self.metrics,
+            GatewayLayer.MCP,
+            "mcp.protocol.allow",
+            GatewayDecision(
+                layer=GatewayLayer.MCP,
+                allowed=True,
+                reason=protocol_context.protocol_version,
+            ),
+        )
         authenticated_request = replace(
             authenticated_request,
             caller_identity=caller,
             protocol_context=protocol_context,
         )
         decision = self._authorize(authenticated_request, audit_id)
+        if decision.allowed:
+            record_gateway_decision(
+                self.metrics,
+                GatewayLayer.MCP,
+                "mcp.policy.allow",
+                decision,
+                route_id=decision.route,
+            )
         forwarding_plan = self._forwarding_plan(
             authenticated_request,
             caller,
@@ -230,6 +261,14 @@ class MCPGateway(MCPGatewayPort):
                 decision=decision,
             )
         reserved = self._reserve(authenticated_request)
+        if reserved.allowed:
+            record_gateway_decision(
+                self.metrics,
+                GatewayLayer.MCP,
+                "mcp.quota.allow",
+                reserved,
+                route_id=reserved.route,
+            )
         if not reserved.allowed:
             self._audit(
                 authenticated_request,
@@ -739,6 +778,13 @@ class MCPGateway(MCPGatewayPort):
         decision: GatewayDecision,
         metadata: Mapping[str, object],
     ) -> None:
+        record_gateway_decision(
+            self.metrics,
+            GatewayLayer.MCP,
+            action,
+            decision,
+            route_id=decision.route,
+        )
         self.audit.record(
             GatewayLayer.MCP,
             request.context,

@@ -177,6 +177,8 @@ class TaskMCPRuntime:
                 self.supervisor, "_prompt_surface_registry", None),
             prompt_surface_executor=getattr(
                 self.supervisor, "_prompt_surface_executor", None),
+            call_observer=getattr(
+                self.supervisor, "_call_observer", None),
         )
         if bool(getattr(
             self.supervisor, "_gateway_execution_required", False

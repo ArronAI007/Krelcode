@@ -72,6 +72,7 @@ def install_mcp_gateway(
         supervisor.require_gateway_execution()
     gateway = MCPGateway(
         supervisor,
+        metrics=getattr(loop.llm, "metrics", None),
         quota=quota,
         audit=audit,
         allowed_tools=allowed_tools,
@@ -201,6 +202,7 @@ def install_agent_gateway(
     """Expose the production task-admission gateway in the runtime graph."""
     return AgentGateway(
         task_runtime,
+        metrics=getattr(loop.llm, "metrics", None),
         default_executor=LoopTurnExecutor(
             as_turn_control(loop),
             expected_release=harness_release,

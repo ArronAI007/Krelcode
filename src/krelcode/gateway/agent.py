@@ -55,6 +55,7 @@ from krelcode.contracts.task_observability import (
 )
 from .agent_routing import AgentRoute, AgentRouteHealth, select_agent_route
 from .audit import NullGatewayAudit, StrictGatewayAudit
+from .attempt_diagnostics import record_gateway_decision
 from .dependency import blocking_dependency_reason
 from .principal import (
     PrincipalVerificationError,
@@ -154,6 +155,7 @@ class AgentGateway(AgentGatewayPort):
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
         enterprise_mode: bool = False,
+        metrics: Optional[object] = None,
     ) -> None:
         self.runtime = runtime
         self.default_executor = default_executor
@@ -175,6 +177,7 @@ class AgentGateway(AgentGatewayPort):
         self.quota = quota
         self.dependency_mode = GatewayDependencyMode(dependency_mode)
         self.enterprise_mode = bool(enterprise_mode)
+        self.metrics = metrics
         self.dependency_policy = (
             dependency_policy
             or default_dependency_failure_policy(
@@ -1045,6 +1048,13 @@ class AgentGateway(AgentGatewayPort):
         decision: GatewayDecision,
         metadata: Mapping[str, object],
     ) -> None:
+        record_gateway_decision(
+            self.metrics,
+            GatewayLayer.AGENT,
+            action,
+            decision,
+            route_id=decision.route,
+        )
         self.audit.record(
             GatewayLayer.AGENT,
             request.context,

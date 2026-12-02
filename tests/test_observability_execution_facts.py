@@ -104,6 +104,9 @@ def test_llm_attempt_uses_gateway_identity_for_trace_span() -> None:
         usage_source="provider",
         settlement_status="settled",
         price_version="price-v1",
+        provider_request_id="provider-request-1",
+        upstream_http_status=200,
+        failure_origin="completed",
         step_id="step-1",
         source_timestamp=21.0,
         trace_id="f" * 32,
@@ -121,6 +124,9 @@ def test_llm_attempt_uses_gateway_identity_for_trace_span() -> None:
     assert envelope.payload["first_token_at"] == 20.2
     assert envelope.payload["normal_finished_at"] == 21.0
     assert envelope.payload["price_version"] == "price-v1"
+    assert envelope.payload["provider_request_id"] == "provider-request-1"
+    assert envelope.payload["upstream_http_status"] == 200
+    assert envelope.payload["failure_origin"] == "completed"
     restored = EventEnvelope.from_dict(envelope.to_dict())
     assert restored.attempt_id == envelope.attempt_id
     assert restored.source_timestamp == envelope.source_timestamp
@@ -149,6 +155,8 @@ def test_model_turn_emits_gateway_attempt_with_same_identity() -> None:
         total_duration_ms=1000.0,
         input_tokens=10,
         output_tokens=20,
+        provider_request_id="provider-request-1",
+        upstream_http_status=200,
         actual_cost_usd=0.01,
         step_id="step-1",
         call_id="call-123",
@@ -175,6 +183,9 @@ def test_model_turn_emits_gateway_attempt_with_same_identity() -> None:
     assert isinstance(event, LLMAttemptCompleted)
     assert event.call_id == attempt.call_id
     assert event.attempt_id == attempt.attempt_id
+    assert event.provider_request_id == "provider-request-1"
+    assert event.upstream_http_status == 200
+    assert event.failure_origin == "completed"
 
 
 def test_content_capture_profiles_and_field_overrides() -> None:

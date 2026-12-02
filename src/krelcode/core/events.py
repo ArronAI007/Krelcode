@@ -149,6 +149,9 @@ class LLMAttemptCompleted(AgentEvent):
     first_token_at: float = 0.0
     normal_finished_at: float = 0.0
     price_version: str = ""
+    provider_request_id: str = ""
+    upstream_http_status: int = 0
+    failure_origin: str = ""
 
 
 @dataclass(frozen=True)

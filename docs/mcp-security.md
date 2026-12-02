@@ -150,6 +150,14 @@ inbound `Content-Type`/`Accept` enforcement and listener limits must be added
 with that service, rather than being inferred from the current outbound MCP
 client checks.
 
+Protocol observability is independent of that future HTTP boundary. Connected MCP
+clients record outgoing requests/notifications and inbound server messages as a content-light
+`MCPCallObservation`, classified as tool, control, retrieval, prompt or
+notification traffic. The observation keeps server, method, transport,
+negotiated protocol version, duration, result size/digest and error class.
+`tools/call` remains a TOOL operation in the Agent trace; discovery, initialize,
+capability and list operations do not inflate TOOL counts.
+
 REST-to-MCP template adapters and content-risk detection are not enabled.
 They can be added when a concrete integration requires them, but cannot
 replace resource authorization, Sandbox policy or tool-result trust handling.

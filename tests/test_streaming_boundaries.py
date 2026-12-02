@@ -154,7 +154,10 @@ def test_gateway_records_five_distinct_timestamps_and_retention() -> None:
     provider = OpenAIProvider(
         model="m",
         api_key="key",
-        transport=FakeTransport(body),
+        transport=FakeTransport(
+            body,
+            headers={"x-request-id": "provider-request-1"},
+        ),
     )
     metrics = InMemoryGatewayMetrics()
     gateway = LLMGateway(
@@ -180,6 +183,8 @@ def test_gateway_records_five_distinct_timestamps_and_retention() -> None:
         <= attempt.normal_finished_at
     )
     assert attempt.first_byte_at >= attempt.response_headers_at
+    assert attempt.provider_request_id == "provider-request-1"
+    assert attempt.upstream_http_status == 200
     assert attempt.termination == StreamTermination.SSE_DONE.value
     assert attempt.retention_mode == "full"
     assert attempt.content_bytes_seen == len("hello")

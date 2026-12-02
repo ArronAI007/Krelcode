@@ -9,8 +9,11 @@ url → StreamableHTTPTransport（默认，2025-06-18）或 SSETransport（旧�
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import secrets
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NoReturn, Optional
@@ -22,6 +25,11 @@ from ..contracts.prompt_surface import (
     PromptSurfaceExecutorPort,
     PromptSurfaceResult,
     observe_surface_result,
+)
+from ..contracts.gateway_diagnostics import (
+    MCPCallObservation,
+    MCPCallObserverPort,
+    mcp_traffic_class,
 )
 from ..core.redact import SecretRedactor
 from ..contracts.json import (
@@ -67,6 +75,7 @@ class MCPClient:
         redactor: Optional[SecretRedactor] = None,
         prompt_surface_registry: Optional[Any] = None,
         prompt_surface_executor: Optional[PromptSurfaceExecutorPort] = None,
+        call_observer: Optional[MCPCallObserverPort] = None,
     ) -> None:
         """sampler: async (messages, params) -> {"text": str, "model": str}，
         服务器发起 sampling/createMessage 时回调（通常由共享 LLM 实现）；
@@ -89,6 +98,7 @@ class MCPClient:
             MCP_PROMPT_SURFACE_CONTRACT.with_limits(
                 timeout_seconds=self.config.timeout))
         self._surface_executor = prompt_surface_executor
+        self._call_observer = call_observer
         self._next_id = 0
         self._pending: Dict[int, asyncio.Future[JsonValue]] = {}
         self._started = False
@@ -222,6 +232,34 @@ class MCPClient:
     async def _request(
         self, method: str, params: Optional[JsonObject] = None,
     ) -> JsonValue:
+        started_epoch = time.time()
+        started = time.monotonic()
+        outcome = "completed"
+        error_class = ""
+        result: JsonValue = None
+        try:
+            result = await self._request_inner(method, params)
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except Exception as exc:
+            outcome = "error"
+            error_class = _mcp_error_class(exc)
+            raise
+        finally:
+            self._observe_call(
+                method=method,
+                started_epoch=started_epoch,
+                started=started,
+                outcome=outcome,
+                error_class=error_class,
+                result=result,
+            )
+        return result
+
+    async def _request_inner(
+        self, method: str, params: Optional[JsonObject] = None,
+    ) -> JsonValue:
         if self._closed or not self._started:
             raise MCPError(f"MCP 服务器 {self.name!r} 未连接")
         if not self._transport.alive:
@@ -272,6 +310,35 @@ class MCPClient:
     async def _notify(
         self, method: str, params: Optional[JsonObject] = None,
     ) -> None:
+        started_epoch = time.time()
+        started = time.monotonic()
+        outcome = "completed"
+        error_class = ""
+        try:
+            delivered = await self._notify_inner(method, params)
+            if not delivered:
+                outcome = "error"
+                error_class = "MCPError"
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except Exception as exc:
+            outcome = "error"
+            error_class = _mcp_error_class(exc)
+            raise
+        finally:
+            self._observe_call(
+                method=method,
+                started_epoch=started_epoch,
+                started=started,
+                outcome=outcome,
+                error_class=error_class,
+                result=None,
+            )
+
+    async def _notify_inner(
+        self, method: str, params: Optional[JsonObject] = None,
+    ) -> bool:
         """发送通知并等待写盘完成。
 
         必须 await（而非 create_task fire-and-forget）：MCP 规范要求
@@ -279,18 +346,62 @@ class MCPClient:
         调度延迟会造成乱序（曾经让 stub 把迟到通知误当反向请求应答）。
         """
         if self._closed or not self._transport.alive:
-            return
+            return False
         payload: JsonObject = {
             "jsonrpc": "2.0", "method": method, "params": params or {}}
         try:
             await self._transport.send(payload)
+            return True
         except MCPError:
-            pass  # 通知失败不致命
+            return False  # 通知失败不致命，但仍保留观测事实
+
+    def _observe_call(
+        self,
+        *,
+        method: str,
+        started_epoch: float,
+        started: float,
+        outcome: str,
+        error_class: str,
+        result: object,
+    ) -> None:
+        observer = self._call_observer
+        if observer is None:
+            return
+        encoded = json.dumps(
+            result,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+        try:
+            observer.record_mcp_call(MCPCallObservation(
+                server=self.name,
+                method=method,
+                traffic_class=mcp_traffic_class(method),
+                transport=str(getattr(self._transport, "kind", "")),
+                protocol_version=(
+                    self.server_protocol_version
+                    or self.requested_protocol_version),
+                outcome=outcome,
+                error_class=error_class,
+                call_id=f"mcp-call-{uuid.uuid4().hex[:16]}",
+                started_at=started_epoch,
+                finished_at=time.time(),
+                duration_ms=max(
+                    0.0, (time.monotonic() - started) * 1000.0),
+                result_bytes=len(encoded),
+                result_digest=hashlib.sha256(encoded).hexdigest(),
+            ))
+        except Exception:
+            return
 
     def _dispatch(self, msg: JsonObject) -> None:
         method = msg.get("method")
         rid = msg.get("id")
         if method is not None and rid is not None:
+            self._observe_inbound(str(method), "server_request")
             # 服务器主动请求（sampling/roots/ping…）：调度异步处理并应答
             try:
                 asyncio.get_running_loop().create_task(
@@ -300,6 +411,7 @@ class MCPClient:
             return
         if rid is None:
             if method is not None:
+                self._observe_inbound(str(method), "server_notification")
                 raw_params = msg.get("params")
                 params = (
                     raw_params if isinstance(raw_params, dict) else {})
@@ -321,6 +433,27 @@ class MCPClient:
                 MCPError(f"MCP {self.name!r} 错误 {err.get('code')}: {err.get('message')}"))
         else:
             future.set_result(msg.get("result"))
+
+    def _observe_inbound(self, method: str, direction: str) -> None:
+        observer = self._call_observer
+        if observer is None:
+            return
+        try:
+            observer.record_mcp_call(MCPCallObservation(
+                server=self.name,
+                method=method,
+                traffic_class=mcp_traffic_class(method),
+                transport=str(getattr(self._transport, "kind", "")),
+                protocol_version=(
+                    self.server_protocol_version
+                    or self.requested_protocol_version),
+                direction=direction,
+                outcome="received",
+                started_at=time.time(),
+                finished_at=time.time(),
+            ))
+        except Exception:
+            return
 
     async def _handle_notification(
         self, method: str, params: JsonObject,
@@ -594,6 +727,19 @@ def _protocol_less_than(version: str, minimum: str) -> bool:
     except (TypeError, ValueError):
         return True
     return current < floor
+
+
+def _mcp_error_class(exc: Exception) -> str:
+    text = f"{type(exc).__name__}: {exc}".lower()
+    if "timeout" in text or "超时" in text:
+        return "timeout"
+    if "auth" in text or "oauth" in text:
+        return "authentication"
+    if isinstance(exc, MCPError) and exc.status:
+        return "http_error"
+    if "protocol" in text or "json-rpc" in text:
+        return "protocol"
+    return type(exc).__name__
 
 
 def _as_list(value: object, server: str, what: str) -> List[JsonObject]:

@@ -238,6 +238,7 @@ async def build_daemon_agent_runtime(
             prompt_surface_executor=PromptSurfaceExecutor(),
             require_http_egress_proxy=enterprise_policy.enabled,
             require_secret_refs=enterprise_policy.enabled,
+            call_observer=getattr(loop.services.core.llm, "metrics", None),
             default_egress_proxy_url=str(
                 mcp_egress.get("proxy_url") or ""),
             default_egress_allowed_domains=egress_allowed_domains,

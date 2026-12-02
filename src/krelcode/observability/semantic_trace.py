@@ -306,7 +306,9 @@ class _Builder:
                     "cache_creation_tokens", "actual_cost_usd", "ttft_ms",
                     "total_duration_ms", "first_token_at",
                     "normal_finished_at", "price_version", "error_kind",
-                    "recovery_action", "termination", "step_id",
+                    "provider_request_id", "upstream_http_status",
+                    "failure_origin", "recovery_action", "termination",
+                    "step_id",
                 )
                 if key in payload
             },

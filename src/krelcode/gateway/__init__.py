@@ -1,6 +1,16 @@
 """Independent LLM, MCP and Agent governance gateways."""
 
 from ..contracts.gateway import MCPCallerAuthenticatorPort
+from ..contracts.gateway_diagnostics import (
+    GatewayDecisionObservation,
+    GatewayDecisionStage,
+    GatewayDeploymentProfile,
+    GatewayFailureOrigin,
+    GatewayInfrastructureObservation,
+    GatewayStageDurations,
+    MCPCallObservation,
+    MCPTrafficClass,
+)
 from .agent import (
     AgentGateway,
     AgentGatewayError,
@@ -31,6 +41,10 @@ from .model_routing import (
     evaluate_route_autonomy_by_family,
 )
 from .metric_export import GatewayMetricTelemetry
+from .attempt_diagnostics import (
+    attempt_failure_origin,
+    attempt_stage_durations,
+)
 from .mcp import MCPGateway, MCPGatewayError, ToolPolicy
 from .mcp_auth import (
     MCPCallerAuthConfig,
@@ -81,6 +95,16 @@ __all__ = [
     "InMemoryTenantQuota",
     "InMemoryGatewayMetrics",
     "GatewayMetricTelemetry",
+    "GatewayDecisionObservation",
+    "GatewayDecisionStage",
+    "GatewayDeploymentProfile",
+    "GatewayFailureOrigin",
+    "GatewayInfrastructureObservation",
+    "GatewayStageDurations",
+    "MCPCallObservation",
+    "MCPTrafficClass",
+    "attempt_failure_origin",
+    "attempt_stage_durations",
     "LLMGateway",
     "LLMGatewayBudgetExhausted",
     "LLMGatewayContextLengthError",

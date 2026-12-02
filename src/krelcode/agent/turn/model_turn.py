@@ -17,6 +17,7 @@ from krelcode.core.events import (
     LLMThinkingDelta,
 )
 from krelcode.contracts.gateway import GatewayAttemptMetrics
+from krelcode.gateway.attempt_diagnostics import attempt_failure_origin
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.contracts.model_phase import (
@@ -319,6 +320,9 @@ class ModelTurnExecutor:
                 cache_creation_tokens=attempt.cache_creation_tokens,
                 actual_cost_usd=attempt.actual_cost_usd,
                 price_version=attempt.price_version,
+                provider_request_id=attempt.provider_request_id,
+                upstream_http_status=attempt.upstream_http_status,
+                failure_origin=attempt_failure_origin(attempt).value,
                 error_type=attempt.error_type,
                 error_kind=attempt.error_kind,
                 recovery_action=attempt.recovery_action,

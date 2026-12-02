@@ -12,8 +12,15 @@ from ..contracts.gateway import (
     GatewayStreamMetrics,
 )
 from ..contracts.gateway_analytics import GatewayRoutingAnalytics
+from ..contracts.gateway_diagnostics import (
+    GatewayDecisionObservation,
+    GatewayDeploymentProfile,
+    GatewayInfrastructureObservation,
+    MCPCallObservation,
+)
 from ..contracts.gateway_routing_policy import StepRoutingOutcome
 from ..contracts.observability_metrics import (
+    DEFAULT_LATENCY_BUCKETS_MS,
     HistogramSnapshot,
     MetricExporterPort,
 )
@@ -38,6 +45,18 @@ class NullGatewayMetrics(GatewayMetricsPort):
     def record_step_outcome(self, outcome: StepRoutingOutcome) -> None:
         return None
 
+    def record_decision(self, observation: GatewayDecisionObservation) -> None:
+        return None
+
+    def record_mcp_call(self, observation: MCPCallObservation) -> None:
+        return None
+
+    def record_infrastructure(
+        self,
+        observation: GatewayInfrastructureObservation,
+    ) -> None:
+        return None
+
 
 class InMemoryGatewayMetrics(GatewayMetricsPort):
     def __init__(
@@ -47,6 +66,7 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         cost_ledger: object | None = None,
         metric_exporter: MetricExporterPort | None = None,
         latency_buckets_ms: tuple[float, ...] | None = None,
+        deployment: GatewayDeploymentProfile | None = None,
     ) -> None:
         self.limit = max(1, int(limit))
         self.records: list[GatewayStreamMetrics] = []
@@ -54,13 +74,15 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         self.recovery_events: list[GatewayRecoveryEvent] = []
         self.outcomes: list[BusinessOutcome] = []
         self.step_outcomes: list[StepRoutingOutcome] = []
+        self.decisions: list[GatewayDecisionObservation] = []
+        self.mcp_calls: list[MCPCallObservation] = []
+        self.infrastructure: list[GatewayInfrastructureObservation] = []
         self.cost_ledger = cost_ledger
         self.telemetry = GatewayMetricTelemetry(
             metric_exporter,
-            **(
-                {"latency_buckets_ms": latency_buckets_ms}
-                if latency_buckets_ms is not None else {}
-            ),
+            latency_buckets_ms=(
+                latency_buckets_ms or DEFAULT_LATENCY_BUCKETS_MS),
+            deployment=deployment,
         )
 
     def record_stream(self, metrics: GatewayStreamMetrics) -> None:
@@ -165,6 +187,28 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         self.step_outcomes.append(outcome)
         if len(self.step_outcomes) > self.limit:
             del self.step_outcomes[:len(self.step_outcomes) - self.limit]
+
+    def record_decision(self, observation: GatewayDecisionObservation) -> None:
+        self.decisions.append(observation)
+        self.telemetry.record_decision(observation)
+        if len(self.decisions) > self.limit:
+            del self.decisions[:len(self.decisions) - self.limit]
+
+    def record_mcp_call(self, observation: MCPCallObservation) -> None:
+        self.mcp_calls.append(observation)
+        self.telemetry.record_mcp_call(observation)
+        if len(self.mcp_calls) > self.limit:
+            del self.mcp_calls[:len(self.mcp_calls) - self.limit]
+
+    def record_infrastructure(
+        self,
+        observation: GatewayInfrastructureObservation,
+    ) -> None:
+        self.telemetry.record_infrastructure(observation)
+        if self.telemetry.deployment.external:
+            self.infrastructure.append(observation)
+            if len(self.infrastructure) > self.limit:
+                del self.infrastructure[:len(self.infrastructure) - self.limit]
 
     def routing_analytics(self) -> GatewayRoutingAnalytics:
         route_histograms = self._route_histograms()
@@ -278,6 +322,15 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
                 1 for item in self.recovery_events
                 if str(getattr(item.kind, "value", item.kind))
                 == "fallback_selected"),
+            "decision_observations": len(self.decisions),
+            "decision_denials": sum(
+                1 for item in self.decisions
+                if item.result == "deny"),
+            "mcp_calls": len(self.mcp_calls),
+            "mcp_call_errors": sum(
+                1 for item in self.mcp_calls
+                if item.outcome != "completed"),
+            "infrastructure_samples": len(self.infrastructure),
             "health_removals": sum(
                 1 for item in self.recovery_events
                 if str(getattr(item.kind, "value", item.kind))

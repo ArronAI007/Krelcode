@@ -69,6 +69,7 @@ from ..streaming import (
     StreamTermination,
     StreamTimingEvent,
     StreamTimingPhase,
+    response_request_id,
     current_stream_controls,
 )
 
@@ -557,7 +558,12 @@ class AnthropicProvider:
             prepared.body, self.timeout,
         )
         yield StreamTimingEvent(
-            StreamTimingPhase.RESPONSE_HEADERS, time.time())
+            StreamTimingPhase.RESPONSE_HEADERS,
+            time.time(),
+            provider_request_id=response_request_id(
+                getattr(resp, "headers", {})),
+            http_status=int(getattr(resp, "status", 0) or 0),
+        )
         controls = current_stream_controls()
         accumulator = ContentAccumulator(controls.retention)
         first_byte_reported = False

@@ -228,6 +228,8 @@ def _first_failure(
         name=failure.name,
         status=AgentSemanticStatus(failure.status).value,
         error_kind=_error_kind(failure),
+        failure_origin=str(
+            failure.attributes.get("failure_origin") or ""),
         is_timeout=_is_timeout(failure),
         occurred_at=failure.started_at,
         propagation=tuple(propagation),
@@ -366,6 +368,11 @@ def _model_performance(
             tpot_ms=tpot,
             output_tokens_per_second=throughput,
             output_tokens=output_tokens,
+            provider_request_id=str(
+                attrs.get("provider_request_id") or ""),
+            upstream_http_status=_int(
+                attrs.get("upstream_http_status")),
+            failure_origin=str(attrs.get("failure_origin") or ""),
             basis=(
                 "provider_timestamps"
                 if first_token > 0 and finished > first_token

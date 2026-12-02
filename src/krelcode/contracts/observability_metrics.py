@@ -56,6 +56,31 @@ _STREAM_LABELS = (
     "outcome",
     "termination",
 )
+_FAILURE_LABELS = _ATTEMPT_LABELS + ("failure_origin",)
+_DECISION_LABELS = (
+    "layer",
+    "stage",
+    "result",
+    "action",
+    "reason_code",
+    "provider",
+    "model",
+    "route_id",
+)
+_MCP_LABELS = (
+    "server",
+    "method",
+    "traffic_class",
+    "transport",
+    "protocol_version",
+    "direction",
+    "outcome",
+    "error_class",
+)
+_INFRASTRUCTURE_LABELS = (
+    "instance_id",
+    "outcome",
+)
 _OBSERVABILITY_LABELS = ("reason", "kind")
 _WORKFLOW_LABELS = ("policy", "outcome")
 _WORKFLOW_NODE_LABELS = ("role", "status")
@@ -110,6 +135,84 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         MetricKind.HISTOGRAM,
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.stage.gateway_pre_upstream": MetricDefinition(
+        "krelcode.gateway.stage.gateway_pre_upstream",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.stage.upstream_headers_wait": MetricDefinition(
+        "krelcode.gateway.stage.upstream_headers_wait",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.stage.headers_to_first_byte": MetricDefinition(
+        "krelcode.gateway.stage.headers_to_first_byte",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.stage.first_byte_to_generation": MetricDefinition(
+        "krelcode.gateway.stage.first_byte_to_generation",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.stage.generation": MetricDefinition(
+        "krelcode.gateway.stage.generation",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.stage.post_generation": MetricDefinition(
+        "krelcode.gateway.stage.post_generation",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.failures": MetricDefinition(
+        "krelcode.gateway.failures",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_FAILURE_LABELS,
+    ),
+    "krelcode.gateway.decisions": MetricDefinition(
+        "krelcode.gateway.decisions",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_DECISION_LABELS,
+    ),
+    "krelcode.mcp.calls": MetricDefinition(
+        "krelcode.mcp.calls",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_MCP_LABELS,
+    ),
+    "krelcode.mcp.call.duration": MetricDefinition(
+        "krelcode.mcp.call.duration",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_MCP_LABELS,
+    ),
+    "krelcode.gateway.infrastructure.active_connections": MetricDefinition(
+        "krelcode.gateway.infrastructure.active_connections",
+        MetricKind.HISTOGRAM,
+        unit="1",
+        allowed_labels=_INFRASTRUCTURE_LABELS,
+    ),
+    "krelcode.gateway.infrastructure.connection_wait": MetricDefinition(
+        "krelcode.gateway.infrastructure.connection_wait",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_INFRASTRUCTURE_LABELS,
+    ),
+    "krelcode.gateway.infrastructure.requests_running": MetricDefinition(
+        "krelcode.gateway.infrastructure.requests_running",
+        MetricKind.HISTOGRAM,
+        unit="1",
+        allowed_labels=_INFRASTRUCTURE_LABELS,
     ),
     "krelcode.gateway.tpot": MetricDefinition(
         "krelcode.gateway.tpot",
@@ -353,6 +456,10 @@ DEFAULT_OUTPUT_RATE_BUCKETS = (
     10.0, 20.0, 50.0, 100.0, 200.0,
 )
 
+DEFAULT_COUNT_BUCKETS = (
+    0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1_000.0,
+)
+
 
 class MetricValidationError(ValueError):
     """A metric name, value or label violates the bounded contract."""
@@ -480,6 +587,7 @@ def validate_metric_label_names(labels: Sequence[str]) -> None:
 
 __all__ = [
     "DEFAULT_LATENCY_BUCKETS_MS",
+    "DEFAULT_COUNT_BUCKETS",
     "DEFAULT_OUTPUT_RATE_BUCKETS",
     "HIGH_CARDINALITY_LABELS",
     "HistogramSnapshot",

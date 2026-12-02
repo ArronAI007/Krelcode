@@ -22,6 +22,7 @@ from ..contracts.prompt_surface import (
     MCP_INSTRUCTIONS_SURFACE_CONTRACT,
     PromptSurfaceExecutorPort,
 )
+from ..contracts.gateway_diagnostics import MCPCallObserverPort
 from ..contracts.json import JsonObject
 from ..contracts.mcp_context import (
     MCPHealthLayer,
@@ -60,6 +61,7 @@ class MCPSupervisor(MCPHealthMixin):
         default_egress_proxy_url: str = "",
         default_egress_allowed_domains: Sequence[str] = (),
         require_secret_refs: bool = False,
+        call_observer: Optional[MCPCallObserverPort] = None,
     ) -> None:
         self.registry = registry
         self._log = log
@@ -75,6 +77,7 @@ class MCPSupervisor(MCPHealthMixin):
         self._default_egress_allowed_domains = tuple(
             str(item) for item in default_egress_allowed_domains)
         self._require_secret_refs = bool(require_secret_refs)
+        self._call_observer = call_observer
         self.clients: Dict[str, MCPClient] = {}
         self.configs: Dict[str, MCPServerConfig] = {}
         self.task_configs: Dict[str, MCPServerConfig] = {}
@@ -192,6 +195,7 @@ class MCPSupervisor(MCPHealthMixin):
             redactor=self._redactor,
             prompt_surface_registry=self._prompt_surface_registry,
             prompt_surface_executor=self._prompt_surface_executor,
+            call_observer=self._call_observer,
         )
         if self._gateway_execution_required:
             client.require_gateway_execution()
@@ -347,6 +351,7 @@ class MCPSupervisor(MCPHealthMixin):
             redactor=self._redactor,
             prompt_surface_registry=self._prompt_surface_registry,
             prompt_surface_executor=self._prompt_surface_executor,
+            call_observer=self._call_observer,
         )
         if client.oauth is None:
             raise ValueError(f"MCP 服务器 {name!r} 的 OAuth 配置不可用")

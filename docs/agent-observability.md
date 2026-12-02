@@ -287,6 +287,49 @@ Gateway 的 TTFT、Attempt 时长和流式空闲时间通过固定桶直方图�
 只有 usage source 可确认且预算结算有效时才导出 Token 与已结算成本；其他请求进入
 `krelcode.gateway.usage_unknown`。`unknown_hold` 单独计数。
 
+模型 Gateway 还导出以下分段直方图：
+
+```text
+krelcode.gateway.stage.gateway_pre_upstream
+krelcode.gateway.stage.upstream_headers_wait
+krelcode.gateway.stage.headers_to_first_byte
+krelcode.gateway.stage.first_byte_to_generation
+krelcode.gateway.stage.generation
+krelcode.gateway.stage.post_generation
+```
+
+重试或 Fallback Attempt 不把前一次 Attempt 的耗时重复计入
+`gateway_pre_upstream`。失败请求进入 `krelcode.gateway.failures`，并且
+`failure_origin` 区分 admission、authentication、policy、routing、upstream
+connect/HTTP/stream、client cancel、gateway adapter 和 unknown。
+
+若 Provider 返回稳定请求标识，Attempt 和 Trace 会保留 `provider_request_id` 和
+`upstream_http_status`；这些 ID 只用于日志和 Trace 下钻，不作为指标标签。
+
+Gateway Auth、Policy、Quota、Dependency、Protocol 和 Route 决策进入
+`krelcode.gateway.decisions`。指标只使用 stage、result、action、reason code 和低基数
+路由维度，Principal、Tenant、Task、Trace 和 Request ID 不进入标签。
+
+### MCP 协议观测
+
+MCP 方法级观测使用独立流量分类，不把所有 MCP 流量都计入 TOOL：
+
+```text
+tools/call          -> tool
+resources/read      -> retrieval
+prompts/get         -> prompt
+notifications/*     -> notification
+initialize / list / 其他控制方法 -> control
+```
+
+`krelcode.mcp.calls` 和 `krelcode.mcp.call.duration` 使用 server、method、
+traffic_class、transport、protocol_version、direction、outcome 和 error_class 聚合。
+`tools/call` 的 Agent TOOL 语义仍由 Tool Span 表达；MCP 指标表达协议代理调用。
+
+独立网络 Gateway 的实例和连接池指标仅在显式配置
+`GatewayDeploymentProfile(mode="network")` 时导出；本地单进程 Gateway 默认丢弃这些
+样本，不生成无意义的零值连接池数据。
+
 观测流水线自身导出丢事件、写失败、投影失败和 sequence gap。任何这些计数非零都说明
 当前 Trace 覆盖不完整。
 

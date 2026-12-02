@@ -98,6 +98,7 @@ class ExecutionFailure:
     name: str
     status: str
     error_kind: str = ""
+    failure_origin: str = ""
     is_timeout: bool = False
     occurred_at: float = 0.0
     propagation: tuple[ExecutionSpanRef, ...] = ()
@@ -110,6 +111,7 @@ class ExecutionFailure:
             "name": self.name,
             "status": self.status,
             "error_kind": self.error_kind,
+            "failure_origin": self.failure_origin,
             "is_timeout": self.is_timeout,
             "occurred_at": self.occurred_at,
             "propagation": [item.to_dict() for item in self.propagation],
@@ -169,6 +171,9 @@ class ModelAttemptPerformance:
     tpot_ms: float | None = None
     output_tokens_per_second: float | None = None
     output_tokens: int = 0
+    provider_request_id: str = ""
+    upstream_http_status: int = 0
+    failure_origin: str = ""
     basis: str = "unknown"
 
     def to_dict(self) -> dict[str, object]:
@@ -182,6 +187,9 @@ class ModelAttemptPerformance:
             "tpot_ms": self.tpot_ms,
             "output_tokens_per_second": self.output_tokens_per_second,
             "output_tokens": self.output_tokens,
+            "provider_request_id": self.provider_request_id,
+            "upstream_http_status": self.upstream_http_status,
+            "failure_origin": self.failure_origin,
             "basis": self.basis,
         }
 

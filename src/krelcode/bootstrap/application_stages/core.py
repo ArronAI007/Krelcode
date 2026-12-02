@@ -317,6 +317,7 @@ async def build_core_services(
         default_egress_proxy_url=egress_proxy_url,
         default_egress_allowed_domains=egress_allowed_domains,
         require_secret_refs=context.enterprise_policy.enabled,
+        call_observer=getattr(loop.llm, "metrics", None),
     )
     loop.mcp_supervisor = cast(MCPServicePort, supervisor)
     composer = RuntimeConfigComposer(loop, context.config)
@@ -696,9 +697,13 @@ async def build_core_services(
                 if experiment is not None else [],
             },
         )
-        loop.observability_trace_context = TraceContext.from_traceparent(
-            manifest.traceparent,
-            trace_state=manifest.trace_state,
+        setattr(
+            loop,
+            "observability_trace_context",
+            TraceContext.from_traceparent(
+                manifest.traceparent,
+                trace_state=manifest.trace_state,
+            ),
         )
         observability = ObservabilitySink(
             loop.tool_context.workspace_root,

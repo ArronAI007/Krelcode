@@ -309,6 +309,7 @@ function renderHealth(health) {
     ["Accepted", result.business_accepted === null || result.business_accepted === undefined ? "unknown" : (result.business_accepted ? "yes" : "no")],
     ["First failure", failure.kind ? `${failure.kind} · ${failure.name}` : "none"],
     ["Error", failure.error_kind || "—"],
+    ["Origin", failure.failure_origin || "unknown"],
     ["Timeout", failure.is_timeout === undefined ? "unknown" : (failure.is_timeout ? "yes" : "no")],
     ["Continued", failure.continued_after_failure === undefined ? "unknown" : (failure.continued_after_failure ? "yes" : "no")],
     ["Propagation", (failure.propagation || []).map((item) => item.kind).join(" → ") || "—"],
