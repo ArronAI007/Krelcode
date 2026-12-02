@@ -35,6 +35,7 @@ from ...session.memory_models import (
     STRUCTURED_MEMORY_TYPES,
 )
 from ...skills.manager import SkillManager
+from .gateway_policy import build_gateway_policy_snapshot
 
 
 def build_runtime_release_manifest(
@@ -48,11 +49,14 @@ def build_runtime_release_manifest(
     memory_store: MemoryStore,
     enterprise_policy: EnterprisePolicy,
     tool_names: Iterable[str],
+    gateway_config: Mapping[str, object] | None = None,
 ) -> RuntimeReleaseManifest:
     """Capture immutable component identities from the assembled runtime."""
     prompt_resolution = loop.prompt_profile_resolution
     prompt_snapshot = loop.prompt_snapshot
     registry = loop.registry
+    gateway_policy = build_gateway_policy_snapshot(
+        loop, gateway_config).to_dict()
     names = tuple(sorted(str(name) for name in tool_names))
     tool_prompt_hashes = {
         name: str(getattr(registry.prompt_spec(name), "content_hash", "") or "")
@@ -209,6 +213,7 @@ def build_runtime_release_manifest(
             "profile_match": getattr(prompt_resolution, "matched_by", ""),
             "profile_hash": getattr(prompt_resolution, "profile_hash", ""),
         },
+        gateway_policy=gateway_policy,
         tool_catalog={
             "hash": stable_hash(names),
             "count": len(names),

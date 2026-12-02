@@ -30,6 +30,18 @@ _RISK_RANK = {
     RiskLevel.CRITICAL: 3,
 }
 
+_GATEWAY_REGRESSION_CHECKS = (
+    "protocol_compatibility",
+    "tool_call_compatibility",
+    "quality_regression",
+    "cost_regression",
+    "ttft_p95_regression",
+    "stream_error_regression",
+    "fallback_path",
+    "budget_exhaustion_path",
+    "auth_policy_denial",
+)
+
 DEFAULT_ADMISSION_POLICIES: Mapping[ChangeType, AdmissionPolicy] = {
     ChangeType.PROMPT: AdmissionPolicy(
         require_evaluation=True,
@@ -85,16 +97,59 @@ DEFAULT_ADMISSION_POLICIES: Mapping[ChangeType, AdmissionPolicy] = {
         require_evaluation=True,
         require_approval_at=RiskLevel.HIGH,
         require_rollback_at=RiskLevel.MEDIUM,
+        required_checks=_GATEWAY_REGRESSION_CHECKS,
+    ),
+    ChangeType.MODEL_PROFILE_OVERRIDE: AdmissionPolicy(
+        require_evaluation=True,
+        require_approval_at=RiskLevel.HIGH,
+        require_rollback_at=RiskLevel.MEDIUM,
+        required_checks=(
+            "provider_policy",
+            "prompt_profile_resolution",
+        ),
+    ),
+    ChangeType.GATEWAY_ROUTE_POLICY: AdmissionPolicy(
+        require_evaluation=True,
+        require_approval_at=RiskLevel.HIGH,
+        require_rollback_at=RiskLevel.HIGH,
+        required_checks=_GATEWAY_REGRESSION_CHECKS,
+    ),
+    ChangeType.GATEWAY_BUDGET_POLICY: AdmissionPolicy(
+        require_evaluation=True,
+        require_approval_at=RiskLevel.HIGH,
+        require_rollback_at=RiskLevel.MEDIUM,
+        required_checks=(
+            "quality_regression",
+            "cost_regression",
+            "fallback_path",
+            "budget_exhaustion_path",
+            "auth_policy_denial",
+        ),
     ),
     ChangeType.TOOL_CATALOG: AdmissionPolicy(
         require_evaluation=True,
         require_approval_at=RiskLevel.HIGH,
         require_rollback_at=RiskLevel.HIGH,
+        required_checks=(
+            "protocol_compatibility",
+            "tool_call_compatibility",
+            "quality_regression",
+            "cost_regression",
+            "auth_policy_denial",
+        ),
     ),
     ChangeType.MCP_SERVER: AdmissionPolicy(
         require_evaluation=True,
         require_approval_at=RiskLevel.HIGH,
         require_rollback_at=RiskLevel.HIGH,
+        required_checks=(
+            "protocol_compatibility",
+            "tool_call_compatibility",
+            "quality_regression",
+            "stream_error_regression",
+            "fallback_path",
+            "auth_policy_denial",
+        ),
     ),
     ChangeType.MEMORY_MIGRATION: AdmissionPolicy(
         require_evaluation=True,
@@ -228,17 +283,17 @@ class DefaultAdmissionGate:
                     approval=approval,
                     audit=audit,
                 )
-            required_checks = (
-                tuple(policy.required_checks)
-                if candidate.asset_scope is not None else ()
-            )
+            required_checks = tuple(policy.required_checks)
             if policy.require_scope_evaluation and candidate.asset_scope is not None:
                 required_checks = (
                     *required_checks,
                     "scope_boundary",
                     "tenant_isolation",
                 )
-            checks = {check.name: check for check in evaluation.checks}
+            checks = {
+                check.name.rsplit(":", 1)[-1]: check
+                for check in evaluation.checks
+            }
             missing_checks = [
                 name for name in required_checks if name not in checks]
             failed_checks = [

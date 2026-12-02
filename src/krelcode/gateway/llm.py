@@ -20,6 +20,7 @@ from krelcode.contracts.budget import (
     PriceVersion,
 )
 from krelcode.contracts.gateway import (
+    AdaptiveEndpointSelectionPolicy,
     EndpointRouteDecision,
     GatewayAuditPort,
     GatewayContext,
@@ -142,6 +143,9 @@ class LLMGateway:
         context: Optional[GatewayContext] = None,
         metrics: Optional[GatewayMetricsPort] = None,
         health: Optional[ProviderHealthPort] = None,
+        adaptive_endpoint_policy: Optional[
+            AdaptiveEndpointSelectionPolicy
+        ] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
         enterprise_mode: bool = False,
@@ -204,6 +208,9 @@ class LLMGateway:
         )
         self.metrics = metrics or NullGatewayMetrics()
         self.health = health
+        self.adaptive_endpoint_policy = (
+            adaptive_endpoint_policy
+            or AdaptiveEndpointSelectionPolicy())
         self.request_policy = request_policy
         self.stream_idle_timeout_seconds = max(
             0.0, float(stream_idle_timeout_seconds))
@@ -655,6 +662,16 @@ class LLMGateway:
                 if health_signal_at > 0 else "static_model_route"
             ),
             pooled=False,
+            metadata={
+                "adaptive_scope": "authorized_route_candidates_only",
+                "adaptive_enabled": self.adaptive_endpoint_policy.enabled,
+                "allowed_providers": list(
+                    self.adaptive_endpoint_policy.allowed_providers),
+                "may_expand_models": False,
+                "may_change_data_region": False,
+                "may_change_tool_scope": False,
+                "may_change_budget_scope": False,
+            },
         )
         return _AttemptRouting(candidate=candidate, endpoint=endpoint)
 
@@ -3657,6 +3674,12 @@ class LLMGateway:
             messages=messages,
             tools=tools,
             evidence=evidence,
+            authorized_providers=(
+                self.adaptive_endpoint_policy.allowed_providers
+                if self.adaptive_endpoint_policy.enabled
+                and self.adaptive_endpoint_policy.allowed_providers
+                else None
+            ),
         )
 
     def _audit(

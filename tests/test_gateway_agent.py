@@ -391,8 +391,12 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
     runtime = FakeRuntime()
 
     class ReleaseControl:
+        def __init__(self) -> None:
+            self.routing_keys: list[str] = []
+
         def route(self, batch_id: str, **_kwargs: object) -> object:
             assert batch_id == "batch-candidate"
+            self.routing_keys.append(str(_kwargs.get("routing_key") or ""))
             return SimpleNamespace(to_dict=lambda: {
                 "selected_batch_id": "batch-candidate",
                 "selected_release_id": "runtime-candidate",
@@ -439,6 +443,7 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
             release_stage="active",
         ),
     )
+    release_control = ReleaseControl()
     gateway = AgentGateway(
         runtime,
         routes={"current": current, "candidate": candidate},
@@ -449,7 +454,7 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
             release_batch_id="batch-current",
             release_stage="active",
         ),
-        release_control=ReleaseControl(),
+        release_control=release_control,
     )
 
     result = asyncio.run(gateway.submit(AgentGatewayRequest(
@@ -457,6 +462,7 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
             request_id="canary-request",
             tenant_id="tenant",
             session_id="session-canary",
+            task_id="task-stable",
             metadata={"release_canary_batch_id": "batch-candidate"},
         ),
         message="implement",
@@ -471,3 +477,23 @@ def test_agent_gateway_routes_to_selected_canary_release() -> None:
     assert runtime.task.harness_release.release_batch_id == (
         "batch-candidate")
     assert runtime.task.harness_release.release_hash == "hash-candidate"
+
+    second = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(
+            request_id="canary-request-2",
+            tenant_id="tenant",
+            session_id="different-session",
+            task_id="task-stable",
+            metadata={"release_canary_batch_id": "batch-candidate"},
+        ),
+        message="continue",
+        route_key="current",
+        metadata={"release_routing_key": "untrusted-caller-choice"},
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="continue"),
+    )))
+    assert second.accepted
+    assert len(release_control.routing_keys) == 2
+    assert release_control.routing_keys[0] == release_control.routing_keys[1]
+    assert second.metadata["routing"]["release_routing"][
+        "routing_key_source"] == "authenticated_task_id"

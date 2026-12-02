@@ -310,6 +310,7 @@ from .gateway import (
     MCPGatewayPort,
     MCPGatewayRequest,
     MCPGatewayResult,
+    AdaptiveEndpointSelectionPolicy,
     ModelAlias,
     ModelRouteCandidate,
     ModelRouteDecision,
@@ -401,6 +402,10 @@ from .observability_metrics import (
     MetricValidationError,
     histogram_quantile,
     validate_metric_label_names,
+)
+from .gateway_policy import (
+    GATEWAY_POLICY_SCHEMA_VERSION,
+    GatewayPolicySnapshot,
 )
 from .release_components import (
     ReleaseComponent,
@@ -1007,6 +1012,8 @@ __all__ = [
     "MetricValidationError",
     "histogram_quantile",
     "validate_metric_label_names",
+    "GATEWAY_POLICY_SCHEMA_VERSION",
+    "GatewayPolicySnapshot",
     "CanaryControlAction",
     "CanaryControlDecision",
     "ReleaseBatch",
@@ -1456,6 +1463,7 @@ __all__ = [
     "GatewayAttemptMetrics",
     "HierarchicalQuotaPort",
     "EndpointRouteDecision",
+    "AdaptiveEndpointSelectionPolicy",
     "ModelAlias",
     "ModelRouteCandidate",
     "ModelRouteDecision",

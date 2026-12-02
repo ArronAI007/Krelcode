@@ -723,20 +723,11 @@ class AgentGateway(AgentGatewayPort):
         route_release = getattr(controller, "route", None)
         if controller is None or not callable(route_release):
             return {}
-        metadata = {
-            **dict(request.context.metadata),
-            **dict(request.metadata),
-        }
+        metadata = dict(request.context.metadata)
         batch_id = str(metadata.get("release_canary_batch_id") or "")
         if not batch_id:
             return {}
-        routing_key = str(
-            metadata.get("release_routing_key")
-            or request.session_id
-            or request.context.session_id
-            or request.context.task_id
-            or request.context.request_id
-        )
+        routing_key, routing_source = self._trusted_release_routing_key(request)
         try:
             decision = route_release(
                 batch_id,
@@ -751,7 +742,11 @@ class AgentGateway(AgentGatewayPort):
                     or self.harness_release.release_hash),
             )
             payload = decision.to_dict()
-            return payload if isinstance(payload, dict) else {}
+            if not isinstance(payload, dict):
+                return {}
+            payload["routing_key_source"] = routing_source
+            payload["assignment_digest"] = routing_key
+            return payload
         except Exception as exc:
             return {
                 "requested_batch_id": batch_id,
@@ -759,6 +754,35 @@ class AgentGateway(AgentGatewayPort):
                 "error_type": type(exc).__name__,
                 "reason": str(exc),
             }
+
+    @staticmethod
+    def _trusted_release_routing_key(
+        request: AgentGatewayRequest,
+    ) -> tuple[str, str]:
+        context = request.context
+        principal = context.verified_principal
+        principal_digest = (
+            principal.identity_digest
+            if principal is not None
+            else str(context.metadata.get(
+                "principal_identity_digest") or context.principal_id)
+        )
+        if context.task_id:
+            subject, source = context.task_id, "authenticated_task_id"
+        elif context.session_id or request.session_id:
+            subject = context.session_id or request.session_id
+            source = "authenticated_session_id"
+        else:
+            subject, source = context.request_id, "authenticated_request_id"
+        material = "\x1f".join((
+            "release-canary-v1",
+            principal_digest,
+            context.tenant_id,
+            context.project_id,
+            context.workspace_id,
+            subject,
+        ))
+        return hashlib.sha256(material.encode("utf-8")).hexdigest(), source
 
     def _route_release(
         self,

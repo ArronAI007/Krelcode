@@ -38,6 +38,7 @@ def release(**changes: object) -> RuntimeReleaseManifest:
         "agent_definition": {"name": "krelcode", "kind": "main"},
         "prompt_release": {"release_id": "release-1", "release_hash": "hash-1"},
         "model_profile": {"profile": "default"},
+        "gateway_policy": {"policy_hash": "gateway-1"},
         "tool_catalog": {"hash": "tools-1"},
         "mcp_servers": {"count": 0},
         "plugins": {"count": 0},
@@ -55,17 +56,19 @@ def test_runtime_release_manifest_round_trip_and_component_diff() -> None:
     left = release()
     right = release(
         prompt_release={"release_id": "release-2", "release_hash": "hash-2"},
+        gateway_policy={"policy_hash": "gateway-2"},
         plugins={"count": 1, "records": [{"name": "demo", "version": "2.0.0"}]},
     )
 
     restored = RuntimeReleaseManifest.from_dict(left.to_dict())
     assert restored.release_hash == left.release_hash
     assert restored.release_id == left.release_id
-    assert len(restored.component_hashes()) == 11
+    assert len(restored.component_hashes()) == 12
 
     diff = left.diff(right)
     changed = diff["changed_components"]
-    assert set(changed) == {"prompt_release", "plugins"}
+    assert set(changed) == {
+        "prompt_release", "gateway_policy", "plugins"}
     assert changed["prompt_release"]["left"]["release_id"] == "release-1"
     assert changed["prompt_release"]["right"]["release_id"] == "release-2"
     assert "model_profile" in diff["unchanged_components"]
@@ -94,6 +97,7 @@ def test_run_manifest_records_complete_runtime_release() -> None:
         "agent_definition",
         "prompt_release",
         "model_profile",
+        "gateway_policy",
         "tool_catalog",
         "mcp_servers",
         "plugins",
@@ -150,6 +154,9 @@ def test_builder_collects_assembled_runtime_components(tmp_path: Path) -> None:
     assert built.context_engine["engine"] == "v3"
     assert built.context_engine["enabled"] is False
     assert built.code_version["krelcode"] == "0.81.0"
+    assert built.gateway_policy["adaptive_endpoint_policy"][
+        "may_expand_models"] is False
+    assert built.gateway_policy["tool_schema_digests"]
 
 
 def test_webui_store_exposes_release_and_diff(tmp_path: Path) -> None:

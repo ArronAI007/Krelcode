@@ -184,7 +184,7 @@ def build_model_switcher(
             else None
         )
         candidate = ChangeCandidate(
-            change_type=ChangeType.MODEL_PROFILE,
+            change_type=ChangeType.MODEL_PROFILE_OVERRIDE,
             target=f"{after['provider']}/{after['model']}",
             before=before,
             after=after,

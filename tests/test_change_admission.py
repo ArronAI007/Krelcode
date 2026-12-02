@@ -52,10 +52,32 @@ def candidate(
 
 
 def passing_report(item: ChangeCandidate) -> EvaluationReport:
+    checks = (
+        "protocol_compatibility",
+        "tool_call_compatibility",
+        "quality_regression",
+        "cost_regression",
+        "ttft_p95_regression",
+        "stream_error_regression",
+        "fallback_path",
+        "budget_exhaustion_path",
+        "auth_policy_denial",
+        "provider_policy",
+        "prompt_profile_resolution",
+        "skill_misselection",
+        "unsafe_memory_write",
+        "citation_accuracy",
+        "context_bloat",
+        "reference_integrity",
+        "scope_boundary",
+        "tenant_isolation",
+    )
     return EvaluationReport.from_checks(
         item.candidate_id,
-        [EvaluationCheck(
-            name="behavior", passed=True, score=1.0)],
+        [
+            EvaluationCheck(name=name, passed=True, score=1.0)
+            for name in checks
+        ],
     )
 
 
@@ -144,6 +166,25 @@ def test_every_change_type_has_an_admission_policy(
     assert decision.status is AdmissionStatus.ADMITTED
 
 
+def test_gateway_policy_requires_gateway_regression_checks() -> None:
+    gate = DefaultAdmissionGate()
+    item = candidate(ChangeType.GATEWAY_ROUTE_POLICY, risk=RiskLevel.LOW)
+    incomplete = EvaluationReport.from_checks(
+        item.candidate_id,
+        [EvaluationCheck(name="quality_regression", passed=True)],
+    )
+
+    decision = gate.admit(
+        item,
+        evaluation=incomplete,
+        governance_decision=governance_for_change(item),
+    )
+
+    assert decision.status is AdmissionStatus.REJECTED
+    assert "protocol_compatibility" in decision.reason
+    assert "fallback_path" in decision.reason
+
+
 class Fixtures:
     def list_fixtures(self):
         return (self.get_fixture("one"), self.get_fixture("two"))
@@ -217,7 +258,10 @@ def test_benchmark_evaluation_feeds_universal_admission_gate() -> None:
 
     assert decision.status is AdmissionStatus.ADMITTED
     assert decision.evaluation is not None
-    assert len(decision.evaluation.checks) == 2
+    check_names = {check.name for check in decision.evaluation.checks}
+    assert any(name.endswith(":protocol_compatibility")
+               for name in check_names)
+    assert any(name.endswith(":fallback_path") for name in check_names)
 
 
 def test_production_outcome_evaluation_feeds_admission_gate() -> None:
@@ -297,7 +341,11 @@ def test_production_outcome_evaluation_feeds_admission_gate() -> None:
 
     assert decision.status is AdmissionStatus.ADMITTED
     assert decision.evaluation is not None
-    assert len(decision.evaluation.checks) == 3
+    check_names = {check.name for check in decision.evaluation.checks}
+    assert any(name.endswith(":protocol_compatibility")
+               for name in check_names)
+    assert any(name.endswith(":budget_exhaustion_path")
+               for name in check_names)
     assert decision.evaluation.metadata["production_evaluation"]["source"] == (
         "production_outcomes")
     assert decision.release_recommendation["status"] == "canary"

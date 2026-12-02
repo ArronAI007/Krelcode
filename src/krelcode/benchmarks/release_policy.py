@@ -45,6 +45,13 @@ class ReleasePolicy:
         if production_evaluation is None or production_evaluation.total == 0:
             missing.append("production_outcomes")
         incomplete = [item for item in regressions if not item.complete]
+        authority = _authority_metadata(
+            production_evaluation,
+            base={
+                "admission_status": decision.status.value,
+                "incomplete_regressions": len(incomplete),
+            },
+        )
         if not decision.admitted or (
             decision.evaluation is not None
             and not decision.evaluation.passed
@@ -58,10 +65,7 @@ class ReleasePolicy:
                     if decision.evaluation is not None else 0.0
                 ),
                 missing_evidence=tuple(missing),
-                metadata={
-                    "admission_status": decision.status.value,
-                    "incomplete_regressions": len(incomplete),
-                },
+                metadata=authority,
             )
         if incomplete:
             return ReleaseRecommendation(
@@ -73,6 +77,7 @@ class ReleasePolicy:
                     if decision.evaluation is not None else 0.0
                 ),
                 missing_evidence=(*missing, "complete_regression_set"),
+                metadata=authority,
             )
         resolved_risk = RiskLevel(risk)
         if missing:
@@ -89,6 +94,24 @@ class ReleasePolicy:
                     "observe_production_outcomes",
                 ),
                 missing_evidence=tuple(dict.fromkeys(missing)),
+                metadata=authority,
+            )
+        outcome_issues = _production_outcome_issues(production_evaluation)
+        if outcome_issues:
+            return ReleaseRecommendation(
+                candidate_id=candidate_id,
+                status=ReleaseStatus.REJECT,
+                reason=(
+                    "production Outcome 未达到发布门槛: "
+                    + ", ".join(outcome_issues)),
+                score=(
+                    decision.evaluation.score
+                    if decision.evaluation is not None else 0.0
+                ),
+                metadata={
+                    **authority,
+                    "production_outcome_issues": outcome_issues,
+                },
             )
         if resolved_risk in {RiskLevel.HIGH, RiskLevel.CRITICAL}:
             return ReleaseRecommendation(
@@ -104,6 +127,7 @@ class ReleasePolicy:
                 rollback_plan={
                     "strategy": "restore previous release and stop traffic",
                 },
+                metadata=authority,
             )
         return ReleaseRecommendation(
             candidate_id=candidate_id,
@@ -116,6 +140,7 @@ class ReleasePolicy:
             rollback_plan={
                 "strategy": "restore previous release manifest",
             },
+            metadata=authority,
         )
 
 
@@ -177,6 +202,40 @@ def _default_plan(risk: RiskLevel) -> RolloutPlan:
         rollback_on_p95_latency_ms_above=120_000.0,
         metadata={"risk": RiskLevel(risk).value},
     )
+
+
+def _authority_metadata(
+    production: OutcomeEvaluationReport | None,
+    *,
+    base: Mapping[str, object],
+) -> dict[str, object]:
+    return {
+        **dict(base),
+        "evaluation_score_role": "diagnostic_candidate_ranking",
+        "business_outcome_role": "authoritative_release_gate",
+        "business_outcome_observed": bool(
+            production is not None and production.total > 0),
+        "release_from_evaluation_score_alone": False,
+    }
+
+
+def _production_outcome_issues(
+    production: OutcomeEvaluationReport | None,
+) -> tuple[str, ...]:
+    if production is None or production.total <= 0:
+        return ()
+    issues: list[str] = []
+    if production.success_rate < 0.8:
+        issues.append("success_rate")
+    if production.user_acceptance_rate < 0.7:
+        issues.append("user_acceptance_rate")
+    if production.rework_rate > 0.2:
+        issues.append("rework_rate")
+    if production.error_rate > 0.1:
+        issues.append("error_rate")
+    if production.p95_latency_ms > 120_000:
+        issues.append("p95_latency_ms")
+    return tuple(issues)
 
 
 __all__ = [

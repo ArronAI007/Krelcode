@@ -153,6 +153,7 @@ def eligible_candidates(
     messages: Sequence[Message] = (),
     tools: Optional[Sequence[ToolSpec]] = None,
     evidence: Optional[EvidenceChannel] = None,
+    authorized_providers: Sequence[str] | None = None,
 ) -> tuple[str, ...]:
     output: list[tuple[int, float, float, float, int, int, str]] = []
     estimated_tokens = (
@@ -163,9 +164,15 @@ def eligible_candidates(
         tools=tools,
         evidence=evidence,
     )
+    authorized = (
+        frozenset(str(item) for item in authorized_providers)
+        if authorized_providers is not None else None
+    )
     for order, name in enumerate(
         (route.provider_name, *route.fallback_providers)
     ):
+        if authorized is not None and name not in authorized:
+            continue
         provider = providers.get(name)
         if provider is None:
             continue

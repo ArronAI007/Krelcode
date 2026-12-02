@@ -525,6 +525,7 @@ Dataset / Suite Hash
 Krelcode / Python / Platform
 Provider / Model / Generation Hash
 Harness Release / Prompt Release
+Gateway Policy / Route / Fallback / Retry / Budget Hash
 Tool Catalog / MCP Catalog
 Retry / Permission / Sandbox / Image Digest
 Network / Resource / Environment Digest

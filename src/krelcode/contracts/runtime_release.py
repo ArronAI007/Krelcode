@@ -8,12 +8,13 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
 
-RUNTIME_RELEASE_SCHEMA_VERSION = 1
+RUNTIME_RELEASE_SCHEMA_VERSION = 2
 
 _RELEASE_COMPONENTS = (
     "agent_definition",
     "prompt_release",
     "model_profile",
+    "gateway_policy",
     "tool_catalog",
     "mcp_servers",
     "plugins",
@@ -32,6 +33,7 @@ class RuntimeReleaseManifest:
     agent_definition: Mapping[str, object] = field(default_factory=dict)
     prompt_release: Mapping[str, object] = field(default_factory=dict)
     model_profile: Mapping[str, object] = field(default_factory=dict)
+    gateway_policy: Mapping[str, object] = field(default_factory=dict)
     tool_catalog: Mapping[str, object] = field(default_factory=dict)
     mcp_servers: Mapping[str, object] = field(default_factory=dict)
     plugins: Mapping[str, object] = field(default_factory=dict)

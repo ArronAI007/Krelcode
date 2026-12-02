@@ -9,12 +9,14 @@ from typing import AsyncIterator, Sequence
 import pytest
 
 from krelcode.contracts.gateway import (
+    AdaptiveEndpointSelectionPolicy,
     GatewayContext,
     GatewayLayer,
     TenantQuota,
 )
 from krelcode.core.messages import Message
 from krelcode.gateway.llm import LLMGateway, LLMGatewayDenied
+from krelcode.gateway.llm_errors import LLMGatewayBudgetExhausted
 from krelcode.gateway.quota import InMemoryTenantQuota
 from krelcode.llm.base import (
     EvidenceChannel,
@@ -72,6 +74,36 @@ def test_llm_gateway_falls_back_before_first_event() -> None:
     assert fallback.calls == 1
     assert any(
         isinstance(event, StreamFinished) for event in events)
+
+
+def test_adaptive_endpoint_selection_cannot_expand_candidates() -> None:
+    primary = FakeProvider("primary", fail=True)
+    fallback = FakeProvider("fallback")
+    gateway = LLMGateway(
+        {"primary": primary, "fallback": fallback},
+        default_provider="primary",
+        fallback_providers=("fallback",),
+        max_total_attempts=1,
+        adaptive_endpoint_policy=AdaptiveEndpointSelectionPolicy(
+            enabled=True,
+            allowed_providers=("primary",),
+        ),
+    )
+
+    async def run() -> None:
+        with pytest.raises(LLMGatewayBudgetExhausted):
+            async for _event in gateway.stream([Message.user("hello")]):
+                pass
+
+    asyncio.run(run())
+    assert primary.calls == 1
+    assert fallback.calls == 0
+
+    with pytest.raises(ValueError, match="不能扩大治理范围"):
+        AdaptiveEndpointSelectionPolicy(
+            enabled=True,
+            may_expand_models=True,
+        )
 
 
 def test_llm_gateway_denies_when_token_quota_is_exhausted() -> None:

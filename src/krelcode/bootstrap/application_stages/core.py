@@ -400,6 +400,7 @@ async def build_core_services(
         memory_store=cast(MemoryStore, loop.memory_store),
         enterprise_policy=context.enterprise_policy,
         tool_names=tool_names,
+        gateway_config=context.config,
     )
     release_control_store = LocalReleaseControlStore(
         loop.services.core.tool_context.workspace_root

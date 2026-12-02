@@ -43,6 +43,32 @@ projection to Runtime `WAITING`, `WAITING` with a user-input condition, and
 observer and exposes the last projection. Runtime remains responsible for
 persisting and applying state transitions.
 
+## Release canary routing
+
+The selected canary batch must be supplied through authenticated Gateway
+context. Caller request metadata cannot choose a canary batch or override the
+assignment key.
+
+The assignment key is derived from authenticated principal and scope plus the
+stable Task ID first, then Session ID, then Request ID. It is hashed before
+bucketing, so a Task keeps the same assignment across Turns and Sessions and a
+caller cannot search buckets by changing a routing-key field.
+
+An `AgentRoute` used for canary traffic must carry the complete runtime,
+Prompt, Policy and Release Batch identity. A batch label without the full
+`HarnessReleaseIdentity` is rejected.
+
+## Adaptive endpoint ordering
+
+Adaptive endpoint ordering may reorder only providers already admitted by the
+published route and explicit fallback chain. It cannot add a model, region,
+tool scope or budget scope. Endpoint decisions remain non-pooled until a real
+multi-endpoint implementation is configured.
+
+Model evaluation scores remain diagnostic inputs. Business Outcomes are the
+authoritative release gate, and missing Outcomes produce conditional or
+insufficient-evidence decisions rather than an automatic release.
+
 ## Deferred plan registry
 
 A stable plan registry and pinned plan-version selection are deferred until

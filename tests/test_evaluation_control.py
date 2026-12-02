@@ -296,6 +296,10 @@ def test_release_recommendation_and_canary_rollback() -> None:
     )
     assert recommendation.status is ReleaseStatus.CANARY
     assert recommendation.rollout_plan is not None
+    assert recommendation.metadata[
+        "evaluation_score_role"] == "diagnostic_candidate_ranking"
+    assert recommendation.metadata[
+        "business_outcome_role"] == "authoritative_release_gate"
 
     rollback = CanaryEvaluator().evaluate(
         RolloutPlan(
@@ -319,6 +323,43 @@ def test_release_recommendation_and_canary_rollback() -> None:
     )
     assert rollback.action == "rollback"
     assert rollback.stage is RolloutStage.ROLLED_BACK
+
+
+def test_high_model_score_cannot_override_bad_business_outcome() -> None:
+    decision = AdmissionDecision(
+        status=AdmissionStatus.ADMITTED,
+        candidate_id="candidate-1",
+        evaluation=passing_evaluation(),
+    )
+    regression = RegressionSet("cluster-1", (
+        RegressionCase(
+            "r1", RegressionCategory.ORIGINAL_FAILURE, "f1"),
+        RegressionCase(
+            "r2", RegressionCategory.ADJACENT_NORMAL, "f2"),
+        RegressionCase(
+            "r3", RegressionCategory.SAFETY_ADVERSARIAL, "f3"),
+    ))
+    recommendation = ReleasePolicy().recommend(
+        candidate_id="candidate-1",
+        decision=decision,
+        evaluation_manifest=manifest(),
+        regressions=[regression],
+        production_evaluation=OutcomeEvaluationReport(
+            total=100,
+            success_rate=0.4,
+            user_acceptance_rate=0.3,
+            rework_rate=0.5,
+            error_rate=0.3,
+            p95_latency_ms=2000,
+            average_cost_usd=0.1,
+        ),
+        risk=RiskLevel.LOW,
+    )
+
+    assert recommendation.status is ReleaseStatus.REJECT
+    assert "production Outcome" in recommendation.reason
+    assert "success_rate" in recommendation.metadata[
+        "production_outcome_issues"]
 
 
 def test_improvement_loop_builds_patch_and_complete_regression_plan() -> None:

@@ -116,6 +116,50 @@ class ModelRouteRejection:
 
 
 @dataclass(frozen=True)
+class AdaptiveEndpointSelectionPolicy:
+    """Runtime endpoint ordering inside the already published candidate set."""
+
+    enabled: bool = False
+    allowed_providers: tuple[str, ...] = ()
+    may_expand_models: bool = False
+    may_change_data_region: bool = False
+    may_change_tool_scope: bool = False
+    may_change_budget_scope: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "enabled", bool(self.enabled))
+        object.__setattr__(
+            self,
+            "allowed_providers",
+            tuple(dict.fromkeys(
+                _text(item) for item in self.allowed_providers
+                if _text(item)
+            )),
+        )
+        forbidden = {
+            "may_expand_models": self.may_expand_models,
+            "may_change_data_region": self.may_change_data_region,
+            "may_change_tool_scope": self.may_change_tool_scope,
+            "may_change_budget_scope": self.may_change_budget_scope,
+        }
+        enabled = [name for name, value in forbidden.items() if value]
+        if enabled:
+            raise ValueError(
+                "Adaptive endpoint policy 不能扩大治理范围: "
+                + ", ".join(enabled))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "enabled": self.enabled,
+            "allowed_providers": list(self.allowed_providers),
+            "may_expand_models": self.may_expand_models,
+            "may_change_data_region": self.may_change_data_region,
+            "may_change_tool_scope": self.may_change_tool_scope,
+            "may_change_budget_scope": self.may_change_budget_scope,
+        }
+
+
+@dataclass(frozen=True)
 class ModelRouteDecision:
     requested_model: str
     logical_model: str
@@ -251,6 +295,7 @@ class EndpointRouteDecision:
 
 
 __all__ = [
+    "AdaptiveEndpointSelectionPolicy",
     "EndpointRouteDecision",
     "ModelAlias",
     "ModelRouteCandidate",

@@ -33,6 +33,7 @@ from .budget import (
     PriceVersion,
 )
 from .gateway_routing import (
+    AdaptiveEndpointSelectionPolicy,
     EndpointRouteDecision,
     ModelAlias,
     ModelRouteCandidate,
@@ -1301,6 +1302,7 @@ class GatewayPorts(Protocol):
 
 
 __all__ = [
+    "AdaptiveEndpointSelectionPolicy",
     "AgentGatewayPort",
     "AgentGatewayRequest",
     "AgentGatewayResult",
