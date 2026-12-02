@@ -27,6 +27,7 @@ from ..contracts.media_memory import (
     MediaSourceKind,
     MediaTimeRange,
 )
+from ..contracts.storage_scope import StorageAccessScope
 from ..contracts.storage_lifecycle import StorageRetentionClass
 from ..contracts.tool import ToolResult
 from ..core.messages import ImageBlock, ImageRef, ResourceBlock
@@ -355,7 +356,10 @@ class MediaMemoryService:
         if not artifact_id:
             return None
         try:
-            artifact = self.artifact_store.stat(artifact_id)
+            artifact = self.artifact_store.stat(
+                artifact_id,
+                scope=_scope_from_memory_entry(entry),
+            )
         except Exception:
             return None
         return _record_from_entry(entry, artifact)
@@ -424,6 +428,7 @@ class MediaMemoryService:
                     "media_source_kind": normalized_source.value,
                     "turn_id": turn_id,
                     "tool_call_id": tool_call_id,
+                    "workspace_id": str(self.workspace_root),
                 },
             )
         except ArtifactMetadataConflict:
@@ -431,7 +436,15 @@ class MediaMemoryService:
             # artifact keeps its original immutable provenance; the projected
             # memory entry records the current task and turn context.
             digest = hashlib.sha256(payload).hexdigest()
-            artifact = self.artifact_store.stat(f"sha256:{digest}")
+            artifact = self.artifact_store.stat(
+                f"sha256:{digest}",
+                scope=StorageAccessScope(
+                    tenant_id=tenant_id,
+                    principal_id=principal_id,
+                    project_id=project_id,
+                    workspace_id=str(self.workspace_root),
+                ),
+            )
         if analysis is None:
             analysis = self.analyzer.analyze(MediaAnalysisRequest(
                 modality=modality,
@@ -500,6 +513,9 @@ class MediaMemoryService:
             "tool_call_id": tool_call_id,
             "session_id": session_id,
             "project_id": project_id,
+            "workspace_id": str(self.workspace_root),
+            "tenant_id": tenant_id,
+            "user_id": principal_id,
             "representations": [
                 item.to_dict() for item in representations],
             "analysis_metadata": dict(analysis.metadata),
@@ -669,6 +685,19 @@ def _render_memory_text(
             label += f" {item.time_range.label}"
         lines.append(f"{label}: {item.text}")
     return "\n".join(lines)[:MAX_ENTRY_CHARS - 1]
+
+
+def _scope_from_memory_entry(entry: MemoryEntry) -> StorageAccessScope:
+    asset = entry.asset
+    metadata = entry.metadata
+    return StorageAccessScope(
+        tenant_id=str(asset.tenant_id if asset is not None else ""),
+        organization_id=str(
+            asset.organization_id if asset is not None else ""),
+        principal_id=str(asset.user_id if asset is not None else ""),
+        project_id=str(asset.project_id if asset is not None else ""),
+        workspace_id=str(metadata.get("workspace_id") or ""),
+    )
 
 
 def _average_confidence(

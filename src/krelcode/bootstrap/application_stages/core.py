@@ -137,6 +137,11 @@ from ...contracts.storage_lifecycle import (
     StorageLifecycleAction,
     StorageObjectKind,
 )
+from ...contracts.storage_scope import (
+    StorageAccessScope,
+    StorageScopeError,
+    require_enterprise_access_scope,
+)
 from ...session.memory_retrieval import ProjectSemanticGraphMemoryAdapter
 from ...storage.object_storage_adapter import (
     LocalObjectStorageAdapter,
@@ -247,6 +252,7 @@ async def build_core_services(
                 context.enterprise_policy.audit,
                 workspace=loop.tool_context.workspace_root,
                 organization=context.enterprise_policy.organization,
+                tenant_id=context.enterprise_policy.organization,
                 principal=(
                     context.principal.subject
                     if context.principal is not None else ""
@@ -392,10 +398,25 @@ async def build_core_services(
     principal = context.principal
     organization = str(
         getattr(context.enterprise_policy, "organization", "") or "")
+    principal_id = str(
+        getattr(principal, "subject", "") or "local")
+    tenant_id = organization or "local"
+    workspace_id = str(
+        getattr(context.args, "workspace", "") or "")
+    if context.enterprise_policy.enabled:
+        try:
+            require_enterprise_access_scope(
+                tenant_id="" if tenant_id == "local" else tenant_id,
+                principal_id=(
+                    "" if principal_id == "local" else principal_id),
+                workspace_id=workspace_id,
+            )
+        except StorageScopeError as exc:
+            raise BuildStageError(
+                f"企业执行上下文缺少明确作用域: {exc}") from exc
     runtime_identity = RuntimeIdentity(
-        principal_id=str(
-            getattr(principal, "subject", "") or "local"),
-        tenant_id=organization or "local",
+        principal_id=principal_id,
+        tenant_id=tenant_id,
         organization_id=organization,
         auth_method=str(
             getattr(principal, "auth_method", "") or "local"),
@@ -732,6 +753,7 @@ async def build_core_services(
         metrics_store=workspace_fencing_metrics_store,
         lifecycle_metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
+        require_scope=context.enterprise_policy.enabled,
     )
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
@@ -741,6 +763,7 @@ async def build_core_services(
             / ".krelcode" / "evidence",
             lifecycle_registry=storage_lifecycle_registry,
             lifecycle_metrics_store=storage_lifecycle_metrics_store,
+            require_scope=context.enterprise_policy.enabled,
         ),
         credential_broker=credential_broker,
         egress_proxy=egress_proxy,
@@ -842,7 +865,8 @@ async def build_core_services(
     )
     state_object_catalog = LocalStateObjectCatalog(
         loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "catalog.json"
+        / ".krelcode" / "state-objects" / "catalog.json",
+        require_scope=context.enterprise_policy.enabled,
     )
     runtime.cost_ledger = LocalCostLedger(
         loop.tool_context.workspace_root
@@ -1070,6 +1094,7 @@ async def build_core_services(
         metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
         state_object_catalog=state_object_catalog,
+        require_scope=context.enterprise_policy.enabled,
     )
     runtime.shared_workspace_cache.register_catalog_entries()
     if workspace_provisioner is not None:
@@ -1181,10 +1206,21 @@ async def build_core_services(
         object_id = str(getattr(record, "object_id", "") or "")
         if not object_id:
             return False
+        record_scope = getattr(record, "scope", None)
+        scope = StorageAccessScope(
+            tenant_id=str(getattr(record_scope, "tenant_id", "") or ""),
+            principal_id=str(
+                getattr(record_scope, "principal_id", "") or ""),
+            project_id=str(getattr(record_scope, "project_id", "") or ""),
+            workspace_id=str(getattr(record_scope, "project_id", "") or ""),
+            session_id=str(getattr(record_scope, "session_id", "") or ""),
+            task_id=str(getattr(record_scope, "task_id", "") or ""),
+            strict=context.enterprise_policy.enabled,
+        )
         if action is StorageLifecycleAction.DELETE:
-            return artifact_store.delete(object_id)
+            return artifact_store.delete(object_id, scope=scope)
         if action is StorageLifecycleAction.ARCHIVE_COLD:
-            artifact_store.transition(object_id, "archived")
+            artifact_store.transition(object_id, "archived", scope=scope)
             return True
         return True
 

@@ -23,6 +23,7 @@ from krelcode.contracts.artifact import (
     ArtifactStorePort,
 )
 from krelcode.contracts.state_objects import GarbageCollectionResult
+from krelcode.contracts.storage_scope import StorageAccessScope, StorageScopeError
 from krelcode.contracts.storage_lifecycle import StorageRetentionClass
 from krelcode.contracts.storage_lifecycle import (
     StorageLifecycleRecord,
@@ -77,6 +78,7 @@ class LocalArtifactStore(ArtifactStorePort):
         metadata_index: LocalArtifactMetadataIndex | None = None,
         lifecycle_registry: object | None = None,
         state_object_catalog: object | None = None,
+        require_scope: bool = False,
     ) -> None:
         self.root = Path(root)
         self.blobs = self.root / blobs_directory
@@ -86,6 +88,7 @@ class LocalArtifactStore(ArtifactStorePort):
         self.lifecycle_metrics_store = lifecycle_metrics_store
         self.lifecycle_registry = lifecycle_registry
         self.state_object_catalog = state_object_catalog
+        self.require_scope = bool(require_scope)
         self.metadata_index = metadata_index or LocalArtifactMetadataIndex(
             self.root / "metadata-index.sqlite3")
         self.blobs.mkdir(parents=True, exist_ok=True)
@@ -117,6 +120,14 @@ class LocalArtifactStore(ArtifactStorePort):
         metadata: Optional[Mapping[str, object]] = None,
     ) -> ArtifactRef:
         payload = bytes(data)
+        workspace_id = str((metadata or {}).get("workspace_id") or "")
+        if self.require_scope and (
+            not tenant_id
+            or not principal_id
+            or not workspace_id
+        ):
+            raise StorageScopeError(
+                "企业 Artifact 写入缺少 tenant/principal/workspace 作用域")
         digest = hashlib.sha256(payload).hexdigest()
         artifact_id = f"sha256:{digest}"
         blob_path = self._blob_path(digest)
@@ -239,9 +250,29 @@ class LocalArtifactStore(ArtifactStorePort):
             )
             return ref
 
-    def get(self, artifact_id: str) -> bytes:
+    def get(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> bytes:
         digest = _digest_from_id(artifact_id)
         with self._lock:
+            if self.require_scope and (
+                scope is None
+                or not scope.tenant_id
+                or not scope.workspace_id
+            ):
+                raise StorageScopeError(
+                    "企业 Artifact 读取缺少 tenant/workspace 作用域")
+            if scope is not None:
+                scope.validate()
+            metadata = self._read_metadata(digest)
+            if scope is not None and (
+                metadata is None
+                or not _scope_allows_artifact(metadata, scope)
+            ):
+                raise ArtifactNotFound(artifact_id)
             path = self._blob_path(digest)
             try:
                 payload = path.read_bytes()
@@ -255,7 +286,11 @@ class LocalArtifactStore(ArtifactStorePort):
             record_access = getattr(
                 self.state_object_catalog, "record_access", None)
             if callable(record_access):
-                artifact = self.stat(artifact_id)
+                artifact = (
+                    metadata
+                    if metadata is not None
+                    else self.stat(artifact_id, scope=scope)
+                )
                 try:
                     record_access(
                         artifact_id,
@@ -269,20 +304,37 @@ class LocalArtifactStore(ArtifactStorePort):
                     pass
             return payload
 
-    def stat(self, artifact_id: str) -> ArtifactRef:
+    def stat(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> ArtifactRef:
         digest = _digest_from_id(artifact_id)
         with self._lock:
+            if self.require_scope and (
+                scope is None
+                or not scope.tenant_id
+                or not scope.workspace_id
+            ):
+                raise StorageScopeError(
+                    "企业 Artifact 读取缺少 tenant/workspace 作用域")
+            if scope is not None:
+                scope.validate()
             blob_path = self._blob_path(digest)
             if not blob_path.is_file():
                 raise ArtifactNotFound(artifact_id)
             metadata = self._read_metadata(digest)
             if metadata is None:
-                return ArtifactRef(
+                metadata = ArtifactRef(
                     artifact_id=f"sha256:{digest}",
                     digest=digest,
                     size=blob_path.stat().st_size,
                     created_at=blob_path.stat().st_mtime,
                 )
+            if scope is not None and not _scope_allows_artifact(
+                    metadata, scope):
+                raise ArtifactNotFound(artifact_id)
             return metadata
 
     def list(
@@ -313,8 +365,9 @@ class LocalArtifactStore(ArtifactStorePort):
         *,
         actor: str = "",
         evidence: Optional[Mapping[str, object]] = None,
+        scope: StorageAccessScope | None = None,
     ) -> ArtifactRef:
-        current = self.stat(artifact_id)
+        current = self.stat(artifact_id, scope=scope)
         target = ArtifactStatus(status)
         if target is ArtifactStatus(current.status):
             return current
@@ -359,10 +412,15 @@ class LocalArtifactStore(ArtifactStorePort):
         )
         return updated
 
-    def delete(self, artifact_id: str) -> bool:
+    def delete(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> bool:
         digest = _digest_from_id(artifact_id)
         with self._lock:
-            current = self.stat(artifact_id)
+            current = self.stat(artifact_id, scope=scope)
             if ArtifactStatus(current.status) is ArtifactStatus.PUBLISHED:
                 self._record_metric(
                     WorkspaceFencingEventType.PUBLISHED_ARTIFACT_DELETE_REJECTED,
@@ -393,13 +451,18 @@ class LocalArtifactStore(ArtifactStorePort):
                         pass
             return deleted
 
-    def lineage(self, artifact_id: str) -> tuple[ArtifactRef, ...]:
+    def lineage(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> tuple[ArtifactRef, ...]:
         values: list[ArtifactRef] = []
         seen: set[str] = set()
         current_id = str(artifact_id or "")
         while current_id and current_id not in seen:
             seen.add(current_id)
-            current = self.stat(current_id)
+            current = self.stat(current_id, scope=scope)
             values.append(current)
             current_id = current.previous_artifact_id
         return tuple(values)
@@ -775,6 +838,31 @@ def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
         ) + "\n"
     ).encode("utf-8")
     _atomic_write_bytes(path, data)
+
+
+def _scope_allows_artifact(
+    ref: ArtifactRef,
+    scope: StorageAccessScope,
+) -> bool:
+    workspace_id = str(
+        ref.metadata.get("workspace_id") or ref.project_id or "")
+    provenance = ref.provenance
+    agent_id = (
+        provenance.agent_id
+        if isinstance(provenance, ArtifactProvenance)
+        else str(provenance.get("agent_id") or "")
+    )
+    return scope.allows({
+        "tenant_id": ref.tenant_id,
+        "organization_id": ref.metadata.get("organization_id", ""),
+        "principal_id": ref.principal_id,
+        "project_id": ref.project_id,
+        "workspace_id": workspace_id,
+        "agent_id": agent_id,
+        "session_id": ref.session_id,
+        "task_id": ref.task_id,
+        "execution_id": ref.metadata.get("execution_id", ""),
+    })
 
 
 def _fsync_directory(path: Path) -> None:

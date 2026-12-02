@@ -11,6 +11,7 @@ from ..contracts.artifact import (
     ArtifactRef,
     ArtifactStatus,
 )
+from ..contracts.storage_scope import StorageAccessScope
 from ..contracts.storage_lifecycle import StorageRetentionClass
 from ..contracts.state_objects import StateObjectKind
 from .artifact_store import LocalArtifactStore
@@ -25,6 +26,7 @@ class LocalEvidenceStore:
         lifecycle_registry: object | None = None,
         lifecycle_metrics_store: object | None = None,
         state_object_catalog: object | None = None,
+        require_scope: bool = False,
     ) -> None:
         self.state_object_catalog = state_object_catalog
         self.store = LocalArtifactStore(
@@ -32,6 +34,7 @@ class LocalEvidenceStore:
             lifecycle_registry=lifecycle_registry,
             lifecycle_metrics_store=lifecycle_metrics_store,
             state_object_catalog=state_object_catalog,
+            require_scope=require_scope,
         )
         self.root = self.store.root
 
@@ -84,11 +87,21 @@ class LocalEvidenceStore:
         self._register_evidence(ref)
         return ref
 
-    def get(self, evidence_id: str) -> bytes:
-        return self.store.get(evidence_id)
+    def get(
+        self,
+        evidence_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> bytes:
+        return self.store.get(evidence_id, scope=scope)
 
-    def stat(self, evidence_id: str) -> ArtifactRef:
-        return self.store.stat(evidence_id)
+    def stat(
+        self,
+        evidence_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> ArtifactRef:
+        return self.store.stat(evidence_id, scope=scope)
 
     def list(
         self,
@@ -107,8 +120,13 @@ class LocalEvidenceStore:
             task_id=task_id,
         )
 
-    def delete(self, evidence_id: str) -> bool:
-        deleted = self.store.delete(evidence_id)
+    def delete(
+        self,
+        evidence_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> bool:
+        deleted = self.store.delete(evidence_id, scope=scope)
         if deleted:
             mark_stale = getattr(
                 self.state_object_catalog, "mark_derived_stale", None)
@@ -119,8 +137,13 @@ class LocalEvidenceStore:
                     pass
         return deleted
 
-    def lineage(self, evidence_id: str) -> tuple[ArtifactRef, ...]:
-        return self.store.lineage(evidence_id)
+    def lineage(
+        self,
+        evidence_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> tuple[ArtifactRef, ...]:
+        return self.store.lineage(evidence_id, scope=scope)
 
     def _register_evidence(self, ref: ArtifactRef) -> None:
         manifest = artifact_manifest(

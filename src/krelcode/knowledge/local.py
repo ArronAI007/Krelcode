@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Iterable, Optional, Sequence
 
 from krelcode.contracts.knowledge import (
+    KnowledgeAccessScope,
     KnowledgeAccessPolicy,
     KnowledgeChunk,
     KnowledgeDocument,
@@ -579,6 +580,7 @@ class LocalKnowledgeBase(KnowledgeServicePort):
             query=query.query,
             candidates=candidates,
             vectors_by_chunk_id=snapshot.vectors_by_chunk_id,
+            access_scope=KnowledgeAccessScope.from_query(query),
         )
         if semantic_issue:
             issues.append(semantic_issue)

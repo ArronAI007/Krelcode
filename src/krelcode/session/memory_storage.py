@@ -1014,6 +1014,19 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                     scopes=selected_scopes,
                     origins=raw_origins,
                     stability_layers=raw_layers,
+                    tenant_id=tenant_id,
+                    principal_id=(
+                        principal_id
+                        if principal_id and principal_id != "local"
+                        else ""
+                    ),
+                    organization_id=organization_id,
+                    project_id=(
+                        project_id
+                        if MemoryScope.SESSION not in selected_scopes
+                        else ""
+                    ),
+                    session_id=session_id,
                     limit=1_000_000,
                 ))
             except Exception:

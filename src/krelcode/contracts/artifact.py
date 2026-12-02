@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
 from .storage_lifecycle import StorageRetentionClass
+from .storage_scope import StorageAccessScope
 
 
 @dataclass(frozen=True)
@@ -302,9 +303,19 @@ class ArtifactStorePort(Protocol):
         metadata: Optional[Mapping[str, object]] = None,
     ) -> ArtifactRef: ...
 
-    def get(self, artifact_id: str) -> bytes: ...
+    def get(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> bytes: ...
 
-    def stat(self, artifact_id: str) -> ArtifactRef: ...
+    def stat(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> ArtifactRef: ...
 
     def list(
         self,
@@ -324,11 +335,22 @@ class ArtifactStorePort(Protocol):
         *,
         actor: str = "",
         evidence: Optional[Mapping[str, object]] = None,
+        scope: StorageAccessScope | None = None,
     ) -> ArtifactRef: ...
 
-    def delete(self, artifact_id: str) -> bool: ...
+    def delete(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> bool: ...
 
-    def lineage(self, artifact_id: str) -> tuple[ArtifactRef, ...]: ...
+    def lineage(
+        self,
+        artifact_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> tuple[ArtifactRef, ...]: ...
 
 
 __all__ = [

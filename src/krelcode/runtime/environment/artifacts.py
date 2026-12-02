@@ -116,6 +116,7 @@ class EnvironmentArtifactTransfer:
                         metadata={
                             "environment_id": instance.instance_id,
                             "environment_backend": instance.backend,
+                            "workspace_id": workspace_id,
                             "workspace_relative_path": relative,
                             "workspace_manifest": (
                                 relative == resolved.manifest_filename),
@@ -139,6 +140,7 @@ class EnvironmentArtifactTransfer:
                         metadata={
                             "environment_id": instance.instance_id,
                             "environment_backend": instance.backend,
+                            "workspace_id": workspace_id,
                             "workspace_relative_path": relative,
                             "workspace_area": area,
                             "workspace_manifest": (

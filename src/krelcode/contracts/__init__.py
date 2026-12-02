@@ -428,6 +428,7 @@ from .remote_task import (
 )
 from .knowledge import (
     KnowledgeAccessPolicy,
+    KnowledgeAccessScope,
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeEvidence,
@@ -437,6 +438,8 @@ from .knowledge import (
     KnowledgeRetrieverPort,
     KnowledgeScope,
     KnowledgeSearchResult,
+    KnowledgeSemanticIndexPort,
+    KnowledgeSemanticMatch,
     KnowledgeServicePort,
     KnowledgeSourceKind,
     KnowledgeSourcePort,
@@ -590,6 +593,11 @@ from .storage_lifecycle import (
     StorageRetentionClass,
     StorageScope,
     StorageTemperature,
+)
+from .storage_scope import (
+    StorageAccessScope,
+    StorageScopeError,
+    require_enterprise_access_scope,
 )
 from .task_lifecycle import (
     EventLogIntegrityResult,
@@ -893,6 +901,7 @@ __all__ = [
     "InputKind",
     "InputRequirement",
     "KnowledgeAccessPolicy",
+    "KnowledgeAccessScope",
     "KnowledgeChunk",
     "KnowledgeDocument",
     "KnowledgeEvidence",
@@ -902,6 +911,8 @@ __all__ = [
     "KnowledgeRetrieverPort",
     "KnowledgeScope",
     "KnowledgeSearchResult",
+    "KnowledgeSemanticIndexPort",
+    "KnowledgeSemanticMatch",
     "KnowledgeServicePort",
     "KnowledgeSourceKind",
     "KnowledgeSourcePort",
@@ -1247,7 +1258,10 @@ __all__ = [
     "StorageLifecycleStatus",
     "StorageObjectKind",
     "StorageRetentionClass",
+    "StorageAccessScope",
     "StorageScope",
+    "StorageScopeError",
+    "require_enterprise_access_scope",
     "StorageTemperature",
     "workspace_view_digest",
     "WorkspaceVersion",

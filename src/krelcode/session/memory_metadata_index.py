@@ -349,6 +349,10 @@ class LocalMemoryMetadataIndex:
                     ON memories(stability_layer, updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_memories_origin
                     ON memories(origin, updated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_memories_tenant_updated
+                    ON memories(tenant_id, updated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_memories_principal_updated
+                    ON memories(principal_id, updated_at DESC);
             """)
 
     @contextmanager

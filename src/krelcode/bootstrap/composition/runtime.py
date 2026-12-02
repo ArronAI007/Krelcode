@@ -127,11 +127,13 @@ async def build_loop(
         enterprise_policy=enterprise_policy,
     )
     workspace_root = foundation.workspace_root
+    policy = foundation.enterprise_policy
     artifact_store = LocalArtifactStore(
-        workspace_root / ".krelcode" / "artifacts")
+        workspace_root / ".krelcode" / "artifacts",
+        require_scope=policy.enabled,
+    )
     workspace_store = LocalWorkspaceStore(
         workspace_root / ".krelcode" / "workspace")
-    policy = foundation.enterprise_policy
     bus = foundation.bus
     llm = foundation.llm
     redactor = foundation.redactor

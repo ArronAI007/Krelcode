@@ -20,6 +20,7 @@ from ...contracts.workspace_storage import (
     WorkspaceView,
     workspace_view_digest,
 )
+from ...contracts.storage_scope import StorageAccessScope
 
 
 class WorkspaceMaterializationError(RuntimeError):
@@ -93,6 +94,10 @@ class LocalWorkspaceViewResolver:
             },
             metadata={
                 "workspace_status": str(getattr(workspace, "status", "")),
+                "tenant_id": str(getattr(workspace, "tenant_id", "")),
+                "principal_id": str(
+                    getattr(workspace, "owner_principal_id", "")),
+                "project_id": str(getattr(workspace, "project_id", "")),
             },
         )
 
@@ -128,6 +133,7 @@ class LocalWorkspaceMaterializer:
         started = time.perf_counter()
         target = Path(destination)
         target.mkdir(parents=True, exist_ok=True)
+        read_scope = _workspace_cache_scope(view)
         layers = [
             item for item in (
                 view.base_layer,
@@ -146,6 +152,7 @@ class LocalWorkspaceMaterializer:
                     layer,
                     target,
                     cache=cache or self.shared_cache,
+                    scope=read_scope,
                 )
             except Exception as exc:
                 self._metrics["hydration_failure_count"] += 1
@@ -189,6 +196,7 @@ class LocalWorkspaceMaterializer:
         target: Path,
         *,
         cache: object | None,
+        scope: StorageAccessScope | None,
     ) -> tuple[int, int]:
         if layer.uri.startswith("object://"):
             key = layer.uri.removeprefix("object://")
@@ -199,6 +207,7 @@ class LocalWorkspaceMaterializer:
                 layer=layer,
                 reader=self.object_store,
                 backend_name="Object storage adapter",
+                scope=scope,
             )
             _merge_bytes(data, target, layer)
             return len(data), 1 if hit else 0
@@ -211,6 +220,7 @@ class LocalWorkspaceMaterializer:
                 layer=layer,
                 reader=self.shared_filesystem,
                 backend_name="Shared filesystem adapter",
+                scope=scope,
             )
             _merge_bytes(data, target, layer)
             return len(data), 1 if hit else 0
@@ -251,11 +261,12 @@ class LocalWorkspaceMaterializer:
         layer: WorkspaceLayerRef,
         reader: object | None,
         backend_name: str,
+        scope: StorageAccessScope | None,
     ) -> tuple[bytes, bool]:
         if cache is not None and digest:
             get_by_digest = getattr(cache, "get_by_digest", None)
             if callable(get_by_digest):
-                entry = get_by_digest(digest)
+                entry = get_by_digest(digest, scope=scope)
                 if entry is not None:
                     data = Path(entry.path).read_bytes()
                     self._verify_bytes_digest(data, digest, key)
@@ -324,6 +335,44 @@ class LocalWorkspaceMaterializer:
 
     def metrics(self) -> dict[str, float]:
         return dict(self._metrics)
+
+
+def _workspace_cache_scope(view: WorkspaceView) -> StorageAccessScope:
+    layers = (
+        view.base_layer,
+        *view.shared_layers,
+        view.writable_layer,
+    )
+    layer_metadata = tuple(
+        dict(item.metadata)
+        for item in layers
+        if item is not None
+    )
+    tenant_id = str(
+        view.metadata.get("tenant_id")
+        or next((
+            item.get("tenant_id")
+            for item in layer_metadata
+            if item.get("tenant_id")
+        ), "")
+        or ""
+    )
+    project_id = str(
+        view.metadata.get("project_id")
+        or next((
+            item.get("project_id")
+            for item in layer_metadata
+            if item.get("project_id")
+        ), "")
+        or ""
+    )
+    strict = bool(view.metadata.get("strict_storage_scope", False))
+    return StorageAccessScope(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        strict=strict,
+        required_fields=("tenant_id", "project_id") if strict else (),
+    )
 
 
 def _layer(value: object) -> WorkspaceLayerRef | None:

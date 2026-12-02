@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ...contracts.catalog import MetadataVisibility, PolicyRef
+from ...contracts.storage_scope import StorageAccessScope, StorageScopeError
 from ...contracts.state_objects import (
     RebuildCostClass,
     StateConsistencyClass,
@@ -38,6 +39,7 @@ class LocalWorkspaceSharedCache:
         metrics_store: object | None = None,
         lifecycle_registry: object | None = None,
         state_object_catalog: object | None = None,
+        require_scope: bool = False,
     ) -> None:
         self.root = Path(root)
         self.blobs = self.root / "blobs"
@@ -53,6 +55,7 @@ class LocalWorkspaceSharedCache:
         self.metrics_store = metrics_store
         self.lifecycle_registry = lifecycle_registry
         self.state_object_catalog = state_object_catalog
+        self.require_scope = bool(require_scope)
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.entries.mkdir(parents=True, exist_ok=True)
 
@@ -153,7 +156,18 @@ class LocalWorkspaceSharedCache:
     def get(
         self,
         cache_key: str,
+        *,
+        scope: StorageAccessScope | None = None,
     ) -> SharedCacheEntry | None:
+        if self.require_scope and (
+            scope is None
+            or not scope.tenant_id
+            or not scope.project_id
+        ):
+            raise StorageScopeError(
+                "企业 Shared Cache 读取缺少 tenant/project 作用域")
+        if scope is not None:
+            scope.validate()
         path = self.entries / f"{_safe_key(cache_key)}.json"
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -165,6 +179,10 @@ class LocalWorkspaceSharedCache:
             raise SharedWorkspaceCacheError(
                 f"Shared Cache 读取失败: {exc}") from exc
         if not isinstance(raw, Mapping):
+            return None
+        if scope is not None and not _scope_allows_entry(raw, scope):
+            with self._lock:
+                self._misses += 1
             return None
         metadata = raw.get("metadata")
         blob = Path(str(raw.get("path") or ""))
@@ -220,7 +238,21 @@ class LocalWorkspaceSharedCache:
         self._record_catalog_access(entry)
         return entry
 
-    def get_by_digest(self, digest: str) -> SharedCacheEntry | None:
+    def get_by_digest(
+        self,
+        digest: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> SharedCacheEntry | None:
+        if self.require_scope and (
+            scope is None
+            or not scope.tenant_id
+            or not scope.project_id
+        ):
+            raise StorageScopeError(
+                "企业 Shared Cache 读取缺少 tenant/project 作用域")
+        if scope is not None:
+            scope.validate()
         wanted = str(digest or "")
         if not wanted or not self.entries.is_dir():
             return None
@@ -231,8 +263,13 @@ class LocalWorkspaceSharedCache:
                 continue
             if isinstance(raw, Mapping) and str(
                 raw.get("digest") or ""
-            ) == wanted:
-                return self.get(str(raw.get("cache_key") or ""))
+            ) == wanted and (
+                scope is None or _scope_allows_entry(raw, scope)
+            ):
+                return self.get(
+                    str(raw.get("cache_key") or ""),
+                    scope=scope,
+                )
         with self._lock:
             self._misses += 1
         return None
@@ -243,8 +280,9 @@ class LocalWorkspaceSharedCache:
         digest: str,
         loader: object,
         metadata: Mapping[str, object] | None = None,
+        scope: StorageAccessScope | None = None,
     ) -> SharedCacheEntry:
-        cached = self.get_by_digest(digest)
+        cached = self.get_by_digest(digest, scope=scope)
         if cached is not None:
             return cached
         if not callable(loader):
@@ -647,6 +685,25 @@ def _safe_key(value: str) -> str:
     ):
         raise SharedWorkspaceCacheError("非法 Shared Cache Key")
     return text
+
+
+def _scope_allows_entry(
+    entry: Mapping[str, object],
+    scope: StorageAccessScope,
+) -> bool:
+    metadata = entry.get("metadata")
+    values = metadata if isinstance(metadata, Mapping) else {}
+    return scope.allows({
+        "tenant_id": entry.get("tenant_id", ""),
+        "organization_id": values.get("organization_id", ""),
+        "project_id": entry.get("project_id", ""),
+        "principal_id": values.get("principal_id", ""),
+        "workspace_id": values.get("workspace_id", ""),
+        "agent_id": values.get("agent_id", ""),
+        "session_id": values.get("session_id", ""),
+        "task_id": values.get("task_id", ""),
+        "execution_id": values.get("execution_id", ""),
+    })
 
 
 __all__ = [

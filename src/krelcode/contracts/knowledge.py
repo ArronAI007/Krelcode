@@ -346,6 +346,62 @@ class KnowledgeQuery:
 
 
 @dataclass(frozen=True)
+class KnowledgeAccessScope:
+    """Caller identity that must be applied before semantic scoring."""
+
+    principal_id: str = "local"
+    tenant_id: str = ""
+    organization_id: str = ""
+    project_id: str = ""
+    session_id: str = ""
+    task_id: str = ""
+
+    def __post_init__(self) -> None:
+        for name in (
+            "principal_id", "tenant_id", "organization_id",
+            "project_id", "session_id", "task_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        if not self.principal_id:
+            raise ValueError("KnowledgeAccessScope.principal_id 不能为空")
+
+    @classmethod
+    def from_query(cls, query: "KnowledgeQuery") -> "KnowledgeAccessScope":
+        return cls(
+            principal_id=query.principal,
+            tenant_id=query.tenant_id,
+            organization_id=query.organization_id,
+            project_id=query.project_id,
+            session_id=query.session_id,
+            task_id=query.task_id,
+        )
+
+    def allows_document(self, document: "KnowledgeDocument") -> bool:
+        allowed, _reason = document.access.allows(
+            self.principal_id, document.tags)
+        if not allowed:
+            return False
+        asset = document.asset
+        if asset is None:
+            return True
+        allowed, _reason = asset.allows_identity(
+            principal_id=self.principal_id,
+            tenant_id=self.tenant_id,
+            organization_id=self.organization_id,
+            project_id=self.project_id,
+            session_id=self.session_id,
+            task_id=self.task_id,
+            require_scope_context=any((
+                self.principal_id, self.tenant_id,
+                self.organization_id, self.project_id,
+                self.session_id, self.task_id,
+            )),
+        )
+        return allowed
+
+
+@dataclass(frozen=True)
 class KnowledgeHit:
     document: KnowledgeDocument
     chunk: KnowledgeChunk
@@ -649,6 +705,30 @@ class SemanticEmbeddingPort(Protocol):
     ) -> tuple[tuple[float, ...], ...]: ...
 
 
+@dataclass(frozen=True)
+class KnowledgeSemanticMatch:
+    chunk_id: str
+    score: float
+
+
+class KnowledgeSemanticIndexPort(Protocol):
+    """Filter-aware ANN/vector boundary.
+
+    Implementations must apply ``access_scope`` before candidate generation,
+    or select candidates from a pre-existing tenant/ACL namespace partition.
+    Post-filtering an unrestricted ANN candidate set does not satisfy this
+    contract.
+    """
+
+    def search(
+        self,
+        query_vector: Sequence[float],
+        *,
+        access_scope: KnowledgeAccessScope,
+        limit: int = 10,
+    ) -> tuple[KnowledgeSemanticMatch, ...]: ...
+
+
 class KnowledgeServicePort(KnowledgeRetrieverPort, Protocol):
     @property
     def source_names(self) -> tuple[str, ...]: ...
@@ -815,6 +895,7 @@ def _knowledge_state_scope(scope: KnowledgeScope | str) -> StateScope:
 
 __all__ = [
     "KnowledgeAccessPolicy",
+    "KnowledgeAccessScope",
     "KnowledgeChunk",
     "KnowledgeDocument",
     "KnowledgeEvidence",
@@ -826,6 +907,8 @@ __all__ = [
     "KnowledgeRetrieverPort",
     "KnowledgeScope",
     "KnowledgeSearchResult",
+    "KnowledgeSemanticIndexPort",
+    "KnowledgeSemanticMatch",
     "SemanticEmbeddingPort",
     "KnowledgeServicePort",
     "KnowledgeSourceKind",

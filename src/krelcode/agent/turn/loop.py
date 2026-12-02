@@ -26,7 +26,11 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
-from krelcode.contracts import AcceptanceEvaluatorPort, KnowledgeServicePort
+from krelcode.contracts import (
+    AcceptanceEvaluatorPort,
+    KnowledgeServicePort,
+    StorageAccessScope,
+)
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.contracts.external_event import ExternalEventPort
 from krelcode.contracts.application import ApplicationRequest, ApplicationRequestFactory
@@ -569,6 +573,23 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self,
         text: str,
     ) -> Optional[AcceptanceResult]:
+        grant = self.tool_context.runtime.capability_grant
+        principal = self.tool_context.principal
+        enterprise_policy = getattr(self, "enterprise_policy", None)
+        artifact_scope = StorageAccessScope(
+            tenant_id=str(getattr(grant, "tenant_id", "") or ""),
+            principal_id=str(
+                getattr(principal, "subject", "") or "local"),
+            project_id=str(self.tool_context.workspace_root.resolve()),
+            workspace_id=str(self.tool_context.runtime.workspace_id or ""),
+            agent_id=str(
+                getattr(grant, "metadata", {}).get("agent_id", "")
+                if grant is not None else ""),
+            session_id=str(self.tool_context.runtime.session_id or ""),
+            task_id=str(getattr(grant, "task_id", "") or ""),
+            execution_id=str(self.tool_context.runtime.turn_id or ""),
+            strict=bool(getattr(enterprise_policy, "enabled", False)),
+        )
         return await evaluate_contract_acceptance(
             contract=self.agent_contract,
             request=self.application_request,
@@ -581,6 +602,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             turn_id=self._current_turn_id,
             verification_ports=self.verification_ports,
             plan_control=self._turn_tool_context.plan_control,
+            artifact_scope=artifact_scope,
         )
 
     def _select_turn_reminders(self) -> ReminderSelection:

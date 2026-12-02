@@ -11,8 +11,13 @@ from typing import Iterable, Mapping, Optional
 
 from ...contracts.acceptance import AcceptanceEvidence, AcceptanceResult
 from ...contracts.agent import AgentContract, DeliverableKind
-from ...contracts.artifact import ArtifactStatus, ArtifactStorePort
+from ...contracts.artifact import (
+    ArtifactProvenance,
+    ArtifactStatus,
+    ArtifactStorePort,
+)
 from ...contracts.runtime import ArtifactIdentity
+from ...contracts.storage_scope import StorageAccessScope
 from ...core.messages import Message
 from ...tools.schema import validate_tool_arguments
 
@@ -161,6 +166,7 @@ def deliverable_evidence_from_contract(
     *,
     artifact_store: Optional[ArtifactStorePort] = None,
     workspace_version: Optional[Mapping[str, object]] = None,
+    scope: StorageAccessScope | None = None,
 ) -> tuple[AcceptanceEvidence, ...]:
     """Resolve every declared deliverable against real workspace/artifact state."""
     evidence: list[AcceptanceEvidence] = []
@@ -190,7 +196,8 @@ def deliverable_evidence_from_contract(
                     requirement.id, "artifact store 未配置"))
                 continue
             try:
-                ref = artifact_store.stat(requirement.artifact_id)
+                ref = artifact_store.stat(
+                    requirement.artifact_id, scope=scope)
             except Exception as exc:
                 evidence.append(_failed_deliverable(
                     requirement.id,
@@ -231,9 +238,26 @@ def deliverable_evidence_from_contract(
                         media_type=requirement.media_type or "application/json",
                         name=f"{requirement.id}.json",
                         status=ArtifactStatus.READY,
+                        tenant_id=scope.tenant_id if scope is not None else "",
+                        principal_id=(
+                            scope.principal_id if scope is not None else ""),
+                        project_id=(
+                            scope.project_id if scope is not None else ""),
+                        task_id=scope.task_id if scope is not None else "",
+                        session_id=scope.session_id if scope is not None else "",
+                        provenance=ArtifactProvenance(
+                            agent_id=(
+                                scope.agent_id if scope is not None else ""),
+                        ),
                         metadata={
                             "deliverable_id": requirement.id,
                             "contract_id": contract.contract_id,
+                            "workspace_id": (
+                                scope.workspace_id
+                                if scope is not None else ""),
+                            "execution_id": (
+                                scope.execution_id
+                                if scope is not None else ""),
                         },
                     )
                     artifact = ArtifactIdentity(
@@ -326,9 +350,24 @@ def deliverable_evidence_from_contract(
                         or "application/octet-stream"),
                     name=requirement.path,
                     status=ArtifactStatus.READY,
+                    tenant_id=scope.tenant_id if scope is not None else "",
+                    principal_id=(
+                        scope.principal_id if scope is not None else ""),
+                    project_id=(
+                        scope.project_id if scope is not None else ""),
+                    task_id=scope.task_id if scope is not None else "",
+                    session_id=scope.session_id if scope is not None else "",
+                    provenance=ArtifactProvenance(
+                        agent_id=scope.agent_id if scope is not None else "",
+                    ),
                     metadata={
                         "deliverable_id": requirement.id,
                         "contract_id": contract.contract_id,
+                        "workspace_id": (
+                            scope.workspace_id
+                            if scope is not None else ""),
+                        "execution_id": (
+                            scope.execution_id if scope is not None else ""),
                     },
                 )
                 artifact = ArtifactIdentity(

@@ -30,6 +30,7 @@ from ..contracts.catalog import (
     CatalogQuery,
     PolicyRef,
 )
+from ..contracts.storage_scope import StorageAccessScope, StorageScopeError
 from .catalog_invalidation import LocalCatalogInvalidationStore
 from .catalog_lineage import LocalCatalogLineageStore
 from .catalog_query import query_catalog
@@ -46,6 +47,7 @@ class LocalStateObjectCatalog:
         *,
         lineage_store: object | None = None,
         invalidation_store: object | None = None,
+        require_scope: bool = False,
     ) -> None:
         self.path = Path(path)
         self.lineage_store = lineage_store or LocalCatalogLineageStore(
@@ -55,6 +57,7 @@ class LocalStateObjectCatalog:
             or LocalCatalogInvalidationStore(
                 self.path.with_name("invalidations.jsonl"))
         )
+        self.require_scope = bool(require_scope)
         self._lock = threading.RLock()
         self._objects: dict[str, StateObjectManifest] = {}
         self._capabilities: dict[str, StorageCapabilities] = {}
@@ -116,9 +119,38 @@ class LocalStateObjectCatalog:
             )
             return manifest
 
-    def get(self, object_id: str) -> StateObjectManifest | None:
+    def get(
+        self,
+        object_id: str,
+        *,
+        scope: StorageAccessScope | None = None,
+    ) -> StateObjectManifest | None:
+        if self.require_scope and (
+            scope is None
+            or not scope.tenant_id
+            or not scope.workspace_id
+        ):
+            raise StorageScopeError(
+                "企业 Catalog 精确读取缺少 tenant/workspace 作用域")
+        if scope is not None:
+            scope.validate()
         with self._lock:
-            return self._objects.get(str(object_id or ""))
+            current = self._objects.get(str(object_id or ""))
+        if current is None or scope is None:
+            return current
+        visible = query_catalog((current,), CatalogQuery(
+            object_ids=(current.object_id,),
+            tenant_id=scope.tenant_id,
+            organization_id=scope.organization_id,
+            principal_id=scope.principal_id,
+            project_id=scope.project_id,
+            workspace_id=scope.workspace_id,
+            agent_id=scope.agent_id,
+            task_id=scope.task_id,
+            execution_id=scope.execution_id,
+            limit=1,
+        ))
+        return visible[0] if visible else None
 
     def query(self, query: CatalogQuery) -> tuple[StateObjectManifest, ...]:
         with self._lock:

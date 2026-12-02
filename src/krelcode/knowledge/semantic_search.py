@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Mapping, Sequence
 
 from ..contracts.knowledge import (
+    KnowledgeAccessScope,
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeIndexState,
@@ -67,8 +68,16 @@ def semantic_scores(
     query: str,
     candidates: Sequence[KnowledgeCandidate],
     vectors_by_chunk_id: Mapping[str, tuple[float, ...]],
+    access_scope: KnowledgeAccessScope | None = None,
 ) -> tuple[dict[str, float], str]:
     if model is None or not candidates:
+        return {}, ""
+    visible_candidates = tuple(
+        candidate for candidate in candidates
+        if access_scope is None
+        or access_scope.allows_document(candidate.document)
+    )
+    if not visible_candidates:
         return {}, ""
     try:
         embedded = model.embed_texts((query,))
@@ -80,7 +89,7 @@ def semantic_scores(
     if not query_vector:
         return {}, "embedding-query:invalid-vector"
     scores: dict[str, float] = {}
-    for candidate in candidates:
+    for candidate in visible_candidates:
         vector = vectors_by_chunk_id.get(candidate.chunk.chunk_id)
         if not vector or len(vector) != len(query_vector):
             continue

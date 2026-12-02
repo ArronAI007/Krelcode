@@ -14,6 +14,7 @@ from krelcode.contracts.acceptance import (
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.artifact import ArtifactStorePort
+from krelcode.contracts.storage_scope import StorageAccessScope
 from krelcode.contracts.governance import (
     AuditCorrelation,
     ControlPlanePort,
@@ -145,6 +146,7 @@ async def evaluate_contract_acceptance(
         Mapping[VerificationLevel | str, VerifierPort]
     ] = None,
     plan_control: Optional[PlanControl] = None,
+    artifact_scope: Optional[StorageAccessScope] = None,
 ) -> Optional[AcceptanceResult]:
     if request is None or evaluator is None:
         return None
@@ -160,6 +162,7 @@ async def evaluate_contract_acceptance(
             final_response,
             artifact_store=artifact_store,
             workspace_version=workspace_version,
+            scope=artifact_scope,
         ))
     result = evaluator.evaluate(
         request,

@@ -46,6 +46,7 @@ from ..core.events import (
 )
 from ..core.events import EventBus
 from ..core.redact import SecretRedactor
+from ..contracts.storage_scope import StorageAccessScope, StorageScopeError
 
 
 AUDIT_SCHEMA = 1
@@ -230,6 +231,7 @@ class ComplianceAuditor:
         path: Path,
         *,
         organization: str = "",
+        tenant_id: str = "",
         principal: str = "",
         session_id: str = "",
         policy_version: str = "",
@@ -242,6 +244,7 @@ class ComplianceAuditor:
     ) -> None:
         self.path = Path(path)
         self.organization = str(organization)
+        self.tenant_id = str(tenant_id or organization)
         self.principal = str(principal)
         self.session_id = str(session_id)
         self.policy_version = str(policy_version)
@@ -267,6 +270,7 @@ class ComplianceAuditor:
         *,
         workspace: Path,
         organization: str = "",
+        tenant_id: str = "",
         principal: str = "",
         session_id: str = "",
         policy_version: str = "",
@@ -288,6 +292,7 @@ class ComplianceAuditor:
         return cls(
             config.path,
             organization=organization,
+            tenant_id=tenant_id or organization,
             principal=principal,
             session_id=session_id,
             policy_version=policy_version,
@@ -368,6 +373,7 @@ class ComplianceAuditor:
             "event_id": uuid.uuid4().hex,
             "ts": time.time() if timestamp is None else float(timestamp),
             "org": self.organization,
+            "tenant_id": self.tenant_id,
             "policy_version": self.policy_version,
             "principal": self.principal,
             "session_id": self.session_id,
@@ -445,6 +451,40 @@ class ComplianceAuditor:
         except OSError as exc:
             raise AuditError(f"审计导出失败: {destination}: {exc}") from exc
         return destination
+
+    def query(
+        self,
+        *,
+        scope: StorageAccessScope | None = None,
+        limit: int = 1_000,
+    ) -> tuple[Dict[str, Any], ...]:
+        """Return only audit records visible in the caller's scope."""
+        if scope is None:
+            if self.required:
+                raise StorageScopeError(
+                    "必须为企业审计查询提供 StorageAccessScope")
+        else:
+            scope.validate()
+        verification = verify_audit_file(self.path, hmac_key=self.hmac_key)
+        if not verification.valid:
+            raise AuditError(
+                f"审计日志完整性校验失败: {verification.first_error}")
+        records: list[Dict[str, Any]] = []
+        with self.path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                raw = json.loads(line)
+                if not isinstance(raw, dict):
+                    continue
+                if scope is not None and not scope.allows({
+                    "tenant_id": raw.get("tenant_id") or raw.get("org", ""),
+                    "principal_id": raw.get("principal", ""),
+                    "session_id": raw.get("session_id", ""),
+                }):
+                    continue
+                records.append(raw)
+        return tuple(records[-max(1, int(limit)):])
 
 
 def _event_audit_record(

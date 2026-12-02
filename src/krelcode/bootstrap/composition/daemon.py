@@ -115,6 +115,7 @@ from ...contracts.storage_lifecycle import (
     StorageLifecycleAction,
     StorageObjectKind,
 )
+from ...contracts.storage_scope import StorageAccessScope
 from ...session.memory_retrieval import ProjectSemanticGraphMemoryAdapter
 from ...storage.wake_store import LocalWakeInbox
 from ...runtime.environment.events import (
@@ -432,6 +433,7 @@ async def build_daemon_agent_runtime(
         metrics_store=workspace_fencing_metrics_store,
         lifecycle_metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
+        require_scope=enterprise_policy.enabled,
     )
     tier_manager = getattr(task_runtime, "state_tier_manager", None)
     if tier_manager is not None:
@@ -469,6 +471,7 @@ async def build_daemon_agent_runtime(
             / ".krelcode" / "evidence",
             lifecycle_registry=storage_lifecycle_registry,
             lifecycle_metrics_store=storage_lifecycle_metrics_store,
+            require_scope=enterprise_policy.enabled,
         ),
         credential_broker=credential_broker,
         egress_proxy=egress_proxy,
@@ -566,7 +569,8 @@ async def build_daemon_agent_runtime(
     )
     state_object_catalog = LocalStateObjectCatalog(
         loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "catalog.json"
+        / ".krelcode" / "state-objects" / "catalog.json",
+        require_scope=enterprise_policy.enabled,
     )
     agent_runtime.cost_ledger = LocalCostLedger(
         loop.tool_context.workspace_root
@@ -781,6 +785,7 @@ async def build_daemon_agent_runtime(
         metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
         state_object_catalog=state_object_catalog,
+        require_scope=enterprise_policy.enabled,
     )
     agent_runtime.shared_workspace_cache.register_catalog_entries()
     if workspace_provisioner is not None:
@@ -891,10 +896,21 @@ async def build_daemon_agent_runtime(
         object_id = str(getattr(record, "object_id", "") or "")
         if not object_id:
             return False
+        record_scope = getattr(record, "scope", None)
+        scope = StorageAccessScope(
+            tenant_id=str(getattr(record_scope, "tenant_id", "") or ""),
+            principal_id=str(
+                getattr(record_scope, "principal_id", "") or ""),
+            project_id=str(getattr(record_scope, "project_id", "") or ""),
+            workspace_id=str(getattr(record_scope, "project_id", "") or ""),
+            session_id=str(getattr(record_scope, "session_id", "") or ""),
+            task_id=str(getattr(record_scope, "task_id", "") or ""),
+            strict=enterprise_policy.enabled,
+        )
         if action is StorageLifecycleAction.DELETE:
-            return artifact_store.delete(object_id)
+            return artifact_store.delete(object_id, scope=scope)
         if action is StorageLifecycleAction.ARCHIVE_COLD:
-            artifact_store.transition(object_id, "archived")
+            artifact_store.transition(object_id, "archived", scope=scope)
             return True
         return True
 
