@@ -25,6 +25,10 @@ _METRIC_NAMES = {
         "gen_ai.client.token.usage", "token", 1.0),
     "krelcode.gateway.output_tokens": (
         "gen_ai.client.token.usage", "token", 1.0),
+    "krelcode.gateway.tpot": (
+        "krelcode.gateway.tpot", "ms", 1.0),
+    "krelcode.gateway.output_tokens_per_second": (
+        "krelcode.gateway.output_tokens_per_second", "token/s", 1.0),
 }
 
 _LABEL_NAMES = {

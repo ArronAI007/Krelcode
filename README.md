@@ -535,6 +535,13 @@ TOOL / GUARDRAIL / COMPACTION / HITL / INTERRUPT`。语义 Trace 按真实调用
 审批等待不计入 TOOL 的实际执行窗口。Web **Semantic Trace** 页签和
 `GET /api/v1/runs/{run_id}/trace` 使用同一规范结构。
 
+Web **Execution Health** 页签和 `GET /api/v1/runs/{run_id}/health` 在语义 Trace 上生成
+只读诊断：分别展示首次失败与最终运行/业务结果，区分模型 TTFT、用户可见首输出、
+TPOT 与输出吞吐，并按 Run、Agent、Session 汇总 Token 和成本。浏览器通过单独的
+`visible-output.jsonl` 记录已实际渲染的首个进度和实质输出；该文件不属于主 Event
+Journal，也不改变 Agent 执行。Token/成本仍以 Gateway Attempt 和 Task 成本账本为权威，
+报告中的未知 Usage 不会被当成零。
+
 生产业务系统、工单、CI、事故和人工反馈可通过 Web UI API 写回：
 
 ```text

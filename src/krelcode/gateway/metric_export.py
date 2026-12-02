@@ -13,6 +13,7 @@ from ..contracts.gateway import (
 )
 from ..contracts.observability_metrics import (
     DEFAULT_LATENCY_BUCKETS_MS,
+    DEFAULT_OUTPUT_RATE_BUCKETS,
     HistogramSnapshot,
     MetricExporterPort,
     MetricObservation,
@@ -54,10 +55,14 @@ class GatewayMetricTelemetry:
         exporter: Optional[MetricExporterPort] = None,
         *,
         latency_buckets_ms: tuple[float, ...] = DEFAULT_LATENCY_BUCKETS_MS,
+        output_rate_buckets: tuple[
+            float, ...] = DEFAULT_OUTPUT_RATE_BUCKETS,
     ) -> None:
         self.exporter = exporter
         self.latency_buckets_ms = tuple(sorted(
             float(item) for item in latency_buckets_ms))
+        self.output_rate_buckets = tuple(sorted(
+            float(item) for item in output_rate_buckets))
         self._lock = threading.RLock()
         self._histograms: dict[
             tuple[str, tuple[tuple[str, str], ...]], _Histogram
@@ -77,6 +82,19 @@ class GatewayMetricTelemetry:
         if attempt.ttft_ms is not None:
             self.histogram(
                 "krelcode.gateway.ttft", attempt.ttft_ms, labels)
+        generation = _generation_performance(attempt)
+        if generation is not None:
+            tpot_ms, tokens_per_second = generation
+            if tpot_ms is not None:
+                self.histogram(
+                    "krelcode.gateway.tpot", tpot_ms, labels)
+            if tokens_per_second is not None:
+                self.histogram(
+                    "krelcode.gateway.output_tokens_per_second",
+                    tokens_per_second,
+                    labels,
+                    buckets=self.output_rate_buckets,
+                )
         if attempt_usage_known(attempt):
             self.counter(
                 "krelcode.gateway.input_tokens",
@@ -159,6 +177,8 @@ class GatewayMetricTelemetry:
         name: str,
         value: float,
         labels: Mapping[str, str],
+        *,
+        buckets: tuple[float, ...] | None = None,
     ) -> None:
         if value < 0:
             return
@@ -166,18 +186,20 @@ class GatewayMetricTelemetry:
             name=name,
             value=float(value),
             labels=labels,
-            buckets=self.latency_buckets_ms,
+            buckets=buckets or self.latency_buckets_ms,
         )
         self._export(observation)
         key = (name, tuple(sorted(dict(labels).items())))
         with self._lock:
             histogram = self._histograms.setdefault(
-                key, _Histogram(self.latency_buckets_ms))
+                key, _Histogram(buckets or self.latency_buckets_ms))
             histogram.observe(value)
             route = str(dict(labels).get("route_id") or "")
             if route:
                 route_histogram = self._route_histograms.setdefault(
-                    (name, route), _Histogram(self.latency_buckets_ms))
+                    (name, route),
+                    _Histogram(buckets or self.latency_buckets_ms),
+                )
                 route_histogram.observe(value)
 
     def histogram_snapshot(
@@ -263,6 +285,29 @@ def attempt_usage_known(attempt: GatewayAttemptMetrics) -> bool:
         and settlement not in {"unknown", "unknown_hold"}
         and not attempt.unknown_hold
     )
+
+
+def _generation_performance(
+    attempt: GatewayAttemptMetrics,
+) -> tuple[float | None, float | None] | None:
+    if not attempt_usage_known(attempt):
+        return None
+    first_token_at = float(attempt.first_token_at or 0.0)
+    finished_at = float(
+        attempt.normal_finished_at or attempt.finished_at or 0.0)
+    if (
+        first_token_at <= 0
+        or finished_at <= first_token_at
+        or attempt.output_tokens <= 0
+    ):
+        return None
+    generation_ms = (finished_at - first_token_at) * 1000.0
+    tpot_ms = (
+        generation_ms / (attempt.output_tokens - 1)
+        if attempt.output_tokens > 1 else None
+    )
+    tokens_per_second = attempt.output_tokens / (generation_ms / 1000.0)
+    return tpot_ms, tokens_per_second
 
 
 def route_id(provider: str, model: str, endpoint_id: str) -> str:

@@ -52,6 +52,7 @@
 
       <nav class="tabs">
         <button class="tab" data-tab="trace">Semantic Trace</button>
+        <button class="tab" data-tab="health">Execution Health</button>
         <button class="tab active" data-tab="timeline">Live Timeline</button>
         <button class="tab" data-tab="channel">Channel</button>
         <button class="tab" data-tab="context">Context</button>
@@ -63,6 +64,33 @@
         <article class="card">
           <div class="card-title">Agent Execution Semantics</div>
           <div id="semantic-trace" class="semantic-trace empty">选择 Run 查看语义 Trace</div>
+        </article>
+      </section>
+
+      <section id="panel-health" class="panel">
+        <div class="two-column">
+          <article class="card">
+            <div class="card-title">Result & First Failure</div>
+            <div id="health-result" class="kv empty">等待执行健康数据</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Latency & Model Performance</div>
+            <div id="health-latency" class="kv empty">等待延迟数据</div>
+          </article>
+        </div>
+        <div class="two-column">
+          <article class="card">
+            <div class="card-title">Token / Cost Projection</div>
+            <div id="health-usage" class="kv empty">等待 Usage 数据</div>
+          </article>
+          <article class="card">
+            <div class="card-title">Coding Efficiency</div>
+            <div id="health-efficiency" class="kv empty">等待效率数据</div>
+          </article>
+        </div>
+        <article class="card">
+          <div class="card-title">Span Health</div>
+          <div id="health-kinds" class="mini-events empty">暂无语义 Span</div>
         </article>
       </section>
 

@@ -505,6 +505,9 @@ class EventProjector:
         return {
             "id": self._text(tool_call.id),
             "name": self._text(tool_call.name),
+            "arguments_captured": self.capture_policy.allows(
+                "tool_arguments"),
+            "arguments_present": bool(tool_call.arguments),
             "arguments": self._value(
                 tool_call.arguments, category="tool_arguments"),
         }

@@ -97,9 +97,13 @@ def test_llm_attempt_uses_gateway_identity_for_trace_span() -> None:
         outcome="completed",
         started_at=20.0,
         finished_at=21.0,
+        first_token_at=20.2,
+        normal_finished_at=21.0,
         total_duration_ms=1000.0,
         ttft_ms=120.0,
         usage_source="provider",
+        settlement_status="settled",
+        price_version="price-v1",
         step_id="step-1",
         source_timestamp=21.0,
         trace_id="f" * 32,
@@ -114,6 +118,9 @@ def test_llm_attempt_uses_gateway_identity_for_trace_span() -> None:
     assert envelope.traceparent.split("-")[1] == "f" * 32
     assert envelope.source_timestamp == 21.0
     assert envelope.payload["ttft_ms"] == 120.0
+    assert envelope.payload["first_token_at"] == 20.2
+    assert envelope.payload["normal_finished_at"] == 21.0
+    assert envelope.payload["price_version"] == "price-v1"
     restored = EventEnvelope.from_dict(envelope.to_dict())
     assert restored.attempt_id == envelope.attempt_id
     assert restored.source_timestamp == envelope.source_timestamp
@@ -236,6 +243,8 @@ def test_projection_applies_field_capture_before_payloads() -> None:
     assert started.payload["input_chars"] == len("private prompt")
     assert model.payload["message"]["content"] == ""
     assert tool.payload["tool_call"]["arguments"]["path"] == ""
+    assert tool.payload["tool_call"]["arguments_present"] is True
+    assert tool.payload["tool_call"]["arguments_captured"] is False
 
 
 def test_audit_maps_security_environment_and_trace_correlation(

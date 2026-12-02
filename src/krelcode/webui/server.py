@@ -158,6 +158,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if (
                 len(parts) == 5
                 and parts[:3] == ["api", "v1", "runs"]
+                and parts[4] == "health"
+            ):
+                self._send_json(
+                    self.dashboard.store.execution_health(parts[3]))
+                return
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "v1", "runs"]
                 and parts[4] == "application"
             ):
                 self._send_json(
@@ -240,10 +248,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._same_origin():
             self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
             return
+        parts = [part for part in parsed.path.split("/") if part]
+        visible_output = (
+            len(parts) == 5
+            and parts[:3] == ["api", "v1", "runs"]
+            and parts[4] == "visible-output"
+        )
         if parsed.path not in {
             "/api/v1/experiments/active",
             "/api/v1/outcomes",
-        }:
+        } and not visible_output:
             self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
             return
         try:
@@ -263,6 +277,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not isinstance(raw, Mapping):
             self._send_json(
                 {"error": "body must be an object"}, HTTPStatus.BAD_REQUEST)
+            return
+        if visible_output:
+            try:
+                observation = self.dashboard.store.record_visible_output(
+                    parts[3], raw)
+            except KeyError as exc:
+                self._send_json(
+                    {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            except (TypeError, ValueError) as exc:
+                self._send_json(
+                    {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except OSError as exc:
+                self._send_json(
+                    {"error": f"visibility_write_failed: {exc}"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+                return
+            self._send_json({"observation": observation})
             return
         if parsed.path == "/api/v1/outcomes":
             try:

@@ -111,6 +111,18 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         unit="ms",
         allowed_labels=_ATTEMPT_LABELS,
     ),
+    "krelcode.gateway.tpot": MetricDefinition(
+        "krelcode.gateway.tpot",
+        MetricKind.HISTOGRAM,
+        unit="ms",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
+    "krelcode.gateway.output_tokens_per_second": MetricDefinition(
+        "krelcode.gateway.output_tokens_per_second",
+        MetricKind.HISTOGRAM,
+        unit="token/s",
+        allowed_labels=_ATTEMPT_LABELS,
+    ),
     "krelcode.gateway.stream.duration": MetricDefinition(
         "krelcode.gateway.stream.duration",
         MetricKind.HISTOGRAM,
@@ -336,6 +348,11 @@ DEFAULT_LATENCY_BUCKETS_MS = (
     60_000.0, 120_000.0, 300_000.0,
 )
 
+DEFAULT_OUTPUT_RATE_BUCKETS = (
+    0.1, 0.25, 0.5, 1.0, 2.0, 5.0,
+    10.0, 20.0, 50.0, 100.0, 200.0,
+)
+
 
 class MetricValidationError(ValueError):
     """A metric name, value or label violates the bounded contract."""
@@ -463,6 +480,7 @@ def validate_metric_label_names(labels: Sequence[str]) -> None:
 
 __all__ = [
     "DEFAULT_LATENCY_BUCKETS_MS",
+    "DEFAULT_OUTPUT_RATE_BUCKETS",
     "HIGH_CARDINALITY_LABELS",
     "HistogramSnapshot",
     "METRIC_DEFINITIONS",

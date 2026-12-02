@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from krelcode.contracts.gateway import (
 )
 from krelcode.contracts.observability_metrics import (
     DEFAULT_LATENCY_BUCKETS_MS,
+    DEFAULT_OUTPUT_RATE_BUCKETS,
     HistogramSnapshot,
     MetricObservation,
     MetricValidationError,
@@ -123,6 +125,29 @@ def test_unknown_usage_is_not_exported_as_zero_tokens() -> None:
     route = metrics.routing_analytics().routes[0]
     assert route.p95_latency_ms == 1_000
     assert route.p99_latency_ms == 1_000
+
+
+def test_generation_performance_uses_token_timestamps() -> None:
+    exporter = InMemoryMetricExporter()
+    metrics = InMemoryGatewayMetrics(metric_exporter=exporter)
+    attempt = replace(
+        _attempt(
+            "generation",
+            usage_source="provider",
+            settlement_status="settled",
+            input_tokens=10,
+            duration_ms=1_000,
+        ),
+        first_token_at=1.2,
+        normal_finished_at=2.0,
+        output_tokens=5,
+    )
+
+    metrics.record_attempt(attempt)
+
+    assert exporter.histogram_values("krelcode.gateway.tpot") == (200.0,)
+    assert exporter.histogram_values(
+        "krelcode.gateway.output_tokens_per_second") == (6.25,)
 
 
 def test_histogram_snapshot_reports_bucket_quantiles() -> None:
@@ -242,6 +267,24 @@ def test_otel_mapping_is_pinned_and_keeps_identifiers_out_of_labels() -> None:
     assert duration.name == "gen_ai.client.operation.duration"
     assert duration.value == 1.5
     assert duration.unit == "s"
+
+    tpot = mapper.map(MetricObservation(
+        "krelcode.gateway.tpot",
+        value=120,
+        labels={"provider": "provider-a"},
+        buckets=DEFAULT_LATENCY_BUCKETS_MS,
+    ))
+    throughput = mapper.map(MetricObservation(
+        "krelcode.gateway.output_tokens_per_second",
+        value=10,
+        labels={"provider": "provider-a"},
+        buckets=DEFAULT_OUTPUT_RATE_BUCKETS,
+    ))
+    assert (tpot.name, tpot.unit) == ("krelcode.gateway.tpot", "ms")
+    assert (
+        throughput.name,
+        throughput.unit,
+    ) == ("krelcode.gateway.output_tokens_per_second", "token/s")
 
 
 def test_trace_report_explicitly_disclaims_equivalence() -> None:

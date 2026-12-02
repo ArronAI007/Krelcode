@@ -79,6 +79,7 @@ enabled = false
     <run-id>/
       manifest.json             # 运行前冻结的 RunManifest
       events.jsonl              # 带 sequence 的 EventEnvelope
+      visible-output.jsonl      # 浏览器实际渲染首个进度/实质输出的确认
 ```
 
 目录权限目标为 `0700`，文件为 `0600`。事件采用 append-only JSONL；队列满时发生丢事件，
@@ -132,7 +133,8 @@ evidence_digest / evidence_keys / cost
 
 每次真实 Gateway 模型请求都会产生 `llm_attempt_completed` 模型事件。Trace 中的
 `model_call_id`、`attempt_id` 与 Gateway Attempt 指标和成本账本使用同一组标识，
-并携带 provider/model、route、TTFT、Token、usage source、结算状态和错误类别。
+并携带 provider/model、route、TTFT、首 Token/正常完成时间、Token、usage source、
+结算状态、价格版本和错误类别。
 
 ### 规范 Agent 执行语义
 
@@ -198,6 +200,9 @@ ENTRY
 ## 6. Web 页面
 
 - **Live Timeline**：模型、工具、Context、Memory、MCP、Subagent、错误事件；
+- **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
+  用户可见首输出、TPOT/吞吐、Run/Agent/Session Token 与成本、重复工具和失败等
+  可行动效率信号；
 - **Context Inspector**：token 分布、stable/dynamic、cache hash、cache breakpoint、
   ContextSource、compact 与 memory 事件；
 - **Experiments**：安全白名单开关，生成下一轮 profile；
@@ -237,6 +242,8 @@ GET /api/v1/runs/{run_id}
 GET /api/v1/runs/{run_id}/events?after=N
 GET /api/v1/runs/{run_id}/stream?after=N
 GET /api/v1/runs/{run_id}/trace
+GET /api/v1/runs/{run_id}/health
+PUT /api/v1/runs/{run_id}/visible-output
 GET /api/v1/experiments/knobs
 GET /api/v1/experiments/active
 PUT /api/v1/experiments/active
@@ -247,6 +254,15 @@ PUT /api/v1/experiments/active
 
 `trace` 返回规范语义 Span 的扁平列表和嵌套 `tree`，Web 的 **Semantic Trace** 页签直接
 消费该结构。原始 `events` 仍保留，用于审计、重放和下钻。
+
+`health` 是只读投影：它不复制或修改原始事件，也不建立第二套 Token/成本结算。首次
+失败、运行时终态和业务 Outcome 分开表达；工具失败后 Agent 继续执行不会被重写成
+“任务失败”，而任务被用户接受也不会抹去此前的执行错误。
+
+模型 `TTFT` 只表示模型首 Token；`first_visible_progress_ms` 与
+`first_substantive_output_ms` 来自浏览器确认的可见时间。没有浏览器确认时，报告可退回到
+首个用户可见事件流并明确标记 `visibility_basis`。`TPOT` 使用首 Token 到正常完成之间
+的时间与输出 Token 计算；时间戳或 Usage 缺失时保持 unknown。
 
 ## 9. 隐私边界
 

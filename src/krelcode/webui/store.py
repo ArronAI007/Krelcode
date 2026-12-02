@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
+import time
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
@@ -11,12 +14,21 @@ from krelcode.contracts.application import (
     ApplicationRequestFactory,
 )
 from krelcode.contracts.agent import AgentContract
+from krelcode.contracts.agent_semantics import AgentSemanticTrace
+from krelcode.contracts.execution_health import (
+    UsageProjection,
+    VisibleOutputObservation,
+)
 from krelcode.contracts.runtime import RuntimeReleaseManifest
 from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,
 )
 from krelcode.observability.semantic_trace import build_semantic_trace
+from krelcode.observability.execution_health import (
+    build_execution_health,
+    build_session_usage,
+)
 from krelcode.observability.metrics import (
     SLOMonitor,
     SLOThresholds,
@@ -56,6 +68,7 @@ class DashboardStore:
         self.outcome_store = OutcomeStore(self.workspace_root)
         self.outcome_evaluator = OutcomeEvaluator()
         self.slo_monitor = SLOMonitor(slo_thresholds or SLOThresholds())
+        self._visible_output_lock = threading.Lock()
 
     def list_runs(self, *, limit: int = 200) -> list[dict[str, object]]:
         if not self.runs_root.is_dir():
@@ -343,6 +356,113 @@ class DashboardStore:
         events = self.events_after(run_id, 0, limit=50_000)
         return build_semantic_trace(events).to_dict()
 
+    def execution_health(self, run_id: str) -> dict[str, object]:
+        """Build a read-only health and efficiency projection for one run."""
+
+        run_id = safe_run_id(run_id)
+        manifest = self._manifest(run_id)
+        events = self.events_after(run_id, 0, limit=50_000)
+        trace = build_semantic_trace(events)
+        task_id = _run_task_id(events)
+        outcome = self._latest_outcome(
+            trace_id=trace.trace_id,
+            task_id=task_id,
+        )
+        session_usage = self._session_usage(
+            manifest.session_id,
+            current_trace=trace,
+        )
+        return build_execution_health(
+            trace,
+            events=events,
+            visible_outputs=self.visible_output_observations(run_id),
+            business_outcome=outcome,
+            session_usage=session_usage,
+            request_started_at=manifest.started_at,
+        ).to_dict()
+
+    def visible_output_observations(
+        self,
+        run_id: str,
+    ) -> tuple[VisibleOutputObservation, ...]:
+        """Read content-free user-visibility acknowledgements."""
+
+        path = self._visible_output_path(safe_run_id(run_id))
+        if not path.is_file():
+            return ()
+        output: list[VisibleOutputObservation] = []
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    if len(output) >= 2_000:
+                        break
+                    raw = line.strip()
+                    if not raw:
+                        continue
+                    try:
+                        value = json.loads(raw)
+                        if not isinstance(value, Mapping):
+                            continue
+                        output.append(VisibleOutputObservation(
+                            kind=str(value.get("kind") or ""),
+                            observed_at=float(
+                                value.get("observed_at") or 0.0),
+                            event_id=str(value.get("event_id") or ""),
+                            sequence=int(value.get("sequence") or 0),
+                            source=str(value.get("source") or "webui"),
+                        ))
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        continue
+        except OSError:
+            return ()
+        return tuple(output)
+
+    def record_visible_output(
+        self,
+        run_id: str,
+        raw: Mapping[str, object],
+    ) -> dict[str, object]:
+        """Persist one browser visibility acknowledgement outside the journal."""
+
+        run_id = safe_run_id(run_id)
+        manifest = self._manifest(run_id)
+        observed_at = _float(raw.get("observed_at"))
+        received_at = time.time()
+        if (
+            not (manifest.started_at <= observed_at <= received_at + 300.0)
+        ):
+            raise ValueError("visible output observed_at 不在 Run 时间范围内")
+        observation = VisibleOutputObservation(
+            kind=str(raw.get("kind") or ""),
+            observed_at=observed_at,
+            event_id=str(raw.get("event_id") or ""),
+            sequence=_int(raw.get("sequence")),
+            source="webui",
+        )
+        row = {
+            **observation.to_dict(),
+            "schema_version": 1,
+            "run_id": run_id,
+            "received_at": received_at,
+        }
+        path = self._visible_output_path(run_id)
+        with self._visible_output_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(
+                path,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                0o600,
+            )
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+            with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(
+                    row, ensure_ascii=False, separators=(",", ":")))
+                handle.write("\n")
+        return row
+
     def _run_summary(self, manifest: RunManifest) -> dict[str, object]:
         return {
             **manifest.to_dict(),
@@ -364,6 +484,53 @@ class DashboardStore:
     def _events_path(self, run_id: str) -> Path:
         return self.runs_root / run_id / "events.jsonl"
 
+    def _visible_output_path(self, run_id: str) -> Path:
+        return self.runs_root / run_id / "visible-output.jsonl"
+
+    def _latest_outcome(
+        self,
+        *,
+        trace_id: str,
+        task_id: str,
+    ) -> BusinessOutcome | None:
+        matches = [
+            item for item in self.outcomes()
+            if (
+                (trace_id and item.trace_id == trace_id)
+                or (task_id and item.task_id == task_id)
+            )
+        ]
+        if not matches:
+            return None
+        return max(matches, key=lambda item: (
+            item.recorded_at, item.outcome_id))
+
+    def _session_usage(
+        self,
+        session_id: str,
+        *,
+        current_trace: AgentSemanticTrace,
+    ) -> UsageProjection:
+        if not session_id:
+            return build_session_usage((current_trace,))
+        traces = []
+        for path in list(self.runs_root.glob("*/manifest.json"))[:1_000]:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(raw, Mapping):
+                    continue
+                manifest = RunManifest.from_dict(raw)
+                if manifest.session_id != session_id:
+                    continue
+                events = self.events_after(
+                    manifest.run_id, 0, limit=50_000)
+                traces.append(build_semantic_trace(events))
+            except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                continue
+        if not any(item.trace_id == current_trace.trace_id for item in traces):
+            traces.append(current_trace)
+        return build_session_usage(traces, session_id=session_id)
+
 
 def _int(value: object) -> int:
     if isinstance(value, bool):
@@ -371,6 +538,21 @@ def _int(value: object) -> int:
     if isinstance(value, (int, float)):
         return int(value)
     return 0
+
+
+def _float(value: object) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    return 0.0
+
+
+def _run_task_id(events: Iterable[EventEnvelope]) -> str:
+    for event in events:
+        if event.name == "run_started":
+            return str(event.payload.get("task_id") or "")
+    return ""
 
 
 def summarize_event_gaps(events: Iterable[EventEnvelope]) -> int:

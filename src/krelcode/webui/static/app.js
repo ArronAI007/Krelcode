@@ -10,6 +10,8 @@ const state = {
   profile: null,
   channel: null,
   semanticTrace: null,
+  health: null,
+  visibilitySent: new Set(),
   knownSequences: new Set(),
   refreshTimer: null,
 };
@@ -185,6 +187,7 @@ async function selectRun(runId) {
   state.currentRunId = runId;
   state.events = [];
   state.knownSequences.clear();
+  state.visibilitySent.clear();
   state.filter = "all";
   document.querySelectorAll(".filter").forEach((button) => {
     button.classList.toggle("active", button.dataset.kind === "all");
@@ -196,14 +199,17 @@ async function selectRun(runId) {
     state.eventSource = null;
   }
   try {
-    const [runPayload, eventPayload, tracePayload] = await Promise.all([
+    const [runPayload, eventPayload, tracePayload, healthPayload] = await Promise.all([
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}`),
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/events?after=0&limit=50000`),
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/trace`),
+      fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/health`),
     ]);
     renderRunHeader(runPayload);
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
+    state.health = healthPayload;
+    renderHealth(healthPayload);
     for (const event of eventPayload.events || []) appendEvent(event, false);
     renderTimeline();
     renderContext();
@@ -291,6 +297,108 @@ function renderSemanticTrace(trace) {
   for (const node of tree) root.append(renderSemanticNode(node, 0));
 }
 
+function renderHealth(health) {
+  const result = health.result || {};
+  const failure = result.first_failure || {};
+  const resultRoot = $("health-result");
+  resultRoot.className = "kv";
+  resultRoot.replaceChildren();
+  for (const [label, value] of [
+    ["Runtime", result.runtime_status || "unknown"],
+    ["Business", result.business_status || "unknown"],
+    ["Accepted", result.business_accepted === null || result.business_accepted === undefined ? "unknown" : (result.business_accepted ? "yes" : "no")],
+    ["First failure", failure.kind ? `${failure.kind} · ${failure.name}` : "none"],
+    ["Error", failure.error_kind || "—"],
+    ["Timeout", failure.is_timeout === undefined ? "unknown" : (failure.is_timeout ? "yes" : "no")],
+    ["Continued", failure.continued_after_failure === undefined ? "unknown" : (failure.continued_after_failure ? "yes" : "no")],
+    ["Propagation", (failure.propagation || []).map((item) => item.kind).join(" → ") || "—"],
+  ]) {
+    resultRoot.append(make("span", "key", label), make("span", "value", String(value)));
+  }
+
+  const latency = health.latency || {};
+  const model = health.model_performance || {};
+  const latencyRoot = $("health-latency");
+  latencyRoot.className = "kv";
+  latencyRoot.replaceChildren();
+  for (const [label, value] of [
+    ["Request", latency.request_ms],
+    ["First visible progress", latency.first_visible_progress_ms],
+    ["First substantive output", latency.first_substantive_output_ms],
+    ["Model TTFT", latency.model_ttft_ms],
+    ["Visibility lag", latency.visible_after_model_ttft_ms],
+    ["Visibility basis", latency.visibility_basis || "unknown"],
+    ["TPOT P50", model.tpot_p50_ms],
+    ["Output tok/s P50", model.output_tokens_per_second_p50],
+  ]) {
+    const formatted = value === null || value === undefined
+      ? "unknown"
+      : label.includes("tok/s") ? Number(value).toFixed(2)
+        : label.toLowerCase().includes("basis") ? String(value)
+          : formatDuration(value);
+    latencyRoot.append(make("span", "key", label), make("span", "value", formatted));
+  }
+
+  const usage = health.usage || {};
+  const sessionUsage = health.session_usage || {};
+  const usageRoot = $("health-usage");
+  usageRoot.className = "kv";
+  usageRoot.replaceChildren();
+  for (const [label, value] of [
+    ["Run input", formatNumber(usage.input_tokens)],
+    ["Run output", formatNumber(usage.output_tokens)],
+    ["Run cache read", formatNumber(usage.cache_read_tokens)],
+    ["Run cost", `$${Number(usage.actual_cost_usd || 0).toFixed(4)}`],
+    ["Run coverage", usage.complete ? "complete" : `${formatNumber(usage.usage_known_attempts)}/${formatNumber(usage.attempt_count)} known`],
+    ["Session tokens", formatNumber(sessionUsage.total_tokens)],
+    ["Session cost", `$${Number(sessionUsage.actual_cost_usd || 0).toFixed(4)}`],
+    ["Agents", formatNumber((health.agent_usage || []).length)],
+  ]) {
+    usageRoot.append(make("span", "key", label), make("span", "value", String(value)));
+  }
+
+  const efficiency = health.efficiency || {};
+  const efficiencyRoot = $("health-efficiency");
+  efficiencyRoot.className = "kv";
+  efficiencyRoot.replaceChildren();
+  for (const [label, value] of [
+    ["Steps", efficiency.step_count],
+    ["LLM attempts", efficiency.llm_attempt_count],
+    ["Tools", efficiency.tool_call_count],
+    ["Retries / fallbacks", `${formatNumber(efficiency.llm_retry_count)} / ${formatNumber(efficiency.llm_fallback_count)}`],
+    ["Duplicate tool calls", efficiency.duplicate_tool_call_count],
+    ["Repeated failures", efficiency.repeated_failure_count],
+    ["Compactions", efficiency.compaction_count],
+    ["Guardrail denials", efficiency.guardrail_denial_count],
+    ["Approval wait", formatDuration(efficiency.approval_wait_ms)],
+  ]) {
+    const formatted = label === "Retries / fallbacks"
+      ? String(value)
+      : formatNumber(value);
+    efficiencyRoot.append(
+      make("span", "key", label),
+      make("span", "value", formatted),
+    );
+  }
+
+  const kindsRoot = $("health-kinds");
+  const kinds = health.kind_health || [];
+  kindsRoot.replaceChildren();
+  if (!kinds.length) {
+    kindsRoot.className = "mini-events empty";
+    kindsRoot.textContent = "暂无语义 Span";
+    return;
+  }
+  kindsRoot.className = "mini-events";
+  for (const item of kinds) {
+    kindsRoot.append(make(
+      "div",
+      "mini-event",
+      `${item.kind} · ${item.span_count} spans · failed ${item.failed_count} · denied ${item.denied_count} · timeout ${item.timeout_count} · p95 ${formatDuration(item.duration_p95_ms)}`,
+    ));
+  }
+}
+
 function renderSemanticNode(node, depth) {
   const box = make("div", "semantic-node");
   box.style.setProperty("--depth", String(depth));
@@ -350,7 +458,41 @@ function appendEvent(event, live) {
   if (live) {
     renderTimeline();
     renderContext();
+    reportVisibleOutput(event);
     scheduleMetricsRefresh();
+  }
+}
+
+function reportVisibleOutput(event) {
+  if (!state.currentRunId || event.name === "run_started") return;
+  const kinds = [];
+  if (!state.visibilitySent.has("progress")) kinds.push("progress");
+  const substantive = (
+    (event.name === "llm_stream_delta" && event.payload && event.payload.text)
+    || (event.name === "tool_output_delta" && event.payload && event.payload.text)
+    || (event.name === "run_finished" && event.payload && event.payload.text)
+  );
+  if (substantive && !state.visibilitySent.has("substantive")) {
+    kinds.push("substantive");
+  }
+  for (const kind of kinds) {
+    state.visibilitySent.add(kind);
+    fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(state.currentRunId)}/visible-output`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          kind,
+          event_id: event.event_id,
+          sequence: Number(event.sequence || 0),
+          observed_at: Date.now() / 1000,
+          source: "webui",
+        }),
+      },
+    ).catch((error) => {
+      console.warn("visibility acknowledgement failed", error);
+      state.visibilitySent.delete(kind);
+    });
   }
 }
 
@@ -360,13 +502,16 @@ function scheduleMetricsRefresh() {
     state.refreshTimer = null;
     if (!state.currentRunId) return;
     try {
-      const [payload, trace] = await Promise.all([
+      const [payload, trace, health] = await Promise.all([
         fetchJSON(`/api/v1/runs/${encodeURIComponent(state.currentRunId)}`),
         fetchJSON(`/api/v1/runs/${encodeURIComponent(state.currentRunId)}/trace`),
+        fetchJSON(`/api/v1/runs/${encodeURIComponent(state.currentRunId)}/health`),
       ]);
       renderRunHeader(payload);
       state.semanticTrace = trace;
       renderSemanticTrace(trace);
+      state.health = health;
+      renderHealth(health);
     } catch (error) {
       console.warn(error);
     }

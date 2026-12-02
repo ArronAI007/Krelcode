@@ -89,3 +89,19 @@ def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
     assert step["kind"] == "STEP"
     assert tool["kind"] == "TOOL"
     assert tool["started_at"] == 2.1
+
+    observation = store.record_visible_output("run-1", {
+        "kind": "progress",
+        "event_id": "event-2",
+        "sequence": 2,
+        "observed_at": 1.2,
+        "source": "webui",
+    })
+    health = store.execution_health("run-1")
+
+    assert observation["run_id"] == "run-1"
+    assert health["run_id"] == "run-1"
+    assert health["result"]["runtime_status"] == "succeeded"
+    assert health["latency"]["visibility_basis"] == "client_ack"
+    assert round(health["latency"]["first_visible_progress_ms"]) == 200
+    assert health["session_usage"]["scope"] == "session"

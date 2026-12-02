@@ -146,6 +146,9 @@ class LLMAttemptCompleted(AgentEvent):
     committed: bool = False
     execution_uncertain: bool = False
     step_id: str = ""
+    first_token_at: float = 0.0
+    normal_finished_at: float = 0.0
+    price_version: str = ""
 
 
 @dataclass(frozen=True)

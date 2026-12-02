@@ -304,8 +304,9 @@ class _Builder:
                     "usage_source", "settlement_status", "input_tokens",
                     "output_tokens", "cache_read_tokens",
                     "cache_creation_tokens", "actual_cost_usd", "ttft_ms",
-                    "total_duration_ms", "error_kind", "recovery_action",
-                    "termination", "step_id",
+                    "total_duration_ms", "first_token_at",
+                    "normal_finished_at", "price_version", "error_kind",
+                    "recovery_action", "termination", "step_id",
                 )
                 if key in payload
             },
@@ -342,6 +343,12 @@ class _Builder:
                 "tool_call_id": call_id,
                 "tool_name": tool_call.get("name", ""),
                 "arguments": tool_call.get("arguments", {}),
+                "arguments_captured": tool_call.get(
+                    "arguments_captured", True),
+                "arguments_present": tool_call.get(
+                    "arguments_present",
+                    bool(tool_call.get("arguments")),
+                ),
                 "invocation": "started",
                 "requested_at": at,
             },
