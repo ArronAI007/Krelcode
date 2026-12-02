@@ -162,6 +162,10 @@ def test_remote_task_submit_maps_local_and_remote_ids() -> None:
     assert binding.agent_id == "reviewer"
     assert binding.tenant_id == "tenant-1"
     assert binding.idempotency_key == "idem-1"
+    assert binding.communication_negotiation is not None
+    assert binding.communication_contract.semantics.value == "s3_task_handle"
+    assert binding.admission is not None
+    assert binding.admission.accepted
 
 
 def test_remote_task_events_preserve_cursor_and_artifacts() -> None:

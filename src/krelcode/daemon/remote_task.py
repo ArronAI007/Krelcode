@@ -6,10 +6,13 @@ import time
 from dataclasses import replace
 from typing import Optional
 
+from ..contracts.communication import negotiate_communication_contract
 from ..contracts.delegation import DelegationResult, DelegationStatus
 from ..contracts.remote_task import (
     RemoteAgentDescriptor,
     RemoteTaskBinding,
+    RemoteTaskAdmission,
+    RemoteTaskBackpressureError,
     RemoteTaskControl,
     RemoteTaskError,
     RemoteTaskEvent,
@@ -19,6 +22,7 @@ from ..contracts.remote_task import (
     RemoteTaskResult,
     RemoteTaskSnapshot,
     RemoteTaskStatus,
+    RemoteTaskSubmissionReceipt,
     remote_task_status,
 )
 from .client_agents import DaemonSubagentManager, RemoteAgentHandle
@@ -62,21 +66,66 @@ class DaemonRemoteAgentTransport:
         )
 
     async def submit(self, request: RemoteTaskRequest) -> RemoteTaskBinding:
+        receipt = await self.submit_with_receipt(request)
+        if not receipt.accepted or receipt.binding is None:
+            raise RuntimeError(
+                receipt.admission.message
+                or receipt.admission.reason_code
+                or "daemon remote task rejected")
+        return receipt.binding
+
+    async def submit_with_receipt(
+        self,
+        request: RemoteTaskRequest,
+    ) -> RemoteTaskSubmissionReceipt:
         key = (request.local_task_id, request.agent_id)
         existing = self._bindings.get(key)
         if existing is not None:
-            return existing
-        handle = await self.manager.spawn(
-            request.contract.task,
-            definition=request.contract.capabilities.definition,
-            application_request=request.application,
-            contract=request.contract,
-            parent_context=request.contract.parent,
-            local_task_id=request.local_task_id,
+            admission = existing.admission or RemoteTaskAdmission(
+                accepted=True, reason_code="idempotent_reuse")
+            return RemoteTaskSubmissionReceipt(
+                accepted=True,
+                admission=admission,
+                binding=existing,
+                metadata={"idempotent_reuse": True},
+            )
+        try:
+            handle = await self.manager.spawn(
+                request.contract.task,
+                definition=request.contract.capabilities.definition,
+                application_request=request.application,
+                contract=request.contract,
+                parent_context=request.contract.parent,
+                local_task_id=request.local_task_id,
+            )
+        except RemoteTaskBackpressureError as exc:
+            return RemoteTaskSubmissionReceipt(
+                accepted=False,
+                admission=exc.admission,
+            )
+        descriptor = await self.describe(request.agent_id)
+        negotiation = negotiate_communication_contract(
+            descriptor.communication_contract,
+            request.communication_contract,
+            selected_update_mode=str(request.update_mode),
+        )
+        admission = RemoteTaskAdmission(
+            accepted=True,
+            reason_code="accepted",
         )
         binding = self._binding_from_handle(handle, request=request)
+        binding = replace(
+            binding,
+            communication_contract=negotiation.effective_contract,
+            communication_negotiation=negotiation,
+            admission=admission,
+        )
         self._bindings[key] = binding
-        return binding
+        return RemoteTaskSubmissionReceipt(
+            accepted=True,
+            admission=admission,
+            binding=binding,
+        )
 
     async def inspect(self, binding: RemoteTaskBinding) -> RemoteTaskSnapshot:
         handle = self.manager.get(binding.remote_task_id)
@@ -136,6 +185,10 @@ class DaemonRemoteAgentTransport:
             binding=advanced,
             events=events,
             latest_sequence=page.latest_sequence,
+            requested_after_sequence=cursor,
+            retained_from_sequence=int(str(
+                binding.metadata.get("retained_from_sequence") or 0)),
+            has_more=page.next_sequence < page.latest_sequence,
         )
 
     async def control(

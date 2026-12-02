@@ -206,6 +206,15 @@ def test_coding_adapter_preflight_binding_and_artifact_boundary(
         assert binding is not None
         assert binding.local_task_id == handles[0].task_id
         assert binding.workspace_ref == str(workspace)
+        assert binding.communication_contract.semantics.value == (
+            "s3_task_handle")
+        assert binding.communication_negotiation is not None
+        reloaded = LocalTeamStore(tmp_path / "teams.json").get(
+            "adapter-team")
+        assert reloaded is not None
+        reloaded_binding = reloaded.runtime_binding("change")
+        assert reloaded_binding is not None
+        assert reloaded_binding.communication_negotiation is not None
 
         report = workspace / "report.md"
         report.write_text("# report\n", encoding="utf-8")
@@ -263,6 +272,29 @@ def test_framework_and_personal_adapters_expose_distinct_capabilities(
         assert remote_probe.healthy()
         assert framework.manifest.supports("resume")
         assert framework.manifest.supports_remote_task_binding
+        remote_manifest = TeamManifest(
+            team_id="remote-team",
+            objective="remote change",
+            owner_member_id="remote-coder",
+            members=(framework_member,),
+        )
+        remote_item = TeamWorkItem(
+            work_item_id="remote-change",
+            objective="change",
+            role="implementation",
+            required_capabilities=("code",),
+        )
+        remote_submission = framework.build_submission(
+            remote_manifest,
+            remote_item,
+            framework_member,
+            TeamState(
+                manifest=remote_manifest,
+                work_items=(remote_item,),
+            ),
+        )
+        assert remote_submission.communication_negotiation is not None
+        assert remote_submission.communication_contract is not None
 
         personal_workspace = tmp_path / "personal-project"
         personal_workspace.mkdir()

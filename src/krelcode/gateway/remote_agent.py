@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Optional
 
+from ..contracts.communication import CommunicationContract
 from ..contracts.delegation import (
     DelegationAcceptance,
     DelegationCapabilities,
@@ -20,6 +21,8 @@ from ..contracts.remote_task import (
     RemoteAgentTransportPort,
     RemoteRuntimeTaskProjection,
     RemoteTaskControl,
+    RemoteTaskAdmission,
+    RemoteTaskBinding,
     RemoteTaskEvent,
     RemoteTaskRequest,
     RemoteTaskSnapshot,
@@ -27,6 +30,7 @@ from ..contracts.remote_task import (
     RemoteTaskUpdateMode,
     select_remote_update_mode,
     project_remote_runtime_status,
+    submit_remote_task,
 )
 from ..contracts.runtime import (
     RuntimeTask,
@@ -42,9 +46,11 @@ class RemoteAgentDispatchError(RuntimeError):
         self,
         message: str,
         snapshot: Optional[RemoteTaskSnapshot] = None,
+        admission: RemoteTaskAdmission | None = None,
     ) -> None:
         super().__init__(message)
         self.snapshot = snapshot
+        self.admission = admission
 
 
 ContractFactory = Callable[[RuntimeTask, str], DelegationContract]
@@ -75,7 +81,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         self.state_observer = state_observer
         self.poll_interval = max(0.01, float(poll_interval))
         self._snapshots: dict[str, RemoteTaskSnapshot] = {}
-        self._bindings: dict[str, str] = {}
+        self._bindings: dict[str, RemoteTaskBinding] = {}
         self._projected_states: dict[
             str, tuple[RemoteTaskStatus, str]] = {}
 
@@ -104,7 +110,11 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             ),
             callback_available=bool(callback_url),
         )
-        binding = await self.transport.submit(RemoteTaskRequest(
+        contract_raw = task.metadata.get("communication_contract")
+        requested_contract = (
+            CommunicationContract.from_dict(contract_raw)
+            if isinstance(contract_raw, Mapping) else None)
+        submission = await submit_remote_task(self.transport, RemoteTaskRequest(
             local_task_id=local_task_id,
             agent_id=self.agent_id,
             contract=contract,
@@ -123,13 +133,25 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             idempotency_key=task.idempotency_key,
             callback_url=callback_url,
             update_mode=update_mode,
+            communication_contract=requested_contract,
             metadata={
                 **dict(task.metadata),
                 "delegation_id": contract.delegation_id,
                 "contract_hash": contract.contract_hash,
             },
         ))
-        self._bindings[local_task_id] = binding.remote_task_id
+        if not submission.accepted:
+            raise RemoteAgentDispatchError(
+                submission.admission.message
+                or submission.admission.reason_code,
+                admission=submission.admission,
+            )
+        binding = submission.binding
+        if binding is None:
+            raise RemoteAgentDispatchError(
+                "remote transport 未返回 task binding")
+        active_binding: RemoteTaskBinding = binding
+        self._bindings[local_task_id] = active_binding
         stream_events = getattr(self.transport, "stream_events", None)
         if update_mode in {
             RemoteTaskUpdateMode.STREAMING,
@@ -137,15 +159,15 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         } and callable(stream_events):
             try:
                 async for page in stream_events(
-                    binding,
-                    after_sequence=binding.event_cursor,
+                    active_binding,
+                    after_sequence=active_binding.event_cursor,
                 ):
-                    binding = page.binding
+                    active_binding = page.binding
                     for event in page.events:
                         if self.on_event is not None:
                             self.on_event(event)
-                    snapshot = await self.transport.inspect(binding)
-                    binding = snapshot.binding
+                    snapshot = await self.transport.inspect(active_binding)
+                    active_binding = snapshot.binding
                     self._snapshots[local_task_id] = snapshot
                     self._notify_state(task, local_task_id, snapshot)
                     if snapshot.terminal:
@@ -155,7 +177,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
                         and time.time() >= task.deadline_at
                     ):
                         await self.transport.control(
-                            binding, RemoteTaskControl.CANCEL)
+                            active_binding, RemoteTaskControl.CANCEL)
                         raise RemoteAgentDispatchError(
                             "remote task 超过 deadline，已请求取消",
                             snapshot,
@@ -169,17 +191,17 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         try:
             while True:
                 page = await self.transport.events(
-                    binding,
-                    after_sequence=binding.event_cursor,
+                    active_binding,
+                    after_sequence=active_binding.event_cursor,
                     limit=200,
                 )
-                binding = page.binding
+                active_binding = page.binding
                 for event in page.events:
                     if self.on_event is not None:
                         self.on_event(event)
-                snapshot = await self.transport.inspect(binding)
+                snapshot = await self.transport.inspect(active_binding)
                 self._snapshots[local_task_id] = snapshot
-                binding = snapshot.binding
+                active_binding = snapshot.binding
                 self._notify_state(task, local_task_id, snapshot)
                 if snapshot.terminal:
                     return self._terminal_result(snapshot)
@@ -197,7 +219,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
                     and time.time() >= task.deadline_at
                 ):
                     cancelled = await self.transport.control(
-                        binding, RemoteTaskControl.CANCEL)
+                        active_binding, RemoteTaskControl.CANCEL)
                     self._snapshots[local_task_id] = cancelled
                     raise RemoteAgentDispatchError(
                         "remote task 超过 deadline，已请求取消",
@@ -207,7 +229,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         except asyncio.CancelledError:
             try:
                 cancelled = await asyncio.shield(self.transport.control(
-                    binding, RemoteTaskControl.CANCEL))
+                    active_binding, RemoteTaskControl.CANCEL))
             except Exception:
                 pass
             else:
@@ -218,7 +240,11 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         return self._snapshots.get(str(local_task_id or ""))
 
     def remote_task_id(self, local_task_id: str) -> str:
-        return self._bindings.get(str(local_task_id or ""), "")
+        binding = self.binding(local_task_id)
+        return binding.remote_task_id if binding is not None else ""
+
+    def binding(self, local_task_id: str) -> RemoteTaskBinding | None:
+        return self._bindings.get(str(local_task_id or ""))
 
     def runtime_projection(
         self,

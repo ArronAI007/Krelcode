@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import AsyncIterator, Mapping
 
@@ -19,9 +20,19 @@ from krelcode.contracts.a2a import (
     A2APushEnvelope,
 )
 from krelcode.contracts.application import ApplicationRequestFactory
+from krelcode.contracts.communication import (
+    CommunicationBackpressureMode,
+    CommunicationContract,
+    CommunicationCursorMode,
+    CommunicationOrderScope,
+    CommunicationSemantics,
+    TransportBackpressure,
+)
 from krelcode.contracts.delegation import DelegationContract
 from krelcode.contracts.remote_task import (
     RemotePushRegistration,
+    RemoteTaskAdmission,
+    RemoteTaskBackpressureError,
     RemoteTaskEventKind,
     RemoteTaskRequest,
     RemoteTaskStatus,
@@ -152,6 +163,32 @@ class FakeA2AClient:
         )
 
 
+class BackpressuredA2AClient(FakeA2AClient):
+    async def send_message(
+        self,
+        request: RemoteTaskRequest,
+        *,
+        context_id: str,
+        message: Mapping[str, object],
+    ) -> A2AProtocolTask:
+        del request, context_id, message
+        raise RemoteTaskBackpressureError(RemoteTaskAdmission(
+            accepted=False,
+            reason_code="remote_capacity_exhausted",
+            message="try later",
+            retryable=True,
+            backpressure=TransportBackpressure(
+                mode=CommunicationBackpressureMode.RETRY_AFTER,
+                reason_code="remote_capacity_exhausted",
+                retry_after_seconds=7.0,
+                queue_depth_known=True,
+                queue_depth=20,
+                capacity_known=True,
+                max_inflight=20,
+            ),
+        ))
+
+
 def _contract() -> DelegationContract:
     return DelegationContract(
         objective="review the patch",
@@ -204,6 +241,77 @@ def test_agent_card_task_and_artifact_mapping() -> None:
     asyncio.run(scenario())
 
 
+def test_a2a_backpressure_is_returned_as_structured_receipt() -> None:
+    async def scenario() -> None:
+        transport = A2ARemoteAgentTransport(BackpressuredA2AClient())
+        request = RemoteTaskRequest(
+            local_task_id="runtime-task-backpressure",
+            agent_id="remote-reviewer",
+            contract=_contract(),
+            idempotency_key="idem-backpressure",
+        )
+        receipt = await transport.submit_with_receipt(request)
+        assert not receipt.accepted
+        assert receipt.binding is None
+        assert receipt.admission.reason_code == (
+            "remote_capacity_exhausted")
+        assert receipt.admission.backpressure.retry_after_seconds == 7.0
+        assert receipt.admission.backpressure.queue_depth == 20
+        with pytest.raises(RemoteTaskBackpressureError):
+            await transport.submit(request)
+
+    asyncio.run(scenario())
+
+
+def test_a2a_submission_persists_negotiated_communication_contract() -> None:
+    async def scenario() -> None:
+        client = FakeA2AClient()
+        client.card = replace(
+            client.card,
+            metadata={
+                **dict(client.card.metadata),
+                "communication_contract": CommunicationContract(
+                    contract_id="reviewer-communication-v1",
+                    semantics=CommunicationSemantics.REQUEST_STREAM,
+                    order_scope=CommunicationOrderScope.NONE,
+                    cursor_mode=CommunicationCursorMode.NONE,
+                    event_retention_seconds=30.0,
+                    supports_snapshot=False,
+                ).to_dict(),
+            },
+        )
+        requested = CommunicationContract(
+            contract_id="caller-communication-v1",
+            semantics=CommunicationSemantics.PERSISTENT_CHANNEL,
+            order_scope=CommunicationOrderScope.TASK,
+            cursor_mode=CommunicationCursorMode.TASK_SEQUENCE,
+            supports_snapshot=True,
+        )
+        receipt = await A2ARemoteAgentTransport(
+            client).submit_with_receipt(RemoteTaskRequest(
+                local_task_id="runtime-task-negotiated",
+                agent_id="remote-reviewer",
+                contract=_contract(),
+                communication_contract=requested,
+            ))
+        assert receipt.accepted
+        assert receipt.binding is not None
+        binding = receipt.binding
+        assert binding.communication_contract.semantics is (
+            CommunicationSemantics.REQUEST_STREAM)
+        assert binding.communication_negotiation is not None
+        assert not binding.communication_negotiation.compatible
+        assert "semantics_downgraded" in (
+            binding.communication_negotiation.reasons)
+        restored = type(binding).from_mapping(binding.to_dict())
+        assert restored.communication_contract == (
+            binding.communication_contract)
+        assert restored.communication_negotiation == (
+            binding.communication_negotiation)
+
+    asyncio.run(scenario())
+
+
 def test_streaming_update_mode_still_validates_terminal_task() -> None:
     async def scenario() -> None:
         client = FakeA2AClient()
@@ -224,6 +332,10 @@ def test_streaming_update_mode_still_validates_terminal_task() -> None:
         )
         result = await executor.execute(task)
         assert result == "review complete"
+        binding = executor.binding(task.task_id)
+        assert binding is not None
+        assert binding.communication_negotiation is not None
+        assert binding.admission is not None
 
     asyncio.run(scenario())
 

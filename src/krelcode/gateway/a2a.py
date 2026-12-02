@@ -9,6 +9,10 @@ import time
 from dataclasses import replace
 from typing import AsyncIterator, Mapping, Protocol, Sequence
 
+from ..contracts.communication import (
+    TransportBackpressure,
+    negotiate_communication_contract,
+)
 from ..contracts.a2a import (
     A2AAgentCard,
     A2AProtocolMessage,
@@ -19,6 +23,8 @@ from ..contracts.remote_task import (
     RemoteAgentDescriptor,
     RemotePushRegistration,
     RemoteTaskBinding,
+    RemoteTaskAdmission,
+    RemoteTaskBackpressureError,
     RemoteTaskControl,
     RemoteTaskError,
     RemoteTaskEvent,
@@ -28,6 +34,7 @@ from ..contracts.remote_task import (
     RemoteTaskResult,
     RemoteTaskSnapshot,
     RemoteTaskStatus,
+    RemoteTaskSubmissionReceipt,
     RemoteTaskUpdateMode,
     select_remote_update_mode,
 )
@@ -121,6 +128,15 @@ class A2ARemoteAgentTransport:
         return descriptor
 
     async def submit(self, request: RemoteTaskRequest) -> RemoteTaskBinding:
+        receipt = await self.submit_with_receipt(request)
+        if not receipt.accepted or receipt.binding is None:
+            raise RemoteTaskBackpressureError(receipt.admission)
+        return receipt.binding
+
+    async def submit_with_receipt(
+        self,
+        request: RemoteTaskRequest,
+    ) -> RemoteTaskSubmissionReceipt:
         descriptor = await self.describe(request.agent_id)
         if self.require_trusted_cards and not descriptor.healthy:
             raise A2ATrustError(
@@ -130,6 +146,12 @@ class A2ARemoteAgentTransport:
             descriptor.update_modes,
             callback_available=bool(request.callback_url),
         )
+        negotiation = negotiate_communication_contract(
+            descriptor.communication_contract,
+            request.communication_contract,
+            selected_update_mode=update_mode.value,
+        )
+        effective_contract = negotiation.effective_contract
         context_id = request.context_id or f"a2a-context:{request.local_task_id}"
         message = {
             "messageId": (
@@ -147,10 +169,26 @@ class A2ARemoteAgentTransport:
                 "data_scope": list(request.data_scope),
             },
         }
-        task = await self.client.send_message(
-            request,
-            context_id=context_id,
-            message=message,
+        try:
+            task = await self.client.send_message(
+                request,
+                context_id=context_id,
+                message=message,
+            )
+        except RemoteTaskBackpressureError as exc:
+            return RemoteTaskSubmissionReceipt(
+                accepted=False,
+                admission=exc.admission,
+                metadata={"update_mode": update_mode.value},
+            )
+        admission = RemoteTaskAdmission(
+            accepted=True,
+            reason_code="accepted",
+            retryable=False,
+            backpressure=TransportBackpressure(
+                capacity_known=effective_contract.max_inflight > 0,
+                max_inflight=effective_contract.max_inflight,
+            ),
         )
         binding = RemoteTaskBinding(
             local_task_id=request.local_task_id,
@@ -166,6 +204,9 @@ class A2ARemoteAgentTransport:
             trace_state=dict(request.trace_state),
             idempotency_key=request.idempotency_key,
             update_mode=update_mode,
+            communication_contract=effective_contract,
+            communication_negotiation=negotiation,
+            admission=admission,
             callback_url=request.callback_url,
             metadata={
                 **dict(request.metadata),
@@ -186,7 +227,12 @@ class A2ARemoteAgentTransport:
                 binding,
                 push_registration_id=registration.registration_id,
             )
-        return binding
+        return RemoteTaskSubmissionReceipt(
+            accepted=True,
+            admission=admission,
+            binding=binding,
+            metadata={"update_mode": update_mode.value},
+        )
 
     async def inspect(self, binding: RemoteTaskBinding) -> RemoteTaskSnapshot:
         task = await self.client.get_task(binding.remote_task_id)
@@ -260,6 +306,12 @@ class A2ARemoteAgentTransport:
             binding=binding.advance(latest),
             events=events,
             latest_sequence=latest,
+            requested_after_sequence=cursor,
+            retained_from_sequence=int(str(
+                binding.metadata.get("retained_from_sequence") or 0)),
+            has_more=len(messages) >= max(1, int(limit)),
+            snapshot_required=bool(
+                binding.metadata.get("snapshot_required", False)),
         )
 
     async def stream_events(
@@ -275,11 +327,15 @@ class A2ARemoteAgentTransport:
         ):
             if message.sequence <= cursor:
                 continue
+            requested_after_sequence = cursor
             cursor = message.sequence
             yield RemoteTaskEventPage(
                 binding=binding.advance(cursor),
                 events=(self._event(binding, message),),
                 latest_sequence=cursor,
+                requested_after_sequence=requested_after_sequence,
+                retained_from_sequence=int(str(
+                    binding.metadata.get("retained_from_sequence") or 0)),
             )
 
     async def register_push(

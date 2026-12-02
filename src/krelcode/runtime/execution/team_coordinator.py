@@ -14,6 +14,12 @@ from ...contracts.runtime import (
     RuntimeTaskRuntimePort,
     RuntimeTaskStatus,
 )
+from ...contracts.communication import (
+    CommunicationContract,
+    CommunicationNegotiation,
+    TransportDisposition,
+    negotiate_communication_contract,
+)
 from ...contracts.team_governance import (
     TeamSpanLink,
     TeamTraceContext,
@@ -36,6 +42,7 @@ from ...contracts.team import (
     MemberAvailability,
     TeamArtifactDelivery,
     TeamMessage,
+    TeamMessageTransportReceipt,
     TeamMessageKind,
     TeamState,
     TeamStatus,
@@ -91,6 +98,8 @@ class TeamRuntimeSubmission:
     workspace_ref: str = ""
     environment_ref: str = ""
     remote_task_id: str = ""
+    communication_contract: CommunicationContract | None = None
+    communication_negotiation: CommunicationNegotiation | None = None
 
 
 class TeamSubmissionFactoryPort(Protocol):
@@ -104,7 +113,10 @@ class TeamSubmissionFactoryPort(Protocol):
 
 
 class TeamMessageTransportPort(Protocol):
-    async def send(self, message: TeamMessage) -> str: ...
+    async def send(
+        self,
+        message: TeamMessage,
+    ) -> str | TeamMessageTransportReceipt: ...
 
 
 class TeamMemberAdapterRegistryPort(Protocol):
@@ -1182,6 +1194,32 @@ class TeamCoordinator:
                 runtime_task_id=handle.task_id,
                 run=running_run,
             )
+            communication_contract = (
+                submission.communication_contract
+                or CommunicationContract())
+            adapter_manifest = (
+                assigned.adapter_manifest(member.adapter_id)
+                if member.adapter_id else None)
+            if adapter_manifest is None and adapter is not None:
+                candidate = getattr(adapter, "manifest", None)
+                if isinstance(candidate, MemberAdapterManifest):
+                    adapter_manifest = candidate
+            declared_contract = (
+                adapter_manifest.communication_contract
+                if adapter_manifest is not None
+                else communication_contract)
+            communication_negotiation = (
+                submission.communication_negotiation
+                or negotiate_communication_contract(
+                    declared_contract,
+                    communication_contract,
+                    selected_update_mode=(
+                        "remote"
+                        if submission.remote_task_id else "local"),
+                )
+            )
+            communication_contract = (
+                communication_negotiation.effective_contract)
             binding = TeamMemberRuntimeBinding(
                 binding_id="",
                 team_id=team_id,
@@ -1194,6 +1232,8 @@ class TeamCoordinator:
                 session_id=submission.session_id,
                 workspace_ref=submission.workspace_ref,
                 environment_ref=submission.environment_ref,
+                communication_contract=communication_contract,
+                communication_negotiation=communication_negotiation,
             )
 
             def record_assignment(value: TeamState) -> TeamState:
@@ -2374,7 +2414,16 @@ class TeamCoordinator:
                 item for item in state.messages
                 if item.message_id == message.message_id)
             try:
-                receipt_id = await transport.send(attempted)
+                response = await transport.send(attempted)
+                receipt = (
+                    response
+                    if isinstance(response, TeamMessageTransportReceipt)
+                    else TeamMessageTransportReceipt(
+                        receipt_id=response,
+                        disposition=TransportDisposition.DELIVERED,
+                    )
+                )
+                disposition = TransportDisposition(receipt.disposition)
             except Exception as exc:
                 retry_at = (
                     current
@@ -2399,6 +2448,61 @@ class TeamCoordinator:
 
                 state = self.store.mutate(team_id, mark_failed)
                 continue
+            if disposition in {
+                TransportDisposition.THROTTLED,
+                TransportDisposition.ACCEPTED,
+                TransportDisposition.UNKNOWN,
+            }:
+                suggested = receipt.backpressure.retry_after_seconds
+                retry_at = current + (
+                    suggested
+                    if suggested > 0.0
+                    else max(0.0, float(backoff_seconds))
+                    * (2 ** max(
+                        0, attempted.delivery_attempt - 1))
+                )
+
+                def mark_backpressure(value: TeamState) -> TeamState:
+                    return replace(
+                        value,
+                        messages=tuple(
+                            item.mark_delivery_failed(
+                                (
+                                    f"delivery_{disposition.value}:"
+                                    f"{receipt.backpressure.reason_code}"
+                                ),
+                                retry_at=retry_at,
+                                max_attempts=max_attempts,
+                                receipt=receipt,
+                            )
+                            if item.message_id == message.message_id else item
+                            for item in value.messages
+                        ),
+                        updated_at=time.time(),
+                    )
+
+                state = self.store.mutate(team_id, mark_backpressure)
+                continue
+            if disposition is TransportDisposition.REJECTED:
+                def mark_rejected(value: TeamState) -> TeamState:
+                    return replace(
+                        value,
+                        messages=tuple(
+                            item.mark_delivery_rejected(
+                                (
+                                    "delivery_rejected:"
+                                    f"{receipt.backpressure.reason_code}"
+                                ),
+                                receipt=receipt,
+                            )
+                            if item.message_id == message.message_id else item
+                            for item in value.messages
+                        ),
+                        updated_at=time.time(),
+                    )
+
+                self.store.mutate(team_id, mark_rejected)
+                continue
             delivered.append(message.message_id)
 
             def mark_delivered(value: TeamState) -> TeamState:
@@ -2406,7 +2510,7 @@ class TeamCoordinator:
                     value,
                     messages=tuple(
                         item.mark_delivered(
-                            str(receipt_id or ""), now=current)
+                            receipt, now=current)
                         if item.message_id == message.message_id else item
                         for item in value.messages
                     ),
@@ -3067,6 +3171,20 @@ class TemplateTeamSubmissionFactory:
                     "team_authority_digest": authority_snapshot.digest,
                 },
             )
+        communication_raw = self.template.metadata.get(
+            "communication_contract")
+        requested_communication = CommunicationContract.from_dict(
+            communication_raw
+            if isinstance(communication_raw, Mapping) else None)
+        adapter_manifest = team_state.adapter_manifest(member.adapter_id)
+        remote_communication = (
+            adapter_manifest.communication_contract
+            if adapter_manifest is not None else requested_communication)
+        communication_negotiation = negotiate_communication_contract(
+            remote_communication,
+            requested_communication,
+            selected_update_mode="task",
+        )
         application = replace(
             self.template.application,
             goal=work_item.objective,
@@ -3079,6 +3197,10 @@ class TemplateTeamSubmissionFactory:
                 "team_trace_context": (
                     trace_context.to_dict()
                     if trace_context is not None else None),
+                "communication_contract": (
+                    communication_negotiation.effective_contract.to_dict()),
+                "communication_negotiation": (
+                    communication_negotiation.to_dict()),
             },
             acceptance=replace(
                 self.template.application.acceptance,
@@ -3184,11 +3306,19 @@ class TemplateTeamSubmissionFactory:
                         for item in trace_context.span_links
                     ]
                     if trace_context is not None else []),
+                "communication_contract": (
+                    communication_negotiation.effective_contract.to_dict()),
+                "communication_negotiation": (
+                    communication_negotiation.to_dict()),
             },
         )
         return TeamRuntimeSubmission(
             task=task,
             executor=self.executor_for(member),
+            remote_task_id="",
+            communication_contract=(
+                communication_negotiation.effective_contract),
+            communication_negotiation=communication_negotiation,
         )
 
 

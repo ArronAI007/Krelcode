@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import Callable, Mapping, Protocol, Sequence
 
 from ...contracts.artifact import ArtifactStorePort
+from ...contracts.communication import (
+    CommunicationContract,
+    negotiate_communication_contract,
+)
 from ...contracts.remote_task import (
+    RemoteAgentDescriptor,
     RemoteAgentTransportPort,
 )
 from ...contracts.runtime import (
@@ -270,6 +275,7 @@ class FrameworkAgentMemberAdapter:
         self.transport = transport
         self.agent_id = agent_id
         self.template = template
+        self._last_descriptor: RemoteAgentDescriptor | None = None
 
     @property
     def manifest(self) -> MemberAdapterManifest:
@@ -292,6 +298,7 @@ class FrameworkAgentMemberAdapter:
                 availability=MemberAvailability.OFFLINE,
                 details=f"{type(exc).__name__}: {exc}",
             )
+        self._last_descriptor = descriptor
         checks = {
             "describe": True,
             "healthy": descriptor.healthy,
@@ -327,6 +334,24 @@ class FrameworkAgentMemberAdapter:
         )
         submission = factory.build(
             manifest, work_item, member, state)
+        descriptor = self._last_descriptor
+        if descriptor is not None:
+            communication_raw = self.template.metadata.get(
+                "communication_contract")
+            requested = CommunicationContract.from_dict(
+                communication_raw
+                if isinstance(communication_raw, Mapping) else None,
+            )
+            negotiation = negotiate_communication_contract(
+                descriptor.communication_contract,
+                requested,
+                selected_update_mode="remote",
+            )
+            submission = replace(
+                submission,
+                communication_contract=negotiation.effective_contract,
+                communication_negotiation=negotiation,
+            )
         return replace(
             submission,
             session_id=str(member.metadata.get("session_id") or ""),

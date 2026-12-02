@@ -296,9 +296,12 @@ reads Team State and referenced Artifacts after receiving the notification.
 Delivery itself is persistent. Each message records delivery status
 (`pending`, `delivering`, `delivered`, `retry_wait` or `dead_letter`), attempt
 count, structured transport receipt, next retry time, last error and
-acknowledgement time. The outbox commits an attempt before calling transport,
-records success only after an ACK, and applies exponential retry until a
-caller-selected limit becomes a dead letter. An ACK is not Task completion.
+acknowledgement time. `TeamMessageTransportReceipt` distinguishes delivered,
+duplicate, throttled, rejected and unknown outcomes. Server-directed
+`retry_after`, queue depth and capacity are persisted so a caller does not
+invent a backoff interval. The outbox commits an attempt before calling
+transport, records success only after delivery or duplicate acknowledgement,
+and marks explicit rejection as a dead letter. An ACK is not Task completion.
 
 ### A2A adapter
 
@@ -321,6 +324,27 @@ Remote update mode is negotiated from polling/streaming/push declarations.
 `inspect()` before treating a remote Task as terminal. Signed push callbacks
 validate expiry, time window, HMAC signature and one-time nonce through a
 replay-store port.
+
+`CommunicationContract` records the selected S1-S4 semantics, order scope,
+delivery/dedup guarantee, cursor mode, task/event/callback retention windows,
+snapshot support and backpressure mode. Discovery returns the remote
+contract; submission negotiates it with the caller preference and persists
+the effective contract plus downgrade reasons in `RemoteTaskBinding`. The same
+contract and negotiation are persisted in `TeamMemberRuntimeBinding`.
+
+Remote submission may expose `submit_with_receipt()` and return a
+`RemoteTaskSubmissionReceipt`. A rejected admission carries a structured
+`TransportBackpressure` result instead of only a generic exception.
+`RemoteTaskEventPage` also records the requested cursor, retained history
+floor, `has_more` and `gap_status`; if the client's cursor crosses the retained
+window, the page marks `snapshot_required` so the caller fetches authoritative
+Task state rather than silently continuing from an incomplete event stream.
+
+Channel-level backlog aging, per-session logical topics and fair-queue
+governance remain intentionally deferred. They add value only for a hosted
+multi-tenant deployment with measured channel cardinality and congestion; the
+local coding-agent path continues to use task state, event journals and the
+durable Team message outbox.
 
 ### Dynamic candidate routing
 

@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Mapping, Sequence
 
 from .artifact import ArtifactRef
+from .communication import CommunicationContract
 from .remote_task import (
     RemoteAgentDescriptor,
     RemoteAgentTrustEvidence,
@@ -245,6 +246,7 @@ class A2AAgentCard:
 
     def to_remote_descriptor(self) -> RemoteAgentDescriptor:
         skill_names = tuple(skill.name for skill in self.skills)
+        communication_raw = self.metadata.get("communication_contract")
         return RemoteAgentDescriptor(
             agent_id=self.agent_id,
             name=self.name,
@@ -260,6 +262,9 @@ class A2AAgentCard:
             tenant_scope=self.trust_domain,
             healthy=self.trust_evidence().valid_at(),
             update_modes=self.update_modes,
+            communication_contract=CommunicationContract.from_dict(
+                communication_raw
+                if isinstance(communication_raw, Mapping) else None),
             trust_evidence=self.trust_evidence(),
             metadata={
                 **dict(self.metadata),

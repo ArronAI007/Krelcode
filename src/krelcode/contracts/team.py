@@ -11,6 +11,12 @@ from types import MappingProxyType
 from typing import Mapping, Sequence
 from uuid import uuid4
 
+from .communication import (
+    CommunicationContract,
+    CommunicationNegotiation,
+    TransportBackpressure,
+    TransportDisposition,
+)
 from .delegation_primitives import DelegationKnownContext
 from .team_governance import (
     AuthorityBoundaryRef,
@@ -313,6 +319,66 @@ class TeamMessageDeliveryStatus(str, Enum):
     DELIVERED = "delivered"
     RETRY_WAIT = "retry_wait"
     DEAD_LETTER = "dead_letter"
+
+
+@dataclass(frozen=True)
+class TeamMessageTransportReceipt:
+    receipt_id: str = ""
+    disposition: TransportDisposition | str = TransportDisposition.DELIVERED
+    backpressure: TransportBackpressure = field(
+        default_factory=TransportBackpressure)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "receipt_id", str(self.receipt_id or "").strip())
+        object.__setattr__(
+            self, "disposition", TransportDisposition(self.disposition))
+        backpressure = self.backpressure
+        if isinstance(backpressure, Mapping):
+            backpressure = TransportBackpressure.from_dict(backpressure)
+        if not isinstance(backpressure, TransportBackpressure):
+            raise TypeError(
+                "TeamMessageTransportReceipt.backpressure 类型无效")
+        object.__setattr__(self, "backpressure", backpressure)
+        object.__setattr__(
+            self, "metadata", _mapping(self.metadata))
+
+    @property
+    def accepted(self) -> bool:
+        return self.disposition in {
+            TransportDisposition.ACCEPTED,
+            TransportDisposition.DELIVERED,
+            TransportDisposition.DUPLICATE,
+        }
+
+    @property
+    def delivered(self) -> bool:
+        return self.disposition in {
+            TransportDisposition.DELIVERED,
+            TransportDisposition.DUPLICATE,
+        }
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "receipt_id": self.receipt_id,
+            "disposition": TransportDisposition(self.disposition).value,
+            "backpressure": self.backpressure.to_dict(),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "TeamMessageTransportReceipt":
+        return cls(
+            receipt_id=str(raw.get("receipt_id") or ""),
+            disposition=str(raw.get("disposition") or "unknown"),
+            backpressure=TransportBackpressure.from_dict(
+                _mapping(raw.get("backpressure"))),
+            metadata=_mapping(raw.get("metadata")),
+        )
 
 
 @dataclass(frozen=True)
@@ -1978,6 +2044,7 @@ class TeamMessage:
         TeamMessageDeliveryStatus.PENDING)
     delivery_attempt: int = 0
     transport_receipt_id: str = ""
+    transport_receipt: TeamMessageTransportReceipt | None = None
     retry_at: float = 0.0
     last_error: str = ""
     delivered_at: float = 0.0
@@ -2007,6 +2074,14 @@ class TeamMessage:
             "delivery_status",
             TeamMessageDeliveryStatus(self.delivery_status),
         )
+        receipt = self.transport_receipt
+        if isinstance(receipt, Mapping):
+            receipt = TeamMessageTransportReceipt.from_dict(receipt)
+        if receipt is not None and not isinstance(
+            receipt, TeamMessageTransportReceipt
+        ):
+            raise TypeError("TeamMessage.transport_receipt 类型无效")
+        object.__setattr__(self, "transport_receipt", receipt)
         if not self.team_id or not self.recipient_member_id:
             raise ValueError("TeamMessage 缺少 team/recipient")
         object.__setattr__(self, "payload", _mapping(self.payload))
@@ -2067,19 +2142,29 @@ class TeamMessage:
             last_error="",
             delivered_at=0.0,
             acknowledged_at=0.0,
+            transport_receipt=None,
         )
 
     def mark_delivered(
         self,
-        receipt_id: str = "",
+        receipt_id: str | TeamMessageTransportReceipt = "",
         *,
         now: float | None = None,
     ) -> "TeamMessage":
         current = time.time() if now is None else float(now)
+        receipt = (
+            receipt_id
+            if isinstance(receipt_id, TeamMessageTransportReceipt)
+            else TeamMessageTransportReceipt(
+                receipt_id=receipt_id,
+                disposition=TransportDisposition.DELIVERED,
+            )
+        )
         return replace(
             self,
             delivery_status=TeamMessageDeliveryStatus.DELIVERED,
-            transport_receipt_id=str(receipt_id or "").strip(),
+            transport_receipt_id=receipt.receipt_id,
+            transport_receipt=receipt,
             delivered_at=current,
             acknowledged_at=current,
             retry_at=0.0,
@@ -2092,6 +2177,7 @@ class TeamMessage:
         *,
         retry_at: float,
         max_attempts: int,
+        receipt: TeamMessageTransportReceipt | None = None,
     ) -> "TeamMessage":
         dead = self.delivery_attempt >= max(1, int(max_attempts))
         return replace(
@@ -2102,6 +2188,27 @@ class TeamMessage:
             ),
             retry_at=0.0 if dead else max(0.0, float(retry_at)),
             last_error=str(error or "delivery failed"),
+            transport_receipt_id=(
+                receipt.receipt_id if receipt is not None else ""),
+            transport_receipt=receipt,
+            delivered_at=0.0,
+            acknowledged_at=0.0,
+        )
+
+    def mark_delivery_rejected(
+        self,
+        error: str,
+        *,
+        receipt: TeamMessageTransportReceipt | None = None,
+    ) -> "TeamMessage":
+        return replace(
+            self,
+            delivery_status=TeamMessageDeliveryStatus.DEAD_LETTER,
+            retry_at=0.0,
+            last_error=str(error or "delivery rejected"),
+            transport_receipt_id=(
+                receipt.receipt_id if receipt is not None else ""),
+            transport_receipt=receipt,
             delivered_at=0.0,
             acknowledged_at=0.0,
         )
@@ -2128,6 +2235,9 @@ class TeamMessage:
                 self.delivery_status).value,
             "delivery_attempt": self.delivery_attempt,
             "transport_receipt_id": self.transport_receipt_id,
+            "transport_receipt": (
+                self.transport_receipt.to_dict()
+                if self.transport_receipt is not None else None),
             "retry_at": self.retry_at,
             "last_error": self.last_error,
             "delivered_at": self.delivered_at,
@@ -2141,6 +2251,7 @@ class TeamMessage:
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> "TeamMessage":
         trace_raw = raw.get("trace_context")
+        receipt_raw = raw.get("transport_receipt")
         return cls(
             message_id=str(raw.get("message_id") or ""),
             team_id=str(raw.get("team_id") or ""),
@@ -2163,6 +2274,9 @@ class TeamMessage:
                 str(raw.get("delivery_attempt") or 0)),
             transport_receipt_id=str(
                 raw.get("transport_receipt_id") or ""),
+            transport_receipt=(
+                TeamMessageTransportReceipt.from_dict(receipt_raw)
+                if isinstance(receipt_raw, Mapping) else None),
             retry_at=float(str(raw.get("retry_at") or 0.0)),
             last_error=str(raw.get("last_error") or ""),
             delivered_at=float(str(raw.get("delivered_at") or 0.0)),
@@ -2186,6 +2300,8 @@ class MemberAdapterManifest:
     auth_schemes: tuple[str, ...] = ()
     supports_session_continuation: bool = False
     supports_remote_task_binding: bool = False
+    communication_contract: CommunicationContract = field(
+        default_factory=CommunicationContract)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -2211,6 +2327,14 @@ class MemberAdapterManifest:
         object.__setattr__(
             self, "supports_remote_task_binding",
             bool(self.supports_remote_task_binding))
+        communication = self.communication_contract
+        if isinstance(communication, Mapping):
+            communication = CommunicationContract.from_dict(communication)
+        if not isinstance(communication, CommunicationContract):
+            raise TypeError(
+                "MemberAdapterManifest.communication_contract 类型无效")
+        object.__setattr__(
+            self, "communication_contract", communication)
         object.__setattr__(self, "metadata", _mapping(self.metadata))
 
     def supports(self, operation: MemberAdapterOperation | str) -> bool:
@@ -2235,6 +2359,8 @@ class MemberAdapterManifest:
                 self.supports_session_continuation),
             "supports_remote_task_binding": (
                 self.supports_remote_task_binding),
+            "communication_contract": (
+                self.communication_contract.to_dict()),
             "metadata": dict(self.metadata),
         }
 
@@ -2255,6 +2381,8 @@ class MemberAdapterManifest:
                 raw.get("supports_session_continuation", False)),
             supports_remote_task_binding=bool(
                 raw.get("supports_remote_task_binding", False)),
+            communication_contract=CommunicationContract.from_dict(
+                _mapping(raw.get("communication_contract"))),
             metadata=_mapping(raw.get("metadata")),
         )
 
@@ -2351,6 +2479,9 @@ class TeamMemberRuntimeBinding:
     event_cursor: int = 0
     last_seen_at: float = field(default_factory=time.time)
     availability: MemberAvailability | str = MemberAvailability.ONLINE
+    communication_contract: CommunicationContract = field(
+        default_factory=CommunicationContract)
+    communication_negotiation: CommunicationNegotiation | None = None
     artifact_refs: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -2378,6 +2509,24 @@ class TeamMemberRuntimeBinding:
             self, "last_seen_at", max(0.0, float(self.last_seen_at)))
         object.__setattr__(
             self, "availability", MemberAvailability(self.availability))
+        communication = self.communication_contract
+        if isinstance(communication, Mapping):
+            communication = CommunicationContract.from_dict(communication)
+        if not isinstance(communication, CommunicationContract):
+            raise TypeError(
+                "TeamMemberRuntimeBinding.communication_contract 类型无效")
+        object.__setattr__(
+            self, "communication_contract", communication)
+        negotiation = self.communication_negotiation
+        if isinstance(negotiation, Mapping):
+            negotiation = CommunicationNegotiation.from_dict(negotiation)
+        if negotiation is not None and not isinstance(
+            negotiation, CommunicationNegotiation
+        ):
+            raise TypeError(
+                "TeamMemberRuntimeBinding.communication_negotiation 类型无效")
+        object.__setattr__(
+            self, "communication_negotiation", negotiation)
         object.__setattr__(
             self, "artifact_refs", _strings(self.artifact_refs))
         object.__setattr__(self, "metadata", _mapping(self.metadata))
@@ -2409,6 +2558,11 @@ class TeamMemberRuntimeBinding:
             "event_cursor": self.event_cursor,
             "last_seen_at": self.last_seen_at,
             "availability": MemberAvailability(self.availability).value,
+            "communication_contract": (
+                self.communication_contract.to_dict()),
+            "communication_negotiation": (
+                self.communication_negotiation.to_dict()
+                if self.communication_negotiation is not None else None),
             "artifact_refs": list(self.artifact_refs),
             "metadata": dict(self.metadata),
         }
@@ -2432,6 +2586,14 @@ class TeamMemberRuntimeBinding:
             event_cursor=int(str(raw.get("event_cursor") or 0)),
             last_seen_at=float(str(raw.get("last_seen_at") or 0.0)),
             availability=str(raw.get("availability") or "unknown"),
+            communication_contract=CommunicationContract.from_dict(
+                _mapping(raw.get("communication_contract"))),
+            communication_negotiation=(
+                CommunicationNegotiation.from_dict(
+                    _mapping(raw.get("communication_negotiation")))
+                if isinstance(
+                    raw.get("communication_negotiation"), Mapping)
+                else None),
             artifact_refs=_strings(raw.get("artifact_refs")),
             metadata=_mapping(raw.get("metadata")),
         )

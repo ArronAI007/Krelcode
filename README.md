@@ -21,7 +21,7 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - **可恢复 Task phase 与受限进度合并**：长流程可按 `kind/version/phase` 重新分派；仅 UI/Tool progress 等可丢失事件允许合并写入，并在关键提交前自动 flush。
 - **模型/Tool 调用图持久化**：模型响应、ToolInvocation 意图和父任务等待关系同次提交；恢复只重放安全调用，并为同阶段重启设置上限。
 - **持久 Agent 团队编排**：TeamManifest 统一角色职责、成员、能力和验收；每个 WorkItem Run 固化主体、授权与策略快照，Handoff 收窄权限并保留责任链，同时关联 Team Trace、低基数协作指标与可治理观测策略。
-- **开放 Agent 通信**：A2A Agent Card/Task/Artifact 显式映射，支持 polling、streaming、signed push 更新模式；动态候选路由结合能力和信任约束，MCP Task handle 与业务 Task 保持独立。
+- **开放 Agent 通信**：A2A Agent Card/Task/Artifact 显式映射，协商 S1-S4 语义、保序/投递/续传/保留/背压契约，持久化结构化 admission 与 receipt；支持 polling、streaming、signed push，并保持 MCP Task 与业务 Task 独立。
 - **多端接入**：支持交互式终端、单次执行、JSON、Stream JSON、Python SDK、TypeScript SDK、VS Code 和 JetBrains。
 - **多模型 Provider**：支持 OpenAI-compatible、DeepSeek、Anthropic 和 Gemini，并支持运行时模型切换。
 

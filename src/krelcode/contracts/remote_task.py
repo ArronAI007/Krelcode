@@ -13,6 +13,12 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
 from .application import ApplicationRequest
+from .communication import (
+    CommunicationContract,
+    CommunicationGapStatus,
+    CommunicationNegotiation,
+    TransportBackpressure,
+)
 from .delegation import DelegationContract
 from .loop import WaitCondition, WaitKind
 from .runtime import RuntimeTaskStatus
@@ -58,6 +64,71 @@ class RemoteTaskEventKind(str, Enum):
     MESSAGE = "message"
     ARTIFACT = "artifact"
     ERROR = "error"
+
+
+@dataclass(frozen=True)
+class RemoteTaskAdmission:
+    """Structured result of a remote submission attempt."""
+
+    accepted: bool
+    reason_code: str = ""
+    message: str = ""
+    retryable: bool = False
+    backpressure: TransportBackpressure = field(
+        default_factory=TransportBackpressure)
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "accepted", bool(self.accepted))
+        for name in ("reason_code", "message"):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(self, "retryable", bool(self.retryable))
+        backpressure = self.backpressure
+        if isinstance(backpressure, Mapping):
+            backpressure = TransportBackpressure.from_dict(backpressure)
+        if not isinstance(backpressure, TransportBackpressure):
+            raise TypeError(
+                "RemoteTaskAdmission.backpressure 类型无效")
+        object.__setattr__(self, "backpressure", backpressure)
+        object.__setattr__(self, "metadata", MappingProxyType(
+            dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "accepted": self.accepted,
+            "reason_code": self.reason_code,
+            "message": self.message,
+            "retryable": self.retryable,
+            "backpressure": self.backpressure.to_dict(),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "RemoteTaskAdmission":
+        return cls(
+            accepted=bool(raw.get("accepted", False)),
+            reason_code=str(raw.get("reason_code") or ""),
+            message=str(raw.get("message") or ""),
+            retryable=bool(raw.get("retryable", False)),
+            backpressure=TransportBackpressure.from_dict(
+                _mapping(raw.get("backpressure"))),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+class RemoteTaskBackpressureError(RuntimeError):
+    """A transport rejected submission before creating a remote task."""
+
+    def __init__(self, admission: RemoteTaskAdmission) -> None:
+        if admission.accepted:
+            raise ValueError(
+                "RemoteTaskBackpressureError 只接受 rejected admission")
+        super().__init__(
+            admission.message
+            or admission.reason_code
+            or "remote task admission rejected")
+        self.admission = admission
 
 
 class RemoteTaskControl(str, Enum):
@@ -175,6 +246,8 @@ class RemoteAgentDescriptor:
     healthy: bool = True
     update_modes: tuple[RemoteTaskUpdateMode | str, ...] = (
         RemoteTaskUpdateMode.POLLING,)
+    communication_contract: CommunicationContract = field(
+        default_factory=CommunicationContract)
     trust_evidence: Optional[RemoteAgentTrustEvidence] = None
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -215,8 +288,16 @@ class RemoteAgentDescriptor:
                 RemoteTaskUpdateMode(item)
                 for item in (
                     self.update_modes or (RemoteTaskUpdateMode.POLLING,))
-            )),
+                )),
         )
+        communication = self.communication_contract
+        if isinstance(communication, Mapping):
+            communication = CommunicationContract.from_dict(communication)
+        if not isinstance(communication, CommunicationContract):
+            raise TypeError(
+                "RemoteAgentDescriptor.communication_contract 类型无效")
+        object.__setattr__(
+            self, "communication_contract", communication)
         trust = self.trust_evidence
         if trust is not None and not isinstance(
             trust, RemoteAgentTrustEvidence
@@ -245,6 +326,8 @@ class RemoteAgentDescriptor:
                 RemoteTaskUpdateMode(item).value
                 for item in self.update_modes
             ],
+            "communication_contract": (
+                self.communication_contract.to_dict()),
             "trust_evidence": (
                 self.trust_evidence.to_dict()
                 if self.trust_evidence is not None else None),
@@ -277,6 +360,8 @@ class RemoteAgentDescriptor:
                     update_modes_raw
                     if isinstance(update_modes_raw, list)
                     else ("polling",))),
+            communication_contract=CommunicationContract.from_dict(
+                _mapping(raw.get("communication_contract"))),
             trust_evidence=RemoteAgentTrustEvidence.from_mapping(
                 trust_raw if isinstance(trust_raw, Mapping) else None),
             metadata=_mapping(raw.get("metadata")),
@@ -304,6 +389,7 @@ class RemoteTaskRequest:
     idempotency_key: str = ""
     callback_url: str = ""
     update_mode: RemoteTaskUpdateMode | str = RemoteTaskUpdateMode.POLLING
+    communication_contract: CommunicationContract | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -328,6 +414,16 @@ class RemoteTaskRequest:
         object.__setattr__(self, "data_scope", _strings(self.data_scope))
         object.__setattr__(
             self, "update_mode", RemoteTaskUpdateMode(self.update_mode))
+        communication = self.communication_contract
+        if isinstance(communication, Mapping):
+            communication = CommunicationContract.from_dict(communication)
+        if communication is not None and not isinstance(
+            communication, CommunicationContract
+        ):
+            raise TypeError(
+                "RemoteTaskRequest.communication_contract 类型无效")
+        object.__setattr__(
+            self, "communication_contract", communication)
         if self.deadline_at is not None:
             object.__setattr__(
                 self, "deadline_at", float(self.deadline_at))
@@ -361,6 +457,9 @@ class RemoteTaskRequest:
             "idempotency_key": self.idempotency_key,
             "callback_url": self.callback_url,
             "update_mode": RemoteTaskUpdateMode(self.update_mode).value,
+            "communication_contract": (
+                self.communication_contract.to_dict()
+                if self.communication_contract is not None else None),
             "metadata": dict(self.metadata),
         }
 
@@ -383,6 +482,10 @@ class RemoteTaskBinding:
     idempotency_key: str = ""
     event_cursor: int = 0
     update_mode: RemoteTaskUpdateMode | str = RemoteTaskUpdateMode.POLLING
+    communication_contract: CommunicationContract = field(
+        default_factory=CommunicationContract)
+    communication_negotiation: CommunicationNegotiation | None = None
+    admission: RemoteTaskAdmission | None = None
     callback_url: str = ""
     push_registration_id: str = ""
     created_at: float = field(default_factory=time.time)
@@ -416,6 +519,32 @@ class RemoteTaskBinding:
             self, "event_cursor", max(0, int(self.event_cursor)))
         object.__setattr__(
             self, "update_mode", RemoteTaskUpdateMode(self.update_mode))
+        communication = self.communication_contract
+        if isinstance(communication, Mapping):
+            communication = CommunicationContract.from_dict(communication)
+        if not isinstance(communication, CommunicationContract):
+            raise TypeError(
+                "RemoteTaskBinding.communication_contract 类型无效")
+        object.__setattr__(
+            self, "communication_contract", communication)
+        negotiation = self.communication_negotiation
+        if isinstance(negotiation, Mapping):
+            negotiation = CommunicationNegotiation.from_dict(negotiation)
+        if negotiation is not None and not isinstance(
+            negotiation, CommunicationNegotiation
+        ):
+            raise TypeError(
+                "RemoteTaskBinding.communication_negotiation 类型无效")
+        object.__setattr__(
+            self, "communication_negotiation", negotiation)
+        admission = self.admission
+        if isinstance(admission, Mapping):
+            admission = RemoteTaskAdmission.from_dict(admission)
+        if admission is not None and not isinstance(
+            admission, RemoteTaskAdmission
+        ):
+            raise TypeError("RemoteTaskBinding.admission 类型无效")
+        object.__setattr__(self, "admission", admission)
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
@@ -453,6 +582,9 @@ class RemoteTaskBinding:
             idempotency_key=self.idempotency_key,
             event_cursor=max(self.event_cursor, int(event_cursor)),
             update_mode=self.update_mode,
+            communication_contract=self.communication_contract,
+            communication_negotiation=self.communication_negotiation,
+            admission=self.admission,
             callback_url=self.callback_url,
             push_registration_id=self.push_registration_id,
             created_at=self.created_at,
@@ -476,6 +608,14 @@ class RemoteTaskBinding:
             "idempotency_key": self.idempotency_key,
             "event_cursor": self.event_cursor,
             "update_mode": RemoteTaskUpdateMode(self.update_mode).value,
+            "communication_contract": (
+                self.communication_contract.to_dict()),
+            "communication_negotiation": (
+                self.communication_negotiation.to_dict()
+                if self.communication_negotiation is not None else None),
+            "admission": (
+                self.admission.to_dict()
+                if self.admission is not None else None),
             "callback_url": self.callback_url,
             "push_registration_id": self.push_registration_id,
             "created_at": self.created_at,
@@ -504,11 +644,76 @@ class RemoteTaskBinding:
             idempotency_key=str(raw.get("idempotency_key") or ""),
             event_cursor=_int(raw.get("event_cursor")),
             update_mode=str(raw.get("update_mode") or "polling"),
+            communication_contract=CommunicationContract.from_dict(
+                _mapping(raw.get("communication_contract"))),
+            communication_negotiation=(
+                CommunicationNegotiation.from_dict(
+                    _mapping(raw.get("communication_negotiation")))
+                if isinstance(
+                    raw.get("communication_negotiation"), Mapping)
+                else None),
+            admission=(
+                RemoteTaskAdmission.from_dict(_mapping(raw.get("admission")))
+                if isinstance(raw.get("admission"), Mapping) else None),
             callback_url=str(raw.get("callback_url") or ""),
             push_registration_id=str(
                 raw.get("push_registration_id") or ""),
             created_at=_float(raw.get("created_at"), time.time()),
             updated_at=_float(raw.get("updated_at")),
+            metadata=_mapping(raw.get("metadata")),
+        )
+
+
+@dataclass(frozen=True)
+class RemoteTaskSubmissionReceipt:
+    """One admission decision receipt and its accepted binding, if any."""
+
+    accepted: bool
+    admission: RemoteTaskAdmission
+    binding: Optional[RemoteTaskBinding] = None
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "accepted", bool(self.accepted))
+        admission = self.admission
+        if isinstance(admission, Mapping):
+            admission = RemoteTaskAdmission.from_dict(admission)
+        if not isinstance(admission, RemoteTaskAdmission):
+            raise TypeError(
+                "RemoteTaskSubmissionReceipt.admission 类型无效")
+        object.__setattr__(self, "admission", admission)
+        if self.accepted and self.binding is None:
+            raise ValueError(
+                "已受理的 RemoteTaskSubmissionReceipt 必须包含 binding")
+        if self.accepted != admission.accepted:
+            raise ValueError(
+                "RemoteTaskSubmissionReceipt.accepted 与 admission 不一致")
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "accepted": self.accepted,
+            "admission": self.admission.to_dict(),
+            "binding": (
+                self.binding.to_dict()
+                if self.binding is not None else None),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        raw: Mapping[str, object],
+    ) -> "RemoteTaskSubmissionReceipt":
+        binding_raw = raw.get("binding")
+        return cls(
+            accepted=bool(raw.get("accepted", False)),
+            admission=RemoteTaskAdmission.from_dict(
+                _mapping(raw.get("admission"))),
+            binding=(
+                RemoteTaskBinding.from_mapping(binding_raw)
+                if isinstance(binding_raw, Mapping) else None),
             metadata=_mapping(raw.get("metadata")),
         )
 
@@ -564,6 +769,12 @@ class RemoteTaskEventPage:
     binding: RemoteTaskBinding
     events: tuple[RemoteTaskEvent, ...] = ()
     latest_sequence: int = 0
+    requested_after_sequence: int | None = None
+    retained_from_sequence: int = 0
+    has_more: bool = False
+    gap_status: CommunicationGapStatus | str = CommunicationGapStatus.NONE
+    snapshot_required: bool = False
+    metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         events = tuple(self.events)
@@ -573,6 +784,41 @@ class RemoteTaskEventPage:
         )
         object.__setattr__(self, "events", events)
         object.__setattr__(self, "latest_sequence", max(0, latest))
+        requested_cursor = (
+            self.binding.event_cursor
+            if self.requested_after_sequence is None
+            else max(0, int(self.requested_after_sequence)))
+        object.__setattr__(
+            self, "requested_after_sequence", requested_cursor)
+        object.__setattr__(
+            self, "retained_from_sequence",
+            max(0, int(self.retained_from_sequence)))
+        object.__setattr__(self, "has_more", bool(self.has_more))
+        gap_status = CommunicationGapStatus(self.gap_status)
+        if (
+            gap_status is CommunicationGapStatus.NONE
+            and self.retained_from_sequence > 0
+            and requested_cursor + 1 < self.retained_from_sequence
+        ):
+            gap_status = CommunicationGapStatus.HISTORY_UNAVAILABLE
+        if (
+            gap_status is CommunicationGapStatus.NONE
+            and requested_cursor > 0
+            and events
+            and events[0].sequence > requested_cursor + 1
+        ):
+            gap_status = CommunicationGapStatus.HISTORY_UNAVAILABLE
+        object.__setattr__(self, "gap_status", gap_status)
+        object.__setattr__(
+            self,
+            "snapshot_required",
+            bool(
+                self.snapshot_required
+                or gap_status is not CommunicationGapStatus.NONE
+            ),
+        )
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
 
     @property
     def next_sequence(self) -> int:
@@ -580,6 +826,19 @@ class RemoteTaskEventPage:
 
     def advanced_binding(self) -> RemoteTaskBinding:
         return self.binding.advance(self.next_sequence)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "binding": self.binding.to_dict(),
+            "events": [event.to_dict() for event in self.events],
+            "latest_sequence": self.latest_sequence,
+            "requested_after_sequence": self.requested_after_sequence,
+            "retained_from_sequence": self.retained_from_sequence,
+            "has_more": self.has_more,
+            "gap_status": CommunicationGapStatus(self.gap_status).value,
+            "snapshot_required": self.snapshot_required,
+            "metadata": dict(self.metadata),
+        }
 
 
 @dataclass(frozen=True)
@@ -727,6 +986,41 @@ class RemoteAgentTransportPort(Protocol):
     ) -> RemoteTaskSnapshot: ...
 
 
+class RemoteAgentAdmissionPort(Protocol):
+    """Optional extended submission surface with a structured receipt."""
+
+    async def submit_with_receipt(
+        self,
+        request: RemoteTaskRequest,
+    ) -> RemoteTaskSubmissionReceipt: ...
+
+
+async def submit_remote_task(
+    transport: RemoteAgentTransportPort,
+    request: RemoteTaskRequest,
+) -> RemoteTaskSubmissionReceipt:
+    """Use the admission surface when present, preserving legacy transports."""
+    extended = getattr(transport, "submit_with_receipt", None)
+    if callable(extended):
+        receipt = await extended(request)
+        if not isinstance(receipt, RemoteTaskSubmissionReceipt):
+            raise TypeError(
+                "submit_with_receipt 必须返回 RemoteTaskSubmissionReceipt")
+        return receipt
+    binding = await transport.submit(request)
+    admission = binding.admission or RemoteTaskAdmission(
+        accepted=True,
+        reason_code="accepted_legacy_transport",
+        metadata={"legacy_receipt": True},
+    )
+    return RemoteTaskSubmissionReceipt(
+        accepted=True,
+        admission=admission,
+        binding=binding,
+        metadata={"legacy_transport": True},
+    )
+
+
 def remote_task_status(value: object) -> RemoteTaskStatus:
     """Normalize daemon/vendor status names into the protocol-neutral enum."""
     return _status(value)
@@ -806,12 +1100,15 @@ def _trace_fields(
 
 __all__ = [
     "RemoteAgentDescriptor",
+    "RemoteAgentAdmissionPort",
     "RemoteAgentPushPort",
     "RemoteAgentStreamingPort",
     "RemoteAgentTrustEvidence",
     "RemoteAgentTransportPort",
     "RemoteRuntimeTaskProjection",
     "RemoteTaskBinding",
+    "RemoteTaskAdmission",
+    "RemoteTaskBackpressureError",
     "RemoteTaskControl",
     "RemoteTaskError",
     "RemoteTaskEvent",
@@ -821,7 +1118,9 @@ __all__ = [
     "RemoteTaskResult",
     "RemoteTaskSnapshot",
     "RemoteTaskStatus",
+    "RemoteTaskSubmissionReceipt",
     "RemoteTaskUpdateMode",
+    "submit_remote_task",
     "RemotePushRegistration",
     "select_remote_update_mode",
     "remote_task_status",
