@@ -58,6 +58,14 @@ from .remote_agent import (
     contract_for_remote_task,
     remote_task_with_binding,
 )
+from .a2a import (
+    A2AProtocolClientPort,
+    A2APushReplayStorePort,
+    A2APushVerifier,
+    A2ARemoteAgentTransport,
+    A2ATrustError,
+    InMemoryA2APushReplayStore,
+)
 
 __all__ = [
     "AgentGateway",
@@ -98,6 +106,12 @@ __all__ = [
     "StrictGatewayAudit",
     "RemoteAgentDispatchError",
     "RemoteAgentTaskExecutor",
+    "A2AProtocolClientPort",
+    "A2APushReplayStorePort",
+    "A2APushVerifier",
+    "A2ARemoteAgentTransport",
+    "A2ATrustError",
+    "InMemoryA2APushReplayStore",
     "ToolPolicy",
     "contract_for_remote_task",
     "build_task_cost_report",

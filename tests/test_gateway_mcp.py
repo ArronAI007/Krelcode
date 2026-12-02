@@ -57,6 +57,26 @@ class FakeSupervisor:
         return ({"name": "github", "alive": True},)
 
 
+class MCPTaskClient(FakeClient):
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, object],
+    ) -> Mapping[str, object]:
+        return {
+            "name": name,
+            "arguments": arguments,
+            "taskId": "mcp-task-1",
+            "status": "working",
+            "expiresAt": 2_000_000_000,
+        }
+
+
+class MCPTaskSupervisor(FakeSupervisor):
+    def __init__(self) -> None:
+        self.clients = {"github": MCPTaskClient()}
+
+
 class GatedSupervisor(FakeSupervisor):
     def __init__(self) -> None:
         self.clients = {"github": GatedClient()}
@@ -100,6 +120,29 @@ def test_mcp_gateway_executes_allowed_tool_and_audits() -> None:
     assert result.succeeded
     assert result.audit_id.startswith("mcp-")
     assert isinstance(result.result, Mapping)
+
+
+def test_mcp_task_handle_remains_separate_from_runtime_task() -> None:
+    gateway = MCPGateway(
+        MCPTaskSupervisor(),
+        allowed_tools={"github": {"search"}},
+    )
+    request = MCPGatewayRequest(
+        context=GatewayContext(
+            request_id="req-task",
+            tenant_id="tenant",
+            task_id="runtime-task-1",
+            tool_call_id="tool-call-1",
+        ),
+        server="github",
+        tool="search",
+    )
+    result = asyncio.run(gateway.execute(request))
+    assert result.task_handle is not None
+    assert result.task_handle.task_handle_id == "mcp-task-1"
+    assert result.task_handle.runtime_task_id == "runtime-task-1"
+    assert result.task_handle.tool_invocation_id == "tool-call-1"
+    assert result.task_handle.task_handle_is_business_task is False
 
 
 def test_mcp_gateway_denies_unlisted_tool() -> None:

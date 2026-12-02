@@ -23,6 +23,10 @@ from krelcode.contracts.team import (
     TeamHandoff,
     TeamManifest,
     TeamMember,
+    TeamMessage,
+    TeamMessageDeliveryStatus,
+    TeamMessageKind,
+    TeamMessageVisibility,
     TeamState,
     TeamWorkItem,
     WorkItemBlocker,
@@ -40,6 +44,18 @@ from krelcode.storage.team_store import LocalTeamStore
 class ImmediateExecutor(RuntimeTaskExecutorPort):
     async def execute(self, task: RuntimeTask) -> str:
         return f"done:{task.task_id}"
+
+
+class RetryTransport:
+    def __init__(self, *, failures: int) -> None:
+        self.failures = failures
+        self.attempts = 0
+
+    async def send(self, message: TeamMessage) -> str:
+        self.attempts += 1
+        if self.attempts <= self.failures:
+            raise ConnectionError("transport offline")
+        return f"receipt:{message.message_id}"
 
 
 def _template() -> RuntimeTask:
@@ -329,5 +345,96 @@ def test_reassignment_builds_typed_handoff_and_reference_messages(
             "event", "handoff_id", "source_run_id"}
         assert handoff_message.artifact_refs == ("patch-v2",)
         assert "known_context" not in handoff_message.payload
+
+    asyncio.run(scenario())
+
+
+def test_message_delivery_retries_and_acks_with_structured_receipt(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        coordinator = TeamCoordinator(
+            LocalTeamStore(tmp_path / "teams.json"),
+            LocalTaskRuntime(),
+            TemplateTeamSubmissionFactory(
+                _template(), lambda member: ImmediateExecutor()),
+        )
+        coordinator.create_team(
+            _manifest(),
+            (TeamWorkItem(
+                work_item_id="change",
+                objective="change code",
+                role="implementation",
+                required_capabilities=("code",),
+            ),),
+        )
+        coordinator.queue_message(TeamMessage(
+            message_id="message-1",
+            team_id="team-1",
+            sender_member_id="lead",
+            recipient_member_id="coder",
+            kind=TeamMessageKind.STATUS,
+            visibility=TeamMessageVisibility.TEAM,
+        ))
+        retry = RetryTransport(failures=1)
+        assert await coordinator.deliver_pending(
+            "team-1", retry, now=10.0, backoff_seconds=5.0) == ()
+        message = coordinator.state("team-1").messages[0]
+        assert message.delivery_status is TeamMessageDeliveryStatus.RETRY_WAIT
+        assert message.delivery_attempt == 1
+        assert message.retry_at == 15.0
+        assert "ConnectionError" in message.last_error
+
+        delivered = await coordinator.deliver_pending(
+            "team-1", retry, now=15.0)
+        assert delivered == ("message-1",)
+        message = coordinator.state("team-1").messages[0]
+        assert message.delivery_status is TeamMessageDeliveryStatus.DELIVERED
+        assert message.delivery_attempt == 2
+        assert message.transport_receipt_id == "receipt:message-1"
+        assert message.acknowledged_at == 15.0
+
+    asyncio.run(scenario())
+
+
+def test_message_delivery_moves_to_dead_letter_after_max_attempts(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        coordinator = TeamCoordinator(
+            LocalTeamStore(tmp_path / "teams.json"),
+            LocalTaskRuntime(),
+            TemplateTeamSubmissionFactory(
+                _template(), lambda member: ImmediateExecutor()),
+        )
+        coordinator.create_team(
+            _manifest(),
+            (TeamWorkItem(
+                work_item_id="change",
+                objective="change code",
+                role="implementation",
+                required_capabilities=("code",),
+            ),),
+        )
+        coordinator.queue_message(TeamMessage(
+            message_id="message-2",
+            team_id="team-1",
+            sender_member_id="lead",
+            recipient_member_id="coder",
+            kind=TeamMessageKind.STATUS,
+        ))
+        transport = RetryTransport(failures=10)
+        for current in (0.0, 1.0):
+            await coordinator.deliver_pending(
+                "team-1",
+                transport,
+                now=current,
+                max_attempts=2,
+                backoff_seconds=0.0,
+            )
+        message = coordinator.state("team-1").messages[0]
+        assert message.delivery_status is TeamMessageDeliveryStatus.DEAD_LETTER
+        assert message.delivery_attempt == 2
+        assert not message.pending
 
     asyncio.run(scenario())

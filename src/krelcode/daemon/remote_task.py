@@ -185,10 +185,13 @@ class DaemonRemoteAgentTransport:
                     tenant_id=request.tenant_id,
                     principal_id=request.principal_id,
                     session_id=request.session_id,
+                    context_id=request.context_id,
                     trace_id=request.trace_id,
                     traceparent=request.traceparent,
                     trace_state=dict(request.trace_state),
                     idempotency_key=request.idempotency_key,
+                    update_mode=request.update_mode,
+                    callback_url=request.callback_url,
                 )
             return inherited.advance(
                 handle.latest_sequence,
@@ -216,12 +219,17 @@ class DaemonRemoteAgentTransport:
             tenant_id=request.tenant_id if request is not None else "",
             principal_id=request.principal_id if request is not None else "",
             session_id=request.session_id if request is not None else "",
+            context_id=request.context_id if request is not None else "",
             trace_id=request.trace_id if request is not None else "",
             traceparent=request.traceparent if request is not None else "",
             trace_state=(
                 dict(request.trace_state) if request is not None else {}),
             idempotency_key=(
                 request.idempotency_key if request is not None else ""),
+            update_mode=(
+                request.update_mode
+                if request is not None else "polling"),
+            callback_url=request.callback_url if request is not None else "",
             event_cursor=handle.latest_sequence,
         )
 

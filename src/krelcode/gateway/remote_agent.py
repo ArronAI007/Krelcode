@@ -24,6 +24,8 @@ from ..contracts.remote_task import (
     RemoteTaskRequest,
     RemoteTaskSnapshot,
     RemoteTaskStatus,
+    RemoteTaskUpdateMode,
+    select_remote_update_mode,
     project_remote_runtime_status,
 )
 from ..contracts.runtime import (
@@ -88,6 +90,20 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             raise RemoteAgentDispatchError("remote task deadline 已过期")
         contract = self.contract_factory(task, self.agent_id)
         trace_state = _trace_state(task)
+        descriptor: RemoteAgentDescriptor | None
+        try:
+            descriptor = await self.transport.describe(self.agent_id)
+        except Exception:
+            descriptor = None
+        callback_url = str(task.metadata.get("remote_callback_url") or "")
+        update_mode = select_remote_update_mode(
+            str(task.metadata.get("remote_update_mode") or "polling"),
+            (
+                descriptor.update_modes
+                if descriptor is not None else (RemoteTaskUpdateMode.POLLING,)
+            ),
+            callback_available=bool(callback_url),
+        )
         binding = await self.transport.submit(RemoteTaskRequest(
             local_task_id=local_task_id,
             agent_id=self.agent_id,
@@ -96,6 +112,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             tenant_id=task.identity.tenant_id,
             principal_id=task.identity.principal_id,
             session_id=task.origin_session_id,
+            context_id=str(task.metadata.get("remote_context_id") or ""),
             trace_id=str(task.metadata.get("gateway_trace_id") or ""),
             traceparent=str(task.metadata.get("gateway_traceparent") or ""),
             trace_state=trace_state,
@@ -104,6 +121,8 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             data_scope=contract.scope.systems,
             deadline_at=task.deadline_at,
             idempotency_key=task.idempotency_key,
+            callback_url=callback_url,
+            update_mode=update_mode,
             metadata={
                 **dict(task.metadata),
                 "delegation_id": contract.delegation_id,
@@ -111,6 +130,42 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             },
         ))
         self._bindings[local_task_id] = binding.remote_task_id
+        stream_events = getattr(self.transport, "stream_events", None)
+        if update_mode in {
+            RemoteTaskUpdateMode.STREAMING,
+            RemoteTaskUpdateMode.HYBRID,
+        } and callable(stream_events):
+            try:
+                async for page in stream_events(
+                    binding,
+                    after_sequence=binding.event_cursor,
+                ):
+                    binding = page.binding
+                    for event in page.events:
+                        if self.on_event is not None:
+                            self.on_event(event)
+                    snapshot = await self.transport.inspect(binding)
+                    binding = snapshot.binding
+                    self._snapshots[local_task_id] = snapshot
+                    self._notify_state(task, local_task_id, snapshot)
+                    if snapshot.terminal:
+                        return self._terminal_result(snapshot)
+                    if (
+                        task.deadline_at is not None
+                        and time.time() >= task.deadline_at
+                    ):
+                        await self.transport.control(
+                            binding, RemoteTaskControl.CANCEL)
+                        raise RemoteAgentDispatchError(
+                            "remote task 超过 deadline，已请求取消",
+                            snapshot,
+                        )
+            except RemoteAgentDispatchError:
+                raise
+            except Exception:
+                if update_mode is RemoteTaskUpdateMode.STREAMING:
+                    raise
+                update_mode = RemoteTaskUpdateMode.POLLING
         try:
             while True:
                 page = await self.transport.events(
@@ -125,18 +180,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
                 snapshot = await self.transport.inspect(binding)
                 self._snapshots[local_task_id] = snapshot
                 binding = snapshot.binding
-                projection = project_remote_runtime_status(snapshot)
-                projection_key = (
-                    RemoteTaskStatus(projection.remote_status),
-                    RuntimeTaskStatus(projection.runtime_status).value,
-                )
-                if (
-                    self.state_observer is not None
-                    and self._projected_states.get(local_task_id)
-                    != projection_key
-                ):
-                    self.state_observer(task, projection)
-                    self._projected_states[local_task_id] = projection_key
+                self._notify_state(task, local_task_id, snapshot)
                 if snapshot.terminal:
                     return self._terminal_result(snapshot)
                 if (
@@ -185,6 +229,24 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
             project_remote_runtime_status(snapshot)
             if snapshot is not None else None
         )
+
+    def _notify_state(
+        self,
+        task: RuntimeTask,
+        local_task_id: str,
+        snapshot: RemoteTaskSnapshot,
+    ) -> None:
+        projection = project_remote_runtime_status(snapshot)
+        projection_key = (
+            RemoteTaskStatus(projection.remote_status),
+            RuntimeTaskStatus(projection.runtime_status).value,
+        )
+        if (
+            self.state_observer is not None
+            and self._projected_states.get(local_task_id) != projection_key
+        ):
+            self.state_observer(task, projection)
+            self._projected_states[local_task_id] = projection_key
 
     @staticmethod
     def _terminal_result(snapshot: RemoteTaskSnapshot) -> str:

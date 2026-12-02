@@ -3,6 +3,16 @@
 Agent routing chooses a compatible execution entry; it does not judge the
 business Outcome.
 
+## Dynamic candidate discovery
+
+`TeamDynamicRouter` merges candidates from TeamMember declarations, A2A Agent
+Cards and gateway AgentRoutes. Model output may provide
+`TeamRoutingProposal.candidate_member_ids` as an untrusted ranking hint.
+Deterministic eligibility runs first, so a proposal cannot admit a candidate
+that fails capability, health, tenant, Workspace, trust or release checks.
+Invalid proposed members remain visible as rejection reasons. The selected
+member and decision are persisted in the owning WorkItem Run.
+
 ## Route requirements
 
 Each `AgentRoute` may declare:

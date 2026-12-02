@@ -33,6 +33,7 @@ from krelcode.contracts.mcp_context import (
     MCPProtocolContext,
     MCPProtocolGeneration,
 )
+from krelcode.contracts.mcp_task import MCPTaskHandle
 from krelcode.mcp.client import SUPPORTED_PROTOCOL_VERSIONS
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .dependency import blocking_dependency_reason
@@ -381,12 +382,27 @@ class MCPGateway(MCPGatewayPort):
                 tokens=0,
                 cost_usd=0.0,
             )
+        task_handle = (
+            MCPTaskHandle.from_mapping(
+                result,
+                server=authenticated_request.server,
+                tool=authenticated_request.tool,
+                protocol_version=protocol_context.protocol_version,
+                mcp_session_id=str(
+                    authenticated_request.context.metadata.get(
+                        "mcp_session_id") or ""),
+                tool_invocation_id=authenticated_request.tool_call_id,
+                runtime_task_id=authenticated_request.context.task_id,
+            )
+            if isinstance(result, Mapping) else None
+        )
         return MCPGatewayResult(
             allowed=True,
             succeeded=True,
             result=result,
             audit_id=audit_id,
             decision=decision,
+            task_handle=task_handle,
             metadata={
                 "caller_identity_digest": caller.identity_digest,
                 "protocol_context": protocol_context.to_dict(),

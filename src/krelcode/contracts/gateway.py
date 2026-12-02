@@ -57,6 +57,7 @@ from .mcp_context import (
     CallerIdentity,
     MCPProtocolContext,
 )
+from .mcp_task import MCPTaskHandle
 from .trace import TraceContext
 
 
@@ -505,6 +506,7 @@ class MCPGatewayResult:
     reason: str = ""
     audit_id: str = ""
     decision: Optional[GatewayDecision] = None
+    task_handle: Optional[MCPTaskHandle] = None
     metadata: Mapping[str, object] = field(default_factory=dict)
     succeeded: bool = True
 

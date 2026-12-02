@@ -300,6 +300,14 @@ class TeamMessageVisibility(str, Enum):
     INTERFACE = "interface"
 
 
+class TeamMessageDeliveryStatus(str, Enum):
+    PENDING = "pending"
+    DELIVERING = "delivering"
+    DELIVERED = "delivered"
+    RETRY_WAIT = "retry_wait"
+    DEAD_LETTER = "dead_letter"
+
+
 @dataclass(frozen=True)
 class TeamMember:
     agent_id: str
@@ -1894,7 +1902,14 @@ class TeamMessage:
     revision_ids: tuple[str, ...] = ()
     authority_effect: str = "none"
     deduplication_key: str = ""
+    delivery_status: TeamMessageDeliveryStatus | str = (
+        TeamMessageDeliveryStatus.PENDING)
+    delivery_attempt: int = 0
+    transport_receipt_id: str = ""
+    retry_at: float = 0.0
+    last_error: str = ""
     delivered_at: float = 0.0
+    acknowledged_at: float = 0.0
     created_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:
@@ -1907,13 +1922,18 @@ class TeamMessage:
             "message_id", "team_id", "sender_member_id",
             "recipient_member_id", "work_item_id", "thread_id",
             "interface_id", "state_ref", "authority_effect",
-            "deduplication_key",
+            "deduplication_key", "transport_receipt_id", "last_error",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(self, "kind", TeamMessageKind(self.kind))
         object.__setattr__(
             self, "visibility", TeamMessageVisibility(self.visibility))
+        object.__setattr__(
+            self,
+            "delivery_status",
+            TeamMessageDeliveryStatus(self.delivery_status),
+        )
         if not self.team_id or not self.recipient_member_id:
             raise ValueError("TeamMessage 缺少 team/recipient")
         object.__setattr__(self, "payload", _mapping(self.payload))
@@ -1926,14 +1946,84 @@ class TeamMessage:
         object.__setattr__(
             self, "delivered_at", max(0.0, float(self.delivered_at)))
         object.__setattr__(
+            self, "delivery_attempt",
+            max(0, int(self.delivery_attempt)))
+        object.__setattr__(
+            self, "retry_at", max(0.0, float(self.retry_at)))
+        object.__setattr__(
+            self, "acknowledged_at",
+            max(0.0, float(self.acknowledged_at)))
+        if (
+            self.delivery_status is TeamMessageDeliveryStatus.PENDING
+            and self.delivered_at > 0.0
+        ):
+            object.__setattr__(
+                self,
+                "delivery_status",
+                TeamMessageDeliveryStatus.DELIVERED,
+            )
+            object.__setattr__(
+                self,
+                "acknowledged_at",
+                self.acknowledged_at or self.delivered_at,
+            )
+        object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
 
     @property
     def pending(self) -> bool:
-        return self.delivered_at <= 0.0
+        return self.delivery_status not in {
+            TeamMessageDeliveryStatus.DELIVERED,
+            TeamMessageDeliveryStatus.DEAD_LETTER,
+        }
 
-    def mark_delivered(self) -> "TeamMessage":
-        return replace(self, delivered_at=time.time())
+    def begin_delivery(self) -> "TeamMessage":
+        return replace(
+            self,
+            delivery_status=TeamMessageDeliveryStatus.DELIVERING,
+            delivery_attempt=self.delivery_attempt + 1,
+            retry_at=0.0,
+            last_error="",
+            delivered_at=0.0,
+            acknowledged_at=0.0,
+        )
+
+    def mark_delivered(
+        self,
+        receipt_id: str = "",
+        *,
+        now: float | None = None,
+    ) -> "TeamMessage":
+        current = time.time() if now is None else float(now)
+        return replace(
+            self,
+            delivery_status=TeamMessageDeliveryStatus.DELIVERED,
+            transport_receipt_id=str(receipt_id or "").strip(),
+            delivered_at=current,
+            acknowledged_at=current,
+            retry_at=0.0,
+            last_error="",
+        )
+
+    def mark_delivery_failed(
+        self,
+        error: str,
+        *,
+        retry_at: float,
+        max_attempts: int,
+    ) -> "TeamMessage":
+        dead = self.delivery_attempt >= max(1, int(max_attempts))
+        return replace(
+            self,
+            delivery_status=(
+                TeamMessageDeliveryStatus.DEAD_LETTER
+                if dead else TeamMessageDeliveryStatus.RETRY_WAIT
+            ),
+            retry_at=0.0 if dead else max(0.0, float(retry_at)),
+            last_error=str(error or "delivery failed"),
+            delivered_at=0.0,
+            acknowledged_at=0.0,
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -1953,7 +2043,14 @@ class TeamMessage:
             "revision_ids": list(self.revision_ids),
             "authority_effect": self.authority_effect,
             "deduplication_key": self.deduplication_key,
+            "delivery_status": TeamMessageDeliveryStatus(
+                self.delivery_status).value,
+            "delivery_attempt": self.delivery_attempt,
+            "transport_receipt_id": self.transport_receipt_id,
+            "retry_at": self.retry_at,
+            "last_error": self.last_error,
             "delivered_at": self.delivered_at,
+            "acknowledged_at": self.acknowledged_at,
             "created_at": self.created_at,
         }
 
@@ -1976,7 +2073,16 @@ class TeamMessage:
             revision_ids=_strings(raw.get("revision_ids")),
             authority_effect=str(raw.get("authority_effect") or "none"),
             deduplication_key=str(raw.get("deduplication_key") or ""),
+            delivery_status=str(raw.get("delivery_status") or "pending"),
+            delivery_attempt=int(
+                str(raw.get("delivery_attempt") or 0)),
+            transport_receipt_id=str(
+                raw.get("transport_receipt_id") or ""),
+            retry_at=float(str(raw.get("retry_at") or 0.0)),
+            last_error=str(raw.get("last_error") or ""),
             delivered_at=float(str(raw.get("delivered_at") or 0.0)),
+            acknowledged_at=float(
+                str(raw.get("acknowledged_at") or 0.0)),
             created_at=float(str(raw.get("created_at") or 0.0)),
         )
 
@@ -3398,6 +3504,7 @@ __all__ = [
     "TeamMembershipRevision",
     "TeamMembershipStatus",
     "TeamMessage",
+    "TeamMessageDeliveryStatus",
     "TeamMessageKind",
     "TeamMessageVisibility",
     "TeamRevision",

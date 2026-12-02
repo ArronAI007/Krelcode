@@ -61,6 +61,11 @@ from ...contracts.team import (
     TopologySelectionContext,
 )
 from ...storage.team_store import LocalTeamStore
+from .team_routing import (
+    TeamDynamicRouter,
+    TeamRoutingDecision,
+    TeamRoutingProposal,
+)
 from .team_topology import TeamTopologyPolicy
 
 
@@ -128,6 +133,7 @@ class TeamCoordinator:
         adapter_registry: TeamMemberAdapterRegistryPort | None = None,
         binding_stale_after_seconds: float = 300.0,
         topology_policy: TeamTopologyPolicy | None = None,
+        dynamic_router: TeamDynamicRouter | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
@@ -136,6 +142,7 @@ class TeamCoordinator:
         self.binding_stale_after_seconds = max(
             1.0, float(binding_stale_after_seconds))
         self.topology_policy = topology_policy or TeamTopologyPolicy()
+        self.dynamic_router = dynamic_router
 
     def create_team(
         self,
@@ -970,7 +977,7 @@ class TeamCoordinator:
                 continue
             if not set(current.depends_on).issubset(completed):
                 continue
-            member = self._choose_member(state, current)
+            member, routing_decision = self._choose_member(state, current)
             if member is None:
                 self._escalate_no_member(state, current)
                 continue
@@ -1001,6 +1008,9 @@ class TeamCoordinator:
                 metadata={
                     "attempt": run_number,
                     "team_manifest_version": state.manifest.version,
+                    "routing_decision": (
+                        routing_decision.to_dict()
+                        if routing_decision is not None else {}),
                 },
             )
             reservation = current.advance(
@@ -2058,27 +2068,76 @@ class TeamCoordinator:
         self,
         team_id: str,
         transport: TeamMessageTransportPort,
+        *,
+        now: float | None = None,
+        max_attempts: int = 3,
+        backoff_seconds: float = 1.0,
     ) -> tuple[str, ...]:
         state = self.state(team_id)
+        current = time.time() if now is None else float(now)
         delivered: list[str] = []
         for message in state.messages:
             if not message.pending:
                 continue
-            await transport.send(message)
-            delivered.append(message.message_id)
+            if message.retry_at and message.retry_at > current:
+                continue
 
-            def mark_delivered(value: TeamState) -> TeamState:
+            def begin(value: TeamState) -> TeamState:
                 return replace(
                     value,
                     messages=tuple(
-                        item.mark_delivered()
+                        item.begin_delivery()
                         if item.message_id == message.message_id else item
                         for item in value.messages
                     ),
                     updated_at=time.time(),
                 )
 
-            self.store.mutate(
+            state = self.store.mutate(team_id, begin)
+            attempted = next(
+                item for item in state.messages
+                if item.message_id == message.message_id)
+            try:
+                receipt_id = await transport.send(attempted)
+            except Exception as exc:
+                retry_at = (
+                    current
+                    + max(0.0, float(backoff_seconds))
+                    * (2 ** max(0, attempted.delivery_attempt - 1))
+                )
+
+                def mark_failed(value: TeamState) -> TeamState:
+                    return replace(
+                        value,
+                        messages=tuple(
+                            item.mark_delivery_failed(
+                                f"{type(exc).__name__}: {exc}",
+                                retry_at=retry_at,
+                                max_attempts=max_attempts,
+                            )
+                            if item.message_id == message.message_id else item
+                            for item in value.messages
+                        ),
+                        updated_at=time.time(),
+                    )
+
+                state = self.store.mutate(team_id, mark_failed)
+                continue
+            delivered.append(message.message_id)
+
+            def mark_delivered(value: TeamState) -> TeamState:
+                return replace(
+                    value,
+                    messages=tuple(
+                        item.mark_delivered(
+                            str(receipt_id or ""), now=current)
+                        if item.message_id == message.message_id else item
+                        for item in value.messages
+                    ),
+                    updated_at=time.time(),
+                )
+
+            state = self.store.mutate(
                 team_id,
                 mark_delivered,
             )
@@ -2345,7 +2404,7 @@ class TeamCoordinator:
         self,
         state: TeamState,
         item: TeamWorkItem,
-    ) -> TeamMember | None:
+    ) -> tuple[TeamMember | None, TeamRoutingDecision | None]:
         eligible = state.manifest.eligible_members(
             role=item.role,
             capabilities=item.required_capabilities,
@@ -2389,10 +2448,30 @@ class TeamCoordinator:
                 member.agent_id,
             ).allowed
         )
-        return next((
+        with_capacity = tuple(
             member for member in eligible
             if running.get(member.agent_id, 0) < member.max_concurrency
+        )
+        if self.dynamic_router is None:
+            return (
+                next(iter(with_capacity), None),
+                None,
+            )
+        raw_proposal = item.metadata.get("routing_proposal")
+        proposal = TeamRoutingProposal.from_mapping(
+            raw_proposal if isinstance(raw_proposal, Mapping) else None)
+        decision = self.dynamic_router.select(
+            with_capacity,
+            item,
+            proposal=proposal,
+            tenant_id=str(state.manifest.metadata.get("tenant_id") or ""),
+            workspace_id=str(item.metadata.get("workspace_id") or ""),
+        )
+        selected = next((
+            member for member in with_capacity
+            if member.agent_id == decision.selected_member_id
         ), None)
+        return selected, decision
 
     def _validate_message_visibility(
         self,

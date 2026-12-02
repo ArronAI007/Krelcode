@@ -251,6 +251,43 @@ Assignment, Handoff, Conflict and Escalation payloads contain event identifiers
 and bounded event details, not a copy of mutable WorkItem state. A recipient
 reads Team State and referenced Artifacts after receiving the notification.
 
+Delivery itself is persistent. Each message records delivery status
+(`pending`, `delivering`, `delivered`, `retry_wait` or `dead_letter`), attempt
+count, structured transport receipt, next retry time, last error and
+acknowledgement time. The outbox commits an attempt before calling transport,
+records success only after an ACK, and applies exponential retry until a
+caller-selected limit becomes a dead letter. An ACK is not Task completion.
+
+### A2A adapter
+
+`A2ARemoteAgentTransport` maps standard A2A concepts explicitly:
+
+| A2A | Krelcode |
+|---|---|
+| Agent Card | `RemoteAgentDescriptor` plus digest/signature/issuer/trust domain/expiry |
+| `contextId` | `RemoteTaskBinding.context_id` |
+| A2A Task ID | `remote_task_id` |
+| RuntimeTask / WorkItemRun | `local_task_id` |
+| A2A Artifact | content-addressed `ArtifactRef` |
+| A2A Message/update | `RemoteTaskEvent` |
+
+A2A Task and Message identities never become Team State directly. Trusted-card
+mode requires a verified, unexpired Card before accepting the endpoint.
+
+Remote update mode is negotiated from polling/streaming/push declarations.
+`hybrid` falls back to polling after stream failure; every mode still calls
+`inspect()` before treating a remote Task as terminal. Signed push callbacks
+validate expiry, time window, HMAC signature and one-time nonce through a
+replay-store port.
+
+### Dynamic candidate routing
+
+`TeamDynamicRouter` combines TeamMembers, A2A Card capabilities and gateway
+AgentRoutes. A model-supplied `routing_proposal` can rank candidates, but it
+cannot admit one that fails capability, health, tenant, Workspace, trust or
+release constraints. The selected member, rejected candidates and proposal
+influence are stored in `WorkItemRun.metadata.routing_decision`.
+
 The transport can be backed by the existing A2A/remote-agent gateway, a local
 process bridge or another connector. Team Store remains authoritative for
 message history and retry state; the transport does not own team membership or
@@ -280,6 +317,14 @@ index/search results, while project-wide memory without a Team tag remains
 available. This reuses the existing Memory revision, validation, expiry,
 rejection and revalidation lifecycle rather than introducing a team-specific
 memory database.
+
+### MCP Tasks extension isolation
+
+MCP remains a separate tool/resource governance plane. If an MCP server returns
+an MCP Tasks-extension handle, `MCPTaskHandle` stores the server, tool,
+protocol/session, tool-call and RuntimeTask IDs separately. It explicitly does
+not claim to be an A2A Task, RuntimeTask or WorkItem. Callers map its updates to
+the owning ToolInvocation or RuntimeTask.
 
 ## Boundaries
 

@@ -26,6 +26,13 @@ from .team_coordinator import (
     TemplateTeamSubmissionFactory,
 )
 from .team_topology import TeamTopologyPolicy
+from .team_routing import (
+    AgentRouteLike,
+    TeamDynamicRouter,
+    TeamRoutingCandidate,
+    TeamRoutingDecision,
+    TeamRoutingProposal,
+)
 from .team_adapters import (
     CodingAgentMemberAdapter,
     FrameworkAgentMemberAdapter,
@@ -97,6 +104,11 @@ __all__ = [
     "MemberPreflightResult",
     "TeamCoordinator",
     "TeamTopologyPolicy",
+    "AgentRouteLike",
+    "TeamDynamicRouter",
+    "TeamRoutingCandidate",
+    "TeamRoutingDecision",
+    "TeamRoutingProposal",
     "TeamMessageTransportPort",
     "TeamRuntimeSubmission",
     "TeamSubmissionFactoryPort",

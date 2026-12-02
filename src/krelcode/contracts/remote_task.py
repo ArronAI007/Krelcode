@@ -16,6 +16,14 @@ from .application import ApplicationRequest
 from .delegation import DelegationContract
 from .loop import WaitCondition, WaitKind
 from .runtime import RuntimeTaskStatus
+from .remote_update import (
+    RemoteAgentPushPort,
+    RemoteAgentStreamingPort,
+    RemoteAgentTrustEvidence,
+    RemotePushRegistration,
+    RemoteTaskUpdateMode,
+    select_remote_update_mode,
+)
 from .trace import TraceContext
 
 
@@ -165,6 +173,9 @@ class RemoteAgentDescriptor:
     auth_schemes: tuple[str, ...] = ()
     tenant_scope: str = ""
     healthy: bool = True
+    update_modes: tuple[RemoteTaskUpdateMode | str, ...] = (
+        RemoteTaskUpdateMode.POLLING,)
+    trust_evidence: Optional[RemoteAgentTrustEvidence] = None
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -198,6 +209,22 @@ class RemoteAgentDescriptor:
             self, "tenant_scope", str(self.tenant_scope or "").strip())
         object.__setattr__(self, "healthy", bool(self.healthy))
         object.__setattr__(
+            self,
+            "update_modes",
+            tuple(dict.fromkeys(
+                RemoteTaskUpdateMode(item)
+                for item in (
+                    self.update_modes or (RemoteTaskUpdateMode.POLLING,))
+            )),
+        )
+        trust = self.trust_evidence
+        if trust is not None and not isinstance(
+            trust, RemoteAgentTrustEvidence
+        ):
+            trust = RemoteAgentTrustEvidence.from_mapping(
+                trust if isinstance(trust, Mapping) else None)
+        object.__setattr__(self, "trust_evidence", trust)
+        object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
     def to_dict(self) -> dict[str, object]:
@@ -214,6 +241,13 @@ class RemoteAgentDescriptor:
             "auth_schemes": list(self.auth_schemes),
             "tenant_scope": self.tenant_scope,
             "healthy": self.healthy,
+            "update_modes": [
+                RemoteTaskUpdateMode(item).value
+                for item in self.update_modes
+            ],
+            "trust_evidence": (
+                self.trust_evidence.to_dict()
+                if self.trust_evidence is not None else None),
             "metadata": dict(self.metadata),
         }
 
@@ -222,6 +256,8 @@ class RemoteAgentDescriptor:
         cls,
         raw: Mapping[str, object],
     ) -> "RemoteAgentDescriptor":
+        update_modes_raw = raw.get("update_modes")
+        trust_raw = raw.get("trust_evidence")
         return cls(
             agent_id=str(raw.get("agent_id") or ""),
             name=str(raw.get("name") or ""),
@@ -236,6 +272,13 @@ class RemoteAgentDescriptor:
             auth_schemes=_strings(raw.get("auth_schemes")),
             tenant_scope=str(raw.get("tenant_scope") or ""),
             healthy=bool(raw.get("healthy", True)),
+            update_modes=tuple(
+                str(item) for item in (
+                    update_modes_raw
+                    if isinstance(update_modes_raw, list)
+                    else ("polling",))),
+            trust_evidence=RemoteAgentTrustEvidence.from_mapping(
+                trust_raw if isinstance(trust_raw, Mapping) else None),
             metadata=_mapping(raw.get("metadata")),
         )
 
@@ -251,6 +294,7 @@ class RemoteTaskRequest:
     tenant_id: str = ""
     principal_id: str = ""
     session_id: str = ""
+    context_id: str = ""
     trace_id: str = ""
     traceparent: str = ""
     trace_state: Mapping[str, str] = field(default_factory=dict)
@@ -259,6 +303,7 @@ class RemoteTaskRequest:
     deadline_at: Optional[float] = None
     idempotency_key: str = ""
     callback_url: str = ""
+    update_mode: RemoteTaskUpdateMode | str = RemoteTaskUpdateMode.POLLING
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -268,6 +313,7 @@ class RemoteTaskRequest:
             "tenant_id",
             "principal_id",
             "session_id",
+            "context_id",
             "trace_id",
             "idempotency_key",
             "callback_url",
@@ -280,6 +326,8 @@ class RemoteTaskRequest:
             raise ValueError("RemoteTaskRequest.agent_id 不能为空")
         object.__setattr__(self, "input_refs", _strings(self.input_refs))
         object.__setattr__(self, "data_scope", _strings(self.data_scope))
+        object.__setattr__(
+            self, "update_mode", RemoteTaskUpdateMode(self.update_mode))
         if self.deadline_at is not None:
             object.__setattr__(
                 self, "deadline_at", float(self.deadline_at))
@@ -303,6 +351,7 @@ class RemoteTaskRequest:
             "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "session_id": self.session_id,
+            "context_id": self.context_id,
             "trace_id": self.trace_id,
             "traceparent": self.traceparent,
             "trace_state": dict(self.trace_state),
@@ -311,6 +360,7 @@ class RemoteTaskRequest:
             "deadline_at": self.deadline_at,
             "idempotency_key": self.idempotency_key,
             "callback_url": self.callback_url,
+            "update_mode": RemoteTaskUpdateMode(self.update_mode).value,
             "metadata": dict(self.metadata),
         }
 
@@ -326,11 +376,15 @@ class RemoteTaskBinding:
     tenant_id: str = ""
     principal_id: str = ""
     session_id: str = ""
+    context_id: str = ""
     trace_id: str = ""
     traceparent: str = ""
     trace_state: Mapping[str, str] = field(default_factory=dict)
     idempotency_key: str = ""
     event_cursor: int = 0
+    update_mode: RemoteTaskUpdateMode | str = RemoteTaskUpdateMode.POLLING
+    callback_url: str = ""
+    push_registration_id: str = ""
     created_at: float = field(default_factory=time.time)
     updated_at: float = 0.0
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -344,8 +398,11 @@ class RemoteTaskBinding:
             "tenant_id",
             "principal_id",
             "session_id",
+            "context_id",
             "trace_id",
             "idempotency_key",
+            "callback_url",
+            "push_registration_id",
         ):
             object.__setattr__(
                 self, name, str(getattr(self, name) or "").strip())
@@ -357,6 +414,8 @@ class RemoteTaskBinding:
             raise ValueError("RemoteTaskBinding.agent_id 不能为空")
         object.__setattr__(
             self, "event_cursor", max(0, int(self.event_cursor)))
+        object.__setattr__(
+            self, "update_mode", RemoteTaskUpdateMode(self.update_mode))
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
@@ -387,11 +446,15 @@ class RemoteTaskBinding:
             tenant_id=self.tenant_id,
             principal_id=self.principal_id,
             session_id=self.session_id,
+            context_id=self.context_id,
             trace_id=self.trace_id,
             traceparent=self.traceparent,
             trace_state=dict(self.trace_state),
             idempotency_key=self.idempotency_key,
             event_cursor=max(self.event_cursor, int(event_cursor)),
+            update_mode=self.update_mode,
+            callback_url=self.callback_url,
+            push_registration_id=self.push_registration_id,
             created_at=self.created_at,
             updated_at=updated_at or time.time(),
             metadata=dict(self.metadata),
@@ -406,11 +469,15 @@ class RemoteTaskBinding:
             "tenant_id": self.tenant_id,
             "principal_id": self.principal_id,
             "session_id": self.session_id,
+            "context_id": self.context_id,
             "trace_id": self.trace_id,
             "traceparent": self.traceparent,
             "trace_state": dict(self.trace_state),
             "idempotency_key": self.idempotency_key,
             "event_cursor": self.event_cursor,
+            "update_mode": RemoteTaskUpdateMode(self.update_mode).value,
+            "callback_url": self.callback_url,
+            "push_registration_id": self.push_registration_id,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "metadata": dict(self.metadata),
@@ -426,6 +493,7 @@ class RemoteTaskBinding:
             tenant_id=str(raw.get("tenant_id") or ""),
             principal_id=str(raw.get("principal_id") or ""),
             session_id=str(raw.get("session_id") or ""),
+            context_id=str(raw.get("context_id") or ""),
             trace_id=str(raw.get("trace_id") or ""),
             traceparent=str(raw.get("traceparent") or ""),
             trace_state={
@@ -435,6 +503,10 @@ class RemoteTaskBinding:
             },
             idempotency_key=str(raw.get("idempotency_key") or ""),
             event_cursor=_int(raw.get("event_cursor")),
+            update_mode=str(raw.get("update_mode") or "polling"),
+            callback_url=str(raw.get("callback_url") or ""),
+            push_registration_id=str(
+                raw.get("push_registration_id") or ""),
             created_at=_float(raw.get("created_at"), time.time()),
             updated_at=_float(raw.get("updated_at")),
             metadata=_mapping(raw.get("metadata")),
@@ -661,6 +733,8 @@ def remote_task_status(value: object) -> RemoteTaskStatus:
 
 
 def _status(value: object) -> RemoteTaskStatus:
+    if isinstance(value, RemoteTaskStatus):
+        return value
     normalized = str(value or "unknown").strip().lower().replace("-", "_")
     aliases = {
         "pending": RemoteTaskStatus.SUBMITTED,
@@ -732,6 +806,9 @@ def _trace_fields(
 
 __all__ = [
     "RemoteAgentDescriptor",
+    "RemoteAgentPushPort",
+    "RemoteAgentStreamingPort",
+    "RemoteAgentTrustEvidence",
     "RemoteAgentTransportPort",
     "RemoteRuntimeTaskProjection",
     "RemoteTaskBinding",
@@ -744,6 +821,9 @@ __all__ = [
     "RemoteTaskResult",
     "RemoteTaskSnapshot",
     "RemoteTaskStatus",
+    "RemoteTaskUpdateMode",
+    "RemotePushRegistration",
+    "select_remote_update_mode",
     "remote_task_status",
     "project_remote_runtime_status",
 ]
