@@ -25,6 +25,7 @@ from .session_commit_store import (
     SessionCommitRequestConflict,
     SessionCommitStoreError,
 )
+from .team_store import LocalTeamStore, TeamStoreError
 from .evidence_store import LocalEvidenceStore
 from .event_log import EVENT_LOG_META_KEY, EVENT_LOG_VERSION, LocalEventLog
 from .external_event_inbox import (
@@ -169,6 +170,8 @@ __all__ = [
     "LocalSessionCommitStore",
     "SessionCommitRequestConflict",
     "SessionCommitStoreError",
+    "LocalTeamStore",
+    "TeamStoreError",
     "EVENT_LOG_META_KEY",
     "EVENT_LOG_VERSION",
     "LocalArtifactStore",
