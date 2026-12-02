@@ -42,7 +42,10 @@ from krelcode.contracts.plan import (
 from krelcode.contracts.recovery import RecoveryStrategy
 from krelcode.contracts.runtime import RuntimeRetryPolicy, RuntimeTask
 from krelcode.contracts.task_lifecycle import (
+    SideEffectCommitPhase,
+    SideEffectIdempotencyCapability,
     SideEffectStatus,
+    SideEffectSubmissionCertainty,
     TaskErrorClass,
     TaskSideEffectRecord,
     evaluate_side_effect_replay,
@@ -85,7 +88,15 @@ def test_side_effect_replay_fails_closed_for_unknown_effect() -> None:
         resource="upsert",
         status=SideEffectStatus.COMMITTED,
         idempotency_key="action-idempotent",
-        metadata={"idempotent": True, "replay_safe": True},
+        idempotency_capability=SideEffectIdempotencyCapability.REQUEST_KEY,
+        idempotency_scope="task:task-1",
+        capability_verified_at=1.0,
+        submission_certainty=SideEffectSubmissionCertainty.CONFIRMED,
+        provider_receipt_id="receipt-1",
+        provider_receipt_digest="a" * 64,
+        pre_effect_checkpoint_id="checkpoint-before",
+        post_effect_checkpoint_id="checkpoint-after",
+        commit_phase=SideEffectCommitPhase.STATE_COMMITTED,
     )
     assert evaluate_side_effect_replay((safe,)).allowed is True
 

@@ -18,7 +18,10 @@ from ...contracts.loop import WaitCondition, WaitKind
 from ...contracts.gateway_routing_policy import RoutingTaskState
 from ...contracts.task_lifecycle import (
     EventLogIntegrityResult,
+    SideEffectCommitPhase,
+    SideEffectIdempotencyCapability,
     SideEffectStatus,
+    SideEffectSubmissionCertainty,
     TaskAttachment,
     TaskContinuation,
     TaskErrorClass,
@@ -437,6 +440,8 @@ class TaskStateControlMixin:
             payload={
                 "effect_id": side_effect.effect_id,
                 "status": SideEffectStatus(side_effect.status).value,
+                "commit_phase": SideEffectCommitPhase(
+                    side_effect.commit_phase).value,
             },
         )
 
@@ -450,6 +455,17 @@ class TaskStateControlMixin:
         external_object_id: str = "",
         external_object_type: str = "",
         external_system: str = "",
+        idempotency_capability: (
+            SideEffectIdempotencyCapability | str | None) = None,
+        idempotency_scope: str = "",
+        capability_verified_at: float | None = None,
+        submission_certainty: (
+            SideEffectSubmissionCertainty | str | None) = None,
+        provider_receipt_id: str = "",
+        provider_receipt_digest: str = "",
+        pre_effect_checkpoint_id: str = "",
+        post_effect_checkpoint_id: str = "",
+        commit_phase: SideEffectCommitPhase | str | None = None,
         authoritative_query: Mapping[str, object] | None = None,
         authoritative_result: Mapping[str, object] | None = None,
         evidence: Mapping[str, object] | None = None,
@@ -458,12 +474,13 @@ class TaskStateControlMixin:
         state = self.inspect(task_id)
         effects: list[TaskSideEffectRecord] = []
         matched = False
+        matched_phase = SideEffectCommitPhase.PREPARED
         for item in state.side_effects:
             if item.effect_id != effect_id:
                 effects.append(item)
                 continue
             matched = True
-            effects.append(replace(
+            updated_effect = replace(
                 item,
                 status=SideEffectStatus(status),
                 compensation=compensation or item.compensation,
@@ -473,6 +490,36 @@ class TaskStateControlMixin:
                     external_object_type or item.external_object_type),
                 external_system=(
                     external_system or item.external_system),
+                idempotency_capability=(
+                    SideEffectIdempotencyCapability(
+                        idempotency_capability)
+                    if idempotency_capability is not None
+                    else item.idempotency_capability),
+                idempotency_scope=(
+                    idempotency_scope or item.idempotency_scope),
+                capability_verified_at=(
+                    max(0.0, float(capability_verified_at))
+                    if capability_verified_at is not None
+                    else item.capability_verified_at),
+                submission_certainty=(
+                    SideEffectSubmissionCertainty(submission_certainty)
+                    if submission_certainty is not None
+                    else item.submission_certainty),
+                provider_receipt_id=(
+                    provider_receipt_id or item.provider_receipt_id),
+                provider_receipt_digest=(
+                    provider_receipt_digest
+                    or item.provider_receipt_digest),
+                pre_effect_checkpoint_id=(
+                    pre_effect_checkpoint_id
+                    or item.pre_effect_checkpoint_id),
+                post_effect_checkpoint_id=(
+                    post_effect_checkpoint_id
+                    or item.post_effect_checkpoint_id),
+                commit_phase=(
+                    SideEffectCommitPhase(commit_phase)
+                    if commit_phase is not None
+                    else item.commit_phase),
                 authoritative_query={
                     **dict(item.authoritative_query),
                     **dict(authoritative_query or {}),
@@ -489,7 +536,9 @@ class TaskStateControlMixin:
                     **dict(item.evidence),
                     **dict(evidence or {}),
                 },
-            ))
+            )
+            matched_phase = SideEffectCommitPhase(updated_effect.commit_phase)
+            effects.append(updated_effect)
         if not matched:
             raise KeyError(f"未知 side effect: {effect_id}")
         error_info = state.error_info
@@ -526,6 +575,7 @@ class TaskStateControlMixin:
                 "status": SideEffectStatus(status).value,
                 "external_object_id": external_object_id,
                 "external_system": external_system,
+                "commit_phase": matched_phase.value,
             },
         )
 
@@ -597,19 +647,44 @@ def unsafe_checkpoint_recovery(
     task_id: str,
     checkpoint: RuntimeCheckpointRef | None,
     continuation: TaskContinuation | None,
+    side_effects: tuple[TaskSideEffectRecord, ...] = (),
 ) -> TaskRecoveryDecision | None:
-    if checkpoint is None or checkpoint.safe_to_resume:
-        return None
+    replay = evaluate_side_effect_replay(side_effects)
+    if replay.allowed:
+        if checkpoint is None or checkpoint.safe_to_resume:
+            return None
+        resolved_ids = {
+            item.effect_id for item in side_effects
+            if SideEffectStatus(item.status) in {
+                SideEffectStatus.NOT_APPLIED,
+                SideEffectStatus.COMPENSATED,
+                SideEffectStatus.COMMITTED,
+            }
+        }
+        if (
+            checkpoint.pending_side_effects
+            and set(checkpoint.pending_side_effects) <= resolved_ids
+        ):
+            return None
+    if not replay.allowed:
+        reason = replay.reason
+        blocking_ids = replay.blocking_effect_ids
+    else:
+        reason = "checkpoint has unresolved side effects"
+        blocking_ids = (
+            checkpoint.pending_side_effects if checkpoint is not None else ())
     return TaskRecoveryDecision(
         allowed=False,
         requires_user=True,
         checks=(TaskRecoveryCheck(
             code="checkpoint.safe_to_resume",
             passed=False,
-            reason="checkpoint has unresolved side effects",
+            reason=reason,
             evidence={
-                "checkpoint_id": checkpoint.checkpoint_id,
-                "pending_side_effects": list(checkpoint.pending_side_effects),
+                "checkpoint_id": (
+                    checkpoint.checkpoint_id
+                    if checkpoint is not None else ""),
+                "pending_side_effects": list(blocking_ids),
             },
         ),),
         continuation=continuation,

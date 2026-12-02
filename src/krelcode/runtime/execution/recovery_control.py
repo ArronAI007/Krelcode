@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, cast
 
 from ...contracts.external_state import (
+    ExternalObjectObservation,
     ExternalObjectRef,
     ExternalObjectState,
 )
@@ -19,10 +20,14 @@ from ...contracts.runtime import (
     RuntimeTaskState,
 )
 from ...contracts.task_lifecycle import (
+    SideEffectCommitPhase,
     SideEffectStatus,
+    SideEffectSubmissionCertainty,
     TaskContinuation,
     TaskRecoveryCheck,
     TaskRecoveryDecision,
+    TaskSideEffectRecord,
+    evaluate_side_effect_replay,
 )
 from .task_state_control import unsafe_checkpoint_recovery
 
@@ -97,10 +102,12 @@ async def reconcile_authoritative_side_effects(
             SideEffectStatus.COMPENSATED,
         }:
             continue
-        if effect.preflight.get("confirmed") is True:
+        replay = evaluate_side_effect_replay((effect,))
+        if replay.allowed:
             checks.append(TaskRecoveryCheck(
                 code="side_effects.authoritative_query",
                 passed=True,
+                reason="effect already has verified submission evidence",
                 evidence={"effect_id": effect.effect_id},
             ))
             continue
@@ -147,7 +154,14 @@ async def reconcile_authoritative_side_effects(
                 "resource": effect.resource,
             },
         )
-        observation = await query.query(ref)
+        try:
+            observation = await query.query(ref)
+        except Exception as exc:
+            observation = ExternalObjectObservation(
+                ref=ref,
+                state=ExternalObjectState.UNKNOWN,
+                query_error=f"{type(exc).__name__}: {exc}",
+            )
         trace = getattr(runtime, "_trace_runtime_event", None)
         if callable(trace):
             trace(
@@ -168,6 +182,21 @@ async def reconcile_authoritative_side_effects(
             ExternalObjectState.NOT_APPLIED: SideEffectStatus.NOT_APPLIED,
             ExternalObjectState.UNKNOWN: SideEffectStatus.UNKNOWN,
         }[observation.state]
+        receipt_id, receipt_digest = _reconciled_receipt(
+            effect, observation)
+        certainty = (
+            SideEffectSubmissionCertainty.NOT_SUBMITTED
+            if mapped_status is SideEffectStatus.NOT_APPLIED
+            else SideEffectSubmissionCertainty.CONFIRMED
+            if mapped_status is SideEffectStatus.COMMITTED
+            and receipt_id
+            and receipt_digest
+            else SideEffectSubmissionCertainty.UNKNOWN
+        )
+        reconciliation_phase = (
+            SideEffectCommitPhase.RECONCILED
+            if observation.confirmed else effect.commit_phase
+        )
         update = getattr(runtime, "update_side_effect", None)
         if callable(update):
             state = update(
@@ -177,6 +206,10 @@ async def reconcile_authoritative_side_effects(
                 external_object_id=ref.object_id,
                 external_object_type=ref.object_type,
                 external_system=ref.system,
+                submission_certainty=certainty,
+                provider_receipt_id=receipt_id,
+                provider_receipt_digest=receipt_digest,
+                commit_phase=reconciliation_phase,
                 authoritative_query={
                     "operation": ref.query_operation,
                     "arguments": dict(ref.query_arguments),
@@ -196,6 +229,8 @@ async def reconcile_authoritative_side_effects(
                 evidence={
                     "authoritative_query": observation.to_dict(),
                     "external_object_id": ref.object_id,
+                    "provider_receipt_id": receipt_id,
+                    "provider_receipt_digest": receipt_digest,
                 },
             )
         checks.append(TaskRecoveryCheck(
@@ -209,6 +244,31 @@ async def reconcile_authoritative_side_effects(
             evidence=observation.to_dict(),
         ))
     return state, tuple(checks)
+
+
+def _reconciled_receipt(
+    effect: TaskSideEffectRecord,
+    observation: object,
+) -> tuple[str, str]:
+    evidence = getattr(observation, "evidence", {})
+    values = evidence if isinstance(evidence, Mapping) else {}
+    receipt_id = str(
+        values.get("provider_receipt_id")
+        or values.get("receipt_id")
+        or effect.provider_receipt_id
+        or ""
+    ).strip()
+    receipt_digest = str(
+        values.get("provider_receipt_digest")
+        or values.get("receipt_digest")
+        or effect.provider_receipt_digest
+        or ""
+    ).strip()
+    if receipt_id and not receipt_digest:
+        digest = str(getattr(observation, "digest", "") or "").strip()
+        if digest:
+            receipt_digest = digest
+    return receipt_id, receipt_digest
 
 
 async def probe_recovery(
@@ -348,7 +408,11 @@ async def verify_recovery(
     continuation = state.continuation or task.continuation
     bundle_check = _verify_recovery_bundle(runtime, task_id, state)
     if (unsafe := unsafe_checkpoint_recovery(
-            task_id, state.checkpoint, continuation)) is not None:
+            task_id,
+            state.checkpoint,
+            continuation,
+            state.side_effects,
+    )) is not None:
         return replace(
             unsafe,
             checks=(*unsafe.checks, bundle_check),

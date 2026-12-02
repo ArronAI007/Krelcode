@@ -79,6 +79,7 @@ from krelcode.contracts.execution_fence import (
     ExecutionFence,
     ExecutionFenceAcquireMode,
     ExecutionFencePort,
+    FenceConflictError,
 )
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.contracts.workspace_control import (
@@ -594,7 +595,16 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         else:
             previous = None
         if fence is not None:
-            state = self._adopt_recovery_fence(task, state, fence)
+            self._validate_recovery_fence(task, state, fence)
+            state = replace(
+                state,
+                lease=None,
+                fence_token="",
+                worker_id="",
+                heartbeat_at=0.0,
+                sequence=state.sequence + 1,
+                updated_at=time.time(),
+            )
         self._task_specs[task.task_id] = task
         self._states[task.task_id] = state
         if task.idempotency_key:
@@ -2073,14 +2083,20 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             or "")
         lease = self._new_lease(task_id)
         if self.fence_store is None:
+            execution_epoch = state.execution_epoch + 1
+            fence_token = f"local-{uuid.uuid4().hex}"
             lease = replace(
                 lease,
                 workspace_id=workspace_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
                 heartbeat_at=time.time(),
             )
             return replace(
                 state,
                 workspace_id=workspace_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
                 worker_id=self.owner,
                 heartbeat_at=lease.heartbeat_at,
                 lease=lease,
@@ -2123,6 +2139,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
         state: RuntimeTaskState,
         fence: ExecutionFence,
     ) -> RuntimeTaskState:
+        self._validate_recovery_fence(task, state, fence)
         workspace_id = (
             fence.workspace_id
             or state.workspace_id
@@ -2154,6 +2171,39 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             sequence=state.sequence + 1,
             updated_at=time.time(),
         )
+
+    def _validate_recovery_fence(
+        self,
+        task: RuntimeTask,
+        state: RuntimeTaskState,
+        fence: ExecutionFence,
+    ) -> None:
+        if not fence.active:
+            raise FenceConflictError(
+                f"Recovery fence 已失效: {fence.task_id}")
+        if fence.task_id != task.task_id:
+            raise FenceConflictError(
+                "Recovery fence task 不匹配: "
+                f"{fence.task_id} != {task.task_id}")
+        if (
+            state.workspace_id
+            and fence.workspace_id
+            and state.workspace_id != fence.workspace_id
+        ):
+            raise FenceConflictError(
+                "Recovery fence workspace 不匹配")
+        if fence.execution_epoch <= state.execution_epoch:
+            raise FenceConflictError(
+                "Recovery fence 未产生新的 execution epoch: "
+                f"{fence.execution_epoch} <= {state.execution_epoch}")
+        if self.fence_store is not None and not self.fence_store.validate(
+            task.task_id,
+            fence_token=fence.fence_token,
+            execution_epoch=fence.execution_epoch,
+            workspace_id=fence.workspace_id,
+        ):
+            raise FenceConflictError(
+                "Recovery fence 未通过 store 校验")
 
     def validate_execution_fence(
         self,

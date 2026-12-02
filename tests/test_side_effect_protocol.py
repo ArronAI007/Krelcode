@@ -1,0 +1,481 @@
+"""Side-effect submission, checkpoint and reconciliation protocol tests."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from krelcode.agent.turn.side_effect_runtime import record_side_effect_event
+from krelcode.contracts.application import ApplicationRequestFactory
+from krelcode.contracts.external_state import (
+    ExternalObjectObservation,
+    ExternalObjectRef,
+    ExternalObjectState,
+)
+from krelcode.contracts.runtime import (
+    RuntimeCheckpointRef,
+    RuntimeTask,
+    RuntimeTaskExecutorPort,
+)
+from krelcode.contracts.task_lifecycle import (
+    SideEffectCommitPhase,
+    SideEffectCommitProtocolError,
+    SideEffectIdempotencyCapability,
+    SideEffectIdentity,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+    advance_side_effect_commit_phase,
+    evaluate_side_effect_replay,
+)
+from krelcode.contracts.tool import (
+    SideEffectKind,
+    ToolDescriptor,
+    ToolSideEffectContract,
+)
+from krelcode.core.events import ToolCallCompleted, ToolCallStarted
+from krelcode.core.messages import ToolCall
+from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.runtime.execution.recovery_control import (
+    reconcile_authoritative_side_effects,
+)
+from krelcode.runtime.execution.task_state_control import (
+    unsafe_checkpoint_recovery,
+)
+from krelcode.runtime.execution.task_errors import (
+    RuntimeSideEffectRecoveryRequired,
+)
+
+
+def _task(task_id: str = "effect-task") -> RuntimeTask:
+    return RuntimeTask(
+        task_id=task_id,
+        turn_id=f"turn-{task_id}",
+        message="side effect protocol",
+        application=ApplicationRequestFactory.from_input_source(
+            "headless",
+            goal="side effect protocol",
+        ),
+    )
+
+
+class _Executor(RuntimeTaskExecutorPort):
+    async def execute(self, task: RuntimeTask) -> str:
+        return "done"
+
+
+def _prepared_effect() -> TaskSideEffectRecord:
+    return TaskSideEffectRecord(
+        effect_id="effect-1",
+        task_id="task-1",
+        kind="external_state",
+        resource="release-1",
+        status=SideEffectStatus.PENDING,
+        idempotency_key="action-stable",
+        idempotency_capability=SideEffectIdempotencyCapability.REQUEST_KEY,
+        idempotency_scope="task:task-1",
+        capability_verified_at=1.0,
+        submission_certainty=SideEffectSubmissionCertainty.NOT_SUBMITTED,
+        commit_phase=SideEffectCommitPhase.PREPARED,
+    )
+
+
+def test_idempotency_key_is_derived_from_logical_call_not_time() -> None:
+    first = SideEffectIdentity.derive(
+        task_id="task-1",
+        turn_id="turn-1",
+        tool_name="write_release",
+        tool_call_id="call-1",
+        arguments={"release": "v1", "body": {"z": 2, "a": 1}},
+    )
+    second = SideEffectIdentity.derive(
+        task_id="task-1",
+        turn_id="turn-2",
+        tool_name="write_release",
+        tool_call_id="call-1",
+        arguments={"body": {"a": 1, "z": 2}, "release": "v1"},
+    )
+    assert first == second
+    assert first.idempotency_key.startswith("action-")
+    first_record = TaskSideEffectRecord(
+        effect_id="effect-1",
+        task_id="task-1",
+        kind="external_state",
+        resource="release-1",
+    )
+    second_record = TaskSideEffectRecord(
+        effect_id="effect-2",
+        task_id="task-1",
+        kind="external_state",
+        resource="release-1",
+    )
+    assert first_record.idempotency_key != second_record.idempotency_key
+
+
+def test_submission_requires_capability_receipt_and_checkpoint_order() -> None:
+    effect = advance_side_effect_commit_phase(
+        _prepared_effect(),
+        SideEffectCommitPhase.PRE_CHECKPOINT_SAVED,
+        checkpoint_id="checkpoint-before",
+    )
+    with pytest.raises(SideEffectCommitProtocolError):
+        advance_side_effect_commit_phase(
+            effect,
+            SideEffectCommitPhase.POST_CHECKPOINT_SAVED,
+            checkpoint_id="checkpoint-after",
+        )
+    effect = advance_side_effect_commit_phase(
+        effect,
+        SideEffectCommitPhase.SUBMITTED,
+    )
+    with pytest.raises(SideEffectCommitProtocolError):
+        advance_side_effect_commit_phase(
+            effect,
+            SideEffectCommitPhase.RECEIPT_RECORDED,
+        )
+    effect = replace(effect, status=SideEffectStatus.COMMITTED)
+    effect = advance_side_effect_commit_phase(
+        effect,
+        SideEffectCommitPhase.RECEIPT_RECORDED,
+        receipt_id="receipt-1",
+        receipt_digest="b" * 64,
+    )
+    assert not evaluate_side_effect_replay((effect,)).allowed
+    effect = advance_side_effect_commit_phase(
+        effect,
+        SideEffectCommitPhase.POST_CHECKPOINT_SAVED,
+        checkpoint_id="checkpoint-after",
+    )
+    effect = advance_side_effect_commit_phase(
+        effect,
+        SideEffectCommitPhase.STATE_COMMITTED,
+    )
+    assert evaluate_side_effect_replay((effect,)).allowed
+
+
+def test_metadata_idempotent_flag_does_not_prove_replay_safety() -> None:
+    effect = TaskSideEffectRecord(
+        effect_id="effect-metadata",
+        task_id="task-1",
+        kind="external_state",
+        resource="release-1",
+        status=SideEffectStatus.COMMITTED,
+        idempotency_key="claimed-by-tool",
+        metadata={"idempotent": True, "replay_safe": True},
+    )
+    decision = evaluate_side_effect_replay((effect,))
+    assert not decision.allowed
+    assert decision.blocking_effect_ids == ("effect-metadata",)
+
+
+def test_unknown_effect_is_reconciled_before_checkpoint_recovery() -> None:
+    class NotAppliedQuery:
+        async def query(
+            self,
+            ref: ExternalObjectRef,
+        ) -> ExternalObjectObservation:
+            return ExternalObjectObservation(
+                ref=ref,
+                state=ExternalObjectState.NOT_APPLIED,
+                authoritative=True,
+                version="8",
+            )
+
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(authoritative_query=NotAppliedQuery())
+        handle = runtime.submit(_task("reconcile-task"), _Executor())
+        await handle.wait()
+        runtime.record_side_effect(
+            handle.task_id,
+            TaskSideEffectRecord(
+                effect_id="effect-reconcile",
+                task_id=handle.task_id,
+                kind="external_state",
+                resource="release-1",
+                status=SideEffectStatus.UNKNOWN,
+                external_object_id="release-1",
+                external_system="release-service",
+                authoritative_query={"operation": "get_release"},
+            ),
+        )
+        checkpoint = RuntimeCheckpointRef(
+            checkpoint_id="checkpoint-unknown",
+            kind="runtime",
+            task_id=handle.task_id,
+            safe_to_resume=False,
+            pending_side_effects=("effect-reconcile",),
+        )
+        state = runtime.record_checkpoint(handle.task_id, checkpoint)
+        assert unsafe_checkpoint_recovery(
+            handle.task_id,
+            state.checkpoint,
+            state.continuation,
+            state.side_effects,
+        ) is not None
+        state, checks = await reconcile_authoritative_side_effects(
+            runtime,
+            handle.task_id,
+            state,
+        )
+        assert checks[0].passed
+        assert state.side_effects[0].status is SideEffectStatus.NOT_APPLIED
+        assert (
+            state.side_effects[0].commit_phase
+            is SideEffectCommitPhase.RECONCILED
+        )
+        assert unsafe_checkpoint_recovery(
+            handle.task_id,
+            state.checkpoint,
+            state.continuation,
+            state.side_effects,
+        ) is None
+
+    asyncio.run(scenario())
+
+
+def test_authoritative_receipt_unblocks_verified_idempotent_effect() -> None:
+    class AppliedQuery:
+        async def query(
+            self,
+            ref: ExternalObjectRef,
+        ) -> ExternalObjectObservation:
+            return ExternalObjectObservation(
+                ref=ref,
+                state=ExternalObjectState.APPLIED,
+                authoritative=True,
+                version="9",
+                evidence={
+                    "provider_receipt_id": "provider-receipt-9",
+                    "provider_receipt_digest": "c" * 64,
+                },
+            )
+
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(authoritative_query=AppliedQuery())
+        handle = runtime.submit(_task("applied-task"), _Executor())
+        await handle.wait()
+        runtime.record_side_effect(
+            handle.task_id,
+            TaskSideEffectRecord(
+                effect_id="effect-applied",
+                task_id=handle.task_id,
+                kind="external_state",
+                resource="release-1",
+                status=SideEffectStatus.UNKNOWN,
+                idempotency_key="action-applied",
+                idempotency_capability=(
+                    SideEffectIdempotencyCapability.REQUEST_KEY),
+                idempotency_scope=f"task:{handle.task_id}",
+                capability_verified_at=1.0,
+                external_object_id="release-1",
+                external_system="release-service",
+                authoritative_query={"operation": "get_release"},
+            ),
+        )
+        state = runtime.record_checkpoint(
+            handle.task_id,
+            RuntimeCheckpointRef(
+                checkpoint_id="checkpoint-applied",
+                kind="runtime",
+                task_id=handle.task_id,
+                safe_to_resume=False,
+                pending_side_effects=("effect-applied",),
+            ),
+        )
+        state, checks = await reconcile_authoritative_side_effects(
+            runtime,
+            handle.task_id,
+            state,
+        )
+        effect = state.side_effects[0]
+        assert checks[0].passed
+        assert effect.status is SideEffectStatus.COMMITTED
+        assert effect.commit_phase is SideEffectCommitPhase.RECONCILED
+        assert effect.provider_receipt_id == "provider-receipt-9"
+        assert evaluate_side_effect_replay((effect,)).allowed
+        assert unsafe_checkpoint_recovery(
+            handle.task_id,
+            state.checkpoint,
+            state.continuation,
+            state.side_effects,
+        ) is None
+
+    asyncio.run(scenario())
+
+
+def test_side_effect_event_records_pre_post_checkpoints_and_receipt() -> None:
+    class Registry:
+        def descriptor(self, name: str) -> ToolDescriptor | None:
+            if name != "publish":
+                return None
+            return ToolDescriptor(
+                side_effect=ToolSideEffectContract(
+                    kind=SideEffectKind.EXTERNAL_STATE,
+                    replay_safe=False,
+                    idempotent=True,
+                    idempotency_capability="request_key",
+                    capability_verified_at=1.0,
+                ),
+            )
+
+    class TaskRuntime:
+        def __init__(self) -> None:
+            self.state = SimpleNamespace(side_effects=())
+            self.checkpoints = 0
+
+        def inspect(self, task_id: str) -> object:
+            return self.state
+
+        def record_side_effect(
+            self,
+            task_id: str,
+            effect: TaskSideEffectRecord,
+        ) -> None:
+            self.state = SimpleNamespace(side_effects=(effect,))
+
+        def update_side_effect(
+            self,
+            task_id: str,
+            effect_id: str,
+            status: SideEffectStatus | str,
+            **updates: object,
+        ) -> None:
+            effect = self.state.side_effects[0]
+            self.state = SimpleNamespace(side_effects=(replace(
+                effect,
+                status=SideEffectStatus(status),
+                **updates,
+            ),))
+
+        def request_checkpoint(
+            self,
+            task_id: str,
+            trigger: object,
+            **kwargs: object,
+        ) -> RuntimeCheckpointRef:
+            self.checkpoints += 1
+            return RuntimeCheckpointRef(
+                checkpoint_id=f"checkpoint-{self.checkpoints}",
+                kind="runtime",
+                task_id=task_id,
+            )
+
+    async def scenario() -> None:
+        task_runtime = TaskRuntime()
+        runtime = SimpleNamespace(
+            _query=SimpleNamespace(task_id="task-1", turn_id="turn-1"),
+            task_runtime=task_runtime,
+            bus=SimpleNamespace(),
+        )
+        loop = SimpleNamespace(
+            services=SimpleNamespace(
+                core=SimpleNamespace(registry=Registry())))
+        call = ToolCall(
+            id="call-publish",
+            name="publish",
+            arguments={"release": "v1"},
+        )
+        await record_side_effect_event(
+            runtime,
+            ToolCallStarted(call),
+            loop,
+        )
+        pending = task_runtime.state.side_effects[0]
+        assert pending.commit_phase is (
+            SideEffectCommitPhase.PRE_CHECKPOINT_SAVED)
+        assert pending.pre_effect_checkpoint_id == "checkpoint-1"
+        await record_side_effect_event(
+            runtime,
+            ToolCallCompleted(
+                tool_call=call,
+                content='{"receipt_id":"provider-1"}',
+                is_error=False,
+                data={"receipt_id": "provider-1"},
+            ),
+            loop,
+        )
+        committed = task_runtime.state.side_effects[0]
+        assert committed.status is SideEffectStatus.COMMITTED
+        assert committed.commit_phase is SideEffectCommitPhase.STATE_COMMITTED
+        assert committed.pre_effect_checkpoint_id == "checkpoint-1"
+        assert committed.post_effect_checkpoint_id == "checkpoint-2"
+        assert committed.provider_receipt_id == "provider-1"
+        assert committed.provider_receipt_digest
+        assert evaluate_side_effect_replay((committed,)).allowed
+
+    asyncio.run(scenario())
+
+
+def test_side_effect_submission_stops_without_pre_effect_checkpoint() -> None:
+    class Registry:
+        def descriptor(self, name: str) -> ToolDescriptor | None:
+            return ToolDescriptor(
+                side_effect=ToolSideEffectContract(
+                    kind=SideEffectKind.EXTERNAL_STATE,
+                ),
+            )
+
+    class TaskRuntime:
+        def __init__(self) -> None:
+            self.state = SimpleNamespace(side_effects=())
+
+        def inspect(self, task_id: str) -> object:
+            return self.state
+
+        def record_side_effect(
+            self,
+            task_id: str,
+            effect: TaskSideEffectRecord,
+        ) -> None:
+            self.state = SimpleNamespace(side_effects=(effect,))
+
+        def update_side_effect(
+            self,
+            task_id: str,
+            effect_id: str,
+            status: SideEffectStatus | str,
+            **updates: object,
+        ) -> None:
+            effect = self.state.side_effects[0]
+            self.state = SimpleNamespace(side_effects=(replace(
+                effect,
+                status=SideEffectStatus(status),
+                **updates,
+            ),))
+
+        def request_checkpoint(
+            self,
+            task_id: str,
+            trigger: object,
+            **kwargs: object,
+        ) -> None:
+            return None
+
+    async def scenario() -> None:
+        task_runtime = TaskRuntime()
+        runtime = SimpleNamespace(
+            _query=SimpleNamespace(task_id="task-1", turn_id="turn-1"),
+            task_runtime=task_runtime,
+            bus=SimpleNamespace(),
+        )
+        loop = SimpleNamespace(
+            services=SimpleNamespace(
+                core=SimpleNamespace(registry=Registry())))
+        with pytest.raises(RuntimeSideEffectRecoveryRequired):
+            await record_side_effect_event(
+                runtime,
+                ToolCallStarted(ToolCall(
+                    id="call-publish",
+                    name="publish",
+                    arguments={"release": "v1"},
+                )),
+                loop,
+            )
+        effect = task_runtime.state.side_effects[0]
+        assert effect.status is SideEffectStatus.NOT_APPLIED
+        assert effect.pre_effect_checkpoint_id == ""
+
+    asyncio.run(scenario())

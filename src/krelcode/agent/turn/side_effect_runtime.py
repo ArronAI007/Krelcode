@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from typing import Any, Mapping, cast
 
-from ...contracts.task_lifecycle import SideEffectIdentity, TaskSideEffectRecord
-from ...contracts.task_lifecycle import SideEffectStatus
+from ...contracts.task_lifecycle import (
+    SideEffectCommitPhase,
+    SideEffectCommitProtocolError,
+    SideEffectIdempotencyCapability,
+    SideEffectIdentity,
+    SideEffectReplayDecision,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+    advance_side_effect_commit_phase,
+)
 from ...contracts.checkpoint import CheckpointTrigger
 from ...contracts.tool import SideEffectKind, ToolDescriptor
 from ...core.events import (
@@ -14,6 +24,9 @@ from ...core.events import (
     SideEffectConfirmationRequired,
     ToolCallCompleted,
     ToolCallStarted,
+)
+from ...runtime.execution.task_errors import (
+    RuntimeSideEffectRecoveryRequired,
 )
 
 
@@ -44,6 +57,9 @@ def _begin_side_effect_attempt(
     state = runtime.task_runtime.inspect(runtime._query.task_id)
     if any(item.effect_id == identity.effect_id for item in state.side_effects):
         return
+    capability = _idempotency_capability(contract)
+    scope = _idempotency_scope(contract, runtime._query.task_id)
+    verified_at = _capability_verified_at(contract)
     external = _external_object_fields(tool_call, contract)
     runtime.task_runtime.record_side_effect(
         runtime._query.task_id,
@@ -54,6 +70,12 @@ def _begin_side_effect_attempt(
             resource=_record_effect_resource(tool_call),
             status=SideEffectStatus.PENDING,
             idempotency_key=identity.idempotency_key,
+            idempotency_capability=capability,
+            idempotency_scope=scope,
+            capability_verified_at=verified_at,
+            submission_certainty=(
+                SideEffectSubmissionCertainty.NOT_SUBMITTED),
+            commit_phase=SideEffectCommitPhase.PREPARED,
             attempt_id=identity.attempt_id,
             request_digest=identity.request_digest,
             compensation=contract.compensation,
@@ -77,7 +99,7 @@ def _begin_side_effect_attempt(
     )
     request_checkpoint = getattr(
         runtime.task_runtime, "request_checkpoint", None)
-    if callable(request_checkpoint):
+    checkpoint = (
         request_checkpoint(
             runtime._query.task_id,
             CheckpointTrigger.SIDE_EFFECT_BEFORE,
@@ -88,6 +110,41 @@ def _begin_side_effect_attempt(
                 "side_effect_kind": SideEffectKind(contract.kind).value,
             },
         )
+        if callable(request_checkpoint) else None
+    )
+    if checkpoint is None:
+        decision = SideEffectReplayDecision(
+            allowed=False,
+            reason=(
+                "side effect submission blocked: pre-effect checkpoint "
+                "was not durably recorded"
+            ),
+            blocking_effect_ids=(identity.effect_id,),
+        )
+        runtime.task_runtime.update_side_effect(
+            runtime._query.task_id,
+            identity.effect_id,
+            SideEffectStatus.NOT_APPLIED,
+            submission_certainty=(
+                SideEffectSubmissionCertainty.NOT_SUBMITTED),
+            preflight={
+                "confirmed": False,
+                "status": "checkpoint_unavailable",
+            },
+        )
+        raise RuntimeSideEffectRecoveryRequired(decision)
+    runtime.task_runtime.update_side_effect(
+        runtime._query.task_id,
+        identity.effect_id,
+        SideEffectStatus.PENDING,
+        pre_effect_checkpoint_id=checkpoint.checkpoint_id,
+        commit_phase=SideEffectCommitPhase.PRE_CHECKPOINT_SAVED,
+        preflight={
+            "status": "intent_durable",
+            "confirmed": False,
+            "checkpoint_id": checkpoint.checkpoint_id,
+        },
+    )
 
 
 async def _complete_side_effect_attempt(
@@ -121,14 +178,25 @@ async def _complete_side_effect_attempt(
         if event.is_error
         else SideEffectStatus.COMMITTED
     )
+    output_digest = hashlib.sha256(event.content.encode("utf-8")).hexdigest()
+    receipt_id, receipt_digest = _provider_receipt(
+        event.data, output_digest, is_error=event.is_error)
+    submission_certainty = (
+        SideEffectSubmissionCertainty.NOT_SUBMITTED
+        if status is SideEffectStatus.NOT_APPLIED
+        else SideEffectSubmissionCertainty.CONFIRMED
+        if receipt_id and receipt_digest
+        else SideEffectSubmissionCertainty.UNKNOWN
+    )
     evidence = {
         "tool_call_id": str(getattr(tool_call, "id", "") or ""),
-        "output_digest": hashlib.sha256(
-            event.content.encode("utf-8")).hexdigest(),
+        "output_digest": output_digest,
         "is_error": event.is_error,
         "error_kind": error_kind,
         "idempotent": contract.idempotent,
         "replay_safe": contract.replay_safe,
+        "provider_receipt_id": receipt_id,
+        "provider_receipt_digest": receipt_digest,
     }
     external = _external_object_fields(
         tool_call, contract, event.data)
@@ -136,6 +204,30 @@ async def _complete_side_effect_attempt(
     evidence["external_system"] = external["system"]
     state = runtime.task_runtime.inspect(runtime._query.task_id)
     if any(item.effect_id == identity.effect_id for item in state.side_effects):
+        current_effect = next(
+            item for item in state.side_effects
+            if item.effect_id == identity.effect_id)
+        commit_phase = SideEffectCommitPhase(current_effect.commit_phase)
+        if status is not SideEffectStatus.NOT_APPLIED:
+            try:
+                advanced = advance_side_effect_commit_phase(
+                    current_effect,
+                    SideEffectCommitPhase.SUBMITTED,
+                    submission_certainty=submission_certainty,
+                )
+                if receipt_id and receipt_digest:
+                    advanced = advance_side_effect_commit_phase(
+                        advanced,
+                        SideEffectCommitPhase.RECEIPT_RECORDED,
+                        receipt_id=receipt_id,
+                        receipt_digest=receipt_digest,
+                    )
+                commit_phase = SideEffectCommitPhase(advanced.commit_phase)
+            except SideEffectCommitProtocolError as exc:
+                status = SideEffectStatus.UNKNOWN
+                submission_certainty = (
+                    SideEffectSubmissionCertainty.UNKNOWN)
+                error_kind = f"commit_protocol: {exc}"
         runtime.task_runtime.update_side_effect(
             runtime._query.task_id,
             identity.effect_id,
@@ -143,6 +235,10 @@ async def _complete_side_effect_attempt(
             external_object_id=str(external["object_id"]),
             external_object_type=str(external["object_type"]),
             external_system=str(external["system"]),
+            submission_certainty=submission_certainty,
+            provider_receipt_id=receipt_id,
+            provider_receipt_digest=receipt_digest,
+            commit_phase=commit_phase,
             authoritative_query=cast(
                 Mapping[str, object], external["query"]),
             evidence=evidence,
@@ -157,6 +253,18 @@ async def _complete_side_effect_attempt(
                 resource=_record_effect_resource(tool_call),
                 status=status,
                 idempotency_key=identity.idempotency_key,
+                idempotency_capability=_idempotency_capability(contract),
+                idempotency_scope=_idempotency_scope(
+                    contract, runtime._query.task_id),
+                capability_verified_at=_capability_verified_at(contract),
+                submission_certainty=submission_certainty,
+                provider_receipt_id=receipt_id,
+                provider_receipt_digest=receipt_digest,
+                commit_phase=(
+                    SideEffectCommitPhase.PREPARED
+                    if status is SideEffectStatus.NOT_APPLIED
+                    else SideEffectCommitPhase.SUBMITTED
+                ),
                 attempt_id=identity.attempt_id,
                 request_digest=identity.request_digest,
                 compensation=contract.compensation,
@@ -178,6 +286,78 @@ async def _complete_side_effect_attempt(
                 },
             ),
         )
+    checkpoint = None
+    request_checkpoint = getattr(
+        runtime.task_runtime, "request_checkpoint", None)
+    if callable(request_checkpoint):
+        checkpoint = request_checkpoint(
+            runtime._query.task_id,
+            CheckpointTrigger.SIDE_EFFECT_AFTER,
+            reason="side effect result recorded",
+            metadata={
+                "effect_id": identity.effect_id,
+                "status": status.value,
+                "external_object_id": str(external["object_id"]),
+                "provider_receipt_id": receipt_id,
+                "provider_receipt_digest": receipt_digest,
+            },
+        )
+    if checkpoint is not None and status is not SideEffectStatus.NOT_APPLIED:
+        state = runtime.task_runtime.inspect(runtime._query.task_id)
+        effect = next(
+            item for item in state.side_effects
+            if item.effect_id == identity.effect_id)
+        try:
+            effect = advance_side_effect_commit_phase(
+                effect,
+                SideEffectCommitPhase.POST_CHECKPOINT_SAVED,
+                checkpoint_id=checkpoint.checkpoint_id,
+            )
+            if (
+                status is SideEffectStatus.COMMITTED
+                and submission_certainty
+                is SideEffectSubmissionCertainty.CONFIRMED
+            ):
+                effect = advance_side_effect_commit_phase(
+                    effect,
+                    SideEffectCommitPhase.STATE_COMMITTED,
+                )
+            runtime.task_runtime.update_side_effect(
+                runtime._query.task_id,
+                identity.effect_id,
+                effect.status,
+                post_effect_checkpoint_id=effect.post_effect_checkpoint_id,
+                commit_phase=effect.commit_phase,
+            )
+        except SideEffectCommitProtocolError as exc:
+            status = SideEffectStatus.UNKNOWN
+            submission_certainty = SideEffectSubmissionCertainty.UNKNOWN
+            error_kind = f"commit_protocol: {exc}"
+            runtime.task_runtime.update_side_effect(
+                runtime._query.task_id,
+                identity.effect_id,
+                status,
+                submission_certainty=submission_certainty,
+                preflight={
+                    "confirmed": False,
+                    "status": "commit_protocol_error",
+                    "reason": str(exc),
+                },
+            )
+    elif checkpoint is None and status is SideEffectStatus.COMMITTED:
+        status = SideEffectStatus.UNKNOWN
+        submission_certainty = SideEffectSubmissionCertainty.UNKNOWN
+        error_kind = "post-effect checkpoint unavailable"
+        runtime.task_runtime.update_side_effect(
+            runtime._query.task_id,
+            identity.effect_id,
+            status,
+            submission_certainty=submission_certainty,
+            preflight={
+                "confirmed": False,
+                "status": "post_checkpoint_unavailable",
+            },
+        )
     if status is SideEffectStatus.UNKNOWN:
         await _emit_side_effect_confirmation(
             runtime,
@@ -187,19 +367,6 @@ async def _complete_side_effect_attempt(
             resource=_record_effect_resource(tool_call),
             error_kind=error_kind,
             action_id=str(event.diagnostics.get("action_id") or ""),
-        )
-    request_checkpoint = getattr(
-        runtime.task_runtime, "request_checkpoint", None)
-    if callable(request_checkpoint):
-        request_checkpoint(
-            runtime._query.task_id,
-            CheckpointTrigger.SIDE_EFFECT_AFTER,
-            reason="side effect result recorded",
-            metadata={
-                "effect_id": identity.effect_id,
-                "status": status.value,
-                "external_object_id": str(external["object_id"]),
-            },
         )
 
 
@@ -268,6 +435,80 @@ def _record_effect_resource(tool_call: object) -> str:
         or values.get("command")
         or name
     )
+
+
+def _idempotency_capability(
+    contract: object,
+) -> SideEffectIdempotencyCapability:
+    metadata = getattr(contract, "metadata", {})
+    metadata_map = metadata if isinstance(metadata, Mapping) else {}
+    declared = str(
+        getattr(contract, "idempotency_capability", "")
+        or metadata_map.get("idempotency_capability")
+        or "none"
+    ).strip().lower()
+    return SideEffectIdempotencyCapability(declared)
+
+
+def _idempotency_scope(contract: object, task_id: str) -> str:
+    metadata = getattr(contract, "metadata", {})
+    metadata_map = metadata if isinstance(metadata, Mapping) else {}
+    declared = str(
+        getattr(contract, "idempotency_scope", "")
+        or metadata_map.get("idempotency_scope")
+        or ""
+    ).strip()
+    if declared:
+        return declared
+    if _idempotency_capability(contract) is not (
+        SideEffectIdempotencyCapability.NONE
+    ):
+        return f"task:{task_id}"
+    return ""
+
+
+def _capability_verified_at(contract: object) -> float:
+    metadata = getattr(contract, "metadata", {})
+    metadata_map = metadata if isinstance(metadata, Mapping) else {}
+    declared = getattr(contract, "capability_verified_at", 0.0)
+    try:
+        verified_at = float(declared)
+    except (TypeError, ValueError):
+        verified_at = 0.0
+    if verified_at > 0:
+        return verified_at
+    try:
+        metadata_verified_at = float(
+            metadata_map.get("capability_verified_at") or 0.0)
+    except (TypeError, ValueError):
+        metadata_verified_at = 0.0
+    if metadata_verified_at > 0:
+        return metadata_verified_at
+    if metadata_map.get("capability_verified") is True:
+        return time.time()
+    return 0.0
+
+
+def _provider_receipt(
+    data: Mapping[str, object],
+    output_digest: str,
+    *,
+    is_error: bool,
+) -> tuple[str, str]:
+    receipt_id = str(
+        data.get("provider_receipt_id")
+        or data.get("receipt_id")
+        or data.get("operation_id")
+        or ""
+    ).strip()
+    receipt_digest = str(
+        data.get("provider_receipt_digest")
+        or data.get("receipt_digest")
+        or ""
+    ).strip()
+    if receipt_id and not receipt_digest and not is_error:
+        receipt_digest = output_digest
+    return receipt_id, receipt_digest
 
 
 def _external_object_fields(

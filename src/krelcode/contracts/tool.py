@@ -363,11 +363,31 @@ class ToolSideEffectContract:
     preflight_check: str = ""
     compensation: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
+    idempotency_capability: str = "none"
+    idempotency_scope: str = ""
+    capability_verified_at: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "kind", SideEffectKind(self.kind))
         object.__setattr__(self, "replay_safe", bool(self.replay_safe))
         object.__setattr__(self, "idempotent", bool(self.idempotent))
+        capability = str(
+            self.idempotency_capability or "none").strip().lower()
+        if capability not in {"none", "request_key", "native"}:
+            raise ValueError(
+                "ToolSideEffectContract.idempotency_capability "
+                f"unsupported: {capability}")
+        object.__setattr__(self, "idempotency_capability", capability)
+        object.__setattr__(
+            self,
+            "idempotency_scope",
+            str(self.idempotency_scope or "").strip(),
+        )
+        object.__setattr__(
+            self,
+            "capability_verified_at",
+            max(0.0, float(self.capability_verified_at)),
+        )
         object.__setattr__(
             self, "preflight_check", str(self.preflight_check or ""))
         object.__setattr__(

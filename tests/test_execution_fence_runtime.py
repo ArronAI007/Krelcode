@@ -415,6 +415,81 @@ def test_recovery_uses_fence_before_verifier_and_runs_execution_probe(
     asyncio.run(scenario())
 
 
+def test_recovery_rejects_stale_handoff_fence(tmp_path: Path) -> None:
+    class SlowExecutor(RuntimeTaskExecutorPort):
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+
+        async def execute(self, task: RuntimeTask) -> str:
+            self.started.set()
+            await asyncio.sleep(30)
+            return "never"
+
+    async def scenario() -> None:
+        store = LocalExecutionFenceStore(tmp_path / "fences.json")
+        runtime = LocalTaskRuntime(
+            state_path=tmp_path / "tasks.json",
+            fence_store=store,
+        )
+        executor = SlowExecutor()
+        handle = runtime.submit(_task("stale-recovery"), executor)
+        await executor.started.wait()
+        stale = store.get(handle.task_id)
+        assert stale is not None
+        assert await runtime.pause(handle.task_id)
+        replacement = store.acquire(
+            task_id=handle.task_id,
+            workspace_id=stale.workspace_id,
+            owner_id="recovery-owner",
+            lease_id="recovery-lease",
+            ttl_seconds=30,
+            mode=ExecutionFenceAcquireMode.FORCE_PREEMPT,
+        )
+        assert replacement.execution_epoch > stale.execution_epoch
+        with pytest.raises(FenceConflictError):
+            await runtime.recover(
+                handle.task_id,
+                executor,
+                fence=stale,
+            )
+
+    asyncio.run(scenario())
+
+
+def test_local_recovery_rotates_fence_without_fence_store() -> None:
+    class SlowExecutor(RuntimeTaskExecutorPort):
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+
+        async def execute(self, task: RuntimeTask) -> str:
+            self.started.set()
+            await asyncio.sleep(30)
+            return "never"
+
+    class RecoveryExecutor(RuntimeTaskExecutorPort):
+        async def execute(self, task: RuntimeTask) -> str:
+            return "recovered"
+
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime()
+        executor = SlowExecutor()
+        handle = runtime.submit(_task("local-recovery"), executor)
+        await executor.started.wait()
+        before = runtime.inspect(handle.task_id)
+        assert await runtime.pause(handle.task_id)
+        recovered = await runtime.recover(
+            handle.task_id,
+            RecoveryExecutor(),
+        )
+        assert await recovered.wait() == "recovered"
+        after = runtime.inspect(handle.task_id)
+        assert after.execution_epoch > before.execution_epoch
+        assert after.fence_token
+        assert after.fence_token != before.fence_token
+
+    asyncio.run(scenario())
+
+
 def test_storage_failure_is_classified_as_storage_error() -> None:
     info = classify_task_error(OSError("read-only filesystem"))
     assert info.category is TaskErrorClass.STORAGE

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import time
+import hashlib
+import json
 from typing import Mapping
 
 
@@ -17,11 +18,20 @@ def start_derived_job(
     if not callable(enqueue):
         return ""
     try:
+        payload_digest = hashlib.sha256(json.dumps(
+            dict(payload),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")).hexdigest()
+        source_watermark = f"pending:{payload_digest}"
         job = enqueue(
             view_id=view_id,
             kind="knowledge_index",
-            source_watermark=f"pending:{time.time_ns()}",
-            idempotency_key=f"knowledge:{time.time_ns()}",
+            source_watermark=source_watermark,
+            idempotency_key=(
+                f"knowledge:{view_id}:{payload_digest}"),
             payload=payload,
         )
         if callable(claim):

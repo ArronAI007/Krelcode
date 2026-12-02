@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -399,16 +401,33 @@ evidence, then read affected code and tests before editing.
         if not callable(enqueue):
             return ""
         view_id = f"code-graph:{root.resolve()}"
+        extractor_versions = [
+            "python-ast-v1",
+            "tree-sitter-or-regex-v1",
+        ]
+        source_watermark = f"pending:{root.stat().st_mtime_ns}"
+        idempotency_seed = json.dumps(
+            {
+                "view_id": view_id,
+                "source_watermark": source_watermark,
+                "extractor_versions": extractor_versions,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
         try:
             job = enqueue(
                 view_id=view_id,
                 kind="code_graph",
-                source_watermark=f"pending:{root.stat().st_mtime_ns}",
-                idempotency_key=f"code-graph:{time.time_ns()}",
-                payload={"extractor_versions": [
-                    "python-ast-v1",
-                    "tree-sitter-or-regex-v1",
-                ]},
+                source_watermark=source_watermark,
+                idempotency_key=(
+                    "code-graph:"
+                    + hashlib.sha256(
+                        idempotency_seed.encode("utf-8")
+                    ).hexdigest()
+                ),
+                payload={"extractor_versions": extractor_versions},
             )
             if callable(claim):
                 claimed = claim(limit=1, job_id=getattr(job, "job_id", ""))

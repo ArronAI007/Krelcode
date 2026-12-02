@@ -360,12 +360,14 @@ class LocalMemoryMetadataIndex:
         with self._lock:
             self._batch_depth += 1
             if self._batch_depth == 1:
+                source_watermark = self._source_watermark()
                 job = self.runtime_store.enqueue(
                     view_id=f"memory-metadata:{self.path}",
                     kind=DerivedViewKind.MEMORY_METADATA_INDEX,
-                    source_watermark=f"pending:{time.time_ns()}",
+                    source_watermark=source_watermark,
                     idempotency_key=(
-                        f"memory-metadata:{time.time_ns()}"),
+                        f"memory-metadata:{self.path}:"
+                        f"{source_watermark}:sqlite-metadata-v1"),
                     payload={"builder": "sqlite-metadata-v1"},
                 )
                 claimed = self.runtime_store.claim(
