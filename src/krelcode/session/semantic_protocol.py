@@ -33,6 +33,7 @@ from ..core.events import (
     InterruptAcknowledged,
     InterruptRequested,
     KnowledgeLoaded,
+    LLMAttemptCompleted,
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -152,6 +153,7 @@ def classify_event(event: AgentEvent) -> SemanticClassification:
         return SemanticClassification(
             SemanticCategory.ERROR, EventVisibility.USER)
     if isinstance(event, (
+        LLMAttemptCompleted,
         UsageUpdated,
         BudgetUpdated,
         BudgetThresholdReached,

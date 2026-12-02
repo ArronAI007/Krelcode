@@ -25,6 +25,7 @@ from ...contracts.runtime import (
 )
 from ...contracts.waiting import WaitExecutionPolicy
 from ...contracts.application import RiskLevel
+from ...contracts.trace import TraceContext
 from ...contracts.change_admission import (
     ChangeApproval,
     ChangeCandidate,
@@ -695,6 +696,10 @@ async def build_core_services(
                 if experiment is not None else [],
             },
         )
+        loop.observability_trace_context = TraceContext.from_traceparent(
+            manifest.traceparent,
+            trace_state=manifest.trace_state,
+        )
         observability = ObservabilitySink(
             loop.tool_context.workspace_root,
             manifest,
@@ -703,6 +708,7 @@ async def build_core_services(
             max_string_chars=options.max_string_chars,
             max_collection_items=options.max_collection_items,
             include_text_previews=options.include_text_previews,
+            capture_policy=options.capture_policy,
             retention_policy=options.retention_policy(),
             on_drop=context.note,
             metric_exporter=InMemoryMetricExporter(),

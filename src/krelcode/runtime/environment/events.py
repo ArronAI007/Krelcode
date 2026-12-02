@@ -106,6 +106,12 @@ class EnvironmentBusEventSink(EnvironmentEventSink):
             contract_digest=event.contract_digest,
             backend=event.backend,
             detail=dict(event.detail),
+            trace_id=str(event.detail.get("trace_id") or ""),
+            span_id=str(event.detail.get("span_id") or ""),
+            parent_span_id=str(event.detail.get("parent_span_id") or ""),
+            traceparent=str(event.detail.get("traceparent") or ""),
+            source_timestamp=float(
+                event.detail.get("source_timestamp") or 0.0),
         ))
 
 

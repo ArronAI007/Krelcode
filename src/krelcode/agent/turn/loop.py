@@ -317,6 +317,12 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.context_coordinator.sync_mode_permission_contract()
 
     async def _emit(self, event: AgentEvent) -> None:
+        trace = getattr(self, "observability_trace_context", None)
+        if trace is not None and not event.trace_id:
+            event = replace(
+                event,
+                trace_id=str(getattr(trace, "trace_id", "") or ""),
+            )
         previous_state = self._routing_state_key()
         outcomes = self.routing_tracker.observe(event)
         for outcome in outcomes:
@@ -664,7 +670,10 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             agent_contract=(
                 self.agent_contract.to_dict()
                 if self.agent_contract is not None else {}),
+            trace_links=tuple(
+                getattr(self, "pending_trace_links", ()) or ()),
         ))
+        self.pending_trace_links = ()
         await self._emit(TaskStateChanged(
             task_id=self.current_task_id,
             state="running",
@@ -1031,12 +1040,15 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         )
         signals = self.routing_tracker.signals(step)
         step_id = signals.step_id
+        call_id = self.current_call_id or f"{self._current_turn_id}:{step_id}"
         metadata.update({
             "step_routing_signals": signals.to_dict(),
             "step_id": step_id,
+            "call_id": call_id,
             "context_cache_epoch": self.routing_tracker.cache_epoch,
             "routing_task_family": self.routing_tracker.task_family,
         })
+        trace = getattr(self, "observability_trace_context", None)
         set_context(GatewayContext(
             request_id=f"{self._current_turn_id}:{step_id}",
             tenant_id=attribution.tenant_id or "local",
@@ -1058,6 +1070,10 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             workspace_id=attribution.workspace_id,
             agent_id=attribution.agent_id,
             project_id=attribution.project_id,
+            trace_id=str(getattr(trace, "trace_id", "") or ""),
+            traceparent=str(getattr(trace, "traceparent", "") or ""),
+            trace_state=dict(
+                getattr(trace, "trace_state", {}) or {}),
             verified_principal=(
                 existing.verified_principal
                 if isinstance(existing, GatewayContext) else None

@@ -34,6 +34,7 @@ from krelcode.core.events import (
     HookTriggered,
     InterruptAcknowledged,
     InterruptRequested,
+    LLMAttemptCompleted,
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -79,7 +80,8 @@ from krelcode.core.messages import (
     ToolCall,
 )
 from krelcode.core.redact import SecretRedactor
-from krelcode.contracts.trace import CausalRefs, TraceContext
+from krelcode.contracts.content_capture import ContentCapturePolicy
+from krelcode.contracts.trace import CausalRefs, TraceContext, TraceLink
 
 from .models import EventEnvelope, stable_hash
 
@@ -94,6 +96,7 @@ _KIND_BY_EVENT: tuple[tuple[type[AgentEvent], str], ...] = (
     (ProgressUpdated, "progress"),
     (LLMStreamDelta, "model"),
     (LLMThinkingDelta, "model"),
+    (LLMAttemptCompleted, "model"),
     (LLMResponseReceived, "model"),
     (QueryPhaseChanged, "query"),
     (ToolCallStarted, "tool"),
@@ -185,9 +188,11 @@ class EventProjector:
         redactor: SecretRedactor,
         *,
         trace_context: TraceContext | None = None,
+        trace_links: Sequence[TraceLink] = (),
         max_string_chars: int = 4_000,
         max_collection_items: int = 100,
         include_text_previews: bool = True,
+        capture_policy: ContentCapturePolicy | None = None,
     ) -> None:
         self.run_id = run_id
         self.redactor = redactor
@@ -195,6 +200,12 @@ class EventProjector:
         self.max_string_chars = max(128, min(int(max_string_chars), 100_000))
         self.max_collection_items = max(1, min(int(max_collection_items), 1_000))
         self.include_text_previews = bool(include_text_previews)
+        self.capture_policy = capture_policy or (
+            ContentCapturePolicy.profile_defaults("local-debug")
+            if include_text_previews else ContentCapturePolicy.profile_defaults(
+                "local-default")
+        )
+        self.trace_links = tuple(trace_links)
         self.session_id = ""
         self.turn_id = ""
         self.step = 0
@@ -211,28 +222,54 @@ class EventProjector:
         payload = self._payload(event)
         span_id, parent_span_id = self._span(event)
         causal = self._causal(event, event_id)
+        observed_at = float(event.observed_at or time.time())
+        source_timestamp = float(
+            event.source_timestamp or observed_at)
+        if event.span_id:
+            span_id = event.span_id
+        if event.parent_span_id:
+            parent_span_id = event.parent_span_id
         trace = self._trace_context(span_id, parent_span_id)
+        if event.trace_id and not event.traceparent and (
+            event.trace_id != trace.trace_id
+        ):
+            trace = TraceContext(
+                trace_id=event.trace_id,
+                span_id=trace.span_id,
+                parent_span_id=trace.parent_span_id,
+                trace_flags=trace.trace_flags,
+                trace_state=trace.trace_state,
+            )
+        event_trace_id = str(event.trace_id or trace.trace_id)
+        event_traceparent = str(event.traceparent or trace.traceparent)
         envelope = EventEnvelope(
             event_id=event_id,
             run_id=self.run_id,
             sequence=sequence,
-            timestamp=time.time(),
+            timestamp=observed_at,
+            source_timestamp=source_timestamp,
+            observed_at=observed_at,
             session_id=self.session_id,
             turn_id=self.turn_id,
             step=self.step,
             span_id=span_id,
             parent_span_id=parent_span_id,
-            trace_id=trace.trace_id,
-            traceparent=trace.traceparent,
+            trace_id=event_trace_id,
+            traceparent=event_traceparent,
             trace_state=dict(trace.trace_state),
             parent_event_id=causal.parent_event_id,
             model_call_id=causal.model_call_id,
+            attempt_id=causal.attempt_id,
             context_manifest_id=causal.context_manifest_id,
             action_id=causal.action_id,
             approval_id=causal.approval_id,
             artifact_id=causal.artifact_id,
             verifier_id=causal.verifier_id,
             remote_task_id=causal.remote_task_id,
+            trace_links=(
+                *self.trace_links,
+                *_event_trace_links(event),
+            ),
             kind=event_kind(event),
             name=_snake_case(type(event).__name__),
             payload=payload,
@@ -253,6 +290,9 @@ class EventProjector:
     def _span(self, event: AgentEvent) -> tuple[str, str]:
         if isinstance(event, RunStarted):
             return self.run_id, ""
+        if isinstance(event, LLMAttemptCompleted):
+            parent = f"step-{self.step}" if self.step else self.run_id
+            return event.attempt_id or self.run_id, parent
         if isinstance(event, (ToolCallStarted, ToolCallCompleted)):
             tool_id = _safe_identifier(event.tool_call.id)
             if tool_id:
@@ -286,6 +326,7 @@ class EventProjector:
         artifact_id = ""
         remote_task_id = ""
         model_call_id = self.current_model_call_id
+        attempt_id = ""
         context_manifest_id = self.current_context_manifest_id
         verifier_id = ""
         if isinstance(event, ContextManifestCreated):
@@ -295,7 +336,12 @@ class EventProjector:
             context_manifest_id = str(
                 manifest.get("digest") or context_manifest_id)
         elif isinstance(event, LLMResponseReceived):
-            model_call_id = model_call_id or event_id
+            model_call_id = event.call_id or model_call_id or event_id
+            attempt_id = event.attempt_id
+            parent = self.last_event_id
+        elif isinstance(event, LLMAttemptCompleted):
+            model_call_id = event.call_id
+            attempt_id = event.attempt_id
             parent = self.last_event_id
         elif isinstance(event, ToolCallStarted):
             action_id = event.tool_call.id
@@ -330,6 +376,7 @@ class EventProjector:
         return CausalRefs(
             parent_event_id=parent,
             model_call_id=model_call_id,
+            attempt_id=attempt_id,
             context_manifest_id=context_manifest_id,
             action_id=action_id,
             approval_id=approval_id,
@@ -359,14 +406,21 @@ class EventProjector:
     def _payload(self, event: AgentEvent) -> dict[str, Any]:
         if isinstance(event, RunStarted):
             return {
-                "input": self._text(event.user_input),
+                "input": self._text(event.user_input, category="prompt"),
                 "input_chars": len(event.user_input),
-                "application": self._value(event.application),
+                "application": self._value(
+                    event.application, category="paths"),
                 "task_id": self._text(event.task_id),
                 "parent_task_id": self._text(event.parent_task_id),
             }
         if isinstance(event, (LLMStreamDelta, LLMThinkingDelta)):
-            return {"text": self._text(event.text), "text_chars": len(event.text)}
+            return {
+                "text": self._text(
+                    event.text, category="model_output"),
+                "text_chars": len(event.text),
+            }
+        if isinstance(event, LLMAttemptCompleted):
+            return self._generic_fields(event)
         if isinstance(event, LLMResponseReceived):
             return {
                 "message": self._message(event.message),
@@ -392,11 +446,15 @@ class EventProjector:
         if isinstance(event, ToolCallCompleted):
             return {
                 "tool_call": self._tool_call(event.tool_call),
-                "content": self._text(event.content),
+                "content": self._text(
+                    event.content, category="tool_results"),
                 "content_chars": len(event.content),
                 "is_error": bool(event.is_error),
-                "data": self._value(event.data),
-                "blocks": self._blocks(event.blocks),
+                "data": self._value(
+                    event.data, category="tool_results"),
+                "blocks": self._blocks(
+                    event.blocks, category="tool_results"),
+                "execution": self._value(dict(event.execution)),
             }
         if isinstance(event, (ApprovalRequested, PermissionDenied)):
             return {
@@ -420,7 +478,19 @@ class EventProjector:
             value = getattr(event, definition.name)
             if definition.name in {"snapshot", "message", "tool_call"}:
                 continue
-            payload[definition.name] = self._value(value)
+            if definition.name in {
+                "source_timestamp",
+                "observed_at",
+                "trace_id",
+                "span_id",
+                "parent_span_id",
+                "traceparent",
+            }:
+                continue
+            payload[definition.name] = self._value(
+                value,
+                category=_field_category(definition.name),
+            )
         return payload
 
     def _context_snapshot(self, snapshot: ContextUsageSnapshot) -> dict[str, Any]:
@@ -431,13 +501,15 @@ class EventProjector:
         return {
             "id": self._text(tool_call.id),
             "name": self._text(tool_call.name),
-            "arguments": self._value(tool_call.arguments),
+            "arguments": self._value(
+                tool_call.arguments, category="tool_arguments"),
         }
 
     def _message(self, message: Message) -> dict[str, Any]:
         result: dict[str, Any] = {
             "role": self._text(message.role),
-            "content": self._text(message.content or ""),
+            "content": self._text(
+                message.content or "", category="model_output"),
             "content_chars": len(message.content or ""),
         }
         if message.tool_calls:
@@ -454,14 +526,23 @@ class EventProjector:
         if message.images:
             result["image_count"] = len(message.images)
         if message.tool_blocks:
-            result["blocks"] = self._blocks(message.tool_blocks)
+            result["blocks"] = self._blocks(
+                message.tool_blocks, category="tool_results")
         return result
 
-    def _blocks(self, blocks: Sequence[object]) -> list[dict[str, Any]]:
+    def _blocks(
+        self,
+        blocks: Sequence[object],
+        *,
+        category: str = "",
+    ) -> list[dict[str, Any]]:
         output: list[dict[str, Any]] = []
         for block in list(blocks)[:self.max_collection_items]:
             if isinstance(block, TextBlock):
-                output.append({"type": "text", "text": self._text(block.text)})
+                output.append({
+                    "type": "text",
+                    "text": self._text(block.text, category=category),
+                })
             elif isinstance(block, ImageBlock):
                 output.append({
                     "type": "image",
@@ -472,39 +553,48 @@ class EventProjector:
             elif isinstance(block, ResourceBlock):
                 output.append({
                     "type": "resource",
-                    "uri": self._text(block.uri),
+                    "uri": self._text(block.uri, category="paths"),
                     "name": self._text(block.name or ""),
                     "mime_type": self._text(block.mime_type or ""),
+                    "text": self._text(
+                        block.text or "", category=category),
                     "text_chars": len(block.text or ""),
                 })
             elif isinstance(block, StructuredBlock):
                 output.append({
                     "type": "structured",
-                    "data": self._value(block.data),
+                    "data": self._value(block.data, category=category),
                 })
             else:
                 output.append({"type": "unknown"})
         return output
 
-    def _text(self, value: object) -> str:
+    def _text(self, value: object, *, category: str = "") -> str:
         raw = self.redactor.redact(str(_enum_value(value) or ""))
-        if not self.include_text_previews:
+        if not self.capture_policy.allows(category):
             return ""
         if len(raw) <= self.max_string_chars:
             return raw
         return raw[: self.max_string_chars - 1] + "…"
 
-    def _value(self, value: object, *, depth: int = 0) -> Any:
+    def _value(
+        self,
+        value: object,
+        *,
+        depth: int = 0,
+        category: str = "",
+    ) -> Any:
         if depth > 6:
             return "<depth-limit>"
         if value is None or isinstance(value, (bool, int, float)):
             return value
         if isinstance(value, str):
-            return self._text(value)
+            return self._text(value, category=category)
         if isinstance(value, Path):
-            return self._text(value)
+            return self._text(value, category="paths")
         if isinstance(value, Enum):
-            return self._value(value.value, depth=depth + 1)
+            return self._value(
+                value.value, depth=depth + 1, category=category)
         if isinstance(value, Mapping):
             output: dict[str, Any] = {}
             for index, (key, item) in enumerate(value.items()):
@@ -512,21 +602,74 @@ class EventProjector:
                     output["__truncated__"] = True
                     break
                 safe_key = self._text(key)
-                output[safe_key] = self._value(item, depth=depth + 1)
+                output[safe_key] = self._value(
+                    item,
+                    depth=depth + 1,
+                    category=_field_category(str(key)) or category,
+                )
             return output
         if isinstance(value, (list, tuple, set, frozenset)):
             items = list(value)
             sequence_output = [
-                self._value(item, depth=depth + 1)
+                self._value(
+                    item,
+                    depth=depth + 1,
+                    category=category,
+                )
                 for item in items[:self.max_collection_items]
             ]
             if len(items) > self.max_collection_items:
                 sequence_output.append("<truncated>")
             return sequence_output
-        return self._text(value)
+        return self._text(value, category=category)
 
     def payload_hash(self, payload: Mapping[str, Any]) -> str:
         return stable_hash(dict(payload))
+
+
+def _field_category(name: str) -> str:
+    key = str(name or "").strip().lower()
+    if key in {"input", "prompt", "prompt_body", "user_input"}:
+        return "prompt"
+    if "memory" in key:
+        return "memory"
+    if "tool_argument" in key or key in {
+        "arguments",
+        "tool_arguments",
+        "parameters",
+    }:
+        return "tool_arguments"
+    if key in {
+        "content",
+        "tool_result",
+        "tool_results",
+        "result",
+        "output",
+    }:
+        return "tool_results"
+    if key in {"text", "message", "response"} or "model_output" in key:
+        return "model_output"
+    if key in {"path", "uri", "workspace", "workspace_root"} or (
+        key.endswith("_path") or key.endswith("_uri")
+    ):
+        return "paths"
+    return ""
+
+
+def _event_trace_links(event: AgentEvent) -> tuple[TraceLink, ...]:
+    raw = getattr(event, "trace_links", ())
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    output: list[TraceLink] = []
+    for item in raw:
+        if isinstance(item, TraceLink):
+            output.append(item)
+        elif isinstance(item, Mapping):
+            try:
+                output.append(TraceLink.from_dict(item))
+            except (TypeError, ValueError):
+                continue
+    return tuple(output)
 
 
 __all__ = ["EventProjector", "event_kind"]

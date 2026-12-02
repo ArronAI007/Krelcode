@@ -7,7 +7,8 @@ handler 可以是同步或异步函数；subscribe 返回退订函数。
 from __future__ import annotations
 
 import inspect
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass, field, replace
 from typing import (
     Awaitable, Callable, Dict, List, Mapping, Optional, Tuple, Union,
 )
@@ -20,9 +21,16 @@ from .messages import Message, ToolCall, ToolResultBlock
 # 事件家族
 # ---------------------------------------------------------------------------
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class AgentEvent:
     """所有事件的基类。"""
+
+    source_timestamp: float = field(default=0.0, compare=False)
+    observed_at: float = field(default=0.0, compare=False)
+    trace_id: str = field(default="", compare=False)
+    span_id: str = field(default="", compare=False)
+    parent_span_id: str = field(default="", compare=False)
+    traceparent: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -38,6 +46,8 @@ class RunStarted(AgentEvent):
     application: Mapping[str, object] = field(default_factory=dict, compare=False)
     agent_contract: Mapping[str, object] = field(
         default_factory=dict, compare=False)
+    trace_links: tuple[Mapping[str, object], ...] = field(
+        default_factory=tuple, compare=False)
 
 
 @dataclass(frozen=True)
@@ -97,6 +107,43 @@ class LLMResponseReceived(AgentEvent):
     session_id: str = ""
     turn_id: str = ""
     step: int = 0
+
+
+@dataclass(frozen=True)
+class LLMAttemptCompleted(AgentEvent):
+    """One physical Gateway model attempt, content-light and traceable."""
+
+    call_id: str
+    attempt_id: str
+    attempt_index: int
+    provider: str
+    model: str
+    outcome: str
+    started_at: float = 0.0
+    finished_at: float = 0.0
+    ttft_ms: Optional[float] = None
+    total_duration_ms: float = 0.0
+    requested_model: str = ""
+    logical_model: str = ""
+    model_version: str = ""
+    endpoint_id: str = ""
+    route_decision_id: str = ""
+    route_tier: str = ""
+    switch_reason: str = ""
+    usage_source: str = ""
+    settlement_status: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+    actual_cost_usd: float = 0.0
+    error_type: str = ""
+    error_kind: str = ""
+    recovery_action: str = ""
+    termination: str = ""
+    committed: bool = False
+    execution_uncertain: bool = False
+    step_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -219,6 +266,7 @@ class ToolCallCompleted(AgentEvent):
     blocks: tuple[ToolResultBlock, ...] = ()
     data: Dict[str, object] = field(default_factory=dict)
     diagnostics: Dict[str, object] = field(default_factory=dict)
+    execution: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -774,6 +822,13 @@ class EventBus:
 
     async def emit(self, event: AgentEvent) -> None:
         """按订阅顺序分发事件；handler 抛出的异常向上传播（尽早暴露 bug）。"""
+        if not event.observed_at:
+            event = replace(event, observed_at=time.time())
+        if not event.source_timestamp:
+            event = replace(
+                event,
+                source_timestamp=event.observed_at,
+            )
         for handler in list(self._handlers):
             result = handler(event)
             if inspect.isawaitable(result):

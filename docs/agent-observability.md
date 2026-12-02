@@ -93,6 +93,8 @@ enabled = false
   "run_id": "…",
   "sequence": 12,
   "timestamp": 1795571453.99,
+  "source_timestamp": 1795571453.80,
+  "observed_at": 1795571453.99,
   "session_id": "…",
   "turn_id": "turn-1",
   "step": 2,
@@ -113,6 +115,25 @@ enabled = false
 `kind` 的稳定分类包括：`run / step / query / model / tool / permission / context /
 memory / plan / interaction / hook / job / subagent / error`。
 
+`source_timestamp` 表示事件生产者能够确认的原始时间；原生 EventBus 事件没有单独原始
+时间时，它与 `observed_at` 相同。`observed_at` 是观测订阅者接收事件的时间。模型和工具
+结果会额外保留真实执行起止时间，避免把投影/落盘时间误当成执行耗时。
+
+工具完成事件包含内容轻量的 `execution` 事实：
+
+```text
+action_id / runtime / status / error_category / retryable
+started_at / ended_at / duration_ms
+side_effect_observed / environment / artifact_refs
+evidence_digest / evidence_keys / cost
+```
+
+正文是否出现由字段级采集策略决定，但 runtime、状态、耗时和证据摘要不受正文关闭影响。
+
+每次真实 Gateway 模型请求都会产生 `llm_attempt_completed` 模型事件。Trace 中的
+`model_call_id`、`attempt_id` 与 Gateway Attempt 指标和成本账本使用同一组标识，
+并携带 provider/model、route、TTFT、Token、usage source、结算状态和错误类别。
+
 ## 5. RunManifest
 
 每次运行在首个事件前冻结以下信息：
@@ -125,6 +146,7 @@ memory / plan / interaction / hook / job / subagent / error`。
 - tool catalog hash 与工具名快照；
 - experiment id / name / hash / knobs；
 - 实验依赖警告。
+- W3C `traceparent/tracestate` 和可选 Trace Links。
 
 这使 Baseline 和 Variant 的比较不会把配置变化、模型变化或工具池变化误当成 Prompt 效果。
 
@@ -183,7 +205,10 @@ PUT /api/v1/experiments/active
 - API key、Bearer token、Cookie、常见云厂商 token 与 private key 被替换为 `***`；
 - image base64 不落盘，只记录类型和字节数；
 - 字符串、集合和嵌套深度都有上限；
-- 可通过 `include_text_previews = false` 关闭正文预览；
+- 正文按 Prompt、模型输出、工具参数、工具结果、Memory 和路径分类；
+- `local-debug / local-default / enterprise / custom` profile 提供环境级默认值，
+  且每个字段仍可显式覆盖；
+- `include_text_previews = false` 作为兼容开关可一次关闭全部正文类别；
 - Web 默认不开放公网，不允许配置非 loopback 地址。
 
 ## 10. Metrics、直方图与 OpenTelemetry 映射
@@ -203,6 +228,10 @@ Gateway 的 TTFT、Attempt 时长和流式空闲时间通过固定桶直方图�
 OpenTelemetry 映射位于 `observability/otel_semconv.py`，使用固定映射版本。GenAI
 语义约定仍按 Development 状态处理；核心契约不依赖 OTel SDK。需要导出时由外层适配器
 消费映射结果。
+
+模型 Attempt Span 以 `attempt_id` 为 Span ID，以当前模型 Step 为父 Span；其
+`model_call_id` 与 Gateway 指标、成本账本和最终 `llm_response_received` 事件一致。
+工具 Span 继续以 `tool_call_id` 关联意图、审批、执行事实和结果。
 
 Trace replay 的语义是受控重构实验，不是原生产任务的等价重演。外部服务、文件系统、
 依赖版本、缺失事件和生产副作用都可能改变结果。
@@ -224,6 +253,13 @@ WorkItem、Run、Trace 和 request ID 只进入 Trace、日志和审计记录。
 Prompt、工具参数、模型输出和 Memory 正文必须显式开启对应采集项，并复用
 `SecretRedactor`。高风险动作在审计无法持久化时应 fail closed；该策略不替代业务
 授权，只约束观测投影和审计可用性。
+
+普通 Session/Task 恢复复用同一 `TraceLink` 契约。checkpoint 保存前序 Trace/Span
+上下文，恢复后的下一次 `RunStarted` 通过 `resumed_from` Link 关联旧 Trace，而不是
+把跨进程等待时间塞进同一条长 Trace。
+
+企业审计记录携带 `trace_id`、`span_id`、Task/Session/Turn、Tool/Action 和源事件时间；
+`SecurityDecisionRecorded` 与 `EnvironmentLifecycleChanged` 已进入 append-only 审计映射。
 
 ## 11. 当前阶段与后续
 

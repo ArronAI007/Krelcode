@@ -302,8 +302,16 @@ class SessionRecorder:
             content = event.content
             if len(content) > 500:
                 content = content[:500] + "…"
-            return {"type": "tool_result", "ts": ts, "id": event.tool_call.id,
-                    "is_error": event.is_error, "content": content}
+            return {
+                "type": "tool_result",
+                "ts": ts,
+                "source_ts": event.source_timestamp,
+                "observed_ts": event.observed_at,
+                "id": event.tool_call.id,
+                "is_error": event.is_error,
+                "content": content,
+                "execution": dict(event.execution),
+            }
         if isinstance(event, ActionStateChanged):
             return {
                 "type": "action_state",

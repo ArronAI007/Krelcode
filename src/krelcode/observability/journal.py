@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from krelcode.core.events import AgentEvent, EventBus
 from krelcode.core.redact import SecretRedactor
+from krelcode.contracts.content_capture import ContentCapturePolicy
 from krelcode.contracts.trace import TraceContext
 from krelcode.contracts.observability_metrics import (
     MetricExporterPort,
@@ -166,6 +167,7 @@ class ObservabilitySink:
         max_string_chars: int = 4_000,
         max_collection_items: int = 100,
         include_text_previews: bool = True,
+        capture_policy: Optional[ContentCapturePolicy] = None,
         retention_policy: Optional[TraceRetentionPolicy] = None,
         on_drop: Optional[Callable[[str], None]] = None,
         metric_exporter: Optional[MetricExporterPort] = None,
@@ -189,9 +191,11 @@ class ObservabilitySink:
                 )
                 if manifest.traceparent else None
             ),
+            trace_links=manifest.trace_links,
             max_string_chars=max_string_chars,
             max_collection_items=max_collection_items,
             include_text_previews=include_text_previews,
+            capture_policy=capture_policy,
         )
         self.metric_exporter = metric_exporter
         self._writer = _JournalWriter(

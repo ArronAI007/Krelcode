@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Callable
+from typing import Callable, cast
 
 from krelcode.core.messages import ToolCall
 from krelcode.core.textutil import truncate_middle
+from krelcode.contracts.tool_execution import (
+    ActionResultStatus,
+    ToolExecutionResult,
+)
 
 
 def call_signature(tool_call: ToolCall) -> str:
@@ -36,6 +41,53 @@ def redact_json(
             for key, item in value.items()
         }
     return value
+
+
+def build_tool_execution_facts(
+    result: ToolExecutionResult,
+    redact: Callable[[str], str] | None = None,
+) -> dict[str, object]:
+    environment = dict(result.environment)
+    cost = dict(result.cost)
+    if redact is not None:
+        environment = cast(
+            dict[str, object], redact_json(environment, redact))
+        cost = cast(dict[str, object], redact_json(cost, redact))
+    evidence = dict(result.evidence)
+    ended_at = float(result.ended_at or 0.0)
+    started_at = float(result.started_at or 0.0)
+    return {
+        "action_id": str(result.action_id or ""),
+        "runtime": result.runtime.value,
+        "status": ActionResultStatus(result.status).value,
+        "error_category": str(
+            result.error_category
+            or result.diagnostics.get("error_kind")
+            or ""),
+        "retryable": bool(result.retryable),
+        "side_effect_observed": bool(result.side_effect_observed),
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "duration_ms": (
+            max(0.0, (ended_at - started_at) * 1000.0)
+            if started_at and ended_at else 0.0
+        ),
+        "executed_actor": str(result.executed_actor or ""),
+        "environment": environment,
+        "capability_version": str(result.capability_version or ""),
+        "raw_result_ref": str(result.raw_result_ref or ""),
+        "logs_ref": str(result.logs_ref or ""),
+        "artifact_refs": list(result.artifact_refs),
+        "evidence_digest": hashlib.sha256(json.dumps(
+            evidence,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")).hexdigest(),
+        "evidence_keys": sorted(str(key) for key in evidence),
+        "cost": cost,
+    }
 
 
 def persisted_output_path(content: str) -> str:
@@ -73,6 +125,7 @@ def persist_tool_output(
 
 
 __all__ = [
+    "build_tool_execution_facts",
     "call_signature",
     "persist_tool_output",
     "persisted_output_path",

@@ -180,6 +180,7 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "requires_replan": {"type": "boolean"},
     "requires_user": {"type": "boolean"},
     "attempt": {"type": "integer"},
+    "model_attempt": {"type": "object"},
     "evidence": _FIELD_OBJECT,
     "summary_source": {"type": "string"},
     "source": {"type": "string"},
@@ -235,6 +236,9 @@ STREAM_JSON_FIELD_TYPES: Mapping[str, Mapping[str, object]] = {
     "observation": _FIELD_OBJECT,
     "budget": _FIELD_OBJECT,
     "unfinished": _FIELD_OBJECT,
+    "execution": _FIELD_OBJECT,
+    "source_timestamp": {"type": "number"},
+    "observed_at": {"type": "number"},
 }
 
 _ENVELOPE = ("turn_id", "sequence", "session_id")
@@ -279,6 +283,8 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
         "budget", "threshold", "level", "dimensions", "budget"),
     ("usage", "updated"): _event(
         "usage", "updated", "usage"),
+    ("usage", "model_attempt"): _event(
+        "usage", "model_attempt", "model_attempt"),
     ("task", "state_changed"): _event(
         "task", "state_changed", "task_id", "task_state", "previous_state",
         "reason", "wait_kind", "resume_token", "checkpoint_id", "metadata"),
@@ -300,7 +306,8 @@ OUTPUT_EVENT_SCHEMAS: Mapping[tuple[str, str], StreamJsonEventSchema] = {
     ("tool", "output_delta"): _event(
         "tool", "output_delta", "tool_call_id", "tool_name", "text", "stream"),
     ("tool", "completed"): _event(
-        "tool", "completed", "tool_call", "content", "is_error", "data"),
+        "tool", "completed", "tool_call", "content", "is_error", "data",
+        optional=("execution", "source_timestamp", "observed_at")),
     ("action", "state"): _event(
         "action", "state", "action_id", "status", "capability_id", "state"),
     ("action", "interrupted"): _event(

@@ -502,6 +502,7 @@ Observability 事件现在包含 W3C Trace Context 与显式因果引用：
 trace_id / span_id / parent_span_id / traceparent
 parent_event_id
 model_call_id
+attempt_id
 context_manifest_id
 action_id / approval_id / artifact_id / verifier_id
 ```
@@ -511,6 +512,7 @@ action_id / approval_id / artifact_id / verifier_id
 ```text
 Context Manifest
 → Model Call
+→ Model Attempt
 → Action / Approval
 → State Patch / Artifact
 → Verifier / Business Outcome
@@ -522,6 +524,10 @@ Trace 保留策略支持：
 - Debug 事件单独采样。
 - Error、High-risk、Approval、Artifact、Verifier 关键事件永不采样丢弃。
 - 错误发生或长任务完成时，将已缓冲的 Tail Context 一并保留。
+
+工具完成事件保留 runtime、状态、真实起止时间和副作用证据摘要；模型重试/回退按
+Gateway Attempt 生成独立 Span，并与指标和成本账本共享 `call_id/attempt_id`。
+普通 Session 恢复通过 `resumed_from` Trace Link 关联前序执行。
 
 生产业务系统、工单、CI、事故和人工反馈可通过 Web UI API 写回：
 
@@ -645,6 +651,8 @@ Krelcode 默认采用最小授权原则：
 - ASK 操作需要前台确认，DENY 操作不可通过自动批准绕过。
 - Headless 模式无法进行交互审批时默认拒绝。
 - API Key、Token、Cookie、私钥和敏感配置不会进入正常工具输出、日志或会话记录。
+- Prompt、模型输出、工具参数、工具结果、Memory 和路径正文按 profile 与字段分别采集；
+  `local-default`、`enterprise` 默认只保留状态、耗时、引用和证据摘要。
 - 后台进程与 Subagent 使用独立的进程组和终止策略。
 - 企业托管策略优先于用户、项目和本地配置。
 

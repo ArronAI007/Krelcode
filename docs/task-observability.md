@@ -98,6 +98,28 @@ The journal is stored under the Runtime state directory and uses atomic file
 replacement. It coordinates one host. A multi-host deployment needs a shared
 store implementation with the same revision and fencing guarantees.
 
+## Execution facts and Attempt spans
+
+`ToolCallCompleted.execution` carries the runtime, terminal status, start/end
+time, duration, environment identity, side-effect observation, artifact
+references and evidence digest. These facts remain available when prompt and
+Tool body capture is disabled.
+
+Every physical Gateway model attempt is projected as
+`llm_attempt_completed`. Its `call_id` and `attempt_id` are the same values
+written to `GatewayAttemptMetrics` and the model cost ledger. Attempt spans
+retain provider/model, route, TTFT, Token categories, usage source, settlement
+status and failure classification.
+
+Event envelopes keep `source_timestamp` and `observed_at` separately.
+Imported or delayed events can therefore be distinguished from native
+EventBus observations without treating projection time as execution time.
+
+Resumed checkpoints persist the previous `trace_id/span_id` and restore it as
+a `resumed_from` Trace Link. This follows the existing Team Span Link model:
+the new active execution is a new Trace rather than an unbounded continuation
+of the prior process.
+
 ## Coarse model phases
 
 Model attempts persist only meaningful recovery boundaries:

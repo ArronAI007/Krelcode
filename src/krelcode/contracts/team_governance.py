@@ -13,7 +13,7 @@ from typing import Mapping, Sequence
 
 from .identity import RuntimeIdentity
 from .principal import PrincipalVerificationSource, VerifiedPrincipal
-from .trace import TraceContext
+from .trace import TraceContext, TraceLink
 
 
 def _strings(value: object) -> tuple[str, ...]:
@@ -474,42 +474,8 @@ class AuthorityIntersection:
         )
 
 
-@dataclass(frozen=True)
-class TeamSpanLink:
-    trace_id: str
-    span_id: str
-    relation: str = "related"
-    attributes: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "trace_id", str(self.trace_id or "").lower())
-        object.__setattr__(
-            self, "span_id", str(self.span_id or "").lower())
-        if not _hex_id(self.trace_id, 32) or not _hex_id(self.span_id, 16):
-            raise ValueError("TeamSpanLink 需要 W3C trace/span ID")
-        object.__setattr__(
-            self, "relation",
-            str(self.relation or "related").strip())
-        object.__setattr__(
-            self, "attributes", _mapping(self.attributes))
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "trace_id": self.trace_id,
-            "span_id": self.span_id,
-            "relation": self.relation,
-            "attributes": dict(self.attributes),
-        }
-
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, object]) -> "TeamSpanLink":
-        return cls(
-            trace_id=str(raw.get("trace_id") or ""),
-            span_id=str(raw.get("span_id") or ""),
-            relation=str(raw.get("relation") or "related"),
-            attributes=_mapping(raw.get("attributes")),
-        )
+class TeamSpanLink(TraceLink):
+    """Backward-compatible team alias of the generic TraceLink contract."""
 
 
 @dataclass(frozen=True)

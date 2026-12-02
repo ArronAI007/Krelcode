@@ -28,6 +28,7 @@ from ..contracts.runtime import (
 )
 from ..contracts.state import StateCheckpointBundle, StateCheckpointStorePort
 from ..contracts.task_lifecycle import TaskContinuation
+from ..contracts.trace import TraceLink
 from ..contracts.directives import TaskDirective
 from ..contracts.directives import DirectiveStatus
 from ..contracts.plan import PlanControl, PlanNodeStatus
@@ -99,6 +100,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             checkpoint, result, task_state)
         restored_continuation = self._merge_recovery_continuation(
             restored_continuation, continuation)
+        self._apply_resume_trace_link(restored_continuation)
         self._restore_applied_directives(restored_continuation)
         self._requeue_pending_directives(restored_continuation)
         record_continuation = (
@@ -149,6 +151,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             continuation = project_recovery_directives(self._continuation(
                 checkpoint, restored, task_state)
             )
+            self._apply_resume_trace_link(continuation)
             self._restore_applied_directives(continuation)
             self._requeue_pending_directives(continuation)
             record_continuation = (
@@ -501,6 +504,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         contract_hash = str(
             self.loop.agent_contract.contract_hash
             if self.loop.agent_contract is not None else "")
+        trace = getattr(self.loop, "observability_trace_context", None)
         return TaskContinuation(
             objective=goal or stored.objective,
             acceptance_criteria=(
@@ -538,8 +542,61 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                 "tool_catalog_digest": tool_catalog_digest,
                 "tool_catalog_fingerprint_version": 2,
                 "tool_fingerprints": tool_fingerprints,
+                "trace_id": str(
+                    getattr(trace, "trace_id", "") or ""),
+                "span_id": str(
+                    getattr(trace, "span_id", "") or ""),
+                "traceparent": str(
+                    getattr(trace, "traceparent", "") or ""),
+                "trace_state": dict(
+                    getattr(trace, "trace_state", {}) or {}),
             },
         )
+
+    def _apply_resume_trace_link(
+        self,
+        continuation: TaskContinuation,
+    ) -> None:
+        trace_id = str(continuation.metadata.get("trace_id") or "")
+        span_id = str(continuation.metadata.get("span_id") or "")
+        if not trace_id or not span_id:
+            traceparent = str(
+                continuation.metadata.get("traceparent") or "")
+            if traceparent:
+                parts = traceparent.split("-")
+                if len(parts) == 4:
+                    trace_id = parts[1]
+                    span_id = parts[2]
+        if not trace_id or not span_id:
+            return
+        try:
+            link = TraceLink(
+                trace_id=trace_id,
+                span_id=span_id,
+                relation="resumed_from",
+                attributes={
+                    "session_id": str(
+                        continuation.metadata.get("session_id") or ""),
+                    "turn_id": str(
+                        continuation.metadata.get("turn_id") or ""),
+                    "checkpoint_id": continuation.recovery_checkpoint_id,
+                },
+            )
+        except ValueError:
+            return
+        existing = tuple(
+            getattr(self.loop, "pending_trace_links", ()) or ())
+        if link.to_dict() not in [
+            item.to_dict() if isinstance(item, TraceLink)
+            else dict(item)
+            for item in existing
+            if isinstance(item, (TraceLink, Mapping))
+        ]:
+            setattr(
+                self.loop,
+                "pending_trace_links",
+                (*existing, link.to_dict()),
+            )
 
     def capture_current(
         self,

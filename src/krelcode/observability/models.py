@@ -13,7 +13,7 @@ from krelcode.contracts.runtime import (
     RUNTIME_RELEASE_SCHEMA_VERSION,
     RuntimeReleaseManifest,
 )
-from krelcode.contracts.trace import TraceContext
+from krelcode.contracts.trace import TraceContext, TraceLink
 
 SCHEMA_VERSION = 1
 
@@ -46,6 +46,8 @@ class EventEnvelope:
     kind: str
     name: str
     payload: Mapping[str, Any] = field(default_factory=dict)
+    source_timestamp: float = 0.0
+    observed_at: float = 0.0
     event_id: str = ""
     session_id: str = ""
     turn_id: str = ""
@@ -57,18 +59,32 @@ class EventEnvelope:
     trace_state: Mapping[str, str] = field(default_factory=dict)
     parent_event_id: str = ""
     model_call_id: str = ""
+    attempt_id: str = ""
     context_manifest_id: str = ""
     action_id: str = ""
     approval_id: str = ""
     artifact_id: str = ""
     verifier_id: str = ""
     remote_task_id: str = ""
+    trace_links: tuple[TraceLink, ...] = ()
     schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
         object.__setattr__(
             self, "trace_state", MappingProxyType(dict(self.trace_state)))
+        object.__setattr__(
+            self,
+            "trace_links",
+            _trace_links(self.trace_links),
+        )
+        observed_at = float(self.observed_at or self.timestamp or 0.0)
+        source_timestamp = float(
+            self.source_timestamp or observed_at or 0.0)
+        object.__setattr__(self, "observed_at", observed_at)
+        object.__setattr__(self, "source_timestamp", source_timestamp)
+        if not self.timestamp:
+            object.__setattr__(self, "timestamp", observed_at)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -77,6 +93,8 @@ class EventEnvelope:
             "run_id": self.run_id,
             "sequence": self.sequence,
             "timestamp": self.timestamp,
+            "source_timestamp": self.source_timestamp,
+            "observed_at": self.observed_at,
             "session_id": self.session_id,
             "turn_id": self.turn_id,
             "step": self.step,
@@ -87,12 +105,14 @@ class EventEnvelope:
             "trace_state": dict(self.trace_state),
             "parent_event_id": self.parent_event_id,
             "model_call_id": self.model_call_id,
+            "attempt_id": self.attempt_id,
             "context_manifest_id": self.context_manifest_id,
             "action_id": self.action_id,
             "approval_id": self.approval_id,
             "artifact_id": self.artifact_id,
             "verifier_id": self.verifier_id,
             "remote_task_id": self.remote_task_id,
+            "trace_links": [item.to_dict() for item in self.trace_links],
             "kind": self.kind,
             "name": self.name,
             "payload": dict(self.payload),
@@ -112,6 +132,8 @@ class EventEnvelope:
             kind=str(raw.get("kind") or "unknown"),
             name=str(raw.get("name") or "unknown"),
             payload=dict(payload) if isinstance(payload, Mapping) else {},
+            source_timestamp=float(raw.get("source_timestamp") or 0.0),
+            observed_at=float(raw.get("observed_at") or 0.0),
             event_id=str(raw.get("event_id") or ""),
             session_id=str(raw.get("session_id") or ""),
             turn_id=str(raw.get("turn_id") or ""),
@@ -126,12 +148,14 @@ class EventEnvelope:
             },
             parent_event_id=str(raw.get("parent_event_id") or ""),
             model_call_id=str(raw.get("model_call_id") or ""),
+            attempt_id=str(raw.get("attempt_id") or ""),
             context_manifest_id=str(raw.get("context_manifest_id") or ""),
             action_id=str(raw.get("action_id") or ""),
             approval_id=str(raw.get("approval_id") or ""),
             artifact_id=str(raw.get("artifact_id") or ""),
             verifier_id=str(raw.get("verifier_id") or ""),
             remote_task_id=str(raw.get("remote_task_id") or ""),
+            trace_links=_trace_links(raw.get("trace_links")),
             schema_version=int(raw.get("schema_version") or SCHEMA_VERSION),
         )
 
@@ -160,11 +184,17 @@ class RunManifest:
     trace_id: str = ""
     traceparent: str = ""
     trace_state: Mapping[str, str] = field(default_factory=dict)
+    trace_links: tuple[TraceLink, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "tool_names", tuple(self.tool_names))
+        object.__setattr__(
+            self,
+            "trace_links",
+            _trace_links(self.trace_links),
+        )
         object.__setattr__(
             self, "experiment_knobs",
             MappingProxyType(dict(self.experiment_knobs)))
@@ -231,6 +261,7 @@ class RunManifest:
             "trace_id": self.trace_id,
             "traceparent": self.traceparent,
             "trace_state": dict(self.trace_state),
+            "trace_links": [item.to_dict() for item in self.trace_links],
             "metadata": dict(self.metadata),
         }
         if include_hash:
@@ -244,6 +275,7 @@ class RunManifest:
         metadata = raw.get("metadata") or {}
         release = raw.get("runtime_release")
         trace_state = raw.get("trace_state")
+        trace_links = raw.get("trace_links")
         return cls(
             run_id=str(raw.get("run_id") or ""),
             started_at=float(raw.get("started_at") or 0.0),
@@ -271,9 +303,25 @@ class RunManifest:
             trace_state=(
                 dict(trace_state)
                 if isinstance(trace_state, Mapping) else {}),
+            trace_links=_trace_links(trace_links),
             metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
             schema_version=int(raw.get("schema_version") or SCHEMA_VERSION),
         )
+
+
+def _trace_links(value: object) -> tuple[TraceLink, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    output: list[TraceLink] = []
+    for item in value:
+        if isinstance(item, TraceLink):
+            output.append(item)
+        elif isinstance(item, Mapping):
+            try:
+                output.append(TraceLink.from_dict(item))
+            except (TypeError, ValueError):
+                continue
+    return tuple(output)
 
 
 __all__ = [

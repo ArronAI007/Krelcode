@@ -117,9 +117,70 @@ class TraceContext:
 
 
 @dataclass(frozen=True)
+class TraceLink:
+    """A W3C trace link for resumed or otherwise related execution."""
+
+    trace_id: str
+    span_id: str
+    relation: str = "related"
+    attributes: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "trace_id", str(self.trace_id or "").lower())
+        object.__setattr__(
+            self, "span_id", str(self.span_id or "").lower())
+        if (
+            len(self.trace_id) != 32
+            or not _hex(self.trace_id)
+            or self.trace_id == "0" * 32
+        ):
+            raise ValueError("TraceLink.trace_id 必须是有效 W3C trace ID")
+        if (
+            len(self.span_id) != 16
+            or not _hex(self.span_id)
+            or self.span_id == "0" * 16
+        ):
+            raise ValueError("TraceLink.span_id 必须是有效 W3C span ID")
+        object.__setattr__(
+            self,
+            "relation",
+            str(self.relation or "related").strip(),
+        )
+        object.__setattr__(
+            self,
+            "attributes",
+            MappingProxyType({
+                str(key): value
+                for key, value in self.attributes.items()
+            }),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "trace_id": self.trace_id,
+            "span_id": self.span_id,
+            "relation": self.relation,
+            "attributes": dict(self.attributes),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "TraceLink":
+        attributes = raw.get("attributes")
+        return cls(
+            trace_id=str(raw.get("trace_id") or ""),
+            span_id=str(raw.get("span_id") or ""),
+            relation=str(raw.get("relation") or "related"),
+            attributes=(
+                dict(attributes) if isinstance(attributes, Mapping) else {}),
+        )
+
+
+@dataclass(frozen=True)
 class CausalRefs:
     parent_event_id: str = ""
     model_call_id: str = ""
+    attempt_id: str = ""
     context_manifest_id: str = ""
     action_id: str = ""
     approval_id: str = ""
@@ -131,6 +192,7 @@ class CausalRefs:
         for name in (
             "parent_event_id",
             "model_call_id",
+            "attempt_id",
             "context_manifest_id",
             "action_id",
             "approval_id",
@@ -145,6 +207,7 @@ class CausalRefs:
         return {
             "parent_event_id": self.parent_event_id,
             "model_call_id": self.model_call_id,
+            "attempt_id": self.attempt_id,
             "context_manifest_id": self.context_manifest_id,
             "action_id": self.action_id,
             "approval_id": self.approval_id,
@@ -158,4 +221,4 @@ def _hex(value: str) -> bool:
     return bool(value) and all(char in "0123456789abcdef" for char in value)
 
 
-__all__ = ["CausalRefs", "TraceContext"]
+__all__ = ["CausalRefs", "TraceContext", "TraceLink"]

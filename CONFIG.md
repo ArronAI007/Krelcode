@@ -534,6 +534,15 @@ required = true                      # 写入失败则 fail-closed
 path = "/var/log/krelcode/audit.jsonl"
 mode = "hash-chain"                  # off / hash-chain / hmac
 # hmac_key_env = "KRELCODE_AUDIT_HMAC_KEY"
+content_profile = "enterprise"       # local-debug / local-default / enterprise / custom
+
+[enterprise.audit.content_capture]
+capture_prompt = false
+capture_model_output = false
+capture_tool_arguments = false
+capture_tool_results = false
+capture_memory = false
+capture_paths = false
 
 [enterprise.sso]
 issuer = "https://id.example.com"
@@ -578,7 +587,8 @@ enabled = true                       # 写入 .krelcode/observability/；--no-ob
 queue_size = 4096                    # 有界异步队列；满时丢弃并形成 sequence gap
 max_string_chars = 4000              # 单字段正文预览上限，写入前仍统一脱敏
 max_collection_items = 100
-include_text_previews = true         # false 时不记录 prompt/工具正文预览
+content_profile = "local-debug"      # local-debug / local-default / enterprise / custom
+include_text_previews = true         # 兼容旧配置；false 会关闭全部正文类别
 sample_rate = 1.0                    # 普通 Trace 确定性采样率
 debug_sample_rate = 0.0              # Thinking/Tool Delta/Context 调试事件采样率
 tail_buffer_events = 128             # 非采样 Trace 的尾部缓冲
@@ -586,6 +596,16 @@ long_tail_sequence_threshold = 200   # 达到该 sequence 的成功长任务强�
 keep_high_risk = true                # 高风险、错误、审批、Artifact 触发 Tail Retention
 # experiment_profile = "~/.krelcode/experiments/active.json"
 # false 可禁用默认 active-experiment.json 的自动读取
+
+[observability.content_capture]
+capture_prompt = true
+capture_model_output = true
+capture_tool_arguments = true
+capture_tool_results = true
+capture_memory = true
+capture_paths = true
+# local-default 和 enterprise profile 默认关闭以上正文类别；
+# custom profile 默认关闭，再按字段显式开启。
 
 [observability.slo]                 # Web UI / Production Outcome SLO
 min_samples = 20

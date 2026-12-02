@@ -11,10 +11,12 @@ from dataclasses import dataclass, field
 from typing import List, Mapping, Optional, cast
 
 from krelcode.core.events import (
+    LLMAttemptCompleted,
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
 )
+from krelcode.contracts.gateway import GatewayAttemptMetrics
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.contracts.model_phase import (
@@ -121,6 +123,8 @@ class ModelTurnExecutor:
         turn_id = str(getattr(host, "_current_turn_id", "") or "")
         task_id = str(getattr(host, "current_task_id", "") or "")
         request_id = f"{turn_id}:model:{step}"
+        gateway_call_id = _gateway_call_id(deps.llm, fallback=request_id)
+        seen_attempts = _attempt_keys(_gateway_attempts(deps.llm))
         request_digest = model_request_digest(
             request.messages,
             tools,
@@ -219,12 +223,16 @@ class ModelTurnExecutor:
             )
             business_task_id = str(
                 getattr(host, "current_business_task_id", "") or "")
-            call_id = str(
-                getattr(host, "current_call_id", "") or "")
+            call_id = gateway_call_id
+            final_attempt_id = await self._emit_attempts(
+                call_id=call_id,
+                seen=seen_attempts,
+            )
             await host._emit(LLMResponseReceived(
                 finished.message,
                 usage,
                 call_id=call_id,
+                attempt_id=final_attempt_id,
                 task_id=business_task_id,
                 business_task_id=business_task_id,
                 runtime_execution_id=runtime_execution_id,
@@ -244,6 +252,10 @@ class ModelTurnExecutor:
                 usage=usage,
             )
         except BaseException as exc:
+            await self._emit_attempts(
+                call_id=gateway_call_id,
+                seen=seen_attempts,
+            )
             await executor.abort()
             try:
                 await host.record_model_phase(ModelPhaseRecord(
@@ -262,6 +274,62 @@ class ModelTurnExecutor:
             except Exception:
                 pass
             raise
+
+    async def _emit_attempts(
+        self,
+        *,
+        call_id: str,
+        seen: set[str],
+    ) -> str:
+        final_attempt_id = ""
+        for attempt in _gateway_attempts(self.dependencies.llm):
+            key = _attempt_key(attempt)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            observed_call_id = attempt.call_id or attempt.correlation.call_id
+            if call_id and observed_call_id and observed_call_id != call_id:
+                continue
+            final_attempt_id = attempt.attempt_id
+            await self.host._emit(LLMAttemptCompleted(
+                call_id=observed_call_id or call_id,
+                attempt_id=attempt.attempt_id,
+                attempt_index=attempt.attempt_index,
+                provider=attempt.provider,
+                model=attempt.model,
+                requested_model=attempt.requested_model,
+                outcome=attempt.outcome,
+                started_at=attempt.started_at,
+                finished_at=attempt.finished_at,
+                ttft_ms=attempt.ttft_ms,
+                total_duration_ms=attempt.total_duration_ms,
+                logical_model=attempt.logical_model,
+                model_version=attempt.model_version,
+                endpoint_id=attempt.endpoint_id,
+                route_decision_id=attempt.route_decision_id,
+                route_tier=attempt.route_tier,
+                switch_reason=attempt.switch_reason,
+                usage_source=attempt.usage_source,
+                settlement_status=attempt.settlement_status,
+                input_tokens=attempt.input_tokens,
+                output_tokens=attempt.output_tokens,
+                cache_read_tokens=attempt.cache_read_tokens,
+                cache_creation_tokens=attempt.cache_creation_tokens,
+                actual_cost_usd=attempt.actual_cost_usd,
+                error_type=attempt.error_type,
+                error_kind=attempt.error_kind,
+                recovery_action=attempt.recovery_action,
+                termination=attempt.termination,
+                committed=attempt.committed,
+                execution_uncertain=attempt.execution_uncertain,
+                step_id=attempt.step_id,
+                source_timestamp=(
+                    attempt.finished_at
+                    or attempt.started_at
+                    or 0.0
+                ),
+            ))
+        return final_attempt_id
 
     async def _resume_tool_dispatch(
         self,
@@ -434,6 +502,41 @@ def _tool_invocation(
         replay_safe=bool(getattr(side_effect, "replay_safe", False)),
         side_effect_kind=str(side_effect_kind or ""),
     )
+
+
+def _gateway_attempts(llm: object) -> tuple[GatewayAttemptMetrics, ...]:
+    metrics = getattr(llm, "metrics", None)
+    attempts = getattr(metrics, "attempts", ())
+    if not isinstance(attempts, (list, tuple)):
+        return ()
+    return tuple(
+        item for item in attempts
+        if isinstance(item, GatewayAttemptMetrics)
+    )
+
+
+def _attempt_key(attempt: GatewayAttemptMetrics) -> str:
+    return str(attempt.attempt_id or attempt.call_id or "").strip()
+
+
+def _attempt_keys(
+    attempts: tuple[GatewayAttemptMetrics, ...],
+) -> set[str]:
+    return {
+        key for item in attempts
+        if (key := _attempt_key(item))
+    }
+
+
+def _gateway_call_id(llm: object, *, fallback: str) -> str:
+    context = getattr(llm, "context", None)
+    metadata = getattr(context, "metadata", None)
+    if isinstance(metadata, Mapping):
+        call_id = str(metadata.get("call_id") or "").strip()
+        if call_id:
+            return call_id
+    request_id = str(getattr(context, "request_id", "") or "").strip()
+    return request_id or fallback
 
 
 __all__ = [

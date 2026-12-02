@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
+from ..contracts.content_capture import (
+    ContentCapturePolicy,
+    capture_policy_from_section,
+)
 from .retention import TraceRetentionPolicy
 
 
@@ -16,6 +20,9 @@ class ObservabilityOptions:
     max_string_chars: int = 4_000
     max_collection_items: int = 100
     include_text_previews: bool = True
+    capture_policy: ContentCapturePolicy = field(
+        default_factory=lambda: ContentCapturePolicy.profile_defaults(
+            "local-debug"))
     sample_rate: float = 1.0
     debug_sample_rate: float = 0.0
     tail_buffer_events: int = 128
@@ -32,6 +39,10 @@ class ObservabilityOptions:
         raw = section if isinstance(section, Mapping) else {}
         explicit = getattr(args, "observability", None)
         enabled = bool(raw.get("enabled", True)) if explicit is None else bool(explicit)
+        legacy_previews = (
+            None if "include_text_previews" not in raw
+            else bool(raw.get("include_text_previews"))
+        )
         return cls(
             enabled=enabled,
             queue_size=_bounded_int(raw.get("queue_size"), 4_096, 64, 65_536),
@@ -41,6 +52,11 @@ class ObservabilityOptions:
                 raw.get("max_collection_items"), 100, 1, 1_000),
             include_text_previews=bool(
                 raw.get("include_text_previews", True)),
+            capture_policy=capture_policy_from_section(
+                raw,
+                default_profile="local-debug",
+                legacy_enabled=legacy_previews,
+            ),
             sample_rate=_bounded_float(
                 raw.get("sample_rate"), 1.0, 0.0, 1.0),
             debug_sample_rate=_bounded_float(

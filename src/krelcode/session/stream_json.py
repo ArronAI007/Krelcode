@@ -27,6 +27,7 @@ from ..core.events import (
     ErrorOccurred,
     HookTriggered,
     KnowledgeLoaded,
+    LLMAttemptCompleted,
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -233,6 +234,34 @@ class StreamJsonEncoder:
                 "subtype": "thinking_delta",
                 "text": event.text,
             }
+        elif isinstance(event, LLMAttemptCompleted):
+            payload = {
+                "type": "usage",
+                "subtype": "model_attempt",
+                "model_attempt": {
+                    "call_id": event.call_id,
+                    "attempt_id": event.attempt_id,
+                    "attempt_index": event.attempt_index,
+                    "provider": event.provider,
+                    "model": event.model,
+                    "requested_model": event.requested_model,
+                    "outcome": event.outcome,
+                    "started_at": event.started_at,
+                    "finished_at": event.finished_at,
+                    "ttft_ms": event.ttft_ms,
+                    "total_duration_ms": event.total_duration_ms,
+                    "input_tokens": event.input_tokens,
+                    "output_tokens": event.output_tokens,
+                    "cache_read_tokens": event.cache_read_tokens,
+                    "cache_creation_tokens": event.cache_creation_tokens,
+                    "usage_source": event.usage_source,
+                    "settlement_status": event.settlement_status,
+                    "actual_cost_usd": event.actual_cost_usd,
+                    "error_kind": event.error_kind,
+                    "recovery_action": event.recovery_action,
+                    "step_id": event.step_id,
+                },
+            }
         elif isinstance(event, LLMResponseReceived):
             payload = {
                 "type": "assistant",
@@ -272,6 +301,9 @@ class StreamJsonEncoder:
                 "content": event.content,
                 "is_error": event.is_error,
                 "data": dict(event.data),
+                "execution": dict(event.execution),
+                "source_timestamp": event.source_timestamp,
+                "observed_at": event.observed_at,
             }
         elif (runtime_payload := extended_runtime_payload(event)) is not None:
             payload = runtime_payload

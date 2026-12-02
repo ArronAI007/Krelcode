@@ -21,6 +21,7 @@ from krelcode.core.events import (
     ContextCompressed,
     ErrorOccurred,
     HookTriggered,
+    LLMAttemptCompleted,
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -205,6 +206,31 @@ def test_encoder_encodes_query_progress_and_input_events():
     assert encoded[4]["type"] == "input"
     assert encoded[4]["options"] == ["是", "否"]
     assert encoded[4]["allow_free_text"] is True
+
+
+def test_encoder_emits_model_attempt_as_structured_usage() -> None:
+    encoder = StreamJsonEncoder(metadata())
+    encoded = encoder.encode(query_event=envelope(LLMAttemptCompleted(
+        call_id="call-1",
+        attempt_id="call-1:attempt:0:abcd",
+        attempt_index=0,
+        provider="mock",
+        model="mock-model",
+        outcome="completed",
+        started_at=10.0,
+        finished_at=11.0,
+        total_duration_ms=1000.0,
+        ttft_ms=100.0,
+        input_tokens=3,
+        output_tokens=5,
+        usage_source="provider",
+    ), 4))
+
+    assert encoded["type"] == "usage"
+    assert encoded["subtype"] == "model_attempt"
+    assert encoded["model_attempt"]["call_id"] == "call-1"
+    assert encoded["model_attempt"]["attempt_id"] == "call-1:attempt:0:abcd"
+    assert encoded["model_attempt"]["output_tokens"] == 5
 
 
 def test_terminal_fields_cannot_be_overwritten_by_extensions():

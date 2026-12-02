@@ -68,6 +68,7 @@ async def _emit_security_decision(
     await host._emit(SecurityDecisionRecorded(
         tool_call_id=tool_call.id,
         security=decision.to_dict(),
+        trace_id=decision.trace_id,
     ))
     if SecurityDecisionValue(decision.decision) is SecurityDecisionValue.DENY:
         await host._emit(ApprovalResolved(

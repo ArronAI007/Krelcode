@@ -47,6 +47,7 @@ from krelcode.agent.turn.observation import (
 )
 from krelcode.agent.turn.tool_interactions import request_tool_user_input
 from krelcode.agent.turn.tool_support import (
+    build_tool_execution_facts,
     call_signature,
     persist_tool_output,
     persisted_output_path,
@@ -226,6 +227,11 @@ class ToolBatchExecutor:
                 legacy.blocks,
                 dict(legacy.data),
                 dict(result.diagnostics),
+                execution=build_tool_execution_facts(
+                    result,
+                    redactor.redact if redactor is not None else None,
+                ),
+                source_timestamp=float(result.ended_at or time.time()),
             )
         )
         task_cost_ledger = getattr(self.host, "task_cost_ledger", None)

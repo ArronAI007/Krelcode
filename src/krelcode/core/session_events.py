@@ -40,6 +40,7 @@ from .events import (
     InterruptAcknowledged,
     InterruptRequested,
     KnowledgeLoaded,
+    LLMAttemptCompleted,
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -49,6 +50,7 @@ from .events import (
     MemoryGovernanceChanged,
     MemoryLoaded,
     MemoryWritten,
+    ModelRouteSelected,
     ObservationRecorded,
     PermissionDenied,
     PlanUpdated,
@@ -116,7 +118,9 @@ SessionEventPayload: TypeAlias = (
     | ProgressUpdated
     | LLMStreamDelta
     | LLMThinkingDelta
+    | LLMAttemptCompleted
     | LLMResponseReceived
+    | ModelRouteSelected
     | QueryPhaseChanged
     | BudgetUpdated
     | BudgetThresholdReached
@@ -183,7 +187,9 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     ProgressUpdated: SessionEventKind.LOOP,
     LLMStreamDelta: SessionEventKind.MODEL,
     LLMThinkingDelta: SessionEventKind.MODEL,
+    LLMAttemptCompleted: SessionEventKind.MODEL,
     LLMResponseReceived: SessionEventKind.MODEL,
+    ModelRouteSelected: SessionEventKind.MODEL,
     QueryPhaseChanged: SessionEventKind.QUERY,
     BudgetUpdated: SessionEventKind.BUDGET,
     BudgetThresholdReached: SessionEventKind.BUDGET,

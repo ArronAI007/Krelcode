@@ -16,7 +16,6 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import threading
 import time
 import uuid
@@ -33,6 +32,7 @@ from ..core.events import (
     DirectiveApplied,
     ErrorClassified,
     ErrorOccurred,
+    EnvironmentLifecycleChanged,
     InterruptAcknowledged,
     InterruptRequested,
     MemoryGovernanceChanged,
@@ -41,63 +41,32 @@ from ..core.events import (
     RunFinished,
     RunStarted,
     SideEffectConfirmationRequired,
+    SecurityDecisionRecorded,
     ToolCallCompleted,
     ToolCallStarted,
 )
 from ..core.events import EventBus
 from ..core.redact import SecretRedactor
 from ..contracts.storage_scope import StorageAccessScope, StorageScopeError
+from ..contracts.content_capture import (
+    ContentCapturePolicy,
+    capture_policy_from_section,
+)
+from .audit_events import (
+    DEFAULT_MAX_VALUE_CHARS,
+    capture_record_data as _capture_record_data,
+    capture_text as _capture_text,
+    capture_value as _capture_value,
+    event_correlation as _event_correlation,
+    redact_value as _redact_value,
+    safe_text as _safe_text,
+)
 
 
 AUDIT_SCHEMA = 1
 AUDIT_MODES = ("off", "hash-chain", "hmac")
-DEFAULT_MAX_VALUE_CHARS = 4_000
-_SENSITIVE_KEY_RE = re.compile(
-    r"(?i)(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|"
-    r"id[_-]?token|client[_-]?secret|secret|password|passwd|cookie|"
-    r"authorization|proxy[_-]?authorization|private[_-]?key)"
-)
-
-
 class AuditError(RuntimeError):
     """Audit initialization/append/verification failure."""
-
-
-def _safe_text(value: Any, *, redactor: SecretRedactor,
-               max_chars: int = DEFAULT_MAX_VALUE_CHARS) -> str:
-    text = str(value if value is not None else "")
-    text = redactor.redact(text)
-    if len(text) > max_chars:
-        text = text[:max_chars] + f"…（截断 {len(text) - max_chars} chars）"
-    return text
-
-
-def _redact_value(value: Any, redactor: SecretRedactor, *, depth: int = 0) -> Any:
-    """Redact string leaves while retaining JSON-safe structure."""
-    if depth > 12:
-        return "[depth-limit]"
-    if isinstance(value, str):
-        return _safe_text(value, redactor=redactor)
-    if isinstance(value, Mapping):
-        result: Dict[str, Any] = {}
-        for raw_key, raw_value in value.items():
-            key = _safe_text(raw_key, redactor=redactor, max_chars=120)
-            if _SENSITIVE_KEY_RE.search(str(raw_key)):
-                result[key] = "***"
-            else:
-                result[key] = _redact_value(
-                    raw_value, redactor, depth=depth + 1)
-        return result
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return [
-            _redact_value(item, redactor, depth=depth + 1)
-            for item in value
-        ]
-    if isinstance(value, (int, float, bool)) or value is None:
-        return value
-    return _safe_text(value, redactor=redactor)
-
-
 def _as_bool(value: Any, default: bool = False) -> bool:
     if value is None:
         return default
@@ -136,6 +105,9 @@ class AuditConfig:
     mode: str = "hash-chain"
     hmac_key_env: str = ""
     max_record_bytes: int = 64_000
+    capture_policy: ContentCapturePolicy = field(
+        default_factory=lambda: ContentCapturePolicy.profile_defaults(
+            "local-debug"))
 
     @classmethod
     def from_mapping(
@@ -165,6 +137,10 @@ class AuditConfig:
             max_bytes = max(1_024, int(raw.get("max_record_bytes", 64_000)))
         except (TypeError, ValueError) as exc:
             raise AuditError("enterprise.audit.max_record_bytes 必须是整数") from exc
+        capture_policy = capture_policy_from_section(
+            raw,
+            default_profile="local-debug",
+        )
         return cls(
             enabled=enabled,
             required=required,
@@ -172,6 +148,7 @@ class AuditConfig:
             mode=mode,
             hmac_key_env=str(raw.get("hmac_key_env", "") or "").strip(),
             max_record_bytes=max_bytes,
+            capture_policy=capture_policy,
         )
 
     @property
@@ -241,6 +218,7 @@ class ComplianceAuditor:
         required: bool = False,
         enabled: bool = True,
         max_record_bytes: int = 64_000,
+        capture_policy: ContentCapturePolicy | None = None,
     ) -> None:
         self.path = Path(path)
         self.organization = str(organization)
@@ -257,6 +235,10 @@ class ComplianceAuditor:
         self.enabled = bool(
             enabled and self.config.enabled and self.config.mode != "off")
         self.max_record_bytes = max(1_024, int(max_record_bytes or 64_000))
+        self.capture_policy = (
+            capture_policy
+            or self.config.capture_policy
+        )
         self._unsub: Optional[Callable[[], None]] = None
         self._lock = threading.Lock()
         self._sequence = 0
@@ -301,6 +283,7 @@ class ComplianceAuditor:
             hmac_key=key,
             required=config.required,
             enabled=config.enabled and config.mode != "off",
+            capture_policy=config.capture_policy,
         )
 
     def initialize(self) -> None:
@@ -355,10 +338,22 @@ class ComplianceAuditor:
         event_session = str(getattr(event, "session_id", "") or "")
         if event_session:
             self.session_id = event_session
-        record = _event_audit_record(event, self.redactor)
+        record = _event_audit_record(
+            event,
+            self.redactor,
+            self.capture_policy,
+        )
         if record is None:
             return
-        self.record(record[0], record[1])
+        self.record(
+            record[0],
+            record[1],
+            correlation=_event_correlation(event),
+            source_timestamp=float(
+                getattr(event, "source_timestamp", 0.0) or 0.0),
+            observed_at=float(
+                getattr(event, "observed_at", 0.0) or 0.0),
+        )
 
     def _payload(
         self,
@@ -366,12 +361,19 @@ class ComplianceAuditor:
         data: Mapping[str, Any],
         *,
         timestamp: Optional[float] = None,
+        correlation: Optional[Mapping[str, str]] = None,
+        source_timestamp: float = 0.0,
+        observed_at: float = 0.0,
     ) -> Dict[str, Any]:
-        return {
+        observed = time.time() if timestamp is None else float(timestamp)
+        source = float(source_timestamp or observed)
+        payload = {
             "schema": AUDIT_SCHEMA,
             "seq": self._sequence + 1,
             "event_id": uuid.uuid4().hex,
-            "ts": time.time() if timestamp is None else float(timestamp),
+            "ts": observed,
+            "source_timestamp": source,
+            "observed_at": float(observed_at or observed),
             "org": self.organization,
             "tenant_id": self.tenant_id,
             "policy_version": self.policy_version,
@@ -380,6 +382,10 @@ class ComplianceAuditor:
             "type": str(event_type),
             "data": _redact_value(data, self.redactor),
         }
+        for key, value in (correlation or {}).items():
+            if value:
+                payload[key] = str(value)
+        return payload
 
     def record(
         self,
@@ -387,6 +393,9 @@ class ComplianceAuditor:
         data: Optional[Mapping[str, Any]] = None,
         *,
         timestamp: Optional[float] = None,
+        correlation: Optional[Mapping[str, str]] = None,
+        source_timestamp: float = 0.0,
+        observed_at: float = 0.0,
     ) -> Optional[Dict[str, Any]]:
         """Append one record; return the written record when enabled."""
         if not self.enabled:
@@ -394,7 +403,19 @@ class ComplianceAuditor:
         with self._lock:
             if not self._initialized:
                 self.initialize()
-            payload = self._payload(event_type, data or {}, timestamp=timestamp)
+            selected_data = _capture_record_data(
+                event_type,
+                data or {},
+                self.capture_policy,
+            )
+            payload = self._payload(
+                event_type,
+                selected_data,
+                timestamp=timestamp,
+                correlation=correlation,
+                source_timestamp=source_timestamp,
+                observed_at=observed_at,
+            )
             prev_hash = self._prev_hash
             payload["prev_hash"] = prev_hash
             if self.config.mode == "hmac":
@@ -488,27 +509,43 @@ class ComplianceAuditor:
 
 
 def _event_audit_record(
-    event: AgentEvent, redactor: SecretRedactor,
+    event: AgentEvent,
+    redactor: SecretRedactor,
+    capture: ContentCapturePolicy,
 ) -> Optional[tuple[str, Dict[str, Any]]]:
     """Map typed agent events to content-light audit summaries."""
     if isinstance(event, RunStarted):
         return "user_input", {
             "turn_id": event.turn_id,
             "session_id": event.session_id,
-            "content": _safe_text(event.user_input, redactor=redactor),
+            "content": _capture_text(
+                event.user_input, redactor, capture, "prompt"),
         }
     if isinstance(event, ToolCallStarted):
         return "tool_call", {
             "tool_call_id": event.tool_call.id,
             "tool": event.tool_call.name,
-            "arguments": _redact_value(event.tool_call.arguments, redactor),
+            "arguments": _capture_value(
+                event.tool_call.arguments,
+                redactor,
+                capture,
+                "tool_arguments",
+            ),
         }
     if isinstance(event, ToolCallCompleted):
         return "tool_result", {
             "tool_call_id": event.tool_call.id,
             "tool": event.tool_call.name,
             "is_error": bool(event.is_error),
-            "content": _safe_text(event.content, redactor=redactor),
+            "content": _capture_text(
+                event.content, redactor, capture, "tool_results"),
+            "execution": _redact_value(
+                dict(event.execution), redactor),
+        }
+    if isinstance(event, SecurityDecisionRecorded):
+        return "security_decision", {
+            "tool_call_id": event.tool_call_id,
+            "security": _redact_value(dict(event.security), redactor),
         }
     if isinstance(event, ApprovalRequested):
         return "approval_requested", {
@@ -602,12 +639,23 @@ def _event_audit_record(
             "artifact_id": event.artifact_id,
             "status": event.status,
             "kind": event.kind,
-            "uri": _safe_text(event.uri, redactor=redactor),
+            "uri": _capture_text(event.uri, redactor, capture, "paths"),
             "media_type": event.media_type,
             "version": event.version,
             "digest": event.digest,
             "size": event.size,
             "action_id": event.action_id,
+        }
+    if isinstance(event, EnvironmentLifecycleChanged):
+        return "environment_lifecycle", {
+            "environment_id": event.environment_id,
+            "action": event.action,
+            "state": event.state,
+            "task_id": event.task_id,
+            "session_id": event.session_id,
+            "contract_digest": event.contract_digest,
+            "backend": event.backend,
+            "detail": _redact_value(dict(event.detail), redactor),
         }
     if isinstance(event, ErrorClassified):
         return "error_classified", {
@@ -622,7 +670,8 @@ def _event_audit_record(
     if isinstance(event, RunFinished):
         return "run_finished", {
             "turn_id": event.turn_id,
-            "final_text": _safe_text(event.final_text, redactor=redactor),
+            "final_text": _capture_text(
+                event.final_text, redactor, capture, "model_output"),
         }
     if isinstance(event, RunCancelled):
         return "run_cancelled", {
