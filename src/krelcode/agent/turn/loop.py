@@ -30,6 +30,8 @@ from krelcode.contracts import (
     AcceptanceEvaluatorPort,
     KnowledgeServicePort,
     StorageAccessScope,
+    UsageAttribution,
+    stable_project_id,
 )
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.contracts.external_event import ExternalEventPort
@@ -576,17 +578,15 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         grant = self.tool_context.runtime.capability_grant
         principal = self.tool_context.principal
         enterprise_policy = getattr(self, "enterprise_policy", None)
+        attribution = self.usage_attribution()
         artifact_scope = StorageAccessScope(
-            tenant_id=str(getattr(grant, "tenant_id", "") or ""),
-            principal_id=str(
-                getattr(principal, "subject", "") or "local"),
-            project_id=str(self.tool_context.workspace_root.resolve()),
-            workspace_id=str(self.tool_context.runtime.workspace_id or ""),
-            agent_id=str(
-                getattr(grant, "metadata", {}).get("agent_id", "")
-                if grant is not None else ""),
+            tenant_id=attribution.tenant_id,
+            principal_id=attribution.principal_id,
+            project_id=attribution.project_id,
+            workspace_id=attribution.workspace_id,
+            agent_id=attribution.agent_id,
             session_id=str(self.tool_context.runtime.session_id or ""),
-            task_id=str(getattr(grant, "task_id", "") or ""),
+            task_id=attribution.task_id,
             execution_id=str(self.tool_context.runtime.turn_id or ""),
             strict=bool(getattr(enterprise_policy, "enabled", False)),
         )
@@ -603,6 +603,45 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             verification_ports=self.verification_ports,
             plan_control=self._turn_tool_context.plan_control,
             artifact_scope=artifact_scope,
+        )
+
+    def usage_attribution(self) -> UsageAttribution:
+        grant = self.tool_context.runtime.capability_grant
+        metadata = getattr(grant, "metadata", {})
+        principal = self.tool_context.principal
+        workflow = self.current_task_workflow()
+        return UsageAttribution(
+            principal_id=str(
+                getattr(principal, "subject", "") or
+                getattr(principal, "principal_id", "") or
+                "local"
+            ),
+            tenant_id=str(getattr(grant, "tenant_id", "") or ""),
+            organization_id=str(
+                getattr(principal, "organization_id", "")
+                or (
+                    metadata.get("organization_id", "")
+                    if isinstance(metadata, Mapping) else ""
+                )
+            ),
+            project_id=stable_project_id(
+                self.tool_context.workspace_root,
+                str(metadata.get("project_id", ""))
+                if isinstance(metadata, Mapping) else "",
+            ),
+            workspace_id=str(self.tool_context.runtime.workspace_id or ""),
+            agent_id=str(
+                metadata.get("agent_id", "")
+                if isinstance(metadata, Mapping) else ""
+            ),
+            workload_id=str(
+                metadata.get("workload_id", "")
+                if isinstance(metadata, Mapping) else ""
+            ),
+            task_id=str(getattr(grant, "task_id", "") or ""),
+            task_type=(
+                workflow.task_type.value if workflow is not None else ""
+            ),
         )
 
     def _select_turn_reminders(self) -> ReminderSelection:

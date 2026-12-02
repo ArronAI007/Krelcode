@@ -100,6 +100,12 @@ def test_soft_limit_waits_and_user_extends_budget() -> None:
         getattr(event, "level", "") == "soft"
         for event in host.events
     )
+    threshold = next(
+        event for event in host.events
+        if getattr(event, "level", "") == "soft"
+    )
+    assert threshold.pressure
+    assert threshold.pressure[0]["dimension"] == "tool_calls"
     assert host.user_input_port.options == (
         "continue", "extend", "partial")
     assert host.waits

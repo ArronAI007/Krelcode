@@ -3145,6 +3145,7 @@ class LLMGateway:
                     request.billing_estimate.price_version
                     if request.billing_estimate is not None else None
                 ),
+                attribution=context.usage_attribution(),
             )
         except QuotaReservationDenied as exc:
             return normalize_quota_decision(
@@ -3481,6 +3482,7 @@ class LLMGateway:
                     request.billing_estimate.price_version
                     if request.billing_estimate is not None else None
                 ),
+                attribution=context.usage_attribution(),
             )
         except TypeError:
             decision = reserve(

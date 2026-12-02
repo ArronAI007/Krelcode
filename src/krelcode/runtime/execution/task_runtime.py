@@ -55,6 +55,7 @@ from krelcode.contracts.checkpoint import (
     IncrementalCheckpointDecision,
     decide_incremental_checkpoint,
 )
+from krelcode.contracts.concurrency import ConcurrencySnapshot
 from krelcode.contracts.architecture import (
     ExecutionLocation,
     ResourceKind,
@@ -382,6 +383,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             root_task_id=root_task_id,
             creator=task.creator or task.identity.principal_id,
             executor=task.executor or self.owner,
+            attribution=task.attribution.merged(task_id=task_id),
         )
         self._task_specs[task_id] = task
         self._executors[task_id] = executor
@@ -937,7 +939,31 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             ),
             per_template_ready=per_template_ready,
             extra_resources=extra_resources,
+            fairness=self._fair_scheduler.fairness_snapshot(),
             env_metrics={**storage_metrics, **dict(env_metrics or {})},
+        )
+
+    def concurrency_snapshot(self) -> ConcurrencySnapshot:
+        queued = sum(
+            1 for state in self._states.values()
+            if state.status in {
+                RuntimeTaskStatus.QUEUED,
+                RuntimeTaskStatus.RETRYING,
+            }
+        )
+        active_leases = sum(
+            1 for state in self._states.values()
+            if state.lease is not None and not state.status.terminal
+        )
+        return ConcurrencySnapshot(
+            runtime_queued_tasks=queued,
+            runtime_active_leases=active_leases,
+            fairness=self._fair_scheduler.fairness_snapshot(),
+            metadata={
+                "scope": "all_runtime_tasks",
+                "active_lease_definition": (
+                    "nonterminal task with a runtime lease"),
+            },
         )
 
     def begin_drain(self) -> None:
@@ -1061,6 +1087,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 task_id,
                 tenant_id=task.identity.tenant_id,
                 scheduling_class=self._scheduling_class(task),
+                attribution=task.attribution,
             )
             acquired = True
             self.capacity.record_stage(
@@ -1233,6 +1260,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                     task_id,
                     tenant_id=task.identity.tenant_id,
                     scheduling_class=self._scheduling_class(task),
+                    attribution=task.attribution,
                 )
             if self.is_done(task_id):
                 self._tasks.pop(task_id, None)
@@ -1302,6 +1330,7 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
                 task.capability_grant
                 or _capability_grant_for_task(task_id, task)
             ),
+            attribution=task.attribution,
             updated_at=now,
         )
         self.register_task_state_object(state)
@@ -1397,10 +1426,9 @@ class LocalTaskRuntime(TaskStateControlMixin, RuntimeTaskRuntimePort):
             if isinstance(metadata, Mapping) else ""
         )
         tenant_id = str(getattr(grant, "tenant_id", "") or "")
-        project_id = str(
-            task.metadata.get("workspace_root")
-            or task.workspace_id
-            or ""
+        project_id = (
+            task.attribution.project_id
+            or str(task.metadata.get("project_id") or "")
         )
         encoded = json.dumps(
             state_to_mapping(state),
@@ -3540,6 +3568,12 @@ def _capability_grant_for_task(
         require_minimum_isolation=str(
             contract.metadata.get("minimum_isolation") or ""),
         memory_access=memory_access,
+        metadata={
+            **dict(task.attribution.to_dict()),
+            "agent_id": task.attribution.agent_id,
+            "project_id": task.attribution.project_id,
+            "workload_id": task.attribution.workload_id,
+        },
     )
 
 

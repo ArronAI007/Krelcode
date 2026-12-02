@@ -175,6 +175,7 @@ from ..composition import (
     build_mcp_roots,
     build_mcp_sampler,
     build_runtime_release_manifest,
+    configured_agent_gateway_quota,
     install_agent_gateway,
     install_enterprise_mcp_gateway,
     install_mcp_gateway,
@@ -591,6 +592,8 @@ async def build_core_services(
         harness_release=harness_release,
         retry_policy=retry_policy,
         sandbox_binding=sandbox_binding,
+        quota=configured_agent_gateway_quota(
+            enterprise_enabled=context.enterprise_policy.enabled),
     )
     observability: Optional[ObservabilitySink] = None
     options = ObservabilityOptions.from_args_and_config(

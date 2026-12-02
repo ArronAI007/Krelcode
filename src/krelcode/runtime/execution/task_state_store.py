@@ -11,6 +11,7 @@ from typing import Callable, Iterator, Mapping, Optional
 
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
+from krelcode.contracts.attribution import UsageAttribution
 from krelcode.contracts.architecture import (
     ExecutionTopology,
     RuntimeResponsibilityManifest,
@@ -45,10 +46,11 @@ from krelcode.core.messages import ImageRef
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.durable_files import atomic_write_text
 
-RUNTIME_TASK_STATE_VERSION = 4
+RUNTIME_TASK_STATE_VERSION = 5
 LEGACY_RUNTIME_TASK_STATE_VERSION = 1
 OLDER_RUNTIME_TASK_STATE_VERSION = 2
-PREVIOUS_RUNTIME_TASK_STATE_VERSION = 3
+PREVIOUS_RUNTIME_TASK_STATE_VERSION = 4
+OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION = 3
 
 FenceValidator = Callable[[str, int, str], tuple[bool, str]]
 
@@ -160,6 +162,7 @@ def load_runtime_task_records(
     if not isinstance(raw, Mapping) or raw.get("version") not in {
         LEGACY_RUNTIME_TASK_STATE_VERSION,
         OLDER_RUNTIME_TASK_STATE_VERSION,
+        OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         PREVIOUS_RUNTIME_TASK_STATE_VERSION,
         RUNTIME_TASK_STATE_VERSION,
     }:
@@ -250,6 +253,7 @@ def task_to_mapping(task: RuntimeTask) -> dict[str, object]:
             if task.tool_allowlist is not None else None),
         "reminder_ids": list(task.reminder_ids),
         "identity": identity_to_mapping(task.identity),
+        "attribution": task.attribution.to_dict(),
         "harness_release": release_to_mapping(task.harness_release),
         "retry_policy": retry_to_mapping(task.retry_policy),
         "sandbox": sandbox_to_mapping(task.sandbox),
@@ -342,6 +346,9 @@ def task_from_mapping(raw: object) -> RuntimeTask:
             str(item) for item in (raw.get("reminder_ids") or ())
             if isinstance(item, (str, int, float))),
         identity=identity_from_mapping(raw.get("identity")),
+        attribution=UsageAttribution.from_mapping(
+            raw.get("attribution")
+            if isinstance(raw.get("attribution"), Mapping) else None),
         harness_release=release_from_mapping(raw.get("harness_release")),
         retry_policy=retry_from_mapping(raw.get("retry_policy")),
         sandbox=sandbox,
@@ -478,6 +485,7 @@ def state_to_mapping(state: RuntimeTaskState) -> dict[str, object]:
         "capability_grant": (
             state.capability_grant.to_dict()
             if state.capability_grant is not None else None),
+        "attribution": state.attribution.to_dict(),
     }
 
 
@@ -578,6 +586,9 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
             raw.get("execution_topology")),
         capability_grant=_grant_from_mapping(
             raw.get("capability_grant")),
+        attribution=UsageAttribution.from_mapping(
+            raw.get("attribution")
+            if isinstance(raw.get("attribution"), Mapping) else None),
     )
 
 
@@ -844,6 +855,7 @@ __all__ = [
     "commit_runtime_task_payload",
     "LEGACY_RUNTIME_TASK_STATE_VERSION",
     "OLDER_RUNTIME_TASK_STATE_VERSION",
+    "OLDER_PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "PREVIOUS_RUNTIME_TASK_STATE_VERSION",
     "RUNTIME_TASK_STATE_VERSION",
     "build_runtime_task_payload",

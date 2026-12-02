@@ -12,6 +12,8 @@ from krelcode.contracts.application import (
     TaskBudget,
 )
 from krelcode.contracts.agent import AgentContractFactory
+from krelcode.contracts.attribution import stable_project_id
+from krelcode.contracts.concurrency import ConcurrencySnapshot
 from krelcode.contracts.gateway import (
     AgentGatewayPort,
     AgentGatewayRequest,
@@ -319,6 +321,23 @@ class AgentGateway(AgentGatewayPort):
             application.budget.timeout_seconds,
             request.context.budget.timeout_seconds,
         )
+        attribution = request.context.usage_attribution(
+            agent_id=route.agent_definition,
+            task_type=str(
+                request.metadata.get("task_type")
+                or application.metadata.get("task_type")
+                or ""
+            ),
+        )
+        if not attribution.project_id:
+            workspace_hint = str(
+                request.metadata.get("workspace_root")
+                or application.metadata.get("workspace_root")
+                or ""
+            )
+            if workspace_hint:
+                attribution = attribution.merged(
+                    project_id=stable_project_id(workspace_hint))
         task = RuntimeTask(
             turn_id=turn_id,
             message=request.message,
@@ -327,6 +346,7 @@ class AgentGateway(AgentGatewayPort):
             tool_allowlist=resolved_tool_allowlist,
             reminder_ids=request.reminder_ids,
             identity=contract.principal,
+            attribution=attribution,
             harness_release=contract.harness_release,
             retry_policy=self.retry_policy,
             sandbox=contract.sandbox,
@@ -342,6 +362,9 @@ class AgentGateway(AgentGatewayPort):
                 "gateway_route": route.name,
                 "gateway_route_version": route.version,
                 "gateway_routing": routing,
+                "project_id": attribution.project_id,
+                "workload_id": attribution.workload_id,
+                "task_type": attribution.task_type,
                 **dict(route.metadata),
                 **dict(request.metadata),
                 "agent_contract_id": contract.contract_id,
@@ -360,6 +383,7 @@ class AgentGateway(AgentGatewayPort):
             executor.release()
             raise
         task_id = handle.task_id
+        attribution = attribution.merged(task_id=task_id)
         self.register_task_correlation(
             replace(request.context, turn_id=turn_id).correlation(
                 task_id=task_id,
@@ -388,6 +412,7 @@ class AgentGateway(AgentGatewayPort):
                 "agent_definition": route.agent_definition,
                 "session_id": request.session_id,
                 "routing": routing,
+                "usage_attribution": attribution.to_dict(),
             },
         )
 
@@ -447,6 +472,57 @@ class AgentGateway(AgentGatewayPort):
             "event_window_limited_tasks": event_window_limited_tasks,
             "event_window_limit": max(1, int(event_limit)),
         })
+
+    def concurrency_snapshot(self) -> ConcurrencySnapshot:
+        runtime_metrics = self.runtime_metrics()
+        runtime_queued = runtime_metrics.queued_tasks
+        runtime_active_leases = runtime_metrics.active_leases
+        fairness = ()
+        runtime_snapshot_method = getattr(
+            self.runtime, "concurrency_snapshot", None)
+        runtime_snapshot = (
+            runtime_snapshot_method()
+            if callable(runtime_snapshot_method) else None
+        )
+        if runtime_snapshot is not None:
+            runtime_queued = runtime_snapshot.runtime_queued_tasks
+            runtime_active_leases = (
+                runtime_snapshot.runtime_active_leases)
+            fairness = runtime_snapshot.fairness
+        capacity_snapshot = getattr(self.runtime, "capacity_snapshot", None)
+        if callable(capacity_snapshot) and runtime_snapshot is None:
+            snapshot = capacity_snapshot()
+            fairness = tuple(getattr(snapshot, "fairness", ()))
+            for resource in getattr(snapshot, "resources", ()):
+                if str(getattr(resource, "name", "")) == "tasks":
+                    runtime_queued = int(getattr(resource, "queued", 0))
+                    break
+        quota_snapshot_method = getattr(
+            self.quota, "concurrency_snapshot", None)
+        quota_snapshot = (
+            quota_snapshot_method()
+            if callable(quota_snapshot_method) else None
+        )
+        return ConcurrencySnapshot(
+            gateway_inflight_requests=(
+                quota_snapshot.gateway_inflight_requests
+                if quota_snapshot is not None else 0
+            ),
+            runtime_queued_tasks=runtime_queued,
+            runtime_active_leases=runtime_active_leases,
+            fairness=fairness,
+            metadata={
+                "runtime_scope": (
+                    "all_runtime_tasks"
+                    if runtime_snapshot is not None
+                    else "gateway_correlated_runtime_tasks"
+                ),
+                "gateway_scope": (
+                    dict(quota_snapshot.metadata)
+                    if quota_snapshot is not None else {}
+                ),
+            },
+        )
 
     async def cancel(self, task_id: str) -> bool:
         return await self.runtime.cancel(task_id)
@@ -535,6 +611,11 @@ class AgentGateway(AgentGatewayPort):
                 task_id=(
                     request.context.task_id
                     or request.context.request_id
+                ),
+                attribution=request.context.usage_attribution(
+                    agent_id=request.agent_definition,
+                    task_type=str(
+                        request.metadata.get("task_type") or ""),
                 ),
             )
         except TypeError:

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from ..contracts.catalog import MetadataVisibility, PolicyRef
+from ..contracts.attribution import stable_project_id
 from ..contracts.derived_view import DerivedViewKind, DerivedViewWatermark
 from ..contracts.runtime import RuntimeTaskState, RuntimeTaskStatus
 from ..contracts.state_objects import (
@@ -87,6 +88,12 @@ def register_task_runtime_objects(
             task.workspace_id or workspace_id or str(Path(workspace_root)))
         grant = task.capability_grant
         tenant_id = str(getattr(grant, "tenant_id", "") or "")
+        project_id = (
+            task.attribution.project_id
+            or stable_project_id(workspace_root)
+        )
+        principal_id = (
+            task.attribution.principal_id or task.creator)
         encoded = json.dumps(
             task.to_dict() if hasattr(task, "to_dict") else str(task),
             ensure_ascii=False,
@@ -99,8 +106,8 @@ def register_task_runtime_objects(
             object_kind=StateObjectKind.TASK_STATE,
             scope=StateScope.TASK,
             tenant_id=tenant_id,
-            principal_id=task.creator,
-            project_id=str(Path(workspace_root).resolve()),
+            principal_id=principal_id,
+            project_id=project_id,
             workspace_id=resolved_workspace,
             agent_id=_agent_id(task),
             task_id=task.task_id,
@@ -138,8 +145,8 @@ def register_task_runtime_objects(
             object_kind=StateObjectKind.EXECUTION,
             scope=StateScope.TASK,
             tenant_id=tenant_id,
-            principal_id=task.creator,
-            project_id=str(Path(workspace_root).resolve()),
+            principal_id=principal_id,
+            project_id=project_id,
             workspace_id=resolved_workspace,
             agent_id=_agent_id(task),
             task_id=task.task_id,

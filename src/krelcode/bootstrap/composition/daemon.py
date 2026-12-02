@@ -132,7 +132,11 @@ from ...daemon.environment_gateway import EnvironmentHttpGateway
 from ...ui.approval import ApprovalBroker
 from ..parser import build_parser as _build_parser
 from .mcp import build_mcp_roots, build_mcp_sampler, compose_mcp_config
-from .gateways import install_agent_gateway, install_mcp_gateway
+from .gateways import (
+    configured_agent_gateway_quota,
+    install_agent_gateway,
+    install_mcp_gateway,
+)
 from .gateways import install_enterprise_mcp_gateway
 from .runtime import build_loop
 
@@ -369,6 +373,8 @@ async def build_daemon_agent_runtime(
         loop,
         task_runtime,
         sandbox_binding=sandbox_binding,
+        quota=configured_agent_gateway_quota(
+            enterprise_enabled=enterprise_policy.enabled),
     )
     skill_manager = cast(SkillManager, loop.skill_manager)
     definitions = loop.agent_definitions

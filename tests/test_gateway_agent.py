@@ -128,6 +128,8 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
                 turn_id="turn-1",
                 workspace_id="workspace-1",
                 agent_id="default",
+                project_id="project-stable",
+                metadata={"workload_id": "workload-ci"},
             ),
             message="implement",
             session_id="session-1",
@@ -138,12 +140,19 @@ def test_agent_gateway_submits_task_and_releases_tenant_slot() -> None:
         assert result.task_id == "task-1"
         assert runtime.task is not None
         assert runtime.task.metadata["gateway_request_id"] == "req-1"
+        assert runtime.task.attribution.project_id == "project-stable"
+        assert runtime.task.attribution.workload_id == "workload-ci"
         assert quota.snapshot(
             "tenant", layer=GatewayLayer.AGENT)["active"] == 1
+        concurrency = gateway.concurrency_snapshot()
+        assert concurrency.gateway_inflight_requests == 1
+        assert concurrency.runtime_queued_tasks == 0
+        assert concurrency.runtime_active_leases == 0
         assert runtime.executor is not None
         assert await runtime.executor.execute(runtime.task) == "done:implement"
         assert quota.snapshot(
             "tenant", layer=GatewayLayer.AGENT)["active"] == 0
+        assert gateway.concurrency_snapshot().gateway_inflight_requests == 0
         submitted = next(
             item for item in audit.records if item.action == "agent.submit")
         assert submitted.correlation.request_id == "req-1"

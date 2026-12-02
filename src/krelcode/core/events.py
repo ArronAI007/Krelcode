@@ -149,6 +149,7 @@ class BudgetUpdated(AgentEvent):
     """Content-light snapshot of the unified task budget ledger."""
 
     budget: Mapping[str, object] = field(default_factory=dict)
+    pressure: Tuple[Mapping[str, object], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,7 @@ class BudgetThresholdReached(AgentEvent):
     level: str
     dimensions: Tuple[str, ...] = ()
     budget: Mapping[str, object] = field(default_factory=dict)
+    pressure: Tuple[Mapping[str, object], ...] = ()
 
 
 @dataclass(frozen=True)

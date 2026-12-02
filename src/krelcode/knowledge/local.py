@@ -33,6 +33,7 @@ from krelcode.contracts.knowledge import (
     knowledge_chunk_state_object,
     knowledge_document_state_object,
 )
+from krelcode.contracts.attribution import stable_project_id
 from krelcode.contracts.derived_view import DerivedViewWatermark
 from krelcode.contracts.cost_governance import CostDimensions
 from krelcode.contracts.derived_view import (
@@ -421,7 +422,8 @@ class LocalKnowledgeBase(KnowledgeServicePort):
                     rebuilt_items=rebuilt_chunks,
                     dimensions=(
                         None if manifest is not None else CostDimensions(
-                            project_id=str(self.workspace_root),
+                            project_id=stable_project_id(
+                                self.workspace_root),
                         )
                     ),
                     manifest=manifest,

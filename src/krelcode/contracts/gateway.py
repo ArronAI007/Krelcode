@@ -19,6 +19,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol
 
 from ..core.messages import ImageRef
+from .attribution import UsageAttribution, stable_project_id
 from .application import ApplicationRequest, TaskBudget
 from .agent import AgentContract
 from .budget import (
@@ -96,6 +97,8 @@ class GatewayCorrelation:
     turn_id: str = ""
     trace_id: str = ""
     agent_id: str = ""
+    principal_id: str = ""
+    workload_id: str = ""
     tool_call_id: str = ""
     session_id: str = ""
     execution_id: str = ""
@@ -111,6 +114,8 @@ class GatewayCorrelation:
             "turn_id",
             "trace_id",
             "agent_id",
+            "principal_id",
+            "workload_id",
             "tool_call_id",
             "session_id",
             "execution_id",
@@ -133,6 +138,8 @@ class GatewayCorrelation:
             "turn_id": self.turn_id,
             "trace_id": self.trace_id,
             "agent_id": self.agent_id,
+            "principal_id": self.principal_id,
+            "workload_id": self.workload_id,
             "tool_call_id": self.tool_call_id,
             "session_id": self.session_id,
             "execution_id": self.execution_id,
@@ -159,6 +166,8 @@ class GatewayContext:
     agent_id: str = ""
     tool_call_id: str = ""
     project_id: str = ""
+    attribution: UsageAttribution = field(
+        default_factory=UsageAttribution)
     trace_id: str = ""
     traceparent: str = ""
     trace_state: Mapping[str, str] = field(default_factory=dict)
@@ -216,6 +225,7 @@ class GatewayContext:
             "agent_id": self.agent_id,
             "tool_call_id": self.tool_call_id,
             "project_id": self.project_id,
+            "usage_attribution": self.usage_attribution().to_dict(),
             "trace_id": self.trace_id,
             "traceparent": self.traceparent,
             "trace_state": dict(self.trace_state),
@@ -226,6 +236,51 @@ class GatewayContext:
             ),
         }
 
+    def usage_attribution(
+        self,
+        *,
+        task_id: str = "",
+        agent_id: str = "",
+        workload_id: str = "",
+        task_type: str = "",
+    ) -> UsageAttribution:
+        explicit_project_id = (
+            stable_project_id(
+                self.workspace_id or ".",
+                self.attribution.project_id,
+            )
+            if self.attribution.project_id else ""
+        )
+        return UsageAttribution(
+            principal_id=self.principal_id,
+            tenant_id=self.tenant_id,
+            organization_id=str(
+                self.metadata.get("organization_id") or ""),
+            project_id=(
+                stable_project_id(
+                    self.workspace_id or ".", self.project_id)
+                if self.project_id or self.workspace_id else ""
+            ),
+            workspace_id=self.workspace_id,
+            agent_id=agent_id or self.agent_id,
+            workload_id=(
+                workload_id
+                or str(self.metadata.get("workload_id") or "")
+            ),
+            task_id=task_id or self.task_id,
+            task_type=task_type,
+        ).merged(
+            project_id=stable_project_id(
+                self.workspace_id or ".",
+                self.attribution.project_id,
+            ) if explicit_project_id else "",
+            workspace_id=self.attribution.workspace_id,
+            agent_id=self.attribution.agent_id,
+            workload_id=self.attribution.workload_id,
+            task_id=self.attribution.task_id,
+            task_type=self.attribution.task_type,
+        )
+
     def correlation(
         self,
         *,
@@ -235,22 +290,28 @@ class GatewayContext:
         execution_id: str = "",
         workspace_id: str = "",
     ) -> GatewayCorrelation:
+        attribution = self.usage_attribution(
+            task_id=task_id,
+            agent_id=agent_id,
+        )
         return GatewayCorrelation(
             request_id=self.request_id,
             call_id=(
                 self.call_budget.call_id
                 if self.call_budget is not None else self.request_id
             ),
-            task_id=task_id or self.task_id,
+            task_id=attribution.task_id,
             turn_id=self.turn_id,
             trace_id=self.trace_id,
-            agent_id=agent_id or self.agent_id,
+            agent_id=attribution.agent_id,
+            principal_id=attribution.principal_id,
+            workload_id=attribution.workload_id,
             tool_call_id=tool_call_id or self.tool_call_id,
             session_id=self.session_id,
             execution_id=execution_id or self.execution_id,
             workspace_id=workspace_id or self.workspace_id,
-            tenant_id=self.tenant_id,
-            project_id=self.project_id,
+            tenant_id=attribution.tenant_id,
+            project_id=attribution.project_id,
         )
 
 
@@ -584,6 +645,7 @@ class TenantQuotaPort(Protocol):
         max_billable_cost_usd: float | None = None,
         guarantee: BudgetGuarantee | str | None = None,
         price_version: PriceVersion | None = None,
+        attribution: UsageAttribution | None = None,
     ) -> GatewayDecision: ...
 
     def release(
@@ -719,6 +781,7 @@ class HierarchicalQuotaPort(
         guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET,
         scopes: tuple[BudgetScopeRef, ...] = (),
         price_version: PriceVersion | None = None,
+        attribution: UsageAttribution | None = None,
     ) -> QuotaReservation: ...
 
     def begin_attempt(

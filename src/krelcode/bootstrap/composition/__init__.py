@@ -5,6 +5,7 @@ from __future__ import annotations
 from .daemon import build_daemon_agent_runtime, build_parser
 from .graph import CoreRuntime, ExtensionRuntime, RuntimeGraph
 from .gateways import (
+    configured_agent_gateway_quota,
     install_agent_gateway,
     install_enterprise_mcp_gateway,
     install_mcp_gateway,
@@ -59,6 +60,7 @@ __all__ = [
     "compose_hook_specs",
     "compose_mcp_config",
     "configured_skill_paths",
+    "configured_agent_gateway_quota",
     "create_provider",
     "default_tools",
     "install_mcp_gateway",

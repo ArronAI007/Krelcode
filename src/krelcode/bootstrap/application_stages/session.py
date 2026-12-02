@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping, Optional, cast
+from typing import Optional, cast
 
 from ...agent.usage import UsageTracker
 from ...contracts.cost_governance import CostDimensions
@@ -44,24 +44,8 @@ async def build_session_services(
     cost_ledger = getattr(core.runtime, "cost_ledger", None)
     if isinstance(cost_ledger, LocalCostLedger):
         def cost_dimensions() -> CostDimensions:
-            grant = loop.tool_context.runtime.capability_grant
-            metadata = getattr(grant, "metadata", {})
-            workflow = loop.current_task_workflow()
-            return CostDimensions(
-                tenant_id=str(getattr(grant, "tenant_id", "") or ""),
-                project_id=str(loop.tool_context.workspace_root.resolve()),
-                workspace_id=str(
-                    loop.tool_context.runtime.workspace_id or ""),
-                agent_id=str(
-                    metadata.get("agent_id", "")
-                    if isinstance(metadata, Mapping) else ""
-                ),
-                task_id=str(getattr(grant, "task_id", "") or ""),
-                task_type=(
-                    workflow.task_type.value
-                    if workflow is not None else ""
-                ),
-            )
+            return CostDimensions.from_attribution(
+                loop.usage_attribution())
 
         usage.attach_cost_ledger(cost_ledger, cost_dimensions)
     model_switch = build_model_switcher(

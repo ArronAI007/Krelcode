@@ -205,4 +205,19 @@ def install_agent_gateway(
     )
 
 
-__all__ = ["install_agent_gateway", "install_mcp_gateway"]
+def configured_agent_gateway_quota(
+    *,
+    enterprise_enabled: bool,
+    quota: Optional[TenantQuotaPort] = None,
+) -> Optional[TenantQuotaPort]:
+    """Keep Agent task quotas optional locally and enabled in enterprise."""
+    if quota is not None:
+        return quota
+    return InMemoryTenantQuota() if enterprise_enabled else None
+
+
+__all__ = [
+    "configured_agent_gateway_quota",
+    "install_agent_gateway",
+    "install_mcp_gateway",
+]

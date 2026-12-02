@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional, Protocol
+from typing import Optional, Protocol, cast
 
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.application import ApplicationRequest, TaskBudget
@@ -12,6 +12,7 @@ from krelcode.contracts.budget import (
     UnfinishedItem,
     UnfinishedManifest,
 )
+from krelcode.contracts.attribution import UsageAttribution
 from krelcode.contracts.agent import DeliverableKind
 from krelcode.contracts.loop import (
     Observation,
@@ -35,6 +36,8 @@ from .observation import user_input_observation
 
 class BudgetControlHost(Protocol):
     budget_ledger: Optional[BudgetLedger]
+
+    def usage_attribution(self) -> UsageAttribution: ...
     application_request: Optional[ApplicationRequest]
     agent_contract: Optional[AgentContract]
     history: list[Message]
@@ -121,12 +124,18 @@ async def handle_budget_gate(
     if ledger is None:
         return BudgetSnapshot(action=BudgetAction.CONTINUE)
     snapshot = ledger.snapshot()
+    attribution = _host_attribution(host)
     await emit_budget_snapshot(host, ledger, snapshot=snapshot)
     if snapshot.hard_dimensions:
         await host._emit(BudgetThresholdReached(
             level="hard",
             dimensions=snapshot.hard_dimensions,
             budget=snapshot.as_record(),
+            pressure=tuple(
+                item.to_dict()
+                for item in snapshot.pressure_signals(
+                    attribution=attribution)
+            ),
         ))
         if ledger.budget.allow_budget_extension and ledger.extensions_used < 1:
             choice = await request_budget_choice(
@@ -174,6 +183,11 @@ async def handle_budget_gate(
             level="soft",
             dimensions=snapshot.soft_dimensions,
             budget=snapshot.as_record(),
+            pressure=tuple(
+                item.to_dict()
+                for item in snapshot.pressure_signals(
+                    attribution=attribution)
+            ),
         ))
         await inject_convergence_instruction(host, snapshot)
         if ledger.budget.ask_user_at_soft_limit:
@@ -209,7 +223,12 @@ async def emit_budget_snapshot(
 ) -> None:
     resolved = snapshot or ledger.snapshot()
     record = resolved.as_record()
-    await host._emit(BudgetUpdated(budget=record))
+    await host._emit(BudgetUpdated(
+        budget=record,
+        pressure=tuple(
+            item.to_dict() for item in resolved.pressure_signals(
+                attribution=_host_attribution(host))),
+    ))
     usage_record = ledger.usage_record()
     await host._emit(UsageUpdated(usage={
         **usage_record,
@@ -375,6 +394,13 @@ def budget_denial_result(
             "error_kind": error_kind,
         },
     )
+
+
+def _host_attribution(host: BudgetControlHost) -> UsageAttribution:
+    method = getattr(host, "usage_attribution", None)
+    if callable(method):
+        return cast(UsageAttribution, method())
+    return UsageAttribution()
 
 
 __all__ = [

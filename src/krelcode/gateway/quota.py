@@ -10,9 +10,12 @@ from collections import deque
 from krelcode.contracts.budget import (
     BudgetGrant,
     BudgetGuarantee,
+    BudgetPressureSignal,
     BudgetScopeRef,
     PriceVersion,
 )
+from krelcode.contracts.attribution import UsageAttribution
+from krelcode.contracts.concurrency import ConcurrencySnapshot
 from krelcode.contracts.gateway import (
     GatewayDecision,
     GatewayLayer,
@@ -63,6 +66,23 @@ class InMemoryTenantQuota(
         self._scope_totals: dict[str, tuple[int, float]] = {}
         self._lock = threading.RLock()
 
+    def concurrency_snapshot(self) -> ConcurrencySnapshot:
+        """Report Gateway admission concurrency without Runtime task counts."""
+        with self._lock:
+            by_layer: dict[str, int] = {}
+            total = 0
+            for (tenant_id, layer), window in self._windows.items():
+                active = max(0, int(window.active))
+                total += active
+                by_layer[f"{tenant_id}:{GatewayLayer(layer).value}"] = active
+        return ConcurrencySnapshot(
+            gateway_inflight_requests=total,
+            metadata={
+                "definition": "reserved or in-flight Gateway attempts",
+                "by_tenant_layer": by_layer,
+            },
+        )
+
     def reserve(
         self,
         tenant_id: str,
@@ -75,6 +95,7 @@ class InMemoryTenantQuota(
         max_billable_cost_usd: float | None = None,
         guarantee: BudgetGuarantee | str | None = None,
         price_version: PriceVersion | None = None,
+        attribution: UsageAttribution | None = None,
     ) -> GatewayDecision:
         tenant = str(tenant_id or "local").strip() or "local"
         reserved_guarantee = (
@@ -126,6 +147,15 @@ class InMemoryTenantQuota(
         requested_cost = bounded_cost
         resolved_task_id = str(task_id or "").strip()
         resolved_layer = GatewayLayer(layer)
+        resolved_attribution = (
+            attribution or UsageAttribution(
+                tenant_id=tenant,
+                task_id=resolved_task_id,
+            )
+        ).merged(
+            tenant_id=tenant,
+            task_id=resolved_task_id,
+        )
         now = self._now()
         with self._lock:
             window = self._windows.setdefault(
@@ -217,7 +247,10 @@ class InMemoryTenantQuota(
                 price_version=price_version,
                 status=QuotaReservationStatus.RESERVED,
                 started_at=now,
-                metadata={"task_id": resolved_task_id},
+                metadata={
+                    "task_id": resolved_task_id,
+                    "usage_attribution": resolved_attribution.to_dict(),
+                },
             )
             if resolved_task_id:
                 self._task_costs[
@@ -233,6 +266,18 @@ class InMemoryTenantQuota(
                     - used_tokens
                     - requested_tokens,
                 ),
+            )
+            pressure = self._budget_pressure_signals(
+                requests=requests + 1,
+                used_tokens=used_tokens + requested_tokens,
+                requested_cost=requested_cost,
+                prior_task_cost=(
+                    self._task_costs.get(
+                        (tenant, resolved_layer, resolved_task_id), 0.0)
+                    if resolved_task_id else 0.0
+                ),
+                attribution=resolved_attribution,
+                guarantee=reserved_guarantee,
             )
             return GatewayDecision(
                 layer=resolved_layer,
@@ -258,6 +303,10 @@ class InMemoryTenantQuota(
                         if reserved_guarantee
                         is BudgetGuarantee.BOUNDED_HARD_BUDGET else 0.0
                     ),
+                    "budget_pressure": [
+                        item.to_dict() for item in pressure
+                    ],
+                    "usage_attribution": resolved_attribution.to_dict(),
                 },
             )
 
@@ -329,6 +378,7 @@ class InMemoryTenantQuota(
         guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET,
         scopes: tuple[BudgetScopeRef, ...] = (),
         price_version: PriceVersion | None = None,
+        attribution: UsageAttribution | None = None,
     ) -> QuotaReservation:
         tenant = str(tenant_id or "local").strip() or "local"
         resolved_guarantee = BudgetGuarantee(guarantee)
@@ -422,6 +472,7 @@ class InMemoryTenantQuota(
                     max_billable_cost_usd=billed_cost,
                     guarantee=resolved_guarantee,
                     price_version=price_version,
+                    attribution=attribution,
                 )
                 if not decision.allowed:
                     raise QuotaReservationDenied(decision)
@@ -466,9 +517,15 @@ class InMemoryTenantQuota(
                         "hierarchical": True,
                         "budget_guarantee": resolved_guarantee.value,
                         "accounted": False,
+                        "usage_attribution": (
+                            attribution.to_dict()
+                            if attribution is not None else {}
+                        ),
                         "scopes": [
                             scope.key for scope in normalized_scopes
                         ],
+                        "budget_pressure": decision.metadata.get(
+                            "budget_pressure", []),
                     },
                 )
                 assert window.reservations is not None
@@ -639,6 +696,10 @@ class InMemoryTenantQuota(
                         resolved_price.version
                         if resolved_price is not None else ""
                     ),
+                    "usage_attribution": parent.metadata.get(
+                        "usage_attribution", {}),
+                    "budget_pressure": parent.metadata.get(
+                        "budget_pressure", []),
                 },
             )
             assert window.reservations is not None
@@ -750,6 +811,60 @@ class InMemoryTenantQuota(
             except (TypeError, ValueError):
                 pass
         return time.monotonic()
+
+    def _budget_pressure_signals(
+        self,
+        *,
+        requests: int,
+        used_tokens: int,
+        requested_cost: float,
+        prior_task_cost: float,
+        attribution: UsageAttribution,
+        guarantee: BudgetGuarantee,
+    ) -> tuple[BudgetPressureSignal, ...]:
+        request_ratio = 1.0 - (
+            requests / self.quota.max_requests_per_minute)
+        token_ratio = 1.0 - (
+            used_tokens / self.quota.max_tokens_per_minute)
+        request_rate = requests / self.window_seconds
+        token_rate = used_tokens / self.window_seconds
+        signals = [
+            BudgetPressureSignal(
+                dimension="request_window",
+                remaining_ratio=request_ratio,
+                estimated_exhaustion_seconds=(
+                    max(0, self.quota.max_requests_per_minute - requests)
+                    / request_rate
+                    if request_rate > 0 else None
+                ),
+                source="gateway",
+                attribution=attribution,
+                guarantee=guarantee,
+            ),
+            BudgetPressureSignal(
+                dimension="token_window",
+                remaining_ratio=token_ratio,
+                estimated_exhaustion_seconds=(
+                    max(0, self.quota.max_tokens_per_minute - used_tokens)
+                    / token_rate
+                    if token_rate > 0 else None
+                ),
+                source="gateway",
+                attribution=attribution,
+                guarantee=guarantee,
+            ),
+        ]
+        task_limit = self.quota.max_cost_usd_per_task
+        if task_limit is not None and task_limit > 0:
+            signals.append(BudgetPressureSignal(
+                dimension="task_cost",
+                remaining_ratio=(
+                    1.0 - (prior_task_cost + requested_cost) / task_limit),
+                source="gateway",
+                attribution=attribution,
+                guarantee=guarantee,
+            ))
+        return tuple(signals)
 
     @staticmethod
     def _deny(

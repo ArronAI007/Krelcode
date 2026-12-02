@@ -616,6 +616,7 @@ class MCPGateway(MCPGatewayPort):
                 cost_usd=0.0,
                 layer=GatewayLayer.MCP,
                 task_id=request.context.task_id,
+                attribution=request.context.usage_attribution(),
             )
         except TypeError:
             decision = reserve(

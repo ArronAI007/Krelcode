@@ -15,6 +15,7 @@ from .architecture import (
     ControlDecisionValue,
     ExecutionPlane,
 )
+from .concurrency import FairnessMetrics
 
 
 class TaskReadyStage(str, Enum):
@@ -373,6 +374,7 @@ class CapacitySnapshot:
     per_template_ready: Mapping[str, int] = field(default_factory=dict)
     tenant_reservations: Mapping[str, int] = field(default_factory=dict)
     bottlenecks: tuple[str, ...] = ()
+    fairness: tuple[FairnessMetrics, ...] = ()
     created_at: float = field(default_factory=time.time)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -426,6 +428,7 @@ class CapacitySnapshot:
                 if str(item).strip()
             )),
         )
+        object.__setattr__(self, "fairness", tuple(self.fairness))
         object.__setattr__(
             self, "created_at", max(0.0, float(self.created_at)))
         object.__setattr__(
@@ -441,6 +444,7 @@ class CapacitySnapshot:
             "per_template_ready": dict(self.per_template_ready),
             "tenant_reservations": dict(self.tenant_reservations),
             "bottlenecks": list(self.bottlenecks),
+            "fairness": [item.to_dict() for item in self.fairness],
             "created_at": self.created_at,
             "metadata": dict(self.metadata),
         }

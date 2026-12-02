@@ -29,6 +29,7 @@ from ..core.events import EventBus
 from ..core.messages import ImageRef, SteeringInput
 from .application import ApplicationRequest, TaskBudget
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
+from .attribution import UsageAttribution, stable_project_id
 from .execution_fence import ExecutionFence
 from .checkpoint import (
     CheckpointMetricsSummary,
@@ -373,6 +374,8 @@ class RuntimeTaskState:
     responsibility_manifest: Optional[RuntimeResponsibilityManifest] = None
     execution_topology: Optional[ExecutionTopology] = None
     capability_grant: Optional[TaskCapabilityGrant] = None
+    attribution: UsageAttribution = dataclass_field(
+        default_factory=UsageAttribution)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RuntimeTaskStatus(self.status))
@@ -576,6 +579,8 @@ class RuntimeTask:
     tool_allowlist: Optional[tuple[str, ...]] = None
     reminder_ids: tuple[str, ...] = ()
     identity: RuntimeIdentity = dataclass_field(default_factory=RuntimeIdentity)
+    attribution: UsageAttribution = dataclass_field(
+        default_factory=UsageAttribution)
     harness_release: HarnessReleaseIdentity = dataclass_field(
         default_factory=HarnessReleaseIdentity)
     retry_policy: RuntimeRetryPolicy = dataclass_field(
@@ -637,6 +642,54 @@ class RuntimeTask:
         )
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
+        workspace_id = (
+            self.workspace_id
+            or str(self.metadata.get("workspace_id") or "")
+        )
+        metadata_project_id = str(
+            self.metadata.get("project_id") or "")
+        base_project_id = (
+            stable_project_id(
+                workspace_id or ".",
+                metadata_project_id,
+            )
+            if metadata_project_id or workspace_id else ""
+        )
+        explicit_project_id = (
+            stable_project_id(
+                workspace_id or ".",
+                self.attribution.project_id,
+            )
+            if self.attribution.project_id else ""
+        )
+        object.__setattr__(
+            self,
+            "attribution",
+            UsageAttribution(
+                principal_id=self.identity.principal_id,
+                tenant_id=self.identity.tenant_id,
+                organization_id=self.identity.organization_id,
+                project_id=base_project_id,
+                workspace_id=workspace_id,
+                agent_id=str(
+                    self.metadata.get("agent_id")
+                    or self.metadata.get("agent_definition")
+                    or ""
+                ),
+                workload_id=str(
+                    self.metadata.get("workload_id") or ""),
+                task_id=self.task_id,
+                task_type=str(
+                    self.metadata.get("task_type") or ""),
+            ).merged(
+                project_id=explicit_project_id,
+                workspace_id=self.attribution.workspace_id,
+                agent_id=self.attribution.agent_id,
+                workload_id=self.attribution.workload_id,
+                task_id=self.attribution.task_id,
+                task_type=self.attribution.task_type,
+            ),
+        )
         object.__setattr__(
             self, "input_refs", tuple(self.input_refs or ()))
         object.__setattr__(self, "cancel_mode", TaskCancelMode(self.cancel_mode))

@@ -14,6 +14,7 @@ from .architecture import (
     RuntimeResponsibilityManifest,
     TracePlaneContext,
 )
+from .attribution import UsageAttribution, stable_project_id
 from .capacity import (
     CapacityDecision,
     CapacityReasonCode,
@@ -24,6 +25,7 @@ from .capacity import (
     TaskReadyTimeline,
     TaskSchedulingClass,
 )
+from .concurrency import ConcurrencySnapshot, FairnessMetrics
 from .checkpoint import (
     CheckpointDecision,
     CheckpointMetrics,
@@ -132,6 +134,7 @@ from .budget import (
     BudgetLevel,
     BudgetLimit,
     BudgetOverage,
+    BudgetPressureSignal,
     BudgetReconciliationPort,
     BudgetReconciliationRecord,
     BudgetScopeKind,
@@ -724,6 +727,7 @@ __all__ = [
     "BudgetGrant",
     "BudgetGuarantee",
     "BudgetOverage",
+    "BudgetPressureSignal",
     "BudgetReconciliationPort",
     "BudgetReconciliationRecord",
     "BudgetScopeKind",
@@ -1261,6 +1265,10 @@ __all__ = [
     "StorageAccessScope",
     "StorageScope",
     "StorageScopeError",
+    "ConcurrencySnapshot",
+    "FairnessMetrics",
+    "UsageAttribution",
+    "stable_project_id",
     "require_enterprise_access_scope",
     "StorageTemperature",
     "workspace_view_digest",

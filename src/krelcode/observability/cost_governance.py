@@ -22,9 +22,12 @@ from ..core.durable_files import fsync_directory
 
 ALL_COST_DIMENSIONS = (
     "tenant_id",
+    "principal_id",
+    "organization_id",
     "project_id",
     "workspace_id",
     "agent_id",
+    "workload_id",
     "task_id",
     "task_type",
 )
@@ -254,17 +257,24 @@ class LocalCostLedger:
         if manifest is not None:
             return CostDimensions(
                 tenant_id=manifest.tenant_id,
+                principal_id=manifest.principal_id,
+                organization_id=str(
+                    manifest.metadata.get("organization_id") or ""),
                 project_id=manifest.project_id,
                 workspace_id=manifest.workspace_id,
                 agent_id=manifest.agent_id,
+                workload_id=str(
+                    manifest.metadata.get("workload_id") or ""),
                 task_id=manifest.task_id,
                 task_type=str(manifest.metadata.get("task_type") or ""),
             )
         return CostDimensions(
             tenant_id=str(metadata.get("tenant_id") or ""),
+            principal_id=str(metadata.get("principal_id") or ""),
             project_id=str(metadata.get("project_id") or ""),
             workspace_id=str(metadata.get("workspace_id") or ""),
             agent_id=str(metadata.get("agent_id") or ""),
+            workload_id=str(metadata.get("workload_id") or ""),
             task_id=str(metadata.get("task_id") or ""),
             task_type=str(metadata.get("task_type") or ""),
         )

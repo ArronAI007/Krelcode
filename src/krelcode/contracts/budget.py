@@ -10,6 +10,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Protocol
 
+from .attribution import UsageAttribution
+
 
 class BudgetGuarantee(str, Enum):
     RATE_LIMIT = "rate_limit"
@@ -57,6 +59,52 @@ class BudgetGrant:
             self, "max_tokens", max(0, int(self.max_tokens)))
         object.__setattr__(
             self, "max_cost_usd", max(0.0, float(self.max_cost_usd)))
+
+
+@dataclass(frozen=True)
+class BudgetPressureSignal:
+    dimension: str
+    remaining_ratio: float
+    estimated_exhaustion_seconds: Optional[float] = None
+    source: str = "gateway"
+    attribution: UsageAttribution = field(default_factory=UsageAttribution)
+    guarantee: BudgetGuarantee | str = BudgetGuarantee.SOFT_BUDGET
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "dimension", str(self.dimension or "").strip())
+        if not self.dimension:
+            raise ValueError("BudgetPressureSignal.dimension 不能为空")
+        object.__setattr__(
+            self,
+            "remaining_ratio",
+            min(1.0, max(0.0, float(self.remaining_ratio))),
+        )
+        if self.estimated_exhaustion_seconds is not None:
+            object.__setattr__(
+                self,
+                "estimated_exhaustion_seconds",
+                max(0.0, float(self.estimated_exhaustion_seconds)),
+            )
+        object.__setattr__(
+            self, "source", str(self.source or "gateway").strip())
+        object.__setattr__(
+            self, "guarantee", BudgetGuarantee(self.guarantee))
+        object.__setattr__(
+            self, "metadata", MappingProxyType(dict(self.metadata)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "dimension": self.dimension,
+            "remaining_ratio": self.remaining_ratio,
+            "estimated_exhaustion_seconds": (
+                self.estimated_exhaustion_seconds),
+            "source": self.source,
+            "attribution": self.attribution.to_dict(),
+            "guarantee": BudgetGuarantee(self.guarantee).value,
+            "metadata": dict(self.metadata),
+        }
 
 
 @dataclass(frozen=True)
@@ -341,6 +389,35 @@ class BudgetSnapshot:
             "guarantee": BudgetGuarantee(self.guarantee).value,
             "created_at": self.created_at,
         }
+
+    def pressure_signals(
+        self,
+        *,
+        attribution: UsageAttribution | None = None,
+        source: str = "harness",
+    ) -> tuple[BudgetPressureSignal, ...]:
+        selected = attribution or UsageAttribution()
+        output: list[BudgetPressureSignal] = []
+        for item in self.dimensions:
+            hard = item.hard_limit
+            ratio = (
+                (item.remaining or 0.0) / hard
+                if hard and hard > 0 else 1.0
+            )
+            output.append(BudgetPressureSignal(
+                dimension=BudgetDimension(item.dimension).value,
+                remaining_ratio=ratio,
+                estimated_exhaustion_seconds=(
+                    item.remaining
+                    if BudgetDimension(item.dimension)
+                    is BudgetDimension.ELAPSED_SECONDS else None
+                ),
+                source=source,
+                attribution=selected,
+                guarantee=self.guarantee,
+                metadata={"level": BudgetLevel(item.level).value},
+            ))
+        return tuple(output)
 
 
 @dataclass(frozen=True)

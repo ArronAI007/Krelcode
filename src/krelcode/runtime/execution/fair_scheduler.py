@@ -9,6 +9,8 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 
 from ...contracts.capacity import TaskSchedulingClass
+from ...contracts.attribution import UsageAttribution
+from ...contracts.concurrency import FairnessMetrics
 
 
 @dataclass
@@ -18,6 +20,8 @@ class _Waiter:
     scheduling_class: TaskSchedulingClass
     sequence: int
     future: asyncio.Future[None]
+    attribution: UsageAttribution
+    queued_at: float
 
 
 class LocalFairTaskScheduler:
@@ -37,6 +41,11 @@ class LocalFairTaskScheduler:
         self._active = 0
         self._active_by_tenant: dict[str, int] = defaultdict(int)
         self._active_background = 0
+        self._active_by_dimension: dict[
+            tuple[str, str, str, str], int] = defaultdict(int)
+        self._wait_samples: dict[
+            tuple[str, str, str, str], deque[float]] = defaultdict(
+                lambda: deque(maxlen=4096))
         self._queues: dict[str, deque[_Waiter]] = defaultdict(deque)
         self._sequence = itertools.count()
         self._last_served: dict[str, float] = {}
@@ -48,6 +57,7 @@ class LocalFairTaskScheduler:
         *,
         tenant_id: str,
         scheduling_class: TaskSchedulingClass | str,
+        attribution: UsageAttribution | None = None,
     ) -> None:
         resolved = TaskSchedulingClass(scheduling_class)
         loop = asyncio.get_running_loop()
@@ -57,6 +67,9 @@ class LocalFairTaskScheduler:
             scheduling_class=resolved,
             sequence=next(self._sequence),
             future=loop.create_future(),
+            attribution=attribution or UsageAttribution(
+                tenant_id=tenant_id or "__default__"),
+            queued_at=time.monotonic(),
         )
         async with self._condition:
             self._queues[waiter.tenant_id].append(waiter)
@@ -69,6 +82,7 @@ class LocalFairTaskScheduler:
         *,
         tenant_id: str,
         scheduling_class: TaskSchedulingClass | str,
+        attribution: UsageAttribution | None = None,
     ) -> None:
         resolved = TaskSchedulingClass(scheduling_class)
         tenant = tenant_id or "__default__"
@@ -82,6 +96,9 @@ class LocalFairTaskScheduler:
             if resolved is TaskSchedulingClass.BACKGROUND:
                 self._active_background = max(
                     0, self._active_background - 1)
+            self._decrement_active_dimension(
+                attribution or UsageAttribution(
+                    tenant_id=tenant_id or "__default__"))
             self._last_served[tenant] = time.monotonic()
             self._dispatch()
             self._condition.notify_all()
@@ -95,6 +112,35 @@ class LocalFairTaskScheduler:
             "saturation": self._active / self.max_active,
             "active_background": float(self._active_background),
         }
+
+    def fairness_snapshot(self) -> tuple[FairnessMetrics, ...]:
+        keys = set(self._active_by_dimension)
+        keys.update(self._wait_samples)
+        for queue in self._queues.values():
+            keys.update(waiter_key(item) for item in queue)
+        queued = {
+            key: 0 for key in keys
+        }
+        for queue in self._queues.values():
+            for waiter in queue:
+                if not waiter.future.cancelled():
+                    queued[waiter_key(waiter)] = (
+                        queued.get(waiter_key(waiter), 0) + 1)
+        output: list[FairnessMetrics] = []
+        for key in sorted(keys):
+            samples = tuple(self._wait_samples.get(key, ()))
+            output.append(FairnessMetrics(
+                tenant_id=key[0],
+                project_id=key[1],
+                agent_id=key[2],
+                task_type=key[3],
+                active_slots=self._active_by_dimension.get(key, 0),
+                queued_tasks=queued.get(key, 0),
+                wait_samples=len(samples),
+                queue_wait_p95_ms=_percentile(samples, 0.95),
+                queue_wait_p99_ms=_percentile(samples, 0.99),
+            ))
+        return tuple(output)
 
     def _dispatch(self) -> None:
         blocked_tenants: set[str] = set()
@@ -121,11 +167,26 @@ class LocalFairTaskScheduler:
                 continue
             self._active += 1
             self._active_by_tenant[tenant_id] += 1
+            key = waiter_key(waiter)
+            self._active_by_dimension[key] += 1
+            self._wait_samples[key].append(max(
+                0.0, (time.monotonic() - waiter.queued_at) * 1000.0))
             if waiter.scheduling_class is TaskSchedulingClass.BACKGROUND:
                 self._active_background += 1
             self._last_served[tenant_id] = time.monotonic()
             if not waiter.future.done():
                 waiter.future.set_result(None)
+
+    def _decrement_active_dimension(
+        self,
+        attribution: UsageAttribution,
+    ) -> None:
+        key = attribution_key(attribution)
+        active = self._active_by_dimension.get(key, 0)
+        if active <= 1:
+            self._active_by_dimension.pop(key, None)
+        else:
+            self._active_by_dimension[key] = active - 1
 
     def _next_waiter(
         self,
@@ -163,6 +224,32 @@ class LocalFairTaskScheduler:
             if tenant not in excluded
             for item in queue
         )
+
+
+def waiter_key(waiter: _Waiter) -> tuple[str, str, str, str]:
+    return attribution_key(waiter.attribution)
+
+
+def attribution_key(
+    attribution: UsageAttribution,
+) -> tuple[str, str, str, str]:
+    return (
+        attribution.tenant_id or "__default__",
+        attribution.project_id,
+        attribution.agent_id,
+        attribution.task_type,
+    )
+
+
+def _percentile(samples: tuple[float, ...], ratio: float) -> float:
+    if not samples:
+        return 0.0
+    ordered = sorted(samples)
+    index = min(
+        len(ordered) - 1,
+        max(0, int(round((len(ordered) - 1) * ratio))),
+    )
+    return round(ordered[index], 3)
 
 
 __all__ = ["LocalFairTaskScheduler"]

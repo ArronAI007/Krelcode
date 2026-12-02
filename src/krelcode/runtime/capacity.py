@@ -17,6 +17,7 @@ from ..contracts.capacity import (
     TaskReadyTimeline,
     TaskSchedulingClass,
 )
+from ..contracts.concurrency import FairnessMetrics
 
 
 @dataclass(frozen=True)
@@ -303,6 +304,7 @@ class LocalCapacityController:
         per_template_ready: Mapping[str, int] | None = None,
         extra_resources: Sequence[CapacityResourceSnapshot] = (),
         env_metrics: Mapping[str, float] | None = None,
+        fairness: Sequence[FairnessMetrics] = (),
     ) -> CapacitySnapshot:
         with self._lock:
             metrics = {
@@ -368,6 +370,7 @@ class LocalCapacityController:
                 metrics=metrics,
                 per_template_ready=dict(per_template_ready or {}),
                 tenant_reservations=dict(self._tenant_active),
+                fairness=tuple(fairness),
                 bottlenecks=bottlenecks,
             )
 
