@@ -509,8 +509,9 @@ Outcome 会与 Trace 中的延迟、成本、错误和 Tool/Artifact 事实连�
 `EvaluationReport`，把生产结果纳入变更准入。
 
 生产 Trace 可通过 [trace_replay.py](/Users/arron/Desktop/ArronAI007/Krelcode/src/krelcode/benchmarks/trace_replay.py)
-转换为 `BehaviorFixture`，在新候选 Harness 上重放并比较 Tool、Artifact、Token、
-成本与错误差异。
+在受控环境中重建为 `BehaviorFixture`，再交给候选 Harness 比较 Tool、Artifact、
+Token、成本与错误差异。这是受控重构实验，不是生产任务的原样重演：外部服务状态、
+文件系统、依赖版本、缺失事件和副作用都可能改变结果，报告不会声明与原执行等价。
 
 Gateway Context、Remote Task Request/Binding 和 Delegation Parent Context
 都会传播 `traceparent/tracestate`，跨 Runtime 与 Remote Agent 保持同一条 Trace。

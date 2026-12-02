@@ -12,7 +12,12 @@ from ..contracts.gateway import (
     GatewayStreamMetrics,
 )
 from ..contracts.gateway_analytics import GatewayRoutingAnalytics
+from ..contracts.observability_metrics import (
+    HistogramSnapshot,
+    MetricExporterPort,
+)
 from ..contracts.outcome import BusinessOutcome
+from .metric_export import GatewayMetricTelemetry, route_id
 from .routing_metrics import build_routing_analytics
 
 
@@ -36,6 +41,8 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         limit: int = 10_000,
         *,
         cost_ledger: object | None = None,
+        metric_exporter: MetricExporterPort | None = None,
+        latency_buckets_ms: tuple[float, ...] | None = None,
     ) -> None:
         self.limit = max(1, int(limit))
         self.records: list[GatewayStreamMetrics] = []
@@ -43,9 +50,17 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         self.recovery_events: list[GatewayRecoveryEvent] = []
         self.outcomes: list[BusinessOutcome] = []
         self.cost_ledger = cost_ledger
+        self.telemetry = GatewayMetricTelemetry(
+            metric_exporter,
+            **(
+                {"latency_buckets_ms": latency_buckets_ms}
+                if latency_buckets_ms is not None else {}
+            ),
+        )
 
     def record_stream(self, metrics: GatewayStreamMetrics) -> None:
         self.records.append(metrics)
+        self.telemetry.record_stream(metrics)
         if len(self.records) > self.limit:
             del self.records[:len(self.records) - self.limit]
 
@@ -57,6 +72,7 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
         ):
             return
         self.attempts.append(metrics)
+        self.telemetry.record_attempt(metrics)
         if len(self.attempts) > self.limit:
             del self.attempts[:len(self.attempts) - self.limit]
         record_model = getattr(
@@ -104,6 +120,7 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
 
     def record_recovery(self, event: GatewayRecoveryEvent) -> None:
         self.recovery_events.append(event)
+        self.telemetry.record_recovery(event)
         if len(self.recovery_events) > self.limit:
             del self.recovery_events[
                 :len(self.recovery_events) - self.limit]
@@ -118,14 +135,42 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
             del self.outcomes[:len(self.outcomes) - self.limit]
 
     def routing_analytics(self) -> GatewayRoutingAnalytics:
+        route_histograms = self._route_histograms()
         return build_routing_analytics(
             self.attempts,
             self.records,
             self.outcomes,
+            route_histograms=route_histograms,
         )
+
+    def _route_histograms(
+        self,
+    ) -> dict[str, dict[str, HistogramSnapshot]]:
+        route_histograms: dict[
+            str, dict[str, HistogramSnapshot]
+        ] = {}
+        for attempt in self.attempts:
+            key = route_id(
+                attempt.provider,
+                attempt.model_version or attempt.model,
+                attempt.endpoint_id,
+            )
+            if key in route_histograms:
+                continue
+            selected: dict[str, HistogramSnapshot] = {}
+            for name, short_name in (
+                ("krelcode.gateway.attempt.duration", "latency"),
+                ("krelcode.gateway.ttft", "ttft"),
+            ):
+                snapshot = self.telemetry.histogram_for_route(name, key)
+                if snapshot is not None:
+                    selected[short_name] = snapshot
+            route_histograms[key] = selected
+        return route_histograms
 
     def summary(self) -> Mapping[str, object]:
         routing = self.routing_analytics()
+        route_histograms = self._route_histograms()
         completed = [
             item for item in self.records
             if item.outcome == "completed"
@@ -227,7 +272,20 @@ class InMemoryGatewayMetrics(GatewayMetricsPort):
                 for item in routing.cache_modes
             },
             "routing_stability": routing.to_dict(),
+            "histograms": {
+                route: {
+                    name: (
+                        snapshot.to_dict()
+                        if hasattr(snapshot, "to_dict") else snapshot
+                    )
+                    for name, snapshot in values.items()
+                }
+                for route, values in route_histograms.items()
+            },
             "by_provider": by_provider,
+            "percentile_source": (
+                "bounded_histogram"
+                if route_histograms else "insufficient_samples"),
         }
 
 

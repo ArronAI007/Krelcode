@@ -7,14 +7,24 @@ it, and failures in its journal/gateway cannot propagate into an Agent turn.
 from .journal import ObservabilitySink
 from .cost_governance import LocalCostLedger
 from .metrics import SLOAlert, SLOMonitor, SLOSnapshot, SLOThresholds
+from .metric_export import InMemoryMetricExporter
 from .models import EventEnvelope, RunManifest, RuntimeReleaseManifest
 from .outcomes import OutcomeEvaluator, OutcomeStore
+from .otel_semconv import (
+    OTEL_GENAI_MAPPING_VERSION,
+    OTelMappedMetric,
+    OTelSemanticMapper,
+)
 from .retention import RetentionResult, TraceRetentionPolicy
 
 __all__ = [
     "EventEnvelope",
     "LocalCostLedger",
     "ObservabilitySink",
+    "InMemoryMetricExporter",
+    "OTEL_GENAI_MAPPING_VERSION",
+    "OTelMappedMetric",
+    "OTelSemanticMapper",
     "OutcomeEvaluator",
     "OutcomeStore",
     "RetentionResult",

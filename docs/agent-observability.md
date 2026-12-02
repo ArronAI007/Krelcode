@@ -186,7 +186,28 @@ PUT /api/v1/experiments/active
 - 可通过 `include_text_previews = false` 关闭正文预览；
 - Web 默认不开放公网，不允许配置非 loopback 地址。
 
-## 10. 当前阶段与后续
+## 10. Metrics、直方图与 OpenTelemetry 映射
+
+指标名称和标签由 `contracts/observability_metrics.py` 集中注册。Task、Session、
+Turn、Call、Attempt、Trace 和请求标识只保留在事件、审计与 Trace 中，不能作为指标标签。
+当前允许的聚合维度包括 provider、逻辑模型、模型版本、受控 route、outcome、
+错误类型、流终止类型、usage source 和结算状态。
+
+Gateway 的 TTFT、Attempt 时长和流式空闲时间通过固定桶直方图聚合。缺失 usage 不计为零：
+只有 usage source 可确认且预算结算有效时才导出 Token 与已结算成本；其他请求进入
+`krelcode.gateway.usage_unknown`。`unknown_hold` 单独计数。
+
+观测流水线自身导出丢事件、写失败、投影失败和 sequence gap。任何这些计数非零都说明
+当前 Trace 覆盖不完整。
+
+OpenTelemetry 映射位于 `observability/otel_semconv.py`，使用固定映射版本。GenAI
+语义约定仍按 Development 状态处理；核心契约不依赖 OTel SDK。需要导出时由外层适配器
+消费映射结果。
+
+Trace replay 的语义是受控重构实验，不是原生产任务的等价重演。外部服务、文件系统、
+依赖版本、缺失事件和生产副作用都可能改变结果。
+
+## 11. 当前阶段与后续
 
 本阶段已完成旁路事件底座、RunManifest、实验 profile、独立 Web 前端、HTTP/SSE 和只读监控。
 

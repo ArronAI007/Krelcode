@@ -43,6 +43,7 @@ from ...gateway.agent import AgentGateway
 from ...gateway.audit import ComplianceAuditGatewayAdapter
 from ...governance.release_control import ReleaseControlPlane
 from ...observability import ObservabilitySink, RunManifest
+from ...observability.metric_export import InMemoryMetricExporter
 from ...observability.models import stable_hash
 from ...observability.settings import ObservabilityOptions
 from ...mcp.supervisor import MCPSupervisor
@@ -680,6 +681,7 @@ async def build_core_services(
             include_text_previews=options.include_text_previews,
             retention_policy=options.retention_policy(),
             on_drop=context.note,
+            metric_exporter=InMemoryMetricExporter(),
         )
         await observability.start()
         observability.attach(loop.bus)

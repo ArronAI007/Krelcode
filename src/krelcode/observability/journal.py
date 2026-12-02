@@ -13,6 +13,10 @@ from typing import Any, Callable, Mapping, Optional
 from krelcode.core.events import AgentEvent, EventBus
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.trace import TraceContext
+from krelcode.contracts.observability_metrics import (
+    MetricExporterPort,
+    MetricObservation,
+)
 
 from .models import EventEnvelope, RunManifest
 from .projection import EventProjector
@@ -71,6 +75,7 @@ class _JournalWriter:
         manifest: RunManifest,
         *,
         queue_size: int,
+        on_write_failure: Optional[Callable[[], None]] = None,
     ) -> None:
         self.run_dir = Path(run_dir)
         self.events_path = self.run_dir / "events.jsonl"
@@ -82,6 +87,7 @@ class _JournalWriter:
         self._closed = False
         self.write_failures = 0
         self.last_error = ""
+        self.on_write_failure = on_write_failure
 
     async def start(self) -> None:
         if self._worker is not None:
@@ -120,6 +126,11 @@ class _JournalWriter:
             except Exception as exc:
                 self.write_failures += 1
                 self.last_error = f"{type(exc).__name__}: {exc}"
+                if self.on_write_failure is not None:
+                    try:
+                        self.on_write_failure()
+                    except Exception:
+                        pass
             finally:
                 self.queue.task_done()
 
@@ -157,6 +168,7 @@ class ObservabilitySink:
         include_text_previews: bool = True,
         retention_policy: Optional[TraceRetentionPolicy] = None,
         on_drop: Optional[Callable[[str], None]] = None,
+        metric_exporter: Optional[MetricExporterPort] = None,
     ) -> None:
         safe_run_id = "".join(
             char for char in manifest.run_id
@@ -181,8 +193,16 @@ class ObservabilitySink:
             max_collection_items=max_collection_items,
             include_text_previews=include_text_previews,
         )
+        self.metric_exporter = metric_exporter
         self._writer = _JournalWriter(
-            self.run_dir, manifest, queue_size=queue_size)
+            self.run_dir,
+            manifest,
+            queue_size=queue_size,
+            on_write_failure=lambda: self._record_metric(
+                "krelcode.observability.write_failures",
+                {"kind": "journal"},
+            ),
+        )
         self.retention_policy = retention_policy
         self._unsubscribe: Optional[Callable[[], None]] = None
         self._sequence = 0
@@ -231,6 +251,10 @@ class ObservabilitySink:
         except Exception as exc:
             self.projection_failures += 1
             self.last_error = f"projection: {type(exc).__name__}: {exc}"
+            self._record_metric(
+                "krelcode.observability.projection_failures",
+                {"kind": "projection"},
+            )
             self._note_drop("projection_error")
             return
         self._enqueue_envelope(envelope)
@@ -249,6 +273,10 @@ class ObservabilitySink:
         except Exception as exc:
             self.projection_failures += 1
             self.last_error = f"projection: {type(exc).__name__}: {exc}"
+            self._record_metric(
+                "krelcode.observability.projection_failures",
+                {"kind": "projection"},
+            )
             self._note_drop("projection_error")
             return False
         if not accepted:
@@ -290,7 +318,29 @@ class ObservabilitySink:
 
     def _record_drop(self, reason: str) -> None:
         self.dropped_events += 1
+        self._record_metric(
+            "krelcode.observability.events_dropped",
+            {"reason": reason, "kind": "journal"},
+        )
+        self._record_metric(
+            "krelcode.observability.sequence_gaps", {})
         self._note_drop(reason)
+
+    def _record_metric(
+        self,
+        name: str,
+        labels: Mapping[str, str],
+    ) -> None:
+        if self.metric_exporter is None:
+            return
+        try:
+            self.metric_exporter.export(MetricObservation(
+                name=name,
+                value=1.0,
+                labels=labels,
+            ))
+        except Exception:
+            pass
 
     def _note_drop(self, reason: str) -> None:
         if self._on_drop is None:

@@ -1,14 +1,27 @@
-"""Production trace replay and differential regression reporting."""
+"""Controlled production-trace reconstruction and differential reporting."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from ..contracts.change_admission import ChangeCandidate, EvaluationReport
 from ..contracts.evaluation import BehaviorFixture, EvaluationHarnessPort
+
+
+class ReplayMode(str, Enum):
+    CONTROLLED_RECONSTRUCTION = "controlled_reconstruction"
+
+
+REPLAY_LIMITATIONS = (
+    "captured content is not a complete task snapshot",
+    "external services and production side effects are not replayed",
+    "missing events, filesystem state and dependency versions can change results",
+    "equivalence with the original execution is not claimed",
+)
 @dataclass(frozen=True)
 class ReplayTrace:
     trace_id: str
@@ -73,6 +86,9 @@ class ReplayTrace:
             metadata={
                 "application": dict(self.application),
                 "source_model": self.model,
+                "reconstruction_mode": (
+                    ReplayMode.CONTROLLED_RECONSTRUCTION.value),
+                "equivalence_claimed": False,
             },
         )
 
@@ -88,6 +104,15 @@ class TraceReplayReport:
     delta: Mapping[str, object] = field(default_factory=dict)
     evaluation: Optional[EvaluationReport] = None
     error: str = ""
+    mode: ReplayMode | str = ReplayMode.CONTROLLED_RECONSTRUCTION
+    equivalence_claimed: bool = False
+    limitations: tuple[str, ...] = REPLAY_LIMITATIONS
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode", ReplayMode(self.mode))
+        object.__setattr__(
+            self, "equivalence_claimed", bool(self.equivalence_claimed))
+        object.__setattr__(self, "limitations", tuple(self.limitations))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -114,11 +139,14 @@ class TraceReplayReport:
                 if self.evaluation is not None else None
             ),
             "error": self.error,
+            "mode": ReplayMode(self.mode).value,
+            "equivalence_claimed": self.equivalence_claimed,
+            "limitations": list(self.limitations),
         }
 
 
 class ProductionTraceReplayAdapter:
-    """Replay a captured production trace through the current Harness."""
+    """Reconstruct a controlled fixture from captured production evidence."""
 
     def __init__(
         self,
@@ -307,6 +335,8 @@ def _read_json(path: Path) -> Mapping[str, object]:
 
 __all__ = [
     "ProductionTraceReplayAdapter",
+    "REPLAY_LIMITATIONS",
+    "ReplayMode",
     "ReplayTrace",
     "TraceReplayReport",
     "load_replay_trace",

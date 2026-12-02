@@ -15,6 +15,7 @@ from ..contracts.gateway_analytics import (
     GatewayRouteAnalytics,
     GatewayRoutingAnalytics,
 )
+from ..contracts.observability_metrics import HistogramSnapshot
 from ..contracts.outcome import BusinessOutcome, OutcomeStatus
 
 
@@ -22,6 +23,10 @@ def build_routing_analytics(
     attempts: Sequence[GatewayAttemptMetrics],
     records: Sequence[GatewayStreamMetrics],
     outcomes: Sequence[BusinessOutcome],
+    *,
+    route_histograms: Mapping[
+        str, Mapping[str, HistogramSnapshot]
+    ] | None = None,
 ) -> GatewayRoutingAnalytics:
     outcomes_by_task: dict[str, list[BusinessOutcome]] = defaultdict(list)
     trace_only_outcomes = 0
@@ -102,7 +107,8 @@ def build_routing_analytics(
         item.actual_cost_usd for item in attempts
         if _attempt_task_key(item) in accepted_tasks
     )
-    routes = _route_analytics(attempts, accepted_tasks)
+    routes = _route_analytics(
+        attempts, accepted_tasks, route_histograms or {})
     cache_modes = _cache_analytics(
         attempts, latest, accepted_tasks, rework_tasks)
 
@@ -155,6 +161,10 @@ def build_routing_analytics(
                 set(latest) - set(attempts_by_task)),
             "accepted_tasks_without_gateway_attempts": len(
                 accepted_tasks - set(attempts_by_task)),
+            "percentile_source": (
+                "bounded_histogram"
+                if route_histograms else
+                "bounded_in_memory_sample"),
         },
     )
 
@@ -162,6 +172,9 @@ def build_routing_analytics(
 def _route_analytics(
     attempts: Sequence[GatewayAttemptMetrics],
     accepted_tasks: set[str],
+    route_histograms: Mapping[
+        str, Mapping[str, HistogramSnapshot]
+    ],
 ) -> tuple[GatewayRouteAnalytics, ...]:
     groups: dict[str, list[GatewayAttemptMetrics]] = defaultdict(list)
     for attempt in attempts:
@@ -185,6 +198,7 @@ def _route_analytics(
             if item.outcome == "completed" and item.ttft_ms is not None
         ]
         sample = items[0]
+        histograms = route_histograms.get(route_id, {})
         output.append(GatewayRouteAnalytics(
             route_id=route_id,
             provider=sample.provider,
@@ -202,10 +216,18 @@ def _route_analytics(
             accepted_task_cost_usd=round(accepted_cost, 9),
             cost_per_accepted_task_usd=_per_task_cost(
                 accepted_cost, len(accepted_task_ids)),
-            p95_latency_ms=_percentile(latencies, 0.95),
-            p99_latency_ms=_percentile(latencies, 0.99),
-            p95_ttft_ms=_percentile(ttfts, 0.95),
-            p99_ttft_ms=_percentile(ttfts, 0.99),
+            p95_latency_ms=_histogram_quantile(
+                histograms.get("latency"), 0.95,
+                fallback=_percentile(latencies, 0.95)),
+            p99_latency_ms=_histogram_quantile(
+                histograms.get("latency"), 0.99,
+                fallback=_percentile(latencies, 0.99)),
+            p95_ttft_ms=_histogram_quantile(
+                histograms.get("ttft"), 0.95,
+                fallback=_percentile(ttfts, 0.95)),
+            p99_ttft_ms=_histogram_quantile(
+                histograms.get("ttft"), 0.99,
+                fallback=_percentile(ttfts, 0.99)),
         ))
     return tuple(output)
 
@@ -324,6 +346,17 @@ def _percentile(values: Sequence[float], fraction: float) -> float | None:
         max(0, math.ceil(fraction * len(ordered)) - 1),
     )
     return round(ordered[index], 3)
+
+
+def _histogram_quantile(
+    snapshot: HistogramSnapshot | None,
+    fraction: float,
+    *,
+    fallback: float | None,
+) -> float | None:
+    if snapshot is None:
+        return fallback
+    return snapshot.quantile(fraction)
 
 
 __all__ = ["build_routing_analytics"]

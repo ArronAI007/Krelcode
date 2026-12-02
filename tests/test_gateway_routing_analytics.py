@@ -209,8 +209,8 @@ def test_outcome_cost_route_stability_and_cache_economics() -> None:
     fallback_route = next(
         item for item in report.routes if item.provider == "fallback")
     assert fallback_route.cost_per_accepted_task_usd == 0.8
-    assert fallback_route.p95_latency_ms == 300
-    assert fallback_route.p99_latency_ms == 300
+    assert fallback_route.p95_latency_ms == 500
+    assert fallback_route.p99_latency_ms == 500
 
     implicit = next(
         item for item in report.cache_modes

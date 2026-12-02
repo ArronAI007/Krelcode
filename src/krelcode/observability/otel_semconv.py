@@ -1,0 +1,131 @@
+"""Pinned mapping from Krelcode metrics to OpenTelemetry GenAI attributes."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Mapping
+
+from ..contracts.observability_metrics import MetricObservation
+
+OTEL_GENAI_MAPPING_VERSION = "krelcode-otel-genai-development-v1"
+OTEL_SEMCONV_STATUS = "development"
+
+_METRIC_NAMES = {
+    "krelcode.gateway.attempt.duration": (
+        "gen_ai.client.operation.duration", "s", 0.001),
+    "krelcode.gateway.input_tokens": (
+        "gen_ai.client.token.usage", "token", 1.0),
+    "krelcode.gateway.output_tokens": (
+        "gen_ai.client.token.usage", "token", 1.0),
+}
+
+_LABEL_NAMES = {
+    "layer": "krelcode.gateway.layer",
+    "provider": "gen_ai.provider.name",
+    "logical_model": "gen_ai.request.model",
+    "model_version": "gen_ai.response.model",
+    "route_id": "krelcode.gateway.route_id",
+    "endpoint_id": "krelcode.gateway.endpoint_id",
+    "outcome": "krelcode.gateway.outcome",
+    "error_kind": "error.type",
+    "termination": "krelcode.gateway.termination",
+    "usage_source": "krelcode.usage.source",
+    "settlement_status": "krelcode.usage.settlement_status",
+    "reason": "krelcode.reason",
+    "kind": "krelcode.kind",
+}
+
+
+@dataclass(frozen=True)
+class OTelMappedMetric:
+    name: str
+    value: float
+    unit: str
+    attributes: Mapping[str, str] = field(default_factory=dict)
+    mapping_version: str = OTEL_GENAI_MAPPING_VERSION
+    semconv_status: str = OTEL_SEMCONV_STATUS
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "attributes", MappingProxyType(dict(self.attributes)))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "value": self.value,
+            "unit": self.unit,
+            "attributes": dict(self.attributes),
+            "mapping_version": self.mapping_version,
+            "semconv_status": self.semconv_status,
+        }
+
+
+class OTelSemanticMapper:
+    """Map one validated observation without importing the OTel SDK."""
+
+    version = OTEL_GENAI_MAPPING_VERSION
+
+    def map(self, observation: MetricObservation) -> OTelMappedMetric:
+        metric_name, unit, scale = _METRIC_NAMES.get(
+            observation.name,
+            (
+                "krelcode." + observation.name.removeprefix("krelcode."),
+                "ms" if observation.buckets else "1",
+                1.0,
+            ),
+        )
+        attributes = {
+            _LABEL_NAMES.get(key, "krelcode." + key): value
+            for key, value in observation.labels.items()
+        }
+        if observation.name == "krelcode.gateway.input_tokens":
+            attributes["gen_ai.token.type"] = "input"
+        elif observation.name == "krelcode.gateway.output_tokens":
+            attributes["gen_ai.token.type"] = "output"
+        elif (
+            observation.name.startswith("krelcode.gateway.")
+            and "gen_ai.operation.name" not in attributes
+        ):
+            attributes["gen_ai.operation.name"] = "chat"
+        return OTelMappedMetric(
+            name=metric_name,
+            value=observation.value * scale,
+            unit=unit,
+            attributes=attributes,
+        )
+
+    def manifest(self) -> Mapping[str, object]:
+        payload = {
+            "mapping_version": OTEL_GENAI_MAPPING_VERSION,
+            "semconv_status": OTEL_SEMCONV_STATUS,
+            "metrics": {
+                key: {
+                    "name": value[0],
+                    "unit": value[1],
+                    "scale": value[2],
+                }
+                for key, value in _METRIC_NAMES.items()
+            },
+            "labels": dict(_LABEL_NAMES),
+            "ids_as_metric_labels": False,
+        }
+        payload["mapping_hash"] = hashlib.sha256(
+            json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return MappingProxyType(payload)
+
+
+__all__ = [
+    "OTEL_GENAI_MAPPING_VERSION",
+    "OTEL_SEMCONV_STATUS",
+    "OTelMappedMetric",
+    "OTelSemanticMapper",
+]

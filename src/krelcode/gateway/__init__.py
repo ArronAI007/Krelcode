@@ -24,6 +24,7 @@ from .llm_errors import (
 )
 from .health import LocalProviderHealth
 from .metrics import InMemoryGatewayMetrics, NullGatewayMetrics
+from .metric_export import GatewayMetricTelemetry
 from .mcp import MCPGateway, MCPGatewayError, ToolPolicy
 from .mcp_auth import (
     MCPCallerAuthConfig,
@@ -61,6 +62,7 @@ __all__ = [
     "InMemoryGatewayAudit",
     "InMemoryTenantQuota",
     "InMemoryGatewayMetrics",
+    "GatewayMetricTelemetry",
     "LLMGateway",
     "LLMGatewayBudgetExhausted",
     "LLMGatewayContextLengthError",
