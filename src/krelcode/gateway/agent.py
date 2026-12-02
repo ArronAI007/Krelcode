@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import dataclass, field, replace
-from types import MappingProxyType
+from dataclasses import replace
 from collections.abc import Set
 from typing import Mapping, Optional, Sequence
 
@@ -38,6 +37,7 @@ from krelcode.contracts.task_observability import (
     TaskRuntimeMetrics,
     TaskRuntimeObservation,
 )
+from .agent_routing import AgentRoute, AgentRouteHealth, select_agent_route
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .quota import normalize_quota_decision
 from .runtime_metrics import build_task_runtime_metrics
@@ -45,26 +45,6 @@ from .runtime_metrics import build_task_runtime_metrics
 
 class AgentGatewayError(RuntimeError):
     """Base error for agent-task gateway execution."""
-
-
-@dataclass(frozen=True)
-class AgentRoute:
-    name: str
-    executor: RuntimeTaskExecutorPort
-    agent_definition: str = ""
-    metadata: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "name", str(self.name or "").strip())
-        if not self.name:
-            raise ValueError("AgentRoute.name 不能为空")
-        object.__setattr__(
-            self,
-            "agent_definition",
-            str(self.agent_definition or self.name).strip(),
-        )
-        object.__setattr__(
-            self, "metadata", MappingProxyType(dict(self.metadata)))
 
 
 class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
@@ -135,6 +115,7 @@ class AgentGateway(AgentGatewayPort):
         harness_release: Optional[HarnessReleaseIdentity] = None,
         retry_policy: Optional[RuntimeRetryPolicy] = None,
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
+        affinity_store: Optional[object] = None,
         dependency_mode: GatewayDependencyMode | str = (
             GatewayDependencyMode.BEST_EFFORT),
     ) -> None:
@@ -167,6 +148,7 @@ class AgentGateway(AgentGatewayPort):
         self.harness_release = harness_release or HarnessReleaseIdentity()
         self.retry_policy = retry_policy or RuntimeRetryPolicy()
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
+        self.affinity_store = affinity_store
         self._task_correlations: dict[str, GatewayCorrelation] = {}
 
     async def submit(
@@ -187,20 +169,25 @@ class AgentGateway(AgentGatewayPort):
                 reason=decision.reason,
                 decision=decision,
             )
-        route = self._resolve_route(request)
+        route, routing = self._select_route(request)
         if route is None:
             decision = GatewayDecision(
                 layer=GatewayLayer.AGENT,
                 allowed=False,
-                reason="没有可用的 agent route",
+                reason=str(routing.get(
+                    "reason", "没有兼容的 agent route")),
                 route=request.route_key or request.agent_definition,
+                metadata={"routing": routing},
             )
-            self._audit(request, "agent.route", decision, {})
+            self._audit(request, "agent.route", decision, {
+                "routing": routing,
+            })
             return AgentGatewayResult(
                 accepted=False,
                 route=decision.route,
                 reason=decision.reason,
                 decision=decision,
+                metadata={"routing": routing},
             )
         policy_reason = self._policy_reason(request, route)
         if policy_reason:
@@ -308,6 +295,7 @@ class AgentGateway(AgentGatewayPort):
             metadata={
                 "agent_definition": route.agent_definition,
                 "session_id": request.session_id,
+                "routing": routing,
             },
         )
         reserved = self._reserve(request, application.budget)
@@ -352,6 +340,8 @@ class AgentGateway(AgentGatewayPort):
                 "session_id": request.session_id,
                 "agent_definition": route.agent_definition,
                 "gateway_route": route.name,
+                "gateway_route_version": route.version,
+                "gateway_routing": routing,
                 **dict(route.metadata),
                 **dict(request.metadata),
                 "agent_contract_id": contract.contract_id,
@@ -397,11 +387,15 @@ class AgentGateway(AgentGatewayPort):
                 "turn_id": turn_id,
                 "agent_definition": route.agent_definition,
                 "session_id": request.session_id,
+                "routing": routing,
             },
         )
 
     def inspect(self, task_id: str) -> RuntimeTaskState:
         return self.runtime.inspect(task_id)
+
+    def bind_affinity_store(self, affinity_store: object) -> None:
+        self.affinity_store = affinity_store
 
     def register_task_correlation(
         self,
@@ -463,33 +457,17 @@ class AgentGateway(AgentGatewayPort):
     async def resume(self, task_id: str) -> bool:
         return await self.runtime.resume(task_id)
 
-    def _resolve_route(
+    def _select_route(
         self,
         request: AgentGatewayRequest,
-    ) -> Optional[AgentRoute]:
-        keys = (
-            request.route_key,
-            request.agent_definition,
-            "*",
+    ) -> tuple[Optional[AgentRoute], dict[str, object]]:
+        return select_agent_route(
+            self.routes,
+            self.default_executor,
+            request,
+            policy_reason=lambda route: self._policy_reason(request, route),
+            affinity_store=self.affinity_store,
         )
-        for key in keys:
-            if not key:
-                continue
-            route = self.routes.get(key)
-            if route is not None:
-                return route
-        if self.default_executor is not None:
-            name = request.route_key or request.agent_definition or "default"
-            return AgentRoute(
-                name=name,
-                executor=self.default_executor,
-                agent_definition=(
-                    request.agent_definition
-                    or request.route_key
-                    or "default"
-                ),
-            )
-        return None
 
     def _policy_reason(
         self,
@@ -639,4 +617,5 @@ __all__ = [
     "AgentGateway",
     "AgentGatewayError",
     "AgentRoute",
+    "AgentRouteHealth",
 ]

@@ -16,6 +16,7 @@ from krelcode.contracts.remote_task import (
     RemoteTaskResult,
     RemoteTaskSnapshot,
     RemoteTaskStatus,
+    project_remote_runtime_status,
 )
 from krelcode.contracts.runtime import (
     RuntimeTask,
@@ -206,3 +207,86 @@ def test_agent_gateway_remote_route_uses_task_contract() -> None:
         assert executor.snapshot("local-task-1") is not None
 
     asyncio.run(scenario())
+
+
+def test_remote_waiting_paused_and_input_states_project_to_runtime() -> None:
+    class SequenceTransport(FakeTransport):
+        def __init__(self) -> None:
+            super().__init__()
+            self.statuses = [
+                RemoteTaskStatus.WAITING,
+                RemoteTaskStatus.INPUT_REQUIRED,
+                RemoteTaskStatus.PAUSED,
+                RemoteTaskStatus.RUNNING,
+                RemoteTaskStatus.COMPLETED,
+            ]
+
+        async def inspect(self, binding):
+            status = self.statuses.pop(0)
+            return RemoteTaskSnapshot(
+                binding=binding,
+                status=status,
+                message=f"remote {status.value}",
+                result=(
+                    RemoteTaskResult(
+                        status=RemoteTaskStatus.COMPLETED,
+                        summary="done",
+                    )
+                    if status is RemoteTaskStatus.COMPLETED else None
+                ),
+            )
+
+    async def scenario() -> None:
+        transport = SequenceTransport()
+        projections = []
+        executor = RemoteAgentTaskExecutor(
+            transport,
+            "reviewer",
+            poll_interval=0.001,
+            state_observer=lambda _task, projection: projections.append(
+                projection),
+        )
+        runtime = FakeRuntime()
+        task = RuntimeTask(
+            task_id="local-task-projections",
+            turn_id="turn-projections",
+            message="review",
+            application=ApplicationRequestFactory.from_input_source(
+                "sdk", goal="review"),
+        )
+
+        assert await executor.execute(task) == "done"
+        assert [
+            RuntimeTaskStatus(item.runtime_status)
+            for item in projections
+        ] == [
+            RuntimeTaskStatus.WAITING,
+            RuntimeTaskStatus.WAITING,
+            RuntimeTaskStatus.PAUSED,
+            RuntimeTaskStatus.RUNNING,
+            RuntimeTaskStatus.COMPLETED,
+        ]
+        assert projections[0].wait_condition is not None
+        assert projections[0].wait_condition.kind.value == "external_event"
+        assert projections[1].wait_condition is not None
+        assert projections[1].wait_condition.kind.value == "user_input"
+        assert executor.runtime_projection(
+            "local-task-projections").runtime_status is RuntimeTaskStatus.COMPLETED
+
+    asyncio.run(scenario())
+
+
+def test_remote_waiting_projection_is_protocol_neutral() -> None:
+    binding = RemoteTaskBinding(
+        local_task_id="local",
+        remote_task_id="remote",
+        agent_id="agent",
+    )
+    projection = project_remote_runtime_status(RemoteTaskSnapshot(
+        binding=binding,
+        status=RemoteTaskStatus.WAITING,
+        message="remote dependency pending",
+    ))
+    assert projection.runtime_status is RuntimeTaskStatus.WAITING
+    assert projection.wait_condition is not None
+    assert projection.wait_condition.resume_token == "remote"

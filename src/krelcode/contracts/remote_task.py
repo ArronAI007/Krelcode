@@ -14,6 +14,8 @@ from typing import Mapping, Optional, Protocol, Sequence
 
 from .application import ApplicationRequest
 from .delegation import DelegationContract
+from .loop import WaitCondition, WaitKind
+from .runtime import RuntimeTaskStatus
 from .trace import TraceContext
 
 
@@ -55,6 +57,96 @@ class RemoteTaskControl(str, Enum):
     PAUSE = "pause"
     RESUME = "resume"
     RETRY = "retry"
+
+
+@dataclass(frozen=True)
+class RemoteRuntimeTaskProjection:
+    remote_status: RemoteTaskStatus | str
+    runtime_status: RuntimeTaskStatus | str
+    wait_condition: Optional[WaitCondition] = None
+    reason: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "remote_status", RemoteTaskStatus(self.remote_status))
+        object.__setattr__(
+            self, "runtime_status", RuntimeTaskStatus(self.runtime_status))
+        object.__setattr__(
+            self, "reason", str(self.reason or "").strip())
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "remote_status": RemoteTaskStatus(self.remote_status).value,
+            "runtime_status": RuntimeTaskStatus(self.runtime_status).value,
+            "wait_condition": (
+                self.wait_condition.as_record()
+                if self.wait_condition is not None else None),
+            "reason": self.reason,
+        }
+
+
+def project_remote_runtime_status(
+    snapshot: "RemoteTaskSnapshot",
+) -> RemoteRuntimeTaskProjection:
+    """Map remote Task state to a local projection without mutating Runtime."""
+    status = RemoteTaskStatus(snapshot.status)
+    remote_task_id = snapshot.binding.remote_task_id
+    if status is RemoteTaskStatus.WAITING:
+        return RemoteRuntimeTaskProjection(
+            remote_status=status,
+            runtime_status=RuntimeTaskStatus.WAITING,
+            wait_condition=WaitCondition(
+                kind=WaitKind.EXTERNAL_EVENT,
+                request_id=remote_task_id,
+                reason=snapshot.message or "remote agent waiting",
+                resume_token=remote_task_id,
+            ),
+            reason=snapshot.message,
+        )
+    if status is RemoteTaskStatus.INPUT_REQUIRED:
+        return RemoteRuntimeTaskProjection(
+            remote_status=status,
+            runtime_status=RuntimeTaskStatus.WAITING,
+            wait_condition=WaitCondition(
+                kind=WaitKind.USER_INPUT,
+                request_id=remote_task_id,
+                reason=snapshot.message or "remote agent input required",
+                resume_token=remote_task_id,
+            ),
+            reason=snapshot.message,
+        )
+    if status is RemoteTaskStatus.PAUSED:
+        return RemoteRuntimeTaskProjection(
+            remote_status=status,
+            runtime_status=RuntimeTaskStatus.PAUSED,
+            reason=snapshot.message or "remote agent paused",
+        )
+    if status is RemoteTaskStatus.UNKNOWN:
+        return RemoteRuntimeTaskProjection(
+            remote_status=status,
+            runtime_status=RuntimeTaskStatus.WAITING,
+            wait_condition=WaitCondition(
+                kind=WaitKind.EXTERNAL_EVENT,
+                request_id=remote_task_id,
+                reason=snapshot.message or "remote agent status unknown",
+                resume_token=remote_task_id,
+            ),
+            reason=snapshot.message or "remote agent status unknown",
+        )
+    return RemoteRuntimeTaskProjection(
+        remote_status=status,
+        runtime_status={
+            RemoteTaskStatus.SUBMITTED: RuntimeTaskStatus.QUEUED,
+            RemoteTaskStatus.QUEUED: RuntimeTaskStatus.QUEUED,
+            RemoteTaskStatus.RUNNING: RuntimeTaskStatus.RUNNING,
+            RemoteTaskStatus.COMPLETED: RuntimeTaskStatus.COMPLETED,
+            RemoteTaskStatus.FAILED: RuntimeTaskStatus.FAILED,
+            RemoteTaskStatus.REJECTED: RuntimeTaskStatus.FAILED,
+            RemoteTaskStatus.LOST: RuntimeTaskStatus.FAILED,
+            RemoteTaskStatus.CANCELLED: RuntimeTaskStatus.CANCELLED,
+        }[status],
+        reason=snapshot.message,
+    )
 
 
 @dataclass(frozen=True)
@@ -641,6 +733,7 @@ def _trace_fields(
 __all__ = [
     "RemoteAgentDescriptor",
     "RemoteAgentTransportPort",
+    "RemoteRuntimeTaskProjection",
     "RemoteTaskBinding",
     "RemoteTaskControl",
     "RemoteTaskError",
@@ -652,4 +745,5 @@ __all__ = [
     "RemoteTaskSnapshot",
     "RemoteTaskStatus",
     "remote_task_status",
+    "project_remote_runtime_status",
 ]

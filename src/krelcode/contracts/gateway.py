@@ -440,6 +440,10 @@ class AgentGatewayRequest:
     agent_contract: Optional[AgentContract] = None
     images: tuple[ImageRef, ...] = ()
     tool_allowlist: Optional[tuple[str, ...]] = None
+    required_capabilities: tuple[str, ...] = ()
+    environment_requirements: tuple[str, ...] = ()
+    required_version_range: str = ""
+    workspace_id: str = ""
     reminder_ids: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -467,6 +471,25 @@ class AgentGatewayRequest:
                     if str(name).strip()
                 )),
             )
+        for name in (
+            "required_capabilities",
+            "environment_requirements",
+        ):
+            object.__setattr__(
+                self,
+                name,
+                tuple(dict.fromkeys(
+                    str(item).strip().casefold()
+                    for item in getattr(self, name)
+                    if str(item).strip()
+                )),
+            )
+        for name in (
+            "required_version_range",
+            "workspace_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
         object.__setattr__(
             self,
             "reminder_ids",

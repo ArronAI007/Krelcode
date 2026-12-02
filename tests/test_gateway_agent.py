@@ -20,7 +20,7 @@ from krelcode.contracts.runtime import (
     RuntimeTaskState,
     RuntimeTaskStatus,
 )
-from krelcode.gateway.agent import AgentGateway
+from krelcode.gateway.agent import AgentGateway, AgentRoute, AgentRouteHealth
 from krelcode.gateway.audit import InMemoryGatewayAudit
 from krelcode.gateway.quota import InMemoryTenantQuota
 
@@ -188,3 +188,174 @@ def test_agent_gateway_strict_mode_requires_policy_and_dependencies() -> None:
     )))
     assert result.accepted is False
     assert "agent policy" in result.reason
+
+
+def test_agent_gateway_filters_capabilities_environment_and_version() -> None:
+    gateway = AgentGateway(
+        FakeRuntime(),
+        routes={
+            "lower-priority": AgentRoute(
+                name="lower-priority",
+                executor=FakeExecutor(),
+                agent_definition="coder",
+                capability_tags=("coding", "workspace_write"),
+                environment_requirements=("linux", "container"),
+                version="1.2.0",
+                priority=1,
+            ),
+            "preferred": AgentRoute(
+                name="preferred",
+                executor=FakeExecutor(),
+                agent_definition="coder",
+                capability_tags=("coding", "workspace_write"),
+                environment_requirements=("linux", "container"),
+                version="1.8.0",
+                priority=10,
+            ),
+            "wrong-capability": AgentRoute(
+                name="wrong-capability",
+                executor=FakeExecutor(),
+                agent_definition="coder",
+                capability_tags=("review",),
+                environment_requirements=("linux",),
+                version="2.0.0",
+            ),
+        },
+    )
+    result = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(request_id="route-capabilities"),
+        message="implement",
+        agent_definition="coder",
+        required_capabilities=("coding", "workspace_write"),
+        environment_requirements=("linux", "container"),
+        required_version_range=">=1.0,<2.0",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="implement"),
+    )))
+
+    assert result.accepted
+    assert result.route == "preferred"
+    candidates = {
+        item["name"]: item for item in result.metadata["routing"]["candidates"]
+    }
+    assert candidates["wrong-capability"]["eligible"] is False
+    assert any(
+        "缺少能力标签" in reason
+        for reason in candidates["wrong-capability"]["reasons"]
+    )
+    assert any(
+        "版本不兼容" in reason
+        for reason in candidates["wrong-capability"]["reasons"]
+    )
+
+
+def test_agent_gateway_checks_workspace_affinity_before_selection() -> None:
+    class AffinityStore:
+        def get(self, session_id):
+            assert session_id == "session-affinity"
+            return type("Affinity", (), {"workspace_id": "workspace-a"})()
+
+    gateway = AgentGateway(
+        FakeRuntime(),
+        affinity_store=AffinityStore(),
+        routes={
+            "workspace-a": AgentRoute(
+                name="workspace-a",
+                executor=FakeExecutor(),
+                workspace_ids=("workspace-a",),
+                health=AgentRouteHealth.DEGRADED,
+            ),
+            "workspace-b": AgentRoute(
+                name="workspace-b",
+                executor=FakeExecutor(),
+                workspace_ids=("workspace-b",),
+            ),
+        },
+    )
+    result = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(request_id="route-affinity"),
+        message="continue",
+        session_id="session-affinity",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="continue"),
+    )))
+
+    assert result.accepted
+    assert result.route == "workspace-a"
+    assert result.metadata["routing"]["workspace_id"] == "workspace-a"
+
+    conflict = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(request_id="route-affinity-conflict"),
+        message="continue",
+        session_id="session-affinity",
+        workspace_id="workspace-conflict",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="continue"),
+    )))
+    assert conflict.accepted is False
+    assert "Workspace affinity 冲突" in conflict.reason
+
+
+def test_agent_gateway_uses_only_explicit_route_fallbacks() -> None:
+    gateway = AgentGateway(
+        FakeRuntime(),
+        routes={
+            "primary": AgentRoute(
+                name="primary",
+                executor=FakeExecutor(),
+                health=AgentRouteHealth.UNAVAILABLE,
+                fallback_routes=("backup",),
+            ),
+            "backup": AgentRoute(
+                name="backup",
+                executor=FakeExecutor(),
+                agent_definition="backup",
+            ),
+            "implicit": AgentRoute(
+                name="implicit",
+                executor=FakeExecutor(),
+            ),
+        },
+    )
+    result = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(request_id="route-fallback"),
+        message="continue",
+        route_key="primary",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="continue"),
+    )))
+
+    assert result.accepted
+    assert result.route == "backup"
+    assert result.metadata["routing"]["fallback_used"] is True
+    assert {
+        item["name"] for item in result.metadata["routing"]["candidates"]
+    } == {"primary", "backup"}
+
+
+def test_agent_gateway_reports_explicit_unroutable_reason() -> None:
+    gateway = AgentGateway(
+        FakeRuntime(),
+        routes={
+            "primary": AgentRoute(
+                name="primary",
+                executor=FakeExecutor(),
+                health=AgentRouteHealth.UNAVAILABLE,
+            ),
+            "not-declared-as-fallback": AgentRoute(
+                name="not-declared-as-fallback",
+                executor=FakeExecutor(),
+            ),
+        },
+    )
+    result = asyncio.run(gateway.submit(AgentGatewayRequest(
+        context=GatewayContext(request_id="route-unavailable"),
+        message="continue",
+        route_key="primary",
+        application=ApplicationRequestFactory.from_input_source(
+            "sdk", goal="continue"),
+    )))
+
+    assert result.accepted is False
+    assert "健康状态不可路由" in result.reason
+    assert result.metadata["routing"]["fallback_used"] is False

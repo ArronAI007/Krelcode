@@ -867,6 +867,7 @@ async def build_daemon_agent_runtime(
         loop.tool_context.workspace_root
         / ".krelcode" / "workspaces" / "sessions.json"
     )
+    agent_gateway.bind_affinity_store(agent_runtime.affinity_store)
     wait_store = LocalWaitRecordStore(
         loop.tool_context.workspace_root
         / ".krelcode" / "runtime" / "waits.json"

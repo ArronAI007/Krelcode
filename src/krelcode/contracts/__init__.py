@@ -412,6 +412,7 @@ from .recovery import (
 from .remote_task import (
     RemoteAgentDescriptor,
     RemoteAgentTransportPort,
+    RemoteRuntimeTaskProjection,
     RemoteTaskBinding,
     RemoteTaskControl,
     RemoteTaskError,
@@ -423,6 +424,7 @@ from .remote_task import (
     RemoteTaskSnapshot,
     RemoteTaskStatus,
     remote_task_status,
+    project_remote_runtime_status,
 )
 from .knowledge import (
     KnowledgeAccessPolicy,
@@ -1063,6 +1065,7 @@ __all__ = [
     "Repairability",
     "RemoteAgentDescriptor",
     "RemoteAgentTransportPort",
+    "RemoteRuntimeTaskProjection",
     "RemoteTaskBinding",
     "RemoteTaskControl",
     "RemoteTaskError",
@@ -1074,6 +1077,7 @@ __all__ = [
     "RemoteTaskSnapshot",
     "RemoteTaskStatus",
     "remote_task_status",
+    "project_remote_runtime_status",
     "RuntimeLifecycleEnvelope",
     "RUNTIME_RELEASE_SCHEMA_VERSION",
     "RiskLevel",

@@ -18,13 +18,19 @@ from ..contracts.delegation import (
 from ..contracts.remote_task import (
     RemoteAgentDescriptor,
     RemoteAgentTransportPort,
+    RemoteRuntimeTaskProjection,
     RemoteTaskControl,
     RemoteTaskEvent,
     RemoteTaskRequest,
     RemoteTaskSnapshot,
     RemoteTaskStatus,
+    project_remote_runtime_status,
 )
-from ..contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from ..contracts.runtime import (
+    RuntimeTask,
+    RuntimeTaskExecutorPort,
+    RuntimeTaskStatus,
+)
 
 
 class RemoteAgentDispatchError(RuntimeError):
@@ -41,6 +47,7 @@ class RemoteAgentDispatchError(RuntimeError):
 
 ContractFactory = Callable[[RuntimeTask, str], DelegationContract]
 EventSink = Callable[[RemoteTaskEvent], None]
+StateObserver = Callable[[RuntimeTask, RemoteRuntimeTaskProjection], None]
 
 
 class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
@@ -53,6 +60,7 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         *,
         contract_factory: Optional[ContractFactory] = None,
         on_event: Optional[EventSink] = None,
+        state_observer: Optional[StateObserver] = None,
         poll_interval: float = 0.2,
     ) -> None:
         agent_id = str(agent_id or "").strip()
@@ -62,9 +70,12 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
         self.agent_id = agent_id
         self.contract_factory = contract_factory or contract_for_remote_task
         self.on_event = on_event
+        self.state_observer = state_observer
         self.poll_interval = max(0.01, float(poll_interval))
         self._snapshots: dict[str, RemoteTaskSnapshot] = {}
         self._bindings: dict[str, str] = {}
+        self._projected_states: dict[
+            str, tuple[RemoteTaskStatus, str]] = {}
 
     async def describe(self) -> RemoteAgentDescriptor:
         return await self.transport.describe(self.agent_id)
@@ -114,11 +125,24 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
                 snapshot = await self.transport.inspect(binding)
                 self._snapshots[local_task_id] = snapshot
                 binding = snapshot.binding
+                projection = project_remote_runtime_status(snapshot)
+                projection_key = (
+                    RemoteTaskStatus(projection.remote_status),
+                    RuntimeTaskStatus(projection.runtime_status).value,
+                )
+                if (
+                    self.state_observer is not None
+                    and self._projected_states.get(local_task_id)
+                    != projection_key
+                ):
+                    self.state_observer(task, projection)
+                    self._projected_states[local_task_id] = projection_key
                 if snapshot.terminal:
                     return self._terminal_result(snapshot)
                 if (
                     RemoteTaskStatus(snapshot.status)
                     is RemoteTaskStatus.INPUT_REQUIRED
+                    and self.state_observer is None
                 ):
                     raise RemoteAgentDispatchError(
                         "remote agent 需要父任务补充输入或决策",
@@ -151,6 +175,16 @@ class RemoteAgentTaskExecutor(RuntimeTaskExecutorPort):
 
     def remote_task_id(self, local_task_id: str) -> str:
         return self._bindings.get(str(local_task_id or ""), "")
+
+    def runtime_projection(
+        self,
+        local_task_id: str,
+    ) -> Optional[RemoteRuntimeTaskProjection]:
+        snapshot = self.snapshot(local_task_id)
+        return (
+            project_remote_runtime_status(snapshot)
+            if snapshot is not None else None
+        )
 
     @staticmethod
     def _terminal_result(snapshot: RemoteTaskSnapshot) -> str:
@@ -255,6 +289,7 @@ __all__ = [
     "EventSink",
     "RemoteAgentDispatchError",
     "RemoteAgentTaskExecutor",
+    "StateObserver",
     "contract_for_remote_task",
     "remote_task_with_binding",
 ]
