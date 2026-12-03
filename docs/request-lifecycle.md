@@ -1,0 +1,155 @@
+# 一次请求的生命周期
+
+从"用户敲一行字"到"任务完成"的完整链路。目的是回答两类问题：
+
+- **发生了什么**：某个行为（审批、预算、工具、验收）在链路的哪一段产生；
+- **该改哪里**：想改某个能力时，正确的最小落点在哪。
+
+> 适用范围：REPL / headless / SDK / Web 控制台共用同一条主链，差异只在第一段（前端）和最后一段（渲染）。
+
+---
+
+## 1 总览
+
+```
+前端            REPL/TUI · headless · SDK(stream-json) · IDE · 飞书/AG-UI · Web 控制台
+                 │   只消费事件流，不直接持有 AgentLoop
+会话/查询        SessionController → AgentRuntime.start_query → QueryEngine → RuntimeTask
+                 │   提交任务，换回 QuerySession（有界事件流）
+Harness turn     LoopRunner 五阶段：prepare → model → act → observe → verify
+                 │   纯语义，只依赖端口：LLMProvider / ToolPool / ApprovalPolicy / EventBus
+Runtime          LocalTaskRuntime（排队/租约/fencing/检查点/恢复）· EnvironmentPool · Sandbox
+                 │
+旁路             EventBus → Recorder · Observability · Telemetry · Audit · AutoCommit
+```
+
+硬约束（架构闸门守护，`tests/test_architecture.py`）：
+
+| 约束 | 含义 |
+|---|---|
+| `agent` ⇏ `runtime` | harness 不 import 执行器；只能经 `contracts` 端口说话 |
+| `runtime` ⇏ `agent` | 执行器不知道 harness 内部结构 |
+| `contracts` 纯 | 无 IO / 进程 / 网络 / asyncio（`tests/test_contracts_purity.py`） |
+| `bootstrap` 唯一装配者 | 只有它同时认识两侧并注入端口 |
+
+---
+
+## 2 七个阶段
+
+| # | 阶段 | 关键代码 | 做什么 |
+|---|---|---|---|
+| 1 | 启动装配 | `bootstrap/application_builder.py`（6 个 stage） | 分层配置 → 审批/输入 broker → sandbox/策略/MCP/任务运行时/环境池/观测 → 上下文 → 扩展/Skills/MCP 工具 → session 服务 |
+| 2 | 输入 | `ui/conversation_host.py`、`ui/input_processor.py` | 三队列（raw input / action / job 通知）；斜杠命令**不进模型** |
+| 3 | 会话 | `session/controller.py::start_query` | 组装 `SessionPrompt`，做单飞与归属校验后交给 harness |
+| 4 | 提交任务 | `agent/turn/runtime.py::start_query` → `agent/turn/query.py::QueryEngine` | 先订阅事件再提交 `RuntimeTask`，返回 `QuerySession` |
+| 5 | 执行单元 | `runtime/execution/task_runtime.py` | 排队、并发上限、租约与 fencing、超时、取消、检查点、恢复 |
+| 6 | Turn 循环 | `agent/turn/loop_runner.py`（`TurnLoopRunner`） | prepare/model/act/observe/verify，含预算门与扩展生命周期点 |
+| 7 | 收尾 | 验收端口 + `session/recorder.py` + 旁路订阅者 | 最终状态提交、事件落盘、观测结束、memory 候选、auto-commit |
+
+启动期有两条硬校验，早于任何模型调用：`AgentContract` 预检，以及**持久化任务状态可恢复性**（`bootstrap/application_stages/task_state_guard.py`）。后者给出可执行提示而不是 traceback，见 `krelcode doctor --migrate-task-state`。
+
+---
+
+## 3 Turn 的五阶段
+
+`LoopPhase`（`contracts/loop.py`）：`prepare → model → act → observe → verify`，另有 `waiting / completed / failed`。
+
+| 阶段 | 关键模块 | 只做这些 |
+|---|---|---|
+| prepare | `context_turn.py`、`agent/prompt/`、`tool_pool.py`、`budget_control.py`、`reminders.py`、`steering` | 装配本轮上下文与提示词、确定工具边界、预算门 |
+| model | `model_turn.py`、`gateway_route_turn.py`、`routing/` | 一次模型调用 + 流式事件 + 路由证据 |
+| act | `tool_turn.py`、`approval_runtime.py`、`side_effect_runtime.py` | 校验 → 审批 → 执行；只读并发、写串行 |
+| observe | `tool_result_application.py`、`tool_result_redaction.py`、`tool_result_metadata.py` | 脱敏、大输出落盘、回填历史、microcompact |
+| verify | `acceptance*.py`、`verification*.py` | 无 tool_calls 时进入验收；未通过则继续下一步 |
+
+每个阶段前后都有 `ExtensionLifecyclePoint`（`MODEL_BEFORE/AFTER`、`ACTION_BEFORE`、`STATE_COMMIT`、`VERIFY_BEFORE` …），扩展可以短路并给出终止原因。`ProgressMonitor` 在停滞/重复失败时给出恢复决策。
+
+`AgentLoop`（`agent/turn/loop.py`）只做编排，机制在具体执行器里：
+
+```
+_llm_turn()            → ModelTurnExecutor（提示词装配 + provider 流式协议）
+_apply_tool_results()  → ToolBatchExecutor（审批 + ExecutionRuntimeRouter）
+_evaluate_acceptance() → AcceptanceEvaluatorPort
+```
+
+工具执行路由：`ExecutionRuntimeRouter`（`tools/runtime/router.py`）按 `ToolIntent.runtime` 分到 `Local / MCP / Sandbox / Remote` 四个 runtime。
+
+---
+
+## 4 一条请求的时序
+
+```
+ 1  用户输入            ConversationHost 判定为 PROMPT（命令走 handler，不进模型）
+ 2  会话层              SessionController.start_query → AgentRuntime.start_query（单飞）
+ 3  前置校验            task/session 归属、sandbox binding、环境契约 → 不满足即 fail-closed
+ 4  提交                QueryEngine 订阅 EventBus 后 submit(RuntimeTask, LoopTurnExecutor)
+ 5  调度                LocalTaskRuntime：排队 → 租约 → 绑定环境/工作区（fencing token）
+ 6  prepare            规则+记忆+工作区文件 → ContextAssembler → PromptAssembler → 工具池边界 → 预算门
+ 7  model              ModelTurnExecutor → LLMGateway（路由/降级/重试/计费）→ provider 流式响应
+ 8  act                有 tool_calls → TurnToolPool → 审批（grant 单次消费）→ Router → 工具
+ 9  observe            结果脱敏/落盘 → 回填历史 → microcompact → 回到 6
+10  verify             模型不再要工具 → 验收证据 + 验证链 → completed / 继续 / partial
+11  收尾               最终状态提交；recorder / 观测 / 审计 / telemetry / auto-commit 各自落盘
+```
+
+运行时约束：同一 `AgentRuntime` 不允许并发两轮（`is_running` 时直接 `RuntimeError`）；事件流有界，慢消费者不会拖住 turn。
+
+终止原因（`LoopTerminationReason`）：`completed`、`budget_exhausted`、`max_steps`、`loop_detected`、`no_progress`、`acceptance_failed`、`policy_denied`、`cancelled`、`timed_out`、`failed`。
+
+其中 `partial_delivery` 不是终止原因而是预算耗尽时的交付决策（`_budget_partial`）。
+
+---
+
+## 5 想改 X → 动哪里
+
+| 想改的东西 | 落点 | 不要碰 |
+|---|---|---|
+| 提示词内容/顺序 | `agent/prompt/`、`agent/context/` | 不要在 `LoopRunner` 里拼字符串 |
+| 多一步工具调用策略 | `agent/turn/tool_pool.py`、`tool_governance.py` | 不要在 `model_turn` 里过滤 tool_calls |
+| 新增一个内置工具 | `tools/builtin/`（实现）+ `tools/registry.py`（注册）+ `contracts/tool.py`（schema） | 不要在 `agent/turn` 里直接执行工具 |
+| 审批策略 | `safety/policy.py`、`safety/rules.py` | 不要在工具实现里判断要不要审批 |
+| 一个新的扩展生命周期点 | `contracts/extensions.py` + `loop_runner._extension` 调用点 | 不要给 `AgentLoop` 加返回值传递链 |
+| 一个新的 UI/观测消费者 | 订阅 `EventBus`（参考 `session/recorder.py`） | 不要在 turn 里回调 UI |
+| 任务排队/并发/恢复 | `runtime/execution/task_runtime*.py` | 不要在 harness 里做重试/排队 |
+| 环境/沙箱生命周期 | `runtime/environment/`、`safety/sandbox*` | 不要在 `tools/` 里自己起进程 |
+| 新增配置项 | `core/settings.py` 分区 dataclass + `CONFIG.md` | 不要散落 `os.environ.get` |
+| 新增 `.krelcode` 路径 | `core/layout.py`（`WorkspaceLayout`/`UserLayout`） | 不要手拼 `.krelcode/...` |
+| 新增跨层类型 | `contracts/`（纯 DTO + 纯函数） | 不要在 `contracts` 里做 IO |
+
+---
+
+## 6 失败与恢复路径（fail-closed 点清单）
+
+按发生顺序，任一处触发都会在"真正动作之前"停下并给出可执行提示：
+
+1. `AgentContract` 预检不一致 → 启动即拒绝；
+2. 持久化任务状态不可读 → 启动期 `task_state_guard` 提示 `--migrate-task-state` / `--quarantine-stale-state`；
+3. `task/session/runtime_execution` 归属不一致 → 提交前拒绝；
+4. sandbox binding 缺失 → 模型调用前拒绝；
+5. 审批被拒/超时 → 该 tool_call 记为拒绝，不执行；
+6. 单次授权已消费 → 重放被拒（`safety/approval_consumption.py`）；
+7. 预算耗尽 → `budget_exhausted` 或 `partial_delivery`，不再继续；
+8. 验收不通过 → 继续下一步，达到 `max_recovery_attempts` 后 `failed`。
+
+恢复手段：`/undo`（检查点）、`--resume`（任务状态）、`doctor`（环境与状态诊断）。
+
+---
+
+## 7 改动后怎么验证
+
+按改动范围选强度（`AGENTS.md` §1）：
+
+```bash
+# 任何改动
+python -m mypy
+
+# 触及 turn / 契约 / 工具链
+python -m pytest -q tests/test_architecture.py tests/test_contracts_purity.py \
+    tests/test_turn_phases.py
+python scripts/check_architecture_ratchet.py --base-ref HEAD
+
+# 交付/发版
+python -m pytest -q && python -m build
+```
+
+细节与常见坑见 `docs/architecture-maintenance.md`。

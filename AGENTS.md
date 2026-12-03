@@ -2,7 +2,7 @@
 
 本文件是这个仓库的**操作契约**，任何 agent（Krelcode 自身、Codex、Claude Code 等）在本仓库
 工作时都必须遵守。规则只写"必须做/不许做"和可执行的验证方式；设计原因见
-[`ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`docs/architecture-maintenance.md`](docs/architecture-maintenance.md)。
+[`ARCHITECTURE.md`](ARCHITECTURE.md)、[`docs/request-lifecycle.md`](docs/request-lifecycle.md)（端到端链路与定位表）与 [`docs/architecture-maintenance.md`](docs/architecture-maintenance.md)（改动手法）。
 
 ## 0. 快速导览
 
