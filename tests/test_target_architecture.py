@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.orchestration import AgentLoop, ToolIntent
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.contracts.tool_execution import ToolIntent
 from krelcode.application import (
     AcceptanceContract,
     ApplicationRequest,
@@ -24,8 +25,7 @@ from krelcode.runtime.execution import (
     LocalToolRuntime,
 )
 from krelcode.tools.runtime import ExecutionRuntimeRouter as LegacyRouter
-from krelcode.tuning.evaluation import BenchmarkPorts
-from krelcode.tuning.releases import RuntimeReleaseManifest as TuningRelease
+from krelcode.benchmarks.ports import BenchmarkPorts
 
 
 ROOT = Path(__file__).parent.parent / "src" / "krelcode"
@@ -37,25 +37,13 @@ def test_target_directories_and_canonical_imports_exist() -> None:
         "application/acceptance",
         "agent/prompt",
         "agent/context",
-        "agent/memory",
-        "agent/planner",
-        "agent/orchestration",
+        "agent/turn",
         "runtime/execution",
-        "runtime/tools",
-        "runtime/mcp",
-        "runtime/sandbox",
-        "runtime/jobs",
-        "runtime/daemon",
-        "runtime/scheduler",
+        "runtime/environment",
         "governance/control_plane",
         "governance/policy_adapters",
         "governance/artifact_registry",
         "governance/audit",
-        "tuning/tracing",
-        "tuning/evaluation",
-        "tuning/safety_review",
-        "tuning/change_pipeline",
-        "tuning/releases",
     )
     for relative in expected:
         assert (ROOT / relative).is_dir()
@@ -69,7 +57,6 @@ def test_target_directories_and_canonical_imports_exist() -> None:
     assert LocalToolRuntime is not None
     assert DefaultControlPlane is not None
     assert BenchmarkPorts is not None
-    assert TuningRelease is RuntimeReleaseManifest
 
 
 def test_runtime_lifecycle_envelope_links_application_to_next_release() -> None:

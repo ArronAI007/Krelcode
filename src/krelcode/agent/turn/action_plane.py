@@ -27,11 +27,8 @@ from ...contracts.tool_execution import (
     ToolExecutionResult,
 )
 from ...core.messages import ToolCall
-from ...core.events import (
-    ActionStateChanged,
-    AgentEvent,
-    ArtifactLifecycleChanged,
-)
+from ...core.events import ActionStateChanged, ArtifactLifecycleChanged
+from krelcode.core.events import AgentEvent
 from ...contracts.approvals import arguments_digest as approval_arguments_digest
 from ...safety.approval_context import action_id_for, verify_action_effect
 from ...safety.security_flow import (

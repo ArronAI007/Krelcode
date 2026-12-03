@@ -11,7 +11,8 @@ from ...contracts.context_manifest import (
     ContextSourceManifest,
 )
 from ...core.context_usage import ContextUsageSnapshot
-from ...core.events import AgentEvent, ContextManifestCreated
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import ContextManifestCreated
 from ...contracts.tool import ToolContext
 from .context_plan import ContextPlanSnapshot, ContextSourceSnapshot
 from .context_policy import ContextPolicy

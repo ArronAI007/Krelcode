@@ -16,7 +16,7 @@ from ..contracts.capability import (
     CapabilitySearchContext,
     dedupe_capabilities,
 )
-from ..contracts.remote_task import RemoteAgentDescriptor
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor
 from ..contracts.tool import SideEffectKind, ToolSource, ToolTier
 from ..tools.registry import ToolRegistry
 

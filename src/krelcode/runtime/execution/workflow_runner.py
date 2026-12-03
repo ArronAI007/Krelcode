@@ -19,30 +19,14 @@ from ...contracts.observability_metrics import (
     MetricExporterPort,
     MetricObservation,
 )
-from ...contracts.plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanControlMode,
-    PlanDependencyPolicy,
-    PlanJoinDecision,
-    PlanNode,
-    PlanNodeStatus,
-    PlanScheduler,
-)
-from ...contracts.runtime import (
-    AcceptanceContractReference,
-    RuntimeCheckpointRef,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskRuntimePort,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-    TaskSubmission,
-    acceptance_contract_digest,
-)
-from ...contracts.task_lifecycle import (
-    SideEffectStatus,
-    TaskSideEffectRecord,
-)
+from ...contracts.plan import PlanDependencyPolicy
+from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanJoinDecision, PlanNode, PlanNodeStatus
+from krelcode.contracts.plan_control import PlanScheduler
+from krelcode.contracts.plan_control import PlanControl
+from ...contracts.runtime import AcceptanceContractReference, RuntimeTaskStatus, acceptance_contract_digest
+from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTaskState, TaskSubmission
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
+from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from ...contracts.workflow_checkpoint import (
     WorkflowCheckpointBindingStorePort,
     WorkflowCheckpointReuseDecision,
@@ -63,6 +47,14 @@ from ...contracts.workflow_execution import (
     WorkflowNodeSubmissionFactoryPort,
     WorkflowWaitResolverPort,
 )
+
+
+from .workflow_recovery import WorkflowBranchRecoveryMixin
+
+from .workflow_status import _compensation_required, _workflow_status
+
+
+from .workflow_checkpoint_binding import WorkflowCheckpointMixin
 
 
 class InMemoryWorkflowNodeExecutionStore:
@@ -369,7 +361,9 @@ class TemplateWorkflowSubmissionFactory:
         )
 
 
-class LocalWorkflowRunner:
+class LocalWorkflowRunner(
+    WorkflowCheckpointMixin,
+WorkflowBranchRecoveryMixin):
     """Advance a Plan DAG one reconciliation and dispatch cycle at a time."""
 
     def __init__(
@@ -603,222 +597,9 @@ class LocalWorkflowRunner:
             late_results=late_results,
         )
 
-    def _reconcile_execution(
-        self,
-        control: PlanControl,
-        node: PlanNode,
-        execution: WorkflowNodeExecution,
-        inputs: Mapping[str, object],
-    ) -> WorkflowNodeExecution:
-        state = self.runtime.inspect(execution.runtime_task_id)
-        status = RuntimeTaskStatus(state.status)
-        if execution.metadata.get("late_result_recorded") is True:
-            return replace(
-                execution,
-                metadata={
-                    **dict(execution.metadata),
-                    "attempts": state.attempts,
-                    "last_runtime_status": status.value,
-                },
-            )
-        wait_id = ""
-        approval_case_id = ""
-        if self.wait_resolver is not None:
-            wait_id, approval_case_id = self.wait_resolver.resolve(
-                task_id=execution.runtime_task_id,
-                state=state,
-            )
-        execution_status = _workflow_status(status)
-        checkpoint_id = execution.checkpoint_id
-        result = ""
-        if status is RuntimeTaskStatus.COMPLETED:
-            result = state.result.summary if state.result is not None else ""
-            binding = self._ensure_checkpoint_binding(
-                control, node, execution, state, inputs, result)
-            checkpoint_id = binding.checkpoint_id
-            execution_status = WorkflowNodeExecutionStatus.COMPLETED
-        updated = replace(
-            execution,
-            status=execution_status,
-            wait_id=wait_id,
-            approval_case_id=approval_case_id,
-            checkpoint_id=checkpoint_id,
-            updated_at=time.time(),
-            metadata={
-                **dict(execution.metadata),
-                "attempts": state.attempts,
-                "last_runtime_status": status.value,
-            },
-        )
-        previous_status = str(
-            execution.metadata.get("last_runtime_status") or "")
-        if (
-            execution_status is WorkflowNodeExecutionStatus.WAITING
-            and previous_status != RuntimeTaskStatus.WAITING.value
-        ):
-            self._counter(
-                "krelcode.workflow.waiting_transitions",
-                role=node.role.value,
-                status=execution_status.value,
-            )
-        if (
-            status is RuntimeTaskStatus.INTERRUPTED
-            and updated.metadata.get("recovery_failure_recorded") is not True
-        ):
-            self._counter(
-                "krelcode.workflow.recovery_failures",
-                role=node.role.value,
-                status="interrupted",
-            )
-            updated = replace(
-                updated,
-                metadata={
-                    **dict(updated.metadata),
-                    "recovery_failure_recorded": True,
-                },
-            )
-        if (
-            status in {
-                RuntimeTaskStatus.COMPLETED,
-                RuntimeTaskStatus.FAILED,
-                RuntimeTaskStatus.CANCELLED,
-                RuntimeTaskStatus.TIMED_OUT,
-            }
-            and WorkflowNodeExecutionStatus(execution.status)
-            is not WorkflowNodeExecutionStatus.COMPLETED
-            and updated.metadata.get("duration_recorded") is not True
-        ):
-            started = state.started_at or execution.submitted_at
-            if started > 0:
-                self._histogram(
-                    "krelcode.workflow.node_duration",
-                    max(0.0, time.time() - started) * 1000.0,
-                    role=node.role.value,
-                    status=WorkflowNodeExecutionStatus(
-                        updated.status).value,
-                )
-            updated = replace(
-                updated,
-                metadata={
-                    **dict(updated.metadata),
-                    "duration_recorded": True,
-                },
-            )
-        return updated
 
-    def _ensure_checkpoint_binding(
-        self,
-        control: PlanControl,
-        node: PlanNode,
-        execution: WorkflowNodeExecution,
-        state: RuntimeTaskState,
-        inputs: Mapping[str, object],
-        result: str,
-    ) -> WorkflowNodeCheckpointBinding:
-        existing = self.binding_store.for_node(
-            self.run_id,
-            node.id,
-            control.revision.revision_id,
-        )
-        if (
-            existing is not None
-            and existing.plan_revision_id == control.revision.revision_id
-            and existing.runtime_task_id == state.task_id
-        ):
-            return existing
-        checkpoint = state.checkpoint
-        if checkpoint is None:
-            checkpoint = self.runtime.request_checkpoint(
-                state.task_id,
-                CheckpointTrigger.SIDE_EFFECT_AFTER,
-                reason="workflow node completed",
-                metadata={
-                    "workflow_run_id": self.run_id,
-                    "workflow_node_id": node.id,
-                },
-            )
-        if checkpoint is None:
-            checkpoint = self._fallback_checkpoint(state, node, result)
-            state = self.runtime.record_checkpoint(state.task_id, checkpoint)
-            checkpoint = state.checkpoint or checkpoint
-        outputs = self.output_projector.project(
-            node=node, state=state, result=result)
-        binding = bind_plan_node_checkpoint(
-            task_id=self.run_id,
-            runtime_task_id=state.task_id,
-            plan_id=self._plan_id(control),
-            plan_revision_id=control.revision.revision_id,
-            node=node,
-            checkpoint=checkpoint,
-            inputs=inputs,
-            outputs=outputs,
-            metadata={
-                "workflow_run_id": self.run_id,
-                "workflow_node_id": node.id,
-            },
-        )
-        return self.binding_store.bind(binding, checkpoint)
 
-    def _fallback_checkpoint(
-        self,
-        state: RuntimeTaskState,
-        node: PlanNode,
-        result: str,
-    ) -> RuntimeCheckpointRef:
-        pending = tuple(
-            item.effect_id for item in state.side_effects
-            if SideEffectStatus(item.status) in {
-                SideEffectStatus.PENDING,
-                SideEffectStatus.UNKNOWN,
-                SideEffectStatus.COMPENSATION_FAILED,
-            }
-        )
-        return RuntimeCheckpointRef(
-            checkpoint_id=(
-                f"workflow-node-{state.task_id}-{state.sequence}"),
-            kind="workflow_node",
-            session_id="",
-            turn_id=state.turn_id,
-            task_id=state.task_id,
-            digest=hashlib.sha256(
-                result.encode("utf-8")).hexdigest(),
-            safe_to_resume=not pending,
-            state_snapshot_id=self.runtime.state_ref(state.task_id).state_id,
-            pending_side_effects=pending,
-            created_at=time.time(),
-            metadata={"workflow_node_id": node.id},
-        )
 
-    def _checkpoint_decision(
-        self,
-        control: PlanControl,
-        node: PlanNode,
-        inputs: Mapping[str, object],
-    ) -> WorkflowCheckpointReuseDecision:
-        binding = self.binding_store.for_node(
-            self.run_id,
-            node.id,
-            control.revision.revision_id,
-        )
-        checkpoint: RuntimeCheckpointRef | None = None
-        side_effects: tuple[TaskSideEffectRecord, ...] = ()
-        if binding is not None and binding.runtime_task_id:
-            try:
-                state = self.runtime.inspect(binding.runtime_task_id)
-            except KeyError:
-                state = None
-            if state is not None:
-                checkpoint = state.checkpoint
-                side_effects = state.side_effects
-        return evaluate_workflow_checkpoint_reuse(
-            node_id=node.id,
-            binding=binding,
-            checkpoint=checkpoint,
-            plan_id=self._plan_id(control),
-            plan_revision_id=control.revision.revision_id,
-            inputs=inputs,
-            side_effects=side_effects,
-        )
 
     def _bind_submission(
         self,
@@ -875,225 +656,8 @@ class LocalWorkflowRunner:
             control.metadata.get("plan_id")
             or control.revision.revision_id).strip()
 
-    async def _cancel_branch(
-        self,
-        control: PlanControl,
-        join_node_id: str,
-        branch_node_id: str,
-        execution: WorkflowNodeExecution | None,
-        nodes: dict[str, PlanNode],
-    ) -> WorkflowBranchCancellation:
-        now = time.time()
-        if execution is None or not execution.runtime_task_id:
-            branch = nodes[branch_node_id]
-            nodes[branch_node_id] = replace(
-                branch,
-                status=PlanNodeStatus.CANCELLED,
-                completed_at=now,
-                cancel_reason="not selected by any-success join",
-            )
-            return WorkflowBranchCancellation(
-                run_id=self.run_id,
-                join_node_id=join_node_id,
-                branch_node_id=branch_node_id,
-                status=WorkflowBranchCancellationStatus.NOT_STARTED,
-                reason="branch had not started",
-            )
-        try:
-            state = self.runtime.inspect(execution.runtime_task_id)
-        except KeyError:
-            return WorkflowBranchCancellation(
-                run_id=self.run_id,
-                join_node_id=join_node_id,
-                branch_node_id=branch_node_id,
-                status=WorkflowBranchCancellationStatus.FAILED,
-                runtime_task_id=execution.runtime_task_id,
-                reason="runtime task state is unavailable",
-                compensation_required=True,
-            )
-        if RuntimeTaskStatus(state.status).terminal:
-            result = WorkflowBranchCancellation(
-                run_id=self.run_id,
-                join_node_id=join_node_id,
-                branch_node_id=branch_node_id,
-                status=WorkflowBranchCancellationStatus.ALREADY_TERMINAL,
-                runtime_task_id=state.task_id,
-                reason=f"branch already {state.status.value}",
-                side_effect_ids=tuple(
-                    item.effect_id for item in state.side_effects),
-                compensation_required=_compensation_required(state),
-            )
-            self.execution_store.put(replace(
-                execution,
-                status=_workflow_status(RuntimeTaskStatus(state.status)),
-                updated_at=time.time(),
-                metadata={
-                    **dict(execution.metadata),
-                    "last_cancellation": result.to_dict(),
-                },
-            ))
-            return result
-        cancelled = await self.runtime.cancel(state.task_id)
-        state = self.runtime.inspect(state.task_id)
-        if cancelled and state.status is RuntimeTaskStatus.CANCELLED:
-            branch = nodes[branch_node_id]
-            nodes[branch_node_id] = replace(
-                branch,
-                status=PlanNodeStatus.CANCELLED,
-                completed_at=state.updated_at or now,
-                cancel_reason="not selected by any-success join",
-            )
-            result = WorkflowBranchCancellation(
-                run_id=self.run_id,
-                join_node_id=join_node_id,
-                branch_node_id=branch_node_id,
-                status=WorkflowBranchCancellationStatus.CANCELLED,
-                runtime_task_id=state.task_id,
-                resolved_at=state.updated_at or now,
-                reason="branch cancellation confirmed",
-                side_effect_ids=tuple(
-                    item.effect_id for item in state.side_effects),
-                compensation_required=_compensation_required(state),
-            )
-            self.execution_store.put(replace(
-                execution,
-                status=WorkflowNodeExecutionStatus.CANCELLED,
-                updated_at=now,
-                metadata={
-                    **dict(execution.metadata),
-                    "last_cancellation": result.to_dict(),
-                },
-            ))
-            return result
-        branch = nodes[branch_node_id]
-        nodes[branch_node_id] = replace(
-            branch,
-            status=PlanNodeStatus.BLOCKED,
-            cancel_reason="any-success branch cancellation failed",
-        )
-        result = WorkflowBranchCancellation(
-            run_id=self.run_id,
-            join_node_id=join_node_id,
-            branch_node_id=branch_node_id,
-            status=WorkflowBranchCancellationStatus.FAILED,
-            runtime_task_id=state.task_id,
-            resolved_at=now,
-            reason=f"cancel returned {state.status.value}",
-            side_effect_ids=tuple(
-                item.effect_id for item in state.side_effects),
-            compensation_required=True,
-        )
-        self.execution_store.put(replace(
-            execution,
-            status=WorkflowNodeExecutionStatus.CANCELLATION_FAILED,
-            updated_at=now,
-            metadata={
-                **dict(execution.metadata),
-                "last_cancellation": result.to_dict(),
-            },
-        ))
-        return result
 
-    def _audit_cancellation(
-        self,
-        cancellation: WorkflowBranchCancellation,
-    ) -> None:
-        try:
-            self.runtime.record_event(
-                self.run_id,
-                cancellation.to_dict(),
-                event_type="workflow_branch_cancellation",
-            )
-        except (KeyError, RuntimeError):
-            pass
 
-    def _collect_late_results(
-        self,
-        nodes: dict[str, PlanNode],
-        executions: dict[str, WorkflowNodeExecution],
-    ) -> tuple[WorkflowLateResult, ...]:
-        output: list[WorkflowLateResult] = []
-        for join in nodes.values():
-            winner_value = join.metadata.get("join_winner_ids")
-            winners = (
-                tuple(str(item) for item in winner_value)
-                if isinstance(winner_value, (list, tuple)) else ()
-            )
-            if not winners:
-                continue
-            for branch_id in join.depends_on:
-                if branch_id in winners:
-                    continue
-                execution = executions.get(branch_id)
-                if (
-                    execution is None
-                    or not execution.runtime_task_id
-                    or execution.metadata.get("late_result_recorded") is True
-                ):
-                    continue
-                try:
-                    state = self.runtime.inspect(execution.runtime_task_id)
-                except KeyError:
-                    continue
-                if (
-                    state.status not in {
-                        RuntimeTaskStatus.COMPLETED,
-                        RuntimeTaskStatus.FAILED,
-                        RuntimeTaskStatus.TIMED_OUT,
-                    }
-                ):
-                    continue
-                late = WorkflowLateResult(
-                    run_id=self.run_id,
-                    join_node_id=join.id,
-                    branch_node_id=branch_id,
-                    runtime_task_id=state.task_id,
-                    runtime_status=state.status.value,
-                    observed_at=time.time(),
-                    message="late branch result archived after join decision",
-                )
-                self._counter(
-                    "krelcode.workflow.late_results",
-                    policy="any_success",
-                    outcome=state.status.value,
-                )
-                self.execution_store.put(replace(
-                    execution,
-                    status=WorkflowNodeExecutionStatus.LATE,
-                    updated_at=late.observed_at,
-                    metadata={
-                        **dict(execution.metadata),
-                        "late_result_recorded": True,
-                        "last_late_result": late.to_dict(),
-                    },
-                ))
-                executions[branch_id] = replace(
-                    execution,
-                    status=WorkflowNodeExecutionStatus.LATE,
-                    updated_at=late.observed_at,
-                    metadata={
-                        **dict(execution.metadata),
-                        "late_result_recorded": True,
-                        "last_late_result": late.to_dict(),
-                    },
-                )
-                branch = nodes.get(branch_id)
-                if branch is not None:
-                    nodes[branch_id] = replace(
-                        branch,
-                        status=PlanNodeStatus.CANCELLED,
-                        cancel_reason="late result archived after join decision",
-                    )
-                try:
-                    self.runtime.record_event(
-                        self.run_id,
-                        late.to_dict(),
-                        event_type="workflow_branch_late_result",
-                    )
-                except (KeyError, RuntimeError):
-                    pass
-                output.append(late)
-        return tuple(output)
 
     def _counter(self, name: str, **labels: str) -> None:
         if self.metric_exporter is None:
@@ -1204,54 +768,16 @@ class LocalWorkflowRunner:
             retry_count=max(0, attempts - 1),
         )
 
-    @staticmethod
-    def _with_nodes(
-        control: PlanControl,
-        nodes: Mapping[str, PlanNode],
-    ) -> PlanControl:
-        return PlanControl(
-            mode=control.mode,
-            revision=control.revision,
-            nodes=tuple(nodes[node.id] for node in control.nodes),
-            approval=control.approval,
-            revision_history=control.revision_history,
-            updated_at=time.time(),
-            metadata=control.metadata,
-        )
 
 
-def _workflow_status(
-    status: RuntimeTaskStatus,
-) -> WorkflowNodeExecutionStatus:
-    if status in {
-        RuntimeTaskStatus.WAITING,
-        RuntimeTaskStatus.WAITING_STORAGE,
-    }:
-        return WorkflowNodeExecutionStatus.WAITING
-    if status is RuntimeTaskStatus.COMPLETED:
-        return WorkflowNodeExecutionStatus.COMPLETED
-    if status is RuntimeTaskStatus.CANCELLED:
-        return WorkflowNodeExecutionStatus.CANCELLED
-    if status in {
-        RuntimeTaskStatus.FAILED,
-        RuntimeTaskStatus.TIMED_OUT,
-    }:
-        return WorkflowNodeExecutionStatus.FAILED
-    if status is RuntimeTaskStatus.INTERRUPTED:
-        return WorkflowNodeExecutionStatus.BLOCKED
-    if status is RuntimeTaskStatus.PAUSED:
-        return WorkflowNodeExecutionStatus.BLOCKED
-    return WorkflowNodeExecutionStatus.RUNNING
 
 
-def _compensation_required(state: RuntimeTaskState) -> bool:
-    return any(
-        SideEffectStatus(item.status) not in {
-            SideEffectStatus.NOT_APPLIED,
-            SideEffectStatus.COMPENSATED,
-        }
-        for item in state.side_effects
-    )
+# re-exported from .workflow_status (public surface preserved)
+from .workflow_status import (
+    _compensation_required as _compensation_required,
+    _workflow_status as _workflow_status,
+)
+
 
 
 __all__ = [

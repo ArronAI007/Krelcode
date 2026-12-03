@@ -20,7 +20,8 @@ from krelcode.agent.prompt_plan import (
     PromptPlanSnapshot,
 )
 from krelcode.agent.query import QueryEvent
-from krelcode.core.events import ContextAssembled, EventBus
+from krelcode.core.events import EventBus
+from krelcode.core.context_events import ContextAssembled
 from krelcode.core.messages import Message
 from krelcode.llm.base import (
     PreparedLLMRequest,

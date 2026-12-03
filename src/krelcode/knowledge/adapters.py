@@ -6,10 +6,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Callable, Mapping, Sequence
 
-from ..contracts.state_objects import (
-    HybridSearchPort,
-    VectorIndexPort,
-)
+from krelcode.contracts.state_ports import HybridSearchPort, VectorIndexPort
 
 
 @dataclass(frozen=True)

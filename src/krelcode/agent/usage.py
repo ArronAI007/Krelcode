@@ -12,7 +12,8 @@ import hashlib
 from typing import Callable, Dict, Optional, Protocol
 
 from ..contracts.cost_governance import CostDimensions
-from ..core.events import AgentEvent, EventBus, LLMResponseReceived, RunStarted
+from ..core.events import EventBus, LLMResponseReceived, RunStarted
+from krelcode.core.events import AgentEvent
 from .pricing import estimate_cost, match_pricing
 
 

@@ -16,7 +16,7 @@ from ...contracts.tool_execution import (
     ToolIntent,
 )
 from ...core.events import ActionInterrupted as ActionInterruptedEvent
-from ...core.events import AgentEvent
+from krelcode.core.events import AgentEvent
 
 
 class _InterruptHostPort(Protocol):

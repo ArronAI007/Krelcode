@@ -15,22 +15,9 @@ from krelcode.contracts.external_state import (
     ExternalObjectRef,
     ExternalObjectState,
 )
-from krelcode.contracts.runtime import (
-    RuntimeCheckpointRef,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
-from krelcode.contracts.task_lifecycle import (
-    SideEffectCommitPhase,
-    SideEffectCommitProtocolError,
-    SideEffectIdempotencyCapability,
-    SideEffectIdentity,
-    SideEffectStatus,
-    SideEffectSubmissionCertainty,
-    TaskSideEffectRecord,
-    advance_side_effect_commit_phase,
-    evaluate_side_effect_replay,
-)
+from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
+from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectCommitProtocolError, SideEffectIdempotencyCapability, SideEffectIdentity, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, advance_side_effect_commit_phase, evaluate_side_effect_replay
 from krelcode.contracts.tool import (
     SideEffectKind,
     ToolDescriptor,
@@ -45,7 +32,7 @@ from krelcode.runtime.execution.recovery_control import (
 from krelcode.runtime.execution.task_state_control import (
     unsafe_checkpoint_recovery,
 )
-from krelcode.runtime.execution.task_errors import (
+from krelcode.contracts.task_errors import (
     RuntimeSideEffectRecoveryRequired,
 )
 

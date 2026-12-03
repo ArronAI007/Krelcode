@@ -27,13 +27,14 @@ from krelcode.contracts.environment_models import (
 from krelcode.contracts.environment_reuse import EnvironmentReuseTicket
 from krelcode.contracts.environment_template import EnvironmentTemplateManifest
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.runtime.capacity import CapacityLimits, LocalCapacityController
 from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver
 from krelcode.runtime.environment.local import LocalEnvironmentProvisioner
 from krelcode.runtime.environment.pool import EnvironmentPool
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.task_errors import RuntimeCapacityExceeded
+from krelcode.contracts.task_errors import RuntimeCapacityExceeded
 from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
 from krelcode.storage.artifact_store import LocalArtifactStore

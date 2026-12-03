@@ -13,7 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from ..core.events import AgentEvent, RunFinished, RunStarted
+from ..core.events import RunFinished, RunStarted
+from krelcode.core.events import AgentEvent
 from ..core.git import ensure_local_exclude, git_command as _git, git_is_repo
 
 LABEL_MAX_CHARS = 60

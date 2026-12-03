@@ -5,71 +5,39 @@
 - 卡死检测、重复失败守卫与最大步数守卫
 """
 
-from __future__ import annotations
-
 import asyncio
 from dataclasses import replace
-from itertools import count
-from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Protocol, Sequence, cast
+from typing import Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, cast
 
-from krelcode.core.hooks import HookPort, HookResult
+from krelcode.core.hooks import HookPort
 from krelcode.core.interactions import UserInputPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.context_usage import ContextUsageSnapshot
-from krelcode.core.events import (
-    AgentEvent,
-    ErrorOccurred,
-    EventBus,
-    HookTriggered,
-    ModelRouteSelected,
-    QueryPhaseChanged,
-    RunStarted,
-    TaskStateChanged,
-)
+from krelcode.core.events import EventBus, QueryPhaseChanged, RunStarted, TaskStateChanged
+from krelcode.core.events import AgentEvent
 from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
-from krelcode.contracts import (
-    AcceptanceEvaluatorPort,
-    KnowledgeServicePort,
-    StorageAccessScope,
-    UsageAttribution,
-    stable_project_id,
+from krelcode.contracts import AcceptanceEvaluatorPort, KnowledgeServicePort
+from krelcode.contracts.gateway_routing_policy import RoutingTaskState
+from krelcode.contracts.evidence_lifecycle import (
+    AcceptanceEvidenceProjectionPort,
+    EvidenceLifecycleStorePort,
 )
-from krelcode.contracts.gateway import GatewayContext
-from krelcode.contracts.gateway_routing_policy import (
-    RoutingTaskState,
-    StepEvidenceSource,
-    StepRoutingOutcome,
-    StepScoreStatus,
-)
-from krelcode.contracts.evidence_lifecycle import EvidenceLifecycleStorePort
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.contracts.external_event import ExternalEventPort
-from krelcode.contracts.application import (
-    ApplicationRequest,
-    ApplicationRequestFactory,
-    TaskBudget,
-)
+from krelcode.contracts.application import ApplicationRequest, ApplicationRequestFactory
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.loop import Observation, VerificationGap, WaitCondition
 from krelcode.contracts.middleware import LoopMiddlewarePort
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
-from krelcode.contracts.acceptance import AcceptanceResult
-from krelcode.agent.context.attachments import ContextAttachment, ContextAttachmentDiff, ContextAttachmentKind
 from krelcode.agent.context.compression import ContextManager
 from krelcode.agent.context.context_assembler import ContextAssembler
-from krelcode.agent.context.workspace import WorkspaceContext
-from krelcode.agent.context.context_source import ContextAssembly, RetrievedMemoryContextSource, default_context_sources
+from krelcode.agent.context.context_source import ContextAssembly
 from krelcode.agent.turn.dependencies import AgentDependencies
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
 from krelcode.agent.turn.context_turn import ContextTurnCoordinator
-from krelcode.agent.turn.contract_gate import (
-    evaluate_contract_acceptance,
-    preflight_agent_contract,
-    validate_agent_contract_inputs,
-)
+from krelcode.agent.turn.contract_gate import preflight_agent_contract, validate_agent_contract_inputs
 from krelcode.agent.turn.direct_tool import execute_direct_tool
-from krelcode.agent.turn.limits import max_steps_reached_text
 from krelcode.agent.turn.intent import TurnIntent, infer_turn_intent
 from krelcode.agent.turn.model_turn import (
     LLMTurnResult,
@@ -83,20 +51,12 @@ from krelcode.agent.turn.capability_lock import build_task_capability_lock
 from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.planning import PlanControlPolicy
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler
-from krelcode.agent.prompt.prompt_surface import PromptSurfaceRegistry, main_prompt_surface
-from krelcode.agent.turn.reminders import (
-    ReminderCatalog,
-    ReminderSelection,
-    default_reminder_catalog,
-)
+from krelcode.agent.turn.reminders import ReminderCatalog, ReminderSelection
 from krelcode.agent.turn.tool_pool import TurnToolPool
 from krelcode.agent.context.tool_microcompact import MicrocompactReport, ToolMicrocompactor
 from krelcode.agent.turn.tool_turn import ToolBatchExecutor
 from krelcode.agent.turn.tool_interactions import request_tool_user_input
-from krelcode.agent.turn.steering_runtime import (
-    STEERING_PREFIX,
-    consume_steering_queue,
-)
+from krelcode.agent.turn.steering_runtime import consume_steering_queue
 from krelcode.agent.turn.runtime_ports import (
     CompactCheckpointStorePort,
     ContextManagerPort,
@@ -113,12 +73,18 @@ from krelcode.agent.turn.routing import (
     task_family_key,
 )
 from krelcode.agent.turn.runtime_services import MediaMemoryServicePort
+from krelcode.agent.turn.limits import max_steps_reached_text
+from krelcode.agent.turn.steering_runtime import STEERING_PREFIX  # facade re-export
+from krelcode.agent.turn.acceptance_turn import AcceptanceTurnMixin
+from krelcode.agent.turn.loop_context_actions import LoopContextActionsMixin
+from krelcode.agent.turn.loop_hooks import LoopHooksMixin
+from krelcode.agent.turn.gateway_route_turn import GatewayRouteTurnMixin
+from krelcode.agent.turn.runtime_sinks import RuntimeSinkMixin
 from krelcode.agent.turn.media_turn import ingest_user_images_for_turn
-from krelcode.agent.context.working_context import WorkingContextSnapshot, WorkingContextStore
-from krelcode.agent.context.working_context_source import WorkingContextSource
+from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.agent.turn.workflows import TaskWorkflowSelection, select_task_workflow
-from krelcode.governance.authority_lifecycle import ingest_acceptance_evidence
 from krelcode.safety.policy import ApprovalPolicy
+from krelcode.contracts.trace import TraceContext
 from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, TurnAbortSignal
 from krelcode.contracts.tool import DurableToolOperation
 from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutionResult
@@ -132,12 +98,20 @@ INTERRUPTED_NOTE = "[已被用户中止]"
 class _AsyncClosePort(Protocol):
     async def close(self) -> None: ...
 
-
 class _DerivedViewRuntimePort(Protocol):
     state_object_catalog: object | None
 
-
-class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
+class AgentLoop(
+    # Concrete turn mechanics first: the abstract host mixins below declare
+    # the same method names and must not shadow the implementations.
+    RuntimeSinkMixin,
+    GatewayRouteTurnMixin,
+    AcceptanceTurnMixin,
+    LoopHooksMixin,
+    LoopContextActionsMixin,
+    MiddlewareHostMixin,
+    RuntimeStateHost,
+):
     """Turn orchestration facade.
 
     Model streaming, context assembly and tool batch execution live in
@@ -189,6 +163,9 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         middleware_pipeline: Optional[LoopMiddlewarePort] = None,
         verification_ports: Optional[Mapping[VerificationLevel | str, VerifierPort]] = None,
         evidence_lifecycle_store: Optional[EvidenceLifecycleStorePort] = None,
+        acceptance_evidence_projection: Optional[
+            AcceptanceEvidenceProjectionPort
+        ] = None,
     ) -> None:
         if external_events is not None:
             tool_context = replace(
@@ -238,6 +215,10 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.middleware_pipeline: LoopMiddlewarePort = middleware_pipeline or LoopMiddlewarePipeline()
         self.verification_ports = dict(verification_ports or {})
         self.evidence_lifecycle_store = evidence_lifecycle_store
+        self.observability_trace_context: Optional[TraceContext] = None
+        self.pending_trace_links: tuple[dict[str, object], ...] = ()
+        self.acceptance_evidence_projection = (
+            acceptance_evidence_projection)
         self.routing_tracker = HarnessRoutingTracker()
         self._routing_state_sink: Optional[
             Callable[[RoutingTaskState], Awaitable[None]]
@@ -323,8 +304,25 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             self.services.context.manager.rebuild_state(self.history)
         self.context_coordinator.sync_mode_permission_contract()
 
+    def append_pending_trace_link(
+        self,
+        link: Mapping[str, object],
+    ) -> None:
+        """Queue one trace link to be attached to the next turn start."""
+        record = dict(link)
+        if record in self.pending_trace_links:
+            return
+        self.pending_trace_links = (*self.pending_trace_links, record)
+
+    def set_observability_trace_context(
+        self,
+        trace: TraceContext | None,
+    ) -> None:
+        """Bind the process-wide observability trace to this turn engine."""
+        self.observability_trace_context = trace
+
     async def _emit(self, event: AgentEvent) -> None:
-        trace = getattr(self, "observability_trace_context", None)
+        trace = self.observability_trace_context
         if trace is not None and not event.trace_id:
             event = replace(
                 event,
@@ -338,145 +336,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         if self._routing_state_key() != previous_state:
             await self._notify_routing_state_changed()
 
-    def _routing_state_key(self) -> tuple[object, ...]:
-        state = self.routing_tracker.state()
-        pin = state.turn_model_pin
-        return (
-            state.cache_epoch,
-            state.cache_epoch_reason,
-            state.task_family,
-            pin.route_decision_id if pin is not None else "",
-            pin.model_alias if pin is not None else "",
-        )
-
-    def _record_step_routing_outcome(
-        self,
-        outcome: StepRoutingOutcome,
-    ) -> None:
-        record = getattr(
-            self.dependencies.llm, "record_step_outcome", None)
-        if callable(record):
-            record(outcome)
-
-    async def _notify_routing_state_changed(self) -> None:
-        if self._routing_state_sink is None:
-            return
-        await self._routing_state_sink(self.routing_tracker.state())
-
-    def set_routing_state_sink(
-        self,
-        sink: Optional[
-            Callable[[RoutingTaskState], Awaitable[None]]
-        ],
-    ) -> None:
-        self._routing_state_sink = sink
-
-    def set_model_phase_recorder(
-        self,
-        recorder: Optional[
-            Callable[[ModelPhaseRecord], Awaitable[None]]
-        ],
-    ) -> None:
-        self._model_phase_recorder = recorder
-
-    async def record_model_phase(
-        self,
-        record: ModelPhaseRecord,
-    ) -> None:
-        if self._model_phase_recorder is not None:
-            await self._model_phase_recorder(record)
-
-    def set_durable_operation_recorder(
-        self,
-        recorder: Optional[
-            Callable[
-                [ToolCall, DurableToolOperation],
-                Awaitable[None],
-            ]
-        ],
-    ) -> None:
-        self._durable_operation_recorder = recorder
-
-    async def _record_durable_tool_operation(
-        self,
-        tool_call: ToolCall,
-        operation: DurableToolOperation,
-    ) -> None:
-        if self._durable_operation_recorder is not None:
-            await self._durable_operation_recorder(tool_call, operation)
-
-    def set_tool_invocation_result_recorder(
-        self,
-        recorder: Optional[
-            Callable[
-                [ToolCall, ToolExecutionResult],
-                Awaitable[None],
-            ]
-        ],
-    ) -> None:
-        self._tool_invocation_result_recorder = recorder
-
-    async def _record_tool_invocation_result(
-        self,
-        tool_call: ToolCall,
-        result: ToolExecutionResult,
-    ) -> None:
-        if self._tool_invocation_result_recorder is not None:
-            await self._tool_invocation_result_recorder(tool_call, result)
-
-    def set_pending_tool_dispatch_loader(
-        self,
-        loader: Optional[
-            Callable[[int], Awaitable[ModelToolDispatch | None]]
-        ],
-    ) -> None:
-        self._pending_tool_dispatch_loader = loader
-
-    async def load_pending_tool_dispatch(
-        self,
-        step: int,
-    ) -> ModelToolDispatch | None:
-        if self._pending_tool_dispatch_loader is None:
-            return None
-        return await self._pending_tool_dispatch_loader(step)
-
-    def restore_model_routing_state(
-        self,
-        state: RoutingTaskState | Mapping[str, object],
-    ) -> None:
-        resolved = (
-            state if isinstance(state, RoutingTaskState)
-            else RoutingTaskState.from_mapping(state)
-        )
-        self.routing_tracker.restore(resolved)
-        restore = getattr(
-            self.dependencies.llm, "restore_turn_model_pin", None)
-        if callable(restore) and resolved.turn_model_pin is not None:
-            restore(resolved.turn_model_pin)
-
-    def mark_model_routing_cache_epoch(self, reason: str) -> None:
-        self.routing_tracker.advance_cache_epoch(reason)
-
-    def record_user_routing_feedback(
-        self,
-        accepted: bool,
-        *,
-        comment: str = "",
-    ) -> StepRoutingOutcome | None:
-        step = self.routing_tracker.current_step
-        if step is None or not self.routing_tracker.task_id:
-            return None
-        step.status = (
-            StepScoreStatus.ACCEPTED
-            if accepted else StepScoreStatus.REJECTED
-        )
-        step.evidence_source = StepEvidenceSource.USER_FEEDBACK
-        step.metadata["feedback_comment"] = str(comment or "")[:500]
-        outcome = self.routing_tracker.current_outcome()
-        if outcome is None:
-            return None
-        self._record_step_routing_outcome(outcome)
-        return outcome
     def reset(self) -> None:
         """Clear history while preserving the system prompt."""
         self.history = (
@@ -490,57 +349,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self.last_reminder_selection = None
         self.context_coordinator.reset()
         self.services.context.working_context.clear()
-    def rebuild_working_context(self) -> WorkingContextSnapshot:
-        """Rebuild session-scoped working facts after resume/fork/rewind."""
-        snapshot = self.services.context.working_context.rebuild_from_history(
-            self.history)
-        if self.services.context.manager is not None:
-            self.services.context.manager.rebuild_state(self.history)
-        return snapshot
-    async def refresh_workspace_context(self) -> WorkspaceContext:
-        return await self.context_coordinator.refresh_workspace_context()
-    def sync_context_attachments(
-        self,
-        *,
-        include_environment: bool = True,
-        include_catalogs: bool = True,
-        include_mcp: bool = True,
-        include_contract: bool = True,
-        include_reminders: bool = True,
-    ) -> ContextAttachmentDiff:
-        return self.context_coordinator.sync_context_attachments(
-            include_environment=include_environment,
-            include_catalogs=include_catalogs,
-            include_mcp=include_mcp,
-            include_contract=include_contract,
-            include_reminders=include_reminders,
-        )
-    def _sync_mode_permission_contract(self) -> None:
-        self.context_coordinator.sync_mode_permission_contract()
-    def _sync_catalog_attachment(
-        self,
-        kind: ContextAttachmentKind,
-        manager: object | None,
-        builder: Callable[
-            [object, Optional[ContextAttachment]], Optional[ContextAttachment]
-        ],
-    ) -> None:
-        self.context_coordinator._sync_catalog_attachment(kind, manager, builder)
-
-    def add_runtime_context(self, contents: Iterable[str], source: str = "hook") -> int:
-        """注入不写入历史快照的运行时上下文（SessionStart/Compact Hook）。"""
-        added = 0
-        current_chars = sum(len(item) for item in self.runtime_context)
-        for content in contents:
-            text = str(content).strip()
-            if not text or current_chars >= 16_000:
-                continue
-            remaining = 16_000 - current_chars
-            clipped = text[:remaining]
-            self.runtime_context.append(clipped)
-            current_chars += len(clipped)
-            added += 1
-        return added
 
     # -- 对外主入口 -----------------------------------------------------------
 
@@ -711,8 +519,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
                 }
                 if self._turn_workflow is not None else {}
             ),
-            trace_links=tuple(
-                getattr(self, "pending_trace_links", ()) or ()),
+            trace_links=tuple(self.pending_trace_links),
         ))
         self.pending_trace_links = ()
         await self._emit(TaskStateChanged(
@@ -830,90 +637,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         return await request_tool_user_input(
             self, self.dependencies, prompt, options, allow_free_text)
 
-    async def _evaluate_acceptance(
-        self,
-        text: str,
-    ) -> Optional[AcceptanceResult]:
-        grant = self.tool_context.runtime.capability_grant
-        principal = self.tool_context.principal
-        enterprise_policy = getattr(self, "enterprise_policy", None)
-        attribution = self.usage_attribution()
-        artifact_scope = StorageAccessScope(
-            tenant_id=attribution.tenant_id,
-            principal_id=attribution.principal_id,
-            project_id=attribution.project_id,
-            workspace_id=attribution.workspace_id,
-            agent_id=attribution.agent_id,
-            session_id=str(self.tool_context.runtime.session_id or ""),
-            task_id=attribution.task_id,
-            execution_id=str(self.tool_context.runtime.turn_id or ""),
-            strict=bool(getattr(enterprise_policy, "enabled", False)),
-        )
-        result = await evaluate_contract_acceptance(
-            contract=self.agent_contract,
-            request=self.application_request,
-            evaluator=self.acceptance_evaluator,
-            final_response=text,
-            history=self.history,
-            workspace_root=self.tool_context.workspace_root,
-            artifact_store=self.services.core.artifact_store,
-            emit=self._emit,
-            turn_id=self._current_turn_id,
-            verification_ports=self.verification_ports,
-            plan_control=self._turn_tool_context.plan_control,
-            artifact_scope=artifact_scope,
-        )
-        if result is not None and self.evidence_lifecycle_store is not None:
-            ingest_acceptance_evidence(
-                self.evidence_lifecycle_store,
-                task_id=(
-                    attribution.task_id
-                    or self.current_runtime_execution_id
-                    or self.current_task_id
-                ),
-                result=result,
-            )
-        return result
-
-    def usage_attribution(self) -> UsageAttribution:
-        grant = self.tool_context.runtime.capability_grant
-        metadata = getattr(grant, "metadata", {})
-        principal = self.tool_context.principal
-        workflow = self.current_task_workflow()
-        return UsageAttribution(
-            principal_id=str(
-                getattr(principal, "subject", "") or
-                getattr(principal, "principal_id", "") or
-                "local"
-            ),
-            tenant_id=str(getattr(grant, "tenant_id", "") or ""),
-            organization_id=str(
-                getattr(principal, "organization_id", "")
-                or (
-                    metadata.get("organization_id", "")
-                    if isinstance(metadata, Mapping) else ""
-                )
-            ),
-            project_id=stable_project_id(
-                self.tool_context.workspace_root,
-                str(metadata.get("project_id", ""))
-                if isinstance(metadata, Mapping) else "",
-            ),
-            workspace_id=str(self.tool_context.runtime.workspace_id or ""),
-            agent_id=str(
-                metadata.get("agent_id", "")
-                if isinstance(metadata, Mapping) else ""
-            ),
-            workload_id=str(
-                metadata.get("workload_id", "")
-                if isinstance(metadata, Mapping) else ""
-            ),
-            task_id=str(getattr(grant, "task_id", "") or ""),
-            task_type=(
-                workflow.task_type.value if workflow is not None else ""
-            ),
-        )
-
     def _select_turn_reminders(self) -> ReminderSelection:
         return self.context_coordinator.select_turn_reminders()
 
@@ -1026,102 +749,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             await self._flush_routing_persistence()
         return result
 
-    def _observe_gateway_model_route(self, route: object) -> None:
-        if not hasattr(route, "to_dict"):
-            return
-        route_mapping = cast(Mapping[str, object], route.to_dict())
-        step_id = str(route_mapping.get("step_id") or "")
-        decision_id = str(
-            route_mapping.get("route_decision_id") or "")
-        route_key = f"{step_id}\0{decision_id}"
-        if route_key == self._last_gateway_route_decision_id:
-            return
-        self._last_gateway_route_decision_id = route_key
-        selected = ModelRouteSelected(model_route=route_mapping)
-        for outcome in self.routing_tracker.observe(selected):
-            self._record_step_routing_outcome(outcome)
-
-    def _handle_gateway_model_route(self, route: object) -> None:
-        self._observe_gateway_model_route(route)
-        try:
-            task = asyncio.create_task(
-                self._notify_routing_state_changed())
-        except RuntimeError:
-            return
-        self._routing_persist_scheduled = True
-        self._routing_persistence_tasks.add(task)
-        task.add_done_callback(
-            self._routing_persistence_tasks.discard)
-
-    async def _flush_routing_persistence(self) -> None:
-        if self._routing_persistence_tasks:
-            pending = tuple(self._routing_persistence_tasks)
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-        if self._routing_persist_scheduled:
-            self._routing_persist_scheduled = False
-            return
-        await self._notify_routing_state_changed()
-
-    def _apply_model_routing_context(self, step: int) -> None:
-        set_context = getattr(self.dependencies.llm, "set_context", None)
-        if not callable(set_context):
-            return
-        set_route_callback = getattr(
-            self.dependencies.llm,
-            "set_model_route_callback",
-            None,
-        )
-        if callable(set_route_callback):
-            set_route_callback(self._handle_gateway_model_route)
-        attribution = self.usage_attribution()
-        existing = getattr(self.dependencies.llm, "context", None)
-        metadata = (
-            dict(existing.metadata)
-            if isinstance(existing, GatewayContext) else {}
-        )
-        signals = self.routing_tracker.signals(step)
-        step_id = signals.step_id
-        call_id = self.current_call_id or f"{self._current_turn_id}:{step_id}"
-        metadata.update({
-            "step_routing_signals": signals.to_dict(),
-            "step_id": step_id,
-            "call_id": call_id,
-            "context_cache_epoch": self.routing_tracker.cache_epoch,
-            "routing_task_family": self.routing_tracker.task_family,
-        })
-        trace = getattr(self, "observability_trace_context", None)
-        set_context(GatewayContext(
-            request_id=f"{self._current_turn_id}:{step_id}",
-            tenant_id=attribution.tenant_id or "local",
-            principal_id=attribution.principal_id or "local",
-            budget=(
-                existing.budget
-                if isinstance(existing, GatewayContext) else (
-                    self.application_request.budget
-                    if self.application_request is not None else None
-                )
-            ) or TaskBudget(),
-            metadata=metadata,
-            session_id=str(
-                self._turn_tool_context.runtime.session_id or ""),
-            turn_id=self._current_turn_id,
-            step_id=step_id,
-            task_id=attribution.task_id,
-            execution_id=attribution.runtime_execution_id,
-            workspace_id=attribution.workspace_id,
-            agent_id=attribution.agent_id,
-            project_id=attribution.project_id,
-            trace_id=str(getattr(trace, "trace_id", "") or ""),
-            traceparent=str(getattr(trace, "traceparent", "") or ""),
-            trace_state=dict(
-                getattr(trace, "trace_state", {}) or {}),
-            verified_principal=(
-                existing.verified_principal
-                if isinstance(existing, GatewayContext) else None
-            ),
-        ))
-
     def _current_tool_pool(self) -> TurnToolPool:
         if self._active_tool_pool is None:
             self._active_tool_pool = TurnToolPool(
@@ -1172,61 +799,6 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         self, tool_call: ToolCall,
     ) -> ToolExecutionResult:
         return await self.tool_executor.execute_one(tool_call)
-
-    async def run_lifecycle_hook(
-        self, trigger: str, variables: dict[str, str],
-    ) -> HookResult:
-        """执行生命周期 Hook，并统一注入运行时上下文与审计事件。"""
-        if self.services.core.hook_port is None:
-            return HookResult()
-        resolved = dict(variables)
-        resolved.setdefault("workspace", str(self.services.core.tool_context.workspace_root))
-        try:
-            result = await self.services.core.hook_port.run_lifecycle(trigger, resolved)
-        except Exception as exc:
-            await self._emit(ErrorOccurred(
-                f"{type(exc).__name__}: {exc}", f"hook.{trigger}"))
-            return HookResult()
-        if result.context:
-            self.add_runtime_context(result.context, source=trigger)
-        if result.matched:
-            await self._emit(HookTriggered(
-                trigger, True, result.blocked, "", result.reason,
-                result.system_message))
-        return result
-
-    async def _before_tool_hook(self, tool_call: ToolCall) -> HookResult:
-        if self.services.core.hook_port is None:
-            return HookResult()
-        try:
-            result = await self.services.core.hook_port.before_tool(tool_call)
-        except Exception as exc:
-            await self._emit(ErrorOccurred(
-                f"{type(exc).__name__}: {exc}", "hook.pre_tool_use"))
-            return HookResult()
-        if result.matched:
-            await self._emit(HookTriggered(
-                "pre_tool_use", True, result.blocked, tool_call.name,
-                result.reason, result.system_message))
-        return result
-
-    async def _after_tool_hook(
-        self, tool_call: ToolCall, result: ToolResult,
-    ) -> HookResult:
-        if self.services.core.hook_port is None:
-            return HookResult()
-        try:
-            hook_result = await self.services.core.hook_port.after_tool(
-                tool_call, result.content, result.is_error)
-        except Exception as exc:
-            await self._emit(ErrorOccurred(
-                f"{type(exc).__name__}: {exc}", "hook.post_tool_use"))
-            return HookResult()
-        if hook_result.matched:
-            await self._emit(HookTriggered(
-                "post_tool_use", True, hook_result.blocked, tool_call.name,
-                hook_result.reason, hook_result.system_message))
-        return hook_result
 
     def set_llm(self, llm: LLMProvider) -> None:
         """Replace the provider through an explicit runtime-owned mutation."""

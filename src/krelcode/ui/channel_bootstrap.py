@@ -20,7 +20,7 @@ from ..contracts.channel import (
     ChannelPolicy,
     ChannelThreadRef,
 )
-from ..contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from ..core.redact import SecretRedactor
 
 

@@ -22,14 +22,8 @@ from krelcode.contracts.runtime import (
     RuntimeTaskState,
     RuntimeTaskStatus,
 )
-from krelcode.core.events import (
-    AcceptanceEvaluated,
-    ContextCompressed,
-    ModelRouteSelected,
-    RunStarted,
-    StepStarted,
-    ToolCallCompleted,
-)
+from krelcode.core.events import AcceptanceEvaluated, ModelRouteSelected, RunStarted, StepStarted, ToolCallCompleted
+from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import ToolCall
 from krelcode.core.events import EventBus
 from krelcode.gateway.model_routing import (

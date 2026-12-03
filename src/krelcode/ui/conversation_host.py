@@ -17,7 +17,8 @@ from typing import Awaitable, Callable, Optional, Protocol, Sequence, cast
 
 from ..agent.turn.runtime import AgentRuntime
 from ..agent.turn.loop import AgentLoop
-from ..core.events import AgentEvent, ShellJobFinished
+from ..core.events import ShellJobFinished
+from krelcode.core.events import AgentEvent
 from ..core.messages import ImageRef
 from ..core.redact import SecretRedactor
 from ..contracts.application import ApplicationRequestFactory

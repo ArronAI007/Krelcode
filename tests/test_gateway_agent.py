@@ -14,19 +14,9 @@ from krelcode.contracts.gateway import (
 )
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.release_rollback import RollbackTaskMode
-from krelcode.contracts.runtime import (
-    HarnessReleaseIdentity,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskHandle,
-    RuntimeTaskRuntimePort,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
-from krelcode.contracts.task_lifecycle import (
-    SideEffectStatus,
-    TaskSideEffectRecord,
-)
+from krelcode.contracts.runtime import HarnessReleaseIdentity, RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
+from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from krelcode.gateway.agent import AgentGateway, AgentRoute, AgentRouteHealth
 from krelcode.gateway.audit import InMemoryGatewayAudit
 from krelcode.gateway.quota import InMemoryTenantQuota

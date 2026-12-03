@@ -44,11 +44,8 @@ from krelcode.safety.egress import LocalEgressProxyBroker
 from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.browser.tools import BrowserOpenTool
 from krelcode.contracts.tool import RuntimeSnapshot, ToolContext
-from krelcode.contracts.runtime import (
-    RuntimeSandboxBinding,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
+from krelcode.contracts.runtime import RuntimeSandboxBinding, RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.runtime.execution import LocalTaskRuntime
 

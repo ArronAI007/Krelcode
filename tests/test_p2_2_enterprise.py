@@ -22,7 +22,8 @@ from krelcode.app import (
     resolve_permission_mode,
 )
 from krelcode.config import load_config_layers, load_managed_config
-from krelcode.core.events import EventBus, MemoryGovernanceChanged, RunStarted
+from krelcode.core.events import EventBus, RunStarted
+from krelcode.core.context_events import MemoryGovernanceChanged
 from krelcode.core.messages import ToolCall
 from krelcode.enterprise.audit import (
     AuditConfig,

@@ -9,77 +9,28 @@ JSONL 格式，两类记录：
 文件：<workspace>/.krelcode/sessions/YYYYmmdd-HHMMSS-<pid>.jsonl
 """
 
-from __future__ import annotations
 
-import json
-import os
-import time
-import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from ..core.events import (
-    ActionInterrupted,
-    ActionStateChanged,
-    AcceptanceEvaluated,
-    BudgetThresholdReached,
-    BudgetUpdated,
-    AgentEvent,
-    ApprovalRequested,
-    ApprovalResolved,
-    ArtifactLifecycleChanged,
-    CompactCheckpointCreated,
-    CompactionRehydrated,
-    CompactionValidated,
-    ContextAssembled,
-    ContextManifestCreated,
-    ContextCheckpointCreated,
-    ContextCompressed,
-    ContextDropped,
-    ContextMicrocompacted,
-    DirectiveApplied,
-    ErrorClassified,
-    EventBus,
-    HookTriggered,
-    InterruptAcknowledged,
-    InterruptRequested,
-    KnowledgeLoaded,
-    LoopPhaseChanged,
-    MiddlewareEvaluated,
-    MemoryCandidateObserved,
-    MemoryGovernanceChanged,
-    MemoryLoaded,
-    MemoryWritten,
-    ObservationRecorded,
-    PlanUpdated,
-    ProgressUpdated,
-    PermissionDenied,
-    RecoveryDecided,
-    RunCancelled,
-    RunFinished,
-    RunFailed,
-    RunStarted,
-    SecurityDecisionRecorded,
-    SideEffectConfirmationRequired,
-    ShellJobFinished,
-    ShellJobStarted,
-    SubagentFeedUpdated,
-    SubagentFinished,
-    SubagentSpawned,
-    SubagentStateChanged,
-    TaskStateChanged,
-    ToolCallCompleted,
-    ToolCallStarted,
-    UserInputRequested,
-    UserInputResolved,
-    UserSteered,
-    UsageUpdated,
-)
+from ..core.events import ActionInterrupted, ActionStateChanged, AcceptanceEvaluated, BudgetThresholdReached, BudgetUpdated, ApprovalRequested, ApprovalResolved, ArtifactLifecycleChanged, DirectiveApplied, ErrorClassified, EventBus, HookTriggered, InterruptAcknowledged, InterruptRequested, LoopPhaseChanged, MiddlewareEvaluated, ObservationRecorded, PlanUpdated, ProgressUpdated, PermissionDenied, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobStarted, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, TaskStateChanged, ToolCallCompleted, ToolCallStarted, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
-from ..core.codec import history_to_dicts, history_from_dicts
+from ..core.codec import history_to_dicts
 from ..storage.event_log import LocalEventLog
 
+
+
+# re-exported from .session_files (public surface preserved)
+from .session_files import (
+    _now as _now,
+    latest_session as latest_session,
+    load_history as load_history,
+    load_latest_context_checkpoint_id as load_latest_context_checkpoint_id,
+    new_session_path as new_session_path,
+)
 
 class SessionRecorder:
     def __init__(
@@ -733,73 +684,13 @@ class SessionRecorder:
             pass  # 持久化失败不阻断对话
 
 
-def _now() -> float:
-    return time.time()
 
 
-def new_session_path(sessions_dir: Path) -> Path:
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    suffix = uuid.uuid4().hex[:6]
-    return sessions_dir / f"{stamp}-{os.getpid()}-{suffix}.jsonl"
 
 
-def latest_session(sessions_dir: Path) -> Optional[Path]:
-    files = sorted(sessions_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
-    return files[-1] if files else None
 
 
-def load_history(path: Path) -> List[Message]:
-    """从会话文件恢复历史：取最后一条 history 快照。"""
-    if Path(path).suffix.lower() == ".json":
-        return _load_native_history(Path(path))
-    last: Optional[List[Message]] = None
-    with open(path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if record.get("type") == "history":
-                last = history_from_dicts(record.get("messages", []))
-    return last or []
 
 
-def load_latest_context_checkpoint_id(path: Path) -> str:
-    """Return the latest full-context checkpoint reference from a session."""
-    checkpoint_id = ""
-    if Path(path).suffix.lower() == ".json":
-        return checkpoint_id
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if record.get("type") != "context_checkpoint":
-                    continue
-                candidate = str(record.get("checkpoint_id", "") or "")
-                if candidate:
-                    checkpoint_id = candidate
-    except OSError:
-        return ""
-    return checkpoint_id
 
 
-def _load_native_history(path: Path) -> List[Message]:
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    if not isinstance(raw, dict) or raw.get("format") != "krelcode-session":
-        return []
-    messages = raw.get("messages")
-    if not isinstance(messages, list):
-        return []
-    return history_from_dicts(messages)

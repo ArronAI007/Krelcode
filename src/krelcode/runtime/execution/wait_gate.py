@@ -12,7 +12,7 @@ from ...contracts.approval_case import (
     ApprovalCaseStatus,
 )
 from ...contracts.approval_wake import ApprovalWakeDecision, ApprovalWakePayload
-from ...contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime import RuntimeTaskState
 from ...contracts.task_lifecycle import TaskRecoveryCheck
 from ...contracts.waiting import (
     WaitRecord,

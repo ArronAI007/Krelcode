@@ -15,11 +15,9 @@ from typing import Any, Callable, Mapping, Optional
 from .. import __version__
 from ..agent.turn.loop import AgentLoop
 from ..core.events import ShellJobFinished
-from ..contracts.plan import (
-    PlanControl,
-    PlanControlMode,
-    PlanDependencyPolicy,
-)
+from ..contracts.plan import PlanDependencyPolicy
+from krelcode.contracts.plan import PlanControlMode
+from krelcode.contracts.plan_control import PlanControl
 from ..contracts.plan_ops import plan_snapshot_views
 from ..safety.runtime import PlanApprovalCoordinator
 from ..session.commands import CommandRegistry, CommandResult, builtin_command_registry

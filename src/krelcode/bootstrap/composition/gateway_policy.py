@@ -9,14 +9,19 @@ from ...observability.models import stable_hash
 
 
 def build_gateway_policy_snapshot(
-    loop: object,
+    llm: object,
+    registry: object,
     config: Mapping[str, object] | None,
     *,
     enterprise_mode: bool = False,
 ) -> GatewayPolicySnapshot:
+    """Build the release-manifest policy identity from explicit components.
+
+    The provider and tool registry are passed directly: composition must not
+    reach into a live Agent loop through attribute probing, because that
+    bypasses the typed runtime state view.
+    """
     root = config if isinstance(config, Mapping) else {}
-    llm = getattr(loop, "llm", None)
-    registry = getattr(loop, "registry", None)
     gateway_config = _mapping(root.get("gateway"))
     llm_config = _mapping(root.get("llm"))
     runtime_config = _mapping(root.get("runtime"))

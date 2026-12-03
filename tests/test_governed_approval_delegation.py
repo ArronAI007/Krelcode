@@ -36,14 +36,8 @@ from krelcode.contracts.principal import (
     PrincipalVerificationSource,
     VerifiedPrincipal,
 )
-from krelcode.contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskHandle,
-    RuntimeTaskRuntimePort,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
+from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
 from krelcode.contracts.tool import (
     SideEffectKind,
     ToolContext,

@@ -16,13 +16,9 @@ from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...application.acceptance import DefaultAcceptanceEvaluator
 from ...capabilities import CapabilityRegistry
 from ...config import load_config_layers
-from ...contracts.runtime import (
-    HarnessReleaseIdentity,
-    RunMode,
-    RuntimeIdentity,
-    RuntimeRetryPolicy,
-    RuntimeSandboxBinding,
-)
+from ...contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
+from krelcode.contracts.runtime import RunMode
 from ...contracts.waiting import WaitExecutionPolicy
 from ...contracts.application import RiskLevel
 from ...contracts.trace import TraceContext
@@ -95,6 +91,10 @@ from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.durable_commit_store import LocalDurableCommitStore
 from ...storage.business_document_store import LocalBusinessDocumentStore
+from ...runtime.execution.session_commit import (
+    SessionCommitService,
+    SessionTaskRuntimePort,
+)
 from ...storage.session_commit_store import LocalSessionCommitStore
 from ...storage.task_session_binding_store import (
     LocalTaskSessionBindingStore,
@@ -184,7 +184,12 @@ from ...storage.wake_store import LocalWakeInbox
 from ...governance.change_pipeline import DefaultAdmissionGate
 from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
+from ...enterprise.audit_archive import AuditArchive
 from ...webui.service import WebUIOptions, WebUIService
+from .core_infrastructure import (
+    build_observability_sink,
+    wire_runtime_infrastructure,
+)
 from ...daemon.environment_gateway import EnvironmentHttpGateway
 from ...session.elicitation_bridge import MCPElicitationBridge
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
@@ -661,67 +666,13 @@ async def build_core_services(
         release_control,
         agent_gateway,
     )
-    observability: Optional[ObservabilitySink] = None
-    options = ObservabilityOptions.from_args_and_config(
-        context.args, context.config)
-    if options.enabled:
-        experiment = context.experiment
-        provider_name = str(
-            getattr(loop.llm, "name", type(loop.llm).__name__))
-        model_name = str(getattr(loop.llm, "model", "") or "")
-        run_id = (
-            f"{int(time.time())}-{uuid.uuid4().hex[:12]}"
-        )
-        manifest = RunManifest(
-            run_id=run_id,
-            started_at=time.time(),
-            workspace_root=str(loop.tool_context.workspace_root.resolve()),
-            code_version=__version__,
-            provider=provider_name,
-            model=model_name,
-            run_mode=context.run_mode.value,
-            permission_mode=loop.tool_context.runtime.permission_mode.value,
-            config_hash=stable_hash(context.config),
-            tool_catalog_hash=stable_hash(tool_names),
-            tool_names=tool_names,
-            experiment_id=experiment.profile.id if experiment else "",
-            experiment_name=experiment.profile.name if experiment else "",
-            experiment_hash=(
-                experiment.profile_hash if experiment is not None else ""),
-            experiment_knobs=(
-                dict(experiment.profile.knobs)
-                if experiment is not None else {}),
-            runtime_release=runtime_release,
-            traceparent=os.environ.get("TRACEPARENT", ""),
-            trace_state=_trace_state_env(os.environ.get("TRACESTATE", "")),
-            metadata={
-                "experiment_warnings": list(experiment.warnings)
-                if experiment is not None else [],
-            },
-        )
-        setattr(
-            loop,
-            "observability_trace_context",
-            TraceContext.from_traceparent(
-                manifest.traceparent,
-                trace_state=manifest.trace_state,
-            ),
-        )
-        observability = ObservabilitySink(
-            loop.tool_context.workspace_root,
-            manifest,
-            redactor,
-            queue_size=options.queue_size,
-            max_string_chars=options.max_string_chars,
-            max_collection_items=options.max_collection_items,
-            include_text_previews=options.include_text_previews,
-            capture_policy=options.capture_policy,
-            retention_policy=options.retention_policy(),
-            on_drop=context.note,
-            metric_exporter=InMemoryMetricExporter(),
-        )
-        await observability.start()
-        observability.attach(loop.bus)
+    observability = await build_observability_sink(
+        context=context,
+        loop=loop,
+        redactor=redactor,
+        runtime_release=runtime_release,
+        tool_names=tool_names,
+    )
     webui_options = WebUIOptions.from_args_and_config(
         context.args,
         context.config,
@@ -736,6 +687,11 @@ async def build_core_services(
             note=context.note,
             audit_path=(
                 auditor.path
+                if auditor is not None and auditor.enabled
+                else None
+            ),
+            audit_reader=(
+                AuditArchive(auditor.path)
                 if auditor is not None and auditor.enabled
                 else None
             ),
@@ -757,68 +713,30 @@ async def build_core_services(
         skills=capability_skills,
         agent_definitions=capability_agents,
     )
-    storage_lifecycle_metrics_store = LocalStorageLifecycleMetricsStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "storage" / "storage-metrics.jsonl"
-    )
-    storage_lifecycle_registry = LocalStorageLifecycleRegistry(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "storage" / "lifecycle.sqlite3"
-    )
-    environment_runtime = LocalEnvironmentProvisioner(
-        loop.tool_context.workspace_root,
+    infrastructure = await wire_runtime_infrastructure(
+        workspace_root=loop.tool_context.workspace_root,
         sandbox=cast(Optional[ExecutionSandbox], sandbox),
         redactor=redactor,
-        supports_secret_broker=True,
-        secret_delivery_modes=("env",),
-        supports_browser=bool(getattr(
-            getattr(loop.browser_runtime, "options", None),
-            "enabled",
-            False,
-        )),
-        state_root=(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "environments"
-        ),
-        log=context.note,
+        browser_runtime=loop.browser_runtime,
+        loop_services=loop.services.core.tool_context.services,
+        enterprise_policy=context.enterprise_policy,
+        environment_config=environment_config,
+        note=context.note,
     )
-    environment_runtime.storage_lifecycle_registry = (
-        storage_lifecycle_registry)
-    environment_runtime.storage_lifecycle_metrics_store = (
-        storage_lifecycle_metrics_store)
+    storage_lifecycle_metrics_store = cast(
+        LocalStorageLifecycleMetricsStore,
+        infrastructure["storage_lifecycle_metrics_store"])
+    storage_lifecycle_registry = cast(
+        LocalStorageLifecycleRegistry,
+        infrastructure["storage_lifecycle_registry"])
+    environment_runtime = cast(
+        LocalEnvironmentProvisioner, infrastructure["environment_runtime"])
     runtime.environment_runtime = environment_runtime
-    credential_broker = LocalCredentialBroker(
-        lambda reference, _request: os.environ.get(
-            reference.reference, ""))
-    egress_proxy = (
-        LocalEgressProxyBroker(
-            str(environment_config["egress_proxy_url"]),
-            strict=context.enterprise_policy.enabled,
-            enforcement_evidence=egress_enforcement_from_mapping(
-                environment_config.get("egress_enforcement")
-                if isinstance(
-                    environment_config.get("egress_enforcement"), dict)
-                else None),
-        )
-        if environment_config.get("egress_proxy_url") else None
-    )
-    from ...enterprise.agent_identity import AgentIdentityRegistry
-    from ...safety.security_flow import RuleBasedOutboundDataGuard
-    agent_identity_registry = (
-        AgentIdentityRegistry(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "enterprise" / "agent-identities.json"
-        )
-        if context.enterprise_policy.enabled else None
-    )
-    loop.services.core.tool_context.services = replace(
-        loop.services.core.tool_context.services,
-        credentials=credential_broker,
-        agent_identity_registry=agent_identity_registry,
-        outbound_data_guard=RuleBasedOutboundDataGuard(
-            forbidden_fragments=redactor.secrets,
-        ),
-    )
+    credential_broker = cast(
+        LocalCredentialBroker, infrastructure["credential_broker"])
+    egress_proxy = cast(
+        Optional[LocalEgressProxyBroker], infrastructure["egress_proxy"])
+    loop.services.core.tool_context.services = infrastructure["services"]  # type: ignore[assignment]
     environment_resources = EnvironmentResourceRegistry()
     task_mcp_runtime = TaskMCPRuntime(
         supervisor,
@@ -1152,24 +1070,25 @@ async def build_core_services(
         runtime.object_reference_registry,
     )
     setattr(runtime.task_runtime, "state_pointer_store", state_pointer_store)
-    setattr(
-        runtime.task_runtime,
-        "commit_coordinator",
-        DurableCrossStoreCommitCoordinator(
-            LocalDurableCommitStore(
-                runtime_state_path.with_name("durable-commits.json"),
-            ),
-            owner=cast(LocalTaskRuntime, runtime.task_runtime).owner,
+    commit_coordinator = DurableCrossStoreCommitCoordinator(
+        LocalDurableCommitStore(
+            runtime_state_path.with_name("durable-commits.json"),
         ),
+        owner=cast(LocalTaskRuntime, runtime.task_runtime).owner,
     )
-    setattr(
-        runtime.task_runtime,
-        "session_commit_store",
-        LocalSessionCommitStore(
-            runtime_state_path.with_name("session-commits.json"),
-        ),
+    setattr(runtime.task_runtime, "commit_coordinator", commit_coordinator)
+    session_envelopes = LocalSessionCommitStore(
+        runtime_state_path.with_name("session-commits.json"),
     )
-    runtime.recover_pending_commits()
+    setattr(runtime.task_runtime, "session_commit_store", session_envelopes)
+    if runtime.business_documents is not None:
+        runtime.session_commit = SessionCommitService(
+            commit_coordinator,
+            runtime.business_documents,
+            cast(SessionTaskRuntimePort, runtime.task_runtime),
+            session_envelopes,
+        )
+        runtime.recover_pending_commits()
     memory_service = getattr(
         loop.services.core.tool_context.services, "memory", None)
     list_memory = getattr(memory_service, "list", None)
@@ -1464,15 +1383,6 @@ async def build_core_services(
         environment_pool=environment_pool,
         environment_reaper=environment_reaper,
     )
-
-
-def _trace_state_env(value: str) -> dict[str, str]:
-    output: dict[str, str] = {}
-    for item in str(value or "").split(","):
-        key, separator, state = item.partition("=")
-        if separator and key.strip():
-            output[key.strip()] = state.strip()
-    return output
 
 
 __all__ = ["CoreServices", "build_core_services"]

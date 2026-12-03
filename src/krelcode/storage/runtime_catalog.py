@@ -12,7 +12,8 @@ from typing import Iterable, Mapping
 from ..contracts.catalog import MetadataVisibility, PolicyRef
 from ..contracts.attribution import stable_project_id
 from ..contracts.derived_view import DerivedViewKind, DerivedViewWatermark
-from ..contracts.runtime import RuntimeTaskState, RuntimeTaskStatus
+from ..contracts.runtime import RuntimeTaskStatus
+from krelcode.contracts.runtime import RuntimeTaskState
 from ..contracts.state_objects import (
     RebuildCostClass,
     StateConsistencyClass,

@@ -6,26 +6,12 @@ import hashlib
 import time
 from typing import Any, Mapping, cast
 
-from ...contracts.task_lifecycle import (
-    SideEffectCommitPhase,
-    SideEffectCommitProtocolError,
-    SideEffectIdempotencyCapability,
-    SideEffectIdentity,
-    SideEffectReplayDecision,
-    SideEffectStatus,
-    SideEffectSubmissionCertainty,
-    TaskSideEffectRecord,
-    advance_side_effect_commit_phase,
-)
+from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectCommitProtocolError, SideEffectIdempotencyCapability, SideEffectIdentity, SideEffectReplayDecision, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, advance_side_effect_commit_phase
 from ...contracts.checkpoint import CheckpointTrigger
 from ...contracts.tool import SideEffectKind, ToolDescriptor
-from ...core.events import (
-    AgentEvent,
-    SideEffectConfirmationRequired,
-    ToolCallCompleted,
-    ToolCallStarted,
-)
-from ...runtime.execution.task_errors import (
+from ...core.events import SideEffectConfirmationRequired, ToolCallCompleted, ToolCallStarted
+from krelcode.core.events import AgentEvent
+from ...contracts.task_errors import (
     RuntimeSideEffectRecoveryRequired,
 )
 

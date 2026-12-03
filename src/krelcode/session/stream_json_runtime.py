@@ -4,32 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from ..core.events import (
-    ActionInterrupted,
-    ActionStateChanged,
-    AgentEvent,
-    ApprovalResolved,
-    ArtifactLifecycleChanged,
-    CompactionRehydrated,
-    CompactionValidated,
-    ContextManifestCreated,
-    DirectiveApplied,
-    EnvironmentLifecycleChanged,
-    ErrorClassified,
-    InterruptAcknowledged,
-    InterruptRequested,
-    MiddlewareEvaluated,
-    PlanUpdated,
-    ProgressUpdated,
-    RecoveryDecided,
-    SideEffectConfirmationRequired,
-    ShellJobFinished,
-    ShellJobOutput,
-    ShellJobStarted,
-    TaskStateChanged,
-    UserSteered,
-    UsageUpdated,
-)
+from ..core.events import ActionInterrupted, ActionStateChanged, ApprovalResolved, ArtifactLifecycleChanged, DirectiveApplied, EnvironmentLifecycleChanged, ErrorClassified, InterruptAcknowledged, InterruptRequested, MiddlewareEvaluated, PlanUpdated, ProgressUpdated, RecoveryDecided, SideEffectConfirmationRequired, ShellJobFinished, ShellJobOutput, ShellJobStarted, TaskStateChanged, UserSteered, UsageUpdated
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import CompactionRehydrated, CompactionValidated, ContextManifestCreated
 
 
 def middleware_payload(event: MiddlewareEvaluated) -> Dict[str, Any]:

@@ -17,23 +17,13 @@ from krelcode.agent.context.context_plan import (
     ContextSourceSnapshot,
 )
 from krelcode.contracts.application import ApplicationRequestFactory, TaskBudget
-from krelcode.contracts.runtime import (
-    RuntimeCheckpointRef,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
+from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.state import StateCheckpointBundle
-from krelcode.contracts.plan import PlanControl, PlanNode
-from krelcode.contracts.task_lifecycle import (
-    SideEffectStatus,
-    TaskContinuation,
-    TaskErrorClass,
-    TaskRecoveryCheck,
-    TaskRecoveryDecision,
-    TaskSideEffectRecord,
-)
+from krelcode.contracts.plan import PlanNode
+from krelcode.contracts.plan_control import PlanControl
+from krelcode.contracts.task_lifecycle import TaskContinuation, TaskErrorClass, TaskRecoveryCheck, TaskRecoveryDecision
+from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from krelcode.core.messages import Message
 from krelcode.core.messages import ToolCall
 from krelcode.llm.providers.mock import MockProvider

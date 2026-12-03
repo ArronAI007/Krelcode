@@ -11,14 +11,10 @@ from typing import Mapping, Sequence
 
 from .artifact import ArtifactRef
 from .communication import CommunicationContract
-from .remote_task import (
-    RemoteAgentDescriptor,
-    RemoteAgentTrustEvidence,
-    RemoteTaskEventKind,
-    RemoteTaskStatus,
-    RemoteTaskUpdateMode,
-    remote_task_status,
-)
+from .remote_task import remote_task_status
+from krelcode.contracts.remote_update import RemoteAgentTrustEvidence, RemoteTaskUpdateMode
+from krelcode.contracts.remote_wire import RemoteTaskEventKind, RemoteTaskStatus
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor
 
 
 def _strings(value: object) -> tuple[str, ...]:

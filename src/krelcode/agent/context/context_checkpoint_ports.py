@@ -11,6 +11,7 @@ from krelcode.agent.context.context_ports import (
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, SteeringInput
 from krelcode.contracts.tool import ToolContext
+from krelcode.contracts.trace import TraceContext
 
 if TYPE_CHECKING:
     from krelcode.agent.context.compression import ContextManager
@@ -200,6 +201,11 @@ class ContextManagerRestorePort(Protocol):
 
 
 class CheckpointLoopPort(Protocol):
+    def append_pending_trace_link(
+        self,
+        link: Mapping[str, object],
+    ) -> None: ...
+
     @property
     def services(self) -> CheckpointRuntimeServicesPort: ...
 
@@ -227,6 +233,8 @@ class CheckpointLoopPort(Protocol):
     application_request: Optional["ApplicationRequest"]
     budget_ledger: Optional["BudgetLedger"]
     last_prompt_plan: Optional["PromptPlan"]
+    observability_trace_context: Optional["TraceContext"]
+    pending_trace_links: tuple[dict[str, object], ...]
 
     @property
     def prompt_profile_resolution(

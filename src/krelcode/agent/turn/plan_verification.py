@@ -11,12 +11,8 @@ from ...contracts.acceptance import (
     AcceptanceResult,
     AcceptanceStatus,
 )
-from ...contracts.plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanControlMode,
-    PlanNodeStatus,
-)
+from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNodeStatus
+from krelcode.contracts.plan_control import PlanControl
 
 
 def apply_plan_completion(

@@ -9,13 +9,8 @@ from typing import Any
 
 import pytest
 
-from krelcode.core.events import (
-    ContextDropped,
-    EventBus,
-    RunFinished,
-    RunStarted,
-    ToolCallStarted,
-)
+from krelcode.core.events import EventBus, RunFinished, RunStarted, ToolCallStarted
+from krelcode.core.context_events import ContextDropped
 from krelcode.core.messages import ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.observability.experiments import (

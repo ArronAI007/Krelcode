@@ -18,11 +18,8 @@ from ....contracts.change_admission import (
 )
 from ....contracts.tool import ToolContext
 from ....core.tokens import estimate_text_tokens
-from ....core.events import (
-    AgentEvent,
-    MemoryCandidateObserved,
-    MemoryWritten,
-)
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryCandidateObserved, MemoryWritten
 from ....session.memory import MemoryStore, sync_memory_fragment
 from ....session.memory_candidates import (
     TRIGGER_LABELS,

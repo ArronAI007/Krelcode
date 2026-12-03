@@ -16,7 +16,7 @@ from krelcode.agent.query import QueryEvent
 from krelcode.agent.tokens import estimate_history_tokens, estimate_text_tokens
 from krelcode.agent.workflows import select_task_workflow
 from krelcode.core.context_usage import CacheSegmentSnapshot
-from krelcode.core.events import ContextAssembled, ContextCompressed
+from krelcode.core.context_events import ContextAssembled, ContextCompressed
 from krelcode.core.messages import Message
 from krelcode.llm.base import (
     PreparedLLMRequest,

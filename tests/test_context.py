@@ -14,7 +14,8 @@ from krelcode.agent.loop import AgentLoop
 from krelcode.agent.tokens import (
     estimate_history_tokens, estimate_message_tokens, estimate_text_tokens,
 )
-from krelcode.core.events import ContextCompressed, EventBus
+from krelcode.core.events import EventBus
+from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.errors import LLMError
 from krelcode.llm.providers.mock import MockProvider

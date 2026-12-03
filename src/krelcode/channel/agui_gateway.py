@@ -28,7 +28,7 @@ from ..contracts.channel import (
     ControlReceipt,
     ControlReceiptStatus,
 )
-from ..contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from ..contracts.viewer import ViewerRole
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEvent

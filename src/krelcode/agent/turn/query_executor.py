@@ -4,12 +4,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from krelcode.contracts.runtime import (
-    HarnessTurnControlPort,
-    RuntimeContinuationPort,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeContinuationPort, RuntimeTaskExecutorPort
 
 
 class LoopTurnExecutor(RuntimeTaskExecutorPort):

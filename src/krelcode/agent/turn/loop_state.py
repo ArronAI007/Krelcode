@@ -15,7 +15,8 @@ from krelcode.contracts.loop import (
     WaitKind,
 )
 from krelcode.contracts.budget import UnfinishedManifest
-from krelcode.core.events import AgentEvent, LoopPhaseChanged, ObservationRecorded
+from krelcode.core.events import LoopPhaseChanged, ObservationRecorded
+from krelcode.core.events import AgentEvent
 
 EmitEvent = Callable[[AgentEvent], Awaitable[None]]
 

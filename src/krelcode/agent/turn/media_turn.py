@@ -6,7 +6,8 @@ import asyncio
 from typing import Awaitable, Protocol, Sequence
 
 from krelcode.agent.turn.dependencies import AgentDependencies
-from krelcode.core.events import AgentEvent, ErrorOccurred
+from krelcode.core.events import ErrorOccurred
+from krelcode.core.events import AgentEvent
 from krelcode.contracts.tool import ToolResult
 from krelcode.core.messages import ImageRef, ToolCall
 from krelcode.contracts.tool import ToolContext

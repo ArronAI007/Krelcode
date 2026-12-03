@@ -8,15 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, cast
 
-from ..contracts.runtime import RuntimeResourcePort, RuntimeResourceRegistryPort
+from krelcode.contracts.runtime_ports import RuntimeResourcePort, RuntimeResourceRegistryPort
 from ..contracts.service_ports import ShellJobManagerPort
-from ..core.events import (
-    AgentEvent,
-    SubagentFeedUpdated,
-    SubagentFinished,
-    SubagentSpawned,
-    SubagentStateChanged,
-)
+from ..core.events import SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..contracts.application import (
     ApplicationRequest,
@@ -29,7 +24,7 @@ from ..contracts.delegation import (
     DelegationParentContext,
     DelegationResult,
 )
-from ..contracts.remote_task import RemoteTaskBinding
+from krelcode.contracts.remote_agent import RemoteTaskBinding
 from ..jobs import ShellJobManager
 from .protocol import RPCError
 from .server_runtime import (

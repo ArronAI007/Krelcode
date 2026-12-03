@@ -7,13 +7,9 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Awaitable, Callable, List, Optional, Protocol
 
-from ...core.events import (
-    AgentEvent,
-    ContextCompressed,
-    EventBus,
-    RunFinished,
-    RunStarted,
-)
+from ...core.events import EventBus, RunFinished, RunStarted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import ContextCompressed
 from ...core.messages import Message
 from ...core.tokens import estimate_history_tokens
 from .compaction_attempt import (

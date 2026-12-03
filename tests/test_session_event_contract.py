@@ -5,6 +5,7 @@ import inspect
 import pytest
 
 from krelcode.agent.query import QueryEvent
+from krelcode.core import context_events as event_context_module
 from krelcode.core import events as event_module
 from krelcode.core.events import (
     AgentEvent,
@@ -44,12 +45,15 @@ def test_query_event_is_compatibility_alias_for_session_event():
 
 
 def test_every_concrete_agent_event_has_a_stable_session_family():
+    # Context/compaction/memory events were split into their own module, so the
+    # inventory spans every module that owns concrete AgentEvent subclasses.
     concrete = {
         value
-        for _name, value in inspect.getmembers(event_module, inspect.isclass)
+        for module in (event_module, event_context_module)
+        for _name, value in inspect.getmembers(module, inspect.isclass)
         if value is not AgentEvent
         and issubclass(value, AgentEvent)
-        and value.__module__ == event_module.__name__
+        and value.__module__ == module.__name__
     }
 
     assert set(SESSION_EVENT_TYPES) == concrete

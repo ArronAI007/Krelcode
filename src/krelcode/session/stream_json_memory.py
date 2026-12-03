@@ -4,13 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core.events import (
-    AgentEvent,
-    MemoryCandidateObserved,
-    MemoryGovernanceChanged,
-    MemoryLoaded,
-    MemoryWritten,
-)
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
 
 
 def memory_event_payload(event: AgentEvent) -> dict[str, Any] | None:

@@ -8,7 +8,7 @@ from typing import Any, Mapping, Optional
 
 from ..agent.turn.query import QueryEvent
 from ..contracts.semantic_events import EventVisibility, SemanticCategory
-from ..core.events import AgentEvent
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEvent, SessionEventKind, session_event_kind
 from .semantic_protocol import (

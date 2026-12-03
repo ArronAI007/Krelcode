@@ -8,7 +8,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping
 
-from .task_lifecycle import TaskEventCursor
+from krelcode.contracts.task_lifecycle import TaskEventCursor
 
 
 class TakeoverMode(str, Enum):

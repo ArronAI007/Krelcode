@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Sequence
 
 from .application import ApplicationRequest
-from .runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from .semantic_events import EventVisibility, SemanticCategory
 
 

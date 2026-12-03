@@ -8,53 +8,12 @@ import pytest
 
 from krelcode.agent.query import QueryEvent
 from krelcode.core.context_usage import ContextUsageSnapshot
-from krelcode.core.events import (
-    AcceptanceEvaluated,
-    AgentEvent,
-    ApprovalRequested,
-    CompactCheckpointCreated,
-    ContextAssembled,
-    ContextCompressed,
-    ContextDropped,
-    ContextMicrocompacted,
-    ErrorOccurred,
-    HookTriggered,
-    LLMResponseReceived,
-    LLMStreamDelta,
-    LLMThinkingDelta,
-    MemoryCandidateObserved,
-    MemoryLoaded,
-    MemoryWritten,
-    PermissionDenied,
-    PlanUpdated,
-    QueryPhaseChanged,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-    SecurityDecisionRecorded,
-    ShellJobFinished,
-    ShellJobOutput,
-    ShellJobStarted,
-    StepStarted,
-    SubagentFeedUpdated,
-    SubagentFinished,
-    SubagentSpawned,
-    SubagentStateChanged,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolOutputDelta,
-    ToolProgress,
-    UserInputRequested,
-    UserInputResolved,
-    UserSteered,
-)
+from krelcode.core.events import AcceptanceEvaluated, AgentEvent, ApprovalRequested, ErrorOccurred, HookTriggered, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunCancelled, RunFinished, RunStarted, SecurityDecisionRecorded, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
+from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextCompressed, ContextDropped, ContextMicrocompacted, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message, ToolCall
-from krelcode.session.stream_json import (
-    StreamJsonEncoder,
-    StreamJsonMetadata,
-    StreamJsonProtocolError,
-    parse_input_line,
-)
+from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
+from krelcode.session.stream_json_parse import StreamJsonProtocolError
+from krelcode.session.stream_json_parse import parse_input_line
 from krelcode.session.stream_json_schema import (
     INPUT_EVENT_SCHEMAS,
     OUTPUT_EVENT_SCHEMAS,

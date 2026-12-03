@@ -26,15 +26,9 @@ from krelcode.agent.context.context_checkpoint_store import ContextCheckpointSto
 from krelcode.agent.context.context_checkpoint_workspace import workspace_fingerprint
 from krelcode.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.agent.context.working_context import WorkingContextStore
-from krelcode.core.events import (
-    AgentEvent,
-    ContextAssembled,
-    EventBus,
-    PlanUpdated,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-)
+from krelcode.core.events import EventBus, PlanUpdated, RunCancelled, RunFinished, RunStarted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import ContextAssembled
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 

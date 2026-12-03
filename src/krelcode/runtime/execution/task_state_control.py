@@ -6,40 +6,20 @@ import time
 from dataclasses import replace
 from typing import Mapping, cast
 
-from ...contracts.runtime import (
-    DurabilityProfile,
-    RuntimeCheckpointRef,
-    RuntimeStateRef,
-    RuntimeTask,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
+from ...contracts.runtime import DurabilityProfile, RuntimeTaskStatus
+from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeStateRef, RuntimeTask, RuntimeTaskState
 from ...contracts.loop import WaitCondition, WaitKind
 from ...contracts.gateway_routing_policy import RoutingTaskState
-from ...contracts.task_lifecycle import (
-    EventLogIntegrityResult,
-    SideEffectCommitPhase,
-    SideEffectIdempotencyCapability,
-    SideEffectStatus,
-    SideEffectSubmissionCertainty,
-    TaskAttachment,
-    TaskContinuation,
-    TaskErrorClass,
-    TaskEventCursor,
-    TaskEventCompactionResult,
-    TaskEventRetentionPolicy,
-    TaskRecoveryCheck,
-    TaskRecoveryDecision,
-    TaskResultLocation,
-    TaskSideEffectRecord,
-    evaluate_side_effect_replay,
-)
+from ...contracts.task_lifecycle import EventLogIntegrityResult, TaskContinuation, TaskEventCursor, TaskEventCompactionResult, TaskEventRetentionPolicy, TaskRecoveryCheck, TaskRecoveryDecision, TaskResultLocation
+from krelcode.contracts.task_lifecycle import TaskErrorClass
+from krelcode.contracts.task_attachment import TaskAttachment
+from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIdempotencyCapability, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, evaluate_side_effect_replay
 from ...contracts.task_phase import (
     TaskPhaseDescriptor,
     TaskPhaseStatus,
 )
 from .task_events import LocalTaskEventJournal
-from .task_errors import (
+from ...contracts.task_errors import (
     RuntimeSideEffectRecoveryRequired,
     RuntimeStateCommitError,
 )

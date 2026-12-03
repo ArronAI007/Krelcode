@@ -15,7 +15,7 @@ from ..contracts.channel import (
     ChannelCapabilities,
     ChannelThreadRef,
 )
-from ..contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 
 CHANNEL_BINDING_SCHEMA_VERSION = 1
 

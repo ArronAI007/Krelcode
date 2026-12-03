@@ -11,17 +11,13 @@ from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.governance import ControlPlanePort
-from krelcode.contracts.runtime import (
-    HarnessTurnControlPort,
-    HarnessReleaseIdentity,
-    RuntimeResourcePort,
-    RuntimeResourceRegistryPort,
-    RuntimeIdentity,
-    RuntimeSandboxBinding,
-    RuntimeSnapshot,
-)
+from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
+from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeResourcePort, RuntimeResourceRegistryPort, RuntimeSnapshot
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
-from krelcode.contracts.evidence_lifecycle import EvidenceLifecycleStorePort
+from krelcode.contracts.evidence_lifecycle import (
+    AcceptanceEvidenceProjectionPort,
+    EvidenceLifecycleStorePort,
+)
 from krelcode.contracts.model_phase import ModelPhaseRecord
 from krelcode.contracts.tool_invocation import ModelToolDispatch
 from krelcode.contracts.environment import (
@@ -228,6 +224,13 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         ],
     ) -> None:
         self._loop.set_pending_tool_dispatch_loader(loader)
+
+    def set_acceptance_evidence_projection(
+        self,
+        projection: object | None,
+    ) -> None:
+        self._loop.acceptance_evidence_projection = cast(
+            Optional[AcceptanceEvidenceProjectionPort], projection)
 
     def set_evidence_lifecycle_store(self, store: object | None) -> None:
         self._loop.evidence_lifecycle_store = cast(

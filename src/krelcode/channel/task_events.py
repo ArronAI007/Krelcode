@@ -4,40 +4,8 @@ from __future__ import annotations
 
 from typing import Mapping, Optional
 
-from ..core.events import (
-    AcceptanceEvaluated,
-    ActionInterrupted,
-    ActionStateChanged,
-    AgentEvent,
-    ApprovalRequested,
-    ApprovalResolved,
-    ArtifactLifecycleChanged,
-    BudgetThresholdReached,
-    BudgetUpdated,
-    DirectiveApplied,
-    ErrorClassified,
-    ErrorOccurred,
-    InterruptAcknowledged,
-    InterruptRequested,
-    LoopPhaseChanged,
-    PlanUpdated,
-    ProgressUpdated,
-    QueryPhaseChanged,
-    RunCancelled,
-    RunFailed,
-    RunFinished,
-    RunStarted,
-    SideEffectConfirmationRequired,
-    StepStarted,
-    TaskStateChanged,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolProgress,
-    UsageUpdated,
-    UserInputRequested,
-    UserInputResolved,
-    UserSteered,
-)
+from ..core.events import AcceptanceEvaluated, ActionInterrupted, ActionStateChanged, ApprovalRequested, ApprovalResolved, ArtifactLifecycleChanged, BudgetThresholdReached, BudgetUpdated, DirectiveApplied, ErrorClassified, ErrorOccurred, InterruptAcknowledged, InterruptRequested, LoopPhaseChanged, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RunCancelled, RunFailed, RunFinished, RunStarted, SideEffectConfirmationRequired, StepStarted, TaskStateChanged, ToolCallCompleted, ToolCallStarted, ToolProgress, UsageUpdated, UserInputRequested, UserInputResolved, UserSteered
+from krelcode.core.events import AgentEvent
 from ..core.messages import ToolCall
 from ..core.session_events import SessionEvent, as_session_event_payload
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Mapping
 
 from ..contracts.team import TeamState
+from ..contracts.team_store import TeamStorePort
 from ..core.durable_files import atomic_write_text
 
 
@@ -17,7 +18,7 @@ class TeamStoreError(RuntimeError):
     pass
 
 
-class LocalTeamStore:
+class LocalTeamStore(TeamStorePort):
     VERSION = 1
 
     def __init__(self, path: Path) -> None:

@@ -19,14 +19,8 @@ from krelcode.contracts.loop import (
     WaitCondition,
     WaitKind,
 )
-from krelcode.core.events import (
-    AgentEvent,
-    BudgetThresholdReached,
-    BudgetUpdated,
-    UserInputRequested,
-    UserInputResolved,
-    UsageUpdated,
-)
+from krelcode.core.events import BudgetThresholdReached, BudgetUpdated, UserInputRequested, UserInputResolved, UsageUpdated
+from krelcode.core.events import AgentEvent
 from krelcode.core.interactions import UserInputPort
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool import ToolExecutionRuntime, ToolResult

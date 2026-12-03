@@ -9,7 +9,8 @@ import pytest
 from krelcode.core.events import EventBus, SubagentFinished
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
-from krelcode.subagent.manager import SubagentManager, sanitize_history
+from krelcode.core.messages import sanitize_history
+from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.tools import SendToAgentTool, WaitAgentTool
 from krelcode.tools.base import ToolContext, ToolResult
 

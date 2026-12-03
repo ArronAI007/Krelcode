@@ -11,13 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping, Sequence, cast
 
-from ..core.events import (
-    AgentEvent,
-    MemoryCandidateObserved,
-    MemoryGovernanceChanged,
-    MemoryLoaded,
-    MemoryWritten,
-)
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
 
 MAX_LINEAGE_FIELD_CHARS = 256
 MAX_LINEAGE_RECORDS = 20_000

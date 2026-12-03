@@ -5,7 +5,8 @@ from __future__ import annotations
 import shlex
 from typing import Iterable, Mapping, Sequence
 
-from ....core.events import AgentEvent, MemoryGovernanceChanged
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryGovernanceChanged
 from ....session.memory import MemoryStore
 from ....session.memory_lineage import MemoryLineageStore
 from ....session.memory_models import MemoryEntry, coerce_memory_scope

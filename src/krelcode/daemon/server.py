@@ -12,13 +12,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..config import load_config_layers
-from ..core.events import (
-    AgentEvent,
-    EventBus,
-    ShellJobFinished,
-    ShellJobOutput,
-    ShellJobStarted,
-)
+from ..core.events import EventBus, ShellJobFinished, ShellJobOutput, ShellJobStarted
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..jobs import ShellJobError, ShellJobManager, ShellJobNotFound, ShellJobStatus
 from ..safety.sandbox import ExecutionSandbox

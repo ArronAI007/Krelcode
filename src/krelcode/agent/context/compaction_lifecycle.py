@@ -11,7 +11,8 @@ from ...contracts.application import ApplicationRequest
 from ...contracts.agent import AgentContract
 from ...contracts.tool import ToolContext
 from ...core.messages import Message
-from ...core.events import AgentEvent, CompactionValidated
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import CompactionValidated
 from .compact_summary import (
     CompactFile,
     CompactSummary,

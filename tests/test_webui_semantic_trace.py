@@ -10,12 +10,18 @@ from krelcode.contracts.audit import (
     RuntimeSideEffectKind,
 )
 from krelcode.enterprise.audit import ComplianceAuditor
+from krelcode.enterprise.audit_archive import AuditArchive
+from krelcode.enterprise.runtime_evidence import runtime_evidence_adapter
 from krelcode.observability.models import EventEnvelope, RunManifest
 from krelcode.webui.store import DashboardStore
 
 
 def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
-    store = DashboardStore(tmp_path)
+    store = DashboardStore(
+        tmp_path,
+        audit_reader=AuditArchive(
+            tmp_path / ".krelcode" / "audit" / "audit.jsonl"),
+    )
     run_dir = tmp_path / ".krelcode" / "observability" / "runs" / "run-1"
     run_dir.mkdir(parents=True)
     manifest = RunManifest(
@@ -85,7 +91,7 @@ def test_dashboard_store_builds_semantic_trace(tmp_path: Path) -> None:
         enabled=True,
         required=True,
     )
-    auditor.runtime_evidence_adapter(high_assurance=True).record(
+    runtime_evidence_adapter(auditor, high_assurance=True).record(
         RuntimeSideEffectEvidence(
             evidence_id="os-1",
             backend="test-os",

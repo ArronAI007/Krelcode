@@ -5,7 +5,8 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping, Sequence
 
-from krelcode.contracts.runtime import RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime import RuntimeTaskStatus
+from krelcode.contracts.runtime import RuntimeTaskState
 from krelcode.contracts.task_observability import (
     TaskRuntimeMetrics,
     TaskRuntimeObservation,

@@ -934,32 +934,11 @@ class LocalEnvironmentApi:
         )
 
 
-def _operation_supported(
-    operation: EnvironmentApiOperation,
-    lease: object,
-    metadata: Mapping[str, object],
-) -> bool:
-    del metadata
-    instance = getattr(lease, "instance", None)
-    capabilities = getattr(instance, "capabilities", None)
-    if operation in {
-        EnvironmentApiOperation.EXECUTE,
-        EnvironmentApiOperation.READ_FILE,
-        EnvironmentApiOperation.WRITE_FILE,
-        EnvironmentApiOperation.LIST_FILES,
-        EnvironmentApiOperation.EVENTS,
-        EnvironmentApiOperation.CAPACITY,
-    }:
-        return bool(getattr(capabilities, "supports_code_execution", True))
-    if operation is EnvironmentApiOperation.SNAPSHOT:
-        return bool(getattr(capabilities, "supports_snapshots", False))
-    if operation is EnvironmentApiOperation.FORK:
-        return bool(getattr(capabilities, "supports_snapshots", False))
-    if operation in {
-        EnvironmentApiOperation.PAUSE, EnvironmentApiOperation.RESUME,
-    }:
-        return bool(getattr(capabilities, "supports_process_pause", False))
-    return True
+# re-exported from .api_support (public surface preserved)
+from .api_support import (
+    _operation_supported as _operation_supported,
+)
+
 
 
 __all__ = ["LocalEnvironmentApi"]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from krelcode.contracts.gateway import GatewayAttemptMetrics
+
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -318,6 +320,35 @@ def gateway_stage_durations(
     )
 
 
+def attempt_failure_origin(
+    attempt: GatewayAttemptMetrics,
+) -> GatewayFailureOrigin:
+    if attempt.outcome == "completed":
+        return GatewayFailureOrigin.COMPLETED
+    termination = str(attempt.termination or "").lower()
+    if "cancel" in termination:
+        return GatewayFailureOrigin.CLIENT_CANCEL
+    if attempt.outcome == "denied":
+        return GatewayFailureOrigin.ADMISSION
+    if attempt.upstream_http_status >= 400:
+        return GatewayFailureOrigin.UPSTREAM_HTTP
+    if attempt.response_headers_at > 0:
+        return GatewayFailureOrigin.UPSTREAM_STREAM
+    if attempt.first_byte_at > 0 or attempt.emitted:
+        return GatewayFailureOrigin.UPSTREAM_STREAM
+    if "http" in str(attempt.error_type or "").lower():
+        return GatewayFailureOrigin.UPSTREAM_HTTP
+    if (
+        attempt.response_headers_at <= 0
+        and attempt.first_byte_at <= 0
+        and attempt.finished_at > 0
+    ):
+        return GatewayFailureOrigin.UPSTREAM_CONNECT
+    if attempt.error_type:
+        return GatewayFailureOrigin.GATEWAY_ADAPTER
+    return GatewayFailureOrigin.UNKNOWN
+
+
 __all__ = [
     "GatewayDecisionObservation",
     "GatewayDecisionStage",
@@ -329,6 +360,7 @@ __all__ = [
     "MCPCallObservation",
     "MCPCallObserverPort",
     "MCPTrafficClass",
+    "attempt_failure_origin",
     "gateway_stage_durations",
     "mcp_traffic_class",
 ]

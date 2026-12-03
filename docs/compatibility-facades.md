@@ -54,3 +54,18 @@ removal conditions. If the current major version differs from `reviewed_at`,
 the compatibility audit fails and blocks release until the inventory is
 reviewed. A due Facade that still exists also fails the audit; postponement must
 be an explicit reviewed change to the manifest, not an implicit exception.
+
+## Early retirements
+
+The following records were retired **before** their planned removal version
+because they had no remaining consumers and only restated a canonical module:
+
+| Facade | Canonical module | Retired in |
+|---|---|---|
+| `src/krelcode/agent/context/tokens.py` | `krelcode.core.tokens` | `0.81.0` |
+
+Retirement removed the file and its manifest record together, per the policy
+above. The same change also deleted four *unregistered* restatement modules that
+would otherwise have entered the inventory: `session/state_store.py`,
+`session/artifact_store.py`, `session/event_log.py` (canonical modules live in
+`krelcode.storage.*`) — new code must import the canonical module directly.

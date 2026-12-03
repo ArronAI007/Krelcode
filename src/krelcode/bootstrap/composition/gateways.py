@@ -7,24 +7,15 @@ from typing import Callable, Mapping, Optional, Sequence
 from ...agent.turn.loop import AgentLoop
 from ...agent.turn.query_executor import LoopTurnExecutor
 from ...agent.turn.runtime_adapter import as_turn_control
-from ...contracts.gateway import (
-    GatewayAuditPort,
-    GatewayDependencyMode,
-    MCPCallerAuthenticatorPort,
-    TenantQuotaPort,
-    MCPGatewayRequest,
-)
+from ...contracts.gateway import GatewayDependencyMode
+from krelcode.contracts.gateway import MCPGatewayRequest
+from krelcode.contracts.gateway_ports import GatewayAuditPort, MCPCallerAuthenticatorPort, TenantQuotaPort
 from ...contracts.mcp_bridge import MCPBridgePolicy
 from ...core.messages import ToolCall
 from ...enterprise.policy import EnterprisePolicy, PolicyViolation
-from ...contracts.runtime import (
-    HarnessReleaseIdentity,
-    RuntimeIdentity,
-    RuntimeRetryPolicy,
-    RuntimeSandboxBinding,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskRuntimePort,
-)
+from ...contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
 from ...contracts.dependency_policy import DependencyFailurePolicy
 from ...contracts.tool import ToolExecutionRuntime
 from ...gateway.agent import AgentGateway, AgentRoute

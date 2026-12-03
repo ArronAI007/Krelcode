@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Optional, Tuple
 
-from ...contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from ...contracts.memory_governance import MemoryAccessGrant
 from ...contracts.team import TeamContextView
 from ...core.messages import Message

@@ -10,7 +10,7 @@ from ...contracts.loop import (
     ObservationSource,
     ObservationStatus,
 )
-from ...contracts.plan import PlanControl
+from krelcode.contracts.plan_control import PlanControl
 from ...contracts.recovery import (
     FailureClass,
     RecoveryDecision,

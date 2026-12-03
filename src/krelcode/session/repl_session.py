@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Sequence
 
 from ..agent.turn.query import QueryEvent, QuerySession
-from ..core.events import AgentEvent, PlanUpdated
+from ..core.events import PlanUpdated
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..contracts.application import (
     ApplicationRequest,
@@ -35,7 +36,7 @@ from ..contracts.channel import (
     ChannelInputKind,
     ChannelThreadRef,
 )
-from ..contracts.plan import PlanControl
+from krelcode.contracts.plan_control import PlanControl
 from .controller import SessionController
 from .envelope import SessionEnvelope
 from .event_router import EnvelopeSink, SessionEventRouter

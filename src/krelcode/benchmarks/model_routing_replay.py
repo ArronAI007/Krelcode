@@ -12,7 +12,7 @@ from krelcode.contracts.gateway_routing_policy import (
     ModelRoutingPlan,
     StepRoutingSignals,
 )
-from krelcode.gateway.model_routing import decide_step_route
+from krelcode.contracts.model_routing import decide_step_route
 
 
 @dataclass(frozen=True)

@@ -22,14 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from ..core.events import (
-    AgentEvent,
-    EventBus,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-    ToolCallStarted,
-)
+from ..core.events import EventBus, RunCancelled, RunFinished, RunStarted, ToolCallStarted
+from krelcode.core.events import AgentEvent
 
 TRACKED_WRITE_TOOLS = {"write_file", "edit_file"}
 LABEL_MAX_CHARS = 60

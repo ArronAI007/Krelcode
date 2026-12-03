@@ -14,7 +14,8 @@ from typing import Awaitable, cast, Callable, List, Optional, TextIO
 
 from ..agent.turn.runtime import AgentRuntime
 from ..agent.usage import UsageTracker
-from ..core.events import AgentEvent, PermissionDenied, ToolCallCompleted
+from ..core.events import PermissionDenied, ToolCallCompleted
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..contracts.application import (
     ApplicationRequest,

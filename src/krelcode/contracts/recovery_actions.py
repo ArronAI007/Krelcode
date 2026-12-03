@@ -7,13 +7,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Sequence
 
-from .task_lifecycle import (
-    SideEffectCommitPhase,
-    SideEffectStatus,
-    SideEffectSubmissionCertainty,
-    TaskRecoveryDecision,
-    TaskSideEffectRecord,
-)
+from krelcode.contracts.task_lifecycle import TaskRecoveryDecision
+from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord
 
 
 class TaskRecoveryAction(str, Enum):

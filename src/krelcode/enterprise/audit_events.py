@@ -6,7 +6,7 @@ import re
 from typing import Any, Mapping
 
 from ..contracts.content_capture import ContentCapturePolicy
-from ..core.events import AgentEvent
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 
 

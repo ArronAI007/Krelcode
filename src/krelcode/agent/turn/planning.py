@@ -9,13 +9,8 @@ from krelcode.contracts.application import (
     RiskLevel,
     TaskShape,
 )
-from krelcode.contracts.plan import (
-    PlanControl,
-    PlanControlMode,
-    PlanModeControl,
-    PlannerExecutorControl,
-    TodoControl,
-)
+from krelcode.contracts.plan import PlanControlMode
+from krelcode.contracts.plan_control import PlanControl, PlanModeControl, PlannerExecutorControl, TodoControl
 from krelcode.contracts.plan_ops import (
     legacy_plan_control,
     parse_plan_nodes,

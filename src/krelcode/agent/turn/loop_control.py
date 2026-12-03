@@ -11,13 +11,8 @@ from krelcode.contracts.loop import (
     WaitCondition,
     WaitKind,
 )
-from krelcode.core.events import (
-    AgentEvent,
-    ErrorOccurred,
-    ProgressUpdated,
-    QueryPhaseChanged,
-    TaskStateChanged,
-)
+from krelcode.core.events import ErrorOccurred, ProgressUpdated, QueryPhaseChanged, TaskStateChanged
+from krelcode.core.events import AgentEvent
 from krelcode.core.messages import Message, ToolCall
 from .loop_state import AgentLoopStateMachine
 

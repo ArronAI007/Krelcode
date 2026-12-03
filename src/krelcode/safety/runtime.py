@@ -13,20 +13,15 @@ from dataclasses import dataclass, field, replace
 from html import escape
 from typing import Optional, Protocol, Sequence
 
-from ..contracts.plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanControlMode,
-    PlanNodeStatus,
-    PlanRole,
-)
+from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNodeStatus, PlanRole
+from krelcode.contracts.plan_control import PlanControl
 from ..contracts.plan_ops import (
     legacy_plan_control,
     parse_plan_nodes,
     plan_snapshot_views,
     update_plan_control,
 )
-from ..contracts.runtime import PermissionMode
+from krelcode.contracts.runtime import PermissionMode
 from ..contracts.tool import ToolContext
 
 

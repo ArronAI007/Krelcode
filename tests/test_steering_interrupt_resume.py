@@ -25,20 +25,12 @@ from krelcode.contracts.environment import (
     EnvironmentInstance,
     EnvironmentKind,
 )
-from krelcode.contracts.plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanControlMode,
-    PlanNode,
-)
+from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNode
+from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
-from krelcode.contracts.runtime import RuntimeTaskExecutorPort
-from krelcode.contracts.task_lifecycle import (
-    SideEffectStatus,
-    TaskContinuation,
-    TaskRecoveryCheck,
-    TaskRecoveryDecision,
-)
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
+from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryCheck, TaskRecoveryDecision
+from krelcode.contracts.side_effects import SideEffectStatus
 from krelcode.core.events import SideEffectConfirmationRequired
 from krelcode.core.messages import Message, SteeringInput, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished

@@ -19,19 +19,15 @@ from ..agent.context.context_checkpoint_ports import (
     CompactStorePort,
     MemoryStorePort,
 )
-from ..contracts.runtime import (
-    RuntimeCheckpointRef,
-    RuntimeContinuationPort,
-    RuntimeContinuationResult,
-    RuntimeTaskRuntimePort,
-    RuntimeTaskState,
-)
+from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTaskState
+from krelcode.contracts.runtime_ports import RuntimeContinuationPort, RuntimeContinuationResult, RuntimeTaskRuntimePort
 from ..contracts.state import StateCheckpointBundle, StateCheckpointStorePort
-from ..contracts.task_lifecycle import TaskContinuation
+from krelcode.contracts.task_lifecycle import TaskContinuation
 from ..contracts.trace import TraceLink
 from ..contracts.directives import TaskDirective
 from ..contracts.directives import DirectiveStatus
-from ..contracts.plan import PlanControl, PlanNodeStatus
+from krelcode.contracts.plan import PlanNodeStatus
+from krelcode.contracts.plan_control import PlanControl
 from ..core.messages import Message, SteeringInput
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
 from ..agent.turn.steering_runtime import project_recovery_directives
@@ -504,7 +500,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         contract_hash = str(
             self.loop.agent_contract.contract_hash
             if self.loop.agent_contract is not None else "")
-        trace = getattr(self.loop, "observability_trace_context", None)
+        trace = self.loop.observability_trace_context
         return TaskContinuation(
             objective=goal or stored.objective,
             acceptance_criteria=(
@@ -584,19 +580,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             )
         except ValueError:
             return
-        existing = tuple(
-            getattr(self.loop, "pending_trace_links", ()) or ())
-        if link.to_dict() not in [
-            item.to_dict() if isinstance(item, TraceLink)
-            else dict(item)
-            for item in existing
-            if isinstance(item, (TraceLink, Mapping))
-        ]:
-            setattr(
-                self.loop,
-                "pending_trace_links",
-                (*existing, link.to_dict()),
-            )
+        self.loop.append_pending_trace_link(link.to_dict())
 
     def capture_current(
         self,

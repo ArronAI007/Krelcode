@@ -13,22 +13,11 @@ from ...contracts.external_state import (
     ExternalObjectRef,
     ExternalObjectState,
 )
-from ...contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskRecoveryContextPort,
-    RuntimeTaskState,
-)
-from ...contracts.task_lifecycle import (
-    SideEffectCommitPhase,
-    SideEffectStatus,
-    SideEffectSubmissionCertainty,
-    TaskContinuation,
-    TaskRecoveryCheck,
-    TaskRecoveryDecision,
-    TaskSideEffectRecord,
-    evaluate_side_effect_replay,
-)
+from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRecoveryContextPort
+from ...contracts.task_lifecycle import TaskRecoveryCheck
+from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryDecision
+from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, evaluate_side_effect_replay
 from .task_state_control import unsafe_checkpoint_recovery
 
 

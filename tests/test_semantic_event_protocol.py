@@ -11,17 +11,8 @@ from krelcode.contracts.semantic_events import (
     EventVisibility,
     SemanticCategory,
 )
-from krelcode.core.events import (
-    ApprovalResolved,
-    ArtifactLifecycleChanged,
-    ContextAssembled,
-    ErrorClassified,
-    LLMThinkingDelta,
-    MiddlewareEvaluated,
-    ProgressUpdated,
-    TaskStateChanged,
-    UsageUpdated,
-)
+from krelcode.core.events import ApprovalResolved, ArtifactLifecycleChanged, ErrorClassified, LLMThinkingDelta, MiddlewareEvaluated, ProgressUpdated, TaskStateChanged, UsageUpdated
+from krelcode.core.context_events import ContextAssembled
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.session_events import SessionEvent
 from krelcode.llm.providers.mock import MockProvider

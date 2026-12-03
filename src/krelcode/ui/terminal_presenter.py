@@ -19,12 +19,9 @@ from typing import Awaitable, Callable, Optional, cast
 
 from ..agent.turn.loop import AgentLoop
 from ..core.tokens import estimate_history_tokens
-from ..core.events import (
-    AgentEvent,
-    MemoryCandidateObserved,
-    MemoryWritten,
-    RunStarted,
-)
+from ..core.events import RunStarted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryCandidateObserved, MemoryWritten
 from ..core.redact import SecretRedactor
 from ..session.controller import SessionController
 from ..session.input import InputAction, InputProcessor

@@ -8,10 +8,13 @@ import time
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
-from typing import ContextManager, Mapping, Protocol, Sequence
+from typing import Callable, ContextManager, Mapping, Protocol, Sequence
 from uuid import uuid4
 
 from .business_document import BusinessDocumentPatch
+from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from .state_objects import CrossStoreCommitResult
+from krelcode.contracts.task_lifecycle import TaskEventCursor
 
 
 def _mapping(value: object) -> Mapping[str, object]:
@@ -355,10 +358,76 @@ class SessionCommitEnvelopeStorePort(Protocol):
     ) -> SessionCommitEnvelope: ...
 
 
+class SessionTaskRuntimePort(Protocol):
+    """Narrow Task-runtime view required by a Session commit."""
+
+    def inspect(self, task_id: str) -> RuntimeTaskState: ...
+
+    def task(self, task_id: str) -> RuntimeTask: ...
+
+    def record_event(
+        self,
+        task_id: str,
+        payload: Mapping[str, object],
+        *,
+        event_type: str = "",
+        event_id: str = "",
+        publish_notification: bool = True,
+        increment_state_sequence: bool = True,
+    ) -> TaskEventCursor: ...
+
+    def read_events(
+        self,
+        task_id: str,
+        *,
+        after_sequence: int = 0,
+        limit: int = 1_000,
+    ) -> Sequence[Mapping[str, object]]: ...
+
+    def update_state_pointer(
+        self,
+        task_id: str,
+        **changes: object,
+    ) -> object | None: ...
+
+    def publish_task_state(
+        self,
+        task_id: str,
+        *,
+        event_type: str = "task_state_adopted",
+    ) -> None: ...
+
+    def flush_progress(self, task_id: str = "") -> int: ...
+
+
+class SessionCommitPort(Protocol):
+    """Harness-facing port for one atomic document + Task Session change.
+
+    The harness owns no journal, coordinator or envelope store.  Composition
+    injects an implementation that binds those durable concerns, so a Session
+    commit stays a single call from the harness point of view.
+    """
+
+    def commit(
+        self,
+        request: SessionCommitRequest,
+        *,
+        invalidate: Callable[[str], object] | None = None,
+    ) -> CrossStoreCommitResult: ...
+
+    def recover_pending(
+        self,
+        *,
+        invalidate: Callable[[str], object] | None = None,
+    ) -> tuple[CrossStoreCommitResult, ...]: ...
+
+
 __all__ = [
     "SessionCommitEnvelope",
     "SessionCommitEnvelopeStatus",
     "SessionCommitEnvelopeStorePort",
+    "SessionCommitPort",
     "SessionCommitRequest",
+    "SessionTaskRuntimePort",
     "SessionTaskUpdate",
 ]

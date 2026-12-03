@@ -21,7 +21,8 @@ from krelcode.contracts.governance import (
     SandboxProfile,
     SecurityDecisionValue,
 )
-from krelcode.contracts.runtime import PermissionMode, RuntimeSnapshot
+from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from krelcode.core.errors import ConfigError
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.events import SecurityDecisionRecorded

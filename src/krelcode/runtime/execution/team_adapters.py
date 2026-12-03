@@ -12,14 +12,10 @@ from ...contracts.communication import (
     CommunicationContract,
     negotiate_communication_contract,
 )
-from ...contracts.remote_task import (
-    RemoteAgentDescriptor,
-    RemoteAgentTransportPort,
-)
-from ...contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
+from ...contracts.remote_task import RemoteAgentTransportPort
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from ...contracts.team import (
     MemberAdapterManifest,
     MemberAdapterOperation,
@@ -33,7 +29,6 @@ from ...contracts.team import (
     TeamState,
     TeamWorkItem,
 )
-from ...gateway.remote_agent import RemoteAgentTaskExecutor
 from .team_coordinator import (
     TeamRuntimeSubmission,
     TemplateTeamSubmissionFactory,
@@ -253,6 +248,7 @@ class FrameworkAgentMemberAdapter:
         agent_id: str,
         template: RuntimeTask,
         supports_resume: bool = False,
+        executor_factory: Callable[[], RuntimeTaskExecutorPort] | None = None,
     ) -> None:
         operations = [
             MemberAdapterOperation.SUBMIT,
@@ -275,6 +271,7 @@ class FrameworkAgentMemberAdapter:
         self.transport = transport
         self.agent_id = agent_id
         self.template = template
+        self.executor_factory = executor_factory
         self._last_descriptor: RemoteAgentDescriptor | None = None
 
     @property
@@ -327,10 +324,13 @@ class FrameworkAgentMemberAdapter:
         member: TeamMember,
         state: TeamState,
     ) -> TeamRuntimeSubmission:
+        executor_factory = self.executor_factory
+        if executor_factory is None:
+            raise RuntimeError(
+                "FrameworkAgentMemberAdapter 需要注入远程执行器工厂")
         factory = TemplateTeamSubmissionFactory(
             self.template,
-            lambda _: RemoteAgentTaskExecutor(
-                self.transport, self.agent_id),
+            lambda _: executor_factory(),
         )
         submission = factory.build(
             manifest, work_item, member, state)

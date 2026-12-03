@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Awaitable, Mapping, Protocol, Tuple
 
 from ...contracts.memory_governance import MemoryAccessGrant
-from ...contracts.runtime import RuntimeSnapshot
+from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from ...core.context_usage import ContextUsageSnapshot
-from ...core.events import AgentEvent, MemoryLoaded
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryLoaded
 from ..context.context_source import ContextAssembly
 from ..context.context_turn_observability import memory_selection
 

@@ -12,11 +12,8 @@ from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.checkpoint import CheckpointMetrics
 from krelcode.contracts.capacity import CapacityReasonCode
 from krelcode.contracts.durable_execution import StateTierPolicy
-from krelcode.contracts.runtime import (
-    DurabilityProfile,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
+from krelcode.contracts.runtime import DurabilityProfile, RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 from krelcode.runtime.capacity import CapacityLimits, LocalCapacityController
 from krelcode.runtime.execution import LocalTaskRuntime

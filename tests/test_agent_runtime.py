@@ -7,7 +7,7 @@ from pathlib import Path
 
 from krelcode.agent.loop import AgentLoop
 from krelcode.agent.runtime import AgentRuntime
-from krelcode.core.events import ContextCheckpointCreated
+from krelcode.core.context_events import ContextCheckpointCreated
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.safety.policy import AllowAllPolicy

@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.team import (
     TeamInterface,
     TeamManifest,

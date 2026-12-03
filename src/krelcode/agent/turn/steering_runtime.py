@@ -14,13 +14,9 @@ from ...contracts.directives import (
     TaskDirective,
 )
 from ...contracts.tool import ToolContext
-from ...contracts.task_lifecycle import TaskContinuation
-from ...contracts.plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanNode,
-    PlanNodeStatus,
-)
+from krelcode.contracts.task_lifecycle import TaskContinuation
+from krelcode.contracts.plan import PlanApprovalStatus, PlanNode, PlanNodeStatus
+from krelcode.contracts.plan_control import PlanControl
 from ...core.messages import ImageRef, Message, SteeringInput
 from ...core.events import DirectiveApplied, UserSteered
 from .observation import steering_observation

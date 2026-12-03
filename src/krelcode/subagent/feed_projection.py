@@ -5,23 +5,8 @@ from __future__ import annotations
 import json
 from typing import Dict, Optional, Tuple
 
-from ..core.events import (
-    ContextCompressed,
-    ErrorOccurred,
-    LLMStreamDelta,
-    LLMThinkingDelta,
-    LLMAttemptCompleted,
-    QueryPhaseChanged,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-    StepStarted,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolOutputDelta,
-    ToolProgress,
-    UserSteered,
-)
+from ..core.events import ErrorOccurred, LLMStreamDelta, LLMThinkingDelta, LLMAttemptCompleted, QueryPhaseChanged, RunCancelled, RunFinished, RunStarted, StepStarted, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserSteered
+from krelcode.core.context_events import ContextCompressed
 
 
 def project_feed_event(

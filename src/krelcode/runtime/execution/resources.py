@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from typing import Awaitable, Callable
 
-from krelcode.contracts.runtime import (
-    RuntimeResourcePort,
-    RuntimeResourceRegistryPort,
-)
+from krelcode.contracts.runtime_ports import RuntimeResourcePort, RuntimeResourceRegistryPort
 
 
 class RuntimeResourceAdapter(RuntimeResourcePort):

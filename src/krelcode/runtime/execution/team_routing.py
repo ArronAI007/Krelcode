@@ -6,10 +6,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
-from ...contracts.remote_task import (
-    RemoteAgentDescriptor,
-    RemoteTaskUpdateMode,
-)
+from krelcode.contracts.remote_update import RemoteTaskUpdateMode
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor
 from ...contracts.team import TeamMember, TeamWorkItem
 
 

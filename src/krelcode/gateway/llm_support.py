@@ -8,15 +8,9 @@ import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Callable, Optional, Protocol, cast
 
-from ..contracts.gateway import (
-    GatewayContext,
-    GatewayLayer,
-    LLMGatewayRequest,
-    LLMGatewayRoute,
-    ModelRouteCandidate,
-    ProviderHealthPort,
-    TenantQuotaPort,
-)
+from ..contracts.gateway import ModelRouteCandidate
+from krelcode.contracts.gateway import GatewayContext, GatewayLayer, LLMGatewayRequest, LLMGatewayRoute
+from krelcode.contracts.gateway_ports import ProviderHealthPort, TenantQuotaPort
 from ..core.tokens import estimate_text_tokens
 from ..core.messages import ImageBlock, Message
 from ..llm.base import (

@@ -14,13 +14,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Iterable, Optional, Sequence, cast
 
-from ..core.events import (
-    AgentEvent,
-    EventBus,
-    MemoryCandidateObserved,
-    RunFinished,
-    RunStarted,
-)
+from ..core.events import EventBus, RunFinished, RunStarted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryCandidateObserved
 from ..contracts.state_objects import DeletionMode
 from .memory import MemoryStore
 from .memory_models import (

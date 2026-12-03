@@ -12,20 +12,9 @@ from pathlib import Path
 from typing import Any, Callable, Coroutine, Mapping, Optional, Sequence
 
 from .. import __version__
-from ..core.events import (
-    AgentEvent,
-    ApprovalRequested,
-    ContextCompressed,
-    ErrorOccurred,
-    EventBus,
-    LLMResponseReceived,
-    PermissionDenied,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-    ToolCallCompleted,
-    ToolCallStarted,
-)
+from ..core.events import ApprovalRequested, ErrorOccurred, EventBus, LLMResponseReceived, PermissionDenied, RunCancelled, RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import ContextCompressed
 from .config import (
     TelemetryConfig,
     TelemetryConfigError,

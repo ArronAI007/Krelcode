@@ -14,8 +14,8 @@ from ...contracts.durable_execution import (
 )
 from ...contracts.execution_fence import ExecutionFenceAcquireMode
 from ...contracts.execution_fence import FenceConflictError
-from ...contracts.runtime import RuntimeTaskExecutorPort
-from ...contracts.task_lifecycle import TaskEventCursor
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
+from krelcode.contracts.task_lifecycle import TaskEventCursor
 
 
 class DurableTaskLocator:

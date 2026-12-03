@@ -4,11 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.core.events import (
-    ContextCompressed, ErrorOccurred, LLMStreamDelta, PermissionDenied,
-    RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted, ToolOutputDelta,
-    ToolProgress,
-)
+from krelcode.core.events import ErrorOccurred, LLMStreamDelta, PermissionDenied, RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress
+from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import ToolCall
 from krelcode.ui.render import (
     GREEN, RED, RESET, TOOL_PANEL_BG, StreamRenderer, colorize_diff,

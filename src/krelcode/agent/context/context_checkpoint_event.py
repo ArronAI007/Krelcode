@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, Sequence
 
-from krelcode.core.events import ContextCheckpointCreated
+from krelcode.core.context_events import ContextCheckpointCreated
 
 
 class _Plan(Protocol):

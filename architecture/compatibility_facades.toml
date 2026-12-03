@@ -56,18 +56,6 @@ internal_uses = [
 ]
 
 [[facades]]
-path = "src/krelcode/agent/context/tokens.py"
-legacy = "krelcode.agent.context.tokens"
-new_imports = [
-  "krelcode.core.tokens",
-]
-deprecated_in = "0.81.0"
-remove_in = "1.0.0"
-internal_use = false
-internal_uses = [
-]
-
-[[facades]]
 path = "src/krelcode/agent/context_assembler.py"
 legacy = "krelcode.agent.context_assembler"
 new_imports = [
@@ -837,6 +825,8 @@ new_imports = [
   "krelcode.benchmarks.behavior_reporting",
   "krelcode.benchmarks.behavior_runner",
   "krelcode.benchmarks.behavior_session",
+  "krelcode.benchmarks.behavior_simulation_cases",
+  "krelcode.benchmarks.coding_simulation",
   "krelcode.benchmarks.live_cli",
   "krelcode.benchmarks.report_store",
   "krelcode.config",

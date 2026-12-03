@@ -7,7 +7,8 @@ from pathlib import Path
 
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.query import QueryEvent
-from krelcode.core.events import ContextManifestCreated, EventBus
+from krelcode.core.events import EventBus
+from krelcode.core.context_events import ContextManifestCreated
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

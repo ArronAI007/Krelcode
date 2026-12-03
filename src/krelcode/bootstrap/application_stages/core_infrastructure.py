@@ -1,0 +1,202 @@
+"""Runtime infrastructure wiring extracted from the core build stage.
+
+These helpers only build and connect infrastructure adapters; the stage keeps
+ownership of ordering, configuration lookup and failure handling.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+import uuid
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional, cast
+
+from ...capabilities.registry import CapabilityRegistry
+from ...runtime.environment.resources import EnvironmentResourceRegistry
+from ...runtime.environment.local import LocalEnvironmentProvisioner
+from ...mcp.task_runtime import TaskMCPRuntime
+from ... import __version__
+from ...core.redact import SecretRedactor
+from ...observability.models import stable_hash
+from ...observability.metric_export import InMemoryMetricExporter
+from ...observability import ObservabilitySink, RunManifest
+from ...contracts.trace import TraceContext
+from ...observability.settings import ObservabilityOptions
+from ...enterprise.policy import EnterprisePolicy
+from ...safety.credentials import LocalCredentialBroker
+from ...safety.egress import (
+    LocalEgressProxyBroker,
+    egress_enforcement_from_mapping,
+)
+from ...safety.sandbox import ExecutionSandbox
+from ...storage.storage_lifecycle import LocalStorageLifecycleRegistry
+from ...storage.storage_lifecycle_metrics_store import (
+    LocalStorageLifecycleMetricsStore,
+)
+
+
+def _trace_state_env(value: str) -> dict[str, str]:
+    state: dict[str, str] = {}
+    for item in str(value or "").split(","):
+        key, separator, item_value = item.partition("=")
+        if separator and key.strip():
+            state[key.strip()] = item_value.strip()
+    return state
+
+
+def _mapping(value: object) -> dict[str, object] | None:
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+async def wire_runtime_infrastructure(
+    *,
+    workspace_root: Path,
+    sandbox: object | None,
+    redactor: SecretRedactor,
+    browser_runtime: object | None,
+    loop_services: Any,
+    enterprise_policy: EnterprisePolicy,
+    environment_config: Mapping[str, object],
+    note: Callable[[str], None],
+) -> dict[str, object]:
+    """Build and connect storage, environment, credential and identity adapters."""
+    storage_lifecycle_metrics_store = LocalStorageLifecycleMetricsStore(
+        workspace_root
+        / ".krelcode" / "storage" / "storage-metrics.jsonl"
+    )
+    storage_lifecycle_registry = LocalStorageLifecycleRegistry(
+        workspace_root
+        / ".krelcode" / "storage" / "lifecycle.sqlite3"
+    )
+    environment_runtime = LocalEnvironmentProvisioner(
+        workspace_root,
+        sandbox=cast(Optional[ExecutionSandbox], sandbox),
+        redactor=redactor,
+        supports_secret_broker=True,
+        secret_delivery_modes=("env",),
+        supports_browser=bool(getattr(
+            getattr(browser_runtime, "options", None),
+            "enabled",
+            False,
+        )),
+        state_root=(
+            workspace_root
+            / ".krelcode" / "environments"
+        ),
+        log=note,
+    )
+    environment_runtime.storage_lifecycle_registry = (
+        storage_lifecycle_registry)
+    environment_runtime.storage_lifecycle_metrics_store = (
+        storage_lifecycle_metrics_store)
+    credential_broker = LocalCredentialBroker(
+        lambda reference, _request: os.environ.get(
+            reference.reference, ""))
+    egress_proxy = (
+        LocalEgressProxyBroker(
+            str(environment_config["egress_proxy_url"]),
+            strict=enterprise_policy.enabled,
+            enforcement_evidence=egress_enforcement_from_mapping(
+                _mapping(environment_config.get("egress_enforcement"))),
+        )
+        if environment_config.get("egress_proxy_url") else None
+    )
+    from ...enterprise.agent_identity import AgentIdentityRegistry
+    from ...safety.security_flow import RuleBasedOutboundDataGuard
+    agent_identity_registry = (
+        AgentIdentityRegistry(
+            workspace_root
+            / ".krelcode" / "enterprise" / "agent-identities.json"
+        )
+        if enterprise_policy.enabled else None
+    )
+    updated_services = replace(
+        loop_services,
+        credentials=credential_broker,
+        agent_identity_registry=agent_identity_registry,
+        outbound_data_guard=RuleBasedOutboundDataGuard(
+            forbidden_fragments=redactor.secrets,
+        ),
+    )
+    return {
+        "services": updated_services,
+        "storage_lifecycle_metrics_store": storage_lifecycle_metrics_store,
+        "storage_lifecycle_registry": storage_lifecycle_registry,
+        "environment_runtime": environment_runtime,
+        "credential_broker": credential_broker,
+        "egress_proxy": egress_proxy,
+        "agent_identity_registry": agent_identity_registry,
+    }
+
+
+async def build_observability_sink(
+    *,
+    context: Any,
+    loop: Any,
+    redactor: SecretRedactor,
+    runtime_release: Any,
+    tool_names: tuple[str, ...],
+) -> Optional[ObservabilitySink]:
+    """Build, start and attach the observability sink for this process."""
+    observability: Optional[ObservabilitySink] = None
+    options = ObservabilityOptions.from_args_and_config(
+        context.args, context.config)
+    if options.enabled:
+        experiment = context.experiment
+        provider_name = str(
+            getattr(loop.llm, "name", type(loop.llm).__name__))
+        model_name = str(getattr(loop.llm, "model", "") or "")
+        run_id = (
+            f"{int(time.time())}-{uuid.uuid4().hex[:12]}"
+        )
+        manifest = RunManifest(
+            run_id=run_id,
+            started_at=time.time(),
+            workspace_root=str(loop.tool_context.workspace_root.resolve()),
+            code_version=__version__,
+            provider=provider_name,
+            model=model_name,
+            run_mode=context.run_mode.value,
+            permission_mode=loop.tool_context.runtime.permission_mode.value,
+            config_hash=stable_hash(context.config),
+            tool_catalog_hash=stable_hash(tool_names),
+            tool_names=tool_names,
+            experiment_id=experiment.profile.id if experiment else "",
+            experiment_name=experiment.profile.name if experiment else "",
+            experiment_hash=(
+                experiment.profile_hash if experiment is not None else ""),
+            experiment_knobs=(
+                dict(experiment.profile.knobs)
+                if experiment is not None else {}),
+            runtime_release=runtime_release,
+            traceparent=os.environ.get("TRACEPARENT", ""),
+            trace_state=_trace_state_env(os.environ.get("TRACESTATE", "")),
+            metadata={
+                "experiment_warnings": list(experiment.warnings)
+                if experiment is not None else [],
+            },
+        )
+        loop.set_observability_trace_context(
+            TraceContext.from_traceparent(
+                manifest.traceparent,
+                trace_state=manifest.trace_state,
+            ),
+        )
+        observability = ObservabilitySink(
+            loop.tool_context.workspace_root,
+            manifest,
+            redactor,
+            queue_size=options.queue_size,
+            max_string_chars=options.max_string_chars,
+            max_collection_items=options.max_collection_items,
+            include_text_previews=options.include_text_previews,
+            capture_policy=options.capture_policy,
+            retention_policy=options.retention_policy(),
+            on_drop=context.note,
+            metric_exporter=InMemoryMetricExporter(),
+        )
+        await observability.start()
+        observability.attach(loop.bus)
+    return observability

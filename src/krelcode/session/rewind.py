@@ -21,20 +21,11 @@ from ..agent.context.context_plan import ContextPlanSnapshot
 from ..agent.context.context_checkpoint import ContextCheckpointStore
 from ..agent.turn.loop import AgentLoop
 from ..agent.turn.runtime import AgentRuntime
-from ..core.events import (
-    AgentEvent,
-    EventBus,
-    PlanUpdated,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-)
+from ..core.events import EventBus, PlanUpdated, RunCancelled, RunFinished, RunStarted
+from krelcode.core.events import AgentEvent
 from ..core.messages import Message
-from ..contracts.plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanControlMode,
-)
+from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode
+from krelcode.contracts.plan_control import PlanControl
 from ..contracts.plan_ops import (
     legacy_plan_control,
 )
@@ -50,7 +41,7 @@ from .checkpoint import (
 )
 from .compact_checkpoint import restore_compact_checkpoint
 from .compact_checkpoint import CompactCheckpointStore
-from ..contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.runtime import RuntimeCheckpointRef
 from .continuation import SessionContinuationAdapter
 from .lifecycle import SessionLifecycle
 from .runtime_ports import CheckpointPort, RestoreTurnsResultPort

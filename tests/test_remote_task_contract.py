@@ -11,13 +11,8 @@ from krelcode.contracts.delegation import (
     DelegationResult,
     DelegationStatus,
 )
-from krelcode.contracts.remote_task import (
-    RemoteTaskBinding,
-    RemoteTaskControl,
-    RemoteTaskEventKind,
-    RemoteTaskRequest,
-    RemoteTaskStatus,
-)
+from krelcode.contracts.remote_agent import RemoteTaskBinding, RemoteTaskRequest
+from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskEventKind, RemoteTaskStatus
 from krelcode.daemon.client_agents import RemoteAgentHandle
 from krelcode.daemon.remote_task import DaemonRemoteAgentTransport
 from krelcode.subagent.feed import AgentFeedEntry, AgentFeedPage

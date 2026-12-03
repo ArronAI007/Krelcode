@@ -20,7 +20,7 @@ from ..llm.retry import RetryPolicy, RetryingProvider
 from ..safety.policy import SandboxPolicy
 from ..contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolContext
 from ..contracts.prompt_surface import PromptSurfaceResult
-from ..core.events import AgentEvent
+from krelcode.core.events import AgentEvent
 from .prompt import (
     SECURITY_REVIEW_SYSTEM_PROMPT,
     build_security_review_input,

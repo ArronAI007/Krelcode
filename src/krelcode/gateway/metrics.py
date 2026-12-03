@@ -5,12 +5,9 @@ from __future__ import annotations
 from typing import Mapping
 
 from ..contracts.cost_governance import CostDimensions
-from ..contracts.gateway import (
-    GatewayAttemptMetrics,
-    GatewayMetricsPort,
-    GatewayRecoveryEvent,
-    GatewayStreamMetrics,
-)
+from krelcode.contracts.gateway import GatewayAttemptMetrics, GatewayStreamMetrics
+from krelcode.contracts.gateway_reliability import GatewayRecoveryEvent
+from krelcode.contracts.gateway_ports import GatewayMetricsPort
 from ..contracts.gateway_analytics import GatewayRoutingAnalytics
 from ..contracts.gateway_diagnostics import (
     GatewayDecisionObservation,

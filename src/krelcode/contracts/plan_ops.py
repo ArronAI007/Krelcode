@@ -7,13 +7,8 @@ from collections.abc import Mapping as MappingABC
 from collections.abc import Sequence as SequenceABC
 from typing import Mapping, Sequence
 
-from .plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanControlMode,
-    PlanNode,
-    PlanNodeStatus,
-)
+from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNode, PlanNodeStatus
+from krelcode.contracts.plan_control import PlanControl
 
 
 def parse_plan_nodes(

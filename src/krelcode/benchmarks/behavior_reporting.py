@@ -9,11 +9,8 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from .behavior_cases import BEHAVIOR_CASES
-from .behavior_models import (
-    BehaviorReport,
-    BehaviorTrialResult,
-    _report_int,
-)
+from .behavior_models import BehaviorReport, BehaviorTrialResult
+from .behavior_report_codec import _report_int
 
 
 def aggregate_behavior_reports(

@@ -1,6 +1,5 @@
 """Agent gateway: tenant task admission, routing and session continuity."""
 
-from __future__ import annotations
 
 import asyncio
 import hashlib
@@ -8,7 +7,7 @@ import time
 import uuid
 from dataclasses import replace
 from collections.abc import Set
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Mapping, Optional, Sequence
 
 from krelcode.contracts.application import (
     RiskLevel,
@@ -22,27 +21,13 @@ from krelcode.contracts.dependency_policy import (
     DependencyKind,
     default_dependency_failure_policy,
 )
-from krelcode.contracts.gateway import (
-    AgentGatewayPort,
-    AgentGatewayRequest,
-    AgentGatewayResult,
-    GatewayDependencyMode,
-    GatewayAuditPort,
-    GatewayDecision,
-    GatewayCorrelation,
-    GatewayLayer,
-    TenantQuotaPort,
-)
-from krelcode.contracts.runtime import (
-    HarnessReleaseIdentity,
-    RuntimeIdentity,
-    RuntimeRetryPolicy,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskRuntimePort,
-    RuntimeTaskState,
-    RuntimeSandboxBinding,
-)
+from krelcode.contracts.gateway import GatewayDependencyMode
+from krelcode.contracts.gateway import AgentGatewayRequest, AgentGatewayResult, GatewayDecision, GatewayCorrelation, GatewayLayer
+from krelcode.contracts.gateway_ports import AgentGatewayPort, GatewayAuditPort, TenantQuotaPort
+from krelcode.contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
+from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
 from krelcode.contracts.release_rollback import (
     ReleaseRollbackRuntimeSnapshot,
     RollbackBudgetSummary,
@@ -69,61 +54,11 @@ class AgentGatewayError(RuntimeError):
     """Base error for agent-task gateway execution."""
 
 
-class _QuotaReleasingExecutor(RuntimeTaskExecutorPort):
-    def __init__(
-        self,
-        executor: RuntimeTaskExecutorPort,
-        quota: Optional[TenantQuotaPort],
-        tenant_id: str,
-        reservation_id: str = "",
-        on_settled: Optional[
-            Callable[[RuntimeTask, Optional[str], Optional[BaseException]], None]
-        ] = None,
-    ) -> None:
-        self.executor = executor
-        self.quota = quota
-        self.tenant_id = tenant_id
-        self.reservation_id = reservation_id
-        self.on_settled = on_settled
-        self._released = False
+# re-exported from .agent_executors (public surface preserved)
+from .agent_executors import (
+    _QuotaReleasingExecutor as _QuotaReleasingExecutor,
+)
 
-    async def execute(self, task: RuntimeTask) -> str:
-        try:
-            result = await self.executor.execute(task)
-        except BaseException as exc:
-            if self.on_settled is not None:
-                self.on_settled(task, None, exc)
-            raise
-        else:
-            if self.on_settled is not None:
-                self.on_settled(task, result, None)
-            return result
-        finally:
-            self.release()
-
-    def release(self) -> None:
-        if self.quota is None or self._released:
-            return
-        self._released = True
-        settle = getattr(self.quota, "settle", None)
-        if self.reservation_id and callable(settle):
-            try:
-                settle(
-                    self.reservation_id,
-                    tokens=0,
-                    cost_usd=0.0,
-                    usage_known=True,
-                )
-                return
-            except KeyError:
-                pass
-        release = getattr(self.quota, "release", None)
-        if not callable(release):
-            return
-        try:
-            release(self.tenant_id, layer=GatewayLayer.AGENT)
-        except TypeError:
-            release(self.tenant_id)
 
 
 class AgentGateway(AgentGatewayPort):

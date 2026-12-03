@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.contracts.runtime import RuntimeResourcePort
+from krelcode.contracts.runtime_ports import RuntimeResourcePort
 from krelcode.runtime.execution import LocalRuntimeResourceRegistry
 
 

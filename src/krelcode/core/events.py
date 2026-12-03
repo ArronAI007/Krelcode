@@ -4,8 +4,6 @@ UI / 会话持久化 / 审计都是事件总线的旁路订阅者，agent 内核
 handler 可以是同步或异步函数；subscribe 返回退订函数。
 """
 
-from __future__ import annotations
-
 import inspect
 import time
 from dataclasses import dataclass, field, replace
@@ -13,9 +11,7 @@ from typing import (
     Awaitable, Callable, Dict, List, Mapping, Optional, Tuple, Union,
 )
 
-from .context_usage import ContextUsageSnapshot
 from .messages import Message, ToolCall, ToolResultBlock
-
 
 # ---------------------------------------------------------------------------
 # 事件家族
@@ -31,7 +27,6 @@ class AgentEvent:
     span_id: str = field(default="", compare=False)
     parent_span_id: str = field(default="", compare=False)
     traceparent: str = field(default="", compare=False)
-
 
 @dataclass(frozen=True)
 class RunStarted(AgentEvent):
@@ -51,11 +46,9 @@ class RunStarted(AgentEvent):
     trace_links: tuple[Mapping[str, object], ...] = field(
         default_factory=tuple, compare=False)
 
-
 @dataclass(frozen=True)
 class StepStarted(AgentEvent):
     step: int  # 从 1 开始
-
 
 @dataclass(frozen=True)
 class TaskStateChanged(AgentEvent):
@@ -71,7 +64,6 @@ class TaskStateChanged(AgentEvent):
     turn_id: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class ProgressUpdated(AgentEvent):
     """Stable stage and milestone progress for task-oriented consumers."""
@@ -85,17 +77,14 @@ class ProgressUpdated(AgentEvent):
     step: int = 0
     metadata: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class LLMStreamDelta(AgentEvent):
     text: str
-
 
 @dataclass(frozen=True)
 class LLMThinkingDelta(AgentEvent):
     """reasoning 模型的增量思考文本（仅展示用，不进历史）。"""
     text: str
-
 
 @dataclass(frozen=True)
 class LLMResponseReceived(AgentEvent):
@@ -109,7 +98,6 @@ class LLMResponseReceived(AgentEvent):
     session_id: str = ""
     turn_id: str = ""
     step: int = 0
-
 
 @dataclass(frozen=True)
 class LLMAttemptCompleted(AgentEvent):
@@ -153,13 +141,11 @@ class LLMAttemptCompleted(AgentEvent):
     upstream_http_status: int = 0
     failure_origin: str = ""
 
-
 @dataclass(frozen=True)
 class ModelRouteSelected(AgentEvent):
     """One Gateway route decision observed by the Harness."""
 
     model_route: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class QueryPhaseChanged(AgentEvent):
@@ -172,7 +158,6 @@ class QueryPhaseChanged(AgentEvent):
     phase: str
     detail: str = ""
 
-
 @dataclass(frozen=True)
 class LoopPhaseChanged(AgentEvent):
     """One validated transition in the explicit Agent Loop state machine."""
@@ -183,7 +168,6 @@ class LoopPhaseChanged(AgentEvent):
     step: int = 0
     transition: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class MiddlewareEvaluated(AgentEvent):
     """One deterministic extension-pipeline evaluation."""
@@ -193,7 +177,6 @@ class MiddlewareEvaluated(AgentEvent):
     reason: str = ""
     evaluations: Tuple[Mapping[str, object], ...] = ()
     applied_patches: Tuple[Mapping[str, object], ...] = ()
-
 
 @dataclass(frozen=True)
 class RecoveryDecided(AgentEvent):
@@ -208,13 +191,11 @@ class RecoveryDecided(AgentEvent):
     attempt: int = 0
     evidence: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class ObservationRecorded(AgentEvent):
     """Content-light normalized observation from any feedback source."""
 
     observation: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class BudgetUpdated(AgentEvent):
@@ -222,7 +203,6 @@ class BudgetUpdated(AgentEvent):
 
     budget: Mapping[str, object] = field(default_factory=dict)
     pressure: Tuple[Mapping[str, object], ...] = ()
-
 
 @dataclass(frozen=True)
 class BudgetThresholdReached(AgentEvent):
@@ -233,18 +213,15 @@ class BudgetThresholdReached(AgentEvent):
     budget: Mapping[str, object] = field(default_factory=dict)
     pressure: Tuple[Mapping[str, object], ...] = ()
 
-
 @dataclass(frozen=True)
 class UsageUpdated(AgentEvent):
     """Content-light token, cost and resource usage snapshot."""
 
     usage: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class ToolCallStarted(AgentEvent):
     tool_call: ToolCall
-
 
 @dataclass(frozen=True)
 class ToolProgress(AgentEvent):
@@ -255,7 +232,6 @@ class ToolProgress(AgentEvent):
     message: str
     data: Dict[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class ToolOutputDelta(AgentEvent):
     """工具输出的增量片段，供前台缓存/按需展开。"""
@@ -264,7 +240,6 @@ class ToolOutputDelta(AgentEvent):
     tool_name: str
     text: str
     stream: str = "stdout"
-
 
 @dataclass(frozen=True)
 class ToolCallCompleted(AgentEvent):
@@ -276,7 +251,6 @@ class ToolCallCompleted(AgentEvent):
     diagnostics: Dict[str, object] = field(default_factory=dict)
     execution: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class ActionStateChanged(AgentEvent):
     """One validated transition in the unified Harness Action lifecycle."""
@@ -285,7 +259,6 @@ class ActionStateChanged(AgentEvent):
     status: str
     capability_id: str = ""
     detail: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class InterruptRequested(AgentEvent):
@@ -299,7 +272,6 @@ class InterruptRequested(AgentEvent):
     operator: str = ""
     force: bool = False
 
-
 @dataclass(frozen=True)
 class InterruptAcknowledged(AgentEvent):
     """The runtime accepted an interrupt request without losing task state."""
@@ -309,7 +281,6 @@ class InterruptAcknowledged(AgentEvent):
     task_id: str = ""
     action_id: str = ""
     task_preserved: bool = True
-
 
 @dataclass(frozen=True)
 class ActionInterrupted(AgentEvent):
@@ -321,7 +292,6 @@ class ActionInterrupted(AgentEvent):
     request_id: str = ""
     task_preserved: bool = True
 
-
 @dataclass(frozen=True)
 class HookTriggered(AgentEvent):
     """Hook 已完成一次可观察/可阻断的决策（不暴露完整命令与输出）。"""
@@ -332,7 +302,6 @@ class HookTriggered(AgentEvent):
     reason: str = ""
     system_message: str = ""
 
-
 @dataclass(frozen=True)
 class ApprovalRequested(AgentEvent):
     """策略层需要人工审批（UI 订阅后弹确认；非交互场景由策略 fail-closed）。"""
@@ -341,7 +310,6 @@ class ApprovalRequested(AgentEvent):
     # Broker/transport 层的一次性关联键；空值时兼容旧订阅者并退回 tool_call.id。
     request_id: str = ""
     approval_request: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class ApprovalResolved(AgentEvent):
@@ -359,12 +327,10 @@ class ApprovalResolved(AgentEvent):
     revalidation: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class PermissionDenied(AgentEvent):
     tool_call: ToolCall
     reason: str
-
 
 @dataclass(frozen=True)
 class SecurityDecisionRecorded(AgentEvent):
@@ -372,7 +338,6 @@ class SecurityDecisionRecorded(AgentEvent):
 
     tool_call_id: str
     security: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class SideEffectConfirmationRequired(AgentEvent):
@@ -387,7 +352,6 @@ class SideEffectConfirmationRequired(AgentEvent):
     status: str = "unknown"
     reason: str = ""
     evidence: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class ArtifactLifecycleChanged(AgentEvent):
@@ -405,7 +369,6 @@ class ArtifactLifecycleChanged(AgentEvent):
     action_id: str = ""
     summary: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class EnvironmentLifecycleChanged(AgentEvent):
@@ -427,225 +390,16 @@ class EnvironmentLifecycleChanged(AgentEvent):
     backend: str = ""
     detail: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class AcceptanceEvaluated(AgentEvent):
     """Final acceptance evidence for the current application request."""
 
     acceptance: Mapping[str, object] = field(default_factory=dict)
 
-
-@dataclass(frozen=True)
-class ContextMicrocompacted(AgentEvent):
-    """Old tool results were deterministically summarized/referenced.
-
-    The event carries only accounting metadata; no tool output or working
-    context text is exposed to recorder, stream-json or UI subscribers.
-    """
-
-    trigger: str = "manual"
-    before_tokens: int = 0
-    after_tokens: int = 0
-    compacted_count: int = 0
-    preserved_count: int = 0
-    protected_count: int = 0
-    summarized_count: int = 0
-    referenced_count: int = 0
-
-
-# Compatibility name used by early Step 89 integrations.
-ToolsMicrocompacted = ContextMicrocompacted
-
-
-@dataclass(frozen=True)
-class ContextCompressed(AgentEvent):
-    """历史被结构化摘要压缩，并保留可审计的交接元数据。"""
-    before_tokens: int
-    after_tokens: int
-    strategy: str = "structured_summary"
-    summary_source: str = "model"
-    generation: int = 0
-    high_watermark_tokens: int = 0
-    low_watermark_tokens: int = 0
-    source_savings: Tuple[Tuple[str, int], ...] = ()
-    checkpoint_id: str = ""
-    summary_attempt: Mapping[str, object] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class CompactionRehydrated(AgentEvent):
-    """Content-light report for post-compaction context restoration."""
-
-    trigger: str = "auto"
-    generation: int = 0
-    report_digest: str = ""
-    files: Tuple[str, ...] = ()
-    skills: Tuple[str, ...] = ()
-    omitted_files: Tuple[Mapping[str, object], ...] = ()
-    omitted_skills: Tuple[Mapping[str, object], ...] = ()
-    file_tokens: int = 0
-    skill_tokens: int = 0
-    total_tokens: int = 0
-
-
-@dataclass(frozen=True)
-class CompactionValidated(AgentEvent):
-    """Structured quality report for one compacted context."""
-
-    quality: Mapping[str, object]
-
-
-@dataclass(frozen=True)
-class ContextCheckpointCreated(AgentEvent):
-    """A full resume/fork context checkpoint was persisted.
-
-    The event carries identifiers, counts and hashes only. Full history,
-    Working Context bodies and memory text remain in the workspace-local
-    checkpoint store and are never copied into UI or stream-json channels.
-    """
-
-    checkpoint_id: str
-    session_id: str = ""
-    turn_id: str = ""
-    phase: str = "end"
-    history_hash: str = ""
-    file_count: int = 0
-    memory_count: int = 0
-    compact_checkpoint_id: str = ""
-    context_plan_hash: str = ""
-
-
-@dataclass(frozen=True)
-class ContextAssembled(AgentEvent):
-    """一次真实模型请求的上下文组装快照。
-
-    快照只包含 token 分项、缓存边界和哈希，不携带 Prompt 正文。
-    """
-    snapshot: ContextUsageSnapshot
-    ledger: Optional[Mapping[str, object]] = None
-
-
-@dataclass(frozen=True)
-class ContextManifestCreated(AgentEvent):
-    """One content-light manifest for one final model call."""
-
-    manifest: Mapping[str, object]
-
-
-@dataclass(frozen=True)
-class ContextDropped(AgentEvent):
-    """Budget or scope filtering omitted one or more context sources.
-
-    Only stable source identifiers and accounting metadata are exposed. The
-    omitted source bodies remain in the workspace-local stores.
-    """
-
-    items: Tuple[str, ...] = ()
-    reason: str = "budget"
-
-
-@dataclass(frozen=True)
-class MemoryLoaded(AgentEvent):
-    """Memory entries injected into one concrete model request.
-
-    Entry identities, scopes and token accounting are content-free. Memory
-    bodies stay inside the assembled prompt and are never copied into events.
-    """
-
-    entry_ids: Tuple[str, ...] = ()
-    scope_counts: Tuple[Tuple[str, int], ...] = ()
-    tokens: int = 0
-    source: str = "scoped_memory"
-    request_hash: str = ""
-    principal_id: str = ""
-    retrieval_ms: float = 0.0
-    status: str = "ok"
-
-
-@dataclass(frozen=True)
-class KnowledgeLoaded(AgentEvent):
-    """Content-free identities for knowledge evidence in one request."""
-
-    document_ids: Tuple[str, ...] = ()
-    chunk_ids: Tuple[str, ...] = ()
-    sources: Tuple[str, ...] = ()
-    scope_counts: Tuple[Tuple[str, int], ...] = ()
-    tokens: int = 0
-    query_digest: str = ""
-    query_chars: int = 0
-    retrieval_ms: float = 0.0
-    status: str = "ok"
-
-
-@dataclass(frozen=True)
-class MemoryCandidateObserved(AgentEvent):
-    """Auto Memory produced or refreshed one review candidate."""
-
-    candidate_id: str
-    status: str = "pending"
-    trigger: str = ""
-    confidence: float = 0.0
-    conflict_count: int = 0
-    digest: str = ""
-
-
-@dataclass(frozen=True)
-class MemoryWritten(AgentEvent):
-    """A memory mutation completed; no memory body is included."""
-
-    memory_id: str = ""
-    action: str = "added"
-    scope: str = ""
-    kind: str = ""
-    tokens: int = 0
-    source: str = "manual"
-    candidate_id: str = ""
-    previous_memory_id: str = ""
-    reason: str = ""
-    index_latency_ms: float = 0.0
-
-
-@dataclass(frozen=True)
-class MemoryGovernanceChanged(AgentEvent):
-    """A correction, revocation or deletion changed memory availability.
-
-    The event deliberately carries identities and bounded reasons only.  The
-    authoritative memory body remains in the scoped memory store.
-    """
-
-    memory_id: str
-    action: str
-    scope: str = ""
-    kind: str = ""
-    previous_revision: int = 0
-    revision: int = 0
-    tombstone_ids: Tuple[str, ...] = ()
-    affected_ids: Tuple[str, ...] = ()
-    reason: str = ""
-    policy_version: str = ""
-    operator: str = ""
-    index_latency_ms: float = 0.0
-
-
-@dataclass(frozen=True)
-class CompactCheckpointCreated(AgentEvent):
-    """A pre-compact handoff checkpoint was persisted."""
-
-    checkpoint_id: str
-    generation: int = 0
-    before_tokens: int = 0
-    after_tokens: int = 0
-    summary_digest: str = ""
-    strategy: str = "structured_summary"
-    trigger: str = "manual"
-    source_savings: Tuple[Tuple[str, int], ...] = ()
-
-
 @dataclass(frozen=True)
 class UserSteered(AgentEvent):
     """运行中用户插话被注入历史（Step 26 steering）。"""
     text: str
-
 
 @dataclass(frozen=True)
 class DirectiveApplied(AgentEvent):
@@ -657,7 +411,6 @@ class DirectiveApplied(AgentEvent):
     plan_revision_id: str = ""
     requires_reapproval: bool = False
     evidence: Mapping[str, object] = field(default_factory=dict)
-
 
 @dataclass(frozen=True)
 class PlanUpdated(AgentEvent):
@@ -676,7 +429,6 @@ class PlanUpdated(AgentEvent):
     plan_control: Mapping[str, object] = field(
         default_factory=dict, compare=False)
 
-
 @dataclass(frozen=True)
 class UserInputRequested(AgentEvent):
     """工具/工作流请求前台补充输入。"""
@@ -686,14 +438,12 @@ class UserInputRequested(AgentEvent):
     options: Tuple[str, ...] = ()
     allow_free_text: bool = True
 
-
 @dataclass(frozen=True)
 class UserInputResolved(AgentEvent):
     """请求已结束；不携带答案正文，避免重复进入可视化/持久化通道。"""
 
     request_id: str
     answered: bool = False
-
 
 @dataclass(frozen=True)
 class ShellJobStarted(AgentEvent):
@@ -704,7 +454,6 @@ class ShellJobStarted(AgentEvent):
     pid: int
     cwd: str = ""
 
-
 @dataclass(frozen=True)
 class ShellJobOutput(AgentEvent):
     """后台 Shell job 的实时输出片段（已脱敏）。"""
@@ -712,7 +461,6 @@ class ShellJobOutput(AgentEvent):
     job_id: str
     sequence: int
     text: str
-
 
 @dataclass(frozen=True)
 class ShellJobFinished(AgentEvent):
@@ -723,7 +471,6 @@ class ShellJobFinished(AgentEvent):
     status: str
     exit_code: Optional[int] = None
     preview: str = ""
-
 
 @dataclass(frozen=True)
 class SubagentSpawned(AgentEvent):
@@ -740,7 +487,6 @@ class SubagentSpawned(AgentEvent):
     responsibility_owner: str = ""
     contract_hash: str = ""
 
-
 @dataclass(frozen=True)
 class SubagentFeedUpdated(AgentEvent):
     """子代理 feed 新增一条已脱敏的有序事件。"""
@@ -750,7 +496,6 @@ class SubagentFeedUpdated(AgentEvent):
     text: str
     data: Dict[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class SubagentStateChanged(AgentEvent):
     """子代理运行状态变化；terminal 仍由 SubagentFinished 收口。"""
@@ -759,7 +504,6 @@ class SubagentStateChanged(AgentEvent):
     reason: str = ""
     delegation_id: str = ""
     responsibility_owner: str = ""
-
 
 @dataclass(frozen=True)
 class SubagentFinished(AgentEvent):
@@ -771,18 +515,15 @@ class SubagentFinished(AgentEvent):
     accepted: bool = False
     responsibility_owner: str = ""
 
-
 @dataclass(frozen=True)
 class RunFinished(AgentEvent):
     final_text: str
     turn_id: str = ""
 
-
 @dataclass(frozen=True)
 class RunCancelled(AgentEvent):
     reason: str = "用户中止"
     turn_id: str = ""
-
 
 @dataclass(frozen=True)
 class RunFailed(AgentEvent):
@@ -792,12 +533,10 @@ class RunFailed(AgentEvent):
     detail: str = ""
     unfinished: Mapping[str, object] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class ErrorOccurred(AgentEvent):
     error: str
     context: str = ""
-
 
 @dataclass(frozen=True)
 class ErrorClassified(AgentEvent):
@@ -814,13 +553,11 @@ class ErrorClassified(AgentEvent):
     recovery_options: Tuple[str, ...] = ()
     details: Mapping[str, object] = field(default_factory=dict)
 
-
 # ---------------------------------------------------------------------------
 # 事件总线
 # ---------------------------------------------------------------------------
 
 EventHandler = Callable[[AgentEvent], Union[None, Awaitable[None]]]
-
 
 class EventBus:
     def __init__(self) -> None:

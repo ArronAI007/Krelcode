@@ -16,27 +16,13 @@ from ..contracts.delegation import (
     DelegationContract,
     DelegationParentContext,
 )
-from ..contracts.remote_task import (
-    RemoteAgentDescriptor,
-    RemoteAgentTransportPort,
-    RemoteRuntimeTaskProjection,
-    RemoteTaskControl,
-    RemoteTaskAdmission,
-    RemoteTaskBinding,
-    RemoteTaskEvent,
-    RemoteTaskRequest,
-    RemoteTaskSnapshot,
-    RemoteTaskStatus,
-    RemoteTaskUpdateMode,
-    select_remote_update_mode,
-    project_remote_runtime_status,
-    submit_remote_task,
-)
-from ..contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskStatus,
-)
+from ..contracts.remote_task import RemoteAgentTransportPort, RemoteRuntimeTaskProjection, RemoteTaskEvent, RemoteTaskSnapshot, select_remote_update_mode, project_remote_runtime_status, submit_remote_task
+from krelcode.contracts.remote_update import RemoteTaskUpdateMode
+from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskAdmission, RemoteTaskStatus
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest
+from ..contracts.runtime import RuntimeTaskStatus
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 
 
 class RemoteAgentDispatchError(RuntimeError):

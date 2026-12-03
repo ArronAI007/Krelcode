@@ -12,7 +12,7 @@ from krelcode.contracts.capability import (
     CapabilityLifecycle,
     CapabilitySearchContext,
 )
-from krelcode.contracts.remote_task import RemoteAgentDescriptor
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor
 from krelcode.contracts.tool import ToolDescriptor, ToolResult, ToolSource
 from krelcode.tools.registry import ToolRegistry
 

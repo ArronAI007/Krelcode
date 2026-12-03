@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Callable, Mapping, Protocol, Sequence
+from typing import Callable, Mapping, Sequence
 
 from ...contracts.business_document import (
     BusinessDocument,
@@ -11,71 +11,34 @@ from ...contracts.business_document import (
     BusinessDocumentStorePort,
 )
 from ...contracts.durable_commit import DurableCommitRecord
-from ...contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskState,
-)
+from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
 from ...contracts.session_commit import (
     SessionCommitEnvelope,
     SessionCommitEnvelopeStatus,
     SessionCommitEnvelopeStorePort,
+    SessionCommitPort,
     SessionCommitRequest,
+    SessionTaskRuntimePort,
     SessionTaskUpdate,
 )
 from ...contracts.state_objects import (
     CrossStoreCommitPlan,
     CrossStoreCommitResult,
 )
-from ...contracts.task_lifecycle import TaskEventCursor
+from krelcode.contracts.task_lifecycle import TaskEventCursor
 from ..state_consistency import DurableCrossStoreCommitCoordinator
-
-
-class SessionTaskRuntimePort(Protocol):
-    def inspect(self, task_id: str) -> RuntimeTaskState: ...
-
-    def task(self, task_id: str) -> RuntimeTask: ...
-
-    def record_event(
-        self,
-        task_id: str,
-        payload: Mapping[str, object],
-        *,
-        event_type: str = "",
-        event_id: str = "",
-        publish_notification: bool = True,
-        increment_state_sequence: bool = True,
-    ) -> TaskEventCursor: ...
-
-    def read_events(
-        self,
-        task_id: str,
-        *,
-        after_sequence: int = 0,
-        limit: int = 1_000,
-    ) -> Sequence[Mapping[str, object]]: ...
-
-    def update_state_pointer(
-        self,
-        task_id: str,
-        **changes: object,
-    ) -> object | None: ...
-
-    def publish_task_state(
-        self,
-        task_id: str,
-        *,
-        event_type: str = "task_state_adopted",
-    ) -> None: ...
-
-    def flush_progress(self, task_id: str = "") -> int: ...
 
 
 class SessionCommitError(RuntimeError):
     pass
 
 
-class SessionCommitService:
-    """Commit a business patch and ordered Task progress under one journal."""
+class SessionCommitService(SessionCommitPort):
+    """Commit a business patch and ordered Task progress under one journal.
+
+    Implements :class:`~krelcode.contracts.session_commit.SessionCommitPort`; the
+    coordinator, envelope store and document store are bound here, not in the
+    harness."""
 
     def __init__(
         self,
@@ -95,6 +58,19 @@ class SessionCommitService:
     def commit(
         self,
         request: SessionCommitRequest,
+        *,
+        invalidate: Callable[[str], object] | None = None,
+    ) -> CrossStoreCommitResult:
+        previous = self.invalidate
+        self.invalidate = invalidate or previous
+        try:
+            return self._commit(request)
+        finally:
+            self.invalidate = previous
+
+    def _commit(
+        self,
+        request: SessionCommitRequest,
     ) -> CrossStoreCommitResult:
         normalized = self._normalize_request(request)
         with self.envelope_store.locked(normalized.session_id):
@@ -104,7 +80,19 @@ class SessionCommitService:
                 normalized)
             return self._drive_envelope(envelope)
 
-    def recover_pending(self) -> tuple[CrossStoreCommitResult, ...]:
+    def recover_pending(
+        self,
+        *,
+        invalidate: Callable[[str], object] | None = None,
+    ) -> tuple[CrossStoreCommitResult, ...]:
+        previous = self.invalidate
+        self.invalidate = invalidate or previous
+        try:
+            return self._recover_pending()
+        finally:
+            self.invalidate = previous
+
+    def _recover_pending(self) -> tuple[CrossStoreCommitResult, ...]:
         results = list(self.coordinator.recover_pending(
             record_filter=lambda record: (
                 str(record.metadata.get("commit_kind") or "")

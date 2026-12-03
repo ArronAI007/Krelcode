@@ -18,12 +18,8 @@ from krelcode.agent.query import QueryEvent
 from krelcode.agent.runtime import AgentRuntime
 from krelcode.agent.working_context import WorkingContextStore
 from krelcode.core.errors import LLMError
-from krelcode.core.events import (
-    ContextCompressed,
-    EventBus,
-    RunFinished,
-    RunStarted,
-)
+from krelcode.core.events import EventBus, RunFinished, RunStarted
+from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.tokens import estimate_history_tokens

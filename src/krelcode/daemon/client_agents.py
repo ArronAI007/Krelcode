@@ -16,7 +16,7 @@ from ..contracts.delegation import (
     HandoffContract,
     WorkspaceVersion,
 )
-from ..contracts.remote_task import RemoteTaskBinding
+from krelcode.contracts.remote_agent import RemoteTaskBinding
 from ..subagent.feed import AgentFeedEntry, AgentFeedPage
 from ..subagent.sidechain import SidechainStore, read_sidechain
 from .client_transport import DaemonClient, DaemonUnavailable

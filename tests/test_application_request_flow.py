@@ -26,7 +26,7 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.repl_session import SessionPrompt
-from krelcode.session.stream_json import parse_input_line
+from krelcode.session.stream_json_parse import parse_input_line
 from krelcode.tools.base import ToolContext
 from krelcode.tools.registry import ToolRegistry
 

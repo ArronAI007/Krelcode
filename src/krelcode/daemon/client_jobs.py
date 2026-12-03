@@ -6,7 +6,8 @@ import asyncio
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..core.events import AgentEvent, EventBus, ShellJobFinished, ShellJobOutput, ShellJobStarted
+from ..core.events import EventBus, ShellJobFinished, ShellJobOutput, ShellJobStarted
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..jobs.shell import (
     ShellJobError,

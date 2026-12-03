@@ -56,7 +56,8 @@ def build_runtime_release_manifest(
     prompt_snapshot = loop.prompt_snapshot
     registry = loop.registry
     gateway_policy = build_gateway_policy_snapshot(
-        loop,
+        loop.llm,
+        registry,
         gateway_config,
         enterprise_mode=enterprise_policy.enabled,
     ).to_dict()

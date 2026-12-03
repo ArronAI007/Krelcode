@@ -15,7 +15,7 @@ from ...agent.turn.runtime import AgentRuntime
 from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...agent.turn.runtime_services import MCPServicePort
 from ...capabilities import CapabilityRegistry
-from ...contracts.runtime import RuntimeSandboxBinding
+from krelcode.contracts.identity import RuntimeSandboxBinding
 from ...contracts.waiting import WaitExecutionPolicy
 from ...contracts.environment_reuse_policy import EnvironmentReusePolicy
 from ...runtime.execution import (
@@ -51,6 +51,7 @@ from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
 from ...storage.durable_commit_store import LocalDurableCommitStore
 from ...storage.business_document_store import LocalBusinessDocumentStore
+from ...runtime.execution.session_commit import SessionCommitService
 from ...storage.session_commit_store import LocalSessionCommitStore
 from ...storage.task_session_binding_store import (
     LocalTaskSessionBindingStore,
@@ -157,22 +158,12 @@ if TYPE_CHECKING:
     from ...daemon.server import DaemonAgentRuntime, DaemonAgentRuntimeRequest
 
 
-def _daemon_user_input_resolver(
-    broker: UserInputBroker,
-) -> Callable[[str, str, str, str], bool]:
-    def resolve(
-        task_id: str,
-        request_id: str,
-        content: str,
-        action: str,
-    ) -> bool:
-        del task_id
-        if action == "cancel":
-            return broker.cancel_request(request_id)
-        return broker.resolve(
-            content, request_id=request_id).accepted
+# re-exported from .daemon_support (public surface preserved)
+from .daemon_support import (
+    _daemon_user_input_resolver as _daemon_user_input_resolver,
+    build_storage_lifecycle_reaper as build_storage_lifecycle_reaper,
+)
 
-    return resolve
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -787,24 +778,25 @@ async def build_daemon_agent_runtime(
         agent_runtime.object_reference_registry
     )
     setattr(task_runtime, "state_pointer_store", state_pointer_store)
-    setattr(
-        task_runtime,
-        "commit_coordinator",
-        DurableCrossStoreCommitCoordinator(
-            LocalDurableCommitStore(
-                runtime_state_path.with_name("durable-commits.json"),
-            ),
-            owner=task_runtime.owner,
+    commit_coordinator = DurableCrossStoreCommitCoordinator(
+        LocalDurableCommitStore(
+            runtime_state_path.with_name("durable-commits.json"),
         ),
+        owner=task_runtime.owner,
     )
-    setattr(
-        task_runtime,
-        "session_commit_store",
-        LocalSessionCommitStore(
-            runtime_state_path.with_name("session-commits.json"),
-        ),
+    setattr(task_runtime, "commit_coordinator", commit_coordinator)
+    session_envelopes = LocalSessionCommitStore(
+        runtime_state_path.with_name("session-commits.json"),
     )
-    agent_runtime.recover_pending_commits()
+    setattr(task_runtime, "session_commit_store", session_envelopes)
+    if agent_runtime.business_documents is not None:
+        agent_runtime.session_commit = SessionCommitService(
+            commit_coordinator,
+            agent_runtime.business_documents,
+            task_runtime,
+            session_envelopes,
+        )
+        agent_runtime.recover_pending_commits()
     memory_service = getattr(
         loop.services.core.tool_context.services, "memory", None)
     list_memory = getattr(memory_service, "list", None)
@@ -971,81 +963,13 @@ async def build_daemon_agent_runtime(
         wake_inbox=wake_inbox,
         policy=wait_policy,
     )
-    def artifact_lifecycle_handler(
-        record: object,
-        action: StorageLifecycleAction,
-    ) -> bool:
-        object_id = str(getattr(record, "object_id", "") or "")
-        if not object_id:
-            return False
-        record_scope = getattr(record, "scope", None)
-        scope = StorageAccessScope(
-            tenant_id=str(getattr(record_scope, "tenant_id", "") or ""),
-            principal_id=str(
-                getattr(record_scope, "principal_id", "") or ""),
-            project_id=str(getattr(record_scope, "project_id", "") or ""),
-            workspace_id=str(getattr(record_scope, "project_id", "") or ""),
-            session_id=str(getattr(record_scope, "session_id", "") or ""),
-            task_id=str(getattr(record_scope, "task_id", "") or ""),
-            strict=enterprise_policy.enabled,
-        )
-        if action is StorageLifecycleAction.DELETE:
-            return artifact_store.delete(object_id, scope=scope)
-        if action is StorageLifecycleAction.ARCHIVE_COLD:
-            artifact_store.transition(object_id, "archived", scope=scope)
-            return True
-        return True
-
-    def snapshot_lifecycle_handler(
-        record: object,
-        action: StorageLifecycleAction,
-    ) -> bool:
-        if action is StorageLifecycleAction.DELETE:
-            return environment_runtime.delete_snapshot(
-                str(getattr(record, "object_id", "") or ""),
-                str(getattr(record, "location", "") or ""),
-            )
-        return True
-
-    def cache_lifecycle_handler(
-        record: object,
-        action: StorageLifecycleAction,
-    ) -> bool:
-        if action is StorageLifecycleAction.DELETE:
-            delete = getattr(
-                agent_runtime.shared_workspace_cache, "delete_entry", None)
-            return bool(delete(
-                str(getattr(record, "object_id", "") or ""))
-                if callable(delete) else False)
-        return True
-
-    def resource_lifecycle_handler(
-        record: object,
-        action: StorageLifecycleAction,
-    ) -> bool:
-        if action is StorageLifecycleAction.DELETE:
-            delete = getattr(agent_runtime.data_plane_port, "delete", None)
-            return bool(delete(
-                str(getattr(record, "object_id", "") or ""))
-                if callable(delete) else False)
-        return True
-
-    storage_lifecycle_reaper = LocalStorageLifecycleReaper(
-        storage_lifecycle_registry,
-        handlers={
-            StorageObjectKind.ARTIFACT: artifact_lifecycle_handler,
-            StorageObjectKind.EVIDENCE: artifact_lifecycle_handler,
-            StorageObjectKind.SNAPSHOT: snapshot_lifecycle_handler,
-            StorageObjectKind.CACHE: cache_lifecycle_handler,
-            StorageObjectKind.RESOURCE: resource_lifecycle_handler,
-        },
-        metrics_store=storage_lifecycle_metrics_store,
-        reference_count_provider=getattr(
-            agent_runtime.object_reference_registry,
-            "strong_reference_count",
-            None,
-        ),
-        cost_ledger=agent_runtime.cost_ledger,
+    storage_lifecycle_reaper = build_storage_lifecycle_reaper(
+        storage_lifecycle_registry=storage_lifecycle_registry,
+        storage_lifecycle_metrics_store=storage_lifecycle_metrics_store,
+        artifact_store=artifact_store,
+        environment_runtime=environment_runtime,
+        agent_runtime=agent_runtime,
+        enterprise_enabled=enterprise_policy.enabled,
     )
     agent_runtime.storage_lifecycle_registry = storage_lifecycle_registry
     agent_runtime.storage_lifecycle_reaper = storage_lifecycle_reaper

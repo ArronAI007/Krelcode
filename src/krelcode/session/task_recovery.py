@@ -18,19 +18,13 @@ from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
 from ..agent.turn.steering_runtime import project_recovery_directives
 from ..contracts.application import TaskBudget
 from ..contracts.directives import DirectiveStatus, TaskDirective
-from ..contracts.plan import (
-    PlanApprovalStatus,
-    PlanControl,
-    PlanControlMode,
-)
-from ..contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode
+from krelcode.contracts.plan_control import PlanControl
+from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
 from ..contracts.tool import ToolContext
-from ..contracts.task_lifecycle import (
-    TaskContinuation,
-    TaskRecoveryCheck,
-    TaskRecoveryDecision,
-    evaluate_side_effect_replay,
-)
+from ..contracts.task_lifecycle import TaskRecoveryCheck
+from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryDecision
+from krelcode.contracts.side_effects import evaluate_side_effect_replay
 
 
 class _RecoveryLoopPort(Protocol):

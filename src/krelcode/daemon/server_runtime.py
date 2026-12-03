@@ -6,10 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Optional
 
-from ..contracts.runtime import (
-    RuntimeResourceRegistryPort,
-    RuntimeTaskRuntimePort,
-)
+from krelcode.contracts.runtime_ports import RuntimeResourceRegistryPort, RuntimeTaskRuntimePort
 from ..contracts.tool import ToolContext
 from ..core.events import EventBus
 from ..core.redact import SecretRedactor

@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Protocol, Sequence
 
-from ...core.events import AgentEvent, CompactionRehydrated
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import CompactionRehydrated
 from ...core.messages import Message
 from ...core.tokens import estimate_text_tokens
 from .working_context import WorkingContextSnapshot

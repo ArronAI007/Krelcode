@@ -19,31 +19,9 @@ from typing import Callable, Dict, Mapping, Optional
 from ..core.redact import SecretRedactor
 from ..core.messages import ToolCall
 from .terminal_markdown import MarkdownStream, render_markdown
-from ..core.events import (
-    AgentEvent,
-    ContextAssembled,
-    ContextCompressed,
-    ContextMicrocompacted,
-    ErrorOccurred,
-    HookTriggered,
-    LLMStreamDelta,
-    LLMThinkingDelta,
-    PermissionDenied,
-    PlanUpdated,
-    QueryPhaseChanged,
-    RunFinished,
-    RunStarted,
-    SubagentFinished,
-    SubagentSpawned,
-    SubagentStateChanged,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolOutputDelta,
-    ToolProgress,
-    UserInputRequested,
-    UserInputResolved,
-    UserSteered,
-)
+from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunFinished, RunStarted, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import ContextAssembled, ContextCompressed, ContextMicrocompacted
 
 GREEN = "\x1b[32m"
 RED = "\x1b[31m"

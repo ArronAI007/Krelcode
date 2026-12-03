@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Mapping, Optional
 
-from ...contracts.task_lifecycle import TaskContinuation
+from krelcode.contracts.task_lifecycle import TaskContinuation
 from ...contracts.waiting import (
     WaitExecutionDecision,
     WaitRecord,

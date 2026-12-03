@@ -21,7 +21,7 @@ from ..contracts.channel import (
     ChannelPolicy,
     ChannelThreadRef,
 )
-from ..contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from .bindings import LocalChannelBindingStore
 from .feishu import (
     FEISHU_CHANNEL_ID,

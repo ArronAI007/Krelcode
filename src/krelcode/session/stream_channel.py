@@ -12,7 +12,7 @@ from ..contracts.channel import (
     ChannelInputKind,
     ChannelThreadRef,
 )
-from .stream_json import StreamControlMessage, StreamUserMessage
+from krelcode.session.stream_json_parse import StreamControlMessage, StreamUserMessage
 
 
 def stream_channel_event(

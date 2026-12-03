@@ -13,7 +13,7 @@ from ..contracts.channel import (
     ChannelThreadRef,
 )
 from ..session.input import InputAction, InputKind
-from ..session.stream_json import StreamControlMessage, StreamUserMessage
+from krelcode.session.stream_json_parse import StreamControlMessage, StreamUserMessage
 
 
 def repl_input_event(

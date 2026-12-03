@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping, Optional, Tuple
 
-from ..contracts.runtime import PermissionMode, RunMode, RuntimeSnapshot
+from krelcode.contracts.runtime import PermissionMode, RunMode
+from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from ..contracts.tool import ToolSource
 from ..contracts.safety import SandboxPort
 

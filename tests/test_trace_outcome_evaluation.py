@@ -27,20 +27,10 @@ from krelcode.contracts.outcome import (
     OutcomeStatus,
     UserFeedback,
 )
-from krelcode.contracts.remote_task import RemoteTaskBinding
+from krelcode.contracts.remote_agent import RemoteTaskBinding
 from krelcode.contracts.trace import TraceContext
-from krelcode.core.events import (
-    AcceptanceEvaluated,
-    ApprovalRequested,
-    ArtifactLifecycleChanged,
-    ContextManifestCreated,
-    LLMResponseReceived,
-    RunFailed,
-    RunFinished,
-    RunStarted,
-    ToolCallCompleted,
-    ToolCallStarted,
-)
+from krelcode.core.events import AcceptanceEvaluated, ApprovalRequested, ArtifactLifecycleChanged, LLMResponseReceived, RunFailed, RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted
+from krelcode.core.context_events import ContextManifestCreated
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.observability.metrics import SLOMonitor, SLOThresholds

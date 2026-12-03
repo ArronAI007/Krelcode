@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from .safety import SandboxPort
-from .runtime import PermissionMode
+from krelcode.contracts.runtime import PermissionMode
 
 
 @runtime_checkable

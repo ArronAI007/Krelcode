@@ -15,21 +15,9 @@ from krelcode.contracts.gateway_routing_policy import (
     StepScoreStatus,
     TurnModelPin,
 )
-from krelcode.core.events import (
-    AcceptanceEvaluated,
-    AgentEvent,
-    CompactionRehydrated,
-    ContextCompressed,
-    ContextMicrocompacted,
-    ModelRouteSelected,
-    RecoveryDecided,
-    RunCancelled,
-    RunFinished,
-    RunFailed,
-    RunStarted,
-    StepStarted,
-    ToolCallCompleted,
-)
+from krelcode.core.events import AcceptanceEvaluated, ModelRouteSelected, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, StepStarted, ToolCallCompleted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import CompactionRehydrated, ContextCompressed, ContextMicrocompacted
 from krelcode.agent.turn.acceptance import is_test_command
 
 

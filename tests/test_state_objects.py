@@ -38,7 +38,8 @@ from krelcode.knowledge.adapters import (
 )
 from krelcode.runtime.state_consistency import LocalCrossStoreCommitCoordinator
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.session.memory_models import (
     MemoryEntry,

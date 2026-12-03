@@ -483,10 +483,6 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
         "contracts", "core", "daemon", "jobs", "mcp", "safety", "tools",
     }),
     "governance": frozenset({"contracts", "core", "enterprise", "safety"}),
-    "tuning": frozenset({
-        "benchmarks", "contracts", "core", "governance", "observability",
-        "security_review",
-    }),
     "security_review": frozenset(
         {"agent", "config", "contracts", "core", "llm", "safety", "tools"}),
     "subagent": frozenset(
@@ -511,9 +507,13 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
         "extensions", "llm", "safety", "sdk", "session", "subagent", "tools",
     }),
     "entrypoints": frozenset({
-        "agent", "app", "benchmarks", "bootstrap", "config", "core", "daemon",
-        "doctor", "enterprise", "jobs", "review", "scaffold", "security_review",
-        "telemetry",
+        # The CLI process boundary maps parsed arguments to contract DTOs
+        # (for example ``AuditEntityQuery``).  ``contracts`` is the bottom
+        # layer and only depends on ``core``, so this edge cannot create a
+        # cycle and keeps the command surface free of adapter code.
+        "agent", "app", "benchmarks", "bootstrap", "config", "contracts",
+        "core", "daemon", "doctor", "enterprise", "jobs", "review",
+        "scaffold", "security_review", "telemetry",
     }),
 }
 
@@ -543,7 +543,7 @@ COMPONENT_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     **ROOT_MODULE_ALLOWED_DEPENDENCIES,
 }
 
-BENCHMARK_IMPORT_BOUNDARY = frozenset({"benchmarks", "entrypoints", "tuning"})
+BENCHMARK_IMPORT_BOUNDARY = frozenset({"benchmarks", "entrypoints"})
 
 
 @lru_cache(maxsize=1)
@@ -930,9 +930,13 @@ def test_harness_runtime_facade_uses_task_and_turn_ports():
 def test_query_engine_submits_runtime_tasks_instead_of_scheduling_loop():
     path = ROOT / "agent" / "turn" / "query.py"
     source = path.read_text(encoding="utf-8")
+    # The in-process fallback runtime (which implements the executor port) was
+    # split into its own module, so the port boundary spans both files.
+    inline = (ROOT / "agent" / "turn" / "inline_runtime.py").read_text(
+        encoding="utf-8")
 
     assert "RuntimeTaskRuntimePort" in source
-    assert "RuntimeTaskExecutorPort" in source
+    assert "RuntimeTaskExecutorPort" in (source + inline)
     assert "self.loop.run_turn" not in source
     assert "asyncio.create_task(\n            self.loop.run_turn" not in source
 

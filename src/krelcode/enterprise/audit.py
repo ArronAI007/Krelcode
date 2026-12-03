@@ -23,28 +23,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping, Optional
 
-from ..core.events import (
-    AgentEvent,
-    ActionInterrupted,
-    ApprovalResolved,
-    ApprovalRequested,
-    ArtifactLifecycleChanged,
-    DirectiveApplied,
-    ErrorClassified,
-    ErrorOccurred,
-    EnvironmentLifecycleChanged,
-    InterruptAcknowledged,
-    InterruptRequested,
-    MemoryGovernanceChanged,
-    PermissionDenied,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-    SideEffectConfirmationRequired,
-    SecurityDecisionRecorded,
-    ToolCallCompleted,
-    ToolCallStarted,
-)
+from ..core.events import ActionInterrupted, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, DirectiveApplied, ErrorClassified, ErrorOccurred, EnvironmentLifecycleChanged, InterruptAcknowledged, InterruptRequested, PermissionDenied, RunCancelled, RunFinished, RunStarted, SideEffectConfirmationRequired, SecurityDecisionRecorded, ToolCallCompleted, ToolCallStarted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryGovernanceChanged
 from ..core.events import EventBus
 from ..core.redact import SecretRedactor
 from ..contracts.storage_scope import StorageAccessScope, StorageScopeError
@@ -64,7 +45,7 @@ from .audit_events import (
 from .audit_extended_events import extended_audit_record
 
 if TYPE_CHECKING:
-    from .runtime_evidence import RuntimeSideEffectEvidenceAdapter
+    pass
 
 
 AUDIT_SCHEMA = 1
@@ -480,16 +461,6 @@ class ComplianceAuditor:
         except OSError as exc:
             raise AuditError(f"审计导出失败: {destination}: {exc}") from exc
         return destination
-
-    def runtime_evidence_adapter(self, *, high_assurance: bool = False, raw_path: Optional[Path] = None) -> "RuntimeSideEffectEvidenceAdapter":
-        """Build an opt-in OS evidence sink only for fail-closed enterprise use."""
-        from .runtime_evidence import RuntimeSideEffectEvidenceAdapter
-
-        return RuntimeSideEffectEvidenceAdapter(
-            self,
-            high_assurance=high_assurance,
-            raw_path=raw_path,
-        )
 
     def query(
         self,

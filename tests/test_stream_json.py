@@ -15,49 +15,16 @@ from krelcode.agent.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
 from krelcode.app import build_parser
 from krelcode.core.context_usage import ContextUsageSnapshot
-from krelcode.core.events import (
-    ApprovalRequested,
-    ContextAssembled,
-    ContextCompressed,
-    ErrorOccurred,
-    HookTriggered,
-    LLMAttemptCompleted,
-    LLMResponseReceived,
-    LLMStreamDelta,
-    LLMThinkingDelta,
-    PermissionDenied,
-    PlanUpdated,
-    QueryPhaseChanged,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-    SecurityDecisionRecorded,
-    StepStarted,
-    SubagentFinished,
-    SubagentSpawned,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolOutputDelta,
-    ToolProgress,
-    UserInputRequested,
-    UserSteered,
-)
+from krelcode.core.events import ApprovalRequested, ErrorOccurred, HookTriggered, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunCancelled, RunFinished, RunStarted, SecurityDecisionRecorded, StepStarted, SubagentFinished, SubagentSpawned, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserSteered
+from krelcode.core.context_events import ContextAssembled, ContextCompressed
 from krelcode.core.messages import ImageRef, Message, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.llm.base import StreamFinished, TextDelta
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
-from krelcode.session.stream_json import (
-    PROTOCOL_NAME,
-    PROTOCOL_VERSION,
-    StreamControlMessage,
-    StreamJsonEncoder,
-    StreamJsonMetadata,
-    StreamJsonProtocolError,
-    StreamUserMessage,
-    dumps_message,
-    parse_input_line,
-)
+from krelcode.session.stream_json import PROTOCOL_NAME, PROTOCOL_VERSION, StreamJsonEncoder, StreamJsonMetadata, dumps_message
+from krelcode.session.stream_json_parse import StreamControlMessage, StreamJsonProtocolError, StreamUserMessage
+from krelcode.session.stream_json_parse import parse_input_line
 from krelcode.session.stream_json_runner import run_stream_json_session
 from krelcode.session.interactions import UserInputBroker
 from krelcode.tools.base import ToolContext

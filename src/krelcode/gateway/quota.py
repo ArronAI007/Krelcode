@@ -16,16 +16,9 @@ from krelcode.contracts.budget import (
 )
 from krelcode.contracts.attribution import UsageAttribution
 from krelcode.contracts.concurrency import ConcurrencySnapshot
-from krelcode.contracts.gateway import (
-    GatewayDecision,
-    GatewayLayer,
-    QuotaReservation,
-    QuotaReservationDenied,
-    QuotaReservationScope,
-    QuotaReservationStatus,
-    TenantQuota,
-    TenantQuotaPort,
-)
+from krelcode.contracts.gateway import QuotaReservationDenied, QuotaReservationScope, QuotaReservationStatus, TenantQuota
+from krelcode.contracts.gateway import GatewayDecision, GatewayLayer, QuotaReservation
+from krelcode.contracts.gateway_ports import TenantQuotaPort
 from .quota_models import (
     _TenantWindow,
     _UsageSample,

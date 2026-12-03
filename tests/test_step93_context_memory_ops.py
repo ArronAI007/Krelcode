@@ -18,14 +18,7 @@ from krelcode.agent.context_source import (
 from krelcode.agent.loop import AgentLoop
 from krelcode.agent.query import QueryEvent
 from krelcode.core.context_usage import ContextUsageSnapshot
-from krelcode.core.events import (
-    CompactCheckpointCreated,
-    ContextAssembled,
-    ContextDropped,
-    MemoryCandidateObserved,
-    MemoryLoaded,
-    MemoryWritten,
-)
+from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextDropped, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

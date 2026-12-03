@@ -11,7 +11,8 @@ from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.subagent.manager import SUBAGENT_SYSTEM_PROMPT, SubagentManager
+from krelcode.subagent.manager import SubagentManager
+from krelcode.subagent.models import SUBAGENT_SYSTEM_PROMPT
 from krelcode.subagent.tools import SpawnAgentTool, WaitAgentTool
 from krelcode.tools.base import ToolContext, ToolResult
 

@@ -17,7 +17,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Tuple
 
-from .runtime import ArtifactIdentity, PermissionMode, RuntimeSnapshot
+from .runtime import ArtifactIdentity
+from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from .environment import EnvironmentContract
 from .service_ports import EnterprisePolicyPort, PrincipalPort
 from .agent_authority import AuthorityEnvelope

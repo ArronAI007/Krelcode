@@ -17,26 +17,14 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Protocol
 
-from .runtime import (
-    RuntimeCheckpointRef,
-    RuntimeLease,
-    RuntimeStateRef,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
+from .runtime import RuntimeLease, RuntimeTaskStatus
+from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeStateRef, RuntimeTaskState
 from .gateway_routing_policy import RoutingTaskState
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
 from .isolation import TaskCapabilityGrant
-from .task_lifecycle import (
-    TaskCancelMode,
-    TaskContinuation,
-    TaskErrorInfo,
-    TaskEventCursor,
-    TaskRecoveryCheck,
-    TaskRecoveryDecision,
-    TaskResultLocation,
-    TaskSideEffectRecord,
-)
+from .task_lifecycle import TaskCancelMode, TaskContinuation, TaskEventCursor, TaskRecoveryCheck, TaskRecoveryDecision, TaskResultLocation
+from krelcode.contracts.task_lifecycle import TaskErrorInfo
+from krelcode.contracts.side_effects import TaskSideEffectRecord
 
 
 class StateSnapshotStatus(str, Enum):

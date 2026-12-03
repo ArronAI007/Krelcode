@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from krelcode.agent.turn.tool_support import redact_json
-from krelcode.contracts.plan import PlanControl
+from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.plan_ops import plan_snapshot_views
 from krelcode.core.events import PlanUpdated
 from krelcode.core.redact import SecretRedactor

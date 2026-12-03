@@ -8,23 +8,9 @@ from typing import Optional
 
 from ..contracts.communication import negotiate_communication_contract
 from ..contracts.delegation import DelegationResult, DelegationStatus
-from ..contracts.remote_task import (
-    RemoteAgentDescriptor,
-    RemoteTaskBinding,
-    RemoteTaskAdmission,
-    RemoteTaskBackpressureError,
-    RemoteTaskControl,
-    RemoteTaskError,
-    RemoteTaskEvent,
-    RemoteTaskEventKind,
-    RemoteTaskEventPage,
-    RemoteTaskRequest,
-    RemoteTaskResult,
-    RemoteTaskSnapshot,
-    RemoteTaskStatus,
-    RemoteTaskSubmissionReceipt,
-    remote_task_status,
-)
+from ..contracts.remote_task import RemoteTaskError, RemoteTaskEvent, RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot, remote_task_status
+from krelcode.contracts.remote_wire import RemoteTaskAdmission, RemoteTaskBackpressureError, RemoteTaskControl, RemoteTaskEventKind, RemoteTaskStatus
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest, RemoteTaskSubmissionReceipt
 from .client_agents import DaemonSubagentManager, RemoteAgentHandle
 
 

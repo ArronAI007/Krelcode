@@ -13,13 +13,8 @@ from krelcode.contracts.attribution import AttributionStatus, UsageAttribution
 from krelcode.contracts.cost_governance import CostDimensions
 from krelcode.contracts.gateway import GatewayAttemptMetrics, GatewayCorrelation
 from krelcode.contracts.outcome import BusinessOutcome, OutcomeSource, OutcomeStatus
-from krelcode.contracts.runtime import (
-    RuntimeIdentity,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
+from krelcode.contracts.runtime import RuntimeIdentity, RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_ledger import (
     TaskAggregationMode,
     TaskTurnLink,

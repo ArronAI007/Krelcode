@@ -11,7 +11,7 @@ from krelcode.contracts.principal import (
     PrincipalVerificationSource,
     VerifiedPrincipal,
 )
-from krelcode.contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 
 
 class PrincipalVerificationError(RuntimeError):

@@ -11,14 +11,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.runtime import (
-    AcceptanceContractReference,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    TaskPriority,
-    TaskSubmission,
-    acceptance_contract_digest,
-)
+from krelcode.contracts.runtime import AcceptanceContractReference, RuntimeTask, TaskPriority, TaskSubmission, acceptance_contract_digest
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.scheduling import (
     CronDstPolicy,
     CronHourMinuteExpression,

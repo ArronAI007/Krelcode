@@ -20,7 +20,7 @@ from krelcode.agent.working_context import (
     WorkingContextSource,
     WorkingContextStore,
 )
-from krelcode.core.events import ContextCompressed, ContextMicrocompacted
+from krelcode.core.context_events import ContextCompressed, ContextMicrocompacted
 from krelcode.core.messages import Message, TextBlock, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.llm.base import PreparedLLMRequest, StreamFinished, TextDelta

@@ -15,15 +15,10 @@ from krelcode.contracts.checkpoint import (
     RecoveryObjective,
     decide_incremental_checkpoint,
 )
-from krelcode.contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-    TaskRecoveryBundle,
-)
-from krelcode.contracts.task_lifecycle import (
-    SideEffectStatus,
-    TaskEventCursor,
-)
+from krelcode.contracts.runtime import RuntimeTask, TaskRecoveryBundle
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
+from krelcode.contracts.task_lifecycle import TaskEventCursor
+from krelcode.contracts.side_effects import SideEffectStatus
 from krelcode.contracts.state_objects import ObjectReference
 from krelcode.contracts.waiting import WaitRecord
 from krelcode.agent.turn.loop import AgentLoop

@@ -10,12 +10,9 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol
 
-from .runtime import RuntimeCheckpointRef
-from .plan import PlanNode
-from .task_lifecycle import (
-    SideEffectStatus,
-    TaskSideEffectRecord,
-)
+from krelcode.contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.plan import PlanNode
+from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 
 
 @dataclass(frozen=True)

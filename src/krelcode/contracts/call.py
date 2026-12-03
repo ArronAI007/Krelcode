@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
 
-from .runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 
 
 @dataclass(frozen=True)

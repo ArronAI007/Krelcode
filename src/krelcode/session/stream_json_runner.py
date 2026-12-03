@@ -22,12 +22,8 @@ from typing import Any, cast, Callable, Iterator, Optional, Protocol, TextIO
 from ..agent.turn.loop import AgentLoop
 from ..agent.turn.runtime import AgentRuntime
 from ..agent.usage import UsageTotals, UsageTracker
-from ..core.events import (
-    AgentEvent,
-    ShellJobFinished,
-    ShellJobOutput,
-    ShellJobStarted,
-)
+from ..core.events import ShellJobFinished, ShellJobOutput, ShellJobStarted
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..core.session_events import SessionEventPayload, as_session_event_payload
 from ..contracts.application import ApplicationRequestFactory
@@ -51,13 +47,11 @@ from .commands.ports import (
     SkillManagerPort,
     SubagentManagerCommandPort,
 )
-from .stream_json import (
+from .stream_json import StreamJsonEncoder, StreamJsonMetadata, dumps_message
+from krelcode.session.stream_json_parse import (
     StreamControlMessage,
-    StreamJsonEncoder,
-    StreamJsonMetadata,
     StreamJsonProtocolError,
     StreamUserMessage,
-    dumps_message,
     parse_input_line,
 )
 from .stream_channel import stream_channel_event

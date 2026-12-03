@@ -10,7 +10,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from krelcode.core.events import AgentEvent, EventBus
+from krelcode.core.events import EventBus
+from krelcode.core.events import AgentEvent
 from krelcode.core.redact import SecretRedactor
 from krelcode.contracts.content_capture import ContentCapturePolicy
 from krelcode.contracts.trace import TraceContext

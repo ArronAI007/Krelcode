@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Mapping, Optional
 
 from ..contracts.channel import ChannelIdentity, ChannelIdentityResolverPort
-from ..contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 
 
 @dataclass(frozen=True)

@@ -12,14 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Mapping, Optional, Sequence
 
-from ...contracts.task_lifecycle import (
-    EventLogIntegrityResult,
-    TaskEventCompactionResult,
-    TaskEventCursor,
-    TaskEventJournalPort,
-    TaskEventRetentionPolicy,
-    TaskEventSnapshot,
-)
+from ...contracts.task_lifecycle import EventLogIntegrityResult, TaskEventCompactionResult, TaskEventJournalPort, TaskEventRetentionPolicy, TaskEventSnapshot
+from krelcode.contracts.task_lifecycle import TaskEventCursor
 from ...core.redact import SecretRedactor
 from ...core.durable_files import atomic_write_text, fsync_directory
 

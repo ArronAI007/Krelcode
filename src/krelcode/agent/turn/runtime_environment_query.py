@@ -21,13 +21,11 @@ from ...contracts.environment_runtime import (
     EnvironmentLifecyclePort,
     EnvironmentLoadProfile,
 )
-from ...contracts.runtime import RuntimeSandboxBinding
-from ...contracts.runtime import RuntimeIdentity
-from ...contracts.task_lifecycle import (
-    SideEffectStatus,
-    TaskCancelMode,
-    TaskContinuation,
-)
+from krelcode.contracts.identity import RuntimeSandboxBinding
+from krelcode.contracts.identity import RuntimeIdentity
+from ...contracts.task_lifecycle import TaskCancelMode
+from krelcode.contracts.task_lifecycle import TaskContinuation
+from krelcode.contracts.side_effects import SideEffectStatus
 from ...contracts.workspace_runtime import (
     DependencySnapshot,
     ProjectWorkspaceStorePort,

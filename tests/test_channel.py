@@ -62,7 +62,7 @@ from krelcode.session.stream_json_runner import (
     StreamChannelBridge,
     run_stream_json_session,
 )
-from krelcode.session.stream_json import StreamControlMessage
+from krelcode.session.stream_json_parse import StreamControlMessage
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.observability import ObservabilitySink
 from krelcode.observability.models import RunManifest

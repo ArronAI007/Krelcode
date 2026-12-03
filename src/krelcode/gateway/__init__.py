@@ -1,6 +1,6 @@
 """Independent LLM, MCP and Agent governance gateways."""
 
-from ..contracts.gateway import MCPCallerAuthenticatorPort
+from krelcode.contracts.gateway_ports import MCPCallerAuthenticatorPort
 from ..contracts.gateway_diagnostics import (
     GatewayDecisionObservation,
     GatewayDecisionStage,

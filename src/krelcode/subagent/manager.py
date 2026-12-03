@@ -5,23 +5,13 @@
 取消 Task；Feed 使用稳定 sequence 供 UI/SDK 游标读取，sidechain 独立落盘。
 """
 
-from __future__ import annotations
 
 import asyncio
 import time
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import (
-    Callable,
-    cast,
-    Dict,
-    Iterable,
-    List,
-    Optional,
-    Sequence,
-    Tuple,
-)
+from typing import Callable, cast, Dict, Iterable, List, Optional, Sequence
 
 from ..agent.context.compression import ContextManager
 from ..agent.prompt.fragments import (
@@ -35,32 +25,9 @@ from ..agent.turn.tool_pool import normalize_tool_allowlist
 from ..agent.prompt.prompt_release import ModelProfileCalibration
 from ..agent.prompts import PROMPT_PROFILE_AUTO, resolve_prompt_profile
 from ..agent.context.working_context import WorkingContextStore
-from ..core.events import (
-    AgentEvent,
-    ContextAssembled,
-    ContextCompressed,
-    ContextCheckpointCreated,
-    ErrorOccurred,
-    EventBus,
-    LLMStreamDelta,
-    LLMThinkingDelta,
-    QueryPhaseChanged,
-    RunCancelled,
-    RunFinished,
-    RunStarted,
-    StepStarted,
-    SubagentFeedUpdated,
-    SubagentFinished,
-    SubagentSpawned,
-    SubagentStateChanged,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolOutputDelta,
-    ToolProgress,
-    UserSteered,
-)
+from ..core.events import EventBus, SubagentSpawned
 from ..core.hooks import HookPort
-from ..core.messages import Message, sanitize_history
+from ..core.messages import Message
 from ..core.redact import SecretRedactor
 from ..llm.base import LLMProvider
 from ..safety.contract import narrow_permission_mode
@@ -77,27 +44,10 @@ from ..contracts.application import (
 )
 from ..contracts.agent import AgentContractFactory
 from ..contracts.artifact import ArtifactStorePort
-from ..contracts.delegation import (
-    DelegationContract,
-    DelegationKind,
-    DelegationParentContext,
-    DelegationRelation,
-    DelegationResult,
-    DelegationStatus,
-    HandoffContract,
-)
-from ..contracts.delegation_verification import (
-    DelegationGrant,
-    DelegationGrantStorePort,
-    issue_delegation_grant,
-    verify_delegation_contract,
-)
+from ..contracts.delegation import DelegationContract, DelegationKind, DelegationParentContext, DelegationRelation, HandoffContract
+from ..contracts.delegation_verification import DelegationGrantStorePort, issue_delegation_grant, verify_delegation_contract
 from ..contracts.agent_authority import AuthorityEnvelope
-from ..contracts.runtime import (
-    HarnessReleaseIdentity,
-    RuntimeIdentity,
-    RuntimeSandboxBinding,
-)
+from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from ..contracts.isolation import TaskCapabilityGrant
 from ..contracts.memory_governance import narrow_memory_access_grant
 from ..contracts.service_ports import PromptFragmentRegistryPort
@@ -106,17 +56,9 @@ from .builtin_agents import DEFAULT_BUILTIN_SUBAGENT_NAME
 from .authority import build_subagent_authority, paths_overlap
 from .control import AgentControl
 from .definition import AgentDefinition, AgentDefinitionManager
-from .feed import AgentFeed, AgentFeedEntry
-from .feed_projection import project_feed_event as _feed_event
+from .feed import AgentFeed
 from .instructions import build_subagent_instructions, inherited_memory_fragment
-from .models import (
-    INTERRUPT_MARKER,
-    SUBAGENT_ROLE_PROMPT,
-    SUBAGENT_SYSTEM_PROMPT,
-    AgentHandle,
-    build_subagent_system_prompt,
-)
-from .execution import run_handle
+from .models import AgentHandle, build_subagent_system_prompt
 from .delegation_runtime import (
     build_delegation_contract,
     prepare_delegation_runtime,
@@ -130,14 +72,7 @@ from .tool_scope import (
     restrict_mcp_tools,
     restrict_memory_tools,
 )
-from .contracts import (
-    STATUS_CANCELLED,
-    STATUS_COMPLETED,
-    STATUS_FAILED,
-    STATUS_KILLED,
-    STATUS_PAUSED,
-    STATUS_RUNNING,
-)
+from .contracts import STATUS_RUNNING
 from .worktrees import SubagentWorktreeManager
 from .workspace_version import capture_workspace_version
 
@@ -896,34 +831,8 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         return build_subagent_tools(self)
 
 
-class _MemoryDelegationGrantStore:
-    """Ephemeral fallback for embedders; production injects durable storage."""
+# re-exported from .memory_grants (public surface preserved)
+from .memory_grants import (
+    _MemoryDelegationGrantStore as _MemoryDelegationGrantStore,
+)
 
-    def __init__(self) -> None:
-        self._grants: dict[str, DelegationGrant] = {}
-
-    def put(self, grant: DelegationGrant) -> DelegationGrant:
-        self._grants[grant.grant_id] = grant
-        return grant
-
-    def get(self, grant_id: str) -> DelegationGrant | None:
-        return self._grants.get(str(grant_id or ""))
-
-    def for_contract(self, delegation_id: str) -> DelegationGrant | None:
-        matches = sorted(
-            (
-                item for item in self._grants.values()
-                if item.delegation_id == delegation_id
-            ),
-            key=lambda item: item.issued_at,
-            reverse=True,
-        )
-        return matches[0] if matches else None
-
-    def revoke(self, grant_id: str, *, revoked_at: float) -> bool:
-        current = self.get(grant_id)
-        if current is None:
-            return False
-        self._grants[current.grant_id] = replace(
-            current, revoked_at=revoked_at)
-        return True

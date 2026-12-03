@@ -8,48 +8,8 @@ from typing import Mapping
 
 from ..contracts.channel import ChannelBinding
 from ..contracts.viewer import DetailLevel, ViewerContext, ViewerRole
-from ..core.events import (
-    AcceptanceEvaluated,
-    ActionInterrupted,
-    ApprovalRequested,
-    ApprovalResolved,
-    ArtifactLifecycleChanged,
-    BudgetThresholdReached,
-    BudgetUpdated,
-    ContextAssembled,
-    ContextCheckpointCreated,
-    ContextCompressed,
-    ContextDropped,
-    ContextManifestCreated,
-    ContextMicrocompacted,
-    ErrorClassified,
-    ErrorOccurred,
-    HookTriggered,
-    InterruptAcknowledged,
-    InterruptRequested,
-    LLMResponseReceived,
-    LLMStreamDelta,
-    LLMThinkingDelta,
-    MiddlewareEvaluated,
-    PermissionDenied,
-    PlanUpdated,
-    ProgressUpdated,
-    RecoveryDecided,
-    RunCancelled,
-    RunFailed,
-    RunFinished,
-    RunStarted,
-    SecurityDecisionRecorded,
-    SideEffectConfirmationRequired,
-    TaskStateChanged,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolOutputDelta,
-    ToolProgress,
-    UsageUpdated,
-    UserInputRequested,
-    UserInputResolved,
-)
+from ..core.events import AcceptanceEvaluated, ActionInterrupted, ApprovalRequested, ApprovalResolved, ArtifactLifecycleChanged, BudgetThresholdReached, BudgetUpdated, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, MiddlewareEvaluated, PermissionDenied, PlanUpdated, ProgressUpdated, RecoveryDecided, RunCancelled, RunFailed, RunFinished, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, TaskStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UsageUpdated, UserInputRequested, UserInputResolved
+from krelcode.core.context_events import ContextAssembled, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextManifestCreated, ContextMicrocompacted
 from ..core.session_events import SessionEvent
 from ..session.semantic_protocol import classify_event
 

@@ -21,7 +21,8 @@ from ..core.messages import (
     TextBlock,
     ToolResultBlock,
 )
-from .runtime import PermissionMode, RunMode, RuntimeSnapshot
+from krelcode.contracts.runtime import PermissionMode, RunMode
+from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from .governance import GovernanceDecision
 from .json import (
     JsonObject,
@@ -40,7 +41,8 @@ from .service_ports import (
 from .loop import WaitCondition
 from .external_event import ExternalEventPort
 from .external_state import ExternalObjectRef
-from .plan import PlanControl, PlanControlMode
+from krelcode.contracts.plan import PlanControlMode
+from krelcode.contracts.plan_control import PlanControl
 from .delegation import DelegationParentContext
 from .credentials import CredentialBrokerPort
 from .environment import EnvironmentContract

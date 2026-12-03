@@ -11,13 +11,8 @@ from krelcode.contracts.budget import (
     BudgetOverage,
     PriceVersion,
 )
-from krelcode.contracts.gateway import (
-    GatewayLayer,
-    QuotaReservation,
-    QuotaReservationScope,
-    QuotaReservationStatus,
-    TenantQuota,
-)
+from krelcode.contracts.gateway import QuotaReservationScope, QuotaReservationStatus, TenantQuota
+from krelcode.contracts.gateway import GatewayLayer, QuotaReservation
 from .quota_models import (
     _TenantWindow,
     _UsageSample,

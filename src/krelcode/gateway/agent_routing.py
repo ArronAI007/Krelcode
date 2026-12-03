@@ -9,10 +9,8 @@ from types import MappingProxyType
 from typing import Callable, Mapping, Optional, Sequence
 
 from krelcode.contracts.gateway import AgentGatewayRequest
-from krelcode.contracts.runtime import (
-    HarnessReleaseIdentity,
-    RuntimeTaskExecutorPort,
-)
+from krelcode.contracts.identity import HarnessReleaseIdentity
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 
 
 class AgentRouteHealth(str, Enum):

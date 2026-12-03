@@ -36,7 +36,7 @@ from krelcode.contracts.governance import (
 )
 from krelcode.contracts.tool import ToolDescriptor, ToolExecutionRuntime, ToolResult
 from krelcode.contracts.loop import WaitCondition, WaitKind
-from krelcode.contracts.plan import PlanControl
+from krelcode.contracts.plan_control import PlanControl
 from krelcode.agent.turn.plan_event import build_plan_control_event
 from krelcode.agent.turn.delegation_context import (
     build_parent_delegation_context,
@@ -92,7 +92,10 @@ from krelcode.agent.turn.approval_runtime import (
     reserve_approval_consumption,
     settle_approval_consumption,
 )
-class ToolBatchExecutor:
+from .tool_result_application import ToolResultApplicationMixin
+
+
+class ToolBatchExecutor(ToolResultApplicationMixin):
     """Execute and persist model-requested tools without owning the turn loop."""
 
     def __init__(
@@ -114,160 +117,10 @@ class ToolBatchExecutor:
 
         return StreamingToolExecutor(pool, run_and_record)
 
-    async def apply_results(
-        self,
-        tool_calls: List[ToolCall],
-        results: List[ToolExecutionResult],
-    ) -> Optional[str]:
-        """Append results in model order and return a loop-guard reason."""
-        host = self.host
-        redactor = self.dependencies.redactor
-        for tool_call, execution_result in zip(tool_calls, results):
-            result = execution_result.to_tool_result()
-            descriptor = host._current_tool_pool().descriptor(tool_call.name)
-            metadata = build_tool_result_metadata(
-                tool_call.name,
-                result.data,
-                is_error=result.is_error,
-                turn_id=host._current_turn_id,
-                arguments=tool_call.arguments,
-                redactor=redactor.redact if redactor else None,
-                descriptor=descriptor,
-            )
-            media_error = await ingest_tool_media(
-                self.dependencies.media_memory,
-                tool_call,
-                result,
-                task_id=host.current_task_id,
-                turn_id=host._current_turn_id,
-                tool_context=self.dependencies.tool_context,
-            )
-            if media_error:
-                await host._emit(ErrorOccurred(
-                    media_error, "media_memory.ingest_tool_result"))
-            persisted_path = persisted_output_path(result.content)
-            if persisted_path:
-                metadata["full_output_path"] = persisted_path
-            host.history.append(
-                Message.tool_result(
-                    tool_call.id,
-                    result.content,
-                    blocks=list(result.blocks) or None,
-                    tool_name=tool_call.name,
-                    is_error=result.is_error,
-                    metadata=metadata,
-                )
-            )
-            patch = execution_result.state_patch
-            if patch is not None:
-                commit_action_patch(
-                    self.dependencies.working_context_store,
-                    patch,
-                    tool_call=tool_call,
-                    result=result,
-                    turn_id=host._current_turn_id,
-                )
-            else:
-                self.dependencies.working_context_store.record_tool_result(
-                    tool_call,
-                    result,
-                    turn_id=host._current_turn_id,
-                )
-            signature = call_signature(tool_call)
-            if result.is_error:
-                host._failure_counts[signature] = (
-                    host._failure_counts.get(signature, 0) + 1)
-                if (
-                    host._failure_counts[signature]
-                    >= self.dependencies.repeat_failure_limit
-                ):
-                    return (
-                        f"同一调用连续失败 {host._failure_counts[signature]} 次: "
-                        f"{signature}"
-                    )
-            else:
-                host._failure_counts.pop(signature, None)
-        return None
 
-    async def run_stream_tool(self, tool_call: ToolCall) -> ToolExecutionResult:
-        """Execute one streamed call and publish completion immediately."""
-        await self.host._before_tool_execution(tool_call)
-        await self.host._emit(ToolCallStarted(tool_call))
-        try:
-            result = await self.execute_one(tool_call)
-            published = await self.publish_tool_result(tool_call, result)
-            await self.host._record_observation(tool_observation(
-                turn_id=self.host._current_turn_id,
-                tool_call=tool_call,
-                result=published,
-            ))
-            return published
-        finally:
-            if self.host._turn_abort_signal.action_only:
-                self.host._turn_abort_signal.reset()
 
-    async def publish_tool_result(
-        self, tool_call: ToolCall, result: ToolExecutionResult,
-    ) -> ToolExecutionResult:
-        """Redact, persist and publish a tool result as soon as it completes."""
-        redactor = self.dependencies.redactor
-        legacy = result.to_tool_result()
-        content = redactor.redact(legacy.content) if redactor else legacy.content
-        inline_content = self.persist_large_output(tool_call, content)
-        legacy.content = inline_content
-        if redactor is not None:
-            legacy.blocks = tuple(
-                self._redact_tool_block(block) for block in legacy.blocks)
-            legacy.data = cast(
-                Dict[str, Any], redact_json(legacy.data, redactor.redact))
-        await self.host._emit(
-            ToolCallCompleted(
-                tool_call,
-                inline_content,
-                legacy.is_error,
-                legacy.blocks,
-                dict(legacy.data),
-                dict(result.diagnostics),
-                execution=build_tool_execution_facts(
-                    result,
-                    redactor.redact if redactor is not None else None,
-                ),
-                source_timestamp=float(result.ended_at or time.time()),
-            )
-        )
-        task_cost_ledger = getattr(self.host, "task_cost_ledger", None)
-        record_tool_execution = getattr(
-            task_cost_ledger, "record_tool_execution", None)
-        if callable(record_tool_execution):
-            record_tool_execution(
-                business_task_id=self.host.current_business_task_id,
-                runtime_execution_id=(
-                    self.host.current_runtime_execution_id
-                    or self.host.current_task_id),
-                tool_call_id=tool_call.id,
-                tool_name=tool_call.name,
-                result=result,
-            )
-        return replace(
-            result,
-            content=legacy.content,
-            is_error=legacy.is_error,
-            blocks=legacy.blocks,
-            data=dict(legacy.data),
-        )
 
-    def _redact_tool_block(self, block: ToolResultBlock) -> ToolResultBlock:
-        return redact_tool_block(block, self.dependencies.redactor)
 
-    def persist_large_output(self, tool_call: ToolCall, content: str) -> str:
-        """Store full large output and keep a truncated reference in history."""
-        return persist_tool_output(
-            tool_call,
-            content,
-            workspace_root=self.dependencies.workspace_root,
-            inline_limit=self.dependencies.tool_output_inline_limit,
-            history_size=len(self.host.history),
-        )
 
     async def execute_one(self, tool_call: ToolCall) -> ToolExecutionResult:
         host = self.host

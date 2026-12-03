@@ -15,6 +15,24 @@ from ..contracts.audit import (
 from .audit import AuditError, ComplianceAuditor
 
 
+def runtime_evidence_adapter(
+    auditor: ComplianceAuditor,
+    *,
+    high_assurance: bool = False,
+    raw_path: Optional[Path] = None,
+) -> "RuntimeSideEffectEvidenceAdapter":
+    """Build an opt-in OS evidence sink for fail-closed enterprise use.
+
+    The factory lives here, not on ``ComplianceAuditor``, so the audit chain
+    module never imports this adapter back (that edge formed a module cycle).
+    """
+    return RuntimeSideEffectEvidenceAdapter(
+        auditor,
+        high_assurance=high_assurance,
+        raw_path=raw_path,
+    )
+
+
 class RuntimeSideEffectEvidenceAdapter(RuntimeSideEffectEvidenceSink):
     """Join an OS collector to the enterprise audit chain.
 
@@ -96,4 +114,4 @@ class RuntimeSideEffectEvidenceAdapter(RuntimeSideEffectEvidenceSink):
             os.fsync(handle.fileno())
 
 
-__all__ = ["RuntimeSideEffectEvidenceAdapter"]
+__all__ = ["RuntimeSideEffectEvidenceAdapter", "runtime_evidence_adapter"]

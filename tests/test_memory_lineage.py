@@ -5,12 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.core.events import (
-    EventBus,
-    MemoryCandidateObserved,
-    MemoryLoaded,
-    MemoryWritten,
-)
+from krelcode.core.events import EventBus
+from krelcode.core.context_events import MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from krelcode.session.memory_lineage import (
     MemoryLineageRecorder,
     MemoryLineageStore,

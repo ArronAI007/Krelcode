@@ -17,7 +17,8 @@ from krelcode.contracts.architecture import (
     RuntimeResponsibilityManifest,
 )
 from krelcode.contracts.capacity import CapacityDecision, CapacityReasonCode
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.storage.data_plane import LocalDataPlaneCatalog
 

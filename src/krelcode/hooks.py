@@ -29,16 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from .core.events import (
-    AgentEvent,
-    EventBus,
-    RunFinished,
-    SubagentFeedUpdated,
-    SubagentFinished,
-    SubagentSpawned,
-    SubagentStateChanged,
-    ToolCallCompleted,
-)
+from .core.events import EventBus, RunFinished, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted
+from krelcode.core.events import AgentEvent
 from .core.hooks import HookResult
 from .core.messages import ToolCall
 from .core.redact import SecretRedactor

@@ -23,17 +23,14 @@ from krelcode.contracts.governance import (
     SandboxResourceLimits,
 )
 from krelcode.contracts.loop import VerificationGap
-from krelcode.contracts.plan import PlanControl
+from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.tool import ToolContext
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.context.context_checkpoint_workspace import (
     workspace_fingerprint,
 )
-from krelcode.core.events import (
-    AcceptanceEvaluated,
-    AgentEvent,
-    SecurityDecisionRecorded,
-)
+from krelcode.core.events import AcceptanceEvaluated, SecurityDecisionRecorded
+from krelcode.core.events import AgentEvent
 from krelcode.core.messages import ImageRef, Message
 from .acceptance import (
     AcceptanceGateError,

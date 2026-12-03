@@ -6,14 +6,9 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
 from ..agent.turn.loop import AgentLoop
-from ..core.events import (
-    AgentEvent,
-    EventBus,
-    MemoryCandidateObserved,
-    MemoryWritten,
-    RunFinished,
-    RunStarted,
-)
+from ..core.events import EventBus, RunFinished, RunStarted
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import MemoryCandidateObserved, MemoryWritten
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
 from .memory import MemoryStore

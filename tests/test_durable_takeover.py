@@ -7,17 +7,10 @@ from pathlib import Path
 
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.durable_execution import TakeoverMode, TakeoverOutcome
-from krelcode.contracts.runtime import (
-    RuntimeCheckpointRef,
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
-from krelcode.contracts.task_lifecycle import (
-    RuntimeStateCommit,
-    SideEffectStatus,
-    TaskContinuation,
-    TaskSideEffectRecord,
-)
+from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
+from krelcode.contracts.task_lifecycle import RuntimeStateCommit, TaskContinuation
+from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.runtime.execution.durable_recovery import (
     DurableTaskLocator,

@@ -19,25 +19,10 @@ from ..contracts.a2a import (
     A2AProtocolTask,
     A2APushEnvelope,
 )
-from ..contracts.remote_task import (
-    RemoteAgentDescriptor,
-    RemotePushRegistration,
-    RemoteTaskBinding,
-    RemoteTaskAdmission,
-    RemoteTaskBackpressureError,
-    RemoteTaskControl,
-    RemoteTaskError,
-    RemoteTaskEvent,
-    RemoteTaskEventKind,
-    RemoteTaskEventPage,
-    RemoteTaskRequest,
-    RemoteTaskResult,
-    RemoteTaskSnapshot,
-    RemoteTaskStatus,
-    RemoteTaskSubmissionReceipt,
-    RemoteTaskUpdateMode,
-    select_remote_update_mode,
-)
+from ..contracts.remote_task import RemotePushRegistration, RemoteTaskError, RemoteTaskEvent, RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot, select_remote_update_mode
+from krelcode.contracts.remote_update import RemoteTaskUpdateMode
+from krelcode.contracts.remote_wire import RemoteTaskAdmission, RemoteTaskBackpressureError, RemoteTaskControl, RemoteTaskEventKind, RemoteTaskStatus
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest, RemoteTaskSubmissionReceipt
 
 
 class A2AProtocolClientPort(Protocol):

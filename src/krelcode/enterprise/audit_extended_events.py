@@ -5,21 +5,9 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from ..contracts.content_capture import ContentCapturePolicy
-from ..core.events import (
-    AcceptanceEvaluated,
-    AgentEvent,
-    KnowledgeLoaded,
-    LLMAttemptCompleted,
-    LLMResponseReceived,
-    MemoryCandidateObserved,
-    MemoryLoaded,
-    MemoryWritten,
-    RunFailed,
-    SubagentFeedUpdated,
-    SubagentFinished,
-    SubagentSpawned,
-    SubagentStateChanged,
-)
+from ..core.events import AcceptanceEvaluated, LLMAttemptCompleted, LLMResponseReceived, RunFailed, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged
+from krelcode.core.events import AgentEvent
+from krelcode.core.context_events import KnowledgeLoaded, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from ..core.redact import SecretRedactor
 from .audit_events import redact_value, safe_text
 

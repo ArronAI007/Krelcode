@@ -87,6 +87,7 @@ class WebUIService:
         token: Optional[str] = None,
         store: Optional[DashboardStore] = None,
         audit_path: Optional[Path] = None,
+        audit_reader: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.options = options
@@ -96,6 +97,7 @@ class WebUIService:
             self.workspace_root,
             slo_thresholds=self.options.slo_thresholds,
             audit_path=audit_path,
+            audit_reader=audit_reader,  # type: ignore[arg-type]
         )
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None

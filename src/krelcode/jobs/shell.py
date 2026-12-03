@@ -22,13 +22,8 @@ from enum import Enum
 from pathlib import Path
 from typing import BinaryIO, Deque, Dict, List, Optional
 
-from ..core.events import (
-    EventBus,
-    AgentEvent,
-    ShellJobFinished,
-    ShellJobOutput,
-    ShellJobStarted,
-)
+from ..core.events import EventBus, ShellJobFinished, ShellJobOutput, ShellJobStarted
+from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
 from ..safety.environment import scrub_environment
 from ..safety.sandbox import ExecutionSandbox, SandboxError

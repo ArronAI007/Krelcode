@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
+from .acceptance import AcceptanceResult
+
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -125,7 +129,25 @@ class EvidenceLifecycleStorePort(Protocol):
     ) -> tuple[EvidenceLifecycleRecord, ...]: ...
 
 
+class AcceptanceEvidenceProjectionPort(Protocol):
+    """Project one acceptance result into evidence lifecycle transitions.
+
+    The projection is governance policy, not harness mechanics: the harness only
+    knows that an acceptance result can be projected into the store it already
+    owns.  Composition supplies the implementation.
+    """
+
+    def __call__(
+        self,
+        store: EvidenceLifecycleStorePort,
+        *,
+        task_id: str,
+        result: AcceptanceResult,
+    ) -> tuple[EvidenceLifecycleRecord, ...]: ...
+
+
 __all__ = [
+    "AcceptanceEvidenceProjectionPort",
     "EvidenceLifecycleError",
     "EvidenceLifecycleRecord",
     "EvidenceLifecycleStatus",

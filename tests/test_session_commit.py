@@ -17,10 +17,8 @@ from krelcode.contracts.business_document import (
     BusinessDocumentSchema,
 )
 from krelcode.contracts.durable_commit import DurableCommitStatus
-from krelcode.contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.session_commit import (
     SessionCommitRequest,
     SessionTaskUpdate,
@@ -99,6 +97,7 @@ def _agent_runtime(
     tmp_path: Path,
     task_runtime: LocalTaskRuntime,
     documents: LocalBusinessDocumentStore,
+    session_commit: SessionCommitService | None = None,
 ) -> AgentRuntime:
     loop = AgentLoop(
         llm=object(),  # type: ignore[arg-type]
@@ -114,6 +113,7 @@ def _agent_runtime(
         loop,
         task_runtime=task_runtime,
         business_documents=documents,
+        session_commit=session_commit,
     )
 
 
@@ -178,17 +178,17 @@ def test_session_commit_updates_document_child_and_parent(
             tmp_path / "runtime" / "commits.json")
         envelopes = LocalSessionCommitStore(
             tmp_path / "runtime" / "session-commits.json")
-        setattr(
+        harness = _agent_runtime(
+            tmp_path,
             runtime,
-            "commit_coordinator",
-            DurableCrossStoreCommitCoordinator(journal),
+            documents,
+            SessionCommitService(
+                DurableCrossStoreCommitCoordinator(journal),
+                documents,
+                runtime,
+                envelopes,
+            ),
         )
-        setattr(
-            runtime,
-            "session_commit_store",
-            envelopes,
-        )
-        harness = _agent_runtime(tmp_path, runtime, documents)
         assert runtime.record_progress(
             "parent-task",
             {"message": "child task completed"},
@@ -337,21 +337,20 @@ def test_session_commit_resumes_after_crash_and_replays_idempotently(
             tmp_path / "runtime" / "documents.json")
         restarted_journal = LocalDurableCommitStore(
             tmp_path / "runtime" / "commits.json")
-        setattr(
-            restarted,
-            "commit_coordinator",
-            DurableCrossStoreCommitCoordinator(restarted_journal),
-        )
-        setattr(
-            restarted,
-            "session_commit_store",
-            LocalSessionCommitStore(
-                tmp_path / "runtime" / "session-commits.json"),
-        )
         adopted_notifications = RecordingNotificationSink()
         restarted.notification_sink = adopted_notifications
         harness = _agent_runtime(
-            tmp_path, restarted, restarted_documents)
+            tmp_path,
+            restarted,
+            restarted_documents,
+            SessionCommitService(
+                DurableCrossStoreCommitCoordinator(restarted_journal),
+                restarted_documents,
+                restarted,
+                LocalSessionCommitStore(
+                    tmp_path / "runtime" / "session-commits.json"),
+            ),
+        )
         recovered_ids = harness.recover_pending_commits()
 
         assert len(recovered_ids) == 1
@@ -389,18 +388,18 @@ def test_session_commit_rejects_stale_task_revision_before_any_write(
             tmp_path / "runtime" / "documents.json")
         journal = LocalDurableCommitStore(
             tmp_path / "runtime" / "commits.json")
-        setattr(
+        harness = _agent_runtime(
+            tmp_path,
             runtime,
-            "commit_coordinator",
-            DurableCrossStoreCommitCoordinator(journal),
+            documents,
+            SessionCommitService(
+                DurableCrossStoreCommitCoordinator(journal),
+                documents,
+                runtime,
+                LocalSessionCommitStore(
+                    tmp_path / "runtime" / "session-commits.json"),
+            ),
         )
-        setattr(
-            runtime,
-            "session_commit_store",
-            LocalSessionCommitStore(
-                tmp_path / "runtime" / "session-commits.json"),
-        )
-        harness = _agent_runtime(tmp_path, runtime, documents)
         request = _request(runtime)
         stale_child = replace(
             request.task_updates[0],

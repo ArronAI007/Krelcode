@@ -17,7 +17,8 @@ from krelcode.agent.context.team_context_source import (
 )
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.delegation_primitives import DelegationKnownContext
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.team import (
     TeamContextView,
     TeamHandoff,

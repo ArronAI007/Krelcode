@@ -9,15 +9,11 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.remote_task import (
-    RemoteAgentDescriptor,
-    RemoteTaskBinding,
-    RemoteTaskControl,
-    RemoteTaskEventPage,
-    RemoteTaskRequest,
-    RemoteTaskSnapshot,
-)
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.remote_task import RemoteTaskEventPage, RemoteTaskSnapshot
+from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest
+from krelcode.contracts.remote_wire import RemoteTaskControl
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.team import (
     MemberAdapterManifest,
     MemberAvailability,
@@ -29,6 +25,7 @@ from krelcode.contracts.team import (
     TeamWorkItem,
 )
 from krelcode.runtime.execution import LocalTaskRuntime
+from krelcode.gateway.remote_agent import RemoteAgentTaskExecutor
 from krelcode.runtime.execution.team_adapters import (
     CodingAgentMemberAdapter,
     FrameworkAgentMemberAdapter,
@@ -251,12 +248,15 @@ def test_framework_and_personal_adapters_expose_distinct_capabilities(
     tmp_path: Path,
 ) -> None:
     async def scenario() -> None:
+        remote_transport = FakeRemoteTransport()
         framework = FrameworkAgentMemberAdapter(
             adapter_id="framework-a2a",
-            transport=FakeRemoteTransport(),
+            transport=remote_transport,
             agent_id="remote-coder",
             template=_template("remote-template"),
             supports_resume=True,
+            executor_factory=lambda: RemoteAgentTaskExecutor(
+                remote_transport, "remote-coder"),
         )
         framework_member = TeamMember(
             agent_id="remote-coder",

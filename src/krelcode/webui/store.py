@@ -41,6 +41,22 @@ from krelcode.observability.outcomes import (
     OutcomeStore,
 )
 from krelcode.contracts.outcome import BusinessOutcome
+from krelcode.contracts.audit import AuditEntityQuery
+
+
+class AuditRecordReaderPort:
+    """Read-only audit evidence source injected by composition.
+
+    ``webui`` never resolves the enterprise audit archive itself; the process
+    host injects a reader so a Web-UI capability cannot widen the Web UI's
+    dependency surface.
+    """
+
+    def query(
+        self,
+        query: AuditEntityQuery,
+    ) -> tuple[Mapping[str, object], ...]:  # pragma: no cover - protocol
+        raise NotImplementedError
 
 _SAFE_ID_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
@@ -60,6 +76,7 @@ class DashboardStore:
         *,
         slo_thresholds: SLOThresholds | None = None,
         audit_path: Path | None = None,
+        audit_reader: AuditRecordReaderPort | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.runs_root = (
@@ -75,6 +92,7 @@ class DashboardStore:
             if audit_path is not None
             else self.workspace_root / ".krelcode" / "audit" / "audit.jsonl"
         )
+        self.audit_reader = audit_reader
         self.outcome_evaluator = OutcomeEvaluator()
         self.slo_monitor = SLOMonitor(slo_thresholds or SLOThresholds())
         self._visible_output_lock = threading.Lock()
@@ -402,18 +420,14 @@ class DashboardStore:
         audit_chain_valid = False
         audit_error = ""
         try:
-            from importlib import import_module
-
-            archive_module = import_module(
-                "krelcode.enterprise.audit_archive")
-            query_module = import_module("krelcode.contracts.audit")
-            archive = archive_module.AuditArchive(self.audit_path)
-            audit_records = archive.query(
-                query_module.AuditEntityQuery(
+            if self.audit_reader is None:
+                raise RuntimeError("audit reader 未注入")
+            audit_records = tuple(self.audit_reader.query(
+                AuditEntityQuery(
                     run_id=run_id,
                     event_type="runtime_side_effect",
                     limit=50_000,
-                ))
+                )))
             audit_chain_valid = self.audit_path.is_file()
         except Exception as exc:
             audit_error = f"{type(exc).__name__}: {exc}"

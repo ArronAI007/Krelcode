@@ -22,7 +22,7 @@ from typing import (
 )
 
 from ...contracts.service_ports import ShellJobPagePort, ShellJobPort
-from ...contracts.runtime import PermissionMode
+from krelcode.contracts.runtime import PermissionMode
 from ...contracts.tool import Tool, ToolDescriptor
 from ...core.messages import Message
 from ...contracts.json import JsonObject

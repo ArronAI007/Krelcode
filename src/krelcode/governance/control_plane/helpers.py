@@ -13,7 +13,7 @@ from ...contracts.governance import (
     PluginTrustContext,
     SandboxProfile,
 )
-from ...contracts.runtime import RuntimeSnapshot
+from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from ...contracts.tool import ToolContext
 from .core import DefaultControlPlane
 

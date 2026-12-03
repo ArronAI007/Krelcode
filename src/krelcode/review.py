@@ -37,7 +37,8 @@ from .agent.usage import UsageTracker
 from .core.evidence import InstructionSource, SourceRole
 from .core.tokens import estimate_text_tokens
 from .contracts.prompt_surface import PromptSurfaceResult
-from .core.events import AgentEvent, EventBus, PermissionDenied, ToolCallCompleted
+from .core.events import EventBus, PermissionDenied, ToolCallCompleted
+from krelcode.core.events import AgentEvent
 from .core.redact import SecretRedactor
 from .core.textutil import truncate_middle
 from .llm.base import LLMProvider

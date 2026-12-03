@@ -12,7 +12,7 @@ from ...contracts.middleware import (
     PatchScope,
     StatePatch,
 )
-from ...contracts.plan import PlanControl
+from krelcode.contracts.plan_control import PlanControl
 from ...contracts.tool import ToolContext
 
 

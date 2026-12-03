@@ -19,7 +19,8 @@ from krelcode.contracts.approvals import (
 )
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.checkpoint import CheckpointTrigger
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskExecutorPort
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.waiting import (
     WaitExecutionStrategy,
     WaitRecord,
@@ -28,7 +29,7 @@ from krelcode.contracts.waiting import (
     WakeStatus,
 )
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.hitl_metrics import build_hitl_metrics
+from krelcode.contracts.hitl_metrics import build_hitl_metrics
 from krelcode.runtime.execution.wait_gate import (
     PendingWaitGateAction,
     evaluate_pending_wait_gate,

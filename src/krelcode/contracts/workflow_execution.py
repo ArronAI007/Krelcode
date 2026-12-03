@@ -9,8 +9,9 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
-from .plan import PlanControl, PlanNode
-from .runtime import RuntimeTaskState, TaskSubmission
+from krelcode.contracts.plan import PlanNode
+from krelcode.contracts.plan_control import PlanControl
+from krelcode.contracts.runtime import RuntimeTaskState, TaskSubmission
 
 
 class WorkflowNodeExecutionStatus(str, Enum):

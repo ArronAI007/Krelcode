@@ -1,0 +1,213 @@
+"""Context, compaction and memory lifecycle events."""
+
+
+from dataclasses import dataclass, field
+from typing import Mapping, Optional, Tuple
+from .context_usage import ContextUsageSnapshot
+
+from krelcode.core.events import AgentEvent
+
+
+@dataclass(frozen=True)
+class ContextMicrocompacted(AgentEvent):
+    """Old tool results were deterministically summarized/referenced.
+
+    The event carries only accounting metadata; no tool output or working
+    context text is exposed to recorder, stream-json or UI subscribers.
+    """
+
+    trigger: str = "manual"
+    before_tokens: int = 0
+    after_tokens: int = 0
+    compacted_count: int = 0
+    preserved_count: int = 0
+    protected_count: int = 0
+    summarized_count: int = 0
+    referenced_count: int = 0
+
+
+@dataclass(frozen=True)
+class ContextCompressed(AgentEvent):
+    """历史被结构化摘要压缩，并保留可审计的交接元数据。"""
+    before_tokens: int
+    after_tokens: int
+    strategy: str = "structured_summary"
+    summary_source: str = "model"
+    generation: int = 0
+    high_watermark_tokens: int = 0
+    low_watermark_tokens: int = 0
+    source_savings: Tuple[Tuple[str, int], ...] = ()
+    checkpoint_id: str = ""
+    summary_attempt: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CompactionRehydrated(AgentEvent):
+    """Content-light report for post-compaction context restoration."""
+
+    trigger: str = "auto"
+    generation: int = 0
+    report_digest: str = ""
+    files: Tuple[str, ...] = ()
+    skills: Tuple[str, ...] = ()
+    omitted_files: Tuple[Mapping[str, object], ...] = ()
+    omitted_skills: Tuple[Mapping[str, object], ...] = ()
+    file_tokens: int = 0
+    skill_tokens: int = 0
+    total_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class CompactionValidated(AgentEvent):
+    """Structured quality report for one compacted context."""
+
+    quality: Mapping[str, object]
+
+
+@dataclass(frozen=True)
+class ContextCheckpointCreated(AgentEvent):
+    """A full resume/fork context checkpoint was persisted.
+
+    The event carries identifiers, counts and hashes only. Full history,
+    Working Context bodies and memory text remain in the workspace-local
+    checkpoint store and are never copied into UI or stream-json channels.
+    """
+
+    checkpoint_id: str
+    session_id: str = ""
+    turn_id: str = ""
+    phase: str = "end"
+    history_hash: str = ""
+    file_count: int = 0
+    memory_count: int = 0
+    compact_checkpoint_id: str = ""
+    context_plan_hash: str = ""
+
+
+@dataclass(frozen=True)
+class ContextAssembled(AgentEvent):
+    """一次真实模型请求的上下文组装快照。
+
+    快照只包含 token 分项、缓存边界和哈希，不携带 Prompt 正文。
+    """
+    snapshot: ContextUsageSnapshot
+    ledger: Optional[Mapping[str, object]] = None
+
+
+@dataclass(frozen=True)
+class ContextManifestCreated(AgentEvent):
+    """One content-light manifest for one final model call."""
+
+    manifest: Mapping[str, object]
+
+
+@dataclass(frozen=True)
+class ContextDropped(AgentEvent):
+    """Budget or scope filtering omitted one or more context sources.
+
+    Only stable source identifiers and accounting metadata are exposed. The
+    omitted source bodies remain in the workspace-local stores.
+    """
+
+    items: Tuple[str, ...] = ()
+    reason: str = "budget"
+
+
+@dataclass(frozen=True)
+class MemoryLoaded(AgentEvent):
+    """Memory entries injected into one concrete model request.
+
+    Entry identities, scopes and token accounting are content-free. Memory
+    bodies stay inside the assembled prompt and are never copied into events.
+    """
+
+    entry_ids: Tuple[str, ...] = ()
+    scope_counts: Tuple[Tuple[str, int], ...] = ()
+    tokens: int = 0
+    source: str = "scoped_memory"
+    request_hash: str = ""
+    principal_id: str = ""
+    retrieval_ms: float = 0.0
+    status: str = "ok"
+
+
+@dataclass(frozen=True)
+class KnowledgeLoaded(AgentEvent):
+    """Content-free identities for knowledge evidence in one request."""
+
+    document_ids: Tuple[str, ...] = ()
+    chunk_ids: Tuple[str, ...] = ()
+    sources: Tuple[str, ...] = ()
+    scope_counts: Tuple[Tuple[str, int], ...] = ()
+    tokens: int = 0
+    query_digest: str = ""
+    query_chars: int = 0
+    retrieval_ms: float = 0.0
+    status: str = "ok"
+
+
+@dataclass(frozen=True)
+class MemoryCandidateObserved(AgentEvent):
+    """Auto Memory produced or refreshed one review candidate."""
+
+    candidate_id: str
+    status: str = "pending"
+    trigger: str = ""
+    confidence: float = 0.0
+    conflict_count: int = 0
+    digest: str = ""
+
+
+@dataclass(frozen=True)
+class MemoryWritten(AgentEvent):
+    """A memory mutation completed; no memory body is included."""
+
+    memory_id: str = ""
+    action: str = "added"
+    scope: str = ""
+    kind: str = ""
+    tokens: int = 0
+    source: str = "manual"
+    candidate_id: str = ""
+    previous_memory_id: str = ""
+    reason: str = ""
+    index_latency_ms: float = 0.0
+
+
+@dataclass(frozen=True)
+class MemoryGovernanceChanged(AgentEvent):
+    """A correction, revocation or deletion changed memory availability.
+
+    The event deliberately carries identities and bounded reasons only.  The
+    authoritative memory body remains in the scoped memory store.
+    """
+
+    memory_id: str
+    action: str
+    scope: str = ""
+    kind: str = ""
+    previous_revision: int = 0
+    revision: int = 0
+    tombstone_ids: Tuple[str, ...] = ()
+    affected_ids: Tuple[str, ...] = ()
+    reason: str = ""
+    policy_version: str = ""
+    operator: str = ""
+    index_latency_ms: float = 0.0
+
+
+@dataclass(frozen=True)
+class CompactCheckpointCreated(AgentEvent):
+    """A pre-compact handoff checkpoint was persisted."""
+
+    checkpoint_id: str
+    generation: int = 0
+    before_tokens: int = 0
+    after_tokens: int = 0
+    summary_digest: str = ""
+    strategy: str = "structured_summary"
+    trigger: str = "manual"
+    source_savings: Tuple[Tuple[str, int], ...] = ()
+
+# Compatibility name used by early Step 89 integrations.
+ToolsMicrocompacted = ContextMicrocompacted

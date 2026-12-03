@@ -18,18 +18,8 @@ from krelcode.contracts.audit import (
 )
 from krelcode.contracts.content_capture import ContentCapturePolicy
 from krelcode.contracts.storage_scope import StorageAccessScope
-from krelcode.core.events import (
-    EventBus,
-    KnowledgeLoaded,
-    LLMAttemptCompleted,
-    LLMResponseReceived,
-    MemoryLoaded,
-    MemoryWritten,
-    RunStarted,
-    SubagentFinished,
-    SubagentSpawned,
-    ToolCallCompleted,
-)
+from krelcode.core.events import EventBus, LLMAttemptCompleted, LLMResponseReceived, RunStarted, SubagentFinished, SubagentSpawned, ToolCallCompleted
+from krelcode.core.context_events import KnowledgeLoaded, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.audit import AuditError, ComplianceAuditor
@@ -37,6 +27,7 @@ from krelcode.enterprise.audit_archive import AuditArchive
 from krelcode.enterprise.audit_findings import AuditFindingStore
 from krelcode.enterprise.runtime_evidence import (
     RuntimeSideEffectEvidenceAdapter,
+    runtime_evidence_adapter,
 )
 from krelcode.enterprise.policy import EnterprisePolicy
 
@@ -419,7 +410,8 @@ def test_os_evidence_requires_high_assurance_fail_closed_audit(
         RuntimeSideEffectEvidenceAdapter(optional, high_assurance=True)
 
     raw_path = tmp_path / "os-evidence.jsonl"
-    adapter = auditor.runtime_evidence_adapter(
+    adapter = runtime_evidence_adapter(
+        auditor,
         high_assurance=True,
         raw_path=raw_path,
     )

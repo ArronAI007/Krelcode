@@ -11,10 +11,8 @@ from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.agent.loop import AgentLoop
 from krelcode.agent.runtime import AgentRuntime
 from krelcode.core.messages import Message, ToolCall
-from krelcode.contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskExecutorPort,
-)
+from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_phase import (
     TaskPhaseDescriptor,
     TaskPhaseStatus,
