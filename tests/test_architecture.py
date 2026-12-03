@@ -525,7 +525,11 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     "app": frozenset({"bootstrap", "core", "enterprise", "entrypoints", "llm"}),
     "config": frozenset({"core"}),
     "doctor": frozenset({
-        "agent", "config", "core", "enterprise", "llm", "safety", "telemetry",
+        # Doctor diagnoses the *installed* runtime state, so it decodes the
+        # persisted task records with the same codec the runtime loads them
+        # with (read-only; it never drives agent execution).
+        "agent", "config", "core", "enterprise", "llm", "runtime", "safety",
+        "telemetry",
     }),
     "extensions": frozenset(),
     "environment_sdk": frozenset({"contracts"}),

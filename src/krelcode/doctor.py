@@ -390,6 +390,35 @@ def check_workspace_writable(workspace: Path) -> CheckResult:
         return CheckResult("工作区可写", STATUS_FAIL, f"{workspace}: {e}")
 
 
+
+def check_task_state(workspace: Path) -> CheckResult:
+    """Report whether persisted task state can be resumed by this build."""
+    from .runtime.execution.task_state_maintenance import inspect_task_state
+
+    directory = WorkspaceLayout.for_workspace(workspace).runtime_task_state_dir
+    inspection = inspect_task_state(directory)
+    if not inspection.total:
+        return CheckResult("任务状态", STATUS_OK, "无持久化任务状态")
+    if inspection.ok:
+        return CheckResult(
+            "任务状态", STATUS_OK,
+            f"{inspection.readable} 个可恢复")
+    return CheckResult(
+        "任务状态", STATUS_FAIL,
+        f"{len(inspection.issues)}/{inspection.total} 个无法读取"
+        f"（{inspection.reason_summary()}）；"
+        "运行 `krelcode doctor --quarantine-stale-state` 隔离旧状态")
+
+
+def quarantine_stale_task_state(workspace: Path) -> tuple[str, ...]:
+    """Move task records this build cannot read into a timestamped backup."""
+    from .runtime.execution.task_state_maintenance import (
+        quarantine_task_state,
+    )
+
+    directory = WorkspaceLayout.for_workspace(workspace).runtime_task_state_dir
+    return quarantine_task_state(directory)
+
 def check_sandbox(config: Optional[Dict[str, Any]] = None) -> CheckResult:
     config = config or {}
     section = config.get("sandbox") or {}
@@ -477,6 +506,7 @@ def run_all_checks(
          if config_bundle is not None else check_config(config_path)),
         check_git(workspace),
         check_workspace_writable(workspace),
+        check_task_state(workspace),
         check_sandbox(config),
         check_enterprise_policy(config, config_bundle),
         check_telemetry(config, config_bundle),
@@ -500,3 +530,20 @@ def format_report(results: List[CheckResult]) -> str:
 
 def exit_code(results: List[CheckResult]) -> int:
     return 1 if any(r.status == STATUS_FAIL for r in results) else 0
+
+def maybe_quarantine_stale_task_state(
+    workspace: Path,
+    enabled: bool,
+) -> str:
+    """Quarantine unreadable task state and return a one-line report.
+
+    Returns an empty string when the action was not requested or nothing needed
+    to move, so callers can print the result unconditionally.
+    """
+    if not enabled:
+        return ""
+    moved = quarantine_stale_task_state(workspace)
+    if not moved:
+        return "没有需要隔离的任务状态。"
+    preview = ", ".join(moved[:5]) + (" …" if len(moved) > 5 else "")
+    return f"已隔离 {len(moved)} 个当前版本无法读取的任务状态：{preview}"

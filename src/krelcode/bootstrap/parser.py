@@ -34,6 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="子操作目标（job id、agent id、sidechain 等）")
     p.add_argument("--force", action="store_true",
                    help="init 子命令：覆盖已存在的模板文件")
+    p.add_argument("--quarantine-stale-state", action="store_true",
+                   help="doctor 子命令：把当前版本无法读取的持久化任务状态"
+                        "移入 tasks.stale-<时间戳>（不动会话历史与记忆）")
     p.add_argument("--staged", action="store_true",
                    help="review/security-review 子命令：只处理已暂存变更（git diff --cached）")
     p.add_argument("--focus", default=None,

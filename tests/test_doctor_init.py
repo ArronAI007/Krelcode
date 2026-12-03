@@ -197,3 +197,58 @@ def test_cli_doctor_and_init(tmp_path, capsys, monkeypatch):
                 "--config", str(tmp_path / "krelcode.toml")])
     report2 = capsys.readouterr().out
     assert rc2 == 0 and "解析成功" in report2
+
+# -- 持久化任务状态：检测与隔离 ----------------------------------------------------------------
+
+def _stale_task_state(workspace: Path) -> Path:
+    """写一个当前版本无法读取的任务记录（旧版 AgentContract）。"""
+    directory = workspace / ".krelcode" / "runtime" / "tasks" / "task-legacy"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "state.json").write_text(
+        '{"version":1,"task_id":"task-legacy","task":{"task_id":"task-legacy",'
+        '"agent_contract":{"contract_hash":"%s","intent":{}}},'
+        '"state":{"task_id":"task-legacy"}}' % ("0" * 64),
+        encoding="utf-8",
+    )
+    return directory
+
+
+def test_doctor_reports_unreadable_task_state(tmp_path):
+    from krelcode.doctor import check_task_state
+
+    assert check_task_state(tmp_path).status == STATUS_OK      # 无状态
+
+    _stale_task_state(tmp_path)
+    result = check_task_state(tmp_path)
+    assert result.status == STATUS_FAIL
+    assert "无法读取" in result.detail
+    assert "quarantine-stale-state" in result.detail
+
+
+def test_quarantine_moves_only_unreadable_records(tmp_path):
+    from krelcode.doctor import quarantine_stale_task_state
+
+    directory = _stale_task_state(tmp_path)
+    assert quarantine_stale_task_state(tmp_path) == ("task-legacy",)
+    assert not directory.exists()
+    backups = list(
+        (tmp_path / ".krelcode" / "runtime").glob("tasks.stale-*"))
+    assert backups and (backups[0] / "task-legacy" / "state.json").is_file()
+    assert quarantine_stale_task_state(tmp_path) == ()
+
+
+def test_cli_doctor_quarantines_stale_state(tmp_path, capsys):
+    from krelcode.entrypoints.main import main
+
+    _stale_task_state(tmp_path)
+    rc = main(["doctor", "--workspace", str(tmp_path)])
+    assert rc == 1                                  # 未处置 → fail
+    assert "quarantine-stale-state" in capsys.readouterr().out
+
+    rc = main([
+        "doctor", "--workspace", str(tmp_path), "--quarantine-stale-state",
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "已隔离 1 个" in out and "task-legacy" in out
+    assert "任务状态: 无持久化任务状态" in out

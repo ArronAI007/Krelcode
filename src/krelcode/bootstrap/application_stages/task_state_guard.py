@@ -25,7 +25,8 @@ def open_task_runtime(**kwargs: object) -> LocalTaskRuntime:
             "持久化任务状态与当前版本不兼容，无法安全恢复：\n"
             f"  {state_directory}\n"
             "  旧版本写入的 AgentContract 重新校验哈希失败（升级后的预期行为）。\n"
-            "  处置方式（会丢弃未完成的任务历史，已完成会话与记忆不受影响）：\n"
-            f"    mv {state_directory} {state_directory}.stale-$(date +%Y%m%d-%H%M%S)\n"
-            "  然后重新启动 krelcode。"
+            "  推荐处置（只隔离无法读取的记录，已完成会话与记忆不受影响）：\n"
+            "    krelcode doctor --quarantine-stale-state\n"
+            "  或手动移走整个目录（会丢弃全部未完成任务历史）：\n"
+            f"    mv {state_directory} {state_directory}.stale-$(date +%Y%m%d-%H%M%S)"
         ) from exc

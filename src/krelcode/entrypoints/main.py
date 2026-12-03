@@ -27,7 +27,6 @@ if TYPE_CHECKING:
     from krelcode.enterprise.policy import EnterprisePolicy
 
 
-
 def _run_doctor(args: argparse.Namespace) -> int:
     from krelcode.config import (
         ConfigBundle,
@@ -35,8 +34,7 @@ def _run_doctor(args: argparse.Namespace) -> int:
         managed_config_layer,
     )
     from krelcode.core.errors import ConfigError
-    from krelcode.doctor import exit_code, format_report, run_all_checks
-
+    from krelcode import doctor as doctor_mod
     config_path = Path(args.config).expanduser() if args.config else None
     try:
         bundle = load_config_layers(
@@ -53,14 +51,19 @@ def _run_doctor(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"配置错误: {exc}")
         return 1
-    results = run_all_checks(
-        Path(args.workspace).resolve(),
+    workspace = Path(args.workspace).resolve()
+    note = doctor_mod.maybe_quarantine_stale_task_state(
+        workspace, bool(getattr(args, "quarantine_stale_state", False)))
+    if note:
+        print(note)
+    results = doctor_mod.run_all_checks(
+        workspace,
         bundle.data,
         config_path,
         config_bundle=bundle,
     )
-    print(format_report(results))
-    return exit_code(results)
+    print(doctor_mod.format_report(results))
+    return doctor_mod.exit_code(results)
 
 
 def _run_init(args: argparse.Namespace) -> int:
