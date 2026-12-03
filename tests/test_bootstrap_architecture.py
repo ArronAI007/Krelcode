@@ -5,6 +5,8 @@ import asyncio
 import ast
 from pathlib import Path
 
+import pytest
+
 import krelcode.app as app
 from krelcode.bootstrap import main as bootstrap_main
 from krelcode.bootstrap.main import AsyncMain
@@ -375,3 +377,54 @@ def test_application_builder_is_a_thin_stage_orchestrator():
     )
     lines = source.read_text(encoding="utf-8").splitlines()
     assert len(lines) < 100
+
+def test_stale_task_state_becomes_an_actionable_build_error(tmp_path):
+    """旧版本写下的任务状态必须给出可执行提示，而不是运行时 traceback。"""
+    import json
+
+    from krelcode.bootstrap.application_stages.context import BuildStageError
+    from krelcode.bootstrap.application_stages.task_state_guard import (
+        open_task_runtime,
+    )
+
+    state_directory = tmp_path / "runtime" / "tasks"
+    task_dir = state_directory / "task-legacy"
+    task_dir.mkdir(parents=True)
+    # 旧构建写入的 AgentContract 哈希在当前代码下无法复现
+    (task_dir / "state.json").write_text(
+        json.dumps({
+            "version": 1,
+            "task_id": "task-legacy",
+            "task": {
+                "task_id": "task-legacy",
+                "turn_id": "turn-legacy",
+                "message": "legacy",
+                "agent_contract": {
+                    "schema_version": 1,
+                    "contract_id": "agent-legacy",
+                    "contract_hash": "0" * 64,
+                    "created_at": 1.0,
+                    "intent": {},
+                    "principal": {},
+                    "harness_release": {},
+                    "sandbox": {},
+                    "inputs": {},
+                    "deliverables": {},
+                    "authority": {},
+                },
+            },
+            "state": {"task_id": "task-legacy"},
+        }),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(BuildStageError) as excinfo:
+        open_task_runtime(
+            state_path=tmp_path / "runtime" / "tasks.json",
+            state_directory=state_directory,
+        )
+
+    message = excinfo.value.message
+    assert str(state_directory) in message
+    assert "不兼容" in message
+    assert "mv " in message and ".stale-" in message

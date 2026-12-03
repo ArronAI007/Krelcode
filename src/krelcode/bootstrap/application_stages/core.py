@@ -48,6 +48,7 @@ from ...observability.settings import ObservabilityOptions
 from ...mcp.supervisor import MCPSupervisor
 from ...mcp.task_runtime import TaskMCPRuntime
 from ...plugins import PluginManager
+from .task_state_guard import open_task_runtime
 from ...runtime.execution import (
     LocalRuntimeResourceRegistry,
     LocalTaskRuntime,
@@ -572,7 +573,7 @@ async def build_core_services(
         mcp_reload=reload_mcp,
         acceptance_evaluator=DefaultAcceptanceEvaluator(),
         control_plane=DefaultControlPlane(),
-        task_runtime=LocalTaskRuntime(
+        task_runtime=open_task_runtime(
             state_path=runtime_state_path,
             state_directory=runtime_state_path.with_suffix(""),
             fence_store=LocalExecutionFenceStore(
@@ -1324,6 +1325,7 @@ async def build_core_services(
         environment_pool=environment_pool,
         environment_reaper=environment_reaper,
     )
+
 
 
 __all__ = ["CoreServices", "build_core_services"]

@@ -956,8 +956,16 @@ def test_production_composition_injects_runtime_and_harness_ports():
     ui_host = (ROOT / "ui" / "conversation_host.py").read_text(
         encoding="utf-8")
 
-    assert "task_runtime=LocalTaskRuntime(" in core
+    # The runtime is opened through a guard so stale persisted state produces an
+    # actionable error instead of a traceback; the guard itself must still build
+    # the local runtime from the composed state path.
+    guard = (
+        ROOT / "bootstrap" / "application_stages" / "task_state_guard.py"
+    ).read_text(encoding="utf-8")
+    assert "task_runtime=open_task_runtime(" in core
     assert "state_path=runtime_state_path" in core
+    assert "LocalTaskRuntime(**kwargs)" in guard
+    assert "RuntimeStateStoreCorrupted" in guard
     assert "strict_application_request=True" in core
     assert "harness=core.loop" in app
     assert "runtime.loop" not in ui_host
