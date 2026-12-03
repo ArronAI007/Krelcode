@@ -99,7 +99,7 @@ from .memory_tombstones import (
 
 if TYPE_CHECKING:
     from ..agent.turn.runtime_services import AgentServices
-    from ..agent.turn.runtime_state import AgentRuntimeState
+    from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
 
 
 class _MemoryPromptHostPort(Protocol):

@@ -15,7 +15,7 @@ from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragmen
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
 from krelcode.agent.turn.tool_pool import TurnToolPool
-from krelcode.agent.turn.runtime_state import AgentRuntimeState
+from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
 from krelcode.core.messages import Message
 from krelcode.llm.providers.anthropic import tool_specs_to_anthropic
 from krelcode.llm.providers.openai import tool_specs_to_openai

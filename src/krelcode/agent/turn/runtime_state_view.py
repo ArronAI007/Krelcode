@@ -9,6 +9,7 @@ as a compatibility view during the migration.
 
 from __future__ import annotations
 
+from krelcode.core.hooks import HookPort
 import asyncio
 from dataclasses import dataclass, field
 from itertools import count
@@ -23,6 +24,7 @@ from typing import (
 )
 
 from ...core.hooks import HookPort
+from krelcode.agent.turn.runtime_service_view import RuntimeServiceView
 from .runtime_ports import (
     CompactCheckpointResultPort,
     CompactCheckpointStorePort,
@@ -117,7 +119,7 @@ if TYPE_CHECKING:
     from krelcode.tools.registry import ToolRegistry
 
 
-from .runtime_state_models import (
+from krelcode.agent.turn.runtime_state_models import (
     AgentRuntimeState,
     InstructionLayerPort,
 )
@@ -765,3 +767,11 @@ class RuntimeStateView:
     @property
     def runtime_state(self) -> AgentRuntimeState:
         return self._runtime_state
+
+
+class RuntimeStateHost(RuntimeServiceView, RuntimeStateView):
+    """Explicit typed view over services and mutable turn state."""
+
+    def set_hook_port(self, hook_port: Optional[HookPort]) -> None:
+        self.services.core.hook_port = hook_port
+        self.dependencies.hook_port = hook_port

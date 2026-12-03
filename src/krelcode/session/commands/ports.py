@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from ...agent.prompt.prompt_surface import PromptSurfaceDescriptor
     from ...agent.prompts import PromptProfileResolution
     from ...agent.turn.runtime_services import AgentServices, SkillServicePort
-    from ...agent.turn.runtime_state import AgentRuntimeState
+    from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
 
 
 @runtime_checkable

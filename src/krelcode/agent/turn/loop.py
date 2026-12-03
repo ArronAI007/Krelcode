@@ -66,8 +66,9 @@ from krelcode.agent.turn.runtime_ports import (
     ToolTurnHostPort,
     effective_turn_limits,
 )
-from krelcode.agent.turn.runtime_state import AgentRuntimeState, RuntimeStateHost
-from krelcode.agent.turn.runtime_composition import build_agent_services
+from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
+from krelcode.agent.turn.runtime_state_view import RuntimeStateHost
+from krelcode.agent.turn.runtime_services import build_agent_services
 from krelcode.agent.turn.routing import HarnessRoutingTracker, task_family_key
 from krelcode.agent.turn.runtime_services import MediaMemoryServicePort
 from krelcode.agent.turn.limits import max_steps_reached_text
@@ -82,8 +83,7 @@ from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.agent.turn.workflows import TaskWorkflowSelection, select_task_workflow
 from krelcode.safety.policy import ApprovalPolicy
 from krelcode.contracts.trace import TraceContext
-from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, TurnAbortSignal
-from krelcode.contracts.tool import DurableToolOperation
+from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, TurnAbortSignal, DurableToolOperation  # noqa: E501
 from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutionResult
 from krelcode.contracts.model_phase import ModelPhaseRecord
 from krelcode.contracts.tool_invocation import ModelToolDispatch

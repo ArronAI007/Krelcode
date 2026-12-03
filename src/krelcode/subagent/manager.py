@@ -21,7 +21,7 @@ from ..agent.prompt.fragments import (
     apply_prompt_snapshot,
 )
 from ..agent.turn.loop import DEFAULT_MAX_STEPS, AgentLoop
-from ..agent.turn.runtime_state import InstructionLayerPort
+from krelcode.agent.turn.runtime_state_models import InstructionLayerPort
 from ..agent.turn.tool_pool import normalize_tool_allowlist
 from ..agent.prompt.prompt_release import ModelProfileCalibration
 from ..agent.prompts import PROMPT_PROFILE_AUTO, resolve_prompt_profile

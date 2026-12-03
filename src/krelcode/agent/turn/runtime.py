@@ -123,7 +123,7 @@ from krelcode.agent.turn.wait_projection import (
     record_wait_record,
     resolve_wait_record,
 )
-from krelcode.agent.turn.runtime_control_adapters import (
+from krelcode.agent.turn.runtime_ports import (
     RuntimeControlPorts,
     build_runtime_control_ports,
 )

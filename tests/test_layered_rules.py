@@ -19,7 +19,7 @@ from krelcode.agent.rules import (
     extract_rule_targets,
     load_rules,
 )
-from krelcode.agent.turn.runtime_state import AgentRuntimeState
+from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
 from krelcode.core.messages import Message, ToolCall
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext

@@ -15,7 +15,7 @@ from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.context.context_source import ContextRequest
 from krelcode.agent.turn.reminders import COMMAND_TOOL_SCOPE_REMINDER_ID, ReminderCatalog, ReminderContext, ReminderSpec, TRIGGER_ALWAYS, TRIGGER_TASK_TYPE
-from krelcode.agent.turn.runtime_state import AgentRuntimeState
+from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

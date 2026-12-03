@@ -18,7 +18,7 @@ from krelcode.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_TU
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
-from krelcode.agent.turn.runtime_state import AgentRuntimeState
+from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
