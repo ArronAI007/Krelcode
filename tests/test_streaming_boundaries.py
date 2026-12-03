@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Sequence
 import pytest
 from fakes import FakeTransport, sse
 
-from krelcode.contracts.gateway import GatewayContext
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.messages import Message
 from krelcode.gateway.llm import LLMGateway
 from krelcode.gateway.metrics import InMemoryGatewayMetrics

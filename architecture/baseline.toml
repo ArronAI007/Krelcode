@@ -28,7 +28,6 @@ max_unlisted_lines = 800
 "agent/turn/runtime.py" = 1446
 "subagent/manager.py" = 824
 "contracts/evaluation_control.py" = 854
-"contracts/gateway.py" = 1281
 "contracts/state_objects.py" = 1196
 "contracts/knowledge.py" = 923
 "contracts/workspace_runtime.py" = 889
@@ -50,8 +49,8 @@ max_unlisted_lines = 800
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 919
 "gateway/agent.py" = 1131
-"gateway/llm.py" = 3675
-"gateway/quota.py" = 903
+"gateway/llm.py" = 3674
+"gateway/quota.py" = 902
 
 [loop_dynamic_access]
 limits = {}

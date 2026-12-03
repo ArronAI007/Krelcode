@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 
-from krelcode.contracts.gateway import GatewayAttemptMetrics
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.cost_governance import (
     CostCategory,
     CostLedgerEntry,

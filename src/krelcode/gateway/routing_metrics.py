@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import TypedDict
 
-from krelcode.contracts.gateway import GatewayAttemptMetrics, GatewayStreamMetrics
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics, GatewayStreamMetrics
 from ..contracts.gateway_analytics import (
     GatewayCacheAnalytics,
     GatewayRouteAnalytics,

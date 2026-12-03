@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from krelcode.contracts.attribution import AttributionStatus
-from krelcode.contracts.gateway import GatewayAttemptMetrics
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.task_ledger import (

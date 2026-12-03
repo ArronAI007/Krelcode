@@ -16,7 +16,7 @@ from krelcode.core.events import (
     LLMStreamDelta,
     LLMThinkingDelta,
 )
-from krelcode.contracts.gateway import GatewayAttemptMetrics
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.gateway_diagnostics import attempt_failure_origin
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool_execution import ToolExecutionResult

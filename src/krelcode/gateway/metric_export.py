@@ -6,7 +6,7 @@ import threading
 from collections.abc import Mapping
 from typing import Optional
 
-from krelcode.contracts.gateway import GatewayAttemptMetrics, GatewayStreamMetrics
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics, GatewayStreamMetrics
 from krelcode.contracts.gateway_reliability import GatewayRecoveryEvent
 from ..contracts.gateway_diagnostics import (
     GatewayDecisionObservation,

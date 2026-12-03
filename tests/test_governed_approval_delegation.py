@@ -26,11 +26,8 @@ from krelcode.contracts.delegation_verification import (
     issue_delegation_grant,
     verify_delegation_contract,
 )
-from krelcode.contracts.gateway import (
-    AgentGatewayRequest,
-    GatewayContext,
-    GatewayDependencyMode,
-)
+from krelcode.contracts.gateway_decision import GatewayDependencyMode
+from krelcode.contracts.gateway_request import AgentGatewayRequest, GatewayContext
 from krelcode.contracts.governance import GovernanceDecision
 from krelcode.contracts.principal import (
     PrincipalVerificationSource,

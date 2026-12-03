@@ -12,11 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.contracts.gateway import GatewayContext, MCPGatewayRequest
+from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.bootstrap.composition.gateways import (
     install_enterprise_mcp_gateway,
 )
-from krelcode.contracts.gateway import GatewayDependencyMode
+from krelcode.contracts.gateway_decision import GatewayDependencyMode
 from krelcode.enterprise.policy import EnterprisePolicy, PolicyViolation
 from krelcode.gateway.mcp_auth import (
     MCPCallerAuthConfig,

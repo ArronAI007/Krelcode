@@ -8,12 +8,9 @@ from typing import AsyncIterator, Sequence
 
 import pytest
 
-from krelcode.contracts.gateway import (
-    AdaptiveEndpointSelectionPolicy,
-    GatewayContext,
-    GatewayLayer,
-    TenantQuota,
-)
+from krelcode.contracts.gateway_decision import GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_request import GatewayContext
+from krelcode.contracts.gateway_routing import AdaptiveEndpointSelectionPolicy
 from krelcode.core.messages import Message
 from krelcode.gateway.llm import LLMGateway, LLMGatewayDenied
 from krelcode.gateway.llm_errors import LLMGatewayBudgetExhausted

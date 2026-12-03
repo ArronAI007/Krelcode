@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Callable, Optional, Protocol
 
-from krelcode.contracts.gateway import MCPGatewayRequest
+from krelcode.contracts.gateway_request import MCPGatewayRequest
 from krelcode.contracts.mcp_context import CallerIdentity
 
 

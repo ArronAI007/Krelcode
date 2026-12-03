@@ -8,7 +8,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Callable, Mapping, Optional, Sequence
 
-from krelcode.contracts.gateway import AgentGatewayRequest
+from krelcode.contracts.gateway_request import AgentGatewayRequest
 from krelcode.contracts.identity import HarnessReleaseIdentity
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 

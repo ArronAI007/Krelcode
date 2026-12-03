@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence, Set
 from typing import Protocol
-from krelcode.contracts.gateway import GatewayLayer
+from krelcode.contracts.gateway_decision import GatewayLayer
 from krelcode.contracts.gateway_ports import TenantQuotaPort
 
 

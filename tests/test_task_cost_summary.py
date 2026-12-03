@@ -7,10 +7,8 @@ from krelcode.contracts.cost_governance import (
     CostDimensions,
     CostLedgerEntry,
 )
-from krelcode.contracts.gateway import (
-    GatewayAttemptMetrics,
-    GatewayCorrelation,
-)
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayCorrelation
 from krelcode.contracts.task_ledger import TaskLedgerReport
 from krelcode.contracts.task_observability import (
     TaskCostComponent,

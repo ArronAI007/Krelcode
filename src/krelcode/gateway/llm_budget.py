@@ -7,8 +7,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Optional
 from krelcode.contracts.budget import BillingEstimate, BudgetGuarantee, BudgetReconciliationRecord, BudgetScopeKind, BudgetScopeRef, PriceVersion
-from krelcode.contracts.gateway import GatewayDependencyMode, GatewayRecoveryEventKind, LLMCallBudget, LLMErrorClassification, QuotaReservationDenied, QuotaReservationStatus
-from krelcode.contracts.gateway import GatewayContext, GatewayDecision, GatewayLayer, LLMGatewayRequest, QuotaReservation
+from krelcode.contracts.gateway_decision import (
+    GatewayDependencyMode,
+    QuotaReservationDenied,
+    QuotaReservationStatus,
+)
+from krelcode.contracts.gateway_reliability import GatewayRecoveryEventKind, LLMCallBudget
+from krelcode.core.errors import LLMErrorClassification
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer, QuotaReservation
+from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
 from krelcode.contracts.gateway_reliability import GatewayRecoveryEvent
 from krelcode.llm.base import supports_keyword_argument
 from krelcode.llm.error_policy import budget_exhausted as _budget_exhausted

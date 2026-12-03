@@ -5,12 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping, Sequence
 
-from krelcode.contracts.gateway import (
-    GatewayContext,
-    GatewayLayer,
-    MCPGatewayRequest,
-    TenantQuota,
-)
+from krelcode.contracts.gateway_decision import GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.contracts.mcp_context import (
     CallerIdentity,
     MCPProtocolContext,

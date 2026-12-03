@@ -9,7 +9,7 @@ import time
 from dataclasses import replace
 from typing import Mapping, Optional
 
-from krelcode.contracts.gateway import GatewayContext, MCPGatewayRequest
+from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.contracts.gateway_ports import MCPGatewayPort
 from ...contracts.json import JsonObject, JsonValueError, ensure_json_object
 from ...contracts.loop import WaitCondition

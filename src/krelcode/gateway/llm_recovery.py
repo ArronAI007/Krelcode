@@ -4,8 +4,16 @@
 
 from __future__ import annotations
 
-from krelcode.contracts.gateway import GatewayRecoveryEventKind, LLMCallBudget, LLMErrorClassification, LLMErrorKind, LLMRecoveryAction, LLMRecoveryDecision
-from krelcode.contracts.gateway import GatewayContext, GatewayDecision, GatewayAttemptMetrics, GatewayLayer, LLMGatewayRequest
+from krelcode.contracts.gateway_reliability import GatewayRecoveryEventKind, LLMCallBudget
+from krelcode.core.errors import (
+    LLMErrorClassification,
+    LLMErrorKind,
+    LLMRecoveryAction,
+    LLMRecoveryDecision,
+)
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
 from krelcode.contracts.gateway_reliability import GatewayRecoveryEvent
 from krelcode.llm.error_policy import budget_exhausted as _budget_exhausted
 from krelcode.llm.streaming import StreamRetentionStats

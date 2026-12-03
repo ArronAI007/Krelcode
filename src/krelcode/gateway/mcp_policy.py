@@ -11,7 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from krelcode.contracts.gateway import MCPGatewayRequest
+from krelcode.contracts.gateway_request import MCPGatewayRequest
 
 
 _HIGH_RISK_PATTERNS = (

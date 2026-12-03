@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Callable, Optional
-from krelcode.contracts.gateway import GatewayLayer
+from krelcode.contracts.gateway_decision import GatewayLayer
 from krelcode.contracts.gateway_ports import TenantQuotaPort
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort

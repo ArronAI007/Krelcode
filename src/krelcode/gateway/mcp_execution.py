@@ -8,8 +8,9 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import replace
-from krelcode.contracts.gateway import GatewayDependencyMode
-from krelcode.contracts.gateway import GatewayDecision, GatewayLayer, MCPGatewayRequest, MCPGatewayResult
+from krelcode.contracts.gateway_decision import GatewayDependencyMode
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_request import MCPGatewayRequest, MCPGatewayResult
 from krelcode.contracts.application import RiskLevel
 from krelcode.contracts.dependency_policy import DependencyKind
 from krelcode.contracts.mcp_context import CallerIdentity, MCPForwardingPlan, MCPProtocolContext, MCPProtocolGeneration

@@ -221,8 +221,41 @@ from .evaluation import (
 )
 from .event_log import EventLogAppendResult, EventLogEntry, EventLogPort
 from .external_event import ExternalEvent, ExternalEventPort
-from .gateway import EndpointRouteDecision, GatewayDependencyMode, GatewayRecoveryEventKind, LLMCallBudget, LLMErrorClassification, LLMErrorKind, LLMRecoveryAction, LLMRecoveryDecision, AdaptiveEndpointSelectionPolicy, ModelAlias, ModelRouteCandidate, ModelRouteDecision, ModelRouteRejection, ModelRouteTarget, QuotaReservationDenied, QuotaReservationScope, QuotaReservationStatus, TenantQuota
-from krelcode.contracts.gateway import AgentGatewayRequest, AgentGatewayResult, GatewayAttemptMetrics, GatewayCorrelation, GatewayContext, GatewayDecision, GatewayLayer, GatewayStreamMetrics, LLMGatewayRequest, LLMGatewayRoute, MCPGatewayRequest, MCPGatewayResult, QuotaReservation
+from krelcode.contracts.gateway_decision import (
+    GatewayDependencyMode,
+    QuotaReservationDenied,
+    QuotaReservationScope,
+    QuotaReservationStatus,
+    TenantQuota,
+)
+from krelcode.contracts.gateway_reliability import GatewayRecoveryEventKind, LLMCallBudget
+from krelcode.contracts.gateway_routing import (
+    AdaptiveEndpointSelectionPolicy,
+    EndpointRouteDecision,
+    ModelAlias,
+    ModelRouteCandidate,
+    ModelRouteDecision,
+    ModelRouteRejection,
+    ModelRouteTarget,
+)
+from krelcode.core.errors import (
+    LLMErrorClassification,
+    LLMErrorKind,
+    LLMRecoveryAction,
+    LLMRecoveryDecision,
+)
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer, QuotaReservation
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics, GatewayStreamMetrics
+from krelcode.contracts.gateway_request import (
+    AgentGatewayRequest,
+    AgentGatewayResult,
+    GatewayContext,
+    GatewayCorrelation,
+    LLMGatewayRequest,
+    LLMGatewayRoute,
+    MCPGatewayRequest,
+    MCPGatewayResult,
+)
 from krelcode.contracts.gateway_reliability import GatewayRecoveryEvent
 from krelcode.contracts.gateway_ports import AgentGatewayPort, GatewayAuditPort, GatewayMetricsPort, GatewayPorts, HierarchicalQuotaPort, LLMGatewayPort, MCPCallerAuthenticatorPort, MCPGatewayPort, ProviderHealthPort, ReservationQuotaPort, TenantQuotaPort
 

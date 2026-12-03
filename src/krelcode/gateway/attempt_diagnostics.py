@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from krelcode.contracts.gateway import GatewayAttemptMetrics, GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from ..contracts.gateway_diagnostics import (
     GatewayDecisionObservation,
     GatewayDecisionStage,

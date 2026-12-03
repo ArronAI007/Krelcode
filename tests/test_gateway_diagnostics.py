@@ -5,14 +5,9 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 
-from krelcode.contracts.gateway import (
-    GatewayAttemptMetrics,
-    GatewayContext,
-    GatewayCorrelation,
-    GatewayDecision,
-    GatewayLayer,
-    MCPGatewayRequest,
-)
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayContext, GatewayCorrelation, MCPGatewayRequest
 from krelcode.contracts.gateway_diagnostics import (
     GatewayDecisionStage,
     GatewayDeploymentMode,

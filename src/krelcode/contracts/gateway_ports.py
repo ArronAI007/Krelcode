@@ -10,7 +10,18 @@ from .outcome import BusinessOutcome
 from .gateway_reliability import GatewayRecoveryEvent
 from .mcp_context import CallerIdentity
 
-from krelcode.contracts.gateway import AgentGatewayRequest, AgentGatewayResult, GatewayAttemptMetrics, GatewayContext, GatewayCorrelation, GatewayDecision, GatewayLayer, GatewayStreamMetrics, LLMGatewayRequest, LLMGatewayRoute, MCPGatewayRequest, MCPGatewayResult, QuotaReservation
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer, QuotaReservation
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics, GatewayStreamMetrics
+from krelcode.contracts.gateway_request import (
+    AgentGatewayRequest,
+    AgentGatewayResult,
+    GatewayContext,
+    GatewayCorrelation,
+    LLMGatewayRequest,
+    LLMGatewayRoute,
+    MCPGatewayRequest,
+    MCPGatewayResult,
+)
 
 
 class MCPCallerAuthenticatorPort(Protocol):

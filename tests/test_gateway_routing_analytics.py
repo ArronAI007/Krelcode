@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from krelcode.contracts.gateway import (
-    GatewayAttemptMetrics,
-    GatewayCorrelation,
-    GatewayStreamMetrics,
-)
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics, GatewayStreamMetrics
+from krelcode.contracts.gateway_request import GatewayCorrelation
 from krelcode.contracts.outcome import (
     BusinessOutcome,
     OutcomeAdmissionStatus,

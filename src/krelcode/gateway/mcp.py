@@ -6,8 +6,9 @@ import json
 from collections.abc import Callable, Mapping, Sequence, Set
 from typing import Optional, Protocol, cast
 
-from krelcode.contracts.gateway import GatewayDependencyMode
-from krelcode.contracts.gateway import GatewayLayer, MCPGatewayRequest
+from krelcode.contracts.gateway_decision import GatewayDependencyMode
+from krelcode.contracts.gateway_decision import GatewayLayer
+from krelcode.contracts.gateway_request import MCPGatewayRequest
 from krelcode.contracts.gateway_ports import GatewayAuditPort, MCPCallerAuthenticatorPort, MCPGatewayPort, TenantQuotaPort
 from krelcode.contracts.dependency_policy import DependencyFailurePolicy, default_dependency_failure_policy
 from .audit import NullGatewayAudit, StrictGatewayAudit

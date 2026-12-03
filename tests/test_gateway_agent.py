@@ -5,13 +5,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.contracts.gateway import (
-    AgentGatewayRequest,
-    GatewayContext,
-    GatewayDependencyMode,
-    GatewayLayer,
-    TenantQuota,
-)
+from krelcode.contracts.gateway_decision import GatewayDependencyMode, GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_request import AgentGatewayRequest, GatewayContext
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.release_rollback import RollbackTaskMode
 from krelcode.contracts.identity import HarnessReleaseIdentity

@@ -11,7 +11,8 @@ from krelcode.agent.turn.query import QueryEngine
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.attribution import AttributionStatus, UsageAttribution
 from krelcode.contracts.cost_governance import CostDimensions
-from krelcode.contracts.gateway import GatewayAttemptMetrics, GatewayCorrelation
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayCorrelation
 from krelcode.contracts.outcome import BusinessOutcome, OutcomeSource, OutcomeStatus
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus

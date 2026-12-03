@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
 from krelcode.contracts.event_log import EventLogPort
-from krelcode.contracts.gateway import GatewayContext, GatewayCorrelation, GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_decision import GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_request import GatewayContext, GatewayCorrelation
 from krelcode.contracts.gateway_ports import GatewayAuditPort
 from krelcode.contracts.policy_evaluation import (
     PolicyEvaluationStage,

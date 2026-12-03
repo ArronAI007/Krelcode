@@ -18,7 +18,8 @@ from krelcode.contracts.budget import (
     BudgetSnapshot,
 )
 from krelcode.contracts.cost_governance import CostDimensions
-from krelcode.contracts.gateway import GatewayContext, GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_decision import GatewayLayer, TenantQuota
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask

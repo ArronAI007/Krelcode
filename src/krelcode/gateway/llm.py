@@ -11,8 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import AsyncIterator, Optional
 
-from krelcode.contracts.application import TaskBudget
-from krelcode.contracts.application import RiskLevel
+from krelcode.contracts.application import RiskLevel, TaskBudget
 from krelcode.contracts.budget import (
     BillingEstimate,
     BudgetGuarantee,
@@ -21,9 +20,12 @@ from krelcode.contracts.budget import (
     BudgetScopeRef,
     PriceVersion,
 )
-from krelcode.contracts.gateway import AdaptiveEndpointSelectionPolicy, EndpointRouteDecision, GatewayDependencyMode, GatewayRecoveryEventKind, LLMCallBudget, LLMErrorClassification, LLMErrorKind, LLMRecoveryAction, LLMRecoveryDecision, ModelAlias, ModelRouteCandidate, ModelRouteDecision, ModelRouteRejection, ModelRouteTarget, QuotaReservationDenied, QuotaReservationStatus, TenantQuota
-from krelcode.contracts.gateway import GatewayContext, GatewayDecision, GatewayAttemptMetrics, GatewayLayer, GatewayStreamMetrics, LLMGatewayRequest, LLMGatewayRoute, QuotaReservation
-from krelcode.contracts.gateway_reliability import GatewayRecoveryEvent
+from krelcode.contracts.gateway_decision import GatewayDependencyMode, QuotaReservationDenied, QuotaReservationStatus, TenantQuota, GatewayDecision, GatewayLayer, QuotaReservation
+from krelcode.contracts.gateway_reliability import GatewayRecoveryEventKind, LLMCallBudget, GatewayRecoveryEvent
+from krelcode.contracts.gateway_routing import AdaptiveEndpointSelectionPolicy, EndpointRouteDecision, ModelAlias, ModelRouteCandidate, ModelRouteDecision, ModelRouteRejection, ModelRouteTarget
+from krelcode.core.errors import LLMErrorClassification, LLMErrorKind, LLMRecoveryAction, LLMRecoveryDecision
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics, GatewayStreamMetrics
+from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest, LLMGatewayRoute
 from krelcode.contracts.gateway_ports import GatewayAuditPort, GatewayMetricsPort, ProviderHealthPort, TenantQuotaPort
 from krelcode.contracts.outcome import BusinessOutcome
 from krelcode.contracts.gateway_routing_policy import (
@@ -3661,10 +3663,7 @@ LLMGatewayBudgetMixin):
 
 
 # re-exported from .llm_pricing (public surface preserved)
-from .llm_pricing import (
-    _catalog_price_version as _catalog_price_version,
-    _cost_for_usage as _cost_for_usage,
-)
+from .llm_pricing import _catalog_price_version, _cost_for_usage
 
 
 

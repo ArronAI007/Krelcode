@@ -19,7 +19,7 @@ from krelcode.contracts.change_admission import (
     EvaluationReport,
 )
 from krelcode.contracts.delegation import DelegationParentContext
-from krelcode.contracts.gateway import GatewayContext
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.outcome import (
     BusinessOutcome,
     FeedbackSentiment,

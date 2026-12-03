@@ -22,12 +22,12 @@ from krelcode.contracts.budget import (
     BudgetScopeRef,
     PriceVersion,
 )
-from krelcode.contracts.gateway import (
-    GatewayContext,
+from krelcode.contracts.gateway_decision import (
     QuotaReservationDenied,
     QuotaReservationStatus,
     TenantQuota,
 )
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.messages import Message
 from krelcode.gateway.llm import LLMGateway
 from krelcode.gateway.llm_errors import LLMGatewayDenied

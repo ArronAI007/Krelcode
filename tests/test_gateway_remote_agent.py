@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import replace
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.gateway import AgentGatewayRequest, GatewayContext
+from krelcode.contracts.gateway_request import AgentGatewayRequest, GatewayContext
 from krelcode.contracts.remote_task import RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot, project_remote_runtime_status
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest
 from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskStatus

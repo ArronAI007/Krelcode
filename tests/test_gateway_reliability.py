@@ -8,7 +8,8 @@ from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
-from krelcode.contracts.gateway import GatewayContext, LLMCallBudget
+from krelcode.contracts.gateway_reliability import LLMCallBudget
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.gateway_reliability import (
     GatewayRecoveryEventKind,
     LLMErrorKind,

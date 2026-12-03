@@ -8,13 +8,12 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.contracts.gateway import (
-    GatewayContext,
+from krelcode.contracts.gateway_decision import (
     GatewayDependencyMode,
-    MCPGatewayRequest,
     QuotaReservationStatus,
     TenantQuota,
 )
+from krelcode.contracts.gateway_request import GatewayContext, MCPGatewayRequest
 from krelcode.core.messages import Message
 from krelcode.gateway.audit import (
     GatewayAuditUnavailable,

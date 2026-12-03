@@ -9,10 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from krelcode.contracts.content_capture import ContentCapturePolicy
-from krelcode.contracts.gateway import (
-    GatewayAttemptMetrics,
-    GatewayCorrelation,
-)
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayCorrelation
 from krelcode.contracts.tool_execution import (
     ActionResultStatus,
     ToolExecutionResult,

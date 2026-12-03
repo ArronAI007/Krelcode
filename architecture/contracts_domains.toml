@@ -165,12 +165,14 @@ evaluation = [
 ]
 gateway = [
   "degradation",
-  "gateway",
   "gateway_analytics",
+  "gateway_decision",
   "gateway_diagnostics",
+  "gateway_metrics",
   "gateway_policy",
   "gateway_ports",
   "gateway_reliability",
+  "gateway_request",
   "gateway_routing",
   "gateway_routing_policy",
   "model_phase",

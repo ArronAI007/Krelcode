@@ -21,8 +21,8 @@ from krelcode.contracts.dependency_policy import (
     DependencyKind,
     default_dependency_failure_policy,
 )
-from krelcode.contracts.gateway import GatewayDependencyMode
-from krelcode.contracts.gateway import AgentGatewayRequest, AgentGatewayResult, GatewayDecision, GatewayCorrelation, GatewayLayer
+from krelcode.contracts.gateway_decision import GatewayDependencyMode, GatewayDecision, GatewayLayer
+from krelcode.contracts.gateway_request import AgentGatewayRequest, AgentGatewayResult, GatewayCorrelation
 from krelcode.contracts.gateway_ports import AgentGatewayPort, GatewayAuditPort, TenantQuotaPort
 from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding

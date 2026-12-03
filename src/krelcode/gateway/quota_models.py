@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 
-from krelcode.contracts.gateway import QuotaReservation
+from krelcode.contracts.gateway_decision import QuotaReservation
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol
 
-from krelcode.contracts.gateway import GatewayCorrelation
+from krelcode.contracts.gateway_request import GatewayCorrelation
 from .attribution import AttributionStatus
 from krelcode.contracts.runtime_state import RuntimeTaskState
 

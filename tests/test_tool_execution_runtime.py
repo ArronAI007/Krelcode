@@ -21,7 +21,7 @@ from krelcode.contracts.tool_execution import (
     ToolExecutionResult,
     ToolIntent,
 )
-from krelcode.contracts.gateway import MCPGatewayRequest, MCPGatewayResult
+from krelcode.contracts.gateway_request import MCPGatewayRequest, MCPGatewayResult
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from krelcode.contracts.gateway import GatewayAttemptMetrics
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 
 import time
 import uuid

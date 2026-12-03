@@ -8,16 +8,13 @@ from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
-from krelcode.contracts.gateway import (
-    EndpointRouteDecision,
-    GatewayContext,
-    LLMGatewayRequest,
-    ModelAlias,
-    ModelRouteTarget,
+from krelcode.contracts.gateway_decision import (
     QuotaReservationScope,
     QuotaReservationStatus,
     TenantQuota,
 )
+from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
+from krelcode.contracts.gateway_routing import EndpointRouteDecision, ModelAlias, ModelRouteTarget
 from krelcode.core.messages import ImageRef, Message
 from krelcode.gateway.health import LocalProviderHealth
 from krelcode.gateway.llm import LLMGateway, LLMGatewayDenied

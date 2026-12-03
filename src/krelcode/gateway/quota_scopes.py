@@ -14,8 +14,12 @@ from krelcode.contracts.budget import (
     BudgetScopeRef,
     PriceVersion,
 )
-from krelcode.contracts.gateway import QuotaReservationScope, QuotaReservationStatus, TenantQuota
-from krelcode.contracts.gateway import GatewayLayer, QuotaReservation
+from krelcode.contracts.gateway_decision import (
+    QuotaReservationScope,
+    QuotaReservationStatus,
+    TenantQuota,
+)
+from krelcode.contracts.gateway_decision import GatewayLayer, QuotaReservation
 from .quota_models import _TenantWindow
 
 class _QuotaScopeMixin:

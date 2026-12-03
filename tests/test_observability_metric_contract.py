@@ -12,10 +12,8 @@ from krelcode.benchmarks.trace_replay import (
     ReplayMode,
     TraceReplayReport,
 )
-from krelcode.contracts.gateway import (
-    GatewayAttemptMetrics,
-    GatewayCorrelation,
-)
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayCorrelation
 from krelcode.contracts.observability_metrics import (
     DEFAULT_LATENCY_BUCKETS_MS,
     DEFAULT_OUTPUT_RATE_BUCKETS,

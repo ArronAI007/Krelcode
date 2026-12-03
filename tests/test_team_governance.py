@@ -12,7 +12,7 @@ from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.credentials import CredentialGrant
 from krelcode.contracts.environment_models import SecretReference
 from krelcode.contracts.governance import AuditCorrelation
-from krelcode.contracts.gateway import GatewayContext
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.observability_metrics import (

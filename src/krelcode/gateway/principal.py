@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Optional
 
-from krelcode.contracts.gateway import GatewayContext
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.contracts.mcp_context import CallerIdentity
 from krelcode.contracts.principal import (
     PrincipalVerificationSource,

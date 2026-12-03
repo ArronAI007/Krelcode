@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from krelcode.contracts.gateway import GatewayAttemptMetrics, GatewayCorrelation
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayCorrelation
 from krelcode.contracts.runtime_state import (
     RuntimeLease,
     RuntimeTaskState,

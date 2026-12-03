@@ -8,7 +8,7 @@ import asyncio
 from typing import Mapping, cast
 
 from krelcode.contracts.application import TaskBudget
-from krelcode.contracts.gateway import GatewayContext
+from krelcode.contracts.gateway_request import GatewayContext
 from krelcode.core.events import ModelRouteSelected
 
 

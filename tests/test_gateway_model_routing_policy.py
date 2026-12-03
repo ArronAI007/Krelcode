@@ -11,13 +11,9 @@ from krelcode.benchmarks.model_routing_replay import (
     RoutingReplayCase,
     replay_model_routing,
 )
-from krelcode.contracts.gateway import (
-    GatewayAttemptMetrics,
-    GatewayContext,
-    LLMGatewayRequest,
-    ModelAlias,
-    ModelRouteTarget,
-)
+from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
+from krelcode.contracts.gateway_request import GatewayContext, LLMGatewayRequest
+from krelcode.contracts.gateway_routing import ModelAlias, ModelRouteTarget
 from krelcode.contracts.gateway_routing_policy import (
     ModelRouteSwitchReason,
     ModelRouteTier,
@@ -816,7 +812,7 @@ def _attempt(
     recovery_action: str = "",
     creation_overhead: float = 0.0,
 ) -> GatewayAttemptMetrics:
-    from krelcode.contracts.gateway import GatewayCorrelation
+    from krelcode.contracts.gateway_request import GatewayCorrelation
 
     return GatewayAttemptMetrics(
         correlation=GatewayCorrelation(
