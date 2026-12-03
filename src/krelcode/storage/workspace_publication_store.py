@@ -19,10 +19,8 @@ from ..contracts.workspace_control import (
     WorkspacePublishResult,
     WorkspacePublishStatus,
 )
-from ..contracts.workspace_runtime import (
-    ProjectWorkspaceStorePort,
-    WorkspacePublishConflict,
-)
+from krelcode.contracts.workspace_ports import ProjectWorkspaceStorePort
+from krelcode.contracts.workspace_runtime import WorkspacePublishConflict
 from ..core.durable_files import atomic_write_text
 
 

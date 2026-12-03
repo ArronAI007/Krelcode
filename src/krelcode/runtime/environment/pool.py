@@ -41,7 +41,7 @@ from ...contracts.environment_template import (
     EnvironmentTemplateStatus,
 )
 from ...contracts.capacity import PrewarmPoolSpec
-from ...contracts.workspace_runtime import ProjectWorkspaceStorePort
+from krelcode.contracts.workspace_ports import ProjectWorkspaceStorePort
 from .lifecycle import EnvironmentLifecycleDriver
 
 

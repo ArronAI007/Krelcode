@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 from typing import Any, Mapping
 from ...contracts.environment_runtime import EnvironmentLease
-from ...contracts.workspace_runtime import WorkspaceMountPort
+from krelcode.contracts.workspace_ports import WorkspaceMountPort
 from ...contracts.waiting import SuspendDecision, WaitExecutionStrategy, WaitRecord, WaitSuspendResult
 from .waiting_policy import decide_wait_execution
 from .runtime_environment_support import (

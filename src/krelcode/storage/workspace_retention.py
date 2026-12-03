@@ -8,10 +8,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional, Protocol, Sequence
 
-from ..contracts.workspace_runtime import (
-    ProjectWorkspace,
-    ProjectWorkspaceStatus,
-)
+from krelcode.contracts.workspace_lifecycle import ProjectWorkspace
+from krelcode.contracts.workspace_runtime import ProjectWorkspaceStatus
 
 
 class _WorkspaceMetadataStorePort(Protocol):

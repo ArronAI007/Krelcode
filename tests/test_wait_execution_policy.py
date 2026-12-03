@@ -21,9 +21,7 @@ from krelcode.contracts.waiting import (
     WaitTimeoutAction,
     WakeEvent,
 )
-from krelcode.contracts.workspace_runtime import (
-    WorkspaceContinuation,
-)
+from krelcode.contracts.workspace_lifecycle import WorkspaceContinuation
 from krelcode.agent.turn.wait_executor import WaitRecordExecutor
 from krelcode.agent.turn.wait_resume import WaitResumeVerifier
 from krelcode.agent.turn.waiting_policy import decide_wait_execution

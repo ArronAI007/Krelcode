@@ -122,10 +122,9 @@ from .workspace_storage import (
     WorkspaceView,
     workspace_view_digest,
 )
-from .workspace_runtime import (
-    WorkspaceLease,
+from krelcode.contracts.workspace_lifecycle import WorkspaceLease, WorkspaceLeaseAcquisition
+from krelcode.contracts.workspace_runtime import (
     WorkspaceLeaseAcquireMode,
-    WorkspaceLeaseAcquisition,
     WorkspaceLeaseConflict,
     WorkspaceLeaseMode,
     WorkspacePublishConflict,

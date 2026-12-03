@@ -43,15 +43,17 @@ from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
 from krelcode.storage.session_affinity_store import LocalSessionAffinityStore
 from krelcode.storage.artifact_store import LocalArtifactStore
 from krelcode.contracts.waiting import WaitExecutionPolicy
-from krelcode.contracts.workspace_runtime import (
+from krelcode.contracts.workspace_lifecycle import (
     ProjectWorkspace,
     SessionAffinity,
+    WorkspaceContinuation,
     WorkspaceLease,
+)
+from krelcode.contracts.workspace_ports import workspace_id_for_scope
+from krelcode.contracts.workspace_runtime import (
     WorkspaceMountMode,
     WorkspaceMountPolicy,
     WorkspaceMountStrategy,
-    WorkspaceContinuation,
-    workspace_id_for_scope,
 )
 
 

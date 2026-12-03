@@ -21,8 +21,8 @@ from krelcode.contracts.workspace_control import (
     WorkspaceFencingEventType,
     WorkspacePublishStatus,
 )
+from krelcode.contracts.workspace_lifecycle import WorkspaceLease
 from krelcode.contracts.workspace_runtime import (
-    WorkspaceLease,
     WorkspaceLeaseAcquireMode,
     WorkspaceLeaseConflict,
     WorkspacePublishConflict,

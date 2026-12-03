@@ -325,6 +325,8 @@ workspace = [
   "workspace",
   "workspace_control",
   "workspace_layers",
+  "workspace_lifecycle",
+  "workspace_ports",
   "workspace_runtime",
   "workspace_storage",
 ]

@@ -15,7 +15,14 @@ from ...contracts.application import ApplicationRequest
 from ...contracts.environment_runtime import EnvironmentLease, EnvironmentLoadProfile
 from ...contracts.task_lifecycle import TaskCancelMode
 from krelcode.contracts.task_lifecycle import TaskContinuation
-from ...contracts.workspace_runtime import DependencySnapshot, RestoreExpectation, WorkspaceMountPort, WorkspaceLease, WorkspaceLeaseAcquireMode, WorkspaceLeaseAcquisition, WorkspaceLeaseMode, workspace_id_for_scope
+from krelcode.contracts.workspace_lifecycle import (
+    DependencySnapshot,
+    RestoreExpectation,
+    WorkspaceLease,
+    WorkspaceLeaseAcquisition,
+)
+from krelcode.contracts.workspace_ports import WorkspaceMountPort, workspace_id_for_scope
+from krelcode.contracts.workspace_runtime import WorkspaceLeaseAcquireMode, WorkspaceLeaseMode
 from ...core.messages import ImageRef
 from .query import QuerySession
 from .runtime_environment_support import (

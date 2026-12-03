@@ -8,7 +8,7 @@ from ...contracts.workspace_control import (
     WorkspaceFencingEvent,
     WorkspaceFencingEventType,
 )
-from ...contracts.workspace_runtime import ProjectWorkspaceStorePort
+from krelcode.contracts.workspace_ports import ProjectWorkspaceStorePort
 
 
 class LocalWorkspaceFenceValidator:

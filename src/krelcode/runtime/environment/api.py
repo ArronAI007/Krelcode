@@ -30,9 +30,9 @@ from ...contracts.environment_reuse import EnvironmentReuseTicket
 from ...contracts.environment_template import EnvironmentTemplateRegistryPort
 from ...contracts.environment_runtime import EnvironmentLease
 from ...contracts.isolation import IsolationAttestation, IsolationBackendManifest
-from ...contracts.workspace_runtime import (
-    ProjectWorkspaceStorePort,
-    WorkspaceLease,
+from krelcode.contracts.workspace_lifecycle import WorkspaceLease
+from krelcode.contracts.workspace_ports import ProjectWorkspaceStorePort
+from krelcode.contracts.workspace_runtime import (
     WorkspaceLeaseAcquireMode,
     WorkspaceLeaseConflict,
     WorkspaceLeaseMode,

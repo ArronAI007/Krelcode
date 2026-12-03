@@ -22,7 +22,9 @@ from krelcode.contracts.identity import RuntimeIdentity
 from ...contracts.task_lifecycle import TaskCancelMode
 from krelcode.contracts.task_lifecycle import TaskContinuation
 from krelcode.contracts.side_effects import SideEffectStatus
-from ...contracts.workspace_runtime import ProjectWorkspaceStorePort, RestoreExpectation, WorkspaceMountPolicy, WorkspaceMountPort, WorkspaceLeaseAcquisition
+from krelcode.contracts.workspace_lifecycle import RestoreExpectation, WorkspaceLeaseAcquisition
+from krelcode.contracts.workspace_ports import ProjectWorkspaceStorePort, WorkspaceMountPort
+from krelcode.contracts.workspace_runtime import WorkspaceMountPolicy
 from ...contracts.waiting import SuspendDecision, WaitExecutionDecision, WaitExecutionPolicy, WaitExecutionStrategy, WaitRecord, WaitSuspendResult
 from ...core.messages import ImageRef
 from .wait_resume import WaitResumeVerifier

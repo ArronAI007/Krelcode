@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Mapping
 
-from ..contracts.workspace_runtime import SessionAffinity
+from krelcode.contracts.workspace_lifecycle import SessionAffinity
 
 
 class SessionAffinityStoreError(RuntimeError):

@@ -11,23 +11,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Mapping
 
-from ..contracts.workspace_runtime import (
-    DependencySnapshot,
-    ProjectWorkspace,
-    ProjectWorkspaceStatus,
-    WorkspaceAccessDecision,
-    WorkspaceContinuation,
-    WorkspaceLease,
-    WorkspaceLeaseAcquireMode,
-    WorkspaceLeaseAcquisition,
-    WorkspaceLeaseConflict,
-    WorkspaceLeaseMode,
-    WorkspacePublishConflict,
-)
-from ..contracts.workspace_control import (
-    WorkspaceFencingEvent,
-    WorkspaceFencingEventType,
-)
+from krelcode.contracts.workspace_lifecycle import DependencySnapshot, ProjectWorkspace, WorkspaceContinuation, WorkspaceLease, WorkspaceLeaseAcquisition
+from krelcode.contracts.workspace_runtime import ProjectWorkspaceStatus, WorkspaceAccessDecision, WorkspaceLeaseAcquireMode, WorkspaceLeaseConflict, WorkspaceLeaseMode, WorkspacePublishConflict
+from ..contracts.workspace_control import WorkspaceFencingEvent, WorkspaceFencingEventType
 from ..core.durable_files import atomic_write_text
 
 

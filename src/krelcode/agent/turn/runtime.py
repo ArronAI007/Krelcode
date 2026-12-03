@@ -71,7 +71,7 @@ from krelcode.contracts.task_lifecycle import EventLogIntegrityResult, TaskCance
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskEventCursor
 from krelcode.contracts.task_attachment import TaskAttachment
 from krelcode.contracts.side_effects import SideEffectStatus, SideEffectSubmissionCertainty
-from krelcode.contracts.workspace_runtime import ProjectWorkspaceStorePort
+from krelcode.contracts.workspace_ports import ProjectWorkspaceStorePort
 from krelcode.contracts.workspace_storage import (
     WorkspaceBackendKind,
     WorkspaceMaterializationResult,

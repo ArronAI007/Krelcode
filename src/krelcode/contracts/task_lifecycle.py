@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Optional, Protocol, Sequence
 
 from .application import TaskBudget
-from .workspace_runtime import WorkspaceContinuation
+from krelcode.contracts.workspace_lifecycle import WorkspaceContinuation
 
 
 class TaskErrorClass(str, Enum):

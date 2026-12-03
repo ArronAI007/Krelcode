@@ -11,7 +11,7 @@ from krelcode.contracts.state_pointers import ObjectReference
 from ...contracts.checkpoint import CheckpointTrigger
 from ...contracts.environment import EnvironmentSnapshotRef
 from ...contracts.environment_runtime import EnvironmentLease
-from ...contracts.workspace_runtime import DependencySnapshot, SessionAffinity
+from krelcode.contracts.workspace_lifecycle import DependencySnapshot, SessionAffinity
 from .runtime_environment_support import (
     EnvironmentQueryHost,
     _restore_expectation,

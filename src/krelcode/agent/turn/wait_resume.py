@@ -14,7 +14,7 @@ from ...contracts.waiting import (
     WaitResumeCheck,
     WaitResumeProbeResult,
 )
-from ...contracts.workspace_runtime import WorkspaceContinuation
+from krelcode.contracts.workspace_lifecycle import WorkspaceContinuation
 from ...contracts.workspace import WorkspaceManifest
 
 ResumeProbe = Callable[
