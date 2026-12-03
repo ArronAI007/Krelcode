@@ -754,6 +754,17 @@ python -m pip install -e ".[syntax]"
 PYTHONPATH=src python -m krelcode --mock
 ```
 
+**改了源码但 `krelcode` 行为没变？** 说明当前跑的是 `~/.local/share/krelcode/venv`
+里的**已安装快照**，不是本仓库。两种做法：
+
+```bash
+# A. 开发期用可编辑安装：之后改源码只需重启进程，无需重装
+~/.local/share/krelcode/venv/bin/python -m pip install -e .
+
+# B. 保持快照式安装：每次改完重新安装
+bash install.sh --upgrade --source "$(pwd)"
+```
+
 ## 项目状态
 
 Krelcode 当前处于 Beta 阶段。接口和配置仍可能演进，但会优先保持配置、会话格式和扩展协议的向后兼容。
