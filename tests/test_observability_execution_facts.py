@@ -337,7 +337,13 @@ def test_generic_trace_link_projects_and_resume_binds_previous_span() -> None:
     ), 1)
     assert envelope.trace_links == (link,)
 
-    loop = SimpleNamespace(pending_trace_links=())
+    def _append_pending_trace_link(link_dict):
+        loop.pending_trace_links = (*loop.pending_trace_links, dict(link_dict))
+
+    loop = SimpleNamespace(
+        pending_trace_links=(),
+        append_pending_trace_link=_append_pending_trace_link,
+    )
     adapter = SessionContinuationAdapter.__new__(SessionContinuationAdapter)
     adapter.loop = loop
     adapter._apply_resume_trace_link(TaskContinuation(

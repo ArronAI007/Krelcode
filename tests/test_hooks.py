@@ -468,7 +468,7 @@ def test_session_start_context_and_session_end_hook_run_around_session(tmp_path)
     )
     loop.skill_manager = None
     runtime = __import__(
-        "krelcode.agent.runtime", fromlist=["AgentRuntime"]).AgentRuntime(loop)
+        "krelcode.agent.turn.runtime", fromlist=["AgentRuntime"]).AgentRuntime(loop)
     args = SimpleNamespace(
         message="hello", output_format="text", resume=None, no_session=True)
     rc = asyncio.run(run_session(
