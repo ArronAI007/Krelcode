@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from ....contracts.knowledge import (
-    KnowledgeIndexStatus,
-    KnowledgeQuery,
-    KnowledgeScope,
-    KnowledgeServicePort,
-)
+from krelcode.contracts.knowledge import KnowledgeIndexStatus, KnowledgeScope
+from krelcode.contracts.knowledge_index import KnowledgeServicePort
+from krelcode.contracts.knowledge_query import KnowledgeQuery
 from ..context import CommandContext
 from ..types import CommandResult
 from .handler_utils import _ok

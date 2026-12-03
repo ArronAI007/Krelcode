@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Awaitable, Callable, Iterable, Mapping, Sequence, Union
 from urllib.parse import unquote, urlparse
 
-from ..contracts.knowledge import KnowledgeQuery, KnowledgeSearchResult
+from krelcode.contracts.knowledge_query import KnowledgeQuery, KnowledgeSearchResult
 
 
 @dataclass(frozen=True)

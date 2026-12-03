@@ -5,12 +5,9 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from krelcode.contracts.json import ensure_json_object
-from krelcode.contracts.knowledge import (
-    KnowledgeQuery,
-    KnowledgeScope,
-    KnowledgeServicePort,
-    knowledge_chunk_display_text,
-)
+from krelcode.contracts.knowledge import KnowledgeScope, knowledge_chunk_display_text
+from krelcode.contracts.knowledge_index import KnowledgeServicePort
+from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.contracts.derived_view import ReadConsistencyMode
 from krelcode.contracts.tool import ToolContext, ToolResult, ToolTier
 from krelcode.core.evidence import (

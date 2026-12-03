@@ -222,25 +222,29 @@ from .a2a import (
     A2APushEnvelope,
 )
 from .mcp_task import MCPTaskHandle, MCPTaskStatus
-from .knowledge import (
+from krelcode.contracts.knowledge import (
     KnowledgeAccessPolicy,
-    KnowledgeAccessScope,
     KnowledgeChunk,
     KnowledgeDocument,
-    KnowledgeEvidence,
     KnowledgeFreshness,
-    KnowledgeHit,
-    KnowledgeQuery,
-    KnowledgeRetrieverPort,
     KnowledgeScope,
-    KnowledgeSearchResult,
+    KnowledgeSourceKind,
+    KnowledgeVersion,
+)
+from krelcode.contracts.knowledge_index import (
+    KnowledgeRetrieverPort,
     KnowledgeSemanticIndexPort,
     KnowledgeSemanticMatch,
     KnowledgeServicePort,
-    KnowledgeSourceKind,
     KnowledgeSourcePort,
     KnowledgeSourceStats,
-    KnowledgeVersion,
+)
+from krelcode.contracts.knowledge_query import (
+    KnowledgeAccessScope,
+    KnowledgeEvidence,
+    KnowledgeHit,
+    KnowledgeQuery,
+    KnowledgeSearchResult,
 )
 from krelcode.contracts.runtime_release import (
     RUNTIME_RELEASE_SCHEMA_VERSION,

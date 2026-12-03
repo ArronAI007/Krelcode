@@ -19,7 +19,7 @@ from krelcode.contracts.asset import (
     AssetEnvelope,
     AssetScope,
 )
-from krelcode.contracts.knowledge import KnowledgeQuery
+from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.governance.asset_registry import AssetDependencyGraph
 from krelcode.knowledge import LocalKnowledgeBase
 from krelcode.llm.providers.mock import MockProvider

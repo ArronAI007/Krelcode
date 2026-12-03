@@ -9,9 +9,9 @@ from krelcode.contracts.knowledge import (
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeFreshness,
-    KnowledgeQuery,
     KnowledgeScope,
 )
+from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.knowledge.local import LocalKnowledgeBase
 from krelcode.knowledge.rerank import DeterministicKnowledgeReranker
 

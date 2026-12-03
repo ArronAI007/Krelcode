@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from krelcode.contracts.knowledge import (
-    KnowledgeIndexStatus,
-    KnowledgeQuery,
+from krelcode.contracts.knowledge import KnowledgeIndexStatus
+from krelcode.contracts.knowledge_query import KnowledgeQuery
+from krelcode.contracts.knowledge_state_objects import (
     knowledge_index_storage_capabilities,
     knowledge_storage_capabilities,
 )

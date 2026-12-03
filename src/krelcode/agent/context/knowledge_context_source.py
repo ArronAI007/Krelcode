@@ -6,13 +6,9 @@ import hashlib
 import time
 from typing import Sequence
 
-from ...contracts.knowledge import (
-    KnowledgeHit,
-    KnowledgeQuery,
-    KnowledgeRetrieverPort,
-    KnowledgeScope,
-    knowledge_chunk_display_text,
-)
+from krelcode.contracts.knowledge import KnowledgeScope, knowledge_chunk_display_text
+from krelcode.contracts.knowledge_index import KnowledgeRetrieverPort
+from krelcode.contracts.knowledge_query import KnowledgeHit, KnowledgeQuery
 from ...core.evidence import (
     EvidenceRecord,
     EvidenceSource,

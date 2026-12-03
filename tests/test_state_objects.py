@@ -13,6 +13,8 @@ from krelcode.contracts.knowledge import (
     KnowledgeDocument,
     KnowledgeScope,
     KnowledgeVersion,
+)
+from krelcode.contracts.knowledge_state_objects import (
     knowledge_chunk_state_object,
     knowledge_document_state_object,
 )

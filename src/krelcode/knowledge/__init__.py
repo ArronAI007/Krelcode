@@ -1,10 +1,8 @@
 """Versioned organization knowledge sources, indexing and retrieval."""
 
-from ..contracts.knowledge import (
-    KnowledgeEvidence,
-    KnowledgeIndexState,
-    KnowledgeIndexStatus,
-)
+from krelcode.contracts.knowledge import KnowledgeIndexStatus
+from krelcode.contracts.knowledge_index import KnowledgeIndexState
+from krelcode.contracts.knowledge_query import KnowledgeEvidence
 from .local import LocalKnowledgeBase, LocalKnowledgeSource
 from .adapters import (
     LocalDeterministicVectorIndex,

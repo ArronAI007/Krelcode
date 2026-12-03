@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import Sequence
 
-from ..contracts.knowledge import KnowledgeChunk, KnowledgeDocument, KnowledgeScope
+from krelcode.contracts.knowledge import KnowledgeChunk, KnowledgeDocument, KnowledgeScope
 from ..tools.code_entity_anchor import (
     anchors_from_metadata,
     anchors_to_dicts,

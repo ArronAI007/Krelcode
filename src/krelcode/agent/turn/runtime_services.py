@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from krelcode.core.interactions import UserInputPort
     from krelcode.core.redact import SecretRedactor
     from krelcode.contracts.service_ports import EnterprisePolicyPort, PrincipalPort
-    from krelcode.contracts.knowledge import KnowledgeServicePort
+    from krelcode.contracts.knowledge_index import KnowledgeServicePort
     from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult
     from krelcode.contracts.artifact import ArtifactStorePort
     from krelcode.core.messages import ImageRef

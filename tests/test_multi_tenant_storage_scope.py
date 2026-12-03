@@ -9,12 +9,12 @@ import pytest
 
 from krelcode.contracts.catalog import MetadataVisibility, PolicyRef
 from krelcode.contracts.knowledge import (
-    KnowledgeAccessScope,
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeFreshness,
     KnowledgeScope,
 )
+from krelcode.contracts.knowledge_query import KnowledgeAccessScope
 from krelcode.contracts.state_objects import (
     StateAccessPolicy,
     StateConsistencyClass,

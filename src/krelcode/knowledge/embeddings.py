@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from typing import Mapping, Protocol, Sequence, cast
 
-from ..contracts.knowledge import SemanticEmbeddingPort
+from krelcode.contracts.knowledge_index import SemanticEmbeddingPort
 
 DEFAULT_EMBEDDING_TIMEOUT = 30.0
 DEFAULT_EMBEDDING_BATCH_SIZE = 64

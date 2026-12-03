@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Mapping
 
-from ..contracts.knowledge import (
+from krelcode.contracts.knowledge import (
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeFreshness,

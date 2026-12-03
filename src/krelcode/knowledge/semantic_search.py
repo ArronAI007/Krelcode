@@ -5,13 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Mapping, Sequence
 
-from ..contracts.knowledge import (
-    KnowledgeAccessScope,
-    KnowledgeChunk,
-    KnowledgeDocument,
-    KnowledgeIndexState,
-    SemanticEmbeddingPort,
-)
+from krelcode.contracts.knowledge import KnowledgeChunk, KnowledgeDocument
+from krelcode.contracts.knowledge_index import KnowledgeIndexState, SemanticEmbeddingPort
+from krelcode.contracts.knowledge_query import KnowledgeAccessScope
 from .chunking import chunk_search_text
 from .index_state import KnowledgeCandidate, normalized_vector
 

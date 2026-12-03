@@ -8,13 +8,13 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
-from ..contracts.knowledge import (
+from krelcode.contracts.knowledge import (
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeFreshness,
-    KnowledgeIndexState,
     KnowledgeIndexStatus,
 )
+from krelcode.contracts.knowledge_index import KnowledgeIndexState
 from ..contracts.derived_view import (
     DerivedViewKind,
     DerivedViewStatus,

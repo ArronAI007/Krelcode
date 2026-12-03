@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from krelcode.contracts.knowledge import (
-    KnowledgeDocument,
-    KnowledgeScope,
-)
+from krelcode.contracts.knowledge import KnowledgeDocument, KnowledgeScope
 from krelcode.knowledge.chunking import chunk_document, chunk_search_text
 
 

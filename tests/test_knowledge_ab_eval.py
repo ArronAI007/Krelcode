@@ -6,10 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.contracts.knowledge import (
-    KnowledgeQuery,
-    KnowledgeSearchResult,
-)
+from krelcode.contracts.knowledge_query import KnowledgeQuery, KnowledgeSearchResult
 from krelcode.knowledge.ab_eval import (
     KnowledgeABObservation,
     KnowledgeABTaskCase,

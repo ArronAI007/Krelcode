@@ -30,9 +30,7 @@ from krelcode.core.tokens import estimate_text_tokens
 from krelcode.contracts.agent import DeliverableKind, InputKind
 from krelcode.contracts.agent_authority import ApprovalDecision
 from krelcode.contracts.memory_governance import MemoryAccessGrant
-from krelcode.contracts.knowledge import (
-    KnowledgeRetrieverPort,
-)
+from krelcode.contracts.knowledge_index import KnowledgeRetrieverPort
 from krelcode.agent.context.context_request import ContextRequest as ContextRequest
 from krelcode.agent.context.context_contracts import (
     CATEGORY_KNOWLEDGE,

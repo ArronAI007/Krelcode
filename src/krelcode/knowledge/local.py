@@ -13,27 +13,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Iterable, Optional, Sequence
 
-from krelcode.contracts.knowledge import (
-    KnowledgeAccessScope,
-    KnowledgeAccessPolicy,
-    KnowledgeChunk,
-    KnowledgeDocument,
-    KnowledgeFreshness,
-    KnowledgeHit,
-    KnowledgeIndexState,
-    KnowledgeIndexStatus,
-    KnowledgeQuery,
-    KnowledgeScope,
-    KnowledgeSearchResult,
-    KnowledgeServicePort,
-    KnowledgeSourceKind,
-    KnowledgeSourceStats,
-    KnowledgeVersion,
-    SemanticEmbeddingPort,
-    knowledge_chunk_display_text,
-    knowledge_chunk_state_object,
-    knowledge_document_state_object,
-)
+from krelcode.contracts.knowledge import KnowledgeAccessPolicy, KnowledgeChunk, KnowledgeDocument, KnowledgeFreshness, KnowledgeIndexStatus, KnowledgeScope, KnowledgeSourceKind, KnowledgeVersion, knowledge_chunk_display_text
+from krelcode.contracts.knowledge_index import KnowledgeIndexState, KnowledgeServicePort, KnowledgeSourceStats, SemanticEmbeddingPort
+from krelcode.contracts.knowledge_query import KnowledgeAccessScope, KnowledgeHit, KnowledgeQuery, KnowledgeSearchResult
+from krelcode.contracts.knowledge_state_objects import knowledge_chunk_state_object, knowledge_document_state_object
 from krelcode.contracts.attribution import stable_project_id
 from krelcode.contracts.derived_view import DerivedViewWatermark
 from krelcode.contracts.cost_governance import CostDimensions

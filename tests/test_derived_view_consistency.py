@@ -16,7 +16,7 @@ from krelcode.contracts.derived_view import (
     ReadConsistencyMode,
     evaluate_derived_read,
 )
-from krelcode.contracts.knowledge import KnowledgeQuery
+from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.contracts.tool import ToolContext
 from krelcode.knowledge import LocalKnowledgeBase
 from krelcode.session.memory import MemoryStore

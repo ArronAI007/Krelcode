@@ -129,7 +129,7 @@ from ...storage.project_semantics import LocalProjectSemanticGraph
 from krelcode.contracts.state_objects import StorageCapabilities
 from ...session.memory_models import memory_storage_capabilities
 from ...session.memory_models import memory_entry_state_object, MAX_ENTRIES
-from ...contracts.knowledge import (
+from krelcode.contracts.knowledge_state_objects import (
     knowledge_index_storage_capabilities,
     knowledge_storage_capabilities,
 )

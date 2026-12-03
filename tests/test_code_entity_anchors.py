@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from krelcode.contracts.knowledge import KnowledgeQuery
+from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.core.evidence import evidence_record_from_memory
 from krelcode.knowledge import LocalKnowledgeBase
 from krelcode.session.memory import MemoryStore
