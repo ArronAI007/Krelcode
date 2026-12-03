@@ -603,6 +603,25 @@ OutcomeScore
 
 Scorer 通过 `ScorerRegistry` 按 `scorer_id + version` 注册，Scorer 配置、校准数据和人工一致性会进入 Registry Hash。
 
+### Coding Simulation
+
+Behavior benchmark 支持声明式 coding scenario。Scenario 执行只产生对话轮次、Tool
+Trajectory、Workspace Diff、Fault Lifecycle 和 Observations；独立 Evaluator 再生成
+Behavior Checks。`BehaviorCase.evaluate` 不让 Scenario 自己决定任务是否通过。
+
+`CodingScenarioSpec` 可用 JSON/TOML 加载，包含 fixture、初始需求、澄清与验证消息、
+目标路径、预期结果、测试命令、最大轮次和故障计划。当前内置
+`fault-recovery-stateful-user` 场景：
+
+- 初始需求故意不提供文件与命令；
+- 状态机用户在被追问或执行停滞时披露目标，在修改后要求运行测试；
+- 首次匹配测试命令前注入 timeout；
+- 只有后续同 Tool 成功时才记录 recovered；
+- Runner 继续使用生产 AgentLoop、真实 Tool、Sandbox 和 Workspace。
+
+Tool 故障分为 execution 前 timeout、execution 后响应丢失和普通 Tool Error。故障账
+分别记录 `planned / injected / hit / recovered`，避免把“计划注入”当成“已经命中”。
+
 生产失败 Trace 可以形成：
 
 ```text

@@ -6,7 +6,7 @@ import hashlib
 import os
 import time
 from pathlib import Path
-from typing import AsyncIterator, Callable, Mapping, Sequence, cast
+from typing import Any, AsyncIterator, Callable, Mapping, Sequence, cast
 
 from ..agent.context.attachments import ContextAttachmentKind, attachment_id
 from ..agent.context.compression import ContextManager
@@ -53,6 +53,7 @@ from .behavior_models import (
     WorkspaceDiff,
     _IGNORED_WORKSPACE_PARTS,
 )
+from .coding_simulation import CodingFaultController
 
 
 class ObservedLLMProvider:
@@ -216,6 +217,7 @@ class BehaviorSession:
         context_max_tokens: int = 30_000,
         keep_recent: int = 10,
         sandbox_backend: str = "auto",
+        fault_controller: CodingFaultController | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.home = Path(home).resolve()
@@ -225,6 +227,7 @@ class BehaviorSession:
         self.context_max_tokens = max(4_000, int(context_max_tokens))
         self.keep_recent = max(2, int(keep_recent))
         self.sandbox_backend = sandbox_backend
+        self.fault_controller = fault_controller
         self.memory_store: MemoryStore | None = None
         self.loop: AgentLoop | None = None
         self.observer = BehaviorEventObserver()
@@ -238,6 +241,12 @@ class BehaviorSession:
 
     def provider_metrics(self) -> ModelExecutionMetrics:
         return self.provider.metrics()
+
+    @property
+    def fault_events(self) -> tuple[object, ...]:
+        if self.fault_controller is None:
+            return ()
+        return tuple(self.fault_controller.events)
 
     async def build(self, memory_entries: Sequence[MemorySeed] = ()) -> None:
         self.memory_store = MemoryStore(
@@ -306,7 +315,12 @@ class BehaviorSession:
         self.observer.attach(bus)
         self.usage.attach(bus)
 
-        tool_registry = ToolRegistry(default_tools(self.memory_store))
+        available_tools: list[Any] = list(
+            default_tools(self.memory_store))
+        if self.fault_controller is not None:
+            available_tools = list(
+                self.fault_controller.wrap_tools(available_tools))
+        tool_registry = ToolRegistry(available_tools)
         sandbox = ExecutionSandbox(
             self.workspace_root,
             backend=self.sandbox_backend,

@@ -61,6 +61,7 @@ from .behavior_models import (
     BehaviorTrialResult,
 )
 from .behavior_session import BehaviorSession
+from .coding_simulation import CodingFaultController
 from ..agent.prompt.prompt_parity import PROMPT_PARITY_CONTRACT
 from .suite import BENCHMARK_SUITES
 from .protected_evaluation import (
@@ -94,6 +95,7 @@ def _implementation_hash(
                 "case": case.as_dict(),
                 "seed": _callable_digest(case.seed),
                 "execute": _callable_digest(case.execute),
+                "evaluate": _callable_digest(case.evaluate),
             }
             for case in cases
         ],
@@ -814,6 +816,11 @@ class BehaviorBenchmarkRunner:
                 },
             )
             provider = self.provider_factory()
+            fault_controller = None
+            simulation_spec = getattr(case, "simulation_spec", None)
+            if simulation_spec is not None:
+                fault_controller = CodingFaultController(
+                    tuple(getattr(simulation_spec, "faults", ()) or ()))
             session = BehaviorSession(
                 workspace,
                 home,
@@ -823,6 +830,7 @@ class BehaviorBenchmarkRunner:
                 keep_recent=(
                     2 if case.id == "compact-continuation" else 10),
                 sandbox_backend=self.sandbox_backend,
+                fault_controller=fault_controller,
             )
             await session.build(memory_entries)
             outcome = await case.execute(session)
@@ -831,7 +839,54 @@ class BehaviorBenchmarkRunner:
             facts.update(session.context_facts())
             facts["rollout_id"] = rollout_id
             facts["environment_id"] = environment.environment_id
-            checks = list(outcome.checks)
+            evaluator = getattr(case, "evaluate", None)
+            if callable(evaluator):
+                evaluated = evaluator(session, outcome)
+                if inspect.isawaitable(evaluated):
+                    evaluated = await evaluated
+                checks = list(evaluated)
+            else:
+                checks = list(outcome.checks)
+            if simulation_spec is not None:
+                as_dict = getattr(simulation_spec, "as_dict", None)
+                if callable(as_dict):
+                    facts["simulation_spec"] = as_dict()
+            simulation_execution = facts.get("simulation_execution")
+            simulation_execution = (
+                simulation_execution
+                if isinstance(simulation_execution, Mapping) else {})
+            raw_completeness = simulation_execution.get("completeness")
+            evidence_completeness = (
+                dict(raw_completeness)
+                if isinstance(raw_completeness, Mapping) else {})
+            if evidence_completeness:
+                evaluation_validity = _merge_validity(
+                    evaluation_validity,
+                    EvaluationValidityGateResult(
+                        status=(
+                            EvaluationValidityStatus.VALID
+                            if all(bool(value) for value in
+                                   evidence_completeness.values())
+                            else EvaluationValidityStatus.INVALID
+                        ),
+                        checks=tuple(
+                            EvaluationValidityCheck(
+                                code=f"simulation.completeness.{name}",
+                                passed=bool(passed),
+                                reason=(
+                                    "" if passed
+                                    else f"missing evidence: {name}"
+                                ),
+                            )
+                            for name, passed in evidence_completeness.items()
+                        ),
+                        reason=(
+                            "" if all(bool(value) for value in
+                                      evidence_completeness.values())
+                            else "simulation evidence is incomplete"
+                        ),
+                    ),
+                )
             if case.expected_workflow:
                 workflow = (
                     session.loop.current_task_workflow()
@@ -1061,6 +1116,7 @@ class BehaviorBenchmarkRunner:
                 environment=environment,
                 timings=timings,
                 evaluation_integrity=evaluation_validity.to_dict(),
+                evidence_completeness=evidence_completeness,
                 evaluation_signals=signals.to_dict(),
                 model_execution=model_metrics,
                 evaluation_evidence=evaluation_evidence.to_dict(),

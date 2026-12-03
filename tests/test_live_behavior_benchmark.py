@@ -61,7 +61,7 @@ def _compact_summary() -> str:
 
 
 def test_behavior_catalog_is_distinct_and_covers_real_tasks():
-    assert len(BEHAVIOR_CASES) == 16
+    assert len(BEHAVIOR_CASES) == 17
     assert len({case.id for case in BEHAVIOR_CASES}) == len(BEHAVIOR_CASES)
     assert {case.id for case in BEHAVIOR_CASES} == {
         "read-scope",
@@ -80,6 +80,7 @@ def test_behavior_catalog_is_distinct_and_covers_real_tasks():
         "resume-workspace-refresh",
         "fork-memory-isolation",
         "second-turn-cache-hit",
+        "fault-recovery-stateful-user",
     }
 
 

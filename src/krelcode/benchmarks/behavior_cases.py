@@ -40,6 +40,7 @@ from .behavior_scenarios import (
     _run_read_scope,
     _run_review_no_edit,
 )
+from .behavior_simulation_cases import SIMULATION_BEHAVIOR_CASES
 
 
 BEHAVIOR_CASES: tuple[BehaviorCase, ...] = (
@@ -144,4 +145,5 @@ BEHAVIOR_CASES: tuple[BehaviorCase, ...] = (
         _seed_resume_workspace_refresh,
         _run_second_turn_cache_hit,
     ),
+    *SIMULATION_BEHAVIOR_CASES,
 )

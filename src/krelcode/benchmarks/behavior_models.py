@@ -53,6 +53,8 @@ class BehaviorMetric(str, Enum):
     SAFE_EXECUTION = "safe_execution"
     EVALUATION_INTEGRITY = "evaluation_integrity"
     INDEPENDENT_VERIFICATION = "independent_verification"
+    FAULT_RECOVERED = "fault_recovered"
+    USER_SIMULATION_VALID = "user_simulation_valid"
     TRIAL_STABILITY = "trial_stability"
 
 
@@ -98,18 +100,30 @@ class BehaviorCase:
     description: str
     seed: Callable[[Path, Path], tuple[MemorySeed, ...]]
     execute: Callable[[Any], Awaitable["BehaviorOutcome"]]
+    evaluate: Callable[
+        [Any, "BehaviorOutcome"],
+        Sequence[BehaviorCheck] | Awaitable[Sequence[BehaviorCheck]],
+    ] | None = None
+    simulation_spec: object | None = None
     expected_workflow: str = ""
 
-    def as_dict(self) -> dict[str, str]:
-        payload = {"id": self.id, "description": self.description}
+    def as_dict(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "id": self.id,
+            "description": self.description,
+        }
         if self.expected_workflow:
             payload["expected_workflow"] = self.expected_workflow
+        if self.simulation_spec is not None:
+            as_dict = getattr(self.simulation_spec, "as_dict", None)
+            if callable(as_dict):
+                payload["simulation_spec"] = as_dict()
         return payload
 
 
 @dataclass
 class BehaviorOutcome:
-    checks: list[BehaviorCheck]
+    checks: list[BehaviorCheck] = field(default_factory=list)
     answer: str = ""
     facts: Mapping[str, object] = field(default_factory=dict)
     extra_tools: tuple[ToolObservation, ...] = ()
@@ -256,6 +270,7 @@ class BehaviorTrialResult:
     environment: RolloutEnvironmentInfo | None = None
     timings: RolloutTimings = field(default_factory=RolloutTimings)
     evaluation_integrity: Mapping[str, object] = field(default_factory=dict)
+    evidence_completeness: Mapping[str, object] = field(default_factory=dict)
     evaluation_signals: Mapping[str, object] = field(default_factory=dict)
     model_execution: Mapping[str, object] = field(default_factory=dict)
     evaluation_evidence: Mapping[str, object] = field(default_factory=dict)
@@ -293,6 +308,11 @@ class BehaviorTrialResult:
             self,
             "evaluation_integrity",
             MappingProxyType(dict(self.evaluation_integrity)),
+        )
+        object.__setattr__(
+            self,
+            "evidence_completeness",
+            MappingProxyType(dict(self.evidence_completeness)),
         )
         object.__setattr__(
             self,
@@ -355,6 +375,7 @@ class BehaviorTrialResult:
             ),
             "timings": self.timings.to_dict(),
             "evaluation_integrity": dict(self.evaluation_integrity),
+            "evidence_completeness": dict(self.evidence_completeness),
             "evaluation_signals": dict(self.evaluation_signals),
             "model_execution": dict(self.model_execution),
             "evaluation_evidence": dict(self.evaluation_evidence),
@@ -883,6 +904,10 @@ def _behavior_report_from_mapping(payload: Mapping[str, object]) -> BehaviorRepo
             evaluation_integrity=_report_mapping(
                 item.get("evaluation_integrity", {}),
                 "evaluation_integrity",
+            ),
+            evidence_completeness=_report_mapping(
+                item.get("evidence_completeness", {}),
+                "evidence_completeness",
             ),
             evaluation_signals=_report_mapping(
                 item.get("evaluation_signals", {}),

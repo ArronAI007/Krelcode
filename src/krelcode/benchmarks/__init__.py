@@ -42,6 +42,19 @@ __all__ = [
     "BehaviorReport",
     "BehaviorReportSummary",
     "BehaviorTrialResult",
+    "CodingFaultController",
+    "CodingFaultEffect",
+    "CodingFaultPlan",
+    "CodingScenarioExecution",
+    "CodingScenarioSpec",
+    "CODING_SCENARIO_FIXTURES",
+    "FaultLifecycleEvent",
+    "FaultLifecycleStage",
+    "SIMULATION_BEHAVIOR_CASES",
+    "StatefulCodingUserSimulator",
+    "evaluate_fault_recovery",
+    "load_coding_scenario_spec",
+    "run_coding_scenario",
     "RolloutEnvironmentInfo",
     "RolloutStatus",
     "RolloutTimings",
@@ -131,6 +144,27 @@ __all__ = [
 def __getattr__(name: str) -> Any:
     if name not in __all__:
         raise AttributeError(name)
+    if name in {
+        "CodingFaultController", "CodingFaultEffect", "CodingFaultPlan",
+        "CodingScenarioExecution", "CodingScenarioSpec",
+        "FaultLifecycleEvent", "FaultLifecycleStage",
+        "StatefulCodingUserSimulator", "evaluate_fault_recovery",
+        "load_coding_scenario_spec", "run_coding_scenario",
+    }:
+        from . import coding_simulation
+
+        return getattr(coding_simulation, name)
+    if name in {"SIMULATION_BEHAVIOR_CASES", "CODING_SCENARIO_FIXTURES"}:
+        from .behavior_simulation_cases import (
+            CODING_SCENARIO_FIXTURES,
+            SIMULATION_BEHAVIOR_CASES,
+        )
+
+        return (
+            SIMULATION_BEHAVIOR_CASES
+            if name == "SIMULATION_BEHAVIOR_CASES"
+            else CODING_SCENARIO_FIXTURES
+        )
     if (
         name.startswith((
             "Acceptance",
