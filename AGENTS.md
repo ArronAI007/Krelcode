@@ -1,0 +1,106 @@
+# AGENTS.md — Krelcode 仓库工作规则
+
+本文件是这个仓库的**操作契约**，任何 agent（Krelcode 自身、Codex、Claude Code 等）在本仓库
+工作时都必须遵守。规则只写"必须做/不许做"和可执行的验证方式；设计原因见
+[`ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`docs/architecture-maintenance.md`](docs/architecture-maintenance.md)。
+
+## 0. 快速导览
+
+```
+src/krelcode/core/          零上行依赖的内核（事件、消息、token、进程、布局、设置）
+src/krelcode/contracts/     DTO + 纯函数（只允许依赖 core）
+src/krelcode/llm/           模型端口与 provider 适配器（只允许依赖 core）
+src/krelcode/tools/         工具实现与注册表（不得依赖 agent / session）
+src/krelcode/safety/        审批、沙箱、凭据、egress（不得依赖 tools）
+src/krelcode/agent/turn/    一次 turn 的四阶段（装配 → 模型 → 工具 → 回填）
+src/krelcode/runtime/       生产运行时（任务、环境、沙箱、调度）
+src/krelcode/session/       会话状态、命令、记忆
+src/krelcode/bootstrap/     唯一的组装根（允许知道一切）
+src/krelcode/ui/  webui/  channel/   并列前端
+architecture/*.toml         机器可读基线（体积、环、依赖白名单、阶段、门面）
+tests/                      pytest；架构与纯度闸门也在其中
+```
+
+分层依赖白名单是硬约束，权威定义在 `tests/test_architecture.py`
+（`PACKAGE_ALLOWED_DEPENDENCIES` / `ROOT_MODULE_ALLOWED_DEPENDENCIES`）。
+
+## 1. 验证策略（按改动范围，默认不要全量）
+
+**日常改动只跑受影响的测试 + `mypy`。全量 `pytest` 只用于交付、发版或大规模重构**（约 8–9 分钟）。
+
+| 改动类型 | 最小门禁 |
+|---|---|
+| 单文件逻辑 / UI 文案 / 局部重构 | 该模块的测试文件 + `python -m mypy` |
+| 新增或移动模块、批量改 import | `pytest --collect-only -q`（必须 0 error）→ 架构测试 → `mypy` |
+| 触碰 `contracts/`、`agent/turn`、facade 清单、`architecture/*.toml` | 架构测试 + 契约纯度 + 门面审计 + 相关子集 |
+| 交付 / 发版 / 大重构 | 下面的完整门禁 |
+
+```bash
+# 常用（受影响的模块）
+python -m pytest -q tests/test_<模块>.py
+python -m mypy
+
+# 结构性改动
+python -m pytest --collect-only -q
+python -m pytest -q tests/test_architecture.py tests/test_contracts_purity.py \
+    tests/test_turn_phases.py tests/test_compatibility_facades.py
+python scripts/check_architecture_ratchet.py --base-ref HEAD
+python scripts/check_compatibility_facades.py
+
+# 仅在交付时
+python -m pytest -q
+python -m build
+```
+
+拿不准影响面时，先用 `pytest --collect-only -q -k <关键词>` 确认选择器覆盖了目标，再跑。
+
+判断"是不是我弄坏的"：用 `git worktree add /tmp/base <基准提交>` 对照，
+**不要用 `git stash`**（改动已提交时 stash 为空，会误判成"基线也失败"）。
+
+## 2. 不许破坏的硬约束
+
+1. **文件 ≤ 800 行**。`architecture/baseline.toml` 里的上限**只允许下降**；
+   超了就按职责拆分，不要抬基线（`check_architecture_ratchet.py` 会拒绝）。
+2. **契约层只放 DTO 与纯函数**：`contracts/**` 禁止文件/进程/网络/线程/`asyncio` 导入与
+   IO 调用；`pathlib` 只作类型注解；`time`/`uuid`/`hashlib` 有**用量预算，只降不升**
+   （见 `tests/test_contracts_purity.py`）。时间、id、熵由调用方注入。
+3. **`agent/turn` 每个模块必须在 `architecture/turn_phases.toml` 声明阶段**
+   （`assemble` / `model` / `tool` / `replay` / `entry`），跨阶段 import 边只降不升。
+4. **不要靠"再导出"拆模块**：把导入方直接指向新模块；共享类型下沉到第三个模块。
+   转发层会把拆分想消除的环重新引回来。
+5. **兼容门面**：新代码只 import 规范路径；退休门面时映射必须来自门面自身的
+   `from X import name`，不能信 `new_imports`（存在同名符号遮蔽）。
+6. **布局与配置有唯一所有者**：`.krelcode/**` 路径只能来自 `core/layout.py`；
+   配置只能来自 `core/settings.py`（`Settings.from_config`），不要再写
+   `config.get("x") or {}` + `isinstance` 兜底。
+7. **审批链 unforgiving**：单次授权必须被消费（`ApprovalGrant.single_use`）；
+   没有持久化 store 时用进程内实现，不允许静默放行或永久拒绝。
+
+## 3. 编码约束
+
+- **不要用 `# type: ignore` / `cast` 掩盖类型错误**。先修类型本身
+  （`**dict[str, str]` → `TypedDict`、协议缺成员就补、classmethod 用 TypeVar 泛型化）。
+  mixin 依赖宿主属性时用文件顶部 `# mypy: disable-error-code="..."` 并在 docstring 写明宿主。
+- **异常不许静默吞掉**：输入源、后台线程、事件泵的失败必须终止前台；
+  "等待外部输入/事件"的循环必须能因上游死亡而退出（否则 CI 挂起而不是失败）。
+- **子进程输出用 `text=True, errors="replace"`**，避免解码异常掩盖真正的报错。
+- **shell 脚本里全角标点不要紧贴 `$var`**（`$profile（` 会被 bash 并入变量名，`set -u` 直接中止）。
+- **测试替身要满足被替换的契约**（`get_terminal_size` 的替身必须接受 `*args, **kwargs`）。
+- 新增中文注释/文档保持与现有风格一致；代码标识符用英文。
+
+## 4. 提交约定
+
+- 一个提交一个主题；信息写**为什么改 + 验证了什么**（不要只写"fix"）。
+- 交付前确认工作区干净；`.agents/`、`.specify/` 是本机脚手架，已在 `.gitignore` 中。
+- 修改基线/清单（`architecture/*.toml`）必须在同一提交里解释原因。
+
+## 5. 提交前自检清单
+
+```text
+[ ] 改动的模块测试通过，mypy 0 error
+[ ] 结构性改动：pytest --collect-only 0 error
+[ ] 没有抬体积基线、没有新增跨阶段边、没有新增契约层 IO
+[ ] 新模块已在 turn_phases.toml / 依赖白名单中声明
+[ ] 异常路径不会把失败变成挂起
+[ ] 文档（CONFIG.md / ARCHITECTURE.md / docs/*）与行为同步
+```
