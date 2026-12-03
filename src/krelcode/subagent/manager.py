@@ -54,7 +54,12 @@ from ..contracts.memory_governance import narrow_memory_access_grant
 from ..contracts.service_ports import PromptFragmentRegistryPort
 from ..tools.registry import ToolRegistry
 from .builtin_agents import DEFAULT_BUILTIN_SUBAGENT_NAME
-from .authority import build_subagent_authority, paths_overlap
+from .authority import (
+    build_subagent_authority,
+    child_capability_grant as child_capability_grant_for,
+    parent_authority_envelope,
+    paths_overlap,
+)
 from .control import AgentControl
 from .definition import AgentDefinition, AgentDefinitionManager
 from .feed import AgentFeed
@@ -357,32 +362,12 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
                         f"{active.id}；请启用 isolated=true 或缩小 write_paths")
         worktree_path: Optional[Path] = None
         branch: Optional[str] = None
-        parent_capability_grant = parent_runtime.capability_grant
-        child_memory_access = narrow_memory_access_grant(
-            (
-                parent_capability_grant.memory_access
-                if parent_capability_grant is not None else None
-            ),
-            (
-                definition_obj.memory_access
-                if definition_obj is not None else None
-            ),
-        )
-        child_capability_grant = (
-            replace(
-                parent_capability_grant,
-                memory_access=child_memory_access,
-            )
-            if parent_capability_grant is not None
-            else TaskCapabilityGrant(
-                grant_id="",
-                task_id=parent_runtime.turn_id or f"subagent-{agent_id}",
-                tenant_id=str(
-                    getattr(self.tool_context.principal, "tenant_id", "") or ""),
-                memory_access=child_memory_access,
-            )
-            if child_memory_access is not None
-            else None
+        child_capability_grant = child_capability_grant_for(
+            parent_grant=parent_runtime.capability_grant,
+            definition=definition_obj,
+            task_id=parent_runtime.turn_id or f"subagent-{agent_id}",
+            tenant_id=str(
+                getattr(self.tool_context.principal, "tenant_id", "") or ""),
         )
         child_runtime = replace(
             parent_runtime,
@@ -436,9 +421,12 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
             permission_profile=permission_mode.value,
         )
         principal = self.tool_context.principal
+        authority_tools = (
+            [tool for tool in tools if tool.name in requested_tool_allowlist]
+            if requested_tool_allowlist is not None else list(tools))
         authority = build_subagent_authority(
             effective_contract,
-            tools=tools,
+            tools=authority_tools,
             mcp_servers=mcp_servers,
             network_allowed=bool(
                 getattr(parent_sandbox, "network", False)),
@@ -447,17 +435,15 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
             getattr(principal, "subject", "") or "local")
         principal_tenant = str(
             getattr(principal, "tenant_id", "") or "local")
-        parent_authority = AuthorityEnvelope(
-            allowed_tools=(
-                tuple(parent_runtime.tool_allowlist)
-                if parent_runtime.tool_allowlist is not None else None
-            ),
-            allowed_mcp_servers=(
-                tuple(parent_runtime.mcp_allowlist)
-                if parent_runtime.mcp_allowlist is not None else None
-            ),
-            network_allowed=bool(
-                getattr(parent_sandbox, "network", False)),
+        # The parent envelope must describe what the *parent* can reach, not what
+        # this particular child was narrowed to: the child is verified against it.
+        provider = self.mcp_servers_provider
+        parent_authority = parent_authority_envelope(
+            catalog=self.tool_factory(),
+            tool_allowlist=parent_runtime.tool_allowlist,
+            mcp_allowlist=parent_runtime.mcp_allowlist,
+            offered_mcp=tuple(provider()) if callable(provider) else (),
+            network_allowed=bool(getattr(parent_sandbox, "network", False)),
         )
         grant = self.delegation_grants.for_contract(
             effective_contract.delegation_id)

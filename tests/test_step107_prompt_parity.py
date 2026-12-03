@@ -88,7 +88,7 @@ def test_contract_is_frozen_and_covers_every_dimension_and_case():
     assert PROMPT_PARITY_CONTRACT.hash == FROZEN_PROMPT_PARITY_CONTRACT_HASH
     assert len(PROMPT_PARITY_CONTRACT.hash) == 64
     assert PROMPT_PARITY_CONTRACT.minimum_trials == 3
-    assert len(PROMPT_PARITY_CONTRACT.required_case_ids) == 16
+    assert len(PROMPT_PARITY_CONTRACT.required_case_ids) == 17
     assert tuple(
         case.id for case in BEHAVIOR_CASES
     ) == PROMPT_PARITY_CONTRACT.required_case_ids
@@ -110,7 +110,7 @@ def test_baseline_roundtrip_is_content_light_and_hash_verified(tmp_path):
 
     assert loaded.hash == baseline.hash
     assert loaded.contract_hash == PROMPT_PARITY_CONTRACT.hash
-    assert len(loaded.cases) == 16
+    assert len(loaded.cases) == 17
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["contains_prompt_content"] is False
     encoded = json.dumps(payload, ensure_ascii=False)
@@ -224,7 +224,7 @@ def test_cli_exposes_frozen_contract_without_credentials(capsys):
 
     assert rc == 0
     assert payload["contract_hash"] == FROZEN_PROMPT_PARITY_CONTRACT_HASH
-    assert len(payload["cases"]) == 16
+    assert len(payload["cases"]) == 17
     assert payload["minimum_trials"] == 3
 
 

@@ -201,7 +201,9 @@ def test_sse_real_http_server_integration():
 
     async def go():
         client = MCPClient(MCPServerConfig(
-            name="real-sse", url=f"http://127.0.0.1:{port}/sse", timeout=15.0))
+            name="real-sse", url=f"http://127.0.0.1:{port}/sse",
+            timeout=15.0, transport="sse",
+            egress_allowed_domains=("127.0.0.1",)))
         await client.start()
         assert client.server_info["name"] == "sse-stub"
         tools = await client.list_tools()

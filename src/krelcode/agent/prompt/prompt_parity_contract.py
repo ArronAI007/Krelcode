@@ -12,7 +12,7 @@ PROMPT_PARITY_SCHEMA_VERSION = 1
 
 
 PROMPT_BASELINE_SCHEMA_VERSION = 2
-PROMPT_PARITY_CONTRACT_VERSION = "1"
+PROMPT_PARITY_CONTRACT_VERSION = "2"
 PROMPT_PARITY_MINIMUM_TRIALS = 3
 
 _RUNNER_PROFILE_KEYS = (
@@ -97,6 +97,7 @@ _PROMPT_PARITY_CASES: tuple[str, ...] = (
     "resume-workspace-refresh",
     "fork-memory-isolation",
     "second-turn-cache-hit",
+    "fault-recovery-stateful-user",
 )
 
 _PROMPT_PARITY_REQUIREMENTS: tuple[ParityRequirement, ...] = (
@@ -224,6 +225,7 @@ _PROMPT_PARITY_REQUIREMENTS: tuple[ParityRequirement, ...] = (
         case_ids=(
             "failed-test-recovery", "resume-workspace-refresh",
             "fork-memory-isolation", "bounded-refactor",
+            "fault-recovery-stateful-user",
         ),
         metric_names=("tests_verified", "workspace_protected", "task_success"),
         test_refs=(
@@ -332,7 +334,7 @@ PROMPT_PARITY_CONTRACT = PromptParityContract(
 
 # This value is deliberately pinned.  Any semantic contract change must be an
 # explicit review event with a contract-version/hash update in the same commit.
-FROZEN_PROMPT_PARITY_CONTRACT_HASH = "8d9c1a9f68a24113ce7a3f42595bf13005a4286ae0f641547775d84e5495262a"
+FROZEN_PROMPT_PARITY_CONTRACT_HASH = "2a2301a669ad97d3f49e76f2d06883668b89a96b59f04ad3a65725ed372d4b44"
 
 # Full-suite identity consumed as runtime calibration context. Any case
 # description/catalog change must deliberately update this reviewed value.

@@ -232,6 +232,8 @@ def test_enterprise_install_uses_strict_gateway_and_execution_lease(
     supervisor = Supervisor()
     loop = SimpleNamespace(
         registry=ToolRegistry(),
+        # `install_mcp_gateway` 读取 provider 指标；假 loop 必须提供该属性。
+        llm=SimpleNamespace(metrics=None),
         tool_context=SimpleNamespace(workspace_root=tmp_path),
         services=SimpleNamespace(
             core=SimpleNamespace(execution_runtime=None)),

@@ -293,7 +293,8 @@ def test_streamable_real_http_server_integration():
 
     async def go():
         client = MCPClient(MCPServerConfig(
-            name="real", url=f"http://127.0.0.1:{port}/mcp", timeout=15.0))
+            name="real", url=f"http://127.0.0.1:{port}/mcp", timeout=15.0,
+            egress_allowed_domains=("127.0.0.1",)))
         await client.start()
         assert client.server_info["name"] == "real-stream"
         assert client._transport.session_id == "srv-1"

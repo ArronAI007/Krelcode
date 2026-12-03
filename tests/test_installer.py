@@ -30,6 +30,7 @@ def run_installer(*args: str, env=None, timeout=90):
         env=env,
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=timeout,
     )
 

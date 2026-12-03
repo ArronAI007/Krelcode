@@ -427,7 +427,7 @@ add_path_block() {
             printf '%s\n' "$PATH_END"
         } >> "$profile"
     fi
-    log "已将 $BIN_DIR 写入 $profile（新终端生效）"
+    log "已将 $BIN_DIR 写入 ${profile}（新终端生效）"
 }
 
 remove_managed_command() {
