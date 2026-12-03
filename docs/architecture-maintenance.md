@@ -104,9 +104,36 @@ must occur at the beginning of the file`（一次造成 179 个收集错误）�
 （`node.lineno … node.end_lineno`）时必须复用原行的缩进；对多行括号导入
 要整块替换，不能只替换首行（否则残留 `)` 与续行，造成 `IndentationError`）。
 
+### 2.4 mypy 不保证语法：先 `compile()` 再 mypy
+
+**这条是踩出来的。** 重写脚本若把一条跨行 import 压成单行却没删掉续行，会留下
+
+```python
+from x import a, b, c        # 已替换为单行
+    d,                        # ← 孤立续行，SyntaxError
+)
+```
+
+`mypy` 对这类文件的报告常常只指向别处（或干脆不报），于是一批残骸能活着穿过
+mypy 直到底层语法真的被触发。**批量改完 import 后先做语法自检**：
+
+```bash
+python - <<'EOF'
+import pathlib
+bad = []
+for p in list(pathlib.Path("src").rglob("*.py")) + list(pathlib.Path("tests").rglob("*.py")):
+    try:
+        compile(p.read_text(encoding="utf-8"), str(p), "exec")
+    except SyntaxError as exc:
+        bad.append((str(p), exc.lineno))
+print(bad)
+EOF
+```
+
 **每次批量重写后立刻执行**：
 
 ```bash
+python -m compileall -q src tests            # 或上面的 compile() 循环
 python -m pytest tests/ --collect-only -q   # 必须 0 error
 python -m mypy
 ```
@@ -172,6 +199,31 @@ grep -rn "src/krelcode/[a-z_/]*\.py" --include='*.py' src/krelcode/benchmarks/ |
 - 纯函数**允许**留在契约层：`contracts/plan_ops.py` 是纯的（只依赖入参与 DTO），
   且被 `agent`/`safety`/`tools`/`session`/`ui` 共用——把它搬到 `agent/turn` 会立刻让
   `tools`/`safety` 反向依赖 `agent`（依赖闸门会挡）。**判据是纯度，不是"像业务逻辑"**。
+
+### 4.1 域归属与体积：`architecture/contracts_domains.toml`
+
+`contracts/` 是事实上的第二内核（188 个模块、约 61k 行）。清单解决三件事：
+
+- **每个模块必须登记一个域**（20 个域），新增模块不登记 → `tests/test_contracts_domains.py`
+  失败；拆超限文件时目标域是确定的（拆出来的文件留在原域并补登记）；
+- **聚合面（`__init__`/`_aggregateN`）只做再导出**，不许定义类或函数；
+- **前缀规则只对新模块生效**：域内成员共享域名前缀，历史例外登记在
+  `[prefix_exceptions]`，清单只减不增。
+
+### 4.2 "派生不许住在 DTO 模块"
+
+契约层最贵的错误不是文件太长，而是**造形状的函数住在形状里**：读者以为在看字段定义，
+实际在读业务推导。闸门规则（`derivation_violations`）：
+
+> 一个模块若定义了 ≥3 个 dataclass，它的顶层公开函数就不许返回这些 DTO；
+> `from_`/`to_`/`as_` 是形状自身职责，放行。
+
+派生逻辑放 `*_derivation.py` / `*_state_objects.py`。历史遗留登记在
+`[derivation_exceptions]`，只减不增。
+
+**写闸门时必须反向验证**：先用一处真实违规证明它会失败，再相信"零违反"。
+实例：最初版规则只匹配 `ast.Name`，而 `@dataclass(frozen=True)` 是 `ast.Call`，
+于是 DTO 检测永远为空、规则形同虚设，"0 违反"是假象。
 
 ---
 
@@ -353,15 +405,30 @@ python -m build --outdir dist
 
 ---
 
+## 9.1 SQLite 本地索引的并发坑
+
+`PRAGMA journal_mode = WAL` **不遵守 `busy_timeout`**：另一个连接持着读事务时，切换
+WAL 会立刻返回 `database is locked`，一次正常写入就变成"store 失败"。
+
+所有本地索引统一走 `storage/sqlite_support.connect_sqlite()`：设置 `busy_timeout` +
+`row_factory` + `synchronous=NORMAL`，WAL 切换是 **best-effort**（WAL 是文件持久属性，
+首次成功即可，并发时静默跳过）。回归锚点见 `tests/test_sqlite_support.py`。
+
+判定口诀：**并发场景下，"设置类的 PRAGMA" 一律当 best-effort 处理，只有数据读写的
+PRAGMA/语句才允许让调用失败。**
+
+---
+
 ## 10. 一页速查
 
 ```text
 turn 阶段归属  → 新模块必须在 turn_phases.toml 声明阶段；跨阶段边只降不升
 拆模块        → 重定向导入；不加转发层；共享类型下沉第三模块
 体积上限      → ≤800；基线只降不升；按职责切而非按行切
-批量改 import → 锚定 __future__；保留相对/绝对风格与原缩进；先 --collect-only
+批量改 import → 锚定 __future__；保留相对/绝对风格与原缩进；先 compile() 再 mypy
 门面退休      → 映射看门面自身 import；治理契约 pin 的路径最后处理
-契约层        → DTO + 纯函数；IO/时钟/熵下沉 core；预算只降不升
+契约层        → DTO + 纯函数；IO/时钟/熵下沉 core；域归属与派生分离都有闸门
+SQLite        → busy_timeout + WAL 切换必须 best-effort（WAL 不遵守超时）
 布局/配置     → core/layout.py / core/settings.py 是唯一所有者
 mypy          → **TypedDict；协议补成员；classmethod 泛型化
 宿主循环      → 上游异常必须终止前台，禁止静默吞掉（否则 CI 挂起）
