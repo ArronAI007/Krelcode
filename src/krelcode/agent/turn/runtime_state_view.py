@@ -67,6 +67,8 @@ if TYPE_CHECKING:
     from krelcode.agent.context.rehydration import CompactionRehydrationReport
     from krelcode.agent.context.compaction_lifecycle import CompactionQualityReport
     from krelcode.contracts.context_manifest import ContextManifest
+    from krelcode.contracts.capability_lock import TaskCapabilityLock
+    from krelcode.contracts.runtime_release import RuntimeReleaseManifest
     from krelcode.agent.context.compression import ContextManager
     from krelcode.agent.context.context_checkpoint import (
         ContextCheckpointCoordinator,
@@ -483,6 +485,28 @@ class RuntimeStateView:
         value: Optional["ContextManifest"],
     ) -> None:
         self.runtime_state.context.last_context_manifest = value
+
+    @property
+    def runtime_release(self) -> Optional["RuntimeReleaseManifest"]:
+        return self.runtime_state.context.runtime_release
+
+    @runtime_release.setter
+    def runtime_release(
+        self,
+        value: Optional["RuntimeReleaseManifest"],
+    ) -> None:
+        self.runtime_state.context.runtime_release = value
+
+    @property
+    def task_capability_lock(self) -> Optional["TaskCapabilityLock"]:
+        return self.runtime_state.context.task_capability_lock
+
+    @task_capability_lock.setter
+    def task_capability_lock(
+        self,
+        value: Optional["TaskCapabilityLock"],
+    ) -> None:
+        self.runtime_state.context.task_capability_lock = value
 
     @property
     def last_context_snapshot(self) -> Optional[ContextUsageSnapshot]:

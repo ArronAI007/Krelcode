@@ -11,6 +11,7 @@ from typing import Any, Iterable, List, Optional, Tuple
 
 from ..core.secret_guard import classify_secret_path, redact_secret_text
 from .models import Skill, SkillError, SkillIssue, SkillReloadReport, SkillResource
+from .package import build_skill_package_manifest
 from .parser import SkillParseError, parse_skill_document, split_allowed_tools
 from .selection import (
     SkillSelectionDecision,
@@ -381,6 +382,7 @@ class SkillManager:
         selection: Optional[SkillSelectionDecision] = None,
     ) -> str:
         skill = self._require_skill(name)
+        self._verify_package(skill)
         decision = selection or self.select(
             name,
             request=self.selection_request(stage=SkillStage.EXECUTION),
@@ -468,6 +470,7 @@ class SkillManager:
         limit: int = 2000,
     ) -> str:
         skill = self._require_skill(name)
+        self._verify_package(skill)
         path = self._resolve_in_skill(skill, resource_path)
         if not path.is_file():
             raise SkillError(f"资源文件不存在: {resource_path}")
@@ -488,6 +491,7 @@ class SkillManager:
 
     def resolve_script(self, name: str, script_path: str) -> Tuple[Skill, Path]:
         skill = self._require_skill(name)
+        self._verify_package(skill)
         path = self._resolve_in_skill(skill, script_path)
         if not path.is_file():
             raise SkillError(f"脚本不存在: {script_path}")
@@ -513,6 +517,21 @@ class SkillManager:
         if skill is None:
             raise SkillError(f"未知 skill: {name}")
         return skill
+
+    def _verify_package(self, skill: Skill) -> None:
+        if skill.asset is None or not skill.asset.content_digest:
+            raise SkillError(f"skill {skill.name!r} 缺少完整包摘要")
+        try:
+            current = build_skill_package_manifest(
+                skill.directory,
+                skill.skill_file,
+            )
+        except OSError as exc:
+            raise SkillError(f"读取 Skill package 失败: {exc}") from exc
+        if current.digest != skill.asset.content_digest:
+            raise SkillError(
+                f"skill {skill.name!r} 的 package 内容已变化，"
+                "请先 /skills reload")
 
     def _resolve_in_skill(self, skill: Skill, raw: str) -> Path:
         if not raw or not str(raw).strip():

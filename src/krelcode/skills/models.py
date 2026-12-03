@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import hashlib
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from ..contracts.asset import AssetEnvelope, AssetScope
+from .package import build_skill_package_manifest
 
 
 class SkillError(Exception):
@@ -64,11 +64,22 @@ class Skill:
                 stat = self.skill_file.stat()
                 created_at = stat.st_mtime
                 updated_at = stat.st_mtime
-                content_digest = hashlib.sha256(
-                    self.skill_file.read_bytes()).hexdigest()
+                package = build_skill_package_manifest(
+                    self.directory,
+                    self.skill_file,
+                )
+                content_digest = package.digest
+                package_metadata = {
+                    "package_files": [
+                        item.to_dict() for item in package.files],
+                    "package_file_count": len(package.files),
+                    "package_total_bytes": package.total_bytes,
+                    "excluded_paths": list(package.excluded_paths),
+                }
             except OSError:
                 created_at = updated_at = 0.0
                 content_digest = ""
+                package_metadata = {}
             object.__setattr__(self, "asset", AssetEnvelope(
                 asset_id=f"skill:{self.name}",
                 asset_type="skill",
@@ -87,7 +98,10 @@ class Skill:
                 retention=str(
                     self.metadata.get("retention") or "project"),
                 derived_from=derived_from,
-                metadata={"skill_source": self.source},
+                metadata={
+                    "skill_source": self.source,
+                    **package_metadata,
+                },
             ))
 
     @property

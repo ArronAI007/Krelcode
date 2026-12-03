@@ -79,6 +79,7 @@ from krelcode.agent.turn.loop_state import AgentLoopStateMachine
 from krelcode.agent.turn.middleware import LoopMiddlewarePipeline
 from krelcode.agent.turn.middleware_commit import MiddlewareHostMixin
 from krelcode.agent.turn.loop_control import before_tool_execution, bind_loop_state, enter_waiting, record_observation, record_turn_error, record_verification_gaps, resume_waiting
+from krelcode.agent.turn.capability_lock import build_task_capability_lock
 from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.planning import PlanControlPolicy
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler
@@ -667,6 +668,27 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             intent=self._turn_intent,
             runtime=self._turn_tool_context.runtime,
         )
+        skill_manager = getattr(self, "skill_manager", None)
+        self.task_capability_lock = build_task_capability_lock(
+            task_id=(
+                self.current_task_id or self._current_turn_id),
+            turn_id=self._current_turn_id,
+            session_id=(
+                self._turn_tool_context.runtime.session_id or ""),
+            runtime_release=self.runtime_release,
+            prompt_resolution=self.prompt_profile_resolution,
+            provider=str(
+                getattr(self.services.core.llm, "name", "") or ""),
+            model=str(
+                getattr(self.services.core.llm, "model", "") or ""),
+            tools=self._active_tool_pool.catalog_entries(),
+            skills=(
+                skill_manager.list()
+                if skill_manager is not None
+                and callable(getattr(skill_manager, "list", None))
+                else ()
+            ),
+        )
         self._select_turn_reminders()
         await self._emit(RunStarted(
             user_input, turn_id=self._current_turn_id,
@@ -740,6 +762,7 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
         resolved_turn_id = turn_id or f"turn-{next(self._turn_counter)}"
         self._current_turn_id = resolved_turn_id
         self.current_action_id = ""
+        self.task_capability_lock = None
         self._turn_workflow = None
         self._turn_reminder_selection = None
         self._turn_requested_reminder_ids = tuple(dict.fromkeys(

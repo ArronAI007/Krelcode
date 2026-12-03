@@ -1221,10 +1221,12 @@ Skill 发现目录（后者覆盖前者同名项）：`~/.agents/skills`、`~/.k
 `<workspace>/.agents/skills`、`<workspace>/.krelcode/skills`，再追加
 `[skills].paths` / `--skills-dir`。每个 Skill 是包含 `SKILL.md` 的目录。
 
-`/skills release <name>` 把当前 `SKILL.md` 记录为版本化 Release；
-`/skills releases [name]` 查看 digest/previous release；`/skills rollback <name>`
-恢复上一版本或指定 release。Release ledger 位于
-`<workspace>/.krelcode/skills/releases.jsonl`。
+`/skills release <name>` 把完整 Skill package 记录为版本化 Release；
+`/skills releases [name]` 查看 package digest/previous release；`/skills rollback <name>`
+事务恢复上一版本或指定 release 的全部脚本、模板和参考资料。Release ledger 位于
+`<workspace>/.krelcode/skills/releases.jsonl`，内容寻址快照位于
+`<workspace>/.krelcode/skills/packages/<digest>/`。每个 Agent turn 还会生成
+`TaskCapabilityLock`，写入对应 Context Manifest 的 `capability_lock`。
 
 Plugin 发现目录（后者覆盖前者同名插件）：`~/.krelcode/plugins`、
 `<workspace>/.krelcode/plugins`，再追加 `[plugins].paths` / `--plugins-dir`。

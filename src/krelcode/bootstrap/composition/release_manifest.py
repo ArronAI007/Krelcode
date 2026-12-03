@@ -117,17 +117,25 @@ def build_runtime_release_manifest(
 
     skills = []
     for skill in skill_manager.list():
-        try:
-            skill_hash = stable_hash(
-                skill.skill_file.read_text(encoding="utf-8"))
-        except OSError:
-            skill_hash = ""
+        package_digest = (
+            skill.asset.content_digest
+            if skill.asset is not None else ""
+        )
+        package_files = (
+            skill.asset.metadata.get("package_files", ())
+            if skill.asset is not None else ()
+        )
         skills.append({
             "name": skill.name,
             "version": skill.version,
             "source": skill.source,
             "description": skill.description,
-            "content_hash": skill_hash,
+            "content_hash": package_digest,
+            "package_digest": package_digest,
+            "package_files": (
+                list(package_files)
+                if isinstance(package_files, (list, tuple)) else []
+            ),
             "allowed_tools": list(skill.allowed_tools),
             "user_invocable": skill.user_invocable,
             "disable_model_invocation": skill.disable_model_invocation,

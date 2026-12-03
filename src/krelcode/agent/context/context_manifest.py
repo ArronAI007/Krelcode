@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Optional, Protocol
+from typing import Mapping, Optional, Protocol
 
 from ...contracts.context_manifest import (
     ContextManifest,
@@ -21,6 +21,7 @@ class ContextManifestHostPort(Protocol):
     _current_turn_id: str
     _turn_tool_context: ToolContext
     last_context_manifest: ContextManifest | None = None
+    task_capability_lock: object | None = None
 
     async def _emit(self, event: AgentEvent) -> None: ...
 
@@ -33,6 +34,7 @@ def build_context_manifest(
     session_id: str = "",
     task_id: str = "",
     model_call_id: str = "",
+    capability_lock: Mapping[str, object] | None = None,
 ) -> ContextManifest:
     records: dict[str, ContextSourceManifest] = {}
     for fragment in plan.prompt_plan.fragments:
@@ -133,6 +135,7 @@ def build_context_manifest(
         history_digest=plan.history_digest,
         request_digest=usage.request_digest,
         total_tokens=usage.estimated_input_tokens,
+        capability_lock=capability_lock or {},
     )
 
 
@@ -151,10 +154,23 @@ async def emit_context_manifest(
         policy=policy,
         session_id=host._turn_tool_context.runtime.session_id or "",
         task_id="",
+        capability_lock=_capability_lock_record(host),
     )
     host.last_context_manifest = manifest
     await host._emit(ContextManifestCreated(manifest.as_dict()))
     return manifest
+
+
+def _capability_lock_record(
+    host: ContextManifestHostPort,
+) -> Mapping[str, object]:
+    lock = getattr(host, "task_capability_lock", None)
+    as_dict = getattr(lock, "to_dict", None)
+    if callable(as_dict):
+        value = as_dict()
+        if isinstance(value, Mapping):
+            return value
+    return {}
 
 
 def _from_context_record(

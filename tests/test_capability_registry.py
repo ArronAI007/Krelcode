@@ -5,7 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from krelcode.capabilities import CapabilityRegistry
-from krelcode.contracts.capability import CapabilityHealth, CapabilityKind
+from krelcode.contracts.asset import AssetEnvelope, AssetScope, AssetStatus
+from krelcode.contracts.capability import (
+    CapabilityHealth,
+    CapabilityKind,
+    CapabilityLifecycle,
+    CapabilitySearchContext,
+)
 from krelcode.contracts.remote_task import RemoteAgentDescriptor
 from krelcode.contracts.tool import ToolDescriptor, ToolResult, ToolSource
 from krelcode.tools.registry import ToolRegistry
@@ -80,6 +86,7 @@ def test_registry_aggregates_tools_mcp_skills_agents_and_remote_agents() -> None
     assert github.health is CapabilityHealth.HEALTHY
     assert github.auth_mode == "oauth"
     assert github.metadata["tools"] == 4
+    assert github.content_digest
     assert capability_registry.search("dependencies security")[0].name == (
         "dependency-remediation")
 
@@ -142,3 +149,95 @@ def test_mcp_tool_health_inherits_server_health() -> None:
     server = items[(CapabilityKind.MCP_SERVER, "srv")]
     assert server.health is CapabilityHealth.UNAVAILABLE
     assert server.provenance == "plugin:demo@1"
+
+
+def test_search_applies_scope_lifecycle_and_health_before_ranking() -> None:
+    def skill(
+        name: str,
+        *,
+        tenant: str,
+        status: AssetStatus = AssetStatus.ACTIVE,
+        digest: str = "digest",
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            name=name,
+            source=f"tenant:{tenant}",
+            description="security review capability",
+            deprecated=status is AssetStatus.EXPIRED,
+            dependencies=(),
+            required_tools=(),
+            required_permissions=(),
+            asset=AssetEnvelope(
+                asset_id=f"skill:{name}",
+                asset_type="skill",
+                scope=AssetScope.TENANT,
+                tenant_id=tenant,
+                version="1",
+                status=status,
+                content_digest=digest,
+            ),
+        )
+
+    registry = CapabilityRegistry(
+        mcp_servers=lambda: (
+            {"name": "security-offline", "alive": False},
+        ),
+        skills=lambda: (
+            skill("security-review", tenant="tenant-1"),
+            skill("security-foreign", tenant="tenant-2"),
+            skill(
+                "security-revoked",
+                tenant="tenant-1",
+                status=AssetStatus.REVOKED,
+            ),
+        ),
+        remote_agents=lambda: (
+            RemoteAgentDescriptor(
+                agent_id="security-agent",
+                tenant_scope="tenant-2",
+                description="security review agent",
+            ),
+        ),
+    )
+    context = CapabilitySearchContext(
+        tenant_id="tenant-1",
+        project_id="project-1",
+    )
+
+    matches = registry.search("security", context=context)
+
+    assert [item.name for item in matches] == ["security-review"]
+    assert matches[0].content_digest == "digest"
+    assert matches[0].lifecycle is CapabilityLifecycle.ACTIVE
+    assert registry.search("security-offline", context=context) == ()
+    assert registry.get("security-revoked") is not None
+
+
+def test_search_requires_visible_capability_ids_when_supplied() -> None:
+    registry = CapabilityRegistry(
+        skills=lambda: (
+            SimpleNamespace(
+                name="review",
+                source="project",
+                description="review",
+                deprecated=False,
+                dependencies=(),
+            ),
+            SimpleNamespace(
+                name="deploy",
+                source="project",
+                description="deploy",
+                deprecated=False,
+                dependencies=(),
+            ),
+        ),
+    )
+
+    matches = registry.search(
+        "",
+        context=CapabilitySearchContext(
+            visible_capability_ids=("review",),
+        ),
+    )
+
+    assert [item.name for item in matches] == ["review"]

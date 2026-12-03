@@ -47,6 +47,7 @@ def test_each_model_call_has_a_distinct_context_manifest(tmp_path: Path) -> None
         "turn-manifest:model:2",
     ]
     first = manifests[0].manifest
+    second = manifests[1].manifest
     assert first["context_policy"]["policy_id"] == "krelcode-context"
     assert first["context_policy"]["digest"]
     assert first["sources"]
@@ -64,6 +65,14 @@ def test_each_model_call_has_a_distinct_context_manifest(tmp_path: Path) -> None
     )
     assert first["total_tokens"] > 0
     assert first["digest"]
+    assert first["capability_lock"]["turn_id"] == "turn-manifest"
+    assert first["capability_lock"]["digest"]
+    assert first["capability_lock"]["digest"] == (
+        second["capability_lock"]["digest"])
+    assert any(
+        item["kind"] == "tool" and item["capability_id"] == "read_file"
+        for item in first["capability_lock"]["resources"]
+    )
     assert "content" not in first
     assert all("content" not in source for source in first["sources"])
 

@@ -417,6 +417,7 @@ async def build_core_services(
         tool_names=tool_names,
         gateway_config=context.config,
     )
+    loop.runtime_release = runtime_release
     release_control_store = LocalReleaseControlStore(
         loop.services.core.tool_context.workspace_root
         / ".krelcode" / "releases" / "control.jsonl")

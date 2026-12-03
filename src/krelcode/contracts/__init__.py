@@ -286,9 +286,16 @@ from .capability import (
     CapabilityDescriptor,
     CapabilityHealth,
     CapabilityKind,
+    CapabilityLifecycle,
     CapabilityRegistryPort,
+    CapabilitySearchContext,
     capability_sort_key,
     dedupe_capabilities,
+)
+from .capability_lock import (
+    CAPABILITY_LOCK_SCHEMA_VERSION,
+    CapabilityLockResource,
+    TaskCapabilityLock,
 )
 from .context_manifest import (
     ContextManifest,
@@ -1122,7 +1129,12 @@ __all__ = [
     "CapabilityDescriptor",
     "CapabilityHealth",
     "CapabilityKind",
+    "CapabilityLifecycle",
     "CapabilityRegistryPort",
+    "CapabilitySearchContext",
+    "CAPABILITY_LOCK_SCHEMA_VERSION",
+    "CapabilityLockResource",
+    "TaskCapabilityLock",
     "capability_sort_key",
     "dedupe_capabilities",
     "ContextManifest",

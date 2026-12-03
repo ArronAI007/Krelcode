@@ -121,6 +121,7 @@ class ContextManifest:
     history_digest: str = ""
     request_digest: str = ""
     total_tokens: int = 0
+    capability_lock: Mapping[str, object] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     digest: str = ""
 
@@ -138,6 +139,11 @@ class ContextManifest:
         object.__setattr__(self, "omitted", tuple(self.omitted))
         object.__setattr__(
             self, "total_tokens", max(0, int(self.total_tokens)))
+        object.__setattr__(
+            self,
+            "capability_lock",
+            MappingProxyType(dict(self.capability_lock)),
+        )
         object.__setattr__(self, "created_at", max(0.0, float(self.created_at)))
         expected = _digest(self._payload())
         if self.digest and self.digest != expected:
@@ -157,6 +163,7 @@ class ContextManifest:
             "history_digest": self.history_digest,
             "request_digest": self.request_digest,
             "total_tokens": self.total_tokens,
+            "capability_lock": dict(self.capability_lock),
             "created_at": self.created_at,
         }
 

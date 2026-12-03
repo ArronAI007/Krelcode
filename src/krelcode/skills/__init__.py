@@ -7,6 +7,11 @@ from .release import (
     SkillReleaseStatus,
     SkillReleaseStore,
 )
+from .package import (
+    SkillPackageFile,
+    SkillPackageManifest,
+    build_skill_package_manifest,
+)
 from .selection import (
     SkillAvailability,
     SkillSelectionDecision,
@@ -31,6 +36,9 @@ __all__ = [
     "SkillReleaseManifest",
     "SkillReleaseStatus",
     "SkillReleaseStore",
+    "SkillPackageFile",
+    "SkillPackageManifest",
+    "build_skill_package_manifest",
     "SkillAvailability",
     "SkillSelectionDecision",
     "SkillSelectionRequest",

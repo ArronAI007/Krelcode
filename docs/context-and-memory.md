@@ -642,16 +642,38 @@ compact_checkpoint context_compressed context_microcompacted
 Skill 不再只有热重载，而是可记录版本化能力资产：
 
 ```text
-/skills release <name>              # 发布当前 SKILL.md
+/skills release <name>              # 发布完整 Skill package
 /skills releases [name]             # 查看 release 历史
 /skills rollback <name> [release]   # 回滚到指定或上一版本
 ```
 
-Release manifest 记录 name、version、source、scope、digest、previous release 和
-`SKILL.md` 快照；状态写入 `.krelcode/skills/releases.jsonl`。回滚只恢复 Skill 指令资产，
-资源文件仍按当前目录状态校验。
+Release manifest 记录完整包的逐文件摘要、aggregate digest、previous release 和
+内容寻址快照。版本、评测和运行记录都绑定 aggregate digest；脚本、模板或参考资料变化
+会产生新包摘要，不能沿用旧版本。状态写入 `.krelcode/skills/releases.jsonl`，包快照位于
+`.krelcode/skills/packages/<digest>/`。回滚会恢复整个目录，并删除目标版本中不存在的
+新增文件；旧版仅含 `SKILL.md` 的 release 仍可兼容回滚。
 
-## 14. 排障
+## 14. Task Capability Lock
+
+每个 Agent turn 在第一轮模型调用前生成一个 `TaskCapabilityLock`，并原样复用于该 turn
+的所有模型调用。Lock 记录：
+
+- Runtime Release ID/hash、Prompt Release ID/hash、Provider、Model 和 Policy Version；
+- 本轮过滤后的 Tool Catalog 及每个 Tool 的 Schema/实现 digest；
+- Skill package digest、MCP Server 定义 digest 与实际 Endpoint；
+- Agent Definition 和策略身份。
+
+Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。因此同一任务内资源
+变化不会静默替换已装配能力；变化会在下一次 turn 或其他明确任务阶段边界形成新的 Lock。
+
+`CapabilityRegistry.search()` 在相关性排序和分页前先执行治理过滤：
+
+- 按 tenant、organization、project、user、session、task scope 过滤；
+- 默认排除 reviewing、offline、revoked、unavailable、disabled 和 deprecated；
+- 可用 `CapabilitySearchContext.visible_capability_ids` 接收上层 Policy Engine 的可见集合；
+- `snapshot()` 仍保留管理侧完整目录，过滤只作用于面向选择的搜索。
+
+## 15. 排障
 
 | 现象 | 检查 |
 |------|------|

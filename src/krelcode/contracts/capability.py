@@ -24,6 +24,52 @@ class CapabilityHealth(str, Enum):
     UNKNOWN = "unknown"
 
 
+class CapabilityLifecycle(str, Enum):
+    ACTIVE = "active"
+    REVIEWING = "reviewing"
+    DEPRECATED = "deprecated"
+    OFFLINE = "offline"
+    REVOKED = "revoked"
+
+
+@dataclass(frozen=True)
+class CapabilitySearchContext:
+    """Governance inputs applied before relevance ranking and pagination."""
+
+    principal_id: str = ""
+    tenant_id: str = ""
+    organization_id: str = ""
+    project_id: str = ""
+    session_id: str = ""
+    task_id: str = ""
+    allowed_kinds: tuple[CapabilityKind | str, ...] = ()
+    visible_capability_ids: tuple[str, ...] = ()
+    allow_degraded: bool = False
+    allow_deprecated: bool = False
+
+    def __post_init__(self) -> None:
+        for name in (
+            "principal_id", "tenant_id", "organization_id", "project_id",
+            "session_id", "task_id",
+        ):
+            object.__setattr__(
+                self, name, str(getattr(self, name) or "").strip())
+        object.__setattr__(
+            self,
+            "allowed_kinds",
+            tuple(CapabilityKind(item) for item in self.allowed_kinds),
+        )
+        object.__setattr__(
+            self,
+            "visible_capability_ids",
+            tuple(dict.fromkeys(
+                str(item).strip()
+                for item in self.visible_capability_ids
+                if str(item).strip()
+            )),
+        )
+
+
 @dataclass(frozen=True)
 class CapabilityDescriptor:
     """Metadata needed to select, audit and explain one capability."""
@@ -40,6 +86,9 @@ class CapabilityDescriptor:
     auth_mode: str = ""
     dependencies: tuple[str, ...] = ()
     provenance: str = ""
+    content_digest: str = ""
+    lifecycle: CapabilityLifecycle | str = CapabilityLifecycle.ACTIVE
+    scope_id: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -70,6 +119,12 @@ class CapabilityDescriptor:
         object.__setattr__(
             self, "provenance", str(self.provenance or "").strip())
         object.__setattr__(
+            self, "content_digest", str(self.content_digest or "").strip())
+        object.__setattr__(
+            self, "lifecycle", CapabilityLifecycle(self.lifecycle))
+        object.__setattr__(
+            self, "scope_id", str(self.scope_id or "").strip())
+        object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
     @property
@@ -90,6 +145,9 @@ class CapabilityDescriptor:
             "auth_mode": self.auth_mode,
             "dependencies": list(self.dependencies),
             "provenance": self.provenance,
+            "content_digest": self.content_digest,
+            "lifecycle": CapabilityLifecycle(self.lifecycle).value,
+            "scope_id": self.scope_id,
             "metadata": dict(self.metadata),
         }
 
@@ -109,6 +167,7 @@ class CapabilityRegistryPort(Protocol):
         query: str,
         *,
         kind: CapabilityKind | str | None = None,
+        context: CapabilitySearchContext | None = None,
         limit: int = 20,
     ) -> tuple[CapabilityDescriptor, ...]: ...
 
@@ -136,7 +195,9 @@ __all__ = [
     "CapabilityDescriptor",
     "CapabilityHealth",
     "CapabilityKind",
+    "CapabilityLifecycle",
     "CapabilityRegistryPort",
+    "CapabilitySearchContext",
     "capability_sort_key",
     "dedupe_capabilities",
 ]

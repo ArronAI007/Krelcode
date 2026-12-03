@@ -217,8 +217,13 @@ def evaluate_skill_selection(
 
 
 def skill_manifest_hash(skill: Skill) -> str:
+    package_digest = (
+        str(skill.asset.content_digest or "")
+        if skill.asset is not None else ""
+    )
     payload = json.dumps({
         "name": skill.name,
+        "package_digest": package_digest,
         "description": skill.description,
         "version": skill.version,
         "owner": skill.owner,

@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
+import shutil
 import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 from typing import List, Mapping, Optional
 
+from ..core.secret_guard import classify_secret_path
 from ..core.redact import SecretRedactor
 from .models import Skill, SkillError
+from .package import (
+    SkillPackageManifest,
+    build_skill_package_manifest,
+)
 
 SKILL_RELEASE_VERSION = 1
 
@@ -37,12 +43,27 @@ class SkillReleaseManifest:
     digest: str
     created_at: float
     skill_markdown: str
+    package_snapshot_id: str = ""
+    package_files: tuple[Mapping[str, object], ...] = ()
     previous_release_id: str = ""
     status: SkillReleaseStatus | str = SkillReleaseStatus.PUBLISHED
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", _release_status(self.status))
+        object.__setattr__(
+            self,
+            "package_files",
+            tuple(
+                MappingProxyType(dict(item))
+                for item in self.package_files
+            ),
+        )
+        object.__setattr__(
+            self,
+            "metadata",
+            MappingProxyType(dict(self.metadata)),
+        )
 
     def as_dict(self, *, include_body: bool = True) -> dict[str, object]:
         record: dict[str, object] = {
@@ -55,6 +76,9 @@ class SkillReleaseManifest:
             "scope": self.scope,
             "digest": self.digest,
             "created_at": self.created_at,
+            "package_snapshot_id": self.package_snapshot_id,
+            "package_files": [
+                dict(item) for item in self.package_files],
             "previous_release_id": self.previous_release_id,
             "status": SkillReleaseStatus(self.status).value,
             "metadata": dict(self.metadata),
@@ -70,6 +94,7 @@ class SkillReleaseManifest:
         if int(str(raw.get("schema_version") or 0)) != SKILL_RELEASE_VERSION:
             raise ValueError("Skill release schema 不兼容")
         metadata_raw = raw.get("metadata")
+        package_files_raw = raw.get("package_files")
         return cls(
             release_id=str(raw.get("release_id") or ""),
             name=str(raw.get("name") or ""),
@@ -79,6 +104,16 @@ class SkillReleaseManifest:
             digest=str(raw.get("digest") or ""),
             created_at=float(str(raw.get("created_at") or 0.0)),
             skill_markdown=str(raw.get("skill_markdown") or ""),
+            package_snapshot_id=str(
+                raw.get("package_snapshot_id") or ""),
+            package_files=tuple(
+                dict(item)
+                for item in (
+                    package_files_raw
+                    if isinstance(package_files_raw, list) else ()
+                )
+                if isinstance(item, Mapping)
+            ),
             previous_release_id=str(raw.get("previous_release_id") or ""),
             status=_release_status(raw.get("status")),
             metadata=(
@@ -89,7 +124,7 @@ class SkillReleaseManifest:
 
 
 class SkillReleaseStore:
-    """Append-only Skill release ledger with SKILL.md rollback."""
+    """Append-only Skill release ledger with complete package rollback."""
 
     def __init__(
         self,
@@ -105,6 +140,7 @@ class SkillReleaseStore:
             else self.workspace_root / ".krelcode" / "skills" / "releases.jsonl"
         )
         self.redactor = redactor
+        self.package_root = self.path.parent / "packages"
         self.last_error = ""
 
     def record(
@@ -116,7 +152,12 @@ class SkillReleaseStore:
         evidence: Optional[Mapping[str, object]] = None,
     ) -> SkillReleaseManifest:
         body = _read_skill_document(skill)
-        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        package = build_skill_package_manifest(
+            skill.directory,
+            skill.skill_file,
+        )
+        _reject_secret_package_files(skill, package)
+        snapshot_id = self._snapshot_package(skill, package)
         existing = self.list(skill.name)
         created_at = time.time()
         release = SkillReleaseManifest(
@@ -125,12 +166,15 @@ class SkillReleaseStore:
                 f"{uuid.uuid4().hex[:8]}"
             ),
             name=skill.name,
-            version=skill.version or digest[:12],
+            version=skill.version or package.digest[:12],
             source=skill.source,
             scope=_skill_scope(skill),
-            digest=digest,
+            digest=package.digest,
             created_at=created_at,
             skill_markdown=body,
+            package_snapshot_id=snapshot_id,
+            package_files=tuple(
+                item.to_dict() for item in package.files),
             previous_release_id=existing[0].release_id if existing else "",
             status=status,
             metadata={
@@ -146,6 +190,10 @@ class SkillReleaseStore:
                 "release_ready": skill.release_ready,
                 "release_actor": str(actor or ""),
                 "release_evidence": dict(evidence or {}),
+                "package_digest": package.digest,
+                "package_file_count": len(package.files),
+                "package_total_bytes": package.total_bytes,
+                "excluded_paths": list(package.excluded_paths),
             },
         )
         if not self._append(release):
@@ -197,16 +245,116 @@ class SkillReleaseStore:
                 None,
             )
         else:
-            current = hashlib.sha256(
-                _read_skill_document(skill).encode("utf-8")).hexdigest()
+            try:
+                current = build_skill_package_manifest(
+                    skill.directory,
+                    skill.skill_file,
+                ).digest
+            except OSError as exc:
+                raise SkillError(
+                    f"读取 Skill package 失败: {exc}") from exc
             if records[0].digest == current and len(records) > 1:
                 target = records[1]
             else:
                 target = records[0]
         if target is None:
             raise SkillError(f"找不到 Skill release: {release_id}")
-        _write_skill_document(skill, target.skill_markdown)
+        if target.package_snapshot_id:
+            self._restore_package(skill, target)
+        else:
+            _write_skill_document(skill, target.skill_markdown)
         return target
+
+    def _snapshot_package(
+        self,
+        skill: Skill,
+        package: SkillPackageManifest,
+    ) -> str:
+        target = self.package_root / package.digest
+        if target.is_dir():
+            try:
+                existing = build_skill_package_manifest(
+                    target,
+                    target / "SKILL.md",
+                )
+            except OSError as exc:
+                raise SkillError(
+                    f"Skill package snapshot 不可读: {exc}") from exc
+            if existing.digest != package.digest:
+                raise SkillError(
+                    "Skill package snapshot 摘要不匹配: "
+                    f"{package.digest}")
+            return package.digest
+        self.package_root.mkdir(parents=True, exist_ok=True)
+        temporary = self.package_root / (
+            f".{package.digest}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            for entry in package.files:
+                source = skill.directory / entry.path
+                destination = temporary / entry.path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+                try:
+                    os.chmod(destination, entry.mode)
+                except OSError:
+                    pass
+            try:
+                os.replace(temporary, target)
+            except OSError:
+                if not target.is_dir():
+                    raise
+        except OSError as exc:
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise SkillError(
+                f"无法保存 Skill package snapshot: {exc}") from exc
+        return package.digest
+
+    def _restore_package(
+        self,
+        skill: Skill,
+        release: SkillReleaseManifest,
+    ) -> None:
+        snapshot = self.package_root / release.package_snapshot_id
+        if not snapshot.is_dir():
+            raise SkillError(
+                f"Skill package snapshot 不存在: "
+                f"{release.package_snapshot_id}")
+        root = skill.directory.resolve()
+        parent = root.parent
+        temporary = parent / (
+            f".{root.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.restore")
+        backup = parent / (
+            f".{root.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.backup")
+        shutil.copytree(
+            snapshot,
+            temporary,
+            dirs_exist_ok=False,
+            copy_function=shutil.copy2,
+        )
+        moved_original = False
+        try:
+            os.replace(root, backup)
+            moved_original = True
+            os.replace(temporary, root)
+            for item in release.package_files:
+                path = root / str(item.get("path") or "")
+                mode = int(str(item.get("mode") or 0o600)) & 0o777
+                if path.is_file():
+                    os.chmod(path, mode)
+            restored = build_skill_package_manifest(
+                root,
+                root / "SKILL.md",
+            )
+            if restored.digest != release.digest:
+                raise SkillError("Skill package 回滚摘要不匹配")
+        except Exception:
+            if moved_original and root.exists():
+                shutil.rmtree(root, ignore_errors=True)
+            if moved_original and backup.exists():
+                os.replace(backup, root)
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
 
     def _append(self, release: SkillReleaseManifest) -> bool:
         try:
@@ -256,6 +404,19 @@ def _read_skill_document(skill: Skill) -> str:
         return skill.skill_file.read_text(encoding="utf-8")
     except OSError as exc:
         raise SkillError(f"读取 SKILL.md 失败: {exc}") from exc
+
+
+def _reject_secret_package_files(
+    skill: Skill,
+    package: SkillPackageManifest,
+) -> None:
+    for entry in package.files:
+        if classify_secret_path(
+            skill.directory / entry.path,
+            skill.directory,
+        ) is not None:
+            raise SkillError(
+                f"Skill package 包含敏感文件，拒绝发布: {entry.path}")
 
 
 def _write_skill_document(skill: Skill, content: str) -> None:
