@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from itertools import count
+from typing import TypedDict
 from typing import (
     TYPE_CHECKING,
     Callable,
@@ -155,6 +156,17 @@ def _attachment_diff() -> "ContextAttachmentDiff":
     return ContextAttachmentDiff(0, 0)
 
 
+class RunCorrelation(TypedDict):
+    """Correlation identity attached to a started run event."""
+
+    session_id: str
+    task_id: str
+    business_task_id: str
+    runtime_execution_id: str
+    parent_task_id: str
+    call_id: str
+
+
 @dataclass
 class TurnRuntimeState:
     """Per-turn execution state and the current model/tool history."""
@@ -197,15 +209,15 @@ class TurnRuntimeState:
     steering_queue: "SteeringQueue" = field(
         default_factory=lambda: _steering_queue())
 
-    def run_correlation(self, session_id: str) -> dict[str, str]:
-        return {
-            "session_id": str(session_id or ""),
-            "task_id": self.current_task_id,
-            "business_task_id": self.current_business_task_id,
-            "runtime_execution_id": self.current_runtime_execution_id,
-            "parent_task_id": self.current_parent_task_id,
-            "call_id": self.current_call_id,
-        }
+    def run_correlation(self, session_id: str) -> RunCorrelation:
+        return RunCorrelation(
+            session_id=str(session_id or ""),
+            task_id=self.current_task_id,
+            business_task_id=self.current_business_task_id,
+            runtime_execution_id=self.current_runtime_execution_id,
+            parent_task_id=self.current_parent_task_id,
+            call_id=self.current_call_id,
+        )
 
 
 @dataclass

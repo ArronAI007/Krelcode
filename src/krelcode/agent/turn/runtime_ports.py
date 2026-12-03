@@ -386,6 +386,7 @@ class ContextTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     previous_context_snapshot: Optional["ContextUsageSnapshot"]
     last_context_plan: Optional["ContextPlanSnapshot"]
     last_context_manifest: Optional["ContextManifest"]
+    task_capability_lock: object | None
     last_context_cache_ledger: Optional["ContextCacheLedger"]
     previous_context_cache_ledger: Optional["ContextCacheLedger"]
     cache_ledger_owner: str

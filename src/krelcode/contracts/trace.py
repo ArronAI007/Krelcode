@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, TypeVar
 
 from ..core.trace_ids import new_span_id, new_trace_seed
 
@@ -117,6 +117,9 @@ class TraceContext:
         )
 
 
+_TraceLinkT = TypeVar("_TraceLinkT", bound="TraceLink")
+
+
 @dataclass(frozen=True)
 class TraceLink:
     """A W3C trace link for resumed or otherwise related execution."""
@@ -166,7 +169,7 @@ class TraceLink:
         }
 
     @classmethod
-    def from_dict(cls, raw: Mapping[str, object]) -> "TraceLink":
+    def from_dict(cls: "type[_TraceLinkT]", raw: Mapping[str, object]) -> "_TraceLinkT":
         attributes = raw.get("attributes")
         return cls(
             trace_id=str(raw.get("trace_id") or ""),
