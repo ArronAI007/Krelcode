@@ -21,3 +21,7 @@ npm-debug.log*
 
 # mypy
 .mypy_cache/
+
+# 本机 speckit / agent 脚手架（工具产物，不入库）
+.agents/
+.specify/
