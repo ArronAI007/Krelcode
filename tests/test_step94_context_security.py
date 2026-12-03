@@ -16,41 +16,21 @@ from krelcode.agent.context import (
     ContextOptions,
     build_workspace_context_bundle,
 )
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_plan import ContextPlanSnapshot
-from krelcode.agent.context_source import (
-    CATEGORY_MEMORY,
-    CATEGORY_SYSTEM,
-    ContextLayer,
-    ContextRequest,
-    MemoryContextSource,
-    RuntimeHookContextSource,
-    TRUST_SYSTEM,
-    TRUST_UNTRUSTED,
-    default_context_sources,
-)
-from krelcode.agent.compression import ContextManager
-from krelcode.agent.fragments import (
-    PromptFragmentRegistry,
-    apply_prompt_snapshot,
-    base_fragment,
-    workspace_fragments,
-)
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.agent.context.context_source import CATEGORY_MEMORY, CATEGORY_SYSTEM, ContextLayer, ContextRequest, MemoryContextSource, RuntimeHookContextSource, TRUST_SYSTEM, TRUST_UNTRUSTED, default_context_sources
+from krelcode.agent.context.compression import ContextManager
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_fragments
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.rules import RuleLoader
-from krelcode.agent.working_context import WorkingContextStore
+from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.core.errors import LLMError
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.context_checkpoint import (
-    ContextCheckpointStore,
-    collect_tracked_files,
-    hash_tracked_files,
-    restore_context_checkpoint,
-)
+from krelcode.agent.context.context_checkpoint import ContextCheckpointStore, collect_tracked_files, hash_tracked_files, restore_context_checkpoint
 from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.glob import GlobTool
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.registry import ToolRegistry
@@ -132,7 +112,7 @@ def test_context_engine_defaults_to_v3_with_one_release_legacy_fallback():
 
 
 def test_build_loop_wires_configured_v3_and_legacy_engines(tmp_path):
-    from krelcode.app import build_loop, build_parser
+    from krelcode.bootstrap.composition import build_loop, build_parser
 
     args = build_parser().parse_args([
         "--mock", "--workspace", str(tmp_path), "--no-compress",

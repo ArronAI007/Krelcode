@@ -10,9 +10,9 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.usage import UsageTracker
-from krelcode.app import build_model_switcher, build_parser
+from krelcode.bootstrap.composition import build_model_switcher, build_parser
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
@@ -23,7 +23,8 @@ from krelcode.llm.registry import (
 )
 from krelcode.llm.retry import RetryingProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 CTX = ToolContext(workspace_root=Path("."))

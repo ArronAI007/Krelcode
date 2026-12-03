@@ -11,15 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context_cache_ledger import ContextCacheLedger
-from krelcode.agent.context_plan import ContextPlanSnapshot, history_digest
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_plan import (
-    PromptFragmentSnapshot,
-    PromptMemoryHitSnapshot,
-    PromptPlanSnapshot,
-)
-from krelcode.agent.query import QueryEvent
+from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
+from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_plan import PromptFragmentSnapshot, PromptMemoryHitSnapshot, PromptPlanSnapshot
+from krelcode.agent.turn.query import QueryEvent
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import ContextAssembled
 from krelcode.core.messages import Message
@@ -32,19 +28,15 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_context
+from krelcode.session.commands.handlers.context_ops import handle_context
 from krelcode.session.commands.types import CommandRequest
-from krelcode.session.context_checkpoint import (
-    ContextCheckpointStore,
-    hash_tracked_files,
-    restore_context_checkpoint,
-)
+from krelcode.agent.context.context_checkpoint import ContextCheckpointStore, hash_tracked_files, restore_context_checkpoint
 from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
 from krelcode.session.state import SessionViewState
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.sidechain import read_sidechain
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.tui.panels import build_panels
 

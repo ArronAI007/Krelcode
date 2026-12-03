@@ -7,13 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.app import default_tools
+from krelcode.bootstrap.composition import default_tools
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.tools import SpawnAgentTool, WaitAgentTool
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git 不可用")
 

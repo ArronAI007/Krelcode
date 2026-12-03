@@ -43,7 +43,8 @@ from krelcode.runtime.execution.task_state_store import (
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.stream_json_parse import parse_input_line
 from krelcode.storage import LocalArtifactStore
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

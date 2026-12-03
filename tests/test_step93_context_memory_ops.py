@@ -9,14 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.context_plan import ContextPlanSnapshot
-from krelcode.agent.context_source import (
-    ContextAssembly,
-    ContextLayer,
-    ContextTokenContribution,
-)
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
+from krelcode.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.agent.context.context_source import ContextAssembly, ContextLayer, ContextTokenContribution
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextDropped, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message
@@ -31,10 +27,10 @@ from krelcode.session.stream_json import (
     StreamJsonMetadata,
 )
 from krelcode.session.stream_json_runner import run_stream_json_session
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.redact import SecretRedactor
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 
@@ -511,7 +507,7 @@ def test_repl_panel_redraws_do_not_rescan_memory(tmp_path, monkeypatch):
 
 
 def test_real_request_emits_memory_loaded_ids_without_memory_text(tmp_path):
-    from krelcode.agent.fragments import PromptFragmentRegistry, base_fragment
+    from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
 
     loop = make_loop(tmp_path)
     entry = loop.memory_store.add("项目测试命令是 pytest -q")

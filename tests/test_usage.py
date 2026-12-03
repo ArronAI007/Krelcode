@@ -3,13 +3,13 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.events import EventBus, LLMResponseReceived, RunStarted
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

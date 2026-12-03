@@ -128,7 +128,7 @@ def test_initialize_declares_client_capabilities():
 # -- app 侧 sampler/roots 构造 -----------------------------------------------------------
 
 def test_build_mcp_sampler_uses_shared_llm():
-    from krelcode.app import build_mcp_sampler
+    from krelcode.bootstrap.composition import build_mcp_sampler
     from krelcode.llm.providers.mock import MockProvider
 
     provider = MockProvider(scripted=["采样结果"])
@@ -145,7 +145,7 @@ def test_build_mcp_sampler_uses_shared_llm():
 
 
 def test_build_mcp_sampler_without_system_prompt():
-    from krelcode.app import build_mcp_sampler
+    from krelcode.bootstrap.composition import build_mcp_sampler
     from krelcode.llm.providers.mock import MockProvider
 
     provider = MockProvider(scripted=["ok"])
@@ -155,6 +155,6 @@ def test_build_mcp_sampler_without_system_prompt():
 
 
 def test_build_mcp_roots(tmp_path):
-    from krelcode.app import build_mcp_roots
+    from krelcode.bootstrap.composition import build_mcp_roots
     roots = build_mcp_roots(tmp_path)
     assert roots == [{"uri": tmp_path.as_uri(), "name": tmp_path.name}]

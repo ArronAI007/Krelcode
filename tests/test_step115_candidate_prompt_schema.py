@@ -7,23 +7,11 @@ import json
 
 import pytest
 
-from krelcode.agent.fragments import (
-    LAYER_L1_BASE_AGENT,
-    LAYER_L6_CATALOG,
-    STABILITY_SESSION,
-    STABILITY_STATIC,
-    PromptFragmentRegistry,
-    base_fragments,
-)
-from krelcode.agent.prompt_candidate import (
-    PROMPT_CANDIDATE_SCHEMA,
-    PromptCandidate,
-    PromptCandidateError,
-    PromptCandidateRisk,
-)
-from krelcode.agent.prompt_lab import PromptLabService
-from krelcode.tools.base import ToolContext
-from krelcode.agent.prompt_lab_tool import PromptLabTool
+from krelcode.agent.prompt.fragments import LAYER_L1_BASE_AGENT, LAYER_L6_CATALOG, STABILITY_SESSION, STABILITY_STATIC, PromptFragmentRegistry, base_fragments
+from krelcode.agent.prompt.prompt_candidate import PROMPT_CANDIDATE_SCHEMA, PromptCandidate, PromptCandidateError, PromptCandidateRisk
+from krelcode.agent.prompt.prompt_lab import PromptLabService
+from krelcode.safety.tool_context import ToolContext
+from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
 from krelcode.tools.prompt import ToolPromptSpec
 from krelcode.tools.schema import validate_tool_arguments
 

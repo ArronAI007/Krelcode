@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.prompt_surface_contract import PromptSurfaceExecutor
+from krelcode.agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from krelcode.mcp.client import MCPClient, MCPError, MCPServerConfig
 from krelcode.mcp.supervisor import MCPSupervisor
 from krelcode.mcp.tools import discover_tools
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"

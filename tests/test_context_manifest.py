@@ -13,7 +13,7 @@ from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.registry import ToolRegistry
 

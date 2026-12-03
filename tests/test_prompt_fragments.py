@@ -10,35 +10,23 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.compression import ContextManager, SUMMARY_PREFIX
-from krelcode.agent.attachments import ContextAttachmentKind, attachment_id
+from krelcode.agent.context.compression import ContextManager, SUMMARY_PREFIX
+from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
 from krelcode.agent.context import ContextSection, WorkspaceContext
-from krelcode.agent.fragments import (
-    GROUP_RUNTIME,
-    GROUP_SYSTEM,
-    GROUP_WORKSPACE,
-    PromptFragment,
-    PromptFragmentRegistry,
-    apply_prompt_snapshot,
-    base_fragment,
-    workspace_fragments,
-)
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.tokens import estimate_history_tokens
-from krelcode.app import build_loop, build_parser
+from krelcode.agent.prompt.fragments import GROUP_RUNTIME, GROUP_SYSTEM, GROUP_WORKSPACE, PromptFragment, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_fragments
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.core.tokens import estimate_history_tokens
+from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.anthropic import AnthropicProvider
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import (
-    handle_compact,
-    handle_context,
-)
+from krelcode.session.commands.handlers.context_ops import handle_compact, handle_context
 from krelcode.session.commands.types import CommandRequest
 from krelcode.skills import SkillManager
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

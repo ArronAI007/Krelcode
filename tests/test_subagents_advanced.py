@@ -12,7 +12,8 @@ from krelcode.llm.base import ProviderCapabilities, StreamFinished
 from krelcode.core.messages import sanitize_history
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.tools import SendToAgentTool, WaitAgentTool
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 
 CTX = ToolContext(workspace_root=Path("."))
 

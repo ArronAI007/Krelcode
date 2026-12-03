@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.attachments import ContextAttachmentKind, attachment_id
+from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
 from krelcode.agent.context import (
     TREE_MAX_ENTRIES, build_workspace_context, git_snapshot, read_agents_md,
     render_tree,
@@ -234,11 +234,11 @@ def test_context_budget_accounts_for_section_separators(ws, tmp_path):
 
 
 def test_runtime_hook_context_is_injected_without_polluting_history(tmp_path):
-    from krelcode.agent.loop import AgentLoop
+    from krelcode.agent.turn.loop import AgentLoop
     from krelcode.agent.prompts import build_system_prompt
     from krelcode.llm.providers.mock import MockProvider
     from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.tools.base import ToolContext
+    from krelcode.safety.tool_context import ToolContext
     from krelcode.tools.registry import ToolRegistry
 
     provider = MockProvider(scripted=["ok"])
@@ -258,7 +258,7 @@ def test_runtime_hook_context_is_injected_without_polluting_history(tmp_path):
 
 
 def test_build_loop_applies_context_config_and_retains_bundle(tmp_path):
-    from krelcode.app import build_loop, build_parser
+    from krelcode.bootstrap.composition import build_loop, build_parser
 
     (tmp_path / "visible.py").write_text("print(1)", encoding="utf-8")
     args = build_parser().parse_args(

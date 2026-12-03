@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.check_syntax import CheckSyntaxTool
 from krelcode.tools.builtin.find_refs import FindRefsTool
 

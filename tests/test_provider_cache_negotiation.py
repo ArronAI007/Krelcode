@@ -6,7 +6,7 @@ import json
 import pytest
 
 from fakes import FakeTransport, sse
-from krelcode.agent.context_usage import build_context_usage_snapshot
+from krelcode.agent.context.context_usage import build_context_usage_snapshot
 from krelcode.core.errors import ConfigError
 from krelcode.core.messages import Message
 from krelcode.llm.cache import (

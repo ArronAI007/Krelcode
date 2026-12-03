@@ -10,14 +10,8 @@ from krelcode.core.events import ApprovalRequested, EventBus
 from krelcode.core.messages import ToolCall
 from krelcode.safety.policy import ALLOW, AllowAllPolicy, SandboxPolicy
 from krelcode.safety.rules import AllowRules, RuleDecision, command_program
-from krelcode.tools.base import (
-    PermissionMode,
-    RunMode,
-    RuntimeSnapshot,
-    ToolContext,
-    ToolDescriptor,
-    ToolSource,
-)
+from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolDescriptor, ToolSource
+from krelcode.safety.tool_context import ToolContext
 
 
 @pytest.fixture

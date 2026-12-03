@@ -6,8 +6,8 @@ import asyncio
 import time
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.turn.wait_executor import WaitRecordExecutor
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
@@ -27,7 +27,7 @@ from krelcode.runtime.execution.external_state import (
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.storage.wait_store import LocalWaitRecordStore
 from krelcode.storage.wake_store import LocalWakeInbox
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

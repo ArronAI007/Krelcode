@@ -8,27 +8,13 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.agent.compact_summary import COMPACT_SUMMARY_JSON_SCHEMA
-from krelcode.agent.compression import ContextManager
-from krelcode.agent.prompt_surface import (
-    PromptSurfaceRegistry,
-    PromptSurfaceSnapshot,
-)
-from krelcode.agent.prompt_surface_catalog import (
-    auxiliary_prompt_surfaces,
-    mcp_prompt_surfaces,
-)
+from krelcode.agent.context.compact_summary import COMPACT_SUMMARY_JSON_SCHEMA
+from krelcode.agent.context.compression import ContextManager
+from krelcode.agent.prompt.prompt_surface import PromptSurfaceRegistry, PromptSurfaceSnapshot
+from krelcode.agent.prompt.prompt_surface_catalog import auxiliary_prompt_surfaces, mcp_prompt_surfaces
 from krelcode.review import review_prompt_surface
 from krelcode.security_review.surfaces import security_review_prompt_surface
-from krelcode.agent.prompt_surface_contract import (
-    COMPACT_SURFACE_CONTRACT,
-    MCP_PROMPT_SURFACE_CONTRACT,
-    OUTPUT_MODE_TEXT,
-    PromptSurfaceContract,
-    PromptSurfaceExecutor,
-    PromptSurfaceSchemaError,
-    validate_prompt_surface_schema,
-)
+from krelcode.agent.prompt.prompt_surface_contract import COMPACT_SURFACE_CONTRACT, MCP_PROMPT_SURFACE_CONTRACT, OUTPUT_MODE_TEXT, PromptSurfaceContract, PromptSurfaceExecutor, PromptSurfaceSchemaError, validate_prompt_surface_schema
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 from krelcode.hooks import HookRunner, HookSpec

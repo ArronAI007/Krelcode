@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.app import build_loop, build_parser
+from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.plugins import (
     DependencyNode,
     PluginDependency,

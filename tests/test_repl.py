@@ -10,15 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.errors import LLMError
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.session.checkpoint import CheckpointManager
-from krelcode.session.codec import history_to_dicts
-from krelcode.tools.base import ToolContext
+from krelcode.core.codec import history_to_dicts
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.time_tool import GetTimeTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.approval import ApprovalBroker
@@ -279,7 +279,7 @@ def test_undo_command_restores_file(tmp_path, capsys):
 
 def test_context_stats_and_refresh(tmp_path, capsys):
     from types import SimpleNamespace
-    from krelcode.agent.attachments import ContextAttachmentKind, attachment_id
+    from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
 
     (tmp_path / "proj.py").write_text("x = 1", encoding="utf-8")
     loop = make_loop(tmp_path, scripted=["r1"])
@@ -344,7 +344,7 @@ class EchoTool:
     parameters = {"type": "object", "properties": {"m": {"type": "string"}}}
 
     async def execute(self, args, ctx):
-        from krelcode.tools.base import ToolResult
+        from krelcode.contracts.tool import ToolResult
         return ToolResult(content=f"echo: {args.get('m')}")
 
 
@@ -565,7 +565,7 @@ class ApprovalRequiredTool:
     parameters = {"type": "object", "properties": {}}
 
     async def execute(self, args, ctx):
-        from krelcode.tools.base import ToolResult
+        from krelcode.contracts.tool import ToolResult
         return ToolResult(content="approved-tool-ran")
 
 

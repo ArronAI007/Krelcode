@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.contracts.tool import ToolContext
 from krelcode.core.events import EventBus
 from krelcode.llm.providers.mock import MockProvider

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.events import (
     EventBus, HookTriggered, PermissionDenied, RunFinished, RunStarted,
     ToolCallCompleted, ToolCallStarted,
@@ -14,11 +14,12 @@ from krelcode.core.events import (
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.codec import history_from_dicts, history_to_dicts
+from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.session.recorder import (
     SessionRecorder, latest_session, load_history, new_session_path,
 )
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.routing import HarnessRoutingTracker
 from krelcode.contracts.gateway_routing_policy import (
     ModelRouteTier,
@@ -37,7 +37,7 @@ from krelcode.runtime.execution.task_state_store import (
     state_to_mapping,
 )
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

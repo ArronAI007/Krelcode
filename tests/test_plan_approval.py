@@ -3,9 +3,9 @@
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.tool_pool import TurnToolPool
-from krelcode.app import default_tools
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.bootstrap.composition import default_tools
 from krelcode.core.events import PlanUpdated
 from krelcode.safety.runtime import (
     PlanApprovalCoordinator,
@@ -14,11 +14,8 @@ from krelcode.safety.runtime import (
 )
 from krelcode.session.repl_session import ReplSessionRunner
 from krelcode.session.state import SessionViewState
-from krelcode.tools.base import (
-    PermissionMode,
-    RuntimeSnapshot,
-    ToolContext,
-)
+from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl import format_plan_lines, handle_plan_command
 

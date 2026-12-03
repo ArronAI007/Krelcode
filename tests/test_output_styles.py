@@ -3,15 +3,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.fragments import (
-    LAYER_L4_AGENT_STYLE,
-    STABILITY_SESSION,
-    TRUST_MANAGED,
-    TRUST_PROJECT,
-    PromptFragmentRegistry,
-    base_fragment,
-)
-from krelcode.app import build_parser
+from krelcode.agent.prompt.fragments import LAYER_L4_AGENT_STYLE, STABILITY_SESSION, TRUST_MANAGED, TRUST_PROJECT, PromptFragmentRegistry, base_fragment
+from krelcode.bootstrap.composition import build_parser
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.output_styles import (
@@ -23,11 +16,11 @@ from krelcode.output_styles import (
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_output_style
+from krelcode.session.commands.handlers.configuration_ops import handle_output_style
 from krelcode.session.commands.types import CommandRequest
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 
 
 def write_style(path: Path, name: str, body: str, description: str = "") -> None:

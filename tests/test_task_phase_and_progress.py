@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.runtime import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
@@ -21,7 +21,7 @@ from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.runtime.execution.task_phase import TaskPhaseHandlerRegistry
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
 

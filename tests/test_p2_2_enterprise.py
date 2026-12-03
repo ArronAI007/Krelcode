@@ -14,13 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from krelcode.agent.usage import UsageTracker
-from krelcode.app import (
-    build_model_switcher,
-    build_parser,
-    build_policy,
-    build_subagent_llm_resolver,
-    resolve_permission_mode,
-)
+from krelcode.bootstrap.composition import build_model_switcher, build_parser, build_policy, build_subagent_llm_resolver, resolve_permission_mode
 from krelcode.config import load_config_layers, load_managed_config
 from krelcode.core.events import EventBus, RunStarted
 from krelcode.core.context_events import MemoryGovernanceChanged
@@ -46,7 +40,8 @@ from krelcode.enterprise.policy import (
     load_enterprise_policy,
 )
 from krelcode.safety.policy import SandboxPolicy
-from krelcode.tools.base import PermissionMode, RuntimeSnapshot, ToolContext
+from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot
+from krelcode.safety.tool_context import ToolContext
 
 
 def _policy(**overrides):

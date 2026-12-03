@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.app import build_daemon_agent_runtime
+from krelcode.bootstrap.composition import build_daemon_agent_runtime
 from krelcode.daemon.client import (
     DaemonClient,
     DaemonJobManager,
@@ -44,7 +44,7 @@ from krelcode.contracts.delegation import DelegationParentContext
 from krelcode.entrypoints.main import build_parser
 from krelcode.jobs import ShellJobStatus
 from krelcode.subagent.tools import WaitAgentTool
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 
 
 def force_file_transport(monkeypatch):

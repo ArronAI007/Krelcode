@@ -4,23 +4,11 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.cyber_risk import (
-    CYBER_RISK_FRAGMENT_ID,
-    CYBER_RISK_PROMPT,
-    MAX_CYBER_RISK_PROMPT_CHARS,
-    cyber_risk_fragment,
-    prepend_cyber_risk_prompt,
-)
-from krelcode.agent.fragments import (
-    LAYER_L0_MANAGED_POLICY,
-    STABILITY_STATIC,
-    TRUST_MANAGED,
-    PromptFragmentRegistry,
-    base_fragment,
-)
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.prompt.cyber_risk import CYBER_RISK_FRAGMENT_ID, CYBER_RISK_PROMPT, MAX_CYBER_RISK_PROMPT_CHARS, cyber_risk_fragment, prepend_cyber_risk_prompt
+from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, STABILITY_STATIC, TRUST_MANAGED, PromptFragmentRegistry, base_fragment
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.core.messages import Message
 from krelcode.subagent.instructions import build_subagent_instructions
 
@@ -119,7 +107,7 @@ def test_legacy_string_prompt_paths_prepend_cyber_risk_idempotently():
 
 
 def test_primary_agent_and_review_surfaces_install_cyber_risk(tmp_path):
-    from krelcode.app import build_loop, build_parser
+    from krelcode.bootstrap.composition import build_loop, build_parser
     from krelcode.review import REVIEW_SYSTEM_PROMPT
 
     args = build_parser().parse_args([

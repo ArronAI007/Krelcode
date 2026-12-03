@@ -29,7 +29,7 @@ from krelcode.session.media_memory_tool import MediaMemoryIngestTool
 from krelcode.session.memory import MemoryStore
 from krelcode.session.memory_tool import MemorySearchTool
 from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 PNG_1X1 = base64.b64decode(

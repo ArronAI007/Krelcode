@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from krelcode.agent.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 from krelcode.llm.providers.mock import MockProvider
@@ -20,7 +20,7 @@ from krelcode.session.memory import (
     parse_memory_note,
     sync_memory_fragment,
 )
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

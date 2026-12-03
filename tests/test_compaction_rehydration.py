@@ -21,7 +21,7 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.compact_checkpoint import CompactCheckpointStore
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

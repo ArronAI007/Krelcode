@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.turn.runtime_adapter import as_turn_control
 from krelcode.contracts.credentials import CredentialUseRequest

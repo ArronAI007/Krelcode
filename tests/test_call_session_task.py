@@ -13,7 +13,7 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.manager import inspect_session
 from krelcode.session.recorder import SessionRecorder
 from krelcode.storage.event_log import LocalEventLog
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

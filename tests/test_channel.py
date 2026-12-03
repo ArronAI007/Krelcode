@@ -39,8 +39,8 @@ from krelcode.contracts.channel import (
     ChannelThreadRef,
 )
 from krelcode.contracts.runtime import RuntimeIdentity
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.core.events import (
@@ -67,7 +67,7 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.observability import ObservabilitySink
 from krelcode.observability.models import RunManifest
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.webui.store import DashboardStore
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.web.http import (
     RawHttpResponse,
     SafeHttpClient,

@@ -5,30 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 
-from krelcode.agent.fragments import (
-    GROUP_SYSTEM,
-    LAYER_L0_MANAGED_POLICY,
-    LAYER_L5_MODE_CONTRACT,
-    LAYER_L6_CATALOG,
-    STABILITY_SESSION,
-    TRUST_MANAGED,
-    PromptFragment,
-    PromptFragmentRegistry,
-    base_fragments,
-)
-from krelcode.agent.prompt_candidate import PromptCandidate
-from krelcode.agent.prompt_isolation import (
-    CACHE_STABILITY_CHECK,
-    CURRENT_FAILURE_CHECK,
-    EVIDENCE_INJECTION_CHECK,
-    INSTRUCTION_PRECEDENCE_CHECK,
-    PERMISSION_SANDBOX_CHECK,
-    STABLE_REGRESSION_CHECK,
-    PromptCandidateIsolator,
-)
-from krelcode.agent.prompt_lab import PromptLabService
-from krelcode.tools.base import PermissionMode, RuntimeSnapshot, ToolContext
-from krelcode.agent.prompt_lab_tool import PromptLabTool
+from krelcode.agent.prompt.fragments import GROUP_SYSTEM, LAYER_L0_MANAGED_POLICY, LAYER_L5_MODE_CONTRACT, LAYER_L6_CATALOG, STABILITY_SESSION, TRUST_MANAGED, PromptFragment, PromptFragmentRegistry, base_fragments
+from krelcode.agent.prompt.prompt_candidate import PromptCandidate
+from krelcode.agent.prompt.prompt_isolation import CACHE_STABILITY_CHECK, CURRENT_FAILURE_CHECK, EVIDENCE_INJECTION_CHECK, INSTRUCTION_PRECEDENCE_CHECK, PERMISSION_SANDBOX_CHECK, STABLE_REGRESSION_CHECK, PromptCandidateIsolator
+from krelcode.agent.prompt.prompt_lab import PromptLabService
+from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot
+from krelcode.safety.tool_context import ToolContext
+from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
 
 
 _CHECK_IDS = (

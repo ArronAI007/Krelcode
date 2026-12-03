@@ -6,33 +6,18 @@ import asyncio
 
 import pytest
 
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.fragments import (
-    LAYER_L9_WORKING,
-    STABILITY_TURN,
-    TRUST_MANAGED,
-    PromptFragmentRegistry,
-    base_fragments,
-)
-from krelcode.agent.intent import infer_turn_intent
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.prompt.fragments import LAYER_L9_WORKING, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragments
+from krelcode.agent.turn.intent import infer_turn_intent
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompts import build_system_prompt
-from krelcode.agent.workflows import (
-    CONFIDENCE_HIGH,
-    CONFIDENCE_LOW,
-    CONFIDENCE_MEDIUM,
-    DEFAULT_TASK_WORKFLOW_CATALOG,
-    TaskType,
-    TaskWorkflowCatalog,
-    TaskWorkflowDefinition,
-    select_task_workflow,
-)
+from krelcode.agent.turn.workflows import CONFIDENCE_HIGH, CONFIDENCE_LOW, CONFIDENCE_MEDIUM, DEFAULT_TASK_WORKFLOW_CATALOG, TaskType, TaskWorkflowCatalog, TaskWorkflowDefinition, select_task_workflow
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.registry import ToolRegistry
 

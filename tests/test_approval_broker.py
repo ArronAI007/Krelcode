@@ -7,7 +7,7 @@ import pytest
 
 from krelcode.core.messages import ToolCall
 from krelcode.safety.policy import SandboxPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.ui.approval import ALWAYS, NO, YES, ApprovalBroker
 
 

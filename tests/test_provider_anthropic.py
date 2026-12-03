@@ -360,7 +360,7 @@ def test_thinking_budget_via_config_registry(monkeypatch):
 
 
 def test_session_codec_roundtrips_provider_meta():
-    from krelcode.session.codec import history_from_dicts, history_to_dicts
+    from krelcode.core.codec import history_from_dicts, history_to_dicts
     msg = Message.assistant("结论", tool_calls=[ToolCall("t1", "get_time", {})])
     msg.provider_meta = {"anthropic_thinking": [
         {"type": "thinking", "thinking": "嗯…", "signature": "s1"}]}

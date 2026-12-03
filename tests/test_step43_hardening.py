@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.compression import DEFAULT_MAX_TOKENS
-from krelcode.agent.loop import AgentLoop
-from krelcode.app import build_loop, build_model_switcher, build_parser
+from krelcode.agent.context.compression import DEFAULT_MAX_TOKENS
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.bootstrap.composition import build_loop, build_model_switcher, build_parser
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message
@@ -15,7 +15,7 @@ from krelcode.llm.base import ProviderCapabilities, StreamFinished
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.subagent.manager import SubagentManager
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 
 
 class EchoProvider:

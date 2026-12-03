@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.events import (
     EventBus,
@@ -33,14 +33,14 @@ from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.safety.sandbox import SandboxedCommand
 from krelcode.session.commands import CommandRequest, builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_jobs
+from krelcode.session.commands.handlers.command_ops import handle_jobs
 from krelcode.session.recorder import SessionRecorder
 from krelcode.session.stream_json import (
     StreamJsonEncoder,
     StreamJsonMetadata,
 )
 from krelcode.session.stream_json_runner import run_stream_json_session
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.job_tools import (
     JobKillTool,
     JobListTool,

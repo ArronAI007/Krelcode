@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.app import build_model_switcher, build_parser
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.bootstrap.composition import build_model_switcher, build_parser
 from krelcode.agent.usage import UsageTracker
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.llm.retry import RetryingProvider
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.safety.rules import AllowRules
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl import run_repl
 
@@ -35,7 +35,7 @@ def drive(loop, lines, **kw):
 
 
 def make_loop(tmp_path, policy=None):
-    from krelcode.agent.compression import ContextManager
+    from krelcode.agent.context.compression import ContextManager
     llm = MockProvider(fallback="ok")
     return AgentLoop(
         llm=llm,
@@ -166,7 +166,7 @@ def test_model_switch_explicit_budget_not_overridden(tmp_path, monkeypatch):
         policy=AllowAllPolicy(), system_prompt="SYS",
     )
     # 手动挂一个 context_manager 模拟 build_loop 行为
-    from krelcode.agent.compression import ContextManager
+    from krelcode.agent.context.compression import ContextManager
     loop.context_manager = ContextManager(loop.llm, max_tokens=777)
     switch = build_model_switcher(args, {}, loop, UsageTracker())
     msg = switch("openai/gpt-4o-mini")

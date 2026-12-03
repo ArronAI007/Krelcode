@@ -14,7 +14,7 @@ from krelcode.lsp.tools import (
     LSPHoverTool,
     LSPReferencesTool,
 )
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 
 
 ROOT = Path(__file__).parent.parent

@@ -47,7 +47,7 @@ def test_ctrl_c_exits_cleanly(monkeypatch):
 
 
 def test_version_flag(capsys):
-    from krelcode.app import build_parser
+    from krelcode.bootstrap.composition import build_parser
     parser = build_parser()
     with pytest.raises(SystemExit) as ei:
         parser.parse_args(["--version"])
@@ -106,7 +106,7 @@ def test_terminate_windows_fallback(monkeypatch):
 # -- /compact 强制压缩 ---------------------------------------------------------------------------
 
 def test_force_compress_under_budget():
-    from krelcode.agent.compression import SUMMARY_PREFIX, ContextManager
+    from krelcode.agent.context.compression import SUMMARY_PREFIX, ContextManager
     from krelcode.core.messages import Message
     from krelcode.llm.providers.mock import MockProvider
 
@@ -130,7 +130,7 @@ def test_force_compress_under_budget():
 def test_parser_help_renders():
     """守护：argparse 会对 help 字符串做 %% 插值，
     字面 % 未转义会在渲染 --help 时抛 ValueError（Step 38 抓到的潜在 bug）。"""
-    from krelcode.app import build_parser
+    from krelcode.bootstrap.composition import build_parser
     text = build_parser().format_help()
     assert "--context-tokens" in text and "75%" in text
     assert "--output-format" in text and "review" in text

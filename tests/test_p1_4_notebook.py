@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.notebook import (
     NotebookCreateTool,
     NotebookEditTool,

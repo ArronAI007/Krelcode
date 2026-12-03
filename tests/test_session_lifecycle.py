@@ -7,13 +7,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.core.events import EventBus, RunCancelled
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.codec import history_to_dicts
+from krelcode.core.codec import history_to_dicts
 from krelcode.session.bootstrap import setup_session
 from krelcode.session.commands import builtin_command_registry
 from krelcode.session.controller import SessionController
@@ -30,7 +30,7 @@ from krelcode.session.manager import (
     search_sessions,
 )
 from krelcode.session.recorder import SessionRecorder, load_history
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

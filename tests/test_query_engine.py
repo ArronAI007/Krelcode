@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEngine
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEngine
 from krelcode.core.errors import LLMError
 from krelcode.core.events import (
     LLMStreamDelta,
@@ -19,7 +19,7 @@ from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.llm.base import StreamFinished, TextDelta
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

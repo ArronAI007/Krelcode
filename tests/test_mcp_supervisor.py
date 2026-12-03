@@ -12,7 +12,7 @@ from krelcode.contracts.mcp_context import (
     MCPHealthLayerKind,
     MCPHealthStatus,
 )
-from krelcode.tools.base import ToolSource
+from krelcode.contracts.tool import ToolSource
 from krelcode.tools.registry import ToolRegistry
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"
@@ -275,7 +275,7 @@ def test_check_and_restart_recovers_crashed_server():
         # 工具重注册且可调用
         assert len(registry.names()) == 13
         echo = registry.get("stub__echo")
-        from krelcode.tools.base import ToolContext
+        from krelcode.safety.tool_context import ToolContext
         assert registry.descriptor("stub__echo").mcp_server == "stub"
         result = await echo.execute({"text": "复活"}, ToolContext(workspace_root=Path(".")))
         assert result.content == "复活"

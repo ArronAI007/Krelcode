@@ -32,13 +32,12 @@ from krelcode.session.commands import (
     sync_custom_commands,
 )
 from krelcode.session.commands.custom import CustomCommandManager
-from krelcode.session.commands.handlers.runtime_ops import (
-    handle_custom_command,
-    handle_mcp,
-)
+from krelcode.session.commands.handlers.command_ops import handle_mcp
+from krelcode.session.commands.handlers.extension_ops import handle_custom_command
 from krelcode.subagent.definition import AgentDefinitionManager
 from krelcode.subagent.manager import SubagentManager
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

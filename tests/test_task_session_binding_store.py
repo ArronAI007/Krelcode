@@ -7,8 +7,8 @@ import asyncio
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime import RuntimeIdentity, RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
@@ -19,7 +19,7 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.storage.task_session_binding_store import (
     LocalTaskSessionBindingStore,
 )
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

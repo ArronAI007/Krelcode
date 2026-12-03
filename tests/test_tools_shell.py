@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.glob import GlobTool
 from krelcode.tools.builtin.grep import GrepTool
 from krelcode.tools.builtin.run_command import RunCommandTool, scrub_environment

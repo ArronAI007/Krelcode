@@ -9,12 +9,12 @@ import json
 import pytest
 
 from fakes import FakeTransport, sse
-from krelcode.agent.compression import ContextManager
-from krelcode.agent.context_usage import build_context_usage_snapshot
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.tokens import estimate_history_tokens, estimate_text_tokens
-from krelcode.agent.workflows import select_task_workflow
+from krelcode.agent.context.compression import ContextManager
+from krelcode.agent.context.context_usage import build_context_usage_snapshot
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.core.tokens import estimate_history_tokens, estimate_text_tokens
+from krelcode.agent.turn.workflows import select_task_workflow
 from krelcode.core.context_usage import CacheSegmentSnapshot
 from krelcode.core.context_events import ContextAssembled, ContextCompressed
 from krelcode.core.messages import Message
@@ -31,7 +31,7 @@ from krelcode.llm.providers.openai import OpenAIProvider
 from krelcode.llm.retry import RetryPolicy, RetryingProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 TOOLS = [{

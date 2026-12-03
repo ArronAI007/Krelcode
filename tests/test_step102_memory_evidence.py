@@ -8,38 +8,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.attachments import mcp_instructions_attachment
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_inspection import ContextInspectionService
-from krelcode.agent.context_source import (
-    ContextRequest,
-    MemoryContextSource,
-    RetrievedMemoryContextSource,
-)
-from krelcode.agent.evidence import (
-    EvidenceRecord,
-    EvidenceSource,
-    InstructionSource,
-    SourceRole,
-    evidence_metadata,
-    instruction_source_for,
-    render_evidence_set,
-)
+from krelcode.agent.context.attachments import mcp_instructions_attachment
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_inspection import ContextInspectionService
+from krelcode.agent.context.context_source import ContextRequest, MemoryContextSource, RetrievedMemoryContextSource
+from krelcode.core.evidence import EvidenceRecord, EvidenceSource, InstructionSource, SourceRole, evidence_metadata, instruction_source_for, render_evidence_set
 from krelcode.agent.turn.runtime_state import AgentRuntimeState
-from krelcode.agent.fragments import (
-    LAYER_L3_PROJECT_RULES,
-    LAYER_L4_AGENT_STYLE,
-    LAYER_L7_EVIDENCE,
-    PromptFragment,
-    PromptFragmentRegistry,
-    STABILITY_STATIC,
-    STABILITY_TURN,
-    TRUST_PROJECT,
-    TRUST_UNTRUSTED,
-    base_fragment,
-)
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.session.context_checkpoint import render_memory_context
+from krelcode.agent.prompt.fragments import LAYER_L3_PROJECT_RULES, LAYER_L4_AGENT_STYLE, LAYER_L7_EVIDENCE, PromptFragment, PromptFragmentRegistry, STABILITY_STATIC, STABILITY_TURN, TRUST_PROJECT, TRUST_UNTRUSTED, base_fragment
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.context.context_checkpoint import render_memory_context
 from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
 from krelcode.subagent.instructions import (
     InstructionBundle,

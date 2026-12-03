@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.query import QueryEvent
+from krelcode.agent.turn.query import QueryEvent
 from krelcode.core.events import (
     EventBus,
     SubagentFeedUpdated,
@@ -19,7 +19,7 @@ from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.llm.base import ProviderCapabilities, StreamFinished, TextDelta
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.commands.handlers.runtime_ops import handle_agents
+from krelcode.session.commands.handlers.command_ops import handle_agents
 from krelcode.session.recorder import SessionRecorder
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
 from krelcode.subagent.definition import AgentDefinitionManager
@@ -31,7 +31,8 @@ from krelcode.subagent.tools import (
     ListAgentDefinitionsTool,
     SpawnAgentTool,
 )
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.tool_search import ToolSearchTool
 
 

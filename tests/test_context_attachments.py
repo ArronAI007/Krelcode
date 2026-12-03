@@ -6,46 +6,25 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.attachments import (
-    ATTACHMENT_KIND_ORDER,
-    ContextAttachment,
-    ContextAttachmentKind,
-    ContextAttachmentStore,
-    agent_catalog_attachment,
-    attachment_id,
-    date_attachment,
-    environment_attachments,
-    mcp_instructions_attachment,
-    mode_reminder_attachment,
-    skill_catalog_attachment,
-    token_budget_reminder_attachment,
-)
+from krelcode.agent.context.attachments import ATTACHMENT_KIND_ORDER, ContextAttachment, ContextAttachmentKind, ContextAttachmentStore, agent_catalog_attachment, attachment_id, date_attachment, environment_attachments, mcp_instructions_attachment, mode_reminder_attachment, skill_catalog_attachment, token_budget_reminder_attachment
 from krelcode.agent.context import ContextSection, WorkspaceContext
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.fragments import (
-    LAYER_L6_CATALOG,
-    LAYER_L8_ENVIRONMENT,
-    LAYER_L12_REMINDER,
-    STABILITY_TURN,
-    TRUST_UNTRUSTED,
-    PromptFragmentRegistry,
-    base_fragment,
-    workspace_rule_fragments,
-)
-from krelcode.agent.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.prompt.fragments import LAYER_L6_CATALOG, LAYER_L8_ENVIRONMENT, LAYER_L12_REMINDER, STABILITY_TURN, TRUST_UNTRUSTED, PromptFragmentRegistry, base_fragment, workspace_rule_fragments
+from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_context
+from krelcode.session.commands.handlers.context_ops import handle_context
 from krelcode.session.commands.types import CommandRequest
 from krelcode.skills import SkillManager
 from krelcode.subagent.definition import AgentDefinitionManager
-from krelcode.tools.base import PermissionMode, RunMode, ToolContext
+from krelcode.contracts.tool import PermissionMode, RunMode
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

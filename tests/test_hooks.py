@@ -7,7 +7,7 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.events import (
     EventBus, HookTriggered, RunFinished, ToolCallCompleted,
 )
@@ -16,7 +16,8 @@ from krelcode.hooks import HookRunner, HookSpec, parse_hooks
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.input import InputProcessor
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl import run_repl
@@ -485,7 +486,7 @@ def test_session_start_context_and_session_end_hook_run_around_session(tmp_path)
 
 
 def test_pre_and_post_compact_hooks_inject_runtime_context(tmp_path):
-    from krelcode.agent.compression import ContextManager
+    from krelcode.agent.context.compression import ContextManager
 
     hooks = HookRunner(tmp_path, [
         HookSpec("pre_compact", "printf 'pre-compact-context'"),

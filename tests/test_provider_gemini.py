@@ -6,7 +6,7 @@ import json
 import pytest
 
 from fakes import FakeTransport, sse
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.errors import ConfigError, LLMHTTPError
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm import collect
@@ -14,7 +14,7 @@ from krelcode.llm.base import FINISH_LENGTH, FINISH_STOP, FINISH_TOOLS, StreamFi
 from krelcode.llm.providers.gemini import GeminiProvider, to_gemini_contents
 from krelcode.llm.registry import PROVIDERS, create_provider, resolve_settings
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.time_tool import GetTimeTool
 from krelcode.tools.registry import ToolRegistry
 

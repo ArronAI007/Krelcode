@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from fakes import FakeTransport, sse
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.events import (
     EventBus, LLMStreamDelta, LLMThinkingDelta, RunFinished, RunStarted,
 )
@@ -20,7 +20,7 @@ from krelcode.llm.base import StreamFinished, TextDelta, ThinkingDelta
 from krelcode.llm.providers.anthropic import AnthropicProvider
 from krelcode.llm.providers.openai import OpenAIProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.render import (
     THINKING_COLLAPSED,

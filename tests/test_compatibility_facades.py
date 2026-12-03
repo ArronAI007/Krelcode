@@ -85,7 +85,7 @@ def test_facade_ast_allows_delegating_reexports(tmp_path: Path):
 
 
 def test_app_facade_preserves_provider_factory_exports():
-    from krelcode.app import create_provider, resolve_settings
+    from krelcode.bootstrap.composition import create_provider, resolve_settings
 
     assert callable(create_provider)
     assert callable(resolve_settings)

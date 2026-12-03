@@ -22,7 +22,7 @@ from krelcode.mcp.conformance import (
 from krelcode.mcp.supervisor import MCPSupervisor
 from krelcode.session.commands import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_mcp
+from krelcode.session.commands.handlers.command_ops import handle_mcp
 from krelcode.session.commands.types import CommandRequest
 from krelcode.tools.registry import ToolRegistry
 

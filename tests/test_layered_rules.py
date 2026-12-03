@@ -7,22 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from krelcode.agent.context import ContextOptions, build_workspace_context_bundle
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_source import (
-    ContextRequest,
-    DirectoryRulesContextSource,
-)
-from krelcode.agent.fragments import (
-    STABILITY_SESSION,
-    PromptFragmentRegistry,
-    agent_definition_fragment,
-    base_fragment,
-)
-from krelcode.agent.intent import TurnIntent
-from krelcode.agent.prompt_assembler import (
-    PromptAssembler,
-    PromptAssemblyRequest,
-)
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_source import ContextRequest, DirectoryRulesContextSource
+from krelcode.agent.prompt.fragments import STABILITY_SESSION, PromptFragmentRegistry, agent_definition_fragment, base_fragment
+from krelcode.agent.turn.intent import TurnIntent
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.rules import (
     RuleLimits,
     RuleLoader,
@@ -34,7 +23,7 @@ from krelcode.agent.turn.runtime_state import AgentRuntimeState
 from krelcode.core.messages import Message, ToolCall
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_context
+from krelcode.session.commands.handlers.context_ops import handle_context
 from krelcode.session.commands.types import CommandRequest
 
 
@@ -340,7 +329,7 @@ def test_context_rules_command_reports_scopes_imports_and_issues(tmp_path):
 
 
 def test_build_loop_injects_directory_rule_before_first_model_call(tmp_path):
-    from krelcode.app import build_loop, build_parser
+    from krelcode.bootstrap.composition import build_loop, build_parser
     from krelcode.llm.providers.mock import MockProvider
 
     ws = tmp_path / "repo"

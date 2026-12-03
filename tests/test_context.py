@@ -6,21 +6,17 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.compression import (
-    EVICTION_MARKER, SUMMARY_PREFIX, ContextManager, MIN_EVICT_CHARS,
-    MIN_MESSAGES_TO_COMPRESS, render_messages,
-)
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.tokens import (
-    estimate_history_tokens, estimate_message_tokens, estimate_text_tokens,
-)
+from krelcode.agent.context.compression import EVICTION_MARKER, SUMMARY_PREFIX, ContextManager, MIN_EVICT_CHARS, MIN_MESSAGES_TO_COMPRESS, render_messages
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.core.tokens import estimate_history_tokens, estimate_message_tokens, estimate_text_tokens
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.errors import LLMError
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

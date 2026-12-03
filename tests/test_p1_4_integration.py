@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.tool_pool import TurnToolPool
-from krelcode.app import default_tools
+from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.bootstrap.composition import default_tools
 from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
 from krelcode.entrypoints.main import build_parser
-from krelcode.tools.base import PermissionMode, RuntimeSnapshot
+from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot
 from krelcode.tools.builtin.database_migration import MigrationOptions
 from krelcode.tools.builtin.notebook import NotebookOptions
 from krelcode.tools.registry import ToolRegistry

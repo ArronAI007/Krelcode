@@ -21,7 +21,7 @@ from krelcode.mcp.supervisor import MCPSupervisor, config_from_spec
 from krelcode.mcp.task_runtime import TaskMCPRuntime
 from krelcode.runtime.environment.resources import EnvironmentResourceRegistry
 from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 STUB = Path(__file__).parent / "mcp_stub_server.py"

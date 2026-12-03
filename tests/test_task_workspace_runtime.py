@@ -29,7 +29,7 @@ from krelcode.runtime.environment.workspace import (
 )
 from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.storage.artifact_store import LocalArtifactStore
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.code_execute import CodeExecuteTool
 
 

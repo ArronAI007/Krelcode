@@ -54,7 +54,7 @@ from krelcode.contracts.task_errors import (
 )
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

@@ -7,34 +7,28 @@ import json
 import subprocess
 from pathlib import Path
 
-from krelcode.agent.attachments import ContextAttachmentKind, attachment_id
-from krelcode.agent.compact_summary import CompactSummary
+from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
+from krelcode.agent.context.compact_summary import CompactSummary
 from krelcode.agent.context import ContextOptions
-from krelcode.agent.context_plan import ContextPlanSnapshot, history_digest
-from krelcode.agent.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.rules import RuleLoader
-from krelcode.agent.runtime import AgentRuntime
-from krelcode.agent.working_context import WorkingContextStore
+from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.compact_checkpoint import CompactCheckpointStore
-from krelcode.session.context_checkpoint import (
-    ContextCheckpointCoordinator,
-    ContextCheckpointStore,
-    hash_tracked_files,
-    restore_context_checkpoint,
-    workspace_fingerprint,
-)
+from krelcode.agent.context.context_checkpoint import ContextCheckpointCoordinator, ContextCheckpointStore, hash_tracked_files, restore_context_checkpoint, workspace_fingerprint
 from krelcode.session.controller import SessionController
 from krelcode.session.lifecycle import SessionLifecycle
 from krelcode.session.memory import MemoryKind, MemoryScope, MemoryStore
 from krelcode.session.recorder import SessionRecorder
 from krelcode.session.restore import restore_session
 from krelcode.subagent.instructions import build_subagent_instructions
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

@@ -3,19 +3,14 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
-from krelcode.tools.base import (
-    PermissionMode,
-    RunMode,
-    RuntimeSnapshot,
-    ToolContext,
-    ToolResult,
-)
+from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.write_file import WriteFileTool

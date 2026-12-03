@@ -32,7 +32,7 @@ from krelcode.session.memory_models import (
     MemoryReviewState,
     MemoryScope,
 )
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

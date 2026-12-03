@@ -25,7 +25,7 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.authority import build_subagent_authority
 from krelcode.subagent.tools import SpawnAgentTool, WaitAgentTool
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.write_file import WriteFileTool
 

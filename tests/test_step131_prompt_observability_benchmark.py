@@ -6,14 +6,9 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_surface import (
-    PromptSurfaceDescriptor,
-    PromptSurfaceKind,
-    PromptSurfaceRegistry,
-    prompt_content_hash,
-)
-from krelcode.agent.prompt_surface_catalog import refresh_prompt_surfaces
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, PromptSurfaceRegistry, prompt_content_hash
+from krelcode.agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
 from krelcode.benchmarks import (
     BEHAVIOR_CASES,
     BehaviorBenchmarkRunner,
@@ -30,7 +25,7 @@ from krelcode.entrypoints.main import main as full_cli_main
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

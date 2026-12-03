@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.events import EventBus, SubagentFinished, SubagentSpawned
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished, TextDelta
@@ -20,7 +20,8 @@ from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.tools import (
     ListAgentsTool, SendToAgentTool, SpawnAgentTool, WaitAgentTool,
 )
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 CTX = ToolContext(workspace_root=Path("."))

@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
-from krelcode.app import build_parser
+from krelcode.bootstrap.composition import build_parser
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import ApprovalRequested, ErrorOccurred, HookTriggered, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunCancelled, RunFinished, RunStarted, SecurityDecisionRecorded, StepStarted, SubagentFinished, SubagentSpawned, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserSteered
 from krelcode.core.context_events import ContextAssembled, ContextCompressed
@@ -27,7 +27,7 @@ from krelcode.session.stream_json_parse import StreamControlMessage, StreamJsonP
 from krelcode.session.stream_json_parse import parse_input_line
 from krelcode.session.stream_json_runner import run_stream_json_session
 from krelcode.session.interactions import UserInputBroker
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.extension.ask_user import AskUserTool
 from krelcode.tools.builtin.run_command import RunCommandTool
 from krelcode.tools.registry import ToolRegistry
@@ -595,7 +595,7 @@ def test_runner_routes_editor_user_input_response(tmp_path):
 
 
 def test_cli_stream_json_parameter_validation():
-    from krelcode.app import async_main
+    from krelcode.bootstrap.main import async_main
 
     invalid = [
         ["--input-format", "stream-json", "--output-format", "text"],
@@ -611,8 +611,8 @@ def test_cli_stream_json_parameter_validation():
 
 
 def test_stream_json_cli_is_headless_mode():
-    from krelcode.app import resolve_run_mode
-    from krelcode.tools.base import RunMode
+    from krelcode.bootstrap.composition import resolve_run_mode
+    from krelcode.contracts.tool import RunMode
 
     persistent = build_parser().parse_args([
         "--input-format", "stream-json",

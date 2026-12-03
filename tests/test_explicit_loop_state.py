@@ -35,7 +35,8 @@ from krelcode.governance.control_plane import DefaultControlPlane
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.safety.policy import ToolPermissionPolicy
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

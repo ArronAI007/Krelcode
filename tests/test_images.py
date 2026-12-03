@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import krelcode.ui.atfiles as atfiles
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.messages import ImageRef, Message, ToolCall
 from krelcode.llm import collect
 from krelcode.llm.providers.anthropic import AnthropicProvider, to_anthropic_request_messages
@@ -16,10 +16,10 @@ from krelcode.llm.providers.gemini import GeminiProvider, to_gemini_contents
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.llm.providers.openai import OpenAIProvider, to_openai_messages
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.codec import history_from_dicts, history_to_dicts
+from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.session.export import render_markdown
 from krelcode.session.input import InputEnvelope, InputProcessor
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.atfiles import expand_at_files
 from tests.fakes import FakeTransport, sse

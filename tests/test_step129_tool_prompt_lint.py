@@ -6,8 +6,8 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.app import default_tools
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.bootstrap.composition import default_tools
 from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
 from krelcode.browser.tools import (
     BrowserClickTool,
@@ -23,12 +23,8 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
 from krelcode.skills.tools import build_skill_tools
 from krelcode.subagent.tools import build_subagent_tools
-from krelcode.tools.base import (
-    ToolContext,
-    ToolDescriptor,
-    ToolResult,
-    ToolSource,
-)
+from krelcode.contracts.tool import ToolDescriptor, ToolResult, ToolSource
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.database_migration import (
     MigrationCreateTool,
     MigrationInspectTool,
@@ -42,7 +38,7 @@ from krelcode.tools.builtin.notebook import (
     NotebookInspectTool,
     NotebookOptions,
 )
-from krelcode.agent.prompt_lab_tool import PromptLabTool
+from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
 from krelcode.tools.prompt import ToolPromptExample, ToolPromptSpec
 from krelcode.tools.catalog_tool import AssetCatalogTool
 from krelcode.tools.prompt_lint import (

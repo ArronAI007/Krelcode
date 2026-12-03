@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.loop_state import AgentLoopTerminated
 from krelcode.core.events import ErrorOccurred
 from krelcode.core.messages import Message, ToolCall
@@ -18,7 +18,8 @@ from krelcode.llm.base import (
     ToolCallReady,
 )
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

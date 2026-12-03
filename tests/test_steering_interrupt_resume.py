@@ -12,8 +12,8 @@ from krelcode.agent.turn.steering_queue import SteeringQueue
 from krelcode.agent.turn.steering_runtime import project_recovery_directives
 from krelcode.agent.turn.query_executor import LoopTurnExecutor
 from krelcode.agent.turn.runtime_adapter import AgentLoopTurnAdapter
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.directives import (
     DirectiveKind,
@@ -42,7 +42,8 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.continuation import SessionContinuationAdapter
 from krelcode.session.recovery_resources import RuntimeResourceInventory
 from krelcode.session.task_recovery import SessionTaskRecoveryVerifier
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

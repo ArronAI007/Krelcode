@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.app import build_subagent_llm_resolver
+from krelcode.bootstrap.composition import build_subagent_llm_resolver
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
@@ -20,7 +20,8 @@ from krelcode.subagent.instructions import build_subagent_instructions
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.model_aliases import resolve_agent_model_spec
 from krelcode.subagent.sidechain import read_sidechain
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 
 
 CLAUDE_AGENT_NAMES = {

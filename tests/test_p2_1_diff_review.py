@@ -6,15 +6,15 @@ import asyncio
 import subprocess
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.app import build_parser, build_policy
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.bootstrap.composition import build_parser, build_policy
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import SandboxPolicy
 from krelcode.session.input import InputEnvelope, InputKind, InputProcessor
 from krelcode.session.state import SessionViewState
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.approval import ApprovalBroker

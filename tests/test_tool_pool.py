@@ -6,26 +6,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.tool_pool import TurnToolPool
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.agent.turn.tool_pool import TurnToolPool
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_tools
+from krelcode.session.commands.handlers.command_ops import handle_tools
 from krelcode.session.commands.registry import CommandRegistry
 from krelcode.session.commands.types import CommandRequest
-from krelcode.tools.base import (
-    PermissionMode,
-    RunMode,
-    RuntimeSnapshot,
-    ToolContext,
-    ToolDescriptor,
-    ToolResult,
-    ToolSource,
-    ToolTier,
-)
+from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolDescriptor, ToolResult, ToolSource, ToolTier
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.repo_map import RepoMapTool
 from krelcode.tools.builtin.time_tool import GetTimeTool

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.attachments import ContextAttachmentKind, attachment_id
-from krelcode.agent.loop import AgentLoop
-from krelcode.app import build_loop, build_parser
+from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.contracts.environment_models import EnvironmentContract
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.core.messages import ToolCall
@@ -21,7 +21,7 @@ from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.skills import SkillError, SkillManager, build_skill_tools
 from krelcode.skills.parser import parse_skill_document
 from krelcode.skills.tools import RunSkillScriptTool
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl import _handle_command, run_repl
 

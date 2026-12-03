@@ -5,15 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.fragments import PromptFragmentRegistry, base_fragments
-from krelcode.agent.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
+from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompts import PROMPT_BASE_SECTIONS
-from krelcode.agent.tool_playbooks import DEFAULT_TOOL_PLAYBOOK_CATALOG
-from krelcode.agent.tool_pool import TurnToolPool
-from krelcode.app import default_tools
+from krelcode.agent.prompt.tool_playbooks import DEFAULT_TOOL_PLAYBOOK_CATALOG
+from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.bootstrap.composition import default_tools
 from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
 from krelcode.browser.tools import (
     BrowserClickTool,
@@ -48,10 +48,10 @@ from krelcode.tools.builtin.notebook import (
     NotebookInspectTool,
     NotebookOptions,
 )
-from krelcode.agent.prompt_lab_tool import PromptLabTool
+from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.base import ToolResult
+from krelcode.contracts.tool import ToolResult
 from krelcode.tools.prompt import ToolPromptSpec
 from krelcode.tools.registry import ToolRegistry
 from krelcode.web.tools import WebFetchTool, WebSearchTool

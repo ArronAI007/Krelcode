@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.planning import PlanControlPolicy
 from krelcode.contracts.application import (
     ApplicationRequestFactory,
@@ -28,7 +28,7 @@ from krelcode.safety.runtime import (
     PlanApprovalCoordinator,
     RuntimePermissionManager,
 )
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.extension.update_plan import UpdatePlanTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl_surface import handle_plan_command

@@ -8,17 +8,9 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.agent.context_inspection import ContextInspectionService
-from krelcode.agent.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragments
-from krelcode.agent.prompt_release import (
-    MODEL_PROFILE_CALIBRATION_SCHEMA_VERSION,
-    ModelProfileCalibration,
-    ProfileCalibrationStatus,
-    PromptReleaseRegistry,
-    build_prompt_release,
-    load_model_profile_calibration,
-    save_model_profile_calibration,
-)
+from krelcode.agent.context.context_inspection import ContextInspectionService
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragments
+from krelcode.agent.prompt.prompt_release import MODEL_PROFILE_CALIBRATION_SCHEMA_VERSION, ModelProfileCalibration, ProfileCalibrationStatus, PromptReleaseRegistry, build_prompt_release, load_model_profile_calibration, save_model_profile_calibration
 from krelcode.agent.prompts import (
     CURRENT_PROMPT_RELEASE,
     CURRENT_PROMPT_RELEASE_ID,
@@ -27,8 +19,8 @@ from krelcode.agent.prompts import (
     PROMPT_PROFILES,
     resolve_prompt_profile,
 )
-from krelcode.agent.loop import AgentLoop
-from krelcode.app import build_loop, build_parser
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.benchmarks import (
     BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
     PROMPT_BASELINE_SCHEMA_VERSION,
@@ -49,7 +41,7 @@ from krelcode.core.errors import ConfigError
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.subagent.manager import SubagentManager
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 
@@ -308,7 +300,7 @@ def test_baseline_loader_rejects_legacy_record_without_calibration(tmp_path):
     raw["schema_version"] = 1
     raw.pop("calibration")
     path.write_text(json.dumps(raw), encoding="utf-8")
-    from krelcode.benchmarks.parity import load_prompt_baseline
+    from krelcode.agent.prompt.prompt_parity import load_prompt_baseline
 
     with pytest.raises(ValueError, match="schema 2"):
         load_prompt_baseline(path)

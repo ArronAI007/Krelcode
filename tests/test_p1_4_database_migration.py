@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.database_migration import (
     MigrationCreateTool,
     MigrationInspectTool,

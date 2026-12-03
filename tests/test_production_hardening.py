@@ -7,13 +7,14 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.loop_state import AgentLoopTerminated
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy, classify_protected_path
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 
@@ -128,7 +129,8 @@ def test_allow_all_policy_unaffected(tmp_path):
 # -- 18c: headless JSON 输出 ------------------------------------------------------------------------
 
 def test_json_output_mode(tmp_path, capsys):
-    from krelcode.app import async_main, build_parser
+    from krelcode.bootstrap.composition import build_parser
+    from krelcode.bootstrap.main import async_main
 
     args = build_parser().parse_args([
         "--mock", "-m", "现在几点？",
@@ -153,7 +155,8 @@ def test_json_output_mode(tmp_path, capsys):
 
 
 def test_text_mode_still_prints_plain_reply(tmp_path, capsys):
-    from krelcode.app import async_main, build_parser
+    from krelcode.bootstrap.composition import build_parser
+    from krelcode.bootstrap.main import async_main
 
     args = build_parser().parse_args([
         "--mock", "-m", "hi", "--workspace", str(tmp_path),

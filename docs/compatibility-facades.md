@@ -69,3 +69,32 @@ above. The same change also deleted four *unregistered* restatement modules that
 would otherwise have entered the inventory: `session/state_store.py`,
 `session/artifact_store.py`, `session/event_log.py` (canonical modules live in
 `krelcode.storage.*`) — new code must import the canonical module directly.
+
+## 0.81.0 generation retirement (64 facades)
+
+The `agent.*`, `agent.prompt.*`, `agent.context.*` and `session.*` facades of the
+0.81.0 generation were retired ahead of `1.0.0` once every production and test
+importer pointed at the canonical module:
+
+* 25 facades had **zero** importers and were deleted outright;
+* 39 more were deleted after `1,051` import statements in `182` files were
+  repointed at `new_imports` targets;
+* 13 records remain and **must not** be retired mechanically, because a frozen
+  acceptance contract pins their *file paths* as evidence artifacts
+  (`benchmarks/acceptance_models.py`, hash-frozen in
+  `tests/test_step112_final_acceptance.py`), or because they are the documented
+  application root (`app.py`). Retiring them requires a reviewed change to the
+  acceptance contract and its pinned hash.
+
+### Rule learned: never derive a facade's mapping from `new_imports` alone
+
+`src/krelcode/tools/base.py` declares `new_imports = ["krelcode.contracts.tool"]`
+but re-exports `ToolContext` from `krelcode.safety.tool_context` — a subclass that
+auto-mounts an `ExecutionSandbox`. A rewrite that maps *every* exported name to
+the declared target silently replaced that class with the bare contract DTO and
+made `ToolContext(workspace_root=...)` produce `sandbox=None`, which hung session
+tests instead of failing fast.
+
+When retiring a facade, derive the mapping from **the facade's own import
+statements** (`from X import name`), not from `new_imports`, and prefer the
+provenance over "which target defines a name of the same spelling".

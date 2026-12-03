@@ -7,19 +7,19 @@ import json
 
 import pytest
 
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_inspection import ContextInspectionService
-from krelcode.agent.context_plan import ContextPlanSnapshot
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.fragments import PromptFragmentRegistry, base_fragments
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.prompt_plan import PromptPlanSnapshot
-from krelcode.agent.tool_pool import TurnToolPool
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_inspection import ContextInspectionService
+from krelcode.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
+from krelcode.agent.turn.tool_pool import TurnToolPool
 from krelcode.agent.turn.runtime_state import AgentRuntimeState
 from krelcode.core.messages import Message
 from krelcode.llm.providers.anthropic import tool_specs_to_anthropic
 from krelcode.llm.providers.openai import tool_specs_to_openai
-from krelcode.tools.base import ToolResult
+from krelcode.contracts.tool import ToolResult
 from krelcode.tools.prompt import ToolPromptExample, ToolPromptSpec
 from krelcode.tools.registry import ToolRegistry
 

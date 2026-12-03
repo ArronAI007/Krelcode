@@ -9,25 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.fragments import (
-    LAYER_L12_REMINDER,
-    STABILITY_TURN,
-    TRUST_MANAGED,
-    base_fragment,
-    PromptFragmentRegistry,
-)
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.reminders import (
-    COMMAND_TOOL_SCOPE_REMINDER_ID,
-    ReminderCatalog,
-    ReminderContext,
-    ReminderSpec,
-    TRIGGER_ALWAYS,
-    TRIGGER_TASK_TYPE,
-)
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.prompt.fragments import LAYER_L12_REMINDER, STABILITY_TURN, TRUST_MANAGED, base_fragment, PromptFragmentRegistry
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.turn.reminders import COMMAND_TOOL_SCOPE_REMINDER_ID, ReminderCatalog, ReminderContext, ReminderSpec, TRIGGER_ALWAYS, TRIGGER_TASK_TYPE
 from krelcode.agent.turn.runtime_state import AgentRuntimeState
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
@@ -41,12 +28,11 @@ from krelcode.session.commands import (
     sync_custom_commands,
 )
 from krelcode.session.commands.custom import CustomCommandManager
-from krelcode.session.commands.handlers.runtime_ops import (
-    handle_commands,
-    handle_context,
-    handle_custom_command,
-)
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.session.commands.handlers.command_ops import handle_commands
+from krelcode.session.commands.handlers.context_ops import handle_context
+from krelcode.session.commands.handlers.extension_ops import handle_custom_command
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

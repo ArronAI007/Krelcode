@@ -151,7 +151,7 @@ def test_on_retry_callback_invoked():
 # -- app 接线 --------------------------------------------------------------------------------------
 
 def test_app_retries_flag_and_wrapping(monkeypatch):
-    from krelcode.app import build_llm, build_parser
+    from krelcode.bootstrap.composition import build_llm, build_parser
 
     parser = build_parser()
     assert parser.parse_args([]).retries == 2          # 默认开

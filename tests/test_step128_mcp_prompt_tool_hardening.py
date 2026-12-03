@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.prompt_surface_catalog import tool_prompt_surfaces
+from krelcode.agent.prompt.prompt_surface_catalog import tool_prompt_surfaces
 from krelcode.core.redact import SecretRedactor
 from krelcode.mcp.security import (
     MCP_PROMPT_EVIDENCE_MAX_CHARS,
@@ -15,7 +15,8 @@ from krelcode.mcp.security import (
 )
 from krelcode.mcp.supervisor import MCPSupervisor
 from krelcode.mcp.tools import MCPListPromptsTool, MCPTool
-from krelcode.tools.base import ToolContext, ToolDescriptor, ToolSource
+from krelcode.contracts.tool import ToolDescriptor, ToolSource
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

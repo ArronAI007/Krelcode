@@ -1042,8 +1042,8 @@ def test_runtime_executors_do_not_import_outer_layers():
 def test_agent_domain_compatibility_facades_reexport_public_classes():
     from krelcode.agent.context import ContextOptions
     from krelcode.agent.context.workspace import ContextOptions as ContextOptionsImpl
-    from krelcode.agent.fragments import PromptFragmentRegistry
-    from krelcode.agent.loop import AgentLoop
+    from krelcode.agent.prompt.fragments import PromptFragmentRegistry
+    from krelcode.agent.turn.loop import AgentLoop
     from krelcode.agent.prompt.fragments import PromptFragmentRegistry as RegistryImpl
     from krelcode.agent.turn.loop import AgentLoop as AgentLoopImpl
 

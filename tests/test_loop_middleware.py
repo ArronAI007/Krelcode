@@ -31,7 +31,7 @@ from krelcode.contracts.middleware import (
 )
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.write_file import WriteFileTool

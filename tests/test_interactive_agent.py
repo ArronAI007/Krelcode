@@ -6,11 +6,11 @@ import asyncio
 import io
 import json
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
-from krelcode.app import default_tools
+from krelcode.bootstrap.composition import default_tools
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.events import (
     PlanUpdated,
@@ -29,12 +29,8 @@ from krelcode.session.stream_json import (
     StreamJsonMetadata,
 )
 from krelcode.session.stream_json_runner import run_stream_json_session
-from krelcode.tools.base import (
-    PermissionMode,
-    RunMode,
-    RuntimeSnapshot,
-    ToolContext,
-)
+from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.extension.ask_user import AskUserTool
 from krelcode.tools.extension.update_plan import UpdatePlanTool
 from krelcode.tools.registry import ToolRegistry
@@ -125,7 +121,7 @@ def test_ask_user_fails_closed_without_frontend(tmp_path):
 
 
 def test_ask_user_and_plan_tools_are_local_read_only_in_plan_mode(tmp_path):
-    from krelcode.agent.tool_pool import TurnToolPool
+    from krelcode.agent.turn.tool_pool import TurnToolPool
 
     pool = TurnToolPool(
         ToolRegistry([AskUserTool(), UpdatePlanTool()]),

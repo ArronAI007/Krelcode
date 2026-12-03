@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.knowledge import LocalKnowledgeBase
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
@@ -13,7 +13,7 @@ from krelcode.session.controller import SessionController
 from krelcode.session.state_checkpoint import LocalStateCheckpointStore
 from krelcode.contracts.state import StateCheckpointBundle
 from krelcode.skills import SkillManager
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

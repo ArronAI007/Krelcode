@@ -35,7 +35,7 @@ from krelcode.storage.recovery_bundle_store import (
 )
 from krelcode.storage.object_references import LocalObjectReferenceRegistry
 from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
 

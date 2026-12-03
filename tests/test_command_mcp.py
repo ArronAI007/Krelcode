@@ -4,8 +4,8 @@ import asyncio
 import sys
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_surface_contract import PromptSurfaceExecutor
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.mcp.supervisor import MCPSupervisor
 from krelcode.safety.policy import AllowAllPolicy
@@ -15,9 +15,9 @@ from krelcode.session.commands import (
     builtin_command_registry,
     mcp_prompt_command_specs,
 )
-from krelcode.session.commands.handlers.runtime_ops import _parse_prompt_arguments
+from krelcode.session.commands.handlers.extension_ops import _parse_prompt_arguments
 from krelcode.session.controller import SessionController
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl import match_slash_commands, run_repl
 

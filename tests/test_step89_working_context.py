@@ -6,30 +6,25 @@ import asyncio
 import json
 from copy import deepcopy
 
-from krelcode.agent.compression import ContextManager
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.tokens import estimate_history_tokens
-from krelcode.agent.tool_microcompact import (
-    COMPACTED_PREFIX,
-    ToolMicrocompactor,
-)
-from krelcode.agent.working_context import (
-    WorkingContextSource,
-    WorkingContextStore,
-)
+from krelcode.agent.context.compression import ContextManager
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.core.tokens import estimate_history_tokens
+from krelcode.agent.context.tool_microcompact import COMPACTED_PREFIX, ToolMicrocompactor
+from krelcode.agent.context.working_context import WorkingContextSource, WorkingContextStore
 from krelcode.core.context_events import ContextCompressed, ContextMicrocompacted
 from krelcode.core.messages import Message, TextBlock, ToolCall
 from krelcode.core.redact import SecretRedactor
 from krelcode.llm.base import PreparedLLMRequest, StreamFinished, TextDelta
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.codec import history_from_dicts, history_to_dicts
+from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.session.state import SessionEventReducer, SessionViewState
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

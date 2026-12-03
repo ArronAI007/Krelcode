@@ -6,17 +6,12 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.compact_summary import (
-    COMPACT_SUMMARY_JSON_SCHEMA,
-    CompactSummary,
-    CompactSummaryError,
-    merge_summaries,
-)
-from krelcode.agent.compression import ContextManager, _choose_compact_cut
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.runtime import AgentRuntime
-from krelcode.agent.working_context import WorkingContextStore
+from krelcode.agent.context.compact_summary import COMPACT_SUMMARY_JSON_SCHEMA, CompactSummary, CompactSummaryError, merge_summaries
+from krelcode.agent.context.compression import ContextManager, _choose_compact_cut
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.core.errors import LLMError
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.context_events import ContextCompressed
@@ -30,7 +25,7 @@ from krelcode.session.controller import SessionController
 from krelcode.session.recorder import SessionRecorder
 from krelcode.session.state import SessionEventReducer, SessionViewState
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

@@ -7,18 +7,9 @@ from dataclasses import replace
 
 import pytest
 
-from krelcode.agent.fragments import (
-    LAYER_L1_BASE_AGENT,
-    STABILITY_STATIC,
-    TRUST_MANAGED,
-    PromptFragmentRegistry,
-    apply_prompt_snapshot,
-    base_fragment,
-    base_fragments,
-    replace_base_fragments,
-)
-from krelcode.agent.context_inspection import ContextInspectionService
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.prompt.fragments import LAYER_L1_BASE_AGENT, STABILITY_STATIC, TRUST_MANAGED, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, base_fragments, replace_base_fragments
+from krelcode.agent.context.context_inspection import ContextInspectionService
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.prompts import (
     DEFAULT_PROMPT_PROFILE,
     PROMPT_BASE_SECTIONS,
@@ -27,13 +18,13 @@ from krelcode.agent.prompts import (
     resolve_prompt_profile,
 )
 from krelcode.agent.usage import UsageTracker
-from krelcode.app import build_loop, build_model_switcher, build_parser
+from krelcode.bootstrap.composition import build_loop, build_model_switcher, build_parser
 from krelcode.core.errors import ConfigError
 from krelcode.core.events import EventBus
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.subagent.manager import SubagentManager
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 
@@ -155,7 +146,7 @@ def test_replace_base_fragments_is_atomic_and_removes_old_profile(tmp_path):
 
 
 def base_fragment_for_retained_source(_tmp_path):
-    from krelcode.agent.fragments import PromptFragment
+    from krelcode.agent.prompt.fragments import PromptFragment
 
     return PromptFragment(
         id="project:retained",

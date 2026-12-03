@@ -36,7 +36,7 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.state_checkpoint import LocalStateCheckpointStore
 from krelcode.session.continuation import SessionContinuationAdapter
 from krelcode.session.task_recovery import SessionTaskRecoveryVerifier
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.tools.builtin.write_file import WriteFileTool
 

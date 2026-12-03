@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.prompts import build_system_prompt
 from krelcode.core.events import EventBus, ToolCallCompleted
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.edit_file import EditFileTool
 from krelcode.tools.builtin.run_command import RunCommandTool
 from krelcode.tools.builtin.write_file import WriteFileTool

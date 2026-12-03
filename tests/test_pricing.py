@@ -122,8 +122,8 @@ def test_default_budget_ratio():
 def test_app_budget_resolution(tmp_path):
     """预算优先级：显式 --context-tokens > 模型目录 > 兜底默认。"""
     import asyncio as _asyncio
-    from krelcode.app import build_loop, build_parser
-    from krelcode.agent.compression import DEFAULT_MAX_TOKENS
+    from krelcode.bootstrap.composition import build_loop, build_parser
+    from krelcode.agent.context.compression import DEFAULT_MAX_TOKENS
 
     parser = build_parser()
     base = ["--workspace", str(tmp_path), "--no-context", "--no-session"]

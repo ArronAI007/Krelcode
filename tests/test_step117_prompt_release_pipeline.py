@@ -9,18 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.fragments import PromptFragmentRegistry, base_fragments
-from krelcode.agent.prompt_candidate import PromptCandidate
-from krelcode.agent.prompt_release import build_prompt_release
-from krelcode.agent.prompt_release_pipeline import (
-    PromptPipelineError,
-    PromptPipelineRequest,
-    PromptPipelineStageStatus,
-    PromptProposalState,
-    PromptReleaseApprovalService,
-    PromptReleasePipeline,
-    PromptReleaseProposalStore,
-)
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
+from krelcode.agent.prompt.prompt_candidate import PromptCandidate
+from krelcode.agent.prompt.prompt_release import build_prompt_release
+from krelcode.agent.prompt.prompt_release_pipeline import PromptPipelineError, PromptPipelineRequest, PromptPipelineStageStatus, PromptProposalState, PromptReleaseApprovalService, PromptReleasePipeline, PromptReleaseProposalStore
 from krelcode.agent.prompts import (
     CURRENT_PROMPT_RELEASE,
     FROZEN_PROMPT_RELEASE_HASH,
@@ -41,10 +33,10 @@ from krelcode.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.session.commands import CommandRegistry, CommandRequest
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_prompt_release
+from krelcode.session.commands.handlers.prompt_release_ops import handle_prompt_release
 from krelcode.skills.manager import BUILTIN_SKILL_ROOT, SkillManager
-from krelcode.tools.base import ToolContext
-from krelcode.agent.prompt_lab_tool import PromptLabTool
+from krelcode.safety.tool_context import ToolContext
+from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
 
 
 def _candidate(

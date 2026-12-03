@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.repo_map import RepoMapTool, extract_symbols
 
 PY_SRC = '''import os

@@ -6,25 +6,17 @@ import asyncio
 from pathlib import Path
 
 from krelcode.agent.context import ContextOptions, build_workspace_context_bundle
-from krelcode.agent.context_inspection import ContextInspectionService
-from krelcode.agent.fragments import (
-    LAYER_L0_MANAGED_POLICY,
-    LAYER_L2_USER_GLOBAL,
-    LAYER_L3_PROJECT_RULES,
-    PromptFragmentRegistry,
-    apply_prompt_snapshot,
-    base_fragment,
-    workspace_rule_fragments,
-)
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.context.context_inspection import ContextInspectionService
+from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_rule_fragments
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.rules import RuleLoader, RuleScope
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_context
+from krelcode.session.commands.handlers.context_ops import handle_context
 from krelcode.session.commands.types import CommandRequest
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 
@@ -117,7 +109,7 @@ def test_context_why_reports_effective_rule_provenance(tmp_path):
 
 
 def test_build_loop_registers_explicit_rule_fragments(monkeypatch, tmp_path):
-    from krelcode.app import build_loop, build_parser
+    from krelcode.bootstrap.composition import build_loop, build_parser
 
     home, workspace = _rule_workspace(tmp_path)
     monkeypatch.setenv("HOME", str(home))

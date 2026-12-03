@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from krelcode.agent.context.context_checkpoint import ContextCheckpointStore
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.contracts.runtime import RuntimeCheckpointRef
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.continuation import SessionContinuationAdapter
 from krelcode.session.state_checkpoint import LocalStateCheckpointStore
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

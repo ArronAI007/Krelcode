@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from krelcode.agent.query import QueryEvent
+from krelcode.agent.turn.query import QueryEvent
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import AcceptanceEvaluated, AgentEvent, ApprovalRequested, ErrorOccurred, HookTriggered, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunCancelled, RunFinished, RunStarted, SecurityDecisionRecorded, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
 from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextCompressed, ContextDropped, ContextMicrocompacted, MemoryCandidateObserved, MemoryLoaded, MemoryWritten

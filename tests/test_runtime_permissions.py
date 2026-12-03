@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.messages import ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import SandboxPolicy
@@ -18,12 +18,8 @@ from krelcode.safety.rules import (
 )
 from krelcode.safety.runtime import RuntimePermissionManager
 from krelcode.session.controller import SessionController
-from krelcode.tools.base import (
-    PermissionMode,
-    RuntimeSnapshot,
-    ToolContext,
-    ToolDescriptor,
-)
+from krelcode.contracts.tool import PermissionMode, RuntimeSnapshot, ToolDescriptor
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl import ReplControl, TerminalLineEditor
 

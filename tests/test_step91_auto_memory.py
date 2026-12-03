@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
@@ -37,7 +37,7 @@ from krelcode.session.memory_candidates import (
     MemoryEvidence,
     MemoryTurnSnapshot,
 )
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.session.memory_tool import MemorySearchTool
 from krelcode.tools.registry import ToolRegistry
 
@@ -488,7 +488,7 @@ def test_run_finished_event_extracts_from_current_turn_only(tmp_path):
 
 
 def test_memory_mode_resolution_defaults_to_suggest_and_config_can_override():
-    from krelcode.app import resolve_auto_memory_mode
+    from krelcode.bootstrap.composition import resolve_auto_memory_mode
 
     assert resolve_auto_memory_mode(Namespace(), {}) is AutoMemoryMode.SUGGEST
     assert resolve_auto_memory_mode(
@@ -500,7 +500,7 @@ def test_memory_mode_resolution_defaults_to_suggest_and_config_can_override():
 
 
 def test_default_toolset_registers_memory_search_as_read_only(tmp_path):
-    from krelcode.app import default_tools
+    from krelcode.bootstrap.composition import default_tools
 
     store = make_store(tmp_path)
     registry = ToolRegistry(default_tools(store))

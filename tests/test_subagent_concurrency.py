@@ -12,7 +12,7 @@ from krelcode.llm.base import (
 )
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.subagent.manager import SubagentManager
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 
 
 class BlockingProvider:

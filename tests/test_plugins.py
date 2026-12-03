@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.app import build_loop, build_parser
+from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.plugins import (
     PluginManager,
     PluginManifestError,
@@ -15,7 +15,7 @@ from krelcode.plugins import (
 )
 from krelcode.session.commands import builtin_command_registry
 from krelcode.session.controller import SessionController
-from krelcode.tools.base import ToolSource
+from krelcode.contracts.tool import ToolSource
 
 
 PLUGIN_SOURCE = '''

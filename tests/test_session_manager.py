@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from krelcode.core.messages import Message
-from krelcode.session.codec import history_to_dicts
+from krelcode.core.codec import history_to_dicts
 from krelcode.session.manager import (
     format_sessions, inspect_session, list_sessions,
 )
@@ -87,11 +87,11 @@ def test_resolve_resume_targets(sessions_dir):
 
 def test_repl_resume_swaps_history(sessions_dir, tmp_path):
     """/resume 的核心动作：restore_session 换掉 loop.history。"""
-    from krelcode.app import restore_session
-    from krelcode.agent.loop import AgentLoop
+    from krelcode.bootstrap.composition import restore_session
+    from krelcode.agent.turn.loop import AgentLoop
     from krelcode.llm.providers.mock import MockProvider
     from krelcode.safety.policy import AllowAllPolicy
-    from krelcode.tools.base import ToolContext
+    from krelcode.safety.tool_context import ToolContext
     from krelcode.tools.registry import ToolRegistry
 
     loop = AgentLoop(

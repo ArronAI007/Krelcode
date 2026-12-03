@@ -5,36 +5,20 @@ from __future__ import annotations
 import asyncio
 import json
 
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_plan import ContextPlanSnapshot
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.fragments import (
-    LAYER_L0_MANAGED_POLICY,
-    LAYER_L2_USER_GLOBAL,
-    LAYER_L3_PROJECT_RULES,
-    STABILITY_SESSION,
-    TRUST_MANAGED,
-    TRUST_PROJECT,
-    TRUST_USER,
-    PromptFragment,
-    PromptFragmentRegistry,
-    base_fragments,
-)
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.prompt_conflicts import (
-    STATUS_AMBIGUOUS,
-    STATUS_RESOLVED,
-    PromptConflictAnalyzer,
-    PromptConflictReport,
-)
-from krelcode.agent.prompt_plan import PromptPlanSnapshot
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, STABILITY_SESSION, TRUST_MANAGED, TRUST_PROJECT, TRUST_USER, PromptFragment, PromptFragmentRegistry, base_fragments
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.prompt.prompt_conflicts import STATUS_AMBIGUOUS, STATUS_RESOLVED, PromptConflictAnalyzer, PromptConflictReport
+from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.controller import SessionController
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

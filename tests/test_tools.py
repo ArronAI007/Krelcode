@@ -4,7 +4,7 @@ import asyncio
 import re
 from pathlib import Path
 
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.time_tool import GetTimeTool
 from krelcode.tools.registry import ToolRegistry
 

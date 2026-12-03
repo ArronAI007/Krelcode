@@ -20,7 +20,7 @@ from krelcode.skills import (
     SkillUsageOutcome,
 )
 from krelcode.skills.tools import LoadSkillTool
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 
 
 def write_skill(

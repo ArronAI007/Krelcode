@@ -6,7 +6,7 @@ from pathlib import Path
 
 from krelcode.safety.commands import classify_command
 from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.tools.process import ProcessPlatform
+from krelcode.core.process import ProcessPlatform
 
 
 def windows_platform() -> ProcessPlatform:

@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from krelcode.agent.context_usage import build_context_usage_snapshot
+from krelcode.agent.context.context_usage import build_context_usage_snapshot
 from krelcode.core.messages import Message
 from krelcode.llm.cache import CACHE_MODE_IMPLICIT, CACHE_MODE_NONE
 from krelcode.llm.cache_planner import (

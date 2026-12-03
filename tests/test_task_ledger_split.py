@@ -33,7 +33,7 @@ from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.session.task_index import build_task_session_turn_index
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.llm.providers.mock import MockProvider
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

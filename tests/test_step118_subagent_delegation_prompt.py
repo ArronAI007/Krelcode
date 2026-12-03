@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.agent.tool_playbooks import DEFAULT_TOOL_PLAYBOOK_CATALOG
+from krelcode.agent.prompt.tool_playbooks import DEFAULT_TOOL_PLAYBOOK_CATALOG
 from krelcode.subagent.prompt import (
     SPAWN_AGENT_BASE_PROMPT,
     SPAWN_AGENT_FORK_ADDENDUM,
@@ -13,7 +13,7 @@ from krelcode.subagent.prompt import (
     build_spawn_agent_prompt,
 )
 from krelcode.subagent.tools import SpawnAgentTool
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.prompt import ToolPromptSpec
 
 

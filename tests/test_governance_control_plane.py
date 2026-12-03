@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.prompts import resolve_prompt_profile, select_prompt_release
 from krelcode.contracts.governance import (
     ArtifactIdentity,
@@ -31,7 +31,8 @@ from krelcode.plugins import PluginManager, PluginSignatureError
 from krelcode.governance.control_plane import DefaultControlPlane
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.safety.policy import SandboxPolicy
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

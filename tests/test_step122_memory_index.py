@@ -8,17 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.context_source import ContextRequest, MemoryContextSource
-from krelcode.agent.fragments import (
-    LAYER_L5_MODE_CONTRACT,
-    STABILITY_STATIC,
-    TRUST_MANAGED,
-)
-from krelcode.agent.memory_contract import (
-    MEMORY_CONTRACT_ID,
-    MEMORY_CONTRACT_PROMPT,
-    memory_contract_fragment,
-)
+from krelcode.agent.context.context_source import ContextRequest, MemoryContextSource
+from krelcode.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_STATIC, TRUST_MANAGED
+from krelcode.agent.prompt.memory_contract import MEMORY_CONTRACT_ID, MEMORY_CONTRACT_PROMPT, memory_contract_fragment
 from krelcode.session.memory import (
     MAX_INDEX_ENTRIES,
     MAX_INDEX_LINE_CHARS,
@@ -36,7 +28,7 @@ from krelcode.session.memory_candidates import (
     MemoryCandidateTrigger,
     MemoryTurnSnapshot,
 )
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.session.memory_tool import MemorySearchTool
 
 

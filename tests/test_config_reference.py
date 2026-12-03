@@ -7,7 +7,7 @@ ROOT = Path(__file__).parent.parent
 
 
 def test_all_cli_flags_documented():
-    from krelcode.app import build_parser
+    from krelcode.bootstrap.composition import build_parser
     text = (ROOT / "CONFIG.md").read_text(encoding="utf-8")
     missing = []
     for action in build_parser()._actions:
@@ -20,7 +20,7 @@ def test_all_cli_flags_documented():
 
 
 def test_tui_mouse_flags_are_explicit_and_default_to_config_resolution():
-    from krelcode.app import build_parser
+    from krelcode.bootstrap.composition import build_parser
 
     parser = build_parser()
     assert parser.parse_args([]).tui_mouse is None
@@ -29,7 +29,7 @@ def test_tui_mouse_flags_are_explicit_and_default_to_config_resolution():
 
 
 def test_ui_mode_cli_and_config_resolution(tmp_path: Path):
-    from krelcode.app import build_parser
+    from krelcode.bootstrap.composition import build_parser
     from krelcode.bootstrap.application_stages.context import (
         build_application_context,
     )
@@ -50,7 +50,7 @@ def test_ui_mode_cli_and_config_resolution(tmp_path: Path):
 
 
 def test_tui_mouse_defaults_to_native_copy_and_scroll(tmp_path: Path):
-    from krelcode.app import build_parser
+    from krelcode.bootstrap.composition import build_parser
     from krelcode.bootstrap.application_stages.context import (
         build_application_context,
     )
@@ -79,8 +79,8 @@ def test_tui_mouse_defaults_to_native_copy_and_scroll(tmp_path: Path):
 
 
 def test_default_max_steps_matches_agent_default():
-    from krelcode.agent.loop import DEFAULT_MAX_STEPS
-    from krelcode.app import build_parser
+    from krelcode.agent.turn.loop import DEFAULT_MAX_STEPS
+    from krelcode.bootstrap.composition import build_parser
 
     assert DEFAULT_MAX_STEPS >= 50
     assert build_parser().parse_args([]).max_steps == DEFAULT_MAX_STEPS

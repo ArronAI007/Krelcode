@@ -7,12 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.app import (
-    build_loop,
-    build_parser,
-    compose_hook_specs,
-    compose_mcp_config,
-)
+from krelcode.bootstrap.composition import build_loop, build_parser, compose_hook_specs, compose_mcp_config
 from krelcode.config import load_config_layers
 from krelcode.core.errors import ConfigError
 from krelcode.doctor import STATUS_FAIL, check_config_layers

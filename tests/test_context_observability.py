@@ -7,20 +7,11 @@ import json
 from pathlib import Path
 
 from krelcode.agent.context import ContextSection, WorkspaceContext
-from krelcode.agent.context_usage import (
-    build_context_usage_snapshot,
-    estimate_tool_schema_tokens,
-)
-from krelcode.agent.fragments import (
-    GROUP_RUNTIME,
-    PromptFragment,
-    PromptFragmentRegistry,
-    base_fragment,
-    workspace_fragments,
-)
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.tokens import estimate_history_tokens
+from krelcode.agent.context.context_usage import build_context_usage_snapshot, estimate_tool_schema_tokens
+from krelcode.agent.prompt.fragments import GROUP_RUNTIME, PromptFragment, PromptFragmentRegistry, base_fragment, workspace_fragments
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.core.tokens import estimate_history_tokens
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import EventBus, LLMStreamDelta, RunFinished
 from krelcode.core.context_events import ContextAssembled
@@ -29,12 +20,13 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_context
+from krelcode.session.commands.handlers.context_ops import handle_context
 from krelcode.session.commands.types import CommandRequest
 from krelcode.session.recorder import SessionRecorder
 from krelcode.session.state import SessionEventReducer, SessionViewState
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.render import StreamRenderer
 from krelcode.ui.tui.panels import build_panels

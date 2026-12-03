@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from pathlib import Path
 from typing import get_type_hints
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.events import RunStarted
@@ -20,7 +20,7 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.input import InputProcessor
 from krelcode.session.runner import run_session
 from krelcode.session.runtime_ports import SessionRuntimePorts
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

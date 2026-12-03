@@ -12,14 +12,9 @@ import pytest
 
 from krelcode.benchmarks import BEHAVIOR_CASES
 from krelcode.benchmarks import behavior as benchmark_behavior
-from krelcode.benchmarks.behavior import (
-    BehaviorCheck,
-    BehaviorMetric,
-    BehaviorReport,
-    BehaviorTrialResult,
-    ToolObservation,
-    aggregate_behavior_reports,
-)
+from krelcode.benchmarks.behavior_helpers import BehaviorCheck, BehaviorMetric, ToolObservation
+from krelcode.benchmarks.behavior_models import BehaviorReport, BehaviorTrialResult
+from krelcode.benchmarks.behavior_reporting import aggregate_behavior_reports
 from krelcode.benchmarks.report_store import (
     aggregate_behavior_report_files,
     load_behavior_report,
@@ -44,7 +39,7 @@ from krelcode.core.messages import Message, ToolCall
 from krelcode.doctor import STATUS_FAIL, STATUS_OK, check_telemetry
 from krelcode.session.commands import CommandRequest, builtin_command_registry
 from krelcode.session.commands.context import CommandContext
-from krelcode.session.commands.handlers.runtime_ops import handle_telemetry
+from krelcode.session.commands.handlers.prompt_release_ops import handle_telemetry
 from krelcode.telemetry import (
     TelemetryConfig,
     TelemetryConfigError,

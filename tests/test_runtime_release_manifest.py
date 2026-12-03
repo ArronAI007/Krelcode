@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.app import build_loop, build_parser
+from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.bootstrap.composition.release_manifest import (
     build_runtime_release_manifest,
 )

@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.contracts.semantic_events import (
     EventVisibility,
     SemanticCategory,
@@ -20,7 +20,7 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.semantic_protocol import classify_event, event_cursor
 from krelcode.session.envelope import SessionEnvelope
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

@@ -8,26 +8,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.attachments import (
-    ContextAttachmentKind,
-    attachment_id,
-    mode_permission_contract_attachment,
-)
-from krelcode.agent.context_assembler import ContextAssembler
-from krelcode.agent.context_cache_ledger import ContextCacheLedger
-from krelcode.agent.context_inspection import ContextInspectionService
-from krelcode.agent.context_plan import ContextPlanSnapshot
-from krelcode.agent.context_source import ContextRequest
-from krelcode.agent.fragments import (
-    LAYER_L5_MODE_CONTRACT,
-    STABILITY_TURN,
-    TRUST_MANAGED,
-    PromptFragmentRegistry,
-    base_fragment,
-)
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_assembler import PromptAssembler, PromptAssemblyRequest
-from krelcode.agent.prompt_plan import PromptPlanSnapshot
+from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id, mode_permission_contract_attachment
+from krelcode.agent.context.context_assembler import ContextAssembler
+from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
+from krelcode.agent.context.context_inspection import ContextInspectionService
+from krelcode.agent.context.context_plan import ContextPlanSnapshot
+from krelcode.agent.context.context_source import ContextRequest
+from krelcode.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragment
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
+from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
 from krelcode.agent.turn.runtime_state import AgentRuntimeState
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
@@ -42,15 +32,8 @@ from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.safety.rules import RuleDecision
 from krelcode.safety.runtime import RuntimePermissionManager
 from krelcode.subagent.manager import SubagentManager
-from krelcode.tools.base import (
-    PermissionMode,
-    RunMode,
-    RuntimeSnapshot,
-    ToolContext,
-    ToolDescriptor,
-    ToolResult,
-    ToolSource,
-)
+from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolDescriptor, ToolResult, ToolSource
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry

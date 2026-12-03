@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.app import build_loop, build_parser
+from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.bootstrap.composition import RuntimeServiceBinder
 
 

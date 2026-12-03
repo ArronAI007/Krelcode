@@ -19,10 +19,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.prompts import build_system_prompt
 from krelcode.agent.usage import UsageTracker
-from krelcode.app import default_tools
+from krelcode.bootstrap.composition import default_tools
 from krelcode.core.events import EventBus, PermissionDenied
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
@@ -31,7 +31,7 @@ from krelcode.session.autocommit import AutoCommitter
 from krelcode.session.checkpoint import CheckpointManager
 from krelcode.session.recorder import SessionRecorder, load_history
 from krelcode.subagent.manager import SubagentManager
-from krelcode.tools.base import ToolContext
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 PY = f"'{sys.executable}'"

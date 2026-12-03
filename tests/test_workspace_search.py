@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from krelcode.tools import workspace_search
-from krelcode.tools.base import ToolContext, TurnAbortSignal
+from krelcode.contracts.tool import TurnAbortSignal
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.grep import GrepTool
 from krelcode.tools.workspace_search import (
     RipgrepExecutionError,

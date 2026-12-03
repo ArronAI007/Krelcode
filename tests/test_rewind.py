@@ -6,8 +6,8 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.core.events import (
     EventBus,
     PlanUpdated,
@@ -25,7 +25,8 @@ from krelcode.session.commands import builtin_command_registry
 from krelcode.session.controller import SessionController
 from krelcode.session.manager import inspect_session
 from krelcode.session.recorder import SessionRecorder, load_history
-from krelcode.tools.base import PermissionMode, ToolContext
+from krelcode.contracts.tool import PermissionMode
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
 

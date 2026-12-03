@@ -6,9 +6,9 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.query import QueryEvent
-from krelcode.agent.runtime import AgentRuntime
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.core.events import (
     LLMStreamDelta,
     PlanUpdated,
@@ -29,7 +29,8 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
 from krelcode.session.repl_session import ReplSessionRunner, SessionPrompt
 from krelcode.session.state import SessionEventReducer, SessionPhase, SessionViewState
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.run_command import RunCommandTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.approval import ApprovalBroker

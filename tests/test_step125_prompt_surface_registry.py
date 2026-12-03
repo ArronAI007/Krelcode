@@ -8,28 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
-from krelcode.agent.prompt_surface import (
-    PromptSurfaceDescriptor,
-    PromptSurfaceKind,
-    PromptSurfaceRegistry,
-    PromptSurfaceSnapshot,
-    prompt_content_hash,
-)
-from krelcode.agent.prompt_surface_catalog import (
-    custom_command_prompt_surfaces,
-    hook_prompt_surfaces,
-    output_style_prompt_surfaces,
-    refresh_prompt_surfaces,
-    skill_prompt_surfaces,
-)
+from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, PromptSurfaceRegistry, PromptSurfaceSnapshot, prompt_content_hash
+from krelcode.agent.prompt.prompt_surface_catalog import custom_command_prompt_surfaces, hook_prompt_surfaces, output_style_prompt_surfaces, refresh_prompt_surfaces, skill_prompt_surfaces
 from krelcode.hooks import HookSpec
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.review import review_prompt_surface
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
 from krelcode.subagent.definition import AgentDefinitionManager
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 

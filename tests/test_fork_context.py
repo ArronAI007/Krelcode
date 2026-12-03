@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.loop import AgentLoop
+from krelcode.agent.turn.loop import AgentLoop
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
@@ -14,7 +14,8 @@ from krelcode.safety.policy import AllowAllPolicy
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.models import SUBAGENT_SYSTEM_PROMPT
 from krelcode.subagent.tools import SpawnAgentTool, WaitAgentTool
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 
 
 class EchoProvider:

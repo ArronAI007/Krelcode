@@ -6,12 +6,13 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.loop import INTERRUPTED_NOTE, STEERING_PREFIX, AgentLoop
+from krelcode.agent.turn.loop import INTERRUPTED_NOTE, STEERING_PREFIX, AgentLoop
 from krelcode.core.events import EventBus, UserSteered
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.tools.base import ToolContext, ToolResult
+from krelcode.contracts.tool import ToolResult
+from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
 
