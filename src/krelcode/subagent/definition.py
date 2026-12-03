@@ -8,9 +8,10 @@ statusline-setup、claude-code-guide）与 Krelcode 的独立 ``verifier``；用
 ``<workspace>/.krelcode/agents/reviewer.md``。项目级同名定义覆盖全局。
 Definition 只能缩小工具集合，不能绕过审批、Sandbox 或子代理防递归限制。
 """
-
 from __future__ import annotations
 
+
+from ..core.layout import UserLayout, WorkspaceLayout
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,8 +152,8 @@ class AgentDefinitionManager:
 
     def _build_roots(self) -> Tuple[_Root, ...]:
         candidates = [
-            _Root(self.home / ".krelcode" / "agents", "global"),
-            _Root(self.workspace_root / ".krelcode" / "agents", "project"),
+            _Root(UserLayout.for_home(self.home).root / "agents", "global"),
+            _Root(WorkspaceLayout.for_workspace(self.workspace_root).agents, "project"),
             _Root(self.workspace_root / ".agents" / "agents", "project"),
         ]
         for raw in self.extra_paths:

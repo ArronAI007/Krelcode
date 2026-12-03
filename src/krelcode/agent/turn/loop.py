@@ -5,6 +5,9 @@
 - 卡死检测、重复失败守卫与最大步数守卫
 """
 
+from pathlib import Path
+
+from krelcode.core.layout import WorkspaceLayout
 import asyncio
 from dataclasses import replace
 from typing import Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, cast
@@ -39,10 +42,7 @@ from krelcode.agent.turn.context_turn import ContextTurnCoordinator
 from krelcode.agent.turn.contract_gate import preflight_agent_contract, validate_agent_contract_inputs
 from krelcode.agent.turn.direct_tool import execute_direct_tool
 from krelcode.agent.turn.intent import TurnIntent, infer_turn_intent
-from krelcode.agent.turn.model_turn import (
-    LLMTurnResult,
-    ModelTurnExecutor,
-)
+from krelcode.agent.turn.model_turn import LLMTurnResult, ModelTurnExecutor
 from krelcode.agent.turn.loop_state import AgentLoopStateMachine
 from krelcode.agent.turn.middleware import LoopMiddlewarePipeline
 from krelcode.agent.turn.middleware_commit import MiddlewareHostMixin
@@ -68,10 +68,7 @@ from krelcode.agent.turn.runtime_ports import (
 )
 from krelcode.agent.turn.runtime_state import AgentRuntimeState, RuntimeStateHost
 from krelcode.agent.turn.runtime_composition import build_agent_services
-from krelcode.agent.turn.routing import (
-    HarnessRoutingTracker,
-    task_family_key,
-)
+from krelcode.agent.turn.routing import HarnessRoutingTracker, task_family_key
 from krelcode.agent.turn.runtime_services import MediaMemoryServicePort
 from krelcode.agent.turn.limits import max_steps_reached_text
 from krelcode.agent.turn.steering_runtime import STEERING_PREFIX  # facade re-export
@@ -286,8 +283,7 @@ class AgentLoop(
         )
         if self.dependencies.tool_definition_trust is None:
             self.dependencies.tool_definition_trust = ToolDefinitionTrustStore(
-                self.tool_context.workspace_root
-                / ".krelcode" / "security" / "tool-definitions.json"
+                _layout(self.tool_context.workspace_root).tool_definition_trust
             )
         self.context_coordinator = ContextTurnCoordinator(
             cast(ContextTurnHostPort, self), self.dependencies)
@@ -803,3 +799,7 @@ class AgentLoop(
     def set_llm(self, llm: LLMProvider) -> None:
         """Replace the provider through an explicit runtime-owned mutation."""
         self.llm = llm
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

@@ -13,8 +13,9 @@
 
 状态：ok(✓) / warn(⚠ 不阻断) / fail(✗ 影响使用)。exit code：有 fail → 1。
 """
-
 from __future__ import annotations
+
+from .core.layout import WorkspaceLayout
 
 import os
 import shutil
@@ -379,7 +380,7 @@ def check_git(workspace: Path) -> CheckResult:
 def check_workspace_writable(workspace: Path) -> CheckResult:
     try:
         workspace.mkdir(parents=True, exist_ok=True)
-        state_dir = workspace / ".krelcode"
+        state_dir = WorkspaceLayout.for_workspace(workspace).root
         state_dir.mkdir(parents=True, exist_ok=True)
         probe = state_dir / ".doctor-probe"
         probe.write_text("x", encoding="utf-8")

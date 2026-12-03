@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...core.layout import WorkspaceLayout
 import json
 import os
 from pathlib import Path
@@ -22,8 +23,7 @@ class PromptReleaseProposalStore:
 
     def __init__(self, workspace_root: Path | str) -> None:
         self.root = (
-            Path(workspace_root).expanduser().resolve()
-            / ".krelcode" / "prompt-releases"
+            _layout(Path(workspace_root).expanduser().resolve()).prompt_releases
         )
         self.proposals_dir = self.root / "proposals"
         self.approvals_dir = self.root / "approvals"
@@ -143,3 +143,7 @@ class PromptReleaseProposalStore:
 
 
 __all__ = ["PromptReleaseProposalStore"]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

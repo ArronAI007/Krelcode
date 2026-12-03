@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 import os
 import shutil
@@ -56,7 +57,7 @@ class LocalTransactionalStateStore(StateCheckpointStorePort):
         self.base = (
             Path(directory)
             if directory is not None
-            else self.workspace_root / ".krelcode" / "state"
+            else _layout(self.workspace_root).root / "state"
         )
         self.transactions = self.base / "transactions"
         self.index = self.base / "index"
@@ -480,3 +481,7 @@ __all__ = [
 ]
 
 LocalStateStore = LocalTransactionalStateStore
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

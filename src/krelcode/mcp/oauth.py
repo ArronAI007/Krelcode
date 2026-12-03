@@ -5,9 +5,10 @@ keeps its zero-dependency contract. It supports static tokens, refresh tokens,
 client-credentials, protected-resource metadata discovery, dynamic client
 registration, and an interactive authorization-code + PKCE flow.
 """
-
 from __future__ import annotations
 
+
+from ..core.layout import UserLayout
 import asyncio
 import base64
 import hashlib
@@ -152,7 +153,7 @@ class OAuthTokenManager:
         self.token_path = (
             Path(token_path).expanduser()
             if token_path is not None
-            else Path.home() / ".krelcode" / "mcp-oauth.json"
+            else UserLayout.default().root / "mcp-oauth.json"
         )
         self._request = request or _urllib_http_request
         self._log = log or (lambda _message: None)

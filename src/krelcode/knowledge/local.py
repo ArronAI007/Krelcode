@@ -1,6 +1,7 @@
 """Zero-dependency local knowledge source and deterministic lexical index."""
-
 from __future__ import annotations
+
+from ..core.layout import UserLayout, WorkspaceLayout
 
 import hashlib
 import json
@@ -44,11 +45,7 @@ from krelcode.contracts.derived_view import (
 )
 from krelcode.core.redact import SecretRedactor
 from .adapters import reciprocal_rank_fusion
-from .chunking import (
-    MAX_CHUNK_CHARS,
-    chunk_document,
-    chunk_search_text,
-)
+from .chunking import MAX_CHUNK_CHARS, chunk_document, chunk_search_text
 from .index_state import (
     CHUNKER_VERSION,
     EMBEDDING_MODEL_VERSION,
@@ -765,14 +762,14 @@ class LocalKnowledgeBase(KnowledgeServicePort):
         sources = [
             LocalKnowledgeSource(
                 "local-project",
-                self.workspace_root / ".krelcode" / "knowledge",
+                WorkspaceLayout.for_workspace(self.workspace_root).knowledge,
                 scope=KnowledgeScope.PROJECT,
                 project_id=str(self.workspace_root),
                 redactor=self.redactor,
             ),
             LocalKnowledgeSource(
                 "local-user",
-                self.home / ".krelcode" / "knowledge",
+                UserLayout.for_home(self.home).root / "knowledge",
                 scope=KnowledgeScope.USER,
                 redactor=self.redactor,
             ),

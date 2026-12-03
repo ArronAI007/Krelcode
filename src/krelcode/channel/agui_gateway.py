@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import asyncio
 import threading
 import uuid
@@ -614,9 +615,8 @@ def build_agui_gateway(
     log: Optional[Callable[[str], None]] = None,
 ) -> AGUIGateway:
     bindings = LocalChannelBindingStore(
-        config.bindings_path or (
-            config.workspace
-            / ".krelcode" / "channel" / "bindings.json"))
+        config.bindings_path
+        or _layout(config.workspace).channel_bindings)
     resolver = StaticChannelIdentityResolver(
         {},
         fallback_template=RuntimeIdentity(
@@ -668,3 +668,7 @@ __all__ = [
     "AGUITaskPage",
     "build_agui_gateway",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

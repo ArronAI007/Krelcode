@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import os
 import re
 import shutil
@@ -62,7 +63,7 @@ class SandboxRuntimePolicy:
             return
         limit_bytes = limit_mb * 1024 * 1024
         used = _bounded_directory_size(
-            workspace_root / ".krelcode" / "sandbox",
+            _layout(workspace_root).sandbox,
             limit_bytes=limit_bytes,
         )
         if used > limit_bytes:
@@ -192,3 +193,7 @@ def _bounded_directory_size(root: Path, *, limit_bytes: int) -> int:
 
 
 __all__ = ["SandboxRuntimePolicy"]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

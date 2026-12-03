@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...core.layout import CONTEXT_CHECKPOINTS_SUBDIR, WORKSPACE_DIRNAME
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,7 +15,7 @@ from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.core.messages import Message
 
 
-CONTEXT_CHECKPOINT_DIRNAME = Path(".krelcode") / "context-checkpoints"
+CONTEXT_CHECKPOINT_DIRNAME = Path(WORKSPACE_DIRNAME) / CONTEXT_CHECKPOINTS_SUBDIR
 CONTEXT_CHECKPOINT_VERSION = 1
 MAX_TRACKED_FILES = 256
 MAX_TREE_ENTRIES = 5_000

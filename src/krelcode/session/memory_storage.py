@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 import re
 import threading
@@ -64,11 +65,7 @@ from .memory_models import (
 )
 from ..contracts.asset import AssetSensitivity
 from ..contracts.memory_governance import MemoryAccessGrant
-from .memory_utils import (
-    memory_digest,
-    normalize_memory_text,
-    sanitize_memory_text,
-)
+from .memory_utils import memory_digest, normalize_memory_text, sanitize_memory_text
 from .memory_store_guards import (
     assert_memory_writable,
     copy_session_memory,
@@ -112,7 +109,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
     ) -> None:
         self.workspace_root = Path(workspace_root)
         self.project_path = Path(path) if path is not None else (
-            self.workspace_root / ".krelcode" / "memory" / "entries.jsonl")
+            WorkspaceLayout.for_workspace(self.workspace_root).memory_entries)
         # ``path`` is retained as the historical project-store override.
         self.path = self.project_path
         self.user_path = (

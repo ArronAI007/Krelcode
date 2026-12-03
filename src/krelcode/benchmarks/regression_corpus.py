@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 import os
 from pathlib import Path
@@ -106,8 +107,7 @@ class RegressionCorpusBuilder:
 class RegressionCorpusStore:
     def __init__(self, workspace_root: Path) -> None:
         self.root = (
-            Path(workspace_root).expanduser().resolve()
-            / ".krelcode" / "evaluation" / "regressions"
+            _layout(Path(workspace_root).expanduser().resolve()).evaluation_regressions
         )
 
     def save(self, regression: RegressionSet) -> Path:
@@ -190,3 +190,7 @@ __all__ = [
     "RegressionCorpusError",
     "RegressionCorpusStore",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

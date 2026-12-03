@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...core.layout import WorkspaceLayout
 import hashlib
 import json
 import re
@@ -106,7 +107,7 @@ def persist_tool_output(
     if len(content) <= inline_limit:
         return content
     try:
-        out_dir = workspace_root / ".krelcode" / "tool_outputs"
+        out_dir = _layout(workspace_root).tool_outputs
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_name = "".join(
             item if item.isalnum() or item in "-_" else "_"
@@ -131,3 +132,7 @@ __all__ = [
     "persisted_output_path",
     "redact_json",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

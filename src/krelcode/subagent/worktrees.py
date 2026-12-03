@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 from pathlib import Path
 from typing import Tuple
 
@@ -29,7 +30,7 @@ class SubagentWorktreeManager:
             raise ValueError(
                 "隔离子代理要求工作区是 git 仓库（先 git init，或不用 isolated）")
         branch = f"krelcode/agent-{agent_id}"
-        path = self.workspace_root / ".krelcode" / "worktrees" / agent_id
+        path = _layout(self.workspace_root).worktrees / agent_id
         path.parent.mkdir(parents=True, exist_ok=True)
         out = await _git(
             self.workspace_root, "worktree", "add", str(path), "-b", branch)
@@ -64,3 +65,7 @@ class SubagentWorktreeManager:
 
 
 __all__ = ["SubagentWorktreeManager"]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

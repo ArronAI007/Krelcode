@@ -1,7 +1,8 @@
 """Workspace/user Markdown slash commands (``CommandSource.CUSTOM``)."""
-
 from __future__ import annotations
 
+
+from ...core.layout import UserLayout, WorkspaceLayout
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,8 +78,8 @@ class CustomCommandManager:
 
     def _roots(self) -> tuple[_Root, ...]:
         candidates = [
-            _Root(self.home / ".krelcode" / "commands", "user"),
-            _Root(self.workspace_root / ".krelcode" / "commands", "project"),
+            _Root(UserLayout.for_home(self.home).root / "commands", "user"),
+            _Root(WorkspaceLayout.for_workspace(self.workspace_root).commands, "project"),
             _Root(self.workspace_root / ".commands", "project"),
         ]
         for raw in self.extra_paths:

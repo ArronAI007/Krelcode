@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import UserLayout, WorkspaceLayout, WorkspaceLayout
 import argparse
 import asyncio
 import contextlib
@@ -70,11 +71,7 @@ from .prompt_helpers import (
     _scope_filtered,
     _stable_prefix_is_isolated,
 )
-from .prompt_models import (
-    PromptBenchmarkCheck,
-    PromptBenchmarkMetric,
-    _ScenarioOutcome,
-)
+from .prompt_models import PromptBenchmarkCheck, PromptBenchmarkMetric, _ScenarioOutcome
 
 
 def _require_context_plan(loop: AgentLoop) -> ContextPlanSnapshot:
@@ -541,7 +538,7 @@ async def _run_fork(root: Path) -> _ScenarioOutcome:
         context_plan=_require_context_plan(loop),
     )
     assert checkpoint is not None
-    sessions = fixture.root / ".krelcode" / "sessions"
+    sessions = WorkspaceLayout.for_workspace(fixture.root).sessions
     sessions.mkdir(parents=True, exist_ok=True)
     source_path = sessions / f"{source_session}.jsonl"
     source_path.write_text("", encoding="utf-8")
@@ -568,8 +565,8 @@ async def _run_fork(root: Path) -> _ScenarioOutcome:
     )
     source_store = MemoryStore(
         fixture.root,
-        path=fixture.root / ".krelcode" / "memory" / "entries.jsonl",
-        user_path=fixture.home / ".krelcode" / "memory" / "entries.jsonl",
+        path=WorkspaceLayout.for_workspace(fixture.root).memory_entries,
+        user_path=UserLayout.for_home(fixture.home).root / "memory" / "entries.jsonl",
         session_id=source_session,
     )
     source_session_ids = {

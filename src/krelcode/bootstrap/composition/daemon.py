@@ -1,6 +1,6 @@
 """Daemon worker and compatibility parser composition."""
-
 from __future__ import annotations
+
 
 import argparse
 import os
@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Mapping, Optional, cast
 
 from krelcode.core.redact import SecretRedactor
+from krelcode.core.layout import WorkspaceLayout
 
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from ...agent.turn.runtime import AgentRuntime
@@ -273,10 +274,8 @@ async def build_daemon_agent_runtime(
         mcp=supervisor,
         browser=loop.browser_runtime,
     )
-    runtime_state_path = (
-        request.workspace_root
-        / ".krelcode" / "runtime" / "daemon-tasks.json"
-    )
+    layout = WorkspaceLayout.for_workspace(request.workspace_root)
+    runtime_state_path = layout.runtime_daemon_tasks
     authoritative_query = LocalAuthoritativeQueryRegistry()
     authoritative_query.register(
         "workspace",
@@ -402,12 +401,10 @@ async def build_daemon_agent_runtime(
         ),
     )
     storage_lifecycle_metrics_store = LocalStorageLifecycleMetricsStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "storage" / "storage-metrics.jsonl"
+        layout.storage_metrics,
     )
     storage_lifecycle_registry = LocalStorageLifecycleRegistry(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "storage" / "lifecycle.sqlite3"
+        layout.storage_lifecycle,
     )
     environment_runtime = LocalEnvironmentProvisioner(
         loop.tool_context.workspace_root,
@@ -420,10 +417,7 @@ async def build_daemon_agent_runtime(
             "enabled",
             False,
         )),
-        state_root=(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "environments"
-        ),
+        state_root=layout.environments,
         log=request.log,
     )
     environment_runtime.storage_lifecycle_registry = (
@@ -450,9 +444,8 @@ async def build_daemon_agent_runtime(
     from ...safety.security_flow import RuleBasedOutboundDataGuard
     agent_identity_registry = (
         AgentIdentityRegistry(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "enterprise" / "agent-identities.json"
-        )
+            layout.agent_identities,
+    )
         if enterprise_policy.enabled else None
     )
     loop.services.core.tool_context.services = replace(
@@ -464,12 +457,10 @@ async def build_daemon_agent_runtime(
         ),
     )
     workspace_fencing_metrics_store = LocalWorkspaceFencingMetricsStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "workspaces" / "fencing-metrics.jsonl"
+        layout.workspace_fencing_metrics,
     )
     artifact_store = LocalArtifactStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "artifacts",
+        layout.artifacts,
         metrics_store=workspace_fencing_metrics_store,
         lifecycle_metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
@@ -499,16 +490,14 @@ async def build_daemon_agent_runtime(
     )
     lifecycle_events = CompositeEnvironmentEventSink((
         EnvironmentAuditLog(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "environments" / "lifecycle.jsonl"),
+            layout.environment_lifecycle),
         EnvironmentBusEventSink(loop.services.core.bus),
     ))
     environment_lifecycle = EnvironmentLifecycleDriver(
         environment_runtime,
         artifact_store=artifact_store,
         evidence_store=LocalEvidenceStore(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "evidence",
+            layout.evidence,
             lifecycle_registry=storage_lifecycle_registry,
             lifecycle_metrics_store=storage_lifecycle_metrics_store,
             require_scope=enterprise_policy.enabled,
@@ -579,8 +568,7 @@ async def build_daemon_agent_runtime(
     agent_runtime.environment_pool = environment_pool
     agent_runtime.environment_reaper = environment_reaper
     environment_template_registry = LocalEnvironmentTemplateRegistry(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "environments" / "templates.json"
+        layout.environment_templates,
     )
     agent_runtime.environment_template_registry = environment_template_registry
     configure_prewarm_pools(
@@ -592,10 +580,7 @@ async def build_daemon_agent_runtime(
             else []
         ),
     )
-    workspace_index = (
-        loop.tool_context.workspace_root
-        / ".krelcode" / "workspaces" / "index.json"
-    )
+    workspace_index = layout.workspace_index
     agent_runtime.workspace_store = LocalPartitionedProjectWorkspaceStore(
         workspace_index.parent,
         metrics_store=workspace_fencing_metrics_store,
@@ -618,24 +603,20 @@ async def build_daemon_agent_runtime(
         )
     )
     agent_runtime.data_plane_port = LocalDataPlaneCatalog(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "data-plane" / "resources.json",
+        layout.data_plane_resources,
         lifecycle_registry=storage_lifecycle_registry,
         metrics_store=storage_lifecycle_metrics_store,
     )
     state_object_catalog = LocalStateObjectCatalog(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "catalog.json",
+        layout.state_object_catalog,
         require_scope=enterprise_policy.enabled,
     )
     agent_runtime.cost_ledger = LocalCostLedger(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "cost-ledger.jsonl",
+        layout.cost_ledger,
         catalog=state_object_catalog,
     )
     agent_runtime.task_cost_ledger = LocalTaskCostLedger(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "task-cost-ledger.jsonl",
+        layout.task_cost_ledger,
     )
     for capability in (
         StorageCapabilities(
@@ -745,13 +726,11 @@ async def build_daemon_agent_runtime(
         runtime_state_path.with_suffix("")
     )
     agent_runtime.derived_index_store = LocalDerivedIndexStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "derived-indexes.json",
+        layout.state_object_derived_indexes,
         state_object_catalog=state_object_catalog,
     )
     agent_runtime.object_reference_registry = LocalObjectReferenceRegistry(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "references.json"
+        layout.state_object_references,
     )
     workspace_provisioner = getattr(
         environment_pool, "provisioner", None)
@@ -759,20 +738,15 @@ async def build_daemon_agent_runtime(
         workspace_provisioner.object_reference_registry = (
             agent_runtime.object_reference_registry)
     task_runtime.recovery_bundle_store = LocalTaskRecoveryBundleStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "recovery-bundles"
+        layout.recovery_bundles,
     )
     task_runtime.checkpoint_metrics_store = LocalCheckpointMetricsStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects"
-        / "checkpoint-metrics.jsonl"
+        layout.checkpoint_metrics,
     )
     agent_runtime.durable_execution_metrics_store = (
         LocalDurableExecutionMetricsStore(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "state-objects"
-            / "durable-execution-metrics.jsonl"
-        )
+            layout.durable_execution_metrics,
+    )
     )
     task_runtime.object_reference_registry = (
         agent_runtime.object_reference_registry
@@ -831,8 +805,7 @@ async def build_daemon_agent_runtime(
         if callable(refresh):
             refresh()
     agent_runtime.project_semantic_graph = LocalProjectSemanticGraph(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "semantics" / "project-graph.json",
+        layout.project_graph,
         state_object_catalog=state_object_catalog,
     )
     memory_store = getattr(
@@ -851,8 +824,7 @@ async def build_daemon_agent_runtime(
     if not isinstance(shared_cache_config, dict):
         shared_cache_config = {}
     agent_runtime.shared_workspace_cache = LocalWorkspaceSharedCache(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "shared-cache",
+        layout.shared_cache,
         max_bytes=int(shared_cache_config.get("max_bytes", 0) or 0),
         tenant_quota_bytes=int(
             shared_cache_config.get("tenant_quota_bytes", 0) or 0),
@@ -874,8 +846,7 @@ async def build_daemon_agent_runtime(
             "remote_object_storage_enabled", False))
     object_store = (
         LocalObjectStorageAdapter(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "object-store")
+            layout.object_store)
         if remote_object_enabled else None
     )
     shared_filesystem_enabled = bool(
@@ -884,10 +855,7 @@ async def build_daemon_agent_runtime(
     shared_filesystem = (
         LocalSharedFilesystemAdapter(Path(
             workspace_storage_config.get("shared_filesystem_root")
-            or (
-                loop.tool_context.workspace_root
-                / ".krelcode" / "shared-filesystem"
-            )
+            or layout.shared_filesystem
         ))
         if shared_filesystem_enabled else None
     )
@@ -915,8 +883,7 @@ async def build_daemon_agent_runtime(
     environment_pool.workspace_store = agent_runtime.workspace_store
     environment_pool.require_workspace_ownership = True
     environment_pool.dependency_delta_store = LocalDependencyDeltaStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "environments" / "dependency-deltas.jsonl"
+        layout.environment_dependency_deltas,
     )
     environment_api = LocalEnvironmentApi(
         pool=environment_pool,
@@ -943,20 +910,17 @@ async def build_daemon_agent_runtime(
         request.log(
             f"[environment] HTTP gateway: {http_gateway.base_url}")
     agent_runtime.affinity_store = LocalSessionAffinityStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "workspaces" / "sessions.json"
+        layout.workspace_sessions,
     )
     agent_gateway.bind_affinity_store(agent_runtime.affinity_store)
     wait_store = LocalWaitRecordStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "runtime" / "waits.json"
+        layout.runtime_waits,
     )
     wait_policy_raw = environment_config.get("wait_policy")
     wait_policy = WaitExecutionPolicy.from_mapping(
         wait_policy_raw if isinstance(wait_policy_raw, Mapping) else {})
     wake_inbox = LocalWakeInbox(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "runtime" / "wake-inbox.json"
+        layout.runtime_wake_inbox,
     )
     wait_executor = agent_runtime.configure_wait_control(
         wait_store=wait_store,

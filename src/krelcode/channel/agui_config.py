@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,7 +87,7 @@ class AGUIGatewayConfig:
         bindings = (
             Path(self.bindings_path).expanduser()
             if self.bindings_path is not None
-            else self.workspace / ".krelcode" / "channel" / "bindings.json"
+            else _layout(self.workspace).channel / "bindings.json"
         )
         if not bindings.is_absolute():
             bindings = self.workspace / bindings
@@ -177,3 +178,7 @@ def _strings(value: object) -> tuple[str, ...]:
 
 
 __all__ = ["AGUIGatewayConfig"]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

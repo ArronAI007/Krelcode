@@ -3,9 +3,10 @@
 These helpers only build and connect infrastructure adapters; the stage keeps
 ownership of ordering, configuration lookup and failure handling.
 """
-
 from __future__ import annotations
 
+
+from ...core.layout import WorkspaceLayout
 import os
 import time
 import uuid
@@ -63,12 +64,10 @@ async def wire_runtime_infrastructure(
 ) -> dict[str, object]:
     """Build and connect storage, environment, credential and identity adapters."""
     storage_lifecycle_metrics_store = LocalStorageLifecycleMetricsStore(
-        workspace_root
-        / ".krelcode" / "storage" / "storage-metrics.jsonl"
+        WorkspaceLayout.for_workspace(workspace_root).storage_metrics
     )
     storage_lifecycle_registry = LocalStorageLifecycleRegistry(
-        workspace_root
-        / ".krelcode" / "storage" / "lifecycle.sqlite3"
+        WorkspaceLayout.for_workspace(workspace_root).storage_lifecycle
     )
     environment_runtime = LocalEnvironmentProvisioner(
         workspace_root,
@@ -82,8 +81,7 @@ async def wire_runtime_infrastructure(
             False,
         )),
         state_root=(
-            workspace_root
-            / ".krelcode" / "environments"
+            WorkspaceLayout.for_workspace(workspace_root).environments
         ),
         log=note,
     )
@@ -107,8 +105,7 @@ async def wire_runtime_infrastructure(
     from ...safety.security_flow import RuleBasedOutboundDataGuard
     agent_identity_registry = (
         AgentIdentityRegistry(
-            workspace_root
-            / ".krelcode" / "enterprise" / "agent-identities.json"
+            WorkspaceLayout.for_workspace(workspace_root).agent_identities
         )
         if enterprise_policy.enabled else None
     )

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from ...core.layout import (
+    MANAGED_SUBDIR,
+    RULES_FILENAME,
+    WORKSPACE_DIRNAME,
+)
 import hashlib
 import os
 import subprocess
@@ -16,7 +21,8 @@ from krelcode.agent.context.context_checkpoint_models import (
 from krelcode.core.process import process_isolation_kwargs
 
 
-_MANAGED_INSTRUCTION_RELPATH = Path(".krelcode") / "managed" / "AGENTS.md"
+_MANAGED_INSTRUCTION_RELPATH = (
+    Path(WORKSPACE_DIRNAME) / MANAGED_SUBDIR / RULES_FILENAME)
 
 
 def workspace_fingerprint(

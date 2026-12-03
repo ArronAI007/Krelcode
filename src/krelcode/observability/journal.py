@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import asyncio
 import json
 import os
@@ -181,7 +182,7 @@ class ObservabilitySink:
         if not safe_run_id:
             raise ValueError("run_id 必须包含安全字符")
         root = Path(workspace_root).expanduser().resolve()
-        self.run_dir = root / ".krelcode" / "observability" / "runs" / safe_run_id
+        self.run_dir = WorkspaceLayout.for_workspace(root).observability_runs / safe_run_id
         self.manifest = manifest
         self.projector = EventProjector(
             manifest.run_id,

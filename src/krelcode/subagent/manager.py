@@ -6,6 +6,7 @@
 """
 
 
+from ..core.layout import WorkspaceLayout
 import asyncio
 import time
 from dataclasses import replace
@@ -67,11 +68,7 @@ from .delegation_runtime import (
 from .manager_reads import MemoryStorePort, SubagentReadMixin
 from .manager_control import SubagentControlMixin
 from .sidechain import SidechainStore
-from .tool_scope import (
-    mcp_server_name,
-    restrict_mcp_tools,
-    restrict_memory_tools,
-)
+from .tool_scope import mcp_server_name, restrict_mcp_tools, restrict_memory_tools
 from .contracts import STATUS_RUNNING
 from .worktrees import SubagentWorktreeManager
 from .workspace_version import capture_workspace_version
@@ -672,7 +669,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         loop.parent_policy_instruction_hash = parent_policy_hash
 
         context_store_directory = (
-            tool_context.workspace_root / ".krelcode" / "context-checkpoints"
+            _layout(tool_context.workspace_root).context_checkpoints
             / "subagents" / agent_id
         )
         child_context_store = ContextCheckpointStore(
@@ -836,3 +833,6 @@ from .memory_grants import (
     _MemoryDelegationGrantStore as _MemoryDelegationGrantStore,
 )
 
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...core.layout import WorkspaceLayout
 import argparse
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -343,7 +344,7 @@ async def _build_plugin_plane(
         return plugin_manager
     except (PluginTrustError, PluginSignatureError) as exc:
         empty_store = PluginTrustStore(
-            workspace_root / ".krelcode" / ".plugin-trust-disabled.json",
+            WorkspaceLayout.for_workspace(workspace_root).plugin_trust_disabled,
             load=False,
         )
         log(f"[plugins] 信任库无效，插件系统已 fail-closed 禁用: {exc}")

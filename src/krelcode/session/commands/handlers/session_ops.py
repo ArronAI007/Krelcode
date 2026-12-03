@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ....core.layout import WorkspaceLayout
 from pathlib import Path
 from typing import cast
 
@@ -226,7 +227,7 @@ async def handle_export(ctx: CommandContext) -> CommandResult:
         else:
             out = export_session(
                 ctx.loop.history,
-                export_dir=ctx.workspace_root / ".krelcode" / "exports",
+                export_dir=_layout(ctx.workspace_root).exports,
                 redactor=redactor)
     except OSError as exc:
         return _ok(f"  [export] 导出失败: {exc}")
@@ -238,3 +239,7 @@ async def handle_reset(ctx: CommandContext) -> CommandResult:
     if ctx.rewind is not None:
         ctx.rewind.timeline.clear()
     return _ok("（历史已清空）", clear_tool_outputs=True)
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

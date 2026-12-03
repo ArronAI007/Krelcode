@@ -1,6 +1,7 @@
 """Plugin discovery, manifest verification and component loading."""
-
 from __future__ import annotations
+
+from ..core.layout import UserLayout, WorkspaceLayout
 
 import asyncio
 import json
@@ -72,7 +73,7 @@ class PluginCatalogMixin:
         self.state_path = (
             Path(state_path).expanduser()
             if state_path is not None
-            else self.home / ".krelcode" / "plugin-state.json"
+            else UserLayout.for_home(self.home).root / "plugin-state.json"
         )
         self.trust_policy = trust_policy or PluginTrustPolicy()
         self.trust_store = trust_store or PluginTrustStore(
@@ -97,11 +98,11 @@ class PluginCatalogMixin:
 
     @property
     def user_root(self) -> Path:
-        return self.home / ".krelcode" / "plugins"
+        return UserLayout.for_home(self.home).plugins
 
     @property
     def project_root(self) -> Path:
-        return self.workspace_root / ".krelcode" / "plugins"
+        return WorkspaceLayout.for_workspace(self.workspace_root).plugins
 
     def roots(self) -> tuple[Path, ...]:
         roots = [self.user_root, self.project_root, *self.extra_paths]

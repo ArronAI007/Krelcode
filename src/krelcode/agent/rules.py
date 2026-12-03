@@ -24,9 +24,11 @@ only import below the workspace root.  Sensitive files, cycles, duplicate
 imports and oversized trees are rejected or bounded and reported as structured
 diagnostics.
 """
-
 from __future__ import annotations
 
+
+from ..core.layout import RULES_FILENAME, WORKSPACE_DIRNAME
+from ..core.layout import UserLayout, WorkspaceLayout
 import os
 import re
 from dataclasses import dataclass, field
@@ -40,7 +42,8 @@ from krelcode.tools.paths import read_text_file
 from krelcode.core.secret_guard import classify_secret_path
 
 RULE_FILE_NAMES = ("AGENTS.md", "KRELCODE.md")
-USER_RULE_RELPATH = Path(".krelcode") / "AGENTS.md"
+USER_LAYOUT = UserLayout.default()
+USER_RULE_RELPATH = Path(WORKSPACE_DIRNAME) / RULES_FILENAME
 DEFAULT_RULES_MAX_CHARS = 8_000
 DEFAULT_IMPORT_MAX_DEPTH = 5
 DEFAULT_IMPORT_MAX_FILES = 32
@@ -310,8 +313,8 @@ class RuleLoader:
         ]
         candidates.extend((
             Path("/etc/krelcode/AGENTS.md"),
-            self.home / ".krelcode" / "managed" / "AGENTS.md",
-            self.workspace_root / ".krelcode" / "managed" / "AGENTS.md",
+            UserLayout.for_home(self.home).managed_rules,
+            WorkspaceLayout.for_workspace(self.workspace_root).managed_rules,
         ))
         candidates.extend(self.managed_paths)
         return tuple(candidates)
@@ -328,7 +331,7 @@ class RuleLoader:
 
     def _load_user(self, state: _LoadState) -> None:
         path = self.home / USER_RULE_RELPATH
-        self._load_entry(state, path, RuleScope.USER, trusted_root=self.home / ".krelcode")
+        self._load_entry(state, path, RuleScope.USER, trusted_root=UserLayout.for_home(self.home).root)
 
     def _load_project(self, state: _LoadState) -> None:
         path = _first_rule_file(self.workspace_root)
@@ -525,13 +528,13 @@ class RuleLoader:
         if scope is RuleScope.USER:
             try:
                 return "~/.krelcode/" + path.relative_to(
-                    self.home / ".krelcode").as_posix()
+                    UserLayout.for_home(self.home).root).as_posix()
             except ValueError:
                 return str(path)
         if scope is RuleScope.MANAGED:
             try:
                 return "~/.krelcode/" + path.relative_to(
-                    self.home / ".krelcode").as_posix()
+                    UserLayout.for_home(self.home).root).as_posix()
             except ValueError:
                 pass
         try:

@@ -1,6 +1,6 @@
 """Agent runtime and model hot-switch composition."""
-
 from __future__ import annotations
+
 
 import argparse
 from dataclasses import replace
@@ -88,6 +88,7 @@ from ...contracts.service_ports import (
     PromptReleasePipelinePort,
 )
 from ...core.interactions import UserInputPort
+from ...core.layout import WorkspaceLayout
 from ...extensions import ExtensionRecord
 from ...plugins import PluginRecord
 from ...subagent.sidechain import SidechainStore
@@ -129,12 +130,13 @@ async def build_loop(
     )
     workspace_root = foundation.workspace_root
     policy = foundation.enterprise_policy
+    layout = WorkspaceLayout.for_workspace(workspace_root)
     artifact_store = LocalArtifactStore(
-        workspace_root / ".krelcode" / "artifacts",
+        layout.artifacts,
         require_scope=policy.enabled,
     )
     workspace_store = LocalWorkspaceStore(
-        workspace_root / ".krelcode" / "workspace")
+        layout.workspaces)
     bus = foundation.bus
     llm = foundation.llm
     redactor = foundation.redactor
@@ -162,8 +164,7 @@ async def build_loop(
     ).strip().lower() not in {"0", "false", "off", "no"}
     organization_path = knowledge_config.get("organization_path")
     derived_view_runtime = LocalDerivedViewRuntimeStore(
-        foundation.workspace_root
-        / ".krelcode" / "derived-index" / "runtime.sqlite3")
+        layout.derived_index_runtime)
     organization_root = None
     if organization_path:
         organization_root = Path(str(organization_path)).expanduser()
@@ -208,8 +209,7 @@ async def build_loop(
     external_event_broker = (
         LocalExternalEventBroker(
             inbox=LocalExternalEventInbox(
-                foundation.workspace_root
-                / ".krelcode" / "runtime" / "external-events.json"
+                layout.runtime_external_events
             )
         )
         if bool(runtime_options.get("external_events", False))
@@ -366,8 +366,7 @@ async def build_loop(
                 ),
                 artifact_store=artifact_store,
                 delegation_grants=LocalDelegationGrantStore(
-                    workspace_root
-                    / ".krelcode" / "delegations" / "grants.json"),
+                    layout.delegation_grants),
                 max_concurrent=max(
                     1, int(runtime_options.get("max_subagents", 8) or 8)),
             ),

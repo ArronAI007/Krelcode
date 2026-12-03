@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 import re
 import threading
@@ -52,7 +53,7 @@ class MemoryCandidateQueue:
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.path = Path(path) if path is not None else (
-            self.workspace_root / ".krelcode" / "memory" / "candidates.jsonl")
+            _layout(self.workspace_root).memory_candidates)
         self.project_id = _project_id(self.workspace_root)
         self.redactor = redactor
         self.writer_id = f"candidate-{uuid.uuid4().hex[:12]}"
@@ -578,3 +579,7 @@ __all__ = [
     "MemoryCandidateRevisionConflict",
     "decide_memory_conflict",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

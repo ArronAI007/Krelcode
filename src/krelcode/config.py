@@ -16,9 +16,10 @@ duplicating hooks, plugin roots or MCP declarations.
 An explicit ``--config`` path keeps the historical escape hatch: it is loaded as
 an exclusive configuration source and is not merged with machine/project files.
 """
-
 from __future__ import annotations
 
+
+from .core.layout import UserLayout
 import copy
 import os
 import sys
@@ -34,7 +35,7 @@ CONFIG_SCOPES = ("user", "project", "local", "managed")
 DEFAULT_PATHS = (
     Path("krelcode.toml"),
     Path("krelcode.local.toml"),
-    Path.home() / ".krelcode" / "config.toml",
+    UserLayout.default().config,
 )
 
 
@@ -134,7 +135,7 @@ def default_config_layers(
     home_path = Path(home).expanduser() if home is not None else Path.home()
     env = os.environ if environ is None else environ
     ordered = (
-        ("user", home_path / ".krelcode" / "config.toml"),
+        ("user", UserLayout.for_home(home_path).config),
         ("project", workspace / "krelcode.toml"),
         ("local", workspace / "krelcode.local.toml"),
         ("managed", _managed_config_path(env)),

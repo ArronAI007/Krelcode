@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..core.layout import UserLayout, WorkspaceLayout
+from ..core.layout import WorkspaceLayout
 import asyncio
 import json
 import re
@@ -561,7 +563,7 @@ async def _run_fork_memory_isolation(
     )
     if checkpoint is None:
         raise RuntimeError("无法创建 fork benchmark checkpoint")
-    sessions = session.workspace_root / ".krelcode" / "sessions"
+    sessions = _layout(session.workspace_root).sessions
     sessions.mkdir(parents=True, exist_ok=True)
     source_path = sessions / f"{source_id}.jsonl"
     source_path.write_text("", encoding="utf-8")
@@ -587,8 +589,8 @@ async def _run_fork_memory_isolation(
     source_store = MemoryStore(
         session.workspace_root,
         redactor=session.redactor,
-        path=session.workspace_root / ".krelcode" / "memory" / "entries.jsonl",
-        user_path=session.home / ".krelcode" / "memory" / "entries.jsonl",
+        path=_layout(session.workspace_root).memory_entries,
+        user_path=_user(session.home).root / "memory" / "entries.jsonl",
         session_id=source_id,
     )
     source_ids = {
@@ -695,3 +697,11 @@ async def _run_second_turn_cache_hit(
             "cache_negotiated": negotiated,
         },
     )
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)
+
+
+def _user(home: Path) -> UserLayout:
+    return UserLayout.for_home(home)

@@ -1,6 +1,6 @@
 """Permission policy and execution sandbox composition."""
-
 from __future__ import annotations
+
 
 import argparse
 from pathlib import Path
@@ -10,6 +10,7 @@ from krelcode.config import load_managed_config
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.contracts.tool import PermissionMode, RunMode
 from krelcode.core.events import EventBus
+from krelcode.core.layout import WorkspaceLayout
 from krelcode.enterprise.policy import (
     EnterprisePolicy,
     effective_permission_mode,
@@ -58,10 +59,11 @@ def build_policy(
         if isinstance(ui_section, dict)
         else True
     )
+    layout = WorkspaceLayout.for_workspace(workspace_root)
     approval_case_store = LocalApprovalCaseStore(
-        workspace_root / ".krelcode" / "approvals" / "cases.json")
+        layout.approval_cases)
     approval_consumption_store = LocalApprovalGrantConsumptionStore(
-        workspace_root / ".krelcode" / "approvals" / "consumptions.json")
+        layout.approval_consumptions)
     review_writes = bool(
         configured_review
         and not getattr(args, "no_diff_review", False)
@@ -71,7 +73,7 @@ def build_policy(
     )
     base = SandboxPolicy(
         approver=approver,
-        rules_path=workspace_root / ".krelcode" / "allow_rules.json",
+        rules_path=layout.allow_rules,
         bus=bus,
         auto_approve=bool(
             getattr(args, "auto_approve", False)

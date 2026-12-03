@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import UserLayout
 import asyncio
 import contextlib
 import secrets
@@ -411,7 +412,7 @@ def build_telemetry_runtime(
     except TelemetryConfigError as exc:
         config_error = f"{type(exc).__name__}: {exc}"
         home_path = Path(home or Path.home()).expanduser()
-        root = home_path / ".krelcode" / "telemetry"
+        root = _user(home_path).telemetry
         telemetry_config = TelemetryConfig(
             queue_path=root / "queue.jsonl",
             install_id_path=root / "install_id",
@@ -429,3 +430,7 @@ def build_telemetry_runtime(
 
 
 __all__ = ["TelemetryRuntime", "build_telemetry_runtime"]
+
+
+def _user(home: Path) -> UserLayout:
+    return UserLayout.for_home(home)

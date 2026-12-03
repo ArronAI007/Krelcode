@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import re
 import hashlib
 from dataclasses import dataclass, field
@@ -30,10 +31,7 @@ from ..contracts.state_objects import (
 from ..contracts.catalog import MetadataVisibility, PolicyRef
 from ..contracts.architecture import ResourceKind, ResourceRef
 from ..contracts.ontology import CodeEntityAnchor
-from ..tools.code_entity_anchor import (
-    anchors_from_metadata,
-    parse_code_entity_anchors,
-)
+from ..tools.code_entity_anchor import anchors_from_metadata, parse_code_entity_anchors
 from .memory_lifecycle_contract import lifecycle_penalty, lifecycle_readable
 
 MAX_ENTRY_CHARS = 2_000
@@ -390,7 +388,7 @@ def validate_memory_structure(
 
 def default_user_memory_path(home: Optional[Path] = None) -> Path:
     base = Path(home).expanduser() if home is not None else Path.home()
-    return base / ".krelcode" / "memory" / "entries.jsonl"
+    return WorkspaceLayout.for_workspace(base).memory_entries
 
 
 def parse_memory_note(text: str) -> tuple[MemoryScope, str]:

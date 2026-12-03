@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 from dataclasses import dataclass, field
 from enum import Enum
@@ -216,7 +217,7 @@ def load_replay_trace(
     run_id: str,
 ) -> ReplayTrace:
     root = Path(workspace_root).expanduser().resolve()
-    run_dir = root / ".krelcode" / "observability" / "runs" / run_id
+    run_dir = _layout(root).observability_runs / run_id
     events = _read_jsonl(run_dir / "events.jsonl")
     manifest = _read_json(run_dir / "manifest.json")
     return ReplayTrace.from_events(events, manifest=manifest)
@@ -342,3 +343,7 @@ __all__ = [
     "load_replay_trace",
     "trace_metrics",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

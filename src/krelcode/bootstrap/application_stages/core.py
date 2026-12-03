@@ -1,6 +1,6 @@
 """Core agent, policy, audit, and MCP runtime construction."""
-
 from __future__ import annotations
+
 
 import os
 import sys
@@ -32,6 +32,7 @@ from ...contracts.change_admission import (
 )
 from ...contracts.release_lifecycle import ReleaseBatchStatus
 from ...core.errors import ConfigError
+from ...core.layout import WorkspaceLayout
 from ...core.redact import SecretRedactor
 from ...enterprise.audit import AuditError, ComplianceAuditor
 from ...enterprise.auth import AuthError
@@ -399,10 +400,9 @@ async def build_core_services(
             refresh()
         return restarted
 
-    runtime_state_path = (
-        loop.services.core.tool_context.workspace_root
-        / ".krelcode" / "runtime" / "tasks.json"
-    )
+    layout = WorkspaceLayout.for_workspace(
+        loop.services.core.tool_context.workspace_root)
+    runtime_state_path = layout.runtime_tasks
     authoritative_query = LocalAuthoritativeQueryRegistry()
     authoritative_query.register(
         "workspace",
@@ -424,8 +424,7 @@ async def build_core_services(
     )
     loop.runtime_release = runtime_release
     release_control_store = LocalReleaseControlStore(
-        loop.services.core.tool_context.workspace_root
-        / ".krelcode" / "releases" / "control.jsonl")
+        layout.release_control)
     release_control = ReleaseControlPlane(release_control_store)
     bound_release = next((
         batch for batch in reversed(release_control_store.list_batches())
@@ -754,13 +753,11 @@ async def build_core_services(
     )
     lifecycle_events = CompositeEnvironmentEventSink((
         EnvironmentAuditLog(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "environments" / "lifecycle.jsonl"),
+            layout.environment_lifecycle),
         EnvironmentBusEventSink(loop.services.core.bus),
     ))
     workspace_fencing_metrics_store = LocalWorkspaceFencingMetricsStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "workspaces" / "fencing-metrics.jsonl"
+        layout.workspace_fencing_metrics
     )
     state_tier_manager = getattr(
         runtime.task_runtime, "state_tier_manager", None)
@@ -771,8 +768,7 @@ async def build_core_services(
             storage_lifecycle_metrics_store,
         )
     artifact_store = LocalArtifactStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "artifacts",
+        layout.artifacts,
         metrics_store=workspace_fencing_metrics_store,
         lifecycle_metrics_store=storage_lifecycle_metrics_store,
         lifecycle_registry=storage_lifecycle_registry,
@@ -782,8 +778,7 @@ async def build_core_services(
         environment_runtime,
         artifact_store=artifact_store,
         evidence_store=LocalEvidenceStore(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "evidence",
+            layout.evidence,
             lifecycle_registry=storage_lifecycle_registry,
             lifecycle_metrics_store=storage_lifecycle_metrics_store,
             require_scope=context.enterprise_policy.enabled,
@@ -860,8 +855,7 @@ async def build_core_services(
     runtime.environment_pool = environment_pool
     runtime.environment_reaper = environment_reaper
     environment_template_registry = LocalEnvironmentTemplateRegistry(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "environments" / "templates.json"
+        layout.environment_templates
     )
     runtime.environment_template_registry = environment_template_registry
     configure_prewarm_pools(
@@ -874,8 +868,7 @@ async def build_core_services(
         ),
     )
     workspace_index = (
-        loop.tool_context.workspace_root
-        / ".krelcode" / "workspaces" / "index.json"
+        layout.workspace_index
     )
     runtime.workspace_store = LocalPartitionedProjectWorkspaceStore(
         workspace_index.parent,
@@ -897,24 +890,20 @@ async def build_core_services(
         metrics_store=workspace_fencing_metrics_store,
     )
     runtime.data_plane_port = LocalDataPlaneCatalog(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "data-plane" / "resources.json",
+        layout.data_plane_resources,
         lifecycle_registry=storage_lifecycle_registry,
         metrics_store=storage_lifecycle_metrics_store,
     )
     state_object_catalog = LocalStateObjectCatalog(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "catalog.json",
+        layout.state_object_catalog,
         require_scope=context.enterprise_policy.enabled,
     )
     runtime.cost_ledger = LocalCostLedger(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "cost-ledger.jsonl",
+        layout.cost_ledger,
         catalog=state_object_catalog,
     )
     runtime.task_cost_ledger = LocalTaskCostLedger(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "task-cost-ledger.jsonl",
+        layout.task_cost_ledger,
     )
     for capability in (
         StorageCapabilities(
@@ -1027,13 +1016,11 @@ async def build_core_services(
         runtime_state_path.with_suffix("")
     )
     runtime.derived_index_store = LocalDerivedIndexStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "derived-indexes.json",
+        layout.state_object_derived_indexes,
         state_object_catalog=state_object_catalog,
     )
     runtime.object_reference_registry = LocalObjectReferenceRegistry(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "state-objects" / "references.json"
+        layout.state_object_references
     )
     workspace_provisioner = getattr(
         environment_pool, "provisioner", None)
@@ -1044,24 +1031,19 @@ async def build_core_services(
         runtime.task_runtime,
         "recovery_bundle_store",
         LocalTaskRecoveryBundleStore(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "state-objects" / "recovery-bundles"
+            layout.recovery_bundles
         ),
     )
     setattr(
         runtime.task_runtime,
         "checkpoint_metrics_store",
         LocalCheckpointMetricsStore(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "state-objects"
-            / "checkpoint-metrics.jsonl"
+            layout.checkpoint_metrics
         ),
     )
     runtime.durable_execution_metrics_store = (
         LocalDurableExecutionMetricsStore(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "state-objects"
-            / "durable-execution-metrics.jsonl"
+            layout.durable_execution_metrics
         )
     )
     setattr(
@@ -1123,8 +1105,7 @@ async def build_core_services(
         if callable(refresh):
             refresh()
     runtime.project_semantic_graph = LocalProjectSemanticGraph(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "semantics" / "project-graph.json",
+        layout.project_graph,
         state_object_catalog=state_object_catalog,
     )
     memory_store = getattr(
@@ -1143,8 +1124,7 @@ async def build_core_services(
     if not isinstance(shared_cache_config, dict):
         shared_cache_config = {}
     runtime.shared_workspace_cache = LocalWorkspaceSharedCache(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "shared-cache",
+        layout.shared_cache,
         max_bytes=int(shared_cache_config.get("max_bytes", 0) or 0),
         tenant_quota_bytes=int(
             shared_cache_config.get("tenant_quota_bytes", 0) or 0),
@@ -1166,8 +1146,7 @@ async def build_core_services(
             "remote_object_storage_enabled", False))
     object_store = (
         LocalObjectStorageAdapter(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "object-store")
+            layout.object_store)
         if remote_object_enabled else None
     )
     shared_filesystem_enabled = bool(
@@ -1177,8 +1156,7 @@ async def build_core_services(
         LocalSharedFilesystemAdapter(Path(
             workspace_storage_config.get("shared_filesystem_root")
             or (
-                loop.tool_context.workspace_root
-                / ".krelcode" / "shared-filesystem"
+                layout.shared_filesystem
             )
         ))
         if shared_filesystem_enabled else None
@@ -1207,8 +1185,7 @@ async def build_core_services(
     environment_pool.workspace_store = runtime.workspace_store
     environment_pool.require_workspace_ownership = True
     environment_pool.dependency_delta_store = LocalDependencyDeltaStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "environments" / "dependency-deltas.jsonl"
+        layout.environment_dependency_deltas
     )
     environment_api = LocalEnvironmentApi(
         pool=environment_pool,
@@ -1236,20 +1213,17 @@ async def build_core_services(
         context.note(
             f"[environment] HTTP gateway: {http_gateway.base_url}")
     runtime.affinity_store = LocalSessionAffinityStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "workspaces" / "sessions.json"
+        layout.workspace_sessions
     )
     agent_gateway.bind_affinity_store(runtime.affinity_store)
     wait_store = LocalWaitRecordStore(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "runtime" / "waits.json"
+        layout.runtime_waits
     )
     wait_policy_raw = environment_config.get("wait_policy")
     wait_policy = WaitExecutionPolicy.from_mapping(
         wait_policy_raw if isinstance(wait_policy_raw, Mapping) else {})
     wake_inbox = LocalWakeInbox(
-        loop.tool_context.workspace_root
-        / ".krelcode" / "runtime" / "wake-inbox.json"
+        layout.runtime_wake_inbox
     )
     wait_executor = runtime.configure_wait_control(
         wait_store=wait_store,

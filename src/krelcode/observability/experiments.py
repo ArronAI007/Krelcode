@@ -5,9 +5,10 @@ safe knobs can be changed, and security ceilings (sandbox, approval, network,
 credentials) are absent from the registry.  The Web UI writes the profile file;
 the next Agent process validates and freezes it before composition.
 """
-
 from __future__ import annotations
 
+
+from ..core.layout import WorkspaceLayout
 import argparse
 import copy
 import json
@@ -335,7 +336,7 @@ def configured_profile_path(
     if raw is False or raw == "":
         return None
     if raw is None:
-        default = Path(workspace) / ".krelcode" / "observability" / "active-experiment.json"
+        default = WorkspaceLayout.for_workspace(Path(workspace)).active_experiment
         return default if default.is_file() else None
     path = Path(str(raw)).expanduser()
     return path if path.is_absolute() else Path(workspace) / path
@@ -360,7 +361,7 @@ def load_and_apply_profile(
 
 
 def default_profile_path(workspace: Path) -> Path:
-    return Path(workspace) / ".krelcode" / "observability" / "active-experiment.json"
+    return WorkspaceLayout.for_workspace(Path(workspace)).active_experiment
 
 
 def empty_profile() -> ExperimentProfile:

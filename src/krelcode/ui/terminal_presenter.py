@@ -4,9 +4,10 @@ The presenter owns visual state, prompt rendering, panels, status lines, and
 review displays.  Conversation flow and session ownership remain in
 ``ConversationHost`` so terminal rendering can be replaced independently.
 """
-
 from __future__ import annotations
 
+
+from ..core.layout import UserLayout
 import asyncio
 import os
 import pathlib
@@ -149,7 +150,7 @@ class TerminalPresenter:
             history_path = (
                 pathlib.Path(configured_history).expanduser()
                 if configured_history
-                else pathlib.Path.home() / ".krelcode" / "history.jsonl"
+                else UserLayout.default().history
             )
         self.input_history = InputHistory(
             path=history_path if persistent_history else None,

@@ -1,7 +1,7 @@
 """Durable project workspace index independent of Environment instances."""
-
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 import hashlib
 import os
@@ -47,7 +47,7 @@ class LocalProjectWorkspaceStore:
         if path is None:
             if root is None:
                 raise ValueError("ProjectWorkspaceStore 需要 path 或 root")
-            path = Path(root) / ".krelcode" / "workspaces" / "index.json"
+            path = WorkspaceLayout.for_workspace(Path(root)).workspace_index
         self.path = Path(path)
         self.metrics_store = metrics_store
         self.require_fence = bool(require_fence)

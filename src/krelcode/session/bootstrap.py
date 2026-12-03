@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import argparse
 import time
 from pathlib import Path
@@ -22,7 +23,7 @@ def setup_session(
     redactor: Optional[SecretRedactor] = None,
 ) -> Optional[Path]:
     """恢复历史（--resume）并挂载 JSONL 录制器；返回会话文件路径或 None。"""
-    sessions_dir = loop.tool_context.workspace_root / ".krelcode" / "sessions"
+    sessions_dir = _layout(loop.tool_context.workspace_root).sessions
     continuation = SessionContinuationAdapter(loop)
     resumed_from = ""
     resumed_path = None
@@ -85,3 +86,7 @@ def setup_session(
                     turn_id=copied.turn_id,
                 ))
     return session_path
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

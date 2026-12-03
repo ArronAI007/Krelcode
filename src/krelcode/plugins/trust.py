@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import hashlib
 import json
 import os
@@ -138,7 +139,7 @@ class PluginTrustStore:
     ) -> None:
         if path is None:
             root = Path(home).expanduser() if home else Path.home()
-            path = root / ".krelcode" / "plugin-trust.json"
+            path = WorkspaceLayout.for_workspace(root).plugin_trust
         self.path = Path(path).expanduser()
         self._keys: dict[str, dict[str, TrustedPluginKey]] = {}
         self._registries: dict[str, PluginRegistryConfig] = {}

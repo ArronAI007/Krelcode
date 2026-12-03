@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from ...core.layout import RULES_FILENAME, WORKSPACE_DIRNAME
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -41,7 +42,7 @@ TRUNCATION_MARKER = "\n…[上下文已按 token 预算截断]"
 BUNDLE_OVERHEAD_TOKENS = estimate_text_tokens(
     "<workspace_context>\n\n</workspace_context>")
 AGENTS_MD_NAMES = ("AGENTS.md", "KRELCODE.md")
-GLOBAL_RULES_RELPATH = Path(".krelcode") / "AGENTS.md"   # ~/.krelcode/AGENTS.md
+GLOBAL_RULES_RELPATH = Path(WORKSPACE_DIRNAME) / RULES_FILENAME   # ~/.krelcode/AGENTS.md
 
 
 def normalize_context_engine(value: object) -> str:

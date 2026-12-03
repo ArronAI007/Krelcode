@@ -1,6 +1,7 @@
 """Read-only workspace store behind the Web UI API."""
-
 from __future__ import annotations
+
+from krelcode.core.layout import WorkspaceLayout
 
 import json
 import os
@@ -79,18 +80,15 @@ class DashboardStore:
         audit_reader: AuditRecordReaderPort | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
-        self.runs_root = (
-            self.workspace_root / ".krelcode" / "observability" / "runs")
-        self.profile_path = (
-            self.workspace_root / ".krelcode" / "observability"
-            / "active-experiment.json")
-        self.channel_bindings_path = (
-            self.workspace_root / ".krelcode" / "channel" / "bindings.json")
+        self.layout = WorkspaceLayout.for_workspace(self.workspace_root)
+        self.runs_root = self.layout.observability_runs
+        self.profile_path = self.layout.active_experiment
+        self.channel_bindings_path = self.layout.channel_bindings
         self.outcome_store = OutcomeStore(self.workspace_root)
         self.audit_path = (
             Path(audit_path)
             if audit_path is not None
-            else self.workspace_root / ".krelcode" / "audit" / "audit.jsonl"
+            else self.layout.audit_log
         )
         self.audit_reader = audit_reader
         self.outcome_evaluator = OutcomeEvaluator()

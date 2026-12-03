@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 import os
 import shutil
@@ -137,7 +138,7 @@ class SkillReleaseStore:
         self.path = (
             Path(path)
             if path is not None
-            else self.workspace_root / ".krelcode" / "skills" / "releases.jsonl"
+            else _layout(self.workspace_root).skill_releases
         )
         self.redactor = redactor
         self.package_root = self.path.parent / "packages"
@@ -462,3 +463,7 @@ __all__ = [
     "SkillReleaseStatus",
     "SkillReleaseStore",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

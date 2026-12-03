@@ -6,8 +6,9 @@ nonce and PKCE) and a small injectable transport so tests never need network
 access.  Token material is kept only in a private token store and is never
 included in agent history, audit events, logs or prompt context.
 """
-
 from __future__ import annotations
+
+from ..core.layout import UserLayout
 
 import asyncio
 import base64
@@ -31,8 +32,6 @@ from typing import Any, Callable, Dict, Mapping, Optional, Protocol, Tuple
 
 class AuthError(RuntimeError):
     """OIDC discovery, callback, token or identity validation failure."""
-
-
 def _b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -87,7 +86,7 @@ class SSOConfig:
     client_secret_env: str = ""
     scopes: Tuple[str, ...] = ("openid", "profile", "email")
     redirect_uri: str = ""
-    token_dir: Path = field(default_factory=lambda: Path.home() / ".krelcode" / "auth")
+    token_dir: Path = field(default_factory=lambda: UserLayout.default().auth)
     timeout: float = 30.0
     callback_timeout: float = 300.0
     allow_http_issuer: bool = False
@@ -109,7 +108,7 @@ class SSOConfig:
             str(item).strip() for item in scopes_raw or () if str(item).strip()))
         token_dir_raw = str(raw.get("token_dir", "") or "").strip()
         token_dir = (Path(token_dir_raw).expanduser() if token_dir_raw else
-                     (Path(home or Path.home()).expanduser() / ".krelcode" / "auth"))
+                     (UserLayout.for_home(Path(home or Path.home())).auth))
         try:
             timeout = max(1.0, float(raw.get("timeout", 30.0)))
             callback_timeout = max(5.0, float(raw.get("callback_timeout", 300.0)))

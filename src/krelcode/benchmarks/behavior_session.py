@@ -1,6 +1,7 @@
 """Isolated production-agent session used by live behavior scenarios."""
-
 from __future__ import annotations
+
+from ..core.layout import UserLayout, WorkspaceLayout
 
 import hashlib
 import os
@@ -253,8 +254,8 @@ class BehaviorSession:
             self.workspace_root,
             redactor=self.redactor,
             path=(
-                self.workspace_root / ".krelcode" / "memory" / "entries.jsonl"),
-            user_path=self.home / ".krelcode" / "memory" / "entries.jsonl",
+                WorkspaceLayout.for_workspace(self.workspace_root).memory_entries),
+            user_path=UserLayout.for_home(self.home).root / "memory" / "entries.jsonl",
             session_id="live-behavior",
         )
         for item in memory_entries:
@@ -280,7 +281,7 @@ class BehaviorSession:
             limits=context_options.rule_limits(),
             imports_enabled=context_options.rules_imports,
             managed_paths=(
-                self.home / ".krelcode" / "managed" / "AGENTS.md",
+                UserLayout.for_home(self.home).managed_rules,
             ),
             redactor=self.redactor,
         )
@@ -337,7 +338,7 @@ class BehaviorSession:
         )
         policy = SandboxPolicy(
             auto_approve=True,
-            rules_path=self.workspace_root / ".krelcode" / "allow_rules.json",
+            rules_path=_layout(self.workspace_root).allow_rules,
             bus=bus,
             workspace_root=self.workspace_root,
         )
@@ -459,3 +460,7 @@ def _metric_int(value: object) -> int:
         return max(0, int(value))
     except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

@@ -1,6 +1,8 @@
 """Unified local storage composition for events, state and artifacts."""
-
 from __future__ import annotations
+
+
+from ..core.layout import WorkspaceLayout
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,16 +35,20 @@ class LocalStoragePorts:
         root = Path(workspace_root).resolve()
         return cls(
             event_log=LocalEventLog(
-                root / ".krelcode" / "events" / "events.jsonl",
+                _layout(root).event_log,
                 redactor=redactor,
             ),
             state=LocalTransactionalStateStore(
                 root,
                 redactor=redactor,
             ),
-            artifacts=LocalArtifactStore(root / ".krelcode" / "artifacts"),
-            workspace=LocalWorkspaceStore(root / ".krelcode" / "workspace"),
+            artifacts=LocalArtifactStore(_layout(root).artifacts),
+            workspace=LocalWorkspaceStore(_layout(root).workspaces),
         )
 
 
 __all__ = ["LocalStoragePorts"]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

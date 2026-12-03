@@ -9,9 +9,10 @@ The active style is represented as one traceable PromptFragment. Switching or
 reloading styles never mutates the base system prompt: the composition root
 replaces only the ``style:output`` fragment.
 """
-
 from __future__ import annotations
 
+
+from .core.layout import UserLayout, WorkspaceLayout
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -225,8 +226,8 @@ class OutputStyleManager:
         for builtin_style in BUILTIN_OUTPUT_STYLES:
             self._styles[builtin_style.name] = builtin_style
         roots = [
-            (self.config.home / ".krelcode" / "output-styles", "user", 100),
-            (self.workspace_root / ".krelcode" / "output-styles", "project", 200),
+            (UserLayout.for_home(self.config.home).output_styles, "user", 100),
+            (WorkspaceLayout.for_workspace(self.workspace_root).output_styles, "project", 200),
         ]
         roots.extend((path, "configured", 300) for path in self.config.paths)
         seen_paths: set[Path] = set()

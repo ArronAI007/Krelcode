@@ -6,6 +6,7 @@ UI 通过 ``repl_runner`` 注入，因此本模块不导入终端实现。依赖
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import argparse
 import json
 import sys
@@ -74,7 +75,7 @@ async def run_session(
     hooks = ports.hooks
     session_path = setup_session(args, loop, log=log, redactor=redactor)
     runtime.bind_session(Path(session_path).stem if session_path else None)
-    sessions_dir = runtime.workspace_root / ".krelcode" / "sessions"
+    sessions_dir = _layout(runtime.workspace_root).sessions
 
     if hooks is not None:
         if loop.services.core.hook_port is None:
@@ -295,3 +296,7 @@ def _optional_int(value: object) -> Optional[int]:
         return int(str(value))
     except (TypeError, ValueError):
         return None
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

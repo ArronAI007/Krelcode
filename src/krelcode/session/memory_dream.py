@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import asyncio
 import hashlib
 import json
@@ -210,7 +211,7 @@ class MemoryDreamStore:
 
     def __init__(self, workspace_root: Path) -> None:
         self.workspace_root = Path(workspace_root).resolve()
-        self.path = self.workspace_root / ".krelcode" / "memory" / "dream.jsonl"
+        self.path = _layout(self.workspace_root).memory_dream
         self.revision_path = self.path.with_suffix(".jsonl.revision")
         self._lock = threading.RLock()
 
@@ -491,3 +492,7 @@ __all__ = [
     "MemoryDreamScheduler",
     "MemoryDreamStore",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

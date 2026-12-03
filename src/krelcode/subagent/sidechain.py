@@ -6,6 +6,7 @@ Sidechain 只属于子代理，不自动注入父 Agent history。它保存初�
 
 from __future__ import annotations
 
+from ..core.layout import SIDECHAINS_SUBDIR, WORKSPACE_DIRNAME
 import json
 import threading
 import time
@@ -20,7 +21,7 @@ from ..core.redact import SecretRedactor
 from ..core.codec import history_to_dicts
 from .feed import AgentFeedEntry
 
-SIDECHAIN_DIRNAME = Path(".krelcode") / "sidechains"
+SIDECHAIN_DIRNAME = Path(WORKSPACE_DIRNAME) / SIDECHAINS_SUBDIR
 
 
 @dataclass(frozen=True)

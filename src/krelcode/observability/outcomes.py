@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import hashlib
 import json
 import os
@@ -52,7 +53,7 @@ class OutcomeStore:
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.path = path or (
-            self.workspace_root / ".krelcode" / "outcomes" / "outcomes.jsonl")
+            WorkspaceLayout.for_workspace(self.workspace_root).outcomes_log)
         self.redactor = redactor or SecretRedactor()
         self.authority_store = authority_store
         self.require_authority_for_manual = bool(

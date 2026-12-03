@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import CHECKPOINTS_SUBDIR, WORKSPACE_DIRNAME
 import json
 import shutil
 import time
@@ -27,7 +28,7 @@ from krelcode.core.events import AgentEvent
 
 TRACKED_WRITE_TOOLS = {"write_file", "edit_file"}
 LABEL_MAX_CHARS = 60
-CHECKPOINT_DIRNAME = Path(".krelcode") / "checkpoints"
+CHECKPOINT_DIRNAME = Path(WORKSPACE_DIRNAME) / CHECKPOINTS_SUBDIR
 
 
 class CheckpointRestoreError(RuntimeError):

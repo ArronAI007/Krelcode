@@ -1,6 +1,7 @@
 """Model-facing incremental code impact analysis tool."""
-
 from __future__ import annotations
+
+from ..core.layout import WorkspaceLayout
 
 import asyncio
 import hashlib
@@ -222,7 +223,7 @@ evidence, then read affected code and tests before editing.
             return ToolResult(content=str(exc), is_error=True)
         try:
             policy = self.visibility_policy or load_code_graph_visibility_policy(
-                root / ".krelcode" / "semantics" / "visibility.json")
+                WorkspaceLayout.for_workspace(root).semantics_visibility)
         except ValueError as exc:
             return ToolResult(content=str(exc), is_error=True)
         principal = (

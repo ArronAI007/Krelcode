@@ -5,8 +5,9 @@ Telemetry is disabled unless the user explicitly enables it through
 Project configuration can tune retention and batching, but cannot silently
 turn collection on for every contributor who opens a repository.
 """
-
 from __future__ import annotations
+
+from ..core.layout import UserLayout
 
 import json
 import os
@@ -192,9 +193,9 @@ class TelemetryConfig:
     mode: str = "off"
     endpoint: str = ""
     sample_rate: float = DEFAULT_SAMPLE_RATE
-    queue_path: Path = Path.home() / ".krelcode" / "telemetry" / "queue.jsonl"
-    install_id_path: Path = Path.home() / ".krelcode" / "telemetry" / "install_id"
-    preferences_path: Path = Path.home() / ".krelcode" / "telemetry" / "consent.json"
+    queue_path: Path = UserLayout.default().telemetry_queue
+    install_id_path: Path = UserLayout.default().telemetry_install_id
+    preferences_path: Path = UserLayout.default().telemetry_consent
     flush_interval: float = 60.0
     request_timeout: float = 10.0
     batch_size: int = 50
@@ -226,7 +227,7 @@ class TelemetryConfig:
     ) -> "TelemetryConfig":
         raw = _mapping(value)
         home_path = Path(home or Path.home()).expanduser()
-        root = home_path / ".krelcode" / "telemetry"
+        root = UserLayout.for_home(home_path).telemetry
         preferences_store = TelemetryPreferenceStore(root / "consent.json")
         try:
             preferences = preferences_store.load()

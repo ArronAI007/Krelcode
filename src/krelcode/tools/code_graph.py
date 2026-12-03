@@ -5,9 +5,10 @@ use repository symbol parsing (tree-sitter when installed, regex fallback), with
 bounded import scanning. LSP references are optional query-time enrichment and
 are only requested for an explicit impact-analysis target.
 """
-
 from __future__ import annotations
 
+
+from ..core.layout import WorkspaceLayout
 import hashlib
 import json
 import threading
@@ -25,10 +26,7 @@ from ..contracts.state_objects import (
     StateScope,
 )
 from ..contracts.ontology import OntologySchemaStatus
-from ..contracts.derived_view import (
-    DerivedViewStatus,
-    DerivedViewWatermark,
-)
+from ..contracts.derived_view import DerivedViewStatus, DerivedViewWatermark
 from ..core.durable_files import atomic_write_text
 from .paths import (
     read_text_file_with_snapshot,
@@ -328,12 +326,12 @@ class CodeGraphIndex:
         self._save_state()
 
     def _load_if_needed(self, root: Path) -> None:
-        state_path = root / ".krelcode" / "semantics" / "code-graph-index.json"
+        state_path = WorkspaceLayout.for_workspace(root).code_graph_index
         if self._state_path == state_path:
             return
         self._state_path = state_path
         self._ontology_store = LocalOntologySchemaStore(
-            root / ".krelcode" / "semantics" / "ontology-schema.json")
+            WorkspaceLayout.for_workspace(root).ontology_schema)
         self._active = None
         self._previous = None
         self._status = "empty"

@@ -7,6 +7,7 @@ recover the complete handoff site even when compaction happened between turns.
 
 from __future__ import annotations
 
+from ..core.layout import COMPACT_CHECKPOINTS_SUBDIR, WORKSPACE_DIRNAME
 import json
 import time
 import uuid
@@ -34,7 +35,7 @@ from ..agent.context.context_checkpoint import (
     verify_file_hashes,
 )
 
-COMPACT_CHECKPOINT_DIRNAME = Path(".krelcode") / "compact-checkpoints"
+COMPACT_CHECKPOINT_DIRNAME = Path(WORKSPACE_DIRNAME) / COMPACT_CHECKPOINTS_SUBDIR
 COMPACT_CHECKPOINT_VERSION = 2
 _SUPPORTED_COMPACT_CHECKPOINT_VERSIONS = {1, COMPACT_CHECKPOINT_VERSION}
 

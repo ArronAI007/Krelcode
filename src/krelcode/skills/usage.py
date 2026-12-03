@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import WorkspaceLayout
 import json
 import os
 import threading
@@ -142,7 +143,7 @@ class SkillUsageStore:
     ) -> None:
         self.path = (
             Path(path) if path is not None
-            else Path(workspace_root) / ".krelcode" / "skills" / "usage.jsonl"
+            else _layout(Path(workspace_root)).skill_usage
         )
         self.limit = max(1, int(limit))
         self._lock = threading.RLock()
@@ -254,3 +255,7 @@ __all__ = [
     "SkillUsageStore",
     "SkillUsageSummary",
 ]
+
+
+def _layout(root: Path) -> WorkspaceLayout:
+    return WorkspaceLayout.for_workspace(root)

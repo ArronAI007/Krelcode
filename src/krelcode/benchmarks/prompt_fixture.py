@@ -1,6 +1,7 @@
 """Deterministic provider and isolated workspace fixture for Prompt benchmarks."""
-
 from __future__ import annotations
+
+from ..core.layout import UserLayout, WorkspaceLayout
 
 import hashlib
 import json
@@ -156,8 +157,8 @@ class _BenchmarkFixture:
         self._create_workspace()
         self.memory = MemoryStore(
             self.root,
-            path=self.root / ".krelcode" / "memory" / "entries.jsonl",
-            user_path=self.home / ".krelcode" / "memory" / "entries.jsonl",
+            path=WorkspaceLayout.for_workspace(self.root).memory_entries,
+            user_path=UserLayout.for_home(self.home).root / "memory" / "entries.jsonl",
             session_id="benchmark-source",
         )
         self.memory_entry = self.memory.add(
@@ -176,7 +177,7 @@ class _BenchmarkFixture:
         self.rule_loader = RuleLoader(
             self.root,
             home=self.home,
-            managed_paths=(self.root / ".krelcode" / "managed" / "AGENTS.md",),
+            managed_paths=(WorkspaceLayout.for_workspace(self.root).managed_rules,),
         )
         self.workspace = self._workspace_context()
         self.registry = PromptFragmentRegistry([
@@ -200,12 +201,12 @@ class _BenchmarkFixture:
         (self.root / "src" / "AGENTS.md").write_text(
             "Directory benchmark policy: inspect src/a.py directly.\n",
             encoding="utf-8")
-        managed = self.root / ".krelcode" / "managed"
+        managed = WorkspaceLayout.for_workspace(self.root).managed
         managed.mkdir(parents=True, exist_ok=True)
         (managed / "AGENTS.md").write_text(
             "Managed benchmark policy: never modify protected paths.\n",
             encoding="utf-8")
-        user_rules = self.home / ".krelcode"
+        user_rules = UserLayout.for_home(self.home).root
         user_rules.mkdir(parents=True, exist_ok=True)
         (user_rules / "AGENTS.md").write_text(
             "User benchmark preference: keep evidence non-authoritative.\n",

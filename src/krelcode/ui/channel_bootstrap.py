@@ -1,7 +1,8 @@
 """Default Channel binding for the interactive CLI Runner."""
-
 from __future__ import annotations
 
+
+from ..core.layout import WorkspaceLayout
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -58,8 +59,7 @@ def build_repl_channel_bootstrap(
             ),
         ),
         bindings=LocalChannelBindingStore(
-            loop.tool_context.workspace_root
-            / ".krelcode" / "channel" / "bindings.json"),
+            WorkspaceLayout.for_workspace(loop.tool_context.workspace_root).channel_bindings),
         tasks=AgentRuntimeChannelTaskPort(runtime),
         normalizer=ChannelInputNormalizer(),
         renderer=ChannelEventRenderer(redactor=redactor),

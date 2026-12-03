@@ -7,6 +7,7 @@ only read by clients running as the same OS user.
 
 from __future__ import annotations
 
+from ..core.layout import DAEMON_SUBDIR, WORKSPACE_DIRNAME
 import json
 import os
 import socket
@@ -19,7 +20,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from .protocol import ProtocolError, RPCRequest, RPCResponse, encode_message
 
-DAEMON_DIRNAME = Path(".krelcode") / "daemon"
+DAEMON_DIRNAME = Path(WORKSPACE_DIRNAME) / DAEMON_SUBDIR
 DAEMON_SCHEMA_VERSION = 1
 
 

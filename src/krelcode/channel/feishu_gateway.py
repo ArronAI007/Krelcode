@@ -1,6 +1,7 @@
 """Production Feishu webhook gateway with durable task-event delivery."""
-
 from __future__ import annotations
+
+from ..core.layout import WorkspaceLayout
 
 import asyncio
 import json
@@ -118,7 +119,7 @@ class FeishuGatewayConfig:
         if self.require_signature and not self.encrypt_key:
             raise ValueError(
                 "启用 Feishu 签名校验时必须配置 encrypt_key")
-        default_root = self.workspace / ".krelcode" / "channel"
+        default_root = WorkspaceLayout.for_workspace(self.workspace).channel
         bindings_path = (
             Path(self.bindings_path).expanduser()
             if self.bindings_path is not None
@@ -552,14 +553,11 @@ def build_feishu_gateway(
     connector: Optional[FeishuChannelConnector] = None,
     log: Optional[Callable[[str], None]] = None,
 ) -> FeishuGateway:
+    layout = WorkspaceLayout.for_workspace(config.workspace)
     bindings = LocalChannelBindingStore(
-        config.bindings_path or (
-            config.workspace
-            / ".krelcode" / "channel" / "bindings.json"))
+        config.bindings_path or layout.channel_bindings)
     state = FeishuGatewayStateStore(
-        config.state_path or (
-            config.workspace
-            / ".krelcode" / "channel" / "feishu-gateway-state.json"))
+        config.state_path or layout.channel_feishu_state)
     resolver = StaticChannelIdentityResolver(
         _identity_rules(config),
         fallback_template=RuntimeIdentity(

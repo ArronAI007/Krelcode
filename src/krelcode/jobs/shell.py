@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from ..core.layout import JOBS_SUBDIR, WORKSPACE_DIRNAME
 import asyncio
 import codecs
 import os
@@ -37,7 +38,7 @@ DEFAULT_MAX_ACTIVE = 16
 DEFAULT_MAX_OUTPUT_CHARS = 200_000
 DEFAULT_MAX_LOG_BYTES = 10 * 1024 * 1024
 DEFAULT_MAX_JOBS = 100
-JOB_DIRNAME = Path(".krelcode") / "jobs"
+JOB_DIRNAME = Path(WORKSPACE_DIRNAME) / JOBS_SUBDIR
 
 
 class ShellJobError(RuntimeError):

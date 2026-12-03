@@ -1,6 +1,7 @@
 """Local and isolated-workspace Environment provisioner."""
-
 from __future__ import annotations
+
+from ...core.layout import WorkspaceLayout
 
 import asyncio
 import hashlib
@@ -25,10 +26,7 @@ from ...contracts.environment import (
     EnvironmentState,
     evaluate_environment_contract,
 )
-from ...contracts.environment_models import (
-    EnvironmentResourceLimits,
-    PersistenceMode,
-)
+from ...contracts.environment_models import EnvironmentResourceLimits, PersistenceMode
 from ...core.redact import SecretRedactor
 from ...core.secret_guard import classify_secret_path
 from ...safety.sandbox import ExecutionSandbox
@@ -84,7 +82,7 @@ class LocalEnvironmentProvisioner(EnvironmentRuntimePort):
         self.sandbox = sandbox
         self.state_root = Path(
             state_root
-            or self.workspace_root / ".krelcode" / "environments"
+            or WorkspaceLayout.for_workspace(self.workspace_root).environments
         ).resolve()
         self.redactor = redactor
         self.log = log or (lambda _message: None)

@@ -3,8 +3,9 @@
 静态命令、路径和用户安装 scope 的审计实现在 ``sandbox_audit``；本模块负责
 准备受限环境、OS 后端 argv/profile 与命令执行能力协商。
 """
-
 from __future__ import annotations
+
+from ..core.layout import WorkspaceLayout
 
 import functools
 import os
@@ -44,8 +45,6 @@ from ..core.process import (
 
 class SandboxError(ValueError):
     """Sandbox 配置或准备失败。"""
-
-
 class SandboxPermissionProfile(str, Enum):
     """Per-command filesystem capability scope.
 
@@ -486,7 +485,7 @@ class ExecutionSandbox:
         extra_env: Optional[Mapping[str, str]] = None,
     ) -> dict[str, str]:
         base = scrub_environment(os.environ)
-        runtime = self.workspace_root / ".krelcode" / "sandbox"
+        runtime = WorkspaceLayout.for_workspace(self.workspace_root).sandbox
         fake_home = runtime / "home"
         install_home = runtime / "user-install-home"
         user_install = (
@@ -591,7 +590,7 @@ class ExecutionSandbox:
         install_roots: Optional[Sequence[Path]] = None,
         network_allowed: Optional[bool] = None,
     ) -> str:
-        runtime = self.workspace_root / ".krelcode" / "sandbox"
+        runtime = WorkspaceLayout.for_workspace(self.workspace_root).sandbox
         if install_roots is None:
             install_roots = (
                 self.user_install_roots

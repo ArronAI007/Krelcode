@@ -476,7 +476,7 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     "mcp": frozenset({"contracts", "core", "safety", "tools"}),
     "skills": frozenset({"contracts", "core", "safety", "tools"}),
     "knowledge": frozenset({"contracts", "core", "tools"}),
-    "plugins": frozenset({"contracts", "skills"}),
+    "plugins": frozenset({"contracts", "core", "skills"}),
     "enterprise": frozenset({"contracts", "core"}),
     "agent": frozenset({"contracts", "core", "llm", "safety", "tools"}),
     "runtime": frozenset({
@@ -501,7 +501,7 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     }),
     "telemetry": frozenset({"core"}),
     "observability": frozenset({"contracts", "core"}),
-    "webui": frozenset({"contracts", "observability"}),
+    "webui": frozenset({"contracts", "core", "observability"}),
     "benchmarks": frozenset({
         "agent", "app", "bootstrap", "config", "contracts", "core",
         "extensions", "llm", "safety", "sdk", "session", "subagent", "tools",
@@ -530,7 +530,7 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     "extensions": frozenset(),
     "environment_sdk": frozenset({"contracts"}),
     "hooks": frozenset({"agent", "contracts", "core", "safety"}),
-    "output_styles": frozenset({"agent"}),
+    "output_styles": frozenset({"agent", "core"}),
     "review": frozenset({
         "agent", "config", "contracts", "core", "llm", "safety", "tools",
     }),
