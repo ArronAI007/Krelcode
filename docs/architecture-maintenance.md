@@ -343,6 +343,7 @@ python -m build --outdir dist
 ## 10. 一页速查
 
 ```text
+turn 阶段归属  → 新模块必须在 turn_phases.toml 声明阶段；跨阶段边只降不升
 拆模块        → 重定向导入；不加转发层；共享类型下沉第三模块
 体积上限      → ≤800；基线只降不升；按职责切而非按行切
 批量改 import → 锚定 __future__；保留相对/绝对风格与原缩进；先 --collect-only

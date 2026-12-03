@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from krelcode.agent.turn.runtime_environment_query import EnvironmentQueryMixin
-from krelcode.agent.turn.runtime_environment_query import _restore_expectation
+from krelcode.agent.turn.runtime_environment_support import _restore_expectation
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
     EnvironmentInstance,

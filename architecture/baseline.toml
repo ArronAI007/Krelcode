@@ -27,7 +27,6 @@ max_unlisted_lines = 800
 "agent/turn/loop.py" = 803
 "agent/turn/runtime.py" = 1446
 "subagent/manager.py" = 824
-"agent/turn/runtime_environment_query.py" = 1540
 "contracts/evaluation_control.py" = 854
 "contracts/gateway.py" = 1292
 "contracts/state_objects.py" = 1201

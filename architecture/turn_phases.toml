@@ -1,0 +1,127 @@
+version = 1
+
+# 一次 Turn 的四阶段归属（见 ARCHITECTURE.md §22）。
+#
+# `assemble` 装配上下文/提示词/预算 → `model` 调用模型 → `tool` 执行工具 →
+# `replay` 回填结果与验收；`entry` 是进程级入口（loop/runtime/query/steering），
+# 它编排四个阶段但不属于任何单一阶段。
+#
+# 规则：
+# 1. `agent/turn` 下每个模块必须**恰好**登记在一个阶段里（新模块必须声明归属）；
+# 2. 跨阶段 import 边记录在 [edges] 中，只允许**下降**（同其他棘轮）；
+# 3. 想新增一条跨阶段边，先问是不是拆错了模块，而不是抬高基线。
+
+[phases.assemble]
+modules = [
+  "acceptance",
+  "acceptance_turn",
+  "budget",
+  "budget_control",
+  "capability_lock",
+  "context_memory_events",
+  "context_turn",
+  "context_turn_request",
+  "context_workspace_sync",
+  "contract_gate",
+  "dependencies",
+  "environment_runtime",
+  "intent",
+  "limits",
+  "loop_context_actions",
+  "loop_hooks",
+  "media_turn",
+  "plan_event",
+  "plan_verification",
+  "planning",
+  "reminders",
+  "runtime_environment_finish",
+  "runtime_environment_query",
+  "runtime_environment_start",
+  "runtime_environment_support",
+  "runtime_environment_wait",
+  "runtime_ports",
+  "runtime_service_view",
+  "runtime_services",
+  "runtime_state_models",
+  "runtime_state_view",
+  "workflow_environment",
+  "workflows",
+]
+
+[phases.model]
+modules = [
+  "capacity_values",
+  "gateway_route_turn",
+  "model_turn",
+  "routing",
+  "runtime_capacity",
+  "runtime_sinks",
+]
+
+[phases.tool]
+modules = [
+  "action_interrupt",
+  "action_plane",
+  "approval_runtime",
+  "delegation_context",
+  "direct_tool",
+  "external_events",
+  "runtime_wait_control",
+  "side_effect_runtime",
+  "streaming_tools",
+  "tool_governance",
+  "tool_interactions",
+  "tool_pool",
+  "tool_result_application",
+  "tool_result_metadata",
+  "tool_result_redaction",
+  "tool_support",
+  "tool_turn",
+  "wait_executor",
+  "wait_projection",
+  "wait_resume",
+  "waiting_policy",
+]
+
+[phases.replay]
+modules = [
+  "loop_control",
+  "loop_runner",
+  "loop_state",
+  "middleware",
+  "middleware_commit",
+  "observation",
+  "progress",
+  "verification",
+  "verification_chain",
+]
+
+[phases.entry]
+modules = [
+  "inline_runtime",
+  "loop",
+  "query",
+  "query_executor",
+  "query_session",
+  "runtime",
+  "runtime_adapter",
+  "runtime_session_validation",
+  "steering_control",
+  "steering_queue",
+  "steering_runtime",
+]
+
+[edges]
+# "from -> to" = 允许的 import 次数上限（只允许下降）
+"assemble -> entry" = 7
+"assemble -> replay" = 4
+"assemble -> tool" = 2
+"entry -> model" = 2
+"entry -> replay" = 1
+"entry -> tool" = 1
+"replay -> assemble" = 6
+"replay -> entry" = 2
+"replay -> model" = 1
+"tool -> assemble" = 7
+"tool -> model" = 1
+"tool -> replay" = 1
