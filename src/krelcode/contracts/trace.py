@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import os
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
+
+from ..core.trace_ids import new_span_id, new_trace_seed
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,7 @@ class TraceContext:
     @classmethod
     def new_root(cls, *, seed: str = "") -> "TraceContext":
         digest = hashlib.sha256(
-            (seed or os.urandom(32).hex()).encode("utf-8")).hexdigest()
+            (seed or new_trace_seed()).encode("utf-8")).hexdigest()
         span_digest = hashlib.sha256(
             f"{digest}:span".encode("utf-8")).hexdigest()
         return cls(
@@ -65,7 +66,7 @@ class TraceContext:
         trace_state: Mapping[str, str] | None = None,
     ) -> "TraceContext":
         child_span = span_id or hashlib.sha256(
-            f"{self.trace_id}:{self.span_id}:{os.urandom(8).hex()}".encode(
+            f"{self.trace_id}:{self.span_id}:{new_span_id()}".encode(
                 "utf-8"
             )
         ).hexdigest()[:16]

@@ -26,9 +26,7 @@ from krelcode.core.events import AgentEvent
 from ..core.messages import Message
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode
 from krelcode.contracts.plan_control import PlanControl
-from ..contracts.plan_ops import (
-    legacy_plan_control,
-)
+from krelcode.contracts.plan_ops import legacy_plan_control
 from ..safety.runtime import (
     PlanApprovalCoordinator,
     PlanCheckpoint,

@@ -26,7 +26,8 @@ from typing import (
 )
 
 from ..core.events import EventBus
-from ..core.messages import ImageRef, SteeringInput
+from ..core.paths import as_path
+from ..core.messages import ImageRef, SteeringInput  # noqa: E501
 from .application import ApplicationRequest, TaskBudget
 from .architecture import ExecutionTopology, RuntimeResponsibilityManifest
 from .attribution import AttributionStatus, UsageAttribution, stable_project_id
@@ -1084,7 +1085,7 @@ class RuntimeTask:
                             "reset_generation") or 0))),
                 )
             contract = self.sandbox.environment_contract(
-                Path(self.environment.workspace_root))
+                as_path(self.environment.workspace_root))
             if (
                 self.environment.contract_digest
                 and self.environment.contract_digest != contract.digest
@@ -1238,7 +1239,6 @@ class TaskSubmission:
             "resume_on_restart": self.resume_on_restart,
             "metadata": dict(self.metadata),
         }
-
 
 
 

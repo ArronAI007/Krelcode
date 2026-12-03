@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from ..core.paths import resolve_path_text
 from typing import Mapping
 
 
@@ -176,7 +177,7 @@ def stable_project_id(
     explicit = str(explicit_project_id or "").strip()
     if explicit and not _looks_like_path(explicit):
         return explicit
-    source = explicit or str(Path(workspace_root).expanduser().resolve())
+    source = explicit or resolve_path_text(workspace_root)
     return "project-" + hashlib.sha256(
         source.encode("utf-8")).hexdigest()[:24]
 

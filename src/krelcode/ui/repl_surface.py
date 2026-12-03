@@ -18,7 +18,7 @@ from ..core.events import ShellJobFinished
 from ..contracts.plan import PlanDependencyPolicy
 from krelcode.contracts.plan import PlanControlMode
 from krelcode.contracts.plan_control import PlanControl
-from ..contracts.plan_ops import plan_snapshot_views
+from krelcode.contracts.plan_ops import plan_snapshot_views
 from ..safety.runtime import PlanApprovalCoordinator
 from ..session.commands import CommandRegistry, CommandResult, builtin_command_registry
 from ..session.prompt_queue import PromptQueue

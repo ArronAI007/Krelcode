@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from ..core.paths import resolve_path_text
 from typing import Mapping, Optional
 
 from .environment import EnvironmentContract
@@ -131,7 +132,7 @@ class RuntimeSandboxBinding:
         """Project the legacy binding into the portable Environment Contract."""
         if self.environment is not None:
             return self.environment
-        root = str(Path(workspace_root).resolve())
+        root = resolve_path_text(workspace_root)
         image = EnvironmentImage(
             reference=str(self.metadata.get("container_image") or ""),
             digest=str(self.metadata.get("image_digest") or ""),

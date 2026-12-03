@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
+from ..core.paths import empty_path, normalize_path
 from typing import Mapping, Optional, Protocol, Tuple
 
 from .runtime import ArtifactIdentity
@@ -263,7 +264,7 @@ class GovernanceRequest:
     resource: str = ""
     tool_name: str = ""
     tool_arguments: Mapping[str, object] = field(default_factory=dict)
-    workspace_root: Path = field(default_factory=Path)
+    workspace_root: Path = field(default_factory=empty_path)
     sandbox_profile: SandboxProfile = field(default_factory=SandboxProfile)
     plugin_trust: PluginTrustContext = field(default_factory=PluginTrustContext)
     prompt_release: PromptReleaseIdentity = field(
@@ -309,7 +310,8 @@ class GovernanceRequest:
         object.__setattr__(
             self, "tool_arguments",
             MappingProxyType(dict(self.tool_arguments)))
-        object.__setattr__(self, "workspace_root", Path(self.workspace_root))
+        object.__setattr__(
+            self, "workspace_root", normalize_path(self.workspace_root))
         object.__setattr__(self, "artifacts", tuple(self.artifacts))
         object.__setattr__(
             self, "metadata", MappingProxyType(dict(self.metadata)))

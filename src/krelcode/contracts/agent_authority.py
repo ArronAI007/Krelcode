@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Sequence
-from urllib.parse import urlparse
 
 
 class ApprovalDecision(str, Enum):
@@ -352,8 +351,23 @@ def _network_host(arguments: Mapping[str, object]) -> str:
             raw = query
     if not raw:
         return ""
-    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-    return str(parsed.hostname or "").lower()
+    return _host_from_url(raw)
+
+
+def _host_from_url(raw: str) -> str:
+    """Extract the lowercase host without importing a URL library.
+
+    The contract layer stays dependency-free; callers pass absolute or bare
+    URLs, and a bare value is read as ``host[:port][/path]``.
+    """
+    authority = str(raw).strip().split("://", 1)[-1]
+    authority = authority.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" in authority:
+        authority = authority.rsplit("@", 1)[-1]
+    if authority.startswith("["):
+        end = authority.find("]")
+        return authority[1:end].lower() if end > 0 else ""
+    return authority.split(":", 1)[0].lower()
 
 
 def _mapping(raw: object) -> dict[str, object]:

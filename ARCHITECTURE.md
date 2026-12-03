@@ -318,3 +318,41 @@ Action 完成后产生 postcondition verification：
 
 人工验收通过时生成 `HumanReviewSignature`，绑定审批人、最终响应 hash、验收
 证据 digest、验收条件和 Task scope，避免只记录一句 `human_review=approved`。
+
+## 21. 契约层边界（`contracts/` 只放 DTO 与纯函数）
+
+契约层是唯一被所有运行时层依赖的共享内核，因此它的边界必须可机械校验，而不是靠
+约定。`tests/test_contracts_purity.py` 强制执行三档规则：
+
+**A 档 · 硬禁止（无豁免）**：文件系统、进程、网络、数据库、线程、日志、动态导入
+
+```
+os  subprocess  socket  urllib  http  sqlite3  shutil  tempfile
+importlib  threading  multiprocessing  logging  asyncio
+```
+
+以及所有 IO 调用形态：`open()`、`Path()` 构造、`read_text/write_text/exists/mkdir/
+unlink/iterdir/glob/resolve` 等路径操作、`subprocess.*`、`urllib.request.urlopen`。
+
+需要字节或路径的契约一律用 `str` / `bytes` / `Path` **类型注解**表达，转换交给
+`core/paths.py`、`core/trace_ids.py`、`core/abort.py` 这类底层 helper。
+
+**B 档 · 仅类型**：`pathlib` 可以作为类型出现（9 个文件，预算只允许下降），但契约
+不得构造或操作路径。
+
+**C 档 · 用量预算**：非确定性来源按"总用量上限"约束，只允许下降：
+
+| 模块 | 上限 | 现存用途 |
+|---|---|---|
+| `time` | 96 | DTO 的默认 `created_at` / `updated_at` |
+| `hashlib` | 79 | DTO 的内容摘要（`digest` 属性） |
+| `uuid` | 40 | 默认对象 id |
+| `random` / `secrets` | 0 | — |
+
+新增一处就会超预算而失败——时间与 id 必须由调用方注入，而不是在 DTO 构造时产生。
+
+**为什么"纯函数"留在契约层**：像 `contracts/plan_ops.py`（解析 plan 输入、计算快照
+差异）虽然是*语义*，但它是**纯函数**：只依赖入参与 `contracts.plan` 的 DTO，无 IO、
+无时钟。它被 `agent`、`safety`、`tools`、`session`、`ui` 同时使用，而依赖规则不允许
+`tools`/`safety` 依赖 `agent`——把它"迁到有名字的域包"会立刻制造层层反向依赖。
+判断标准是**纯度**，不是"看起来像业务逻辑"。
