@@ -44,6 +44,9 @@ from .plan import PlanControl, PlanControlMode
 from .delegation import DelegationParentContext
 from .credentials import CredentialBrokerPort
 from .environment import EnvironmentContract
+from .file_scan import FileScannerPort
+from .security_flow import OutboundDataGuardPort
+from .agent_identity_lifecycle import AgentIdentityRegistryPort
 
 
 class ActionInterrupted(Exception):
@@ -259,6 +262,9 @@ class ToolServices:
     mcp_servers: Tuple[str, ...] = ()
     external_events: Optional[ExternalEventPort] = None
     credentials: Optional[CredentialBrokerPort] = None
+    outbound_data_guard: Optional[OutboundDataGuardPort] = None
+    file_scanner: Optional[FileScannerPort] = None
+    agent_identity_registry: Optional[AgentIdentityRegistryPort] = None
 
     def has_command(self, name: str) -> bool:
         normalized = name if name.startswith("/") else f"/{name}"

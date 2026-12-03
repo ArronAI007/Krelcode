@@ -21,6 +21,8 @@ from .runtime import ArtifactIdentity, PermissionMode, RuntimeSnapshot
 from .environment import EnvironmentContract
 from .service_ports import EnterprisePolicyPort, PrincipalPort
 from .agent_authority import AuthorityEnvelope
+from .agent_identity_lifecycle import AgentIdentityEvidence
+from .security_flow import SecurityProvenance
 
 
 @dataclass(frozen=True)
@@ -279,6 +281,10 @@ class GovernanceRequest:
     target_versions: Mapping[str, str] = field(default_factory=dict)
     budget_state: Mapping[str, object] = field(default_factory=dict)
     historical_approvals: Tuple[str, ...] = ()
+    provenance: SecurityProvenance = field(
+        default_factory=SecurityProvenance)
+    agent_identity: AgentIdentityEvidence = field(
+        default_factory=AgentIdentityEvidence)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "action", str(self.action or "").strip())
@@ -309,6 +315,25 @@ class GovernanceRequest:
             self, "mcp_server", str(self.mcp_server or "").strip())
         object.__setattr__(
             self, "tool_source", str(self.tool_source or "").strip())
+        if isinstance(self.provenance, Mapping):
+            object.__setattr__(
+                self,
+                "provenance",
+                SecurityProvenance.from_dict(self.provenance),
+            )
+        if not isinstance(self.provenance, SecurityProvenance):
+            raise TypeError("GovernanceRequest.provenance 类型无效")
+        if not isinstance(self.agent_identity, AgentIdentityEvidence):
+            raw = (
+                self.agent_identity
+                if isinstance(self.agent_identity, Mapping)
+                else None
+            )
+            object.__setattr__(
+                self,
+                "agent_identity",
+                AgentIdentityEvidence.from_dict(raw),
+            )
 
     @property
     def request_id(self) -> str:

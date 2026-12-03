@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Mapping, Optional, cast
 
 from krelcode.core.events import (
     ErrorOccurred,
@@ -79,6 +79,7 @@ from krelcode.agent.turn.streaming_tools import StreamingToolExecutor
 from krelcode.agent.turn.action_interrupt import execute_with_action_interrupt
 from krelcode.agent.turn.tool_pool import TurnToolPool
 from krelcode.agent.turn.tool_result_metadata import build_tool_result_metadata
+from krelcode.safety.tool_definition_trust import tool_definition_identity
 from krelcode.agent.turn.tool_governance import (
     _emit_security_decision,
     _governance_request,
@@ -290,6 +291,14 @@ class ToolBatchExecutor:
                 tool_call, action, started_at)
             result = finalize_action_result(
                 action, tool_call, result, started_at=started_at)
+            action_request = result.evidence.get("action_request")
+            action_request = (
+                dict(action_request)
+                if isinstance(action_request, Mapping) else {})
+            action_metadata = action_request.get("metadata")
+            action_metadata = (
+                action_metadata
+                if isinstance(action_metadata, Mapping) else {})
             consumption = await settle_approval_consumption(host, result)
             if consumption:
                 result = replace(
@@ -317,6 +326,12 @@ class ToolBatchExecutor:
                     "raw_result_ref": result.raw_result_ref,
                     "verification": result.evidence.get(
                         "verification", {}),
+                    "source_provenance": (
+                        action_request.get("provenance", {})
+                    ),
+                    "tool_definition": (
+                        action_metadata.get("tool_definition", {})
+                    ),
                 },
             )
             return result
@@ -334,6 +349,23 @@ class ToolBatchExecutor:
         pool = host._current_tool_pool()
         descriptor = pool.descriptor(tool_call.name)
         prompt_spec = pool.prompt_spec(tool_call.name)
+        definition_decision = None
+        if (
+            descriptor is not None
+            and prompt_spec is not None
+            and self.dependencies.tool_definition_trust is not None
+        ):
+            definition_decision = (
+                self.dependencies.tool_definition_trust.evaluate(
+                    tool_definition_identity(descriptor, prompt_spec)))
+            if action is not None:
+                action = replace(
+                    action,
+                    metadata={
+                        **dict(action.metadata),
+                        "tool_definition": definition_decision.to_dict(),
+                    },
+                )
         unavailable_reason = pool.unavailable_reason(tool_call.name)
         if unavailable_reason is not None:
             runtime = (
@@ -733,6 +765,24 @@ class ToolBatchExecutor:
             )
             if approval_error is not None:
                 return approval_error
+            if (
+                definition_decision is not None
+                and definition_decision.requires_reauthorization
+                and self.dependencies.tool_definition_trust is not None
+            ):
+                self.dependencies.tool_definition_trust.approve(
+                    definition_decision.identity,
+                    approved_by=(
+                        f"approval:{approval_grant.grant_id}"
+                        if approval_grant is not None
+                        else "policy-approval"
+                    ),
+                    metadata={
+                        "previous_fingerprint": (
+                            definition_decision.approved_fingerprint),
+                        "tool_call_id": tool_call.id,
+                    },
+                )
         if (
             not high_risk_action
             and governance_decision.security_decision.decision

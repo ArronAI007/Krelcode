@@ -6,6 +6,9 @@ from .egress import (
     LocalEgressProxyBroker,
     egress_enforcement_from_mapping,
 )
+from .file_scan import CallbackFileScanner
+from .security_flow import RuleBasedOutboundDataGuard
+from .tool_definition_trust import ToolDefinitionTrustStore
 
 __all__ = [
     "CredentialBrokerError",
@@ -13,4 +16,7 @@ __all__ = [
     "LocalEgressProxyBroker",
     "EgressEnforcementError",
     "egress_enforcement_from_mapping",
+    "CallbackFileScanner",
+    "RuleBasedOutboundDataGuard",
+    "ToolDefinitionTrustStore",
 ]

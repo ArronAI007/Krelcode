@@ -33,6 +33,10 @@ from ...contracts.tool_execution import (
 )
 from ...core.messages import INVALID_ARGUMENTS_KEY
 from ..schema import validate_json_value, validate_tool_arguments
+from ...safety.security_flow import (
+    evaluate_outbound,
+    tool_data_classification,
+)
 
 
 class _CallableToolResolver:
@@ -435,6 +439,28 @@ class MCPRuntime(_BaseToolRuntime):
                 + "\n- ".join(
                     item.render() for item in validation_errors[:20]),
                 error_kind="schema_validation",
+            )
+        outbound = await evaluate_outbound(
+            intent.context.services.outbound_data_guard,
+            channel="mcp_call",
+            destination=str(intent.descriptor.mcp_server or ""),
+            payload=arguments,
+            tool_name=intent.call.name,
+            task_id=(
+                intent.action.task_id
+                if intent.action is not None else ""),
+            environment_id=(
+                intent.context.environment_id
+                or str(intent.context.runtime.workspace_id or "")
+            ),
+            classification=tool_data_classification(intent.descriptor),
+        )
+        if not outbound.allowed:
+            return self._error(
+                intent,
+                f"MCP 出站数据策略拒绝: {outbound.reason}",
+                error_kind="outbound_data_denied",
+                outbound_data_decision=outbound.to_dict(),
             )
         action = intent.action
         metadata: dict[str, object] = {}

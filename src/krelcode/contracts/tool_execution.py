@@ -25,6 +25,7 @@ from .tool import (
     ToolResult,
     SideEffectKind,
 )
+from .security_flow import SecurityProvenance
 
 
 class ActionStatus(str, Enum):
@@ -92,6 +93,8 @@ class ActionRequest:
     approval_consumption_id: str = ""
     approval_scope: str = ""
     approval_expires_at: float = 0.0
+    provenance: SecurityProvenance = field(
+        default_factory=SecurityProvenance)
 
     def __post_init__(self) -> None:
         for name in (
@@ -119,6 +122,14 @@ class ActionRequest:
             "approval_expires_at",
             max(0.0, float(self.approval_expires_at or 0.0)),
         )
+        if isinstance(self.provenance, Mapping):
+            object.__setattr__(
+                self,
+                "provenance",
+                SecurityProvenance.from_dict(self.provenance),
+            )
+        if not isinstance(self.provenance, SecurityProvenance):
+            raise TypeError("ActionRequest.provenance 类型无效")
         for name in (
             "arguments", "expected_output_schema", "environment",
             "resource_scope", "metadata", "target_versions",
@@ -158,6 +169,7 @@ class ActionRequest:
             "approval_consumption_id": self.approval_consumption_id,
             "approval_scope": self.approval_scope,
             "approval_expires_at": self.approval_expires_at,
+            "provenance": self.provenance.to_dict(),
         }
 
 

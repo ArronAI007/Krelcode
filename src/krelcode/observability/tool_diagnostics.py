@@ -390,7 +390,8 @@ def _diagnostic_event(
     for key in (
         "decision", "result", "policy_id", "policy_version",
         "reason_code", "matched_rule_ids", "request_id", "scope",
-        "runtime", "error_category", "action_id",
+        "runtime", "error_category", "action_id", "source_provenance",
+        "tool_definition",
     ):
         value = payload.get(key)
         if value not in (None, "", (), []):

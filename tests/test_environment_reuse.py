@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -279,6 +280,50 @@ def test_secure_pool_disposes_environment_without_cleanup_certificate(
     completion = asyncio.run(scenario())
     assert completion.disposed
     assert pool.metrics_snapshot().cleanup_failures == 1
+
+
+def test_high_risk_environment_is_disposed_even_with_cleanup_evidence(
+    tmp_path: Path,
+) -> None:
+    pool, workspace_store, template = _setup(tmp_path)
+    workspace_store.get_or_create(
+        "workspace-reuse",
+        principal_id="principal-1",
+        tenant_id="tenant-1",
+        project_id="project-1",
+    )
+
+    async def scenario():
+        acquired = await pool.acquire_template(
+            template,
+            _ticket(template, task_id="task-high-risk"),
+        )
+        lease = replace(
+            acquired,
+            metadata={
+                **dict(acquired.metadata),
+                "risk": "high",
+            },
+        )
+        return await pool.release(
+            lease,
+            success=True,
+            keep_for_reuse=True,
+            cleanup_evidence={
+                "external_state_reset": True,
+                "readiness_passed": True,
+                "browser_state_cleared": True,
+                "credentials_rebound": True,
+                "user_data_absent": True,
+                "shared_cache_sanitized": True,
+            },
+        )
+
+    completion = asyncio.run(scenario())
+
+    assert completion.disposed is True
+    assert completion.cleanup_evidence["reuse_decision"]["allowed"] is False
+    assert "high-risk" in completion.cleanup_evidence["reuse_decision"]["reason"]
 
 
 def test_unconfirmed_side_effects_block_idle_reuse(tmp_path: Path) -> None:

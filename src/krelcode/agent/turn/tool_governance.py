@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from ...contracts.application import RiskLevel
+from ...contracts.agent_identity_lifecycle import AgentIdentityEvidence
 from ...contracts.governance import (
     AuditCorrelation,
     GovernanceDecision,
@@ -23,6 +24,7 @@ from ...contracts.tool import (
     ToolSource,
 )
 from ...contracts.tool_execution import ActionReversibility, ActionRequest
+from ...contracts.security_flow import SecurityProvenance
 from ...core.events import ApprovalResolved, SecurityDecisionRecorded
 from ...core.messages import ToolCall
 from .runtime_ports import ToolTurnHostPort
@@ -111,6 +113,23 @@ def _governance_request(
     reversibility = (
         ActionReversibility(action.reversibility).value
         if action is not None else "reversible")
+    grant = runtime.capability_grant
+    agent_id = str(
+        grant.metadata.get("agent_id")
+        if grant is not None else ""
+    ).strip()
+    identity_registry = context.services.agent_identity_registry
+    identity_evidence = (
+        identity_registry.evidence(
+            agent_id,
+            tenant_id=str(
+                getattr(context.principal, "tenant_id", "") or ""),
+            principal_id=str(
+                getattr(context.principal, "subject", "") or ""),
+        )
+        if identity_registry is not None and agent_id
+        else AgentIdentityEvidence()
+    )
     return GovernanceRequest(
         identity=context.principal,
         enterprise_policy=context.enterprise_policy,
@@ -168,6 +187,12 @@ def _governance_request(
             if action is not None else {}),
         budget_state={},
         historical_approvals=(),
+        provenance=(
+            action.provenance
+            if action is not None else SecurityProvenance()),
+        agent_identity=identity_evidence,
+        metadata=(
+            dict(action.metadata) if action is not None else {}),
     )
 
 

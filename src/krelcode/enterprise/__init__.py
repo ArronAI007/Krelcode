@@ -49,6 +49,7 @@ from .policy import (
     effective_permission_mode,
     load_enterprise_policy,
 )
+from .agent_identity import AgentIdentityRegistry
 
 __all__ = [
     "AuditConfig",
@@ -81,6 +82,7 @@ __all__ = [
     "RuntimeSideEffectEvidence",
     "RuntimeSideEffectKind",
     "AuditTimeline",
+    "AgentIdentityRegistry",
     "AuditSeverity",
     "SSOConfig",
     "TokenSet",

@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Mapping, Protocol
 
 from ...contracts.application import RiskLevel
+from ...contracts.context_manifest import ContextManifest
 from ...contracts.tool import (
     SideEffectKind,
     ToolContext,
@@ -33,6 +34,10 @@ from ...core.events import (
 )
 from ...contracts.approvals import arguments_digest as approval_arguments_digest
 from ...safety.approval_context import action_id_for, verify_action_effect
+from ...safety.security_flow import (
+    build_security_provenance,
+    sinks_for_tool,
+)
 
 
 class ActionHostPort(Protocol):
@@ -50,6 +55,9 @@ class ActionHostPort(Protocol):
 
     @property
     def agent_contract(self) -> object | None: ...
+
+    @property
+    def last_context_manifest(self) -> ContextManifest | None: ...
 
 
 class _ActionEventHostPort(Protocol):
@@ -93,6 +101,10 @@ def build_action_request(
     )
     contract_principal = getattr(host.agent_contract, "principal", None)
     tenant_id = str(getattr(contract_principal, "tenant_id", "") or "")
+    provenance = build_security_provenance(
+        getattr(host, "last_context_manifest", None),
+        sinks_for_tool(descriptor, tool_call.name),
+    )
     return ActionRequest(
         action_id=action_id_for(
             host._current_turn_id, tool_call.id, tool_call.name),
@@ -142,6 +154,7 @@ def build_action_request(
             "delegation_digest": context.delegation_digest,
             "principal_digest": context.principal_digest,
         },
+        provenance=provenance,
     )
 
 

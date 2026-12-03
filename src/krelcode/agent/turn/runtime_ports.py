@@ -466,6 +466,7 @@ class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     agent_contract: Optional["AgentContract"]
     application_request: Optional[ApplicationRequest]
     budget_ledger: Optional["BudgetLedger"]
+    last_context_manifest: Optional["ContextManifest"]
 
     async def _before_tool_hook(
         self, tool_call: "ToolCall") -> "HookResult": ...

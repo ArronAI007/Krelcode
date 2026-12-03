@@ -26,6 +26,7 @@ from krelcode.contracts.tool_execution import ExecutionRuntimePort
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.llm.base import LLMProvider
 from krelcode.safety.policy import ApprovalPolicy
+from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.runtime_ports import (
     CompactCheckpointStorePort,
     ContextAssemblerPort,
@@ -75,6 +76,7 @@ class AgentDependencies:
     compaction_rehydration_policy: CompactionRehydrationPolicy = field(
         default_factory=CompactionRehydrationPolicy)
     context_policy: ContextPolicy = field(default_factory=ContextPolicy)
+    tool_definition_trust: Optional[ToolDefinitionTrustStore] = None
 
     @property
     def workspace_root(self) -> Path:

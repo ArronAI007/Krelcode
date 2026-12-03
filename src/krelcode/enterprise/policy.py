@@ -114,6 +114,10 @@ class EnterprisePolicy:
     organization: str = ""
     policy_version: str = ""
     require_sso: bool = False
+    require_agent_identity: bool = False
+    require_approval_for_untrusted_external_actions: bool = False
+    require_approval_for_untrusted_process_or_write: bool = False
+    deny_untrusted_external_actions: bool = False
     max_permission_mode: PermissionMode = PermissionMode.DEFAULT
     allow_auto_approve: bool = False
     allow_no_sandbox: bool = False
@@ -158,6 +162,19 @@ class EnterprisePolicy:
             organization=str(raw.get("organization", "") or "").strip(),
             policy_version=str(raw.get("policy_version", "") or "").strip(),
             require_sso=_as_bool(raw.get("require_sso"), False),
+            require_agent_identity=_as_bool(
+                raw.get("require_agent_identity"), False),
+            require_approval_for_untrusted_external_actions=_as_bool(
+                raw.get("require_approval_for_untrusted_external_actions"),
+                True,
+            ),
+            require_approval_for_untrusted_process_or_write=_as_bool(
+                raw.get(
+                    "require_approval_for_untrusted_process_or_write"),
+                False,
+            ),
+            deny_untrusted_external_actions=_as_bool(
+                raw.get("deny_untrusted_external_actions"), False),
             max_permission_mode=max_mode,
             allow_auto_approve=allow_auto,
             allow_no_sandbox=_as_bool(raw.get("allow_no_sandbox"), False),

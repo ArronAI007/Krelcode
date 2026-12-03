@@ -406,9 +406,15 @@ class SessionController:
         if self.mcp_supervisor is not None:
             mcp_servers = tuple(
                 str(item["name"]) for item in self.mcp_supervisor.status())
+        current_services = self.loop.tool_context.services
         self.loop.tool_context.services = ToolServices(
             commands=commands,
             mcp_servers=mcp_servers,
+            external_events=current_services.external_events,
+            credentials=current_services.credentials,
+            outbound_data_guard=current_services.outbound_data_guard,
+            file_scanner=current_services.file_scanner,
+            agent_identity_registry=current_services.agent_identity_registry,
         )
 
     def _command_context(self, request: CommandRequest) -> CommandContext:

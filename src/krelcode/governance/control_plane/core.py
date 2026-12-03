@@ -13,7 +13,7 @@ import hashlib
 import json
 import time
 from dataclasses import replace
-from typing import Optional
+from typing import Mapping, Optional
 
 from ...core.messages import ToolCall
 from ...contracts.governance import (
@@ -27,6 +27,7 @@ from ...contracts.governance import (
 )
 from ...contracts.runtime import PermissionMode
 from ...contracts.agent_authority import ApprovalDecision
+from ...contracts.security_flow import SecuritySink
 
 
 class DefaultControlPlane:
@@ -52,6 +53,9 @@ class DefaultControlPlane:
             "risk_context",
             "budget_context",
             "approval_history",
+            "source_provenance",
+            "tool_definition_trust",
+            "agent_identity_lifecycle",
         ]
         approval_required = False
 
@@ -63,6 +67,14 @@ class DefaultControlPlane:
             expires_at = _float(getattr(identity, "expires_at", 0.0))
             if expires_at > 0 and expires_at <= time.time():
                 denials.append("身份凭据已过期")
+        agent_identity = request.agent_identity
+        require_agent_identity = _policy_bool(
+            policy, "require_agent_identity")
+        if require_agent_identity and not agent_identity.identity_id:
+            denials.append("企业策略要求已注册 Agent identity")
+        elif agent_identity.identity_id and not agent_identity.valid:
+            denials.append(
+                agent_identity.reason or "Agent identity 校验失败")
 
         requested_mode = request.runtime.permission_mode
         effective_mode = requested_mode
@@ -162,6 +174,51 @@ class DefaultControlPlane:
         if bool(budget_state.get("hard_exhausted", False)):
             denials.append("Action 预算已耗尽")
 
+        provenance = request.provenance
+        if provenance.untrusted_present:
+            constraints.append(
+                "Action 上下文包含不可信来源: "
+                + ", ".join(provenance.source_types))
+            external_step_up = _policy_bool(
+                policy,
+                "require_approval_for_untrusted_external_actions",
+                default=True,
+            )
+            local_step_up = _policy_bool(
+                policy,
+                "require_approval_for_untrusted_process_or_write",
+            )
+            if _provenance_requires_step_up(
+                provenance,
+                require_external=external_step_up,
+                require_process_or_write=local_step_up,
+            ):
+                approval_required = True
+                constraints.append(
+                    "不可信来源触达高风险 Action sink，要求人工确认")
+            if _policy_bool(
+                policy, "deny_untrusted_external_actions"
+            ) and bool(set(provenance.sinks) & {
+                SecuritySink.NETWORK,
+                SecuritySink.EXTERNAL_TOOL,
+                SecuritySink.EXTERNAL_STATE,
+                SecuritySink.SUBAGENT,
+            }):
+                denials.append(
+                    "企业策略禁止不可信上下文直接触发外部副作用")
+
+        definition = request.metadata.get("tool_definition")
+        definition = (
+            definition if isinstance(definition, Mapping) else {})
+        definition_status = str(definition.get("status") or "")
+        if bool(definition.get("requires_reauthorization", False)):
+            if definition_status == "revoked":
+                denials.append("Tool definition trust 已撤销")
+            else:
+                approval_required = True
+                constraints.append(
+                    "Tool definition 发生变化，要求重新授权")
+
         authority_decision = None
         if request.authority is not None and request.tool_name:
             authority_decision = request.authority.evaluate_tool(
@@ -217,6 +274,9 @@ class DefaultControlPlane:
                 "reversibility": reversibility,
                 "target_versions": dict(request.target_versions),
                 "historical_approvals": list(request.historical_approvals),
+                "source_provenance": provenance.to_dict(),
+                "tool_definition": definition,
+                "agent_identity": agent_identity.to_dict(),
             },
         )
         return GovernanceDecision(
@@ -247,6 +307,9 @@ class DefaultControlPlane:
                 "target_versions": dict(request.target_versions),
                 "budget_state": budget_state,
                 "historical_approvals": list(request.historical_approvals),
+                "source_provenance": provenance.to_dict(),
+                "tool_definition": definition,
+                "agent_identity": agent_identity.to_dict(),
             },
             security_decision=security_decision,
         )
@@ -350,8 +413,39 @@ def _policy_enabled(policy: object | None) -> bool:
     return bool(getattr(policy, "enabled", False))
 
 
-def _policy_bool(policy: object | None, name: str) -> bool:
-    return bool(getattr(policy, name, False)) if policy is not None else False
+def _policy_bool(
+    policy: object | None,
+    name: str,
+    *,
+    default: bool = False,
+) -> bool:
+    return (
+        bool(getattr(policy, name, default))
+        if policy is not None else default
+    )
+
+
+def _provenance_requires_step_up(
+    provenance: object,
+    *,
+    require_external: bool,
+    require_process_or_write: bool,
+) -> bool:
+    if not bool(getattr(provenance, "untrusted_present", False)):
+        return False
+    sinks = set(getattr(provenance, "sinks", ()))
+    external = {
+        SecuritySink.NETWORK,
+        SecuritySink.EXTERNAL_TOOL,
+        SecuritySink.EXTERNAL_STATE,
+        SecuritySink.SUBAGENT,
+    }
+    if require_external and bool(sinks & external):
+        return True
+    return bool(
+        require_process_or_write
+        and sinks & {SecuritySink.FILE_WRITE, SecuritySink.PROCESS}
+    )
 
 
 def _float(value: object) -> float:

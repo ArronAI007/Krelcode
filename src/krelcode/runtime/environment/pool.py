@@ -31,6 +31,11 @@ from ...contracts.environment_reuse import (
     EnvironmentCleanupCertificate,
     EnvironmentReuseTicket,
 )
+from ...contracts.environment_reuse_policy import (
+    EnvironmentReuseDecision,
+    EnvironmentReusePolicy,
+    EnvironmentReuseRisk,
+)
 from ...contracts.environment_template import (
     EnvironmentTemplateManifest,
     EnvironmentTemplateStatus,
@@ -93,6 +98,7 @@ class EnvironmentPool:
         require_workspace_ownership: bool = False,
         dependency_delta_store: object | None = None,
         workspace_metrics_store: object | None = None,
+        reuse_policy: EnvironmentReusePolicy | None = None,
     ) -> None:
         self.provisioner = provisioner
         self.lifecycle = lifecycle
@@ -102,6 +108,7 @@ class EnvironmentPool:
         self.require_workspace_ownership = bool(require_workspace_ownership)
         self.dependency_delta_store = dependency_delta_store
         self.workspace_metrics_store = workspace_metrics_store
+        self.reuse_policy = reuse_policy or EnvironmentReusePolicy()
         self._idle: dict[str, list[_IdleEnvironment]] = {}
         self._warm: dict[str, list[_WarmEnvironment]] = {}
         self._prewarm_specs: dict[str, PrewarmPoolSpec] = {}
@@ -180,10 +187,15 @@ class EnvironmentPool:
             lease_metadata.get("template_version") or "")
         template_digest = str(
             lease_metadata.get("template_digest") or "")
-        warm = await self._pop_warm(
-            template_id=template_id,
-            template_version=template_version,
-            template_digest=template_digest,
+        request_reuse_allowed = self._request_reuse_allowed(
+            contract, lease_metadata)
+        warm = (
+            await self._pop_warm(
+                template_id=template_id,
+                template_version=template_version,
+                template_digest=template_digest,
+            )
+            if request_reuse_allowed else None
         )
         idle = (
             _IdleEnvironment(
@@ -211,7 +223,7 @@ class EnvironmentPool:
                         "external_state_policy_digest") or ""),
                 readiness_probe_version=str(
                     lease_metadata.get("readiness_probe_version") or ""),
-            )
+            ) if request_reuse_allowed else None
         )
         if idle is not None:
             reusable = idle.instance
@@ -559,6 +571,19 @@ class EnvironmentPool:
             cleanup_evidence=evidence,
             capture_snapshot=capture_snapshot,
         )
+        reuse_decision = self._reuse_decision(
+            lease,
+            completion.cleanup_evidence,
+            requested=bool(keep_for_reuse),
+        )
+        keep_for_reuse = bool(keep_for_reuse and reuse_decision.allowed)
+        completion = replace(
+            completion,
+            cleanup_evidence={
+                **dict(completion.cleanup_evidence),
+                "reuse_decision": reuse_decision.to_dict(),
+            },
+        )
         if dependency_delta is not None and self.dependency_delta_store is not None:
             record = getattr(self.dependency_delta_store, "record", None)
             if callable(record):
@@ -677,6 +702,7 @@ class EnvironmentPool:
                 "success": success,
                 "disposed": completion.disposed,
                 "keep_for_reuse": bool(keep_for_reuse),
+                "reuse_decision": reuse_decision.to_dict(),
             },
         )
         if completion.disposed:
@@ -840,7 +866,8 @@ class EnvironmentPool:
                 removed = bucket.pop(0)
                 await self._dispose(removed.instance)
         else:
-            await self._dispose(instance)
+            disposed = await self._dispose(instance)
+            completion = replace(completion, disposed=disposed)
         return completion
 
     async def reset(
@@ -1175,6 +1202,59 @@ class EnvironmentPool:
 
     def metrics_snapshot(self) -> EnvironmentPoolMetrics:
         return EnvironmentPoolMetrics(**self._metrics)
+
+    def _request_reuse_allowed(
+        self,
+        contract: EnvironmentContract,
+        metadata: Mapping[str, object],
+    ) -> bool:
+        return self.reuse_policy.allow_reused_for_request(
+            risk=_reuse_value(
+                metadata,
+                contract,
+                ("reuse_risk", "risk"),
+                EnvironmentReuseRisk.LOW.value,
+            ),
+            data_sensitivity=_reuse_value(
+                metadata,
+                contract,
+                ("data_sensitivity", "sensitivity"),
+                "internal",
+            ),
+            network_enabled=contract.network.permits_network,
+            secret_bearing=bool(contract.secrets),
+        )
+
+    def _reuse_decision(
+        self,
+        lease: EnvironmentLease,
+        cleanup_evidence: Mapping[str, object],
+        *,
+        requested: bool,
+    ) -> EnvironmentReuseDecision:
+        if not requested:
+            return EnvironmentReuseDecision(
+                allowed=False,
+                risk=EnvironmentReuseRisk.LOW,
+                reason="caller requested disposal",
+            )
+        return self.reuse_policy.evaluate(
+            risk=_reuse_value(
+                lease.metadata,
+                lease.contract,
+                ("reuse_risk", "risk"),
+                EnvironmentReuseRisk.LOW.value,
+            ),
+            data_sensitivity=_reuse_value(
+                lease.metadata,
+                lease.contract,
+                ("data_sensitivity", "sensitivity"),
+                "internal",
+            ),
+            network_enabled=lease.contract.network.permits_network,
+            secret_bearing=bool(lease.contract.secrets),
+            cleanup_evidence=cleanup_evidence,
+        )
 
     async def reap_idle(self, *, now: Optional[float] = None) -> tuple[str, ...]:
         current = time.time() if now is None else float(now)
@@ -1574,6 +1654,20 @@ def _string_tuple(value: object) -> tuple[str, ...]:
             if (text := str(item).strip())
         )
     return ()
+
+
+def _reuse_value(
+    metadata: Mapping[str, object],
+    contract: EnvironmentContract,
+    names: tuple[str, ...],
+    default: str,
+) -> str:
+    for source in (metadata, contract.metadata):
+        for name in names:
+            value = str(source.get(name) or "").strip()
+            if value:
+                return value
+    return default
 
 
 async def _branch_validation_passed(

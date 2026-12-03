@@ -21,6 +21,10 @@ from ..core.messages import (
 from ..contracts.json import JsonObject, JsonValue, ensure_json_object
 from ..contracts.tool import ToolContext, ToolResult
 from ..tools.schema import validate_tool_arguments
+from ..safety.security_flow import (
+    evaluate_outbound,
+    tool_data_classification,
+)
 from .client import MCPClient
 from .transport import MCPError
 from .security import (
@@ -191,6 +195,33 @@ class MCPTool:
                 ),
                 is_error=True,
                 data={"mcp": self.client.name, "schema_rejected": False},
+            )
+        outbound = await evaluate_outbound(
+            getattr(
+                getattr(ctx, "services", None),
+                "outbound_data_guard",
+                None,
+            ),
+            channel="mcp_call",
+            destination=self.client.name,
+            payload=args,
+            tool_name=self.name,
+            task_id=(
+                ctx.runtime.turn_id or ""
+                if ctx is not None else ""),
+            environment_id=(
+                ctx.environment_id if ctx is not None else ""),
+            classification=tool_data_classification(
+                ctx.tool_descriptor if ctx is not None else None),
+        )
+        if not outbound.allowed:
+            return ToolResult(
+                content=f"MCP 出站数据策略拒绝: {outbound.reason}",
+                is_error=True,
+                data={
+                    "outbound_data_denied": True,
+                    "outbound_data_reason": outbound.reason,
+                },
             )
         try:
             result = await self.client.call_tool(self.remote_name, args)

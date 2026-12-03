@@ -412,6 +412,12 @@ template = "local"                   # local | shell | code | aio
 pool_max_idle_per_contract = 2       # 每个 Contract 最多保留的空闲 Environment
 pool_idle_ttl_seconds = 300          # 空闲 Environment 的复用 TTL
 reaper_interval_seconds = 30         # 后台回收空闲 Environment 的检查间隔
+reuse_allow_medium = true            # medium 风险在 cleanup 证据完整时可复用
+reuse_allow_high = false             # high 风险默认不复用
+reuse_allow_sensitive_data = false   # restricted/secret 数据环境默认不复用
+reuse_allow_network = false          # 启用网络的环境默认不复用
+reuse_allow_secrets = false          # 持有 Secret 的环境默认不复用
+reuse_require_cleanup_evidence_for_medium = true
 #
 # [[environment.workspace_mounts]]
 # mount_id = "project-data"
@@ -527,11 +533,21 @@ allow_auto_approve = false           # false 时 --auto-approve 直接拒绝
 allow_no_sandbox = false             # false 时 --no-sandbox 直接拒绝
 allow_telemetry = false              # false 时 /telemetry 与 CLI 均不能开启遥测
 disable_plugins = false
+require_agent_identity = false       # 企业注册表中必须存在且有效的 Agent identity
+require_approval_for_untrusted_external_actions = true
+require_approval_for_untrusted_process_or_write = false
+deny_untrusted_external_actions = false # true 时不可信上下文不能直接触发外部副作用
 allowed_providers = ["openai", "anthropic"] # 空数组表示不限制
 disabled_tools = ["run_command", "job_start"]
 # allowed_tools = ["read_file", "grep", "tool_search"] # 非空时只能使用清单内工具
 # denied_paths = ["secrets/**", "*.pem"]
 # denied_commands = ["curl *", "wget *"]
+
+# Tool description/schema/implementation fingerprints are baselined under
+# .krelcode/security/tool-definitions.json. A changed external Tool or MCP
+# definition requires the normal approval flow before its next execution.
+# Enterprise Agent identities are managed under
+# .krelcode/enterprise/agent-identities.json when require_agent_identity=true.
 
 [enterprise.audit]
 enabled = true

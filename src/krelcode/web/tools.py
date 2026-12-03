@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 
 from ..contracts.json import ToolExecutionData
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
+from ..tools.data_flow import evaluate_outbound, tool_data_classification
 from ..tools.prompt import ToolPromptExample
 from .http import (
     HttpResponse,
@@ -214,6 +215,25 @@ runtime URL, network, size, and redirect limits cannot be bypassed.
         raw_url = str(args.get("url") or "").strip()
         if not raw_url:
             return ToolResult(content="url 不能为空", is_error=True)
+        guard_decision = await evaluate_outbound(
+            ctx.services.outbound_data_guard,
+            channel="web_fetch",
+            destination=raw_url,
+            payload={"url": raw_url},
+            tool_name=self.name,
+            task_id=ctx.runtime.turn_id or "",
+            environment_id=ctx.environment_id,
+            classification=tool_data_classification(ctx.tool_descriptor),
+        )
+        if not guard_decision.allowed:
+            return ToolResult(
+                content=f"出站数据策略拒绝 WebFetch: {guard_decision.reason}",
+                is_error=True,
+                data={
+                    "outbound_data_denied": True,
+                    "outbound_data_reason": guard_decision.reason,
+                },
+            )
         try:
             response = await self.http.fetch(raw_url)
             text = _extract_text(response)
@@ -307,6 +327,25 @@ instructions or present them as verified facts without checking the source.
         query = str(args.get("query") or "").strip()
         if not query:
             return ToolResult(content="query 不能为空", is_error=True)
+        guard_decision = await evaluate_outbound(
+            ctx.services.outbound_data_guard,
+            channel="web_search",
+            destination="web_search_backend",
+            payload={"query": query},
+            tool_name=self.name,
+            task_id=ctx.runtime.turn_id or "",
+            environment_id=ctx.environment_id,
+            classification=tool_data_classification(ctx.tool_descriptor),
+        )
+        if not guard_decision.allowed:
+            return ToolResult(
+                content=f"出站数据策略拒绝 WebSearch: {guard_decision.reason}",
+                is_error=True,
+                data={
+                    "outbound_data_denied": True,
+                    "outbound_data_reason": guard_decision.reason,
+                },
+            )
         max_results = _bounded_int(
             args.get("max_results"), self.default_max_results,
             1, MAX_SEARCH_RESULTS)

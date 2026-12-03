@@ -79,6 +79,7 @@ from krelcode.agent.turn.loop_state import AgentLoopStateMachine
 from krelcode.agent.turn.middleware import LoopMiddlewarePipeline
 from krelcode.agent.turn.middleware_commit import MiddlewareHostMixin
 from krelcode.agent.turn.loop_control import before_tool_execution, bind_loop_state, enter_waiting, record_observation, record_turn_error, record_verification_gaps, resume_waiting
+from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.planning import PlanControlPolicy
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler
 from krelcode.agent.prompt.prompt_surface import PromptSurfaceRegistry, main_prompt_surface
@@ -301,6 +302,11 @@ class AgentLoop(MiddlewareHostMixin, RuntimeStateHost):
             max_steps=self.max_steps,
             token_budget=self.token_budget,
         )
+        if self.dependencies.tool_definition_trust is None:
+            self.dependencies.tool_definition_trust = ToolDefinitionTrustStore(
+                self.tool_context.workspace_root
+                / ".krelcode" / "security" / "tool-definitions.json"
+            )
         self.context_coordinator = ContextTurnCoordinator(
             cast(ContextTurnHostPort, self), self.dependencies)
         self.tool_executor = ToolBatchExecutor(

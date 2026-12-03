@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict
 from urllib.parse import urlparse
 
 from ..core.redact import redact_obvious_secrets
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
+from ..contracts.file_scan import FileScanRequest, FileScanStatus
 from ..tools.paths import PathOutsideWorkspaceError, resolve_in_workspace
 from ..tools.prompt import ToolPromptExample
+from ..tools.data_flow import evaluate_outbound, tool_data_classification
 from ..core.secret_guard import classify_secret_path
 from .runtime import (
     BrowserBackendError,
@@ -485,12 +488,43 @@ separate read or validation tools before treating it as evidence.
                 path,
                 environment_id=ctx.environment_id,
             )
+            scan_result = None
+            if ctx.services.file_scanner is not None:
+                scan_result = await ctx.services.file_scanner.scan(
+                    FileScanRequest(
+                        path=str(result["path"]),
+                        size_bytes=int(result.get("bytes") or 0),
+                        source="browser_download",
+                        task_id=ctx.runtime.turn_id or "",
+                    ))
+                if not scan_result.allowed:
+                    Path(result["path"]).unlink(missing_ok=True)
+                    return ToolResult(
+                        content=(
+                            "浏览器下载文件未通过安全扫描并被移除: "
+                            f"{scan_result.reason or FileScanStatus(scan_result.status).value}"
+                        ),
+                        is_error=True,
+                        data={
+                            "action": "download",
+                            "file_scan_status": FileScanStatus(
+                                scan_result.status).value,
+                            "file_scan_reason": scan_result.reason,
+                        },
+                    )
             return ToolResult(
                 content=(
                     f"浏览器文件已下载: {result['path']} "
                     f"({result['bytes']} bytes)"
                 ),
-                data={"action": "download", **result},
+                data={
+                    "action": "download",
+                    **result,
+                    "file_scan_status": (
+                        FileScanStatus(scan_result.status).value
+                        if scan_result is not None else ""
+                    ),
+                },
             )
         except (BrowserBackendError, BrowserSessionError, OSError, ValueError) as exc:
             return self._error("浏览器下载失败", exc)
@@ -558,6 +592,30 @@ the resulting page state afterwards.
             return ToolResult(content=f"上传文件不存在: {path}", is_error=True)
         if classify_secret_path(path, ctx.workspace_root) is not None:
             return ToolResult(content="拒绝上传敏感文件", is_error=True)
+        try:
+            sample = path.read_bytes()[:65_536].decode(
+                "utf-8", errors="replace")
+            outbound = await evaluate_outbound(
+                ctx.services.outbound_data_guard,
+                channel="browser_upload",
+                destination="browser_page",
+                payload={"path": str(path), "content_sample": sample},
+                tool_name=self.name,
+                task_id=ctx.runtime.turn_id or "",
+                environment_id=ctx.environment_id,
+                classification=tool_data_classification(ctx.tool_descriptor),
+            )
+        except (OSError, ValueError) as exc:
+            return self._error("浏览器上传安全预检失败", exc)
+        if not outbound.allowed:
+            return ToolResult(
+                content=f"出站数据策略拒绝浏览器上传: {outbound.reason}",
+                is_error=True,
+                data={
+                    "outbound_data_denied": True,
+                    "outbound_data_reason": outbound.reason,
+                },
+            )
         try:
             result = await self.runtime.upload(
                 str(args.get("session_id") or ""),

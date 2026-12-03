@@ -160,6 +160,7 @@ from ...contracts.storage_scope import (
     StorageScopeError,
     require_enterprise_access_scope,
 )
+from ...contracts.environment_reuse_policy import EnvironmentReusePolicy
 from ...session.memory_retrieval import ProjectSemanticGraphMemoryAdapter
 from ...storage.object_storage_adapter import (
     LocalObjectStorageAdapter,
@@ -800,9 +801,22 @@ async def build_core_services(
         )
         if environment_config.get("egress_proxy_url") else None
     )
+    from ...enterprise.agent_identity import AgentIdentityRegistry
+    from ...safety.security_flow import RuleBasedOutboundDataGuard
+    agent_identity_registry = (
+        AgentIdentityRegistry(
+            loop.tool_context.workspace_root
+            / ".krelcode" / "enterprise" / "agent-identities.json"
+        )
+        if context.enterprise_policy.enabled else None
+    )
     loop.services.core.tool_context.services = replace(
         loop.services.core.tool_context.services,
         credentials=credential_broker,
+        agent_identity_registry=agent_identity_registry,
+        outbound_data_guard=RuleBasedOutboundDataGuard(
+            forbidden_fragments=redactor.secrets,
+        ),
     )
     environment_resources = EnvironmentResourceRegistry()
     task_mcp_runtime = TaskMCPRuntime(
@@ -872,6 +886,22 @@ async def build_core_services(
             1.0, float(environment_config.get(
                 "pool_idle_ttl_seconds", 300.0))),
         workspace_metrics_store=workspace_fencing_metrics_store,
+        reuse_policy=EnvironmentReusePolicy(
+            allow_medium=bool(
+                environment_config.get("reuse_allow_medium", True)),
+            allow_high=bool(
+                environment_config.get("reuse_allow_high", False)),
+            allow_critical=False,
+            allow_sensitive_data=bool(
+                environment_config.get("reuse_allow_sensitive_data", False)),
+            allow_network_enabled=bool(
+                environment_config.get("reuse_allow_network", False)),
+            allow_secret_bearing=bool(
+                environment_config.get("reuse_allow_secrets", False)),
+            require_cleanup_evidence_for_medium=bool(
+                environment_config.get(
+                    "reuse_require_cleanup_evidence_for_medium", True)),
+        ),
     )
     def prewarm_metrics() -> Mapping[str, object]:
         if runtime.task_runtime is None:
