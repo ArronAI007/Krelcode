@@ -1,0 +1,356 @@
+# 架构维护手册（Architecture maintenance）
+
+本文记录维护 Krelcode 架构闸门时的**可复用操作规则**——都是实际踩过坑之后总结出来的，
+不是风格偏好。配合以下文件阅读：
+
+- [`ARCHITECTURE.md`](../ARCHITECTURE.md) — 分层与各层职责（§21 是契约层边界）
+- [`docs/compatibility-facades.md`](compatibility-facades.md) — 兼容门面的退休政策
+- `architecture/baseline.toml` / `architecture/compatibility_facades.toml` — 机器可读基线
+- `tests/test_architecture.py` / `tests/test_contracts_purity.py` / `tests/test_compatibility_facades.py`
+
+---
+
+## 0. 闸门优先：先让闸门变绿，再加新特性
+
+CI 的关键步骤顺序（`.github/workflows/ci.yml`）：
+
+```bash
+python scripts/check_architecture_ratchet.py --base-ref <base>
+python scripts/check_compatibility_facades.py
+python -m pytest -q tests/test_architecture.py tests/test_compatibility_facades.py
+python -m mypy
+python -m pytest -q                     # 全量
+python -m build
+```
+
+闸门变红时所有边界投资停止产生收益。**修闸门而不是抬基线**：
+`baseline.toml` 的体积上限只允许下调或删除，新增/上调会被
+`check_architecture_ratchet.py` 直接拒绝（这是设计，不是障碍）。
+
+---
+
+## 1. 拆分模块：只重定向导入，绝不加转发层
+
+**规则**：把一个模块按职责拆成 `A` + `B` 时，把**所有导入方直接指向新模块**，
+不要在原模块里 `from .b import X` 再导出。
+
+理由：再导出会形成 `A → B → A` 的环，`test_module_cycles_match_the_frozen_baseline`
+必然失败；而"环"恰恰是拆分想消除的东西。
+
+操作步骤：
+
+1. 用 AST 定位要迁移的类/函数（含 `decorator_list` 的行号——`ClassDef.lineno`
+   不含装饰器，按它切会丢 `@dataclass`）；
+2. 生成新模块：docstring + 精简 import + 迁移体；
+3. 把每个 `from <旧模块> import <名字>` 按目标模块分组重写成新的绝对导入；
+4. 删除旧模块中的定义，**不要**留下转发；
+5. `pytest --collect-only -q`（0 error 才继续）→ `mypy` → 目标测试。
+
+拆分方向的反向验证：拆分完成后跑
+
+```bash
+PYTHONPATH=src python -c "import krelcode.<包>"
+```
+
+不要只看"能不能导"，还要确认拆分后的模块**没有反向 import 原模块**：
+
+```bash
+grep -n "from \.<旧模块> import" <新模块>.py
+```
+
+### 1.1 新模块不得反向依赖原模块
+
+拆 `contracts/runtime.py → contracts/runtime_ports.py` 时，新模块若需要原模块的
+基础类型，环依然存在。正确做法是把**共享基础类型下沉到第三个模块**
+（例如 `team_ports.py`、`pool_support.py`、`behavior_trial_support.py`），
+让 `原模块 → 新模块` 与 `新模块 → 支持模块` 两条边都单向。
+
+### 1.2 体积上限是硬约束，不是建议
+
+- 单文件 ≤ 800 行（`file_size.max_unlisted_lines`）；
+- 已在基线中的文件只能缩小；缩小到 ≤ 800 后应**删除基线条目**；
+- 拆分粒度按**职责**切（状态/策略/调度/观测、装配/模型/工具/回填），
+  不要按行数机械切。
+
+`tests/test_architecture.py::test_oversized_files_match_the_frozen_baseline`
+要求 `current == limit`，所以新增行数要么拆掉，要么在同文件内回收
+（合并可单行化的 import、删掉 `_helper` 改内联调用、折叠类体内多余空行）。
+
+---
+
+## 2. 批量重写 import 的三条硬规则
+
+一次性改 100+ 个文件的导入是常见操作（拆分、门面退休），必须遵守：
+
+### 2.1 锚定 `from __future__ import annotations` 之后
+
+脚本插入 import 时，"插到第一个 import 之前"会把
+`from __future__ import ...` 挤到第二行 → `SyntaxError: from __future__ imports
+must occur at the beginning of the file`（一次造成 179 个收集错误）。
+
+正确锚点：模块 docstring 结束处 → `__future__` 行之后 → 第一条 import 之前。
+
+### 2.2 保留原有导入风格（相对 vs 绝对）
+
+原导入是 `from krelcode.agent.turn.runtime_state import X`（绝对）就重写成绝对；
+原导入是 `from .runtime_state import X`（相对，且文件确实在该包内）才用相对。
+在测试文件里生成相对导入会得到
+`ModuleNotFoundError: attempted relative import with no known parent package`
+（一次造成 68 个收集错误）。
+
+### 2.3 保留缩进、不要拆坏括号块
+
+函数内/`if TYPE_CHECKING:` 内的导入也在 `ast.walk` 范围内。替换整条语句
+（`node.lineno … node.end_lineno`）时必须复用原行的缩进；对多行括号导入
+要整块替换，不能只替换首行（否则残留 `)` 与续行，造成 `IndentationError`）。
+
+**每次批量重写后立刻执行**：
+
+```bash
+python -m pytest tests/ --collect-only -q   # 必须 0 error
+python -m mypy
+```
+
+---
+
+## 3. 门面（compatibility facade）退休
+
+政策见 [`docs/compatibility-facades.md`](compatibility-facades.md)。操作要点：
+
+### 3.1 映射必须来自门面的**自身陈述**，不能来自 `new_imports`
+
+反例（真实事故）：`src/krelcode/tools/base.py` 的清单写
+
+```toml
+new_imports = ["krelcode.contracts.tool"]
+```
+
+但它实际从 `krelcode.safety.tool_context` 再导出 `ToolContext`——那是个
+`__post_init__` 会自动挂载 `ExecutionSandbox` 的子类。
+
+按"单目标 → 所有名字都指向该目标"机械重写后，148 个文件的 `ToolContext`
+变成裸契约 DTO：`sandbox=None`，`SessionController` 的测试**挂起**（等
+`asyncio.Event` 永不触发）而不是报错。
+
+**规则**：解析门面源码里的 `from X import name`，建立权威 `name → 模块` 表；
+`new_imports` 只用来做健全性检查。同名符号遮蔽（`contracts.tool.ToolContext`
+vs `safety.tool_context.ToolContext`）时必须以后者的**实际来源**为准。
+
+### 3.2 冻结的治理契约会 pin 住**文件路径**
+
+`src/krelcode/benchmarks/acceptance_models.py` 把门面文件路径当作 evidence
+artifact（`src/krelcode/tools/base.py`、`src/krelcode/agent/prompt_assembler.py` …），
+并由 `tests/test_step112_final_acceptance.py` 用 hash 冻结。删除这些门面会让
+验收契约失败：
+
+```
+AssertionError: ('secret-path-protection', 'src/krelcode/tools/secret_guard.py')
+```
+
+退休前先扫一遍：
+
+```bash
+grep -rn "src/krelcode/[a-z_/]*\.py" --include='*.py' src/krelcode/benchmarks/ | grep -v pycache
+```
+
+被 pin 的门面要么保留，要么连同验收契约的 hash 一起做一次**评审过的**变更。
+
+### 3.3 退休批次要分层
+
+先删零引用（无风险）→ 再重定向 + 删除有余量的 → 被治理契约 pin 的留到最后单独处理。
+
+---
+
+## 4. 契约层（`contracts/`）纯度
+
+规则与预算见 [`ARCHITECTURE.md` §21](../ARCHITECTURE.md)。维护要点：
+
+- 需要字节/路径的契约用 `str` / `bytes` / `Path` **类型注解**表达，转换交给
+  `core/paths.py`、`core/trace_ids.py`、`core/abort.py`；
+- 时间戳、id、熵由**调用方注入**，不要在 DTO 构造时产生（`time`/`uuid` 有用量预算，
+  只允许下降）；
+- 纯函数**允许**留在契约层：`contracts/plan_ops.py` 是纯的（只依赖入参与 DTO），
+  且被 `agent`/`safety`/`tools`/`session`/`ui` 共用——把它搬到 `agent/turn` 会立刻让
+  `tools`/`safety` 反向依赖 `agent`（依赖闸门会挡）。**判据是纯度，不是"像业务逻辑"**。
+
+---
+
+## 5. 单一所有者：布局、配置
+
+### 5.1 磁盘布局
+
+`.krelcode/**` 的路径家族只能由 `core/layout.py` 计算：
+
+- `WorkspaceLayout.for_workspace(root)` → 项目级家族；
+- `UserLayout.for_home(home)` / `UserLayout.default()` → 用户级家族；
+- 需要**相对**目录的调用方（`jobs/shell.py` 等）用 `WORKSPACE_DIRNAME` +
+  `JOBS_SUBDIR` 这类常量，不要自己拼 `.krelcode`。
+
+新的 `Path` 拼接前先看：`grep -n '"\.krelcode"' <file>`。若命中的是
+**文件扫描忽略清单**（`{".git", ".krelcode", ...}`）或
+`path.parent.name == ".krelcode"` 判定，那属于策略，不是布局，可以保留。
+
+### 5.2 配置
+
+`core/settings.py` 是 schema 所有者：
+
+```python
+settings = Settings.from_config(merged_config)
+settings.runtime.max_concurrency   # 已应用默认值与下界
+settings.issues                    # 被容忍的问题，装配时打印为 "[config] ..."
+settings.section("legacy")         # 未迁移消费者的原始视图
+```
+
+新代码不要再用 `config.get("x") or {}` + `isinstance` 兜底；新增键时在
+`core/settings.py` 补字段（容忍 coercion + issue 报告），保持"坏值回退默认、
+不阻断启动"的既有语义。
+
+---
+
+## 6. 类型检查（mypy）常见坑
+
+### 6.1 `**dict[str, str]` 会绑到不相关的参数
+
+```python
+await self._emit(RunStarted(user_input, turn_id=tid, **correlation))
+# error: Argument 3 has incompatible type "**dict[str, str]"; expected "float"
+```
+
+`**` 展开后 mypy 认为可能填充**所有**剩余参数，包括继承来的 `float` 时间戳。
+用 `TypedDict` 描述确切的键集合即可（`RunCorrelation`）。
+
+### 6.2 协议端口要写全宿主实际提供的成员
+
+`emit_context_manifest(host: ContextManifestHostPort)` 要求 `task_capability_lock`；
+`ContextTurnHostPort` 少声明一个成员，coordinator 就无法把自己传进去
+（`Argument 1 has incompatible type`）。端口是契约：**缺成员就补，不要 cast**。
+
+### 6.3 类方法的 `cls` 要泛型化
+
+```python
+@classmethod
+def from_dict(cls, raw: Mapping[str, object]) -> "TraceLink":   # 子类会丢类型
+```
+
+改成 `_T = TypeVar("_T", bound="TraceLink")` +
+`def from_dict(cls: type[_T], ...) -> _T`，否则 `TeamSpanLink.from_dict()`
+被当作 `TraceLink`，集合/生成器处必然报错。
+
+### 6.4 mixin 的 mypy 策略
+
+把大类的方法按职责拆到 mixin 时，mixin 依赖宿主属性，mypy 会报
+`attr-defined` / `no-any-return`。项目采用**显式 pragma**（在文件顶部）：
+
+```python
+# mypy: disable-error-code="attr-defined,no-any-return,has-type,override"
+```
+
+只对"宿主由具体类提供的 mixin"使用，并在 docstring 里写明宿主是谁。
+跨 mixin 的逻辑依赖（`TeamCoordinator._helper` 之类）要建 `*Host` Protocol
+或在 mixin 里声明属性，不要用 `Any`。
+
+---
+
+## 7. 前端/宿主健壮性：不要把失败变成挂起
+
+**规则**：输入源、后台读取线程、事件泵的异常必须**终止前台**，不能静默吞掉。
+
+反例（真实事故）：`ui/conversation_host.py` 的 `reader()` 只捕获
+`KeyboardInterrupt`/`EOFError`，其余异常逃逸 → reader 任务静默死亡 →
+`process_inputs` 永远等在下一条输入 → `run_repl()` 不返回 → **CI 挂住**。
+
+正确做法：
+
+```python
+except BaseException as exc:      # noqa: BLE001
+    reader_error = exc            # 记录
+    await raw_inbox.put(None)     # 关闭管线
+    return
+...
+if action is None:
+    ...
+    if reader_error is not None:
+        raise reader_error        # teardown 之后把失败暴露出来
+```
+
+任何"等待外部输入/事件"的循环都要问一句：**上游死了，这个循环能退出吗？**
+
+---
+
+## 8. 验证协议：如何区分"我弄坏的"和"本来就坏"
+
+### 8.1 基线对照
+
+```bash
+# 当前树失败集合
+python -m pytest -q 2>&1 | grep '^FAILED' | sed 's/ - .*//' | sort > /tmp/fail_now.txt
+
+# 基线（不污染工作区）
+git worktree add -q /tmp/base <基准提交>
+cd /tmp/base && PYTHONPATH=/tmp/base/src python -m pytest <失败的用例> -q
+cd - && git worktree remove --force /tmp/base
+
+comm -23 /tmp/fail_now.txt /tmp/base_fails.txt   # 新增失败（必须是空）
+```
+
+不要用 `git stash` 做对照——如果所有改动都已提交，`stash` 是空的，
+你会误以为"基线也失败"。
+
+### 8.2 先跑收集
+
+`pytest --collect-only -q` 是成本最低、信号最强的检查：任何语法/导入错误都会在
+几秒内暴露，而不是等到长跑第 40%。
+
+### 8.3 长任务放后台 + 轮询
+
+全量约 8–9 分钟，容易超过单次命令超时：
+
+```bash
+nohup bash -c 'python -m pytest -q > /tmp/full.log 2>&1; echo EXIT=$? >> /tmp/full.log' &
+sleep 300; tail -3 /tmp/full.log
+```
+
+若日志长时间不前进（`%cpu ≈ 0`），说明有测试挂起：用
+`python -m pytest tests/ -q -p no:randomly --collect-only` 拿到确定性顺序，
+按已完成用例数定位到具体文件，再逐用例二分（本例中定位到
+`test_p2_1_diff_review.py::test_repl_write_approval_...`）。
+
+### 8.4 交付前的最小门禁
+
+```bash
+python -m pytest -q tests/test_architecture.py tests/test_contracts_purity.py \
+    tests/test_compatibility_facades.py tests/test_target_architecture.py
+python -m mypy
+python scripts/check_architecture_ratchet.py --base-ref HEAD
+python scripts/check_compatibility_facades.py
+python -m pytest -q          # 全量
+python -m build --outdir dist
+```
+
+---
+
+## 9. 本地环境坑（不是代码问题，但会浪费一小时）
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `python -m build` → `No module named build.__main__; 'build' is a package` | 仓库根目录残留 setuptools 输出目录 `build/`，作为 namespace package 遮蔽了 PyPI 的 `build` 工具 | `rm -rf build/` 或 `cd /tmp && python -m build <repo> --outdir ...` |
+| `bash: line N: profile： unbound variable` | 全角标点紧贴变量名（`$profile（…`），bash 把全角字符并入变量名，`set -u` 直接中止 | 变量写成 `${profile}（…`；脚本里避免全角字符紧邻 `$var` |
+| `UnicodeDecodeError` 出现在 subprocess 捕获输出处 | 子进程输出含非 UTF-8 字节，`text=True` 严格解码 | `subprocess.run(..., text=True, errors="replace")`，否则真正的错误被解码异常掩盖 |
+| `pytest -v` 报 `INTERNALERROR ... get_terminal_size(fallback=...)` | 测试把 `shutil.get_terminal_size` 换成不接受 `fallback` 的 lambda，pytest 进度条调用时炸 | 替身写成 `lambda *_args, **_kwargs: ...` |
+
+---
+
+## 10. 一页速查
+
+```text
+拆模块        → 重定向导入；不加转发层；共享类型下沉第三模块
+体积上限      → ≤800；基线只降不升；按职责切而非按行切
+批量改 import → 锚定 __future__；保留相对/绝对风格与原缩进；先 --collect-only
+门面退休      → 映射看门面自身 import；治理契约 pin 的路径最后处理
+契约层        → DTO + 纯函数；IO/时钟/熵下沉 core；预算只降不升
+布局/配置     → core/layout.py / core/settings.py 是唯一所有者
+mypy          → **TypedDict；协议补成员；classmethod 泛型化
+宿主循环      → 上游异常必须终止前台，禁止静默吞掉（否则 CI 挂起）
+验证          → worktree 对照基线；先 collect-only；长任务后台 + 轮询
+交付          → 架构测试 + mypy + ratchet + facades + 全量 + build
+```

@@ -730,6 +730,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [Agent 审计与 Finding](docs/agent-audit.md)
 - [Agent 团队编排](docs/team-orchestration.md)
 - [兼容层说明](docs/compatibility-facades.md)
+- [架构维护手册](docs/architecture-maintenance.md)
 
 ## 开发
 

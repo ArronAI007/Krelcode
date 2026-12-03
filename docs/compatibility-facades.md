@@ -98,3 +98,6 @@ tests instead of failing fast.
 When retiring a facade, derive the mapping from **the facade's own import
 statements** (`from X import name`), not from `new_imports`, and prefer the
 provenance over "which target defines a name of the same spelling".
+
+批量退休门面的操作细则与踩坑记录见
+[`docs/architecture-maintenance.md`](architecture-maintenance.md)。

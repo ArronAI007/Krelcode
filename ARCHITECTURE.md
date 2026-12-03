@@ -356,3 +356,6 @@ unlink/iterdir/glob/resolve` 等路径操作、`subprocess.*`、`urllib.request.
 无时钟。它被 `agent`、`safety`、`tools`、`session`、`ui` 同时使用，而依赖规则不允许
 `tools`/`safety` 依赖 `agent`——把它"迁到有名字的域包"会立刻制造层层反向依赖。
 判断标准是**纯度**，不是"看起来像业务逻辑"。
+
+维护这些边界的可操作规则（拆分、批量改导入、门面退休、类型检查与验证协议）
+见 [`docs/architecture-maintenance.md`](docs/architecture-maintenance.md)。
