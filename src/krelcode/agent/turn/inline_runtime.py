@@ -7,8 +7,13 @@ from dataclasses import replace
 from itertools import count
 import time
 from typing import Mapping, Optional
-from krelcode.contracts.runtime import RuntimeTaskStatus
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTask, RuntimeStateRef, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import (
+    RuntimeCheckpointRef,
+    RuntimeStateRef,
+    RuntimeTaskState,
+)
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskEventCursor, TaskResultLocation
 from krelcode.contracts.task_attachment import TaskAttachment

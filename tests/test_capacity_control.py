@@ -27,7 +27,7 @@ from krelcode.contracts.environment_models import (
 from krelcode.contracts.environment_reuse import EnvironmentReuseTicket
 from krelcode.contracts.environment_template import EnvironmentTemplateManifest
 from krelcode.contracts.governance import SandboxResourceLimits
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.runtime.capacity import CapacityLimits, LocalCapacityController
 from krelcode.runtime.environment.lifecycle import EnvironmentLifecycleDriver

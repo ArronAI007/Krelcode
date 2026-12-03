@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ...contracts.runtime import RuntimeTaskStatus
-from krelcode.contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.side_effects import SideEffectStatus
 from ...contracts.workflow_execution import WorkflowNodeExecutionStatus
 

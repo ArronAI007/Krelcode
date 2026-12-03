@@ -11,8 +11,8 @@ from dataclasses import replace
 from itertools import count
 from pathlib import Path
 from typing import Mapping, cast
-from krelcode.contracts.runtime import RuntimeTaskStatus, TaskRecoveryBundle
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskStatus, TaskRecoveryBundle
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskState
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.checkpoint import CheckpointMetrics, CheckpointTrigger
 from krelcode.contracts.execution_fence import FenceConflictError

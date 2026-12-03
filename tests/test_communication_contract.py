@@ -18,7 +18,7 @@ from krelcode.contracts.communication import (
     TransportDisposition,
     negotiate_communication_contract,
 )
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.remote_task import RemoteTaskEvent, RemoteTaskEventPage
 from krelcode.contracts.remote_wire import RemoteTaskAdmission, RemoteTaskEventKind

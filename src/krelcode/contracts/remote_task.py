@@ -21,7 +21,7 @@ from .communication import (
 )
 from .delegation import DelegationContract
 from .loop import WaitCondition, WaitKind
-from .runtime import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from .remote_update import (
     RemoteAgentPushPort,
     RemoteAgentStreamingPort,

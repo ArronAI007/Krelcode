@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Mapping
 
-from krelcode.contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from ..contracts.workflow_checkpoint import (
     WorkflowNodeCheckpointBinding,
 )

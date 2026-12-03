@@ -237,3 +237,25 @@ def test_contracts_expose_no_module_level_side_effects() -> None:
                 continue
             violations[rel] = type(node).__name__
     assert not violations, violations
+
+
+# -- 公开面诚实性 ------------------------------------------------------------------------------
+#
+# `__all__` 是契约模块的公开面。历史上把模块拆开、把名字搬到别处之后，`__all__`
+# 留在原地没跟着走，于是出现了 45 个"导出了但不存在"的名字（`from x import *`
+# 会直接炸，而工具链又以为它们存在）。契约层必须说真话。
+
+def test_every_all_entry_is_defined_in_the_module() -> None:
+    import importlib
+
+    contracts = PROJECT_ROOT / "src" / "krelcode" / "contracts"
+    dangling: dict[str, list[str]] = {}
+    for path in sorted(contracts.glob("*.py")):
+        module = importlib.import_module(f"krelcode.contracts.{path.stem}")
+        names = getattr(module, "__all__", None) or ()
+        missing = [name for name in names if not hasattr(module, name)]
+        if missing:
+            dangling[path.stem] = missing
+    assert not dangling, (
+        "这些 __all__ 条目在模块里并不存在（名字搬走了但没更新公开面）："
+        f"{dangling}")

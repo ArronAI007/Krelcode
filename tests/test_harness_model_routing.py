@@ -18,10 +18,7 @@ from krelcode.contracts.gateway_routing_policy import (
     StepScoreStatus,
     TurnModelPin,
 )
-from krelcode.contracts.runtime import (
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
+from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.core.events import AcceptanceEvaluated, ModelRouteSelected, RunStarted, StepStarted, ToolCallCompleted
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import ToolCall

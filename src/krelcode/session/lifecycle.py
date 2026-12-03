@@ -12,7 +12,7 @@ from ..agent.turn.runtime import AgentRuntime
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
 from ..agent.context.context_checkpoint import ContextCheckpoint
-from krelcode.contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from .continuation import SessionContinuationAdapter
 from .memory import MemoryStore, sync_memory_fragment
 from .manager import (

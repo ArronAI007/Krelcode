@@ -16,7 +16,8 @@ from krelcode.contracts.external_state import (
     ExternalObjectRef,
     ExternalObjectState,
 )
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.recovery_actions import (
     TaskRecoveryAction,

@@ -21,9 +21,16 @@ from krelcode.contracts.environment import (
     EnvironmentContract,
     EnvironmentInstance,
 )
-from krelcode.contracts.runtime import AcceptanceContractReference, RuntimeLease, RuntimeRetryPolicy, RuntimeTaskStatus, TaskPriority, TaskSelectionConstraints
+from krelcode.contracts.runtime_state import RuntimeLease, RuntimeTaskStatus
+from krelcode.contracts.runtime_task import (
+    AcceptanceContractReference,
+    RuntimeRetryPolicy,
+    TaskPriority,
+    TaskSelectionConstraints,
+)
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.task_lifecycle import TaskCancelMode, TaskContinuation, TaskEventCursor, TaskRecoveryDecision, TaskRecoveryCheck, TaskResultLocation
 from krelcode.contracts.task_lifecycle import TaskErrorInfo
 from krelcode.contracts.side_effects import TaskSideEffectRecord

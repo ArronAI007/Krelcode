@@ -10,7 +10,8 @@ import pytest
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.runtime import RuntimeIdentity, RuntimeTask
+from krelcode.contracts.identity import RuntimeIdentity
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_session_binding import TaskSessionBinding
 from krelcode.llm.providers.mock import MockProvider

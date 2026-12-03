@@ -19,7 +19,7 @@ from krelcode.contracts.application import (
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNode, PlanNodeStatus
 from krelcode.contracts.plan_control import PlanControl, PlannerExecutorControl, PlanScheduler
 from krelcode.contracts.plan_ops import plan_snapshot_views
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.core.events import PlanUpdated
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider

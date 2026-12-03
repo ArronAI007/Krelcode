@@ -12,7 +12,7 @@ from ..contracts.checkpoint import (
     CheckpointPruneResult,
     CheckpointRetentionPolicy,
 )
-from ..contracts.runtime import TaskRecoveryBundle
+from krelcode.contracts.runtime_state import TaskRecoveryBundle
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskEventCursor
 from krelcode.contracts.side_effects import SideEffectStatus
 from ..core.durable_files import atomic_write_text

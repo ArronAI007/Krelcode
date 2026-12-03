@@ -36,7 +36,7 @@ from krelcode.contracts.channel import (
     ChannelInputKind,
     ChannelThreadRef,
 )
-from krelcode.contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.viewer import DetailLevel, ViewerContext, ViewerRole
 from krelcode.core.events import (
     ActionInterrupted,

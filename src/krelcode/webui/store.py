@@ -20,7 +20,7 @@ from krelcode.contracts.execution_health import (
     UsageProjection,
     VisibleOutputObservation,
 )
-from krelcode.contracts.runtime import RuntimeReleaseManifest
+from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.observability.models import (
     EventEnvelope,
     RunManifest,

@@ -1,0 +1,322 @@
+# contracts 域归属清单
+#
+# contracts/ 是所有跨层语义的归宿，也是最容易变成"第二内核"的地方。这份清单
+# 给每个模块一个域，让三件事变成可校验事实：
+#   1. 新增模块必须显式归属（tests/test_contracts_domains.py 会失败）；
+#   2. 域内模块共享前缀，读者能按名字猜出归属；
+#   3. 拆分超限文件时，目标域是确定的（拆出来的文件继续留在同一域）。
+#
+# 域不是子包：目前全部模块仍在 contracts/ 下同一层级，按文件名划分归属。
+version = 1
+
+[aggregation]
+# 聚合面：只做再导出，不属于任何域，也不允许长逻辑。
+modules = [
+  "__init__",
+  "_aggregate1",
+  "_aggregate2",
+  "_aggregate3",
+  "_aggregate4",
+]
+
+[prefix_exceptions]
+# 前缀规则只对新模块生效：域内成员应当共享域名前缀，便于按名字猜归属。
+# 下面这些是历史命名的例外，清单只允许缩小（新增模块必须符合前缀规则）。
+# 计划中的改名（例如 application → agent_application）在拆分对应文件时顺带完成。
+modules = [
+  "a2a",
+  "a2ui",
+  "acceptance",
+  "agui",
+  "application",
+  "approvals",
+  "architecture",
+  "artifact",
+  "asset",
+  "attribution",
+  "audit",
+  "budget",
+  "business_document",
+  "call",
+  "capability",
+  "capability_lock",
+  "capacity",
+  "catalog",
+  "catalog_lifecycle",
+  "change",
+  "change_admission",
+  "channel",
+  "checkpoint",
+  "communication",
+  "concurrency",
+  "content_capture",
+  "context_manifest",
+  "cost_governance",
+  "cost_quality",
+  "credentials",
+  "degradation",
+  "dependency_policy",
+  "derived_view",
+  "directives",
+  "durable_commit",
+  "durable_execution",
+  "egress",
+  "event_log",
+  "evidence_lifecycle",
+  "execution_fence",
+  "execution_health",
+  "external_event",
+  "external_state",
+  "file_scan",
+  "hitl_metrics",
+  "identity",
+  "isolation",
+  "json",
+  "lifecycle",
+  "loop",
+  "mcp_bridge",
+  "mcp_context",
+  "mcp_task",
+  "media_memory",
+  "memory_governance",
+  "middleware",
+  "model_phase",
+  "model_routing",
+  "ontology",
+  "outcome",
+  "outcome_authority",
+  "plan",
+  "plan_control",
+  "plan_ops",
+  "policy_evaluation",
+  "principal",
+  "prompt_surface",
+  "remote_agent",
+  "remote_task",
+  "remote_update",
+  "remote_wire",
+  "rollout",
+  "safety",
+  "scheduling",
+  "semantic_events",
+  "service_ports",
+  "session_commit",
+  "side_effects",
+  "trace",
+  "verification",
+  "viewer",
+  "waiting",
+  "workflow_checkpoint",
+  "workflow_execution",
+]
+
+[domains]
+agent = [
+  "agent",
+  "agent_authority",
+  "agent_contract_migration",
+  "agent_identity_lifecycle",
+  "agent_semantics",
+  "application",
+  "attribution",
+  "directives",
+  "identity",
+  "plan",
+  "plan_control",
+  "plan_ops",
+  "principal",
+  "prompt_surface",
+]
+approval = [
+  "approval_case",
+  "approval_consumption",
+  "approval_wake",
+  "approvals",
+  "policy_evaluation",
+]
+delegation = [
+  "delegation",
+  "delegation_core",
+  "delegation_primitives",
+  "delegation_verification",
+]
+environment = [
+  "environment",
+  "environment_api",
+  "environment_dependency",
+  "environment_models",
+  "environment_reset",
+  "environment_reuse",
+  "environment_reuse_policy",
+  "environment_runtime",
+  "environment_template",
+]
+evaluation = [
+  "acceptance",
+  "budget",
+  "evaluation",
+  "evaluation_bundle",
+  "evaluation_control",
+  "evidence_lifecycle",
+  "middleware",
+  "outcome",
+  "outcome_authority",
+  "verification",
+]
+gateway = [
+  "degradation",
+  "gateway",
+  "gateway_analytics",
+  "gateway_diagnostics",
+  "gateway_policy",
+  "gateway_ports",
+  "gateway_reliability",
+  "gateway_routing",
+  "gateway_routing_policy",
+  "model_phase",
+  "model_routing",
+]
+governance = [
+  "change",
+  "change_admission",
+  "cost_governance",
+  "cost_quality",
+  "dependency_policy",
+  "governance",
+  "rollout",
+]
+knowledge = [
+  "catalog",
+  "catalog_lifecycle",
+  "context_manifest",
+  "knowledge",
+  "media_memory",
+  "memory_governance",
+  "ontology",
+]
+observability = [
+  "observability_metrics",
+  "trace",
+]
+protocol = [
+  "a2a",
+  "a2ui",
+  "agui",
+  "business_document",
+  "channel",
+  "communication",
+  "external_event",
+  "json",
+  "remote_agent",
+  "remote_task",
+  "remote_update",
+  "remote_wire",
+  "semantic_events",
+  "service_ports",
+  "viewer",
+]
+recovery = [
+  "recovery",
+  "recovery_actions",
+]
+release = [
+  "release_candidate",
+  "release_components",
+  "release_lifecycle",
+  "release_rollback",
+]
+runtime = [
+  "architecture",
+  "call",
+  "capacity",
+  "checkpoint",
+  "concurrency",
+  "execution_fence",
+  "execution_health",
+  "lifecycle",
+  "loop",
+  "runtime_ports",
+  "runtime_release",
+  "runtime_state",
+  "runtime_task",
+  "scheduling",
+]
+security = [
+  "audit",
+  "credentials",
+  "egress",
+  "hitl_metrics",
+  "safety",
+  "security_flow",
+]
+state = [
+  "derived_view",
+  "durable_commit",
+  "durable_execution",
+  "event_log",
+  "external_state",
+  "session_commit",
+  "state",
+  "state_objects",
+  "state_ports",
+  "workflow_checkpoint",
+  "workflow_execution",
+]
+storage = [
+  "artifact",
+  "asset",
+  "content_capture",
+  "file_scan",
+  "storage",
+  "storage_lifecycle",
+  "storage_scope",
+]
+task = [
+  "task_attachment",
+  "task_errors",
+  "task_ledger",
+  "task_lifecycle",
+  "task_notifications",
+  "task_observability",
+  "task_phase",
+  "task_progress",
+  "task_session_binding",
+  "waiting",
+]
+team = [
+  "team",
+  "team_context",
+  "team_enums",
+  "team_governance",
+  "team_handoff",
+  "team_lifecycle",
+  "team_manifest",
+  "team_membership",
+  "team_message",
+  "team_primitives",
+  "team_state",
+  "team_store",
+  "team_work",
+  "team_work_item",
+]
+tool = [
+  "capability",
+  "capability_lock",
+  "isolation",
+  "mcp_bridge",
+  "mcp_context",
+  "mcp_task",
+  "side_effects",
+  "tool",
+  "tool_definition_trust",
+  "tool_diagnostics",
+  "tool_execution",
+  "tool_invocation",
+]
+workspace = [
+  "workspace",
+  "workspace_control",
+  "workspace_layers",
+  "workspace_runtime",
+  "workspace_storage",
+]

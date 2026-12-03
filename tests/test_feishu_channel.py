@@ -21,7 +21,7 @@ from krelcode.contracts.channel import (
     ChannelOutputKind,
     ChannelThreadRef,
 )
-from krelcode.contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 
 
 class FakeTransport:

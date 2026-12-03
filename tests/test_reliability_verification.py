@@ -36,7 +36,7 @@ from krelcode.contracts.loop import (
 from krelcode.contracts.plan import PlanControlMode, PlanNode, PlanRevision
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.recovery import RecoveryStrategy
-from krelcode.contracts.runtime import RuntimeRetryPolicy, RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask
 from krelcode.contracts.task_lifecycle import TaskErrorClass
 from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIdempotencyCapability, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, evaluate_side_effect_replay
 from krelcode.contracts.verification import (

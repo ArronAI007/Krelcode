@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from krelcode.skills import (
     SkillAvailability,

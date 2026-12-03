@@ -16,9 +16,9 @@ from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...application.acceptance import DefaultAcceptanceEvaluator
 from ...capabilities import CapabilityRegistry
 from ...config import load_config_layers
-from ...contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
-from krelcode.contracts.runtime import RunMode
+from krelcode.contracts.runtime_task import RunMode
 from ...contracts.waiting import WaitExecutionPolicy
 from ...contracts.application import RiskLevel
 from ...contracts.trace import TraceContext

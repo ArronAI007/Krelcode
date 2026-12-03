@@ -10,7 +10,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol
 
-from krelcode.contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.contracts.plan import PlanNode
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 

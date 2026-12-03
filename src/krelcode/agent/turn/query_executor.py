@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeContinuationPort, RuntimeTaskExecutorPort
 
 

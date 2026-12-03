@@ -19,7 +19,7 @@ from krelcode.contracts.application import (
     TaskShape,
     TriggerType,
 )
-from krelcode.contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.core.events import RunStarted
 from krelcode.daemon.server_agents import _daemon_application_request
 from krelcode.llm.providers.mock import MockProvider

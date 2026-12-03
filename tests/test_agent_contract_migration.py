@@ -22,11 +22,8 @@ from krelcode.contracts.agent import (
 )
 from krelcode.contracts.agent_contract_migration import migrate_agent_contract
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.runtime import (
-    RuntimeTask,
-    RuntimeTaskState,
-    RuntimeTaskStatus,
-)
+from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.runtime.execution.partitioned_task_store import (
     PARTITIONED_TASK_STATE_VERSION,
 )

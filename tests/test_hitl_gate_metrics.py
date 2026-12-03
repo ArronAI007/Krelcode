@@ -19,7 +19,7 @@ from krelcode.contracts.approvals import (
 )
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.checkpoint import CheckpointTrigger
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.waiting import (
     WaitExecutionStrategy,

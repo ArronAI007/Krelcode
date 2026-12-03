@@ -242,9 +242,39 @@ from .knowledge import (
     KnowledgeSourceStats,
     KnowledgeVersion,
 )
-from .runtime import AcceptanceContractReference, ArtifactIdentity, DurabilityProfile, RUNTIME_RELEASE_SCHEMA_VERSION, TASK_STATUS_TRANSITIONS, RuntimeLease, RuntimeRetryPolicy, RuntimeReleaseManifest, RuntimeTaskStatus, RuntimeTaskTransitionError, TaskPriority, TaskSelectionConstraints, TaskRecoveryBundle, acceptance_contract_digest, validate_task_status_transition
+from krelcode.contracts.runtime_release import (
+    RUNTIME_RELEASE_SCHEMA_VERSION,
+    RuntimeReleaseManifest,
+)
+from krelcode.contracts.runtime_state import (
+    RuntimeLease,
+    RuntimeTaskStatus,
+    RuntimeTaskTransitionError,
+    TASK_STATUS_TRANSITIONS,
+    TaskRecoveryBundle,
+    validate_task_status_transition,
+)
+from krelcode.contracts.runtime_task import (
+    AcceptanceContractReference,
+    ArtifactIdentity,
+    DurabilityProfile,
+    RuntimeRetryPolicy,
+    TaskPriority,
+    TaskSelectionConstraints,
+    acceptance_contract_digest,
+)
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
-from krelcode.contracts.runtime import PermissionMode, RunMode, RuntimeCheckpointRef, RuntimeStateRef, RuntimeTask, RuntimeTaskState, TaskSubmission
+from krelcode.contracts.runtime_state import (
+    RuntimeCheckpointRef,
+    RuntimeStateRef,
+    RuntimeTaskState,
+)
+from krelcode.contracts.runtime_task import (
+    PermissionMode,
+    RunMode,
+    RuntimeTask,
+    TaskSubmission,
+)
 from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeContinuationPort, RuntimeContinuationResult, RuntimeResourcePort, RuntimeResourceRegistryPort, RuntimeSnapshot, RuntimeTaskExecutorPort, RuntimeTaskRecoveryContextPort, RuntimeRecoveryProbePort, RuntimeTaskHandle, RuntimeTaskRuntimePort, TaskStatePartitionStorePort
 
 __all__ = [

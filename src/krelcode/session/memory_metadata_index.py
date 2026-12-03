@@ -24,6 +24,7 @@ from ..contracts.derived_view import (
 )
 from ..core.durable_files import atomic_write_text
 from ..storage.derived_view_runtime import LocalDerivedViewRuntimeStore
+from ..storage.sqlite_support import connect_sqlite
 from .memory_models import (
     MemoryClass,
     MemoryEntry,
@@ -500,10 +501,7 @@ class LocalMemoryMetadataIndex:
     def _connection(self) -> Iterator[sqlite3.Connection]:
         connection: sqlite3.Connection | None = None
         try:
-            connection = sqlite3.connect(self.path, timeout=30.0)
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout = 30000")
-            connection.execute("PRAGMA synchronous = NORMAL")
+            connection = connect_sqlite(self.path)
             with connection:
                 yield connection
         except sqlite3.Error as exc:

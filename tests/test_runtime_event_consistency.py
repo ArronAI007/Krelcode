@@ -9,7 +9,13 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTask, RuntimeTaskStatus, RuntimeTaskTransitionError, validate_task_status_transition
+from krelcode.contracts.runtime_state import (
+    RuntimeCheckpointRef,
+    RuntimeTaskStatus,
+    RuntimeTaskTransitionError,
+    validate_task_status_transition,
+)
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import (
     RuntimeStateCommit,

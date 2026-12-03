@@ -19,7 +19,7 @@ from ..agent.turn.runtime import AgentRuntime
 from ..agent.turn.query import QuerySession
 from ..contracts.application import ApplicationRequest
 from krelcode.contracts.plan_control import PlanControl
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 from ..safety.runtime import PlanApprovalCoordinator, RuntimePermissionManager
 from ..contracts.tool import CommandDescriptor, ToolResult, ToolServices
 from ..core.messages import ImageRef, SteeringInput

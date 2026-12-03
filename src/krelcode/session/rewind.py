@@ -39,7 +39,7 @@ from .checkpoint import (
 )
 from .compact_checkpoint import restore_compact_checkpoint
 from .compact_checkpoint import CompactCheckpointStore
-from krelcode.contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from .continuation import SessionContinuationAdapter
 from .lifecycle import SessionLifecycle
 from .runtime_ports import CheckpointPort, RestoreTurnsResultPort

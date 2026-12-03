@@ -32,7 +32,7 @@ from krelcode.contracts.delegation import DelegationContract
 from krelcode.contracts.remote_task import RemotePushRegistration, RemoteTaskUpdateMode
 from krelcode.contracts.remote_wire import RemoteTaskAdmission, RemoteTaskBackpressureError, RemoteTaskEventKind, RemoteTaskStatus
 from krelcode.contracts.remote_agent import RemoteTaskRequest
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.gateway.a2a import A2APushVerifier, A2ARemoteAgentTransport
 from krelcode.gateway.remote_agent import RemoteAgentTaskExecutor
 

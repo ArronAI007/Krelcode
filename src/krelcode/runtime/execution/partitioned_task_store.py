@@ -11,7 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
 
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from ...core.durable_files import atomic_write_text
 from .task_state_store import (
     RuntimeStateStoreCorrupted,

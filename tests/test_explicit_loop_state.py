@@ -24,7 +24,7 @@ from krelcode.contracts.application import (
 )
 from krelcode.contracts.loop import LoopPhase
 from krelcode.contracts.application import TaskBudget
-from krelcode.contracts.runtime import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from krelcode.core.events import (
     AcceptanceEvaluated,
     LoopPhaseChanged,

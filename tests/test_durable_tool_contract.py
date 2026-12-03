@@ -21,7 +21,8 @@ from krelcode.contracts.tool import (
     ToolSideEffectContract,
 )
 from krelcode.contracts.tool_execution import ToolIntent
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.task_lifecycle import TaskContinuation
 from krelcode.core.messages import ToolCall
 from krelcode.llm.providers.mock import MockProvider

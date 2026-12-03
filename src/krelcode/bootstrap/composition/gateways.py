@@ -13,7 +13,7 @@ from krelcode.contracts.gateway_ports import GatewayAuditPort, MCPCallerAuthenti
 from ...contracts.mcp_bridge import MCPBridgePolicy
 from ...core.messages import ToolCall
 from ...enterprise.policy import EnterprisePolicy, PolicyViolation
-from ...contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
 from ...contracts.dependency_policy import DependencyFailurePolicy

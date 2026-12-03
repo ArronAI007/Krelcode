@@ -20,7 +20,8 @@ from krelcode.contracts.budget import (
 from krelcode.contracts.cost_governance import CostDimensions
 from krelcode.contracts.gateway import GatewayContext, GatewayLayer, TenantQuota
 from krelcode.contracts.identity import RuntimeIdentity
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.gateway.quota import InMemoryTenantQuota
 from krelcode.runtime.execution.fair_scheduler import LocalFairTaskScheduler
 from krelcode.runtime.execution.task_state_store import (

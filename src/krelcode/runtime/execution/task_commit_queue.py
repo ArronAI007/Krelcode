@@ -8,7 +8,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
-from ...contracts.runtime import DurabilityProfile
+from krelcode.contracts.runtime_task import DurabilityProfile
 
 
 @dataclass(frozen=True)

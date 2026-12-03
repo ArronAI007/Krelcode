@@ -25,7 +25,7 @@ from ...contracts.governance import (
     SecurityDecision,
     SecurityDecisionValue,
 )
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 from ...contracts.agent_authority import ApprovalDecision
 from ...contracts.security_flow import SecuritySink
 

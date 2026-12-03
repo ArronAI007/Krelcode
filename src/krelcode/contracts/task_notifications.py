@@ -11,8 +11,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Mapping, Protocol, Sequence
 
-from .runtime import RuntimeTaskStatus
-from krelcode.contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 
 

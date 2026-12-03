@@ -24,9 +24,9 @@ from krelcode.contracts.dependency_policy import (
 from krelcode.contracts.gateway import GatewayDependencyMode
 from krelcode.contracts.gateway import AgentGatewayRequest, AgentGatewayResult, GatewayDecision, GatewayCorrelation, GatewayLayer
 from krelcode.contracts.gateway_ports import AgentGatewayPort, GatewayAuditPort, TenantQuotaPort
-from krelcode.contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
 from krelcode.contracts.release_rollback import (
     ReleaseRollbackRuntimeSnapshot,

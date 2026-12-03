@@ -26,7 +26,7 @@ from krelcode.contracts.outcome_authority import (
     OutcomeAuthorityStatus,
     outcome_decision_digest,
 )
-from krelcode.contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.contracts.task_session_binding import (
     TaskSessionBinding,
     TaskSessionBindingDecision,

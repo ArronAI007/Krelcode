@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Iterator, Mapping, Sequence
 
 from ..contracts.artifact import ArtifactRef, ArtifactStatus
+from .sqlite_support import connect_sqlite
 
 
 class ArtifactMetadataIndexError(RuntimeError):
@@ -209,12 +210,7 @@ class LocalArtifactMetadataIndex:
     def _connection(self) -> Iterator[sqlite3.Connection]:
         connection: sqlite3.Connection | None = None
         try:
-            connection = sqlite3.connect(
-                self.path,
-                timeout=30.0,
-            )
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout = 30000")
+            connection = connect_sqlite(self.path)
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = NORMAL")
             with connection:

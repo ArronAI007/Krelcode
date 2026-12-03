@@ -29,8 +29,8 @@ from krelcode.contracts.application import (
     RiskLevel,
     RiskProfile,
 )
-from krelcode.contracts.runtime import RuntimeSandboxBinding
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.identity import RuntimeSandboxBinding
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.core.events import RunStarted
 from krelcode.core.messages import Message, ToolCall
 from krelcode.governance.control_plane import DefaultControlPlane

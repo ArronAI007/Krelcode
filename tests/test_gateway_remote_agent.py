@@ -10,7 +10,8 @@ from krelcode.contracts.gateway import AgentGatewayRequest, GatewayContext
 from krelcode.contracts.remote_task import RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot, project_remote_runtime_status
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest
 from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskStatus
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
 from krelcode.gateway.agent import AgentGateway
 from krelcode.gateway.remote_agent import RemoteAgentTaskExecutor

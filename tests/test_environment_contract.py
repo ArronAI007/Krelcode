@@ -27,7 +27,8 @@ from krelcode.contracts.environment import (
 )
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.core.messages import Message, ToolCall
-from krelcode.contracts.runtime import RuntimeSandboxBinding, RuntimeTask
+from krelcode.contracts.identity import RuntimeSandboxBinding
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.tool import ToolContext, ToolServices
 from krelcode.runtime.environment import LocalEnvironmentProvisioner

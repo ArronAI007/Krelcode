@@ -17,7 +17,12 @@ from krelcode.agent.context.context_plan import (
     ContextSourceSnapshot,
 )
 from krelcode.contracts.application import ApplicationRequestFactory, TaskBudget
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_state import (
+    RuntimeCheckpointRef,
+    RuntimeTaskState,
+    RuntimeTaskStatus,
+)
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.state import StateCheckpointBundle
 from krelcode.contracts.plan import PlanNode

@@ -14,10 +14,8 @@ from krelcode.application import (
 from krelcode.contracts.change import ChangeCandidate, ChangeType
 from krelcode.contracts.governance import AuditCorrelation, GovernanceDecision
 from krelcode.contracts.lifecycle import RuntimeLifecycleEnvelope
-from krelcode.contracts.runtime import (
-    ArtifactIdentity,
-    RuntimeReleaseManifest,
-)
+from krelcode.contracts.runtime_release import RuntimeReleaseManifest
+from krelcode.contracts.runtime_task import ArtifactIdentity
 from krelcode.governance.artifact_registry import ArtifactRegistry
 from krelcode.governance.control_plane import DefaultControlPlane
 from krelcode.runtime.execution import (

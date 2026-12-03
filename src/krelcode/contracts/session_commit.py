@@ -12,7 +12,8 @@ from typing import Callable, ContextManager, Mapping, Protocol, Sequence
 from uuid import uuid4
 
 from .business_document import BusinessDocumentPatch
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from .state_objects import CrossStoreCommitResult
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 

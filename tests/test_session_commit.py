@@ -17,7 +17,7 @@ from krelcode.contracts.business_document import (
     BusinessDocumentSchema,
 )
 from krelcode.contracts.durable_commit import DurableCommitStatus
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.session_commit import (
     SessionCommitRequest,

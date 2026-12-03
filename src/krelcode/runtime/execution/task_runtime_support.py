@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import time
 from typing import Mapping
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.memory_governance import MemoryAccessGrant
 from krelcode.contracts.environment_models import MountMode, NetworkMode

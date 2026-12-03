@@ -21,7 +21,7 @@ from typing import (
 from ..core.events import ApprovalRequested, EventBus
 from ..core.messages import ToolCall
 from ..core.secret_guard import classify_secret_path
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 from ..contracts.approvals import (
     ActionApprovalRequest,
     ApprovalGrant,

@@ -20,7 +20,8 @@ from ..contracts.application import TaskBudget
 from ..contracts.directives import DirectiveStatus, TaskDirective
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode
 from krelcode.contracts.plan_control import PlanControl
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from ..contracts.tool import ToolContext
 from ..contracts.task_lifecycle import TaskRecoveryCheck
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryDecision

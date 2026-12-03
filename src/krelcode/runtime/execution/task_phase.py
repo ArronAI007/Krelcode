@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Awaitable, Callable
 
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from ...contracts.task_phase import TaskPhaseDescriptor
 
 TaskPhaseHandler = Callable[

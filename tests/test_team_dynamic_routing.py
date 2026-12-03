@@ -9,7 +9,7 @@ from pathlib import Path
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.remote_task import RemoteAgentTrustEvidence
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.team import TeamManifest, TeamMember, TeamWorkItem
 from krelcode.gateway.agent_routing import AgentRoute, AgentRouteHealth

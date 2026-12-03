@@ -15,7 +15,7 @@ from krelcode.contracts.external_state import (
     ExternalObjectRef,
     ExternalObjectState,
 )
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.recovery_actions import TaskRecoveryAction
 from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIdempotencyCapability, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord

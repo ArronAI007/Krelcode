@@ -20,8 +20,8 @@ from ..contracts.remote_task import RemoteAgentTransportPort, RemoteRuntimeTaskP
 from krelcode.contracts.remote_update import RemoteTaskUpdateMode
 from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskAdmission, RemoteTaskStatus
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest
-from ..contracts.runtime import RuntimeTaskStatus
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 
 

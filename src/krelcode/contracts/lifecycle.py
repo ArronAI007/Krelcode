@@ -14,7 +14,7 @@ from .acceptance import AcceptanceResult
 from .application import ApplicationRequest
 from .change_admission import AdmissionDecision, ChangeCandidate
 from .governance import GovernanceDecision
-from .runtime import RuntimeReleaseManifest
+from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 
 
 @dataclass(frozen=True)

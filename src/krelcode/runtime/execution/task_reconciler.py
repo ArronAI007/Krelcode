@@ -6,7 +6,7 @@ import asyncio
 import time
 from typing import Any, Callable, Sequence
 
-from ...contracts.runtime import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from ...contracts.task_notifications import (
     TaskExecutorObservationPort,
     TaskNotificationSourcePort,

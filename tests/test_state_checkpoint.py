@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.contracts.runtime import RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.state import StateCheckpointBundle
 from krelcode.session.state_checkpoint import LocalStateCheckpointStore
 

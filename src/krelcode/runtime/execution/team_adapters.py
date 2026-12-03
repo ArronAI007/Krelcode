@@ -14,7 +14,7 @@ from ...contracts.communication import (
 )
 from ...contracts.remote_task import RemoteAgentTransportPort
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from ...contracts.team import (
     MemberAdapterManifest,

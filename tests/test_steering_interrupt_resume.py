@@ -27,7 +27,8 @@ from krelcode.contracts.environment import (
 )
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNode
 from krelcode.contracts.plan_control import PlanControl
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryCheck, TaskRecoveryDecision
 from krelcode.contracts.side_effects import SideEffectStatus

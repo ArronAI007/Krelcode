@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Optional, Protocol
 
-from krelcode.contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.runtime_ports import RuntimeTaskHandle
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from ...contracts.capacity import TaskSchedulingClass
 from ...contracts.attribution import UsageAttribution
 from ...contracts.concurrency import FairnessMetrics
-from ...contracts.runtime import TaskPriority
+from krelcode.contracts.runtime_task import TaskPriority
 
 
 @dataclass

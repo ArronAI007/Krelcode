@@ -12,7 +12,7 @@ from krelcode.contracts.application import (
 from krelcode.contracts.plan import PlanControlMode
 from krelcode.contracts.plan_control import PlanControl, PlanModeControl, PlannerExecutorControl, TodoControl
 from krelcode.contracts.plan_ops import legacy_plan_control, parse_plan_nodes, plan_snapshot_views, update_plan_control
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 
 PlanControlAdapter: TypeAlias = (
     TodoControl | PlanModeControl | PlannerExecutorControl

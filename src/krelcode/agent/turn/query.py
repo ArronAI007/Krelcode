@@ -23,9 +23,9 @@ from krelcode.contracts.application import (
 )
 from krelcode.contracts.agent import AgentContract, AgentContractFactory
 from krelcode.contracts.environment import EnvironmentInstance
-from krelcode.contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeTaskHandle, RuntimeTaskRuntimePort, RuntimeContinuationPort
 from krelcode.contracts.call import CallContext
 from krelcode.contracts.task_lifecycle import TaskCancelMode

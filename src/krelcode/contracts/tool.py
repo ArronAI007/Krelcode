@@ -20,7 +20,7 @@ from ..core.messages import (
     TextBlock,
     ToolResultBlock,
 )
-from krelcode.contracts.runtime import PermissionMode, RunMode
+from krelcode.contracts.runtime_task import PermissionMode, RunMode
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from .governance import GovernanceDecision
 from .json import (

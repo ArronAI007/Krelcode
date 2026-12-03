@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
+from .sqlite_support import connect_sqlite
 
 from ..contracts.storage_lifecycle import (
     StorageCostModel,
@@ -222,11 +223,7 @@ class LocalStorageLifecycleRegistry:
     def _connection(self) -> Iterator[sqlite3.Connection]:
         connection: sqlite3.Connection | None = None
         try:
-            connection = sqlite3.connect(self.path, timeout=30.0)
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout = 30000")
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = NORMAL")
+            connection = connect_sqlite(self.path)
             with connection:
                 yield connection
         except sqlite3.Error as exc:

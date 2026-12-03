@@ -11,7 +11,8 @@ from typing import Mapping, Protocol, Sequence
 
 from krelcode.contracts.plan import PlanNode
 from krelcode.contracts.plan_control import PlanControl
-from krelcode.contracts.runtime import RuntimeTaskState, TaskSubmission
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import TaskSubmission
 
 
 class WorkflowNodeExecutionStatus(str, Enum):

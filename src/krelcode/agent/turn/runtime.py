@@ -37,9 +37,9 @@ from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
 from krelcode.contracts.environment_runtime import EnvironmentLease, EnvironmentLifecyclePort
 from krelcode.contracts.governance import ControlPlanePort
-from krelcode.contracts.runtime import RuntimeRetryPolicy
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeStateRef, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeStateRef, RuntimeTaskState
 from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeSnapshot, RuntimeResourceRegistryPort, RuntimeTaskRuntimePort, RuntimeContinuationPort
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.contracts.task_session_binding import (

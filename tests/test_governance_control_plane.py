@@ -21,7 +21,7 @@ from krelcode.contracts.governance import (
     SandboxProfile,
     SecurityDecisionValue,
 )
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from krelcode.core.errors import ConfigError
 from krelcode.core.messages import Message, ToolCall

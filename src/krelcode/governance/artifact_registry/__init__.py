@@ -1,6 +1,6 @@
 """Read-only artifact identity registry."""
 
-from krelcode.contracts.runtime import ArtifactIdentity
+from krelcode.contracts.runtime_task import ArtifactIdentity
 
 
 class ArtifactRegistry:

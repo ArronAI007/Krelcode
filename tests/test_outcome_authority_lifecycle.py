@@ -30,7 +30,7 @@ from krelcode.contracts.outcome_authority import (
     OutcomeAuthorityDenied,
     OutcomeAuthorityGrant,
 )
-from krelcode.contracts.runtime import RuntimeCheckpointRef
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.contracts.task_session_binding import TaskSessionBinding
 from krelcode.contracts.workflow_checkpoint import (
     bind_plan_node_checkpoint,

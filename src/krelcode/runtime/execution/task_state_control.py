@@ -6,8 +6,14 @@ import time
 from dataclasses import replace
 from typing import Mapping, cast
 
-from ...contracts.runtime import DurabilityProfile, RuntimeTaskStatus
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeStateRef, RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_task import DurabilityProfile
+from krelcode.contracts.runtime_state import (
+    RuntimeCheckpointRef,
+    RuntimeStateRef,
+    RuntimeTaskState,
+)
+from krelcode.contracts.runtime_task import RuntimeTask
 from ...contracts.loop import WaitCondition, WaitKind
 from ...contracts.gateway_routing_policy import RoutingTaskState
 from ...contracts.task_lifecycle import EventLogIntegrityResult, TaskContinuation, TaskEventCursor, TaskEventCompactionResult, TaskEventRetentionPolicy, TaskRecoveryCheck, TaskRecoveryDecision, TaskResultLocation

@@ -38,7 +38,7 @@ from krelcode.contracts.channel import (
     ChannelPolicy,
     ChannelThreadRef,
 )
-from krelcode.contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker

@@ -8,7 +8,7 @@ from typing import Any
 from krelcode.contracts.attribution import AttributionStatus
 from krelcode.contracts.gateway import GatewayAttemptMetrics
 from krelcode.contracts.outcome import BusinessOutcome
-from krelcode.contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.task_ledger import (
     TaskAggregationMode,
     TaskLedgerReport,

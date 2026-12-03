@@ -22,7 +22,17 @@ from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIde
 from .task_phase import TaskPhaseDescriptor
 
 from .agent import AgentContract
-from krelcode.contracts.runtime import PermissionMode, RunMode, RuntimeCheckpointRef, RuntimeStateRef, RuntimeTask, RuntimeTaskState, TaskSubmission
+from krelcode.contracts.runtime_state import (
+    RuntimeCheckpointRef,
+    RuntimeStateRef,
+    RuntimeTaskState,
+)
+from krelcode.contracts.runtime_task import (
+    PermissionMode,
+    RunMode,
+    RuntimeTask,
+    TaskSubmission,
+)
 
 
 class RuntimeTaskExecutorPort(Protocol):

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from ...contracts.capacity import CapacitySnapshot
-from ...contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
 from ...contracts.waiting import WakeEvent
 from ...contracts.application import ApplicationRequest
 

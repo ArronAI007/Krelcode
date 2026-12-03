@@ -9,7 +9,7 @@ from typing import Mapping, Protocol
 
 from krelcode.contracts.gateway import GatewayCorrelation
 from .attribution import AttributionStatus
-from krelcode.contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
 
 
 @dataclass(frozen=True)

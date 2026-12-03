@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Mapping, Optional, Protocol, Tuple
 
 from .application import AcceptanceContract, ApplicationRequest
-from .runtime import ArtifactIdentity
+from krelcode.contracts.runtime_task import ArtifactIdentity
 
 if TYPE_CHECKING:
     from .agent import AgentContract

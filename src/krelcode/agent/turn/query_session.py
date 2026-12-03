@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncIterator, Callable, Mapping, Optional, Sequence
 
-from krelcode.contracts.runtime import RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.runtime_ports import RuntimeTaskHandle
 from krelcode.contracts.call import CallContext
 from krelcode.contracts.task_lifecycle import TaskEventCursor

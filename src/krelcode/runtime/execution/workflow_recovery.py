@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Mapping
 from krelcode.contracts.plan import PlanNode, PlanNodeStatus
 from krelcode.contracts.plan_control import PlanControl
-from ...contracts.runtime import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from ...contracts.workflow_execution import WorkflowBranchCancellation, WorkflowBranchCancellationStatus, WorkflowLateResult, WorkflowNodeExecution, WorkflowNodeExecutionStatus
 
 

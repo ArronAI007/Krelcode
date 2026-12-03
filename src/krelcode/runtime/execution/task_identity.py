@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 
 
 def task_request_digest(task: RuntimeTask) -> str:

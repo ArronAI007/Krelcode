@@ -40,7 +40,7 @@ from krelcode.contracts.release_rollback import (
     RollbackSideEffectSummary,
     RollbackTaskMode,
 )
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_release import RuntimeReleaseManifest
 from krelcode.governance.release_control import ReleaseControlPlane
 from krelcode.governance.release_rollback import ReleaseRollbackOrchestrator

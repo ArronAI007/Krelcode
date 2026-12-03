@@ -21,6 +21,7 @@ from ..contracts.derived_view import (
     ReadConsistencyMode,
 )
 from .runtime_catalog import register_derived_view
+from .sqlite_support import connect_sqlite
 
 
 class DerivedViewRuntimeError(RuntimeError):
@@ -377,11 +378,8 @@ class LocalDerivedViewRuntimeStore:
     def _connection(self) -> Iterator[sqlite3.Connection]:
         connection: sqlite3.Connection | None = None
         try:
-            connection = sqlite3.connect(
-                self.path, timeout=30.0, check_same_thread=False)
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout = 30000")
-            connection.execute("PRAGMA journal_mode = WAL")
+            connection = connect_sqlite(
+                self.path, check_same_thread=False)
             with connection:
                 yield connection
         except sqlite3.Error as exc:

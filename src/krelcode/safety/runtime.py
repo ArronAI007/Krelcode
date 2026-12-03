@@ -16,7 +16,7 @@ from typing import Optional, Protocol, Sequence
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNodeStatus, PlanRole
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.plan_ops import legacy_plan_control, parse_plan_nodes, plan_snapshot_views, update_plan_control
-from krelcode.contracts.runtime import PermissionMode
+from krelcode.contracts.runtime_task import PermissionMode
 from ..contracts.tool import ToolContext
 
 

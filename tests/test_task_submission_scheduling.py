@@ -17,7 +17,14 @@ from krelcode.contracts.capacity import (
     TaskSchedulingClass,
 )
 from krelcode.contracts.checkpoint import CheckpointTrigger
-from krelcode.contracts.runtime import AcceptanceContractReference, RuntimeTask, TaskPriority, TaskSelectionConstraints, TaskSubmission, acceptance_contract_digest
+from krelcode.contracts.runtime_task import (
+    AcceptanceContractReference,
+    RuntimeTask,
+    TaskPriority,
+    TaskSelectionConstraints,
+    TaskSubmission,
+    acceptance_contract_digest,
+)
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord

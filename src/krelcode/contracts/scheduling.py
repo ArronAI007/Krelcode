@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from krelcode.contracts.runtime import TaskSubmission
+from krelcode.contracts.runtime_task import TaskSubmission
 
 
 class ScheduleTriggerType(str, Enum):

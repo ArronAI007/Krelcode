@@ -16,7 +16,7 @@ from ...contracts.artifact import (
     ArtifactStatus,
     ArtifactStorePort,
 )
-from ...contracts.runtime import ArtifactIdentity
+from krelcode.contracts.runtime_task import ArtifactIdentity
 from ...contracts.storage_scope import StorageAccessScope
 from ...core.messages import Message
 from ...tools.schema import validate_tool_arguments

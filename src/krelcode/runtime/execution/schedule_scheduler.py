@@ -10,8 +10,9 @@ from typing import Mapping, Protocol, TypedDict
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from ...contracts.runtime import RuntimeTaskStatus
-from krelcode.contracts.runtime import RuntimeTaskState, TaskSubmission
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import TaskSubmission
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle
 from ...contracts.scheduling import (
     CronDstPolicy,

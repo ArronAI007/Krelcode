@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Protocol, Sequence
 
-from ...contracts.runtime import RuntimeTaskStatus
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
 from ...contracts.delegation_primitives import DelegationKnownContext
 from krelcode.contracts.plan import PlanRevision

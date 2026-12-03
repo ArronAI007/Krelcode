@@ -15,7 +15,18 @@ from krelcode.contracts.application import (
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanDependencyPolicy, PlanNode, PlanNodeStatus
 from krelcode.contracts.plan_control import PlanControl, PlanScheduler
 from krelcode.contracts.plan_ops import parse_plan_nodes
-from krelcode.contracts.runtime import AcceptanceContractReference, RuntimeCheckpointRef, RuntimeTask, RuntimeTaskState, RuntimeTaskStatus, TaskSubmission, TaskResultLocation, acceptance_contract_digest
+from krelcode.contracts.runtime_state import (
+    RuntimeCheckpointRef,
+    RuntimeTaskState,
+    RuntimeTaskStatus,
+)
+from krelcode.contracts.runtime_task import (
+    AcceptanceContractReference,
+    RuntimeTask,
+    TaskSubmission,
+    acceptance_contract_digest,
+)
+from krelcode.contracts.task_lifecycle import TaskResultLocation
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRuntimePort
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from krelcode.contracts.workflow_checkpoint import (

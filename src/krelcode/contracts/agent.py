@@ -763,7 +763,6 @@ __all__ = [
     "AgentContractFactory",
     "ApprovalDecision",
     "ApprovalRule",
-    "AuthorityDecision",
     "AuthorityEnvelope",
     "DeliverableContract",
     "DeliverableKind",

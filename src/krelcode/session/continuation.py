@@ -19,7 +19,7 @@ from ..agent.context.context_checkpoint_ports import (
     CompactStorePort,
     MemoryStorePort,
 )
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskState
 from krelcode.contracts.runtime_ports import RuntimeContinuationPort, RuntimeContinuationResult, RuntimeTaskRuntimePort
 from ..contracts.state import StateCheckpointBundle, StateCheckpointStorePort
 from krelcode.contracts.task_lifecycle import TaskContinuation

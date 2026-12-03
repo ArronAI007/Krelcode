@@ -15,7 +15,8 @@ from krelcode.contracts.checkpoint import (
     RecoveryObjective,
     decide_incremental_checkpoint,
 )
-from krelcode.contracts.runtime import RuntimeTask, TaskRecoveryBundle
+from krelcode.contracts.runtime_state import TaskRecoveryBundle
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 from krelcode.contracts.side_effects import SideEffectStatus

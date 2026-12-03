@@ -11,7 +11,8 @@ from ...contracts.business_document import (
     BusinessDocumentStorePort,
 )
 from ...contracts.durable_commit import DurableCommitRecord
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeTaskState
+from krelcode.contracts.runtime_task import RuntimeTask
 from ...contracts.session_commit import (
     SessionCommitEnvelope,
     SessionCommitEnvelopeStatus,

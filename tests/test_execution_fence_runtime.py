@@ -17,7 +17,8 @@ from krelcode.contracts.external_state import (
     ExternalObjectState,
 )
 from krelcode.contracts.execution_fence import ExecutionFenceAcquireMode
-from krelcode.contracts.runtime import RuntimeTask, RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeSnapshot, RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskErrorClass, TaskRecoveryDecision, classify_task_error
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord

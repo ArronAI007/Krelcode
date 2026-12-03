@@ -7,7 +7,7 @@ from pathlib import Path
 
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.plan import PlanRevision
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.team import (
     TeamArtifactDelivery,

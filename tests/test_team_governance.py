@@ -23,7 +23,7 @@ from krelcode.contracts.principal import (
     PrincipalVerificationSource,
     VerifiedPrincipal,
 )
-from krelcode.contracts.runtime import RuntimeTask
+from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.team import (
     TeamManifest,

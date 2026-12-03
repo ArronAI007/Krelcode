@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Iterator, Mapping
 from uuid import uuid4
 
-from ...contracts.runtime import TaskPriority
-from krelcode.contracts.runtime import TaskSubmission
+from krelcode.contracts.runtime_task import TaskPriority
+from krelcode.contracts.runtime_task import TaskSubmission
 from ...contracts.scheduling import (
     ScheduleDefinition,
     ScheduleFenceConflict,
@@ -622,7 +622,7 @@ def _definition_from_mapping(
         raise ScheduleStoreCorrupt("Schedule acceptance_ref 缺失")
     submission_metadata_raw = submission_raw.get("metadata")
     definition_metadata_raw = raw.get("metadata")
-    from ...contracts.runtime import (
+    from krelcode.contracts.runtime_task import (
         AcceptanceContractReference,
         TaskPriority,
         TaskSelectionConstraints,

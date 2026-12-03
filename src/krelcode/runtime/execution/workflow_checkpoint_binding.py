@@ -10,7 +10,7 @@ from typing import Mapping
 from ...contracts.checkpoint import CheckpointTrigger
 from krelcode.contracts.plan import PlanNode
 from krelcode.contracts.plan_control import PlanControl
-from krelcode.contracts.runtime import RuntimeCheckpointRef, RuntimeTaskState
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskState
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from ...contracts.workflow_checkpoint import WorkflowCheckpointReuseDecision, WorkflowNodeCheckpointBinding, bind_plan_node_checkpoint, evaluate_workflow_checkpoint_reuse
 from ...contracts.workflow_execution import WorkflowNodeExecution

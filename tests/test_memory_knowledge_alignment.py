@@ -15,7 +15,7 @@ from krelcode.agent.context.context_source import (
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.knowledge import KnowledgeQuery
-from krelcode.contracts.runtime import RuntimeIdentity
+from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.core.messages import Message
 from krelcode.knowledge import LocalKnowledgeBase
 from krelcode.llm.providers.mock import MockProvider

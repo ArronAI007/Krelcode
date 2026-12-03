@@ -10,7 +10,13 @@ from pathlib import Path
 import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.runtime import RuntimeCheckpointRef, HarnessReleaseIdentity, RuntimeIdentity, RuntimeRetryPolicy, RuntimeSandboxBinding, RuntimeTask, RuntimeTaskStatus
+from krelcode.contracts.identity import (
+    HarnessReleaseIdentity,
+    RuntimeIdentity,
+    RuntimeSandboxBinding,
+)
+from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskStatus
+from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.runtime.execution import LocalTaskRuntime
