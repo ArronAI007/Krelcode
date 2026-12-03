@@ -1,0 +1,800 @@
+"""Typed, validated view over the layered TOML configuration.
+
+Configuration used to travel the composition chain as ``Dict[str, Any]``: every
+consumer re-read its own section with ``config.get("x") or {}``, re-implemented
+defaults and ``isinstance`` fallbacks, and nothing owned the schema. ``CONFIG.md``
+documented keys that no type enforced.
+
+This module is the schema owner. It is deliberately *tolerant*: a malformed
+value falls back to the documented default and is recorded in
+``Settings.issues`` instead of raising, because a bad optional knob must not
+make the agent unusable. Values that are structurally required (mapping vs
+scalar) are coerced the same way the previous scattered code did.
+
+Layering, precedence, managed policy and raw pass-through stay in
+``krelcode.config``; this module only interprets the merged result.
+
+``core`` keeps zero upward dependencies: only stdlib is imported.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Sequence, Tuple
+
+__all__ = [
+    "CommandsSettings",
+    "ContextSettings",
+    "EnvironmentSettings",
+    "FeaturesSettings",
+    "GatewaySettings",
+    "KnowledgeSettings",
+    "McpEgressSettings",
+    "MemorySettings",
+    "PermissionsSettings",
+    "PluginsSettings",
+    "PromptSettings",
+    "RuntimeSettings",
+    "SandboxSettings",
+    "Settings",
+    "SettingsIssue",
+    "SkillsSettings",
+    "TelemetrySettings",
+    "ToolingSettings",
+    "UiSettings",
+    "WorkspaceStorageSettings",
+]
+
+
+# ---------------------------------------------------------------------------
+# coercion helpers
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SettingsIssue:
+    """One tolerated configuration problem, reported instead of raised."""
+
+    section: str
+    key: str
+    expected: str
+    actual_type: str
+
+    def as_text(self) -> str:
+        return (
+            f"[{self.section}] {self.key} 期望 {self.expected}，"
+            f"实际为 {self.actual_type}；已使用默认值"
+        )
+
+
+def _mapping(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _bool(value: object, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off"}:
+            return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return bool(value)
+    return default
+
+
+def _int(value: object, default: int) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return default
+    return default
+
+
+def _float(value: object, default: float) -> float:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return default
+    return default
+
+
+def _text(value: object, default: str) -> str:
+    return value if isinstance(value, str) else default
+
+
+def _tables(value: object) -> Tuple[Mapping[str, object], ...]:
+    """Coerce a list of tables, dropping non-mapping entries."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(item for item in value if isinstance(item, Mapping))
+
+
+def _texts(value: object) -> Tuple[str, ...]:
+    if isinstance(value, str):
+        items: Sequence[object] = (value,)
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        items = ()
+    return tuple(
+        dict.fromkeys(
+            str(item).strip() for item in items if str(item).strip()
+        )
+    )
+
+
+class _Reader:
+    """Reads one section, coercing values and collecting tolerated issues."""
+
+    __slots__ = ("section_name", "data", "issues")
+
+    def __init__(
+        self,
+        section: str,
+        data: object,
+        issues: list[SettingsIssue],
+    ) -> None:
+        self.section_name = section
+        self.issues = issues
+        self.declares_table(data)
+        self.data = _mapping(data)
+
+    def raw(self, key: str) -> object:
+        return self.data.get(key)
+
+    def has(self, key: str) -> bool:
+        return key in self.data
+
+    def _report(self, key: str, expected: str, value: object) -> None:
+        self.issues.append(SettingsIssue(
+            section=self.section_name,
+            key=key,
+            expected=expected,
+            actual_type=type(value).__name__,
+        ))
+
+    def flag(self, key: str, default: bool) -> bool:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        if isinstance(value, bool):
+            return value
+        coerced = _bool(value, default)
+        if not isinstance(value, (bool, str)) and not isinstance(value, (int, float)):
+            self._report(key, "bool", value)
+        return coerced
+
+    def number(self, key: str, default: int) -> int:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        coerced = _int(value, default)
+        if not isinstance(value, int) or isinstance(value, bool):
+            self._report(key, "int", value)
+        return coerced
+
+    def real(self, key: str, default: float) -> float:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        coerced = _float(value, default)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            self._report(key, "float", value)
+        return coerced
+
+    def text(self, key: str, default: str = "") -> str:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        if isinstance(value, str):
+            return value
+        self._report(key, "str", value)
+        return default
+
+    def texts(self, key: str, default: Tuple[str, ...] = ()) -> Tuple[str, ...]:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        if isinstance(value, str):
+            return (value.strip(),) if value.strip() else default
+        if isinstance(value, (list, tuple)):
+            return _texts(value)
+        self._report(key, "list[str]", value)
+        return default
+
+    def declares_table(self, value: object) -> bool:
+        """Record an issue when a whole section is not a table."""
+        if value is None or isinstance(value, Mapping):
+            return True
+        self._report("<section>", "table", value)
+        return False
+
+    def section(self, key: str) -> Mapping[str, object]:
+        value = self.data.get(key)
+        if value is None:
+            return {}
+        if isinstance(value, Mapping):
+            return value
+        self._report(key, "table", value)
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# sections
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ContextSettings:
+    recent_window_messages: int = 0
+    recent_window_tokens: int = 0
+    background_compact: bool = False
+    background_compact_ratio: float = 0.85
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "ContextSettings":
+        r = _Reader("context", data, issues)
+        return cls(
+            recent_window_messages=r.number("recent_window_messages", 0),
+            recent_window_tokens=r.number("recent_window_tokens", 0),
+            background_compact=r.flag("background_compact", False),
+            background_compact_ratio=r.real("background_compact_ratio", 0.85),
+        )
+
+
+@dataclass(frozen=True)
+class MemorySettings:
+    mode: str = "off"
+    bm25_enabled: bool = True
+    vector_enabled: bool = False
+    relation_enabled: bool = False
+    auto_threshold: int = 0
+    suggest_threshold: int = 0
+    dream_mode: str = "off"
+    dream_idle_seconds: float = 0.0
+    revalidate_on_search: bool = True
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "MemorySettings":
+        r = _Reader("memory", data, issues)
+        return cls(
+            mode=r.text("mode", "off"),
+            bm25_enabled=r.flag("bm25_enabled", True),
+            vector_enabled=r.flag("vector_enabled", False),
+            relation_enabled=r.flag("relation_enabled", False),
+            auto_threshold=r.number("auto_threshold", 0),
+            suggest_threshold=r.number("suggest_threshold", 0),
+            dream_mode=r.text("dream_mode", "off"),
+            dream_idle_seconds=r.real("dream_idle_seconds", 0.0),
+            revalidate_on_search=r.flag("revalidate_on_search", True),
+        )
+
+
+@dataclass(frozen=True)
+class RuntimeSettings:
+    max_concurrency: int = 2
+    max_queue_size: int = 100
+    max_instances: int = 0
+    default_timeout_seconds: float = 0.0
+    idle_ttl_seconds: float = 0.0
+    retry_attempts: int = 1
+    retry_backoff_seconds: float = 0.0
+    retry_on_failure: bool = False
+    retry_on_timeout: bool = False
+    lifecycle: str = ""
+    workspace_access: str = ""
+    allowed_read_roots: Tuple[str, ...] = ()
+    environment: str = ""
+    environment_template: str = ""
+    health_probe_tool: str = ""
+    required_features: Tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "RuntimeSettings":
+        r = _Reader("runtime", data, issues)
+        return cls(
+            max_concurrency=max(1, r.number("max_concurrency", 2)),
+            max_queue_size=max(0, r.number("max_queue_size", 100)),
+            max_instances=max(0, r.number("max_instances", 0)),
+            default_timeout_seconds=r.real("default_timeout_seconds", 0.0),
+            idle_ttl_seconds=r.real("idle_ttl_seconds", 0.0),
+            retry_attempts=max(1, r.number("retry_attempts", 1)),
+            retry_backoff_seconds=r.real("retry_backoff_seconds", 0.0),
+            retry_on_failure=r.flag("retry_on_failure", False),
+            retry_on_timeout=r.flag("retry_on_timeout", False),
+            lifecycle=r.text("lifecycle"),
+            workspace_access=r.text("workspace_access"),
+            allowed_read_roots=r.texts("allowed_read_roots"),
+            environment=r.text("environment"),
+            environment_template=r.text("environment_template"),
+            health_probe_tool=r.text("health_probe_tool"),
+            required_features=r.texts("required_features"),
+        )
+
+
+@dataclass(frozen=True)
+class SandboxSettings:
+    backend: str = "auto"
+    network: bool = False
+    api_key_env: Tuple[str, ...] = ()
+    install_network: bool = False
+    user_install: bool = False
+    install_paths: Tuple[str, ...] = ()
+    user_install_paths: Tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "SandboxSettings":
+        r = _Reader("sandbox", data, issues)
+        return cls(
+            backend=r.text("backend", "auto"),
+            network=r.flag("network", False),
+            api_key_env=r.texts("api_key_env"),
+            install_network=r.flag("install_network", False),
+            user_install=r.flag("user_install", False),
+            install_paths=r.texts("install_paths"),
+            user_install_paths=r.texts("user_install_paths"),
+        )
+
+
+@dataclass(frozen=True)
+class PermissionsSettings:
+    mode: str = "default"
+    disabled: bool = False
+    network: bool = False
+    backend: str = ""
+    container_image: str = ""
+    allowed_domains: Tuple[str, ...] = ()
+    install_network: bool = False
+    user_install: bool = False
+    install_paths: Tuple[str, ...] = ()
+    user_install_paths: Tuple[str, ...] = ()
+    resources: Mapping[str, object] = field(default_factory=dict)
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "PermissionsSettings":
+        r = _Reader("permissions", data, issues)
+        return cls(
+            mode=r.text("mode", "default"),
+            disabled=r.flag("disabled", False),
+            network=r.flag("network", False),
+            backend=r.text("backend"),
+            container_image=r.text("container_image"),
+            allowed_domains=r.texts("allowed_domains"),
+            install_network=r.flag("install_network", False),
+            user_install=r.flag("user_install", False),
+            install_paths=r.texts("install_paths"),
+            user_install_paths=r.texts("user_install_paths"),
+            resources=_mapping(r.raw("resources")),
+        )
+
+
+@dataclass(frozen=True)
+class GatewaySettings:
+    budget: Mapping[str, object] = field(default_factory=dict)
+    mcp_servers: Mapping[str, object] = field(default_factory=dict)
+    mcp_routing_mode: str = ""
+    dependency_policy: str = ""
+    model_aliases: Mapping[str, object] = field(default_factory=dict)
+    routes: Mapping[str, object] = field(default_factory=dict)
+    adaptive_endpoint_selection: Mapping[str, object] = field(
+        default_factory=dict)
+    model_routing: Mapping[str, object] = field(default_factory=dict)
+    caller_auth: Mapping[str, object] = field(default_factory=dict)
+    bridge: Mapping[str, object] = field(default_factory=dict)
+    budget_section: Mapping[str, object] = field(default_factory=dict)
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "GatewaySettings":
+        root = _mapping(data)
+        r = _Reader("gateway", root, issues)
+        return cls(
+            budget=_mapping(r.raw("budget")),
+            mcp_servers=_mapping(r.raw("mcp_servers")),
+            mcp_routing_mode=r.text("mcp_routing_mode"),
+            dependency_policy=r.text("dependency_policy"),
+            model_aliases=_mapping(r.raw("model_aliases")),
+            routes=_mapping(r.raw("routes")),
+            adaptive_endpoint_selection=_mapping(
+                r.raw("adaptive_endpoint_selection")),
+            model_routing=_mapping(r.raw("model_routing")),
+            caller_auth=_mapping(r.raw("caller_auth")),
+            bridge=_mapping(r.raw("bridge")),
+            budget_section=_mapping(r.raw("gateway_budget")),
+        )
+
+
+@dataclass(frozen=True)
+class McpEgressSettings:
+    proxy_url: str = ""
+    allowed_domains: Tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "McpEgressSettings":
+        r = _Reader("mcp_egress", data, issues)
+        return cls(
+            proxy_url=r.text("proxy_url"),
+            allowed_domains=r.texts("allowed_domains"),
+        )
+
+
+@dataclass(frozen=True)
+class EnvironmentSettings:
+    backend: str = "local"
+    template: str = ""
+    sandbox_backend: str = ""
+    strict_contract: bool = True
+    prewarm_pools: Tuple[Mapping[str, object], ...] = ()
+    prewarm_enabled: bool = False
+    pool_max_idle_per_contract: int = 2
+    pool_idle_ttl_seconds: float = 300.0
+    reaper_interval_seconds: float = 0.0
+    keep_latest_snapshots: int = 0
+    snapshot_max_age_seconds: float = 0.0
+    egress_proxy_url: str = ""
+    egress_enforcement: Mapping[str, object] = field(default_factory=dict)
+    http_gateway_enabled: bool = False
+    http_gateway_host: str = ""
+    http_gateway_port: int = 0
+    http_gateway_token: str = ""
+    mcp_server: str = ""
+    wait_policy: str = ""
+    reuse_allow_medium: bool = True
+    reuse_allow_high: bool = False
+    reuse_allow_network: bool = False
+    reuse_allow_secrets: bool = False
+    reuse_allow_sensitive_data: bool = False
+    reuse_require_cleanup_evidence_for_medium: bool = False
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "EnvironmentSettings":
+        r = _Reader("environment", data, issues)
+        return cls(
+            backend=r.text("backend", "local"),
+            template=r.text("template"),
+            sandbox_backend=r.text("sandbox_backend"),
+            strict_contract=r.flag("strict_contract", True),
+            prewarm_pools=_tables(r.raw("prewarm_pools")),
+            prewarm_enabled=bool(r.raw("prewarm_pools")),
+            pool_max_idle_per_contract=max(
+                0, r.number("pool_max_idle_per_contract", 2)),
+            pool_idle_ttl_seconds=max(
+                1.0, r.real("pool_idle_ttl_seconds", 300.0)),
+            reaper_interval_seconds=r.real("reaper_interval_seconds", 0.0),
+            keep_latest_snapshots=max(
+                0, r.number("keep_latest_snapshots", 0)),
+            snapshot_max_age_seconds=r.real("snapshot_max_age_seconds", 0.0),
+            egress_proxy_url=r.text("egress_proxy_url"),
+            egress_enforcement=_mapping(r.raw("egress_enforcement")),
+            http_gateway_enabled=r.flag("http_gateway_enabled", False),
+            http_gateway_host=r.text("http_gateway_host"),
+            http_gateway_port=r.number("http_gateway_port", 0),
+            http_gateway_token=r.text("http_gateway_token"),
+            mcp_server=r.text("mcp_server"),
+            wait_policy=r.text("wait_policy"),
+            reuse_allow_medium=r.flag("reuse_allow_medium", True),
+            reuse_allow_high=r.flag("reuse_allow_high", False),
+            reuse_allow_network=r.flag("reuse_allow_network", False),
+            reuse_allow_secrets=r.flag("reuse_allow_secrets", False),
+            reuse_allow_sensitive_data=r.flag(
+                "reuse_allow_sensitive_data", False),
+            reuse_require_cleanup_evidence_for_medium=r.flag(
+                "reuse_require_cleanup_evidence_for_medium", False),
+        )
+
+
+@dataclass(frozen=True)
+class WorkspaceStorageSettings:
+    remote_object_storage_enabled: bool = False
+    shared_filesystem_enabled: bool = False
+    shared_filesystem_root: str = ""
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "WorkspaceStorageSettings":
+        r = _Reader("workspace_storage", data, issues)
+        return cls(
+            remote_object_storage_enabled=r.flag(
+                "remote_object_storage_enabled", False),
+            shared_filesystem_enabled=r.flag(
+                "shared_filesystem_enabled", False),
+            shared_filesystem_root=r.text("shared_filesystem_root"),
+        )
+
+
+@dataclass(frozen=True)
+class ToolingSettings:
+    """Discoverable tool tiers: browser / notebook / database / lsp / web."""
+
+    browser_enabled: bool = False
+    notebook_enabled: bool = False
+    database_enabled: bool = False
+    lsp_enabled: bool = False
+    web_search_enabled: bool = False
+    raw: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "ToolingSettings":
+        root = _mapping(data)
+        readers = {
+            name: _Reader(name, root.get(name), issues)
+            for name in ("browser", "notebook", "database", "lsp", "web_search")
+        }
+        return cls(
+            browser_enabled=readers["browser"].flag("enabled", False),
+            notebook_enabled=readers["notebook"].flag("enabled", False),
+            database_enabled=readers["database"].flag("enabled", False),
+            lsp_enabled=readers["lsp"].flag("enabled", False),
+            web_search_enabled=readers["web_search"].flag("enabled", False),
+            raw={name: dict(reader.data) for name, reader in readers.items()},
+        )
+
+
+@dataclass(frozen=True)
+class SkillsSettings:
+    enabled: bool = True
+    paths: Tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "SkillsSettings":
+        r = _Reader("skills", data, issues)
+        return cls(
+            enabled=r.flag("enabled", True),
+            paths=r.texts("paths"),
+        )
+
+
+@dataclass(frozen=True)
+class CommandsSettings:
+    enabled: bool = True
+    paths: Tuple[str, ...] = ()
+    trust: str = ""
+    trust_store: str = ""
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "CommandsSettings":
+        r = _Reader("commands", data, issues)
+        return cls(
+            enabled=r.flag("enabled", True),
+            paths=r.texts("paths"),
+            trust=r.text("trust"),
+            trust_store=r.text("trust_store"),
+        )
+
+
+@dataclass(frozen=True)
+class PluginsSettings:
+    trust_mode: str = ""
+    require_signature_for_install: bool = False
+    enforce_dependencies: bool = True
+    allow_local_unsigned: bool = False
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "PluginsSettings":
+        r = _Reader("plugins", data, issues)
+        return cls(
+            trust_mode=r.text("trust_mode"),
+            require_signature_for_install=r.flag(
+                "require_signature_for_install", False),
+            enforce_dependencies=r.flag("enforce_dependencies", True),
+            allow_local_unsigned=r.flag("allow_local_unsigned", False),
+        )
+
+
+@dataclass(frozen=True)
+class PromptSettings:
+    profile: str = ""
+    release: str = ""
+    authoring: bool = False
+    calibration_baseline: str = ""
+    calibration_baselines: Mapping[str, object] = field(default_factory=dict)
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "PromptSettings":
+        r = _Reader("prompt", data, issues)
+        return cls(
+            profile=r.text("profile"),
+            release=r.text("release"),
+            authoring=r.flag("authoring", False),
+            calibration_baseline=r.text("calibration_baseline"),
+            calibration_baselines=_mapping(r.raw("calibration_baselines")),
+        )
+
+
+@dataclass(frozen=True)
+class KnowledgeSettings:
+    embedding_model: str = ""
+    embedding_base_url: str = ""
+    embedding_api_key_env: str = ""
+    embedding_dimensions: int = 0
+    embedding_batch_size: int = 0
+    embedding_timeout: float = 0.0
+    rrf_rank_constant: float = 60.0
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "KnowledgeSettings":
+        r = _Reader("knowledge", data, issues)
+        return cls(
+            embedding_model=r.text("embedding_model"),
+            embedding_base_url=r.text("embedding_base_url"),
+            embedding_api_key_env=r.text("embedding_api_key_env"),
+            embedding_dimensions=r.number("embedding_dimensions", 0),
+            embedding_batch_size=r.number("embedding_batch_size", 0),
+            embedding_timeout=r.real("embedding_timeout", 0.0),
+            rrf_rank_constant=r.real("rrf_rank_constant", 60.0),
+        )
+
+
+@dataclass(frozen=True)
+class TelemetrySettings:
+    endpoint: str = ""
+    sample_rate: float = 0.0
+    mode: str = ""
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "TelemetrySettings":
+        r = _Reader("telemetry", data, issues)
+        return cls(
+            endpoint=r.text("endpoint"),
+            sample_rate=r.real("sample_rate", 0.0),
+            mode=r.text("mode"),
+        )
+
+
+@dataclass(frozen=True)
+class UiSettings:
+    mode: str = ""
+    mouse: bool = False
+    diff_review: bool = False
+    output_styles: Tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]) -> "UiSettings":
+        r = _Reader("ui", data, issues)
+        return cls(
+            mode=r.text("mode"),
+            mouse=r.flag("mouse", False),
+            diff_review=r.flag("diff_review", False),
+            output_styles=r.texts("output_styles"),
+        )
+
+
+@dataclass(frozen=True)
+class FeaturesSettings:
+    enabled: Tuple[str, ...] = ()
+    experiment_profile: str = ""
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "FeaturesSettings":
+        r = _Reader("features", data, issues)
+        return cls(
+            enabled=r.texts("enabled"),
+            experiment_profile=r.text("experiment_profile"),
+        )
+
+
+# ---------------------------------------------------------------------------
+# root
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Settings:
+    """Typed view over the merged configuration.
+
+    ``raw`` keeps the untouched mapping so a consumer that has not migrated yet
+    still works; new code must use the typed sections instead.
+    """
+
+    raw: Mapping[str, object] = field(default_factory=dict)
+    context: ContextSettings = field(default_factory=ContextSettings)
+    memory: MemorySettings = field(default_factory=MemorySettings)
+    runtime: RuntimeSettings = field(default_factory=RuntimeSettings)
+    sandbox: SandboxSettings = field(default_factory=SandboxSettings)
+    permissions: PermissionsSettings = field(
+        default_factory=PermissionsSettings)
+    gateway: GatewaySettings = field(default_factory=GatewaySettings)
+    mcp_egress: McpEgressSettings = field(default_factory=McpEgressSettings)
+    environment: EnvironmentSettings = field(
+        default_factory=EnvironmentSettings)
+    workspace_storage: WorkspaceStorageSettings = field(
+        default_factory=WorkspaceStorageSettings)
+    tooling: ToolingSettings = field(default_factory=ToolingSettings)
+    skills: SkillsSettings = field(default_factory=SkillsSettings)
+    commands: CommandsSettings = field(default_factory=CommandsSettings)
+    plugins: PluginsSettings = field(default_factory=PluginsSettings)
+    prompt: PromptSettings = field(default_factory=PromptSettings)
+    knowledge: KnowledgeSettings = field(default_factory=KnowledgeSettings)
+    telemetry: TelemetrySettings = field(default_factory=TelemetrySettings)
+    ui: UiSettings = field(default_factory=UiSettings)
+    features: FeaturesSettings = field(default_factory=FeaturesSettings)
+    issues: Tuple[SettingsIssue, ...] = ()
+
+    # -- construction ------------------------------------------------------
+    @classmethod
+    def from_config(cls, config: Mapping[str, object] | None) -> "Settings":
+        root = _mapping(config)
+        issues: list[SettingsIssue] = []
+        settings = cls(
+            raw=root,
+            context=ContextSettings.from_config(root.get("context"), issues),
+            memory=MemorySettings.from_config(root.get("memory"), issues),
+            runtime=RuntimeSettings.from_config(root.get("runtime"), issues),
+            sandbox=SandboxSettings.from_config(root.get("sandbox"), issues),
+            permissions=PermissionsSettings.from_config(
+                root.get("permissions"), issues),
+            gateway=GatewaySettings.from_config(root.get("gateway"), issues),
+            mcp_egress=McpEgressSettings.from_config(
+                root.get("mcp_egress"), issues),
+            environment=EnvironmentSettings.from_config(
+                root.get("environment"), issues),
+            workspace_storage=WorkspaceStorageSettings.from_config(
+                root.get("workspace_storage"), issues),
+            tooling=ToolingSettings.from_config(root, issues),
+            skills=SkillsSettings.from_config(root.get("skills"), issues),
+            commands=CommandsSettings.from_config(root.get("commands"), issues),
+            plugins=PluginsSettings.from_config(root.get("plugins"), issues),
+            prompt=PromptSettings.from_config(root.get("prompt"), issues),
+            knowledge=KnowledgeSettings.from_config(
+                root.get("knowledge"), issues),
+            telemetry=TelemetrySettings.from_config(
+                root.get("telemetry"), issues),
+            ui=UiSettings.from_config(root.get("ui"), issues),
+            features=FeaturesSettings.from_config(root.get("features"), issues),
+            issues=tuple(issues),
+        )
+        return settings
+
+    # -- helpers -----------------------------------------------------------
+    @property
+    def clean(self) -> bool:
+        return not self.issues
+
+    def issue_texts(self) -> Tuple[str, ...]:
+        return tuple(issue.as_text() for issue in self.issues)
+
+    def section(self, name: str) -> Mapping[str, object]:
+        """Raw section lookup for a consumer that has not migrated yet."""
+        return _mapping(self.raw.get(name))

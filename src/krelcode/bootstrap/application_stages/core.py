@@ -299,18 +299,15 @@ async def build_core_services(
         )
         if interactions.input_broker is not None else None
     )
-    mcp_egress = context.config.get("mcp_egress")
-    mcp_egress = mcp_egress if isinstance(mcp_egress, dict) else {}
-    environment_config = context.config.get("environment")
-    environment_config = (
-        environment_config if isinstance(environment_config, dict) else {})
-    egress_proxy_url = str(
-        mcp_egress.get("proxy_url")
-        or environment_config.get("egress_proxy_url")
-        or "")
-    egress_allowed_domains = mcp_egress.get("allowed_domains") or ()
-    if isinstance(egress_allowed_domains, str):
-        egress_allowed_domains = (egress_allowed_domains,)
+    mcp_egress_settings = context.settings.mcp_egress
+    mcp_egress = context.settings.section("mcp_egress")
+    environment_settings = context.settings.environment
+    environment_config = context.settings.section("environment")
+    egress_proxy_url = (
+        mcp_egress_settings.proxy_url
+        or environment_settings.egress_proxy_url)
+    egress_allowed_domains: tuple[str, ...] = (
+        mcp_egress_settings.allowed_domains)
     supervisor = MCPSupervisor(
         loop.registry,
         log=context.note,
@@ -480,9 +477,6 @@ async def build_core_services(
             if bound_release is not None else ""),
     )
     sandbox = loop.tool_context.sandbox
-    environment_config = context.config.get("environment")
-    if not isinstance(environment_config, dict):
-        environment_config = {}
     capabilities = getattr(sandbox, "capabilities", None)
     limits = getattr(sandbox, "resource_limits", None)
     sandbox_binding = RuntimeSandboxBinding(
@@ -542,16 +536,12 @@ async def build_core_services(
             sandbox_binding,
             environment=environment_contract,
         )
-    runtime_config = context.config.get("runtime") or {}
-    if not isinstance(runtime_config, dict):
-        runtime_config = {}
-    retry_attempts = max(1, int(runtime_config.get("retry_attempts", 1) or 1))
+    runtime_settings = context.settings.runtime
     retry_policy = RuntimeRetryPolicy(
-        max_attempts=retry_attempts,
-        backoff_seconds=float(
-            runtime_config.get("retry_backoff_seconds", 0.0) or 0.0),
-        retry_on_failure=bool(runtime_config.get("retry_on_failure", False)),
-        retry_on_timeout=bool(runtime_config.get("retry_on_timeout", False)),
+        max_attempts=runtime_settings.retry_attempts,
+        backoff_seconds=runtime_settings.retry_backoff_seconds,
+        retry_on_failure=runtime_settings.retry_on_failure,
+        retry_on_timeout=runtime_settings.retry_on_timeout,
     )
     inventory = RuntimeResourceInventory(
         shell_jobs=loop.tool_context.shell_jobs,
@@ -589,15 +579,10 @@ async def build_core_services(
                 runtime_state_path.with_name("execution-fences.json")),
             authoritative_query=authoritative_query,
             redactor=redactor,
-            max_concurrency=max(
-                1, int(runtime_config.get("max_concurrency", 2) or 2)),
-            max_queue_size=max(
-                0, int(runtime_config.get("max_queue_size", 100) or 100)),
+            max_concurrency=runtime_settings.max_concurrency,
+            max_queue_size=runtime_settings.max_queue_size,
             default_timeout_seconds=(
-                float(runtime_config["default_timeout_seconds"])
-                if runtime_config.get("default_timeout_seconds") is not None
-                else None
-            ),
+                runtime_settings.default_timeout_seconds or None),
             recovery_verifier=SessionTaskRecoveryVerifier(
                 loop, resource_verifier=inventory.verify),
         ),
@@ -788,33 +773,26 @@ async def build_core_services(
         event_recorder=EnvironmentEventRecorder(lifecycle_events),
         workspace_root=loop.tool_context.workspace_root,
         resources=environment_resources,
-        strict_contract=bool(
-            environment_config.get("strict_contract", True)),
+        strict_contract=environment_settings.strict_contract,
     )
     environment_pool = EnvironmentPool(
         environment_runtime,
         environment_lifecycle,
-        max_idle_per_contract=max(
-            0, int(environment_config.get("pool_max_idle_per_contract", 2))),
-        idle_ttl_seconds=max(
-            1.0, float(environment_config.get(
-                "pool_idle_ttl_seconds", 300.0))),
+        max_idle_per_contract=(
+            environment_settings.pool_max_idle_per_contract),
+        idle_ttl_seconds=environment_settings.pool_idle_ttl_seconds,
         workspace_metrics_store=workspace_fencing_metrics_store,
         reuse_policy=EnvironmentReusePolicy(
-            allow_medium=bool(
-                environment_config.get("reuse_allow_medium", True)),
-            allow_high=bool(
-                environment_config.get("reuse_allow_high", False)),
+            allow_medium=environment_settings.reuse_allow_medium,
+            allow_high=environment_settings.reuse_allow_high,
             allow_critical=False,
-            allow_sensitive_data=bool(
-                environment_config.get("reuse_allow_sensitive_data", False)),
-            allow_network_enabled=bool(
-                environment_config.get("reuse_allow_network", False)),
-            allow_secret_bearing=bool(
-                environment_config.get("reuse_allow_secrets", False)),
-            require_cleanup_evidence_for_medium=bool(
-                environment_config.get(
-                    "reuse_require_cleanup_evidence_for_medium", True)),
+            allow_sensitive_data=(
+                environment_settings.reuse_allow_sensitive_data),
+            allow_network_enabled=environment_settings.reuse_allow_network,
+            allow_secret_bearing=environment_settings.reuse_allow_secrets,
+            require_cleanup_evidence_for_medium=(
+                environment_settings
+                .reuse_require_cleanup_evidence_for_medium),
         ),
     )
     def prewarm_metrics() -> Mapping[str, object]:
@@ -838,17 +816,12 @@ async def build_core_services(
     environment_reaper = EnvironmentIdleReaper(
         environment_pool,
         interval_seconds=max(
-            1.0, float(environment_config.get(
-                "reaper_interval_seconds", 30.0))),
+            1.0, environment_settings.reaper_interval_seconds or 30.0),
         log=context.note,
         snapshot_max_age_seconds=(
-            float(environment_config["snapshot_max_age_seconds"])
-            if environment_config.get("snapshot_max_age_seconds") is not None
-            else None
-        ),
-        keep_latest_snapshots=max(
-            0, int(environment_config.get(
-                "keep_latest_snapshots", 1))),
+            environment_settings.snapshot_max_age_seconds or None),
+        keep_latest_snapshots=(
+            environment_settings.keep_latest_snapshots or 1),
         prewarm_metrics_provider=prewarm_metrics,
     )
     runtime.environment_lifecycle = environment_lifecycle
@@ -861,11 +834,7 @@ async def build_core_services(
     configure_prewarm_pools(
         environment_pool,
         environment_template_registry,
-        (
-            environment_config.get("prewarm_pools", [])
-            if isinstance(environment_config.get("prewarm_pools"), list)
-            else []
-        ),
+        environment_settings.prewarm_pools,
     )
     workspace_index = (
         layout.workspace_index
@@ -1137,8 +1106,8 @@ async def build_core_services(
     if workspace_provisioner is not None:
         workspace_provisioner.shared_cache = (
             runtime.shared_workspace_cache)
-    workspace_storage_config = (
-        context.config.get("workspace_storage") or {})
+    workspace_storage_settings = context.settings.workspace_storage
+    workspace_storage_config = context.settings.section("workspace_storage")
     if not isinstance(workspace_storage_config, dict):
         workspace_storage_config = {}
     remote_object_enabled = bool(
@@ -1201,14 +1170,12 @@ async def build_core_services(
         ),
     )
     http_gateway = None
-    if bool(environment_config.get("http_gateway_enabled", False)):
+    if environment_settings.http_gateway_enabled:
         http_gateway = EnvironmentHttpGateway(
             environment_api,
-            host=str(
-                environment_config.get("http_gateway_host", "127.0.0.1")),
-            port=int(environment_config.get("http_gateway_port", 0) or 0),
-            bearer_token=str(
-                environment_config.get("http_gateway_token") or ""),
+            host=environment_settings.http_gateway_host or "127.0.0.1",
+            port=environment_settings.http_gateway_port,
+            bearer_token=environment_settings.http_gateway_token,
         ).start()
         context.note(
             f"[environment] HTTP gateway: {http_gateway.base_url}")

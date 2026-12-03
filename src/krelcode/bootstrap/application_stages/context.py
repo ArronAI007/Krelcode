@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...core.settings import Settings
 import argparse
 import copy
 import sys
@@ -55,6 +56,7 @@ class ApplicationBuildContext:
     principal: Optional[PrincipalPort]
     sso_client: Optional[OIDCClient]
     run_mode: RunMode
+    settings: Settings
     experiment: Optional[AppliedExperiment] = None
 
     @property
@@ -168,20 +170,13 @@ async def build_application_context(
     except ExperimentError as exc:
         raise BuildStageError(f"实验 profile 错误: {exc}") from exc
 
+    settings = Settings.from_config(config)
+    for issue in settings.issue_texts():
+        note(f"[config] {issue}")
     if getattr(args, "tui_mouse", None) is None:
-        ui_config = config.get("ui")
-        args.tui_mouse = (
-            bool(ui_config.get("mouse", False))
-            if isinstance(ui_config, dict)
-            else False
-        )
+        args.tui_mouse = settings.ui.mouse
     if getattr(args, "ui_mode", None) is None:
-        ui_config = config.get("ui")
-        args.ui_mode = (
-            str(ui_config.get("mode", "fullscreen"))
-            if isinstance(ui_config, dict)
-            else "fullscreen"
-        )
+        args.ui_mode = settings.ui.mode or "fullscreen"
     if args.ui_mode not in {"native", "fullscreen"}:
         raise BuildStageError(
             f"未知 [ui].mode: {args.ui_mode!r}；可用: native, fullscreen")
@@ -195,6 +190,7 @@ async def build_application_context(
         principal=principal,
         sso_client=sso_client,
         run_mode=resolve_run_mode(args),
+        settings=settings,
         experiment=experiment,
     )
 

@@ -1,0 +1,135 @@
+"""Typed configuration settings: coercion, defaults and tolerated issues."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from krelcode.config import load_config_layers
+from krelcode.core.settings import (
+    ContextSettings,
+    MemorySettings,
+    RuntimeSettings,
+    Settings,
+    SettingsIssue,
+)
+
+
+def test_empty_config_yields_documented_defaults() -> None:
+    settings = Settings.from_config({})
+
+    assert settings.clean
+    assert settings.context == ContextSettings()
+    assert settings.memory == MemorySettings()
+    assert settings.runtime == RuntimeSettings()
+    assert settings.runtime.max_concurrency == 2
+    assert settings.runtime.max_queue_size == 100
+    assert settings.sandbox.backend == "auto"
+    assert settings.environment.backend == "local"
+    assert settings.environment.strict_contract is True
+    assert settings.plugins.enforce_dependencies is True
+    assert settings.skills.enabled is True
+    assert settings.memory.bm25_enabled is True
+
+
+def test_sections_are_coerced_from_strings() -> None:
+    settings = Settings.from_config({
+        "context": {
+            "recent_window_messages": "12",
+            "background_compact": "yes",
+            "background_compact_ratio": "0.5",
+        },
+        "runtime": {"max_concurrency": "4", "retry_attempts": 3},
+        "sandbox": {"network": "no", "backend": "bubblewrap"},
+        "environment": {"prewarm_pools": [{"id": "a"}, "not-a-table"]},
+    })
+
+    assert settings.context.recent_window_messages == 12
+    assert settings.context.background_compact is True
+    assert settings.context.background_compact_ratio == 0.5
+    assert settings.runtime.max_concurrency == 4
+    assert settings.runtime.retry_attempts == 3
+    assert settings.sandbox.network is False
+    assert settings.sandbox.backend == "bubblewrap"
+    assert settings.environment.prewarm_pools == ({"id": "a"},)
+
+
+def test_malformed_values_fall_back_and_are_reported() -> None:
+    settings = Settings.from_config({
+        "runtime": {"max_concurrency": {"nested": 1}, "retry_attempts": None},
+        "sandbox": {"backend": 7},
+    })
+
+    assert settings.runtime.max_concurrency == 2
+    assert settings.runtime.retry_attempts == 1
+    assert settings.sandbox.backend == "auto"
+    assert not settings.clean
+
+    issues = {issue.key: issue for issue in settings.issues}
+    assert issues["max_concurrency"].section == "runtime"
+    assert issues["max_concurrency"].expected == "int"
+    assert issues["max_concurrency"].actual_type == "dict"
+    assert "runtime" in issues["max_concurrency"].as_text()
+    assert isinstance(issues["backend"], SettingsIssue)
+
+
+def test_scalar_section_is_reported_instead_of_crashing() -> None:
+    settings = Settings.from_config({"memory": "not-a-table"})
+
+    assert settings.memory.mode == "off"
+    assert any(issue.section == "memory" for issue in settings.issues)
+
+
+def test_numeric_bounds_are_enforced() -> None:
+    settings = Settings.from_config({
+        "runtime": {"max_concurrency": 0, "max_queue_size": -5},
+        "environment": {"pool_idle_ttl_seconds": 0.1},
+    })
+
+    assert settings.runtime.max_concurrency == 1
+    assert settings.runtime.max_queue_size == 0
+    assert settings.environment.pool_idle_ttl_seconds == pytest.approx(1.0)
+
+
+def test_raw_mapping_stays_available_for_unmigrated_consumers() -> None:
+    raw = {"context": {"recent_window_messages": 3}, "custom": {"x": 1}}
+    settings = Settings.from_config(raw)
+
+    assert settings.section("custom") == {"x": 1}
+    assert settings.section("missing") == {}
+    assert settings.raw["context"]["recent_window_messages"] == 3
+
+
+def test_tooling_flags_track_optional_tier_sections() -> None:
+    settings = Settings.from_config({
+        "browser": {"enabled": True},
+        "notebook": {"enabled": "true"},
+        "database": {"enabled": False},
+    })
+
+    assert settings.tooling.browser_enabled is True
+    assert settings.tooling.notebook_enabled is True
+    assert settings.tooling.database_enabled is False
+    assert settings.tooling.lsp_enabled is False
+
+
+def test_settings_are_frozen() -> None:
+    settings = Settings.from_config({})
+
+    with pytest.raises(Exception):
+        settings.runtime.max_concurrency = 10  # type: ignore[misc]
+
+
+def test_layered_loader_result_feeds_settings(tmp_path: Path) -> None:
+    project = tmp_path / "krelcode.toml"
+    project.write_text(
+        "[runtime]\nmax_concurrency = 6\n\n[sandbox]\nnetwork = true\n",
+        encoding="utf-8",
+    )
+    bundle = load_config_layers(workspace=tmp_path)
+    settings = Settings.from_config(bundle.data)
+
+    assert settings.runtime.max_concurrency == 6
+    assert settings.sandbox.network is True
+    assert settings.clean

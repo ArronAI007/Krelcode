@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 
 
@@ -28,10 +29,16 @@ def atomic_write_text(
     mode: int = 0o600,
     temporary_suffix: str = ".tmp",
 ) -> None:
-    """Write, fsync, replace and fsync the parent directory."""
+    """Write, fsync, replace and fsync the parent directory.
+
+    The temporary name is unique per writer: a fixed ``*.tmp`` name makes two
+    processes writing the same target race on ``os.replace`` (one of them then
+    observes ``FileNotFoundError`` for the temp file it no longer owns).
+    """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = target.with_suffix(target.suffix + temporary_suffix)
+    temporary = target.with_suffix(
+        target.suffix + temporary_suffix + "." + uuid.uuid4().hex[:12])
     try:
         with temporary.open("w", encoding="utf-8") as handle:
             handle.write(text)

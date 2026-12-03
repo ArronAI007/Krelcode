@@ -1,5 +1,30 @@
 # Krelcode 配置参考（CONFIG.md）
 
+## 类型化配置视图（`krelcode.core.settings`）
+
+`CONFIG.md` 描述的是**磁盘上的键**；运行期由 `core/settings.py` 提供类型化视图：
+
+```python
+from krelcode.core.settings import Settings
+
+settings = Settings.from_config(merged_config)
+settings.runtime.max_concurrency      # int，已应用默认值与下界
+settings.environment.prewarm_pools    # tuple[Mapping]，已剔除非法条目
+settings.tooling.browser_enabled      # 可选工具档位开关
+settings.issues                       # 被容忍的配置问题的结构化列表
+```
+
+设计约束：
+
+* **容忍而非崩溃**：类型不符的键回退到文档默认值，并记录到 `Settings.issues`
+  （装配阶段通过 `note` 打印为 `[config] ...`），避免一个可选旋钮让 Agent 不可用；
+  结构性问题（例如某个 section 不是表）同样被记录而不是抛错。
+* **布局与合并仍归 `krelcode.config`**：分层、优先级、managed 强制策略、原始
+  dict 传递都不变；`Settings.raw` / `Settings.section(name)` 供尚未迁移的消费者使用。
+* **`core` 无上行依赖**：`settings` 只依赖 stdlib，可被任何层引用。
+
+新代码应直接使用类型化字段，不要再用 `config.get("x") or {}` + `isinstance` 兜底。
+
 全部 CLI 旗标、REPL 命令、TOML 配置、环境变量、工作区状态目录与事件清单。
 本文档有测试守护：每个 CLI 旗标都必须在此出现（tests/test_config_reference.py）。
 

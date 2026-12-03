@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...core.settings import Settings
 from ...core.layout import WorkspaceLayout
 import argparse
 from dataclasses import dataclass, replace
@@ -170,31 +171,28 @@ async def build_runtime_foundation(
         release_id=prompt_release_setting,
         calibrations=prompt_calibrations,
     )
-    memory_config = config.get("memory") or {}
-    if not isinstance(memory_config, dict):
-        memory_config = {}
+    settings = Settings.from_config(config)
+    for issue in settings.issue_texts():
+        log(f"[config] {issue}")
+    memory_settings = settings.memory
     memory_store = MemoryStore(
         workspace_root,
         redactor=redactor,
         retrieval_adapters=MemoryRetrievalAdapters(
             bm25=(
                 LocalBm25MemoryAdapter()
-                if bool(memory_config.get("bm25_enabled", True))
-                else None
+                if memory_settings.bm25_enabled else None
             ),
             vector=(
                 LocalTokenVectorMemoryAdapter()
-                if bool(memory_config.get("vector_enabled", False))
-                else None
+                if memory_settings.vector_enabled else None
             ),
             relation=(
                 LocalEntityRelationMemoryAdapter()
-                if bool(memory_config.get("relation_enabled", True))
-                else None
+                if memory_settings.relation_enabled else None
             ),
         ),
-        revalidate_on_search=bool(
-            memory_config.get("revalidate_on_search", True)),
+        revalidate_on_search=memory_settings.revalidate_on_search,
     )
     memory_lineage = MemoryLineageRecorder(
         memory_store.memory_dir / "lineage.jsonl")
@@ -218,19 +216,8 @@ async def build_runtime_foundation(
             or default_budget_for(getattr(llm, "model", None))
             or DEFAULT_CONTEXT_BUDGET
         )
-        context_section = config.get("context") or {}
-        if not isinstance(context_section, dict):
-            context_section = {}
-        try:
-            recent_window_messages = int(
-                context_section.get("recent_window_messages", 10))
-        except (TypeError, ValueError):
-            recent_window_messages = 10
-        try:
-            recent_window_tokens = int(
-                context_section.get("recent_window_tokens", 4_000))
-        except (TypeError, ValueError):
-            recent_window_tokens = 4_000
+        recent_window_messages = settings.context.recent_window_messages or 10
+        recent_window_tokens = settings.context.recent_window_tokens or 4_000
         context_manager = ContextManager(
             llm,
             max_tokens=context_budget,
