@@ -6,9 +6,14 @@ import asyncio
 from dataclasses import replace
 from typing import cast
 
-from krelcode.contracts.acceptance import AcceptanceStatus
+from krelcode.contracts.acceptance import AcceptanceResult, AcceptanceStatus
+from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.application import TaskBudget
-from krelcode.contracts.loop import LoopPhase, LoopTerminationReason
+from krelcode.contracts.loop import (
+    LoopPhase,
+    LoopTerminationReason,
+    VerificationGap,
+)
 from krelcode.contracts.middleware import (
     ExtensionLifecyclePoint,
     MiddlewareAction,
@@ -44,7 +49,7 @@ from .contract_gate import contract_verification_gaps
 from .loop_state import AgentLoopStateMachine
 from .model_turn import finish_reason_failure
 from .progress import ProgressMonitor, record_recovery_decision
-from .runtime_ports import LoopRunnerHostPort
+from .runtime_ports import LLMTurnResultPort, LoopRunnerHostPort
 from .budget_control import (
     BudgetControlHost,
     build_unfinished_manifest,
@@ -53,6 +58,19 @@ from .budget_control import (
     partial_delivery_text,
     record_llm_budget,
 )
+
+
+class _ExtensionTerminated(Exception):
+    """Carries the final text when an extension short-circuits the turn.
+
+    Every extension point used to repeat ``if terminal is not None: return
+    terminal``; raising instead keeps each lifecycle point a single statement and
+    makes "forgot to propagate the short circuit" unrepresentable.
+    """
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.text = text
 
 
 class TurnLoopRunner:
@@ -76,222 +94,17 @@ class TurnLoopRunner:
         self.progress = ProgressMonitor()
 
     async def run(self) -> str:
-        host = self.host
-        state = self.state
-        await host._bind_loop_state_machine(state)
-        host._failure_counts = {}
-        host._token_total = 0
-        budget_host = cast(BudgetControlHost, host)
-        initialize_budget(
-            budget_host,
-            replace(
-                (
-                    host.application_request.budget
-                    if host.application_request is not None else TaskBudget()
-                ),
-                max_steps=self.max_steps,
-                max_tokens=(
-                    self.token_budget
-                    if self.token_budget is not None
-                    else (
-                        host.application_request.budget.max_tokens
-                        if host.application_request is not None else None
-                    )
-                ),
-            ),
-            model=self.budget_model,
-        )
-        self.progress = ProgressMonitor(
-            max_replans=(
-                host.agent_contract.max_recovery_attempts
-                if host.agent_contract is not None else 1
-            )
-        )
+        """Drive the loop until a terminal state, returning the final text."""
+        budget_host = await self._initialize()
         try:
-            terminal = await self._extension(
-                ExtensionLifecyclePoint.TASK_START)
-            if terminal is not None:
-                return terminal
-            terminal = await self._extension(
-                ExtensionLifecyclePoint.PREPARE_BEFORE)
-            if terminal is not None:
-                return terminal
-            for step in range(1, self.max_steps + 1):
-                await state.set_step(step)
-                await host._emit(StepStarted(step))
-                if host.step_gate is not None:
-                    await host.step_gate()
-                await host._inject_steering()
-                budget_snapshot = await handle_budget_gate(
-                    budget_host)
-                if budget_snapshot.action in {
-                    BudgetAction.PARTIAL_DELIVERY,
-                    BudgetAction.STOP,
-                }:
-                    hard_detail = "; ".join(
-                        f"{BudgetDimension(item.dimension).value} "
-                        f"{item.used:g}/{item.hard_limit:g}"
-                        for item in budget_snapshot.dimensions
-                        if BudgetDimension(item.dimension).value
-                        in budget_snapshot.hard_dimensions
-                        and item.hard_limit is not None
-                    )
-                    await self._budget_partial(
-                        budget_snapshot,
-                        reason=(
-                            (
-                                "user cancelled at budget threshold"
-                                if budget_host.user_input_port is not None
-                                else "hard budget exhausted"
-                            )
-                            if budget_snapshot.action is BudgetAction.STOP
-                            else (
-                                "hard budget threshold reached"
-                                if budget_snapshot.hard_dimensions
-                                else "user selected partial delivery at soft limit"
-                            )
-                        ),
-                        detail=hard_detail,
-                        termination_reason=(
-                            LoopTerminationReason.BUDGET_EXHAUSTED
-                            if budget_snapshot.action is BudgetAction.STOP
-                            else LoopTerminationReason.PARTIAL_DELIVERY
-                        ),
-                    )
-                terminal = await self._extension(
-                    ExtensionLifecyclePoint.MODEL_BEFORE,
-                    metadata={"step": step},
-                )
-                if terminal is not None:
-                    return terminal
-                await self._phase(
-                    LoopPhase.MODEL,
-                    f"模型判断下一步（Step {step}）",
-                )
-                llm_turn = await host._llm_turn(step)
-                if host.budget_ledger is not None:
-                    host.budget_ledger.record_step()
-                await record_llm_budget(
-                    budget_host,
-                    dict(llm_turn.usage),
-                    total_tokens=host._token_total,
-                )
-                assistant = llm_turn.message
-                terminal = await self._extension(
-                    ExtensionLifecyclePoint.MODEL_AFTER,
-                    metadata={
-                        "step": step,
-                        "finish_reason": llm_turn.finish_reason or "",
-                        "tool_call_count": len(assistant.tool_calls or ()),
-                    },
-                )
-                if terminal is not None:
-                    return terminal
-                finish_failure = finish_reason_failure(
-                    llm_turn.finish_reason,
-                    has_tool_calls=bool(assistant.tool_calls),
-                )
-                if finish_failure is not None:
-                    if assistant.tool_calls:
-                        await host._apply_tool_results(
-                            assistant.tool_calls, llm_turn.tool_results)
-                    await self._fail(
-                        LoopTerminationReason.PROTOCOL_ERROR,
-                        finish_failure,
-                        source="provider",
-                    )
-                if not assistant.tool_calls:
-                    terminal = await self._verify(
-                        assistant.content or "",
-                    )
-                    if terminal is not None:
-                        return terminal
-                    continue
-                terminal = await self._extension(
-                    ExtensionLifecyclePoint.ACTION_BEFORE,
-                    metadata={"tool_call_count": len(assistant.tool_calls)},
-                )
-                if terminal is not None:
-                    return terminal
-                if state.phase is LoopPhase.MODEL:
-                    await self._phase(LoopPhase.ACT, "tool actions requested")
-                abort_reason = await host._apply_tool_results(
-                    assistant.tool_calls, llm_turn.tool_results)
-                recovery = self.progress.inspect(
-                    step=step,
-                    observations=state.observations,
-                    plan_control=host._turn_tool_context.plan_control,
-                    abort_reason=abort_reason or "",
-                )
-                if recovery is not None:
-                    await self._handle_recovery(recovery)
-                terminal = await self._extension(
-                    ExtensionLifecyclePoint.STATE_COMMIT,
-                    metadata={
-                        "tool_call_count": len(assistant.tool_calls),
-                        "result_count": len(llm_turn.tool_results),
-                    },
-                )
-                if terminal is not None:
-                    return terminal
-                terminal = await self._extension(
-                    ExtensionLifecyclePoint.ACTION_AFTER,
-                    metadata={"abort_reason": abort_reason or ""},
-                )
-                if terminal is not None:
-                    return terminal
-                if state.phase is LoopPhase.ACT:
-                    terminal = await self._extension(
-                        ExtensionLifecyclePoint.OBSERVE_BEFORE)
-                    if terminal is not None:
-                        return terminal
-                    await self._phase(
-                        LoopPhase.OBSERVE,
-                        "tool observations collected",
-                    )
-                    terminal = await self._extension(
-                        ExtensionLifecyclePoint.OBSERVE_AFTER)
-                    if terminal is not None:
-                        return terminal
-                await self._phase(
-                    LoopPhase.PREPARE,
-                    "observations applied; rebuilding task view",
-                )
-                terminal = await self._extension(
-                    ExtensionLifecyclePoint.PREPARE_AFTER)
-                if terminal is not None:
-                    return terminal
-            ledger = host.budget_ledger
-            if ledger is not None:
-                await self._budget_partial(
-                    ledger.snapshot(),
-                    reason=f"单轮达到 {self.max_steps} 个模型步骤上限",
-                    detail=f"steps {self.max_steps}/{self.max_steps}",
-                    termination_reason=LoopTerminationReason.MAX_STEPS,
-                )
-            await self._fail(
-                LoopTerminationReason.MAX_STEPS,
-                f"单轮达到 {self.max_steps} 个模型步骤上限",
-                source="max_steps",
-            )
+            return await self._steps(budget_host)
+        except _ExtensionTerminated as terminal:
+            return terminal.text
         except asyncio.CancelledError:
-            host._turn_abort_signal.cancel()
-            host._repair_after_cancel()
-            await state.fail(
-                LoopTerminationReason.CANCELLED,
-                "turn cancelled",
-            )
-            await host._emit(TaskStateChanged(
-                task_id=host.current_task_id,
-                state="cancelled",
-                previous_state="running",
-                reason="turn cancelled",
-                turn_id=self.turn_id,
-            ))
-            await host._emit(RunCancelled(turn_id=self.turn_id))
+            await self._cancel_turn()
             raise
         except Exception as exc:
-            if state.phase is LoopPhase.FAILED:
+            if self.state.phase is LoopPhase.FAILED:
                 raise
             await self._fail(
                 LoopTerminationReason.FAILED,
@@ -300,6 +113,245 @@ class TurnLoopRunner:
                 exception=exc,
             )
         raise AssertionError("Loop runner exhausted without terminal state")
+
+    async def _initialize(self) -> BudgetControlHost:
+        host = self.host
+        await host._bind_loop_state_machine(self.state)
+        host._failure_counts = {}
+        host._token_total = 0
+        budget_host = cast(BudgetControlHost, host)
+        request_budget = (
+            host.application_request.budget
+            if host.application_request is not None else TaskBudget())
+        initialize_budget(
+            budget_host,
+            replace(
+                request_budget,
+                max_steps=self.max_steps,
+                max_tokens=(
+                    self.token_budget
+                    if self.token_budget is not None
+                    else request_budget.max_tokens
+                ),
+            ),
+            model=self.budget_model,
+        )
+        self.progress = ProgressMonitor(
+            max_replans=(
+                host.agent_contract.max_recovery_attempts
+                if host.agent_contract is not None else 1))
+        return budget_host
+
+    async def _steps(self, budget_host: BudgetControlHost) -> str:
+        await self._extension(ExtensionLifecyclePoint.TASK_START)
+        await self._extension(ExtensionLifecyclePoint.PREPARE_BEFORE)
+        for step in range(1, self.max_steps + 1):
+            terminal = await self._step(step, budget_host)
+            if terminal is not None:
+                return terminal
+        return await self._exhausted(budget_host)
+
+    async def _step(
+        self,
+        step: int,
+        budget_host: BudgetControlHost,
+    ) -> str | None:
+        """One loop iteration; ``None`` means "run another step"."""
+        await self._step_prepare(step, budget_host)
+        llm_turn = await self._step_model(step, budget_host)
+        assistant = llm_turn.message
+        if not assistant.tool_calls:
+            return await self._verify(assistant.content or "")
+        await self._step_act(step, llm_turn)
+        return None
+
+    async def _step_prepare(
+        self,
+        step: int,
+        budget_host: BudgetControlHost,
+    ) -> None:
+        host = self.host
+        await self.state.set_step(step)
+        await host._emit(StepStarted(step))
+        if host.step_gate is not None:
+            await host.step_gate()
+        await host._inject_steering()
+        await self._step_budget_gate(budget_host)
+
+    async def _step_budget_gate(self, budget_host: BudgetControlHost) -> None:
+        snapshot = await handle_budget_gate(budget_host)
+        if snapshot.action not in {
+            BudgetAction.PARTIAL_DELIVERY,
+            BudgetAction.STOP,
+        }:
+            return
+        stopped = snapshot.action is BudgetAction.STOP
+        hard_detail = "; ".join(
+            f"{BudgetDimension(item.dimension).value} "
+            f"{item.used:g}/{item.hard_limit:g}"
+            for item in snapshot.dimensions
+            if BudgetDimension(item.dimension).value
+            in snapshot.hard_dimensions
+            and item.hard_limit is not None
+        )
+        await self._budget_partial(
+            snapshot,
+            reason=(
+                (
+                    "user cancelled at budget threshold"
+                    if budget_host.user_input_port is not None
+                    else "hard budget exhausted"
+                )
+                if stopped
+                else (
+                    "hard budget threshold reached"
+                    if snapshot.hard_dimensions
+                    else "user selected partial delivery at soft limit"
+                )
+            ),
+            detail=hard_detail,
+            termination_reason=(
+                LoopTerminationReason.BUDGET_EXHAUSTED
+                if stopped
+                else LoopTerminationReason.PARTIAL_DELIVERY
+            ),
+        )
+
+    async def _step_model(
+        self,
+        step: int,
+        budget_host: BudgetControlHost,
+    ) -> LLMTurnResultPort:
+        host = self.host
+        await self._extension(
+            ExtensionLifecyclePoint.MODEL_BEFORE,
+            metadata={"step": step},
+        )
+        await self._phase(
+            LoopPhase.MODEL,
+            f"模型判断下一步（Step {step}）",
+        )
+        llm_turn = await host._llm_turn(step)
+        if host.budget_ledger is not None:
+            host.budget_ledger.record_step()
+        await record_llm_budget(
+            budget_host,
+            dict(llm_turn.usage),
+            total_tokens=host._token_total,
+        )
+        assistant = llm_turn.message
+        await self._extension(
+            ExtensionLifecyclePoint.MODEL_AFTER,
+            metadata={
+                "step": step,
+                "finish_reason": llm_turn.finish_reason or "",
+                "tool_call_count": len(assistant.tool_calls or ()),
+            },
+        )
+        finish_failure = finish_reason_failure(
+            llm_turn.finish_reason,
+            has_tool_calls=bool(assistant.tool_calls),
+        )
+        if finish_failure is not None:
+            if assistant.tool_calls:
+                await host._apply_tool_results(
+                    assistant.tool_calls, llm_turn.tool_results)
+            await self._fail(
+                LoopTerminationReason.PROTOCOL_ERROR,
+                finish_failure,
+                source="provider",
+            )
+        return llm_turn
+
+    async def _step_act(
+        self,
+        step: int,
+        llm_turn: LLMTurnResultPort,
+    ) -> None:
+        host = self.host
+        assistant = llm_turn.message
+        await self._extension(
+            ExtensionLifecyclePoint.ACTION_BEFORE,
+            metadata={"tool_call_count": len(assistant.tool_calls or ())},
+        )
+        if self.state.phase is LoopPhase.MODEL:
+            await self._phase(LoopPhase.ACT, "tool actions requested")
+        tool_calls = assistant.tool_calls or []
+        abort_reason = await host._apply_tool_results(
+            tool_calls, llm_turn.tool_results)
+        recovery = self.progress.inspect(
+            step=step,
+            observations=self.state.observations,
+            plan_control=host._turn_tool_context.plan_control,
+            abort_reason=abort_reason or "",
+        )
+        if recovery is not None:
+            await self._handle_recovery(recovery)
+        await self._step_observe(llm_turn, abort_reason)
+
+    async def _step_observe(
+        self,
+        llm_turn: LLMTurnResultPort,
+        abort_reason: str | None,
+    ) -> None:
+        assistant = llm_turn.message
+        await self._extension(
+            ExtensionLifecyclePoint.STATE_COMMIT,
+            metadata={
+                "tool_call_count": len(assistant.tool_calls or ()),
+                "result_count": len(llm_turn.tool_results),
+            },
+        )
+        await self._extension(
+            ExtensionLifecyclePoint.ACTION_AFTER,
+            metadata={"abort_reason": abort_reason or ""},
+        )
+        if self.state.phase is LoopPhase.ACT:
+            await self._extension(ExtensionLifecyclePoint.OBSERVE_BEFORE)
+            await self._phase(
+                LoopPhase.OBSERVE,
+                "tool observations collected",
+            )
+            await self._extension(ExtensionLifecyclePoint.OBSERVE_AFTER)
+        await self._phase(
+            LoopPhase.PREPARE,
+            "observations applied; rebuilding task view",
+        )
+        await self._extension(ExtensionLifecyclePoint.PREPARE_AFTER)
+
+    async def _exhausted(self, budget_host: BudgetControlHost) -> str:
+        ledger = self.host.budget_ledger
+        reason = f"单轮达到 {self.max_steps} 个模型步骤上限"
+        if ledger is not None:
+            await self._budget_partial(
+                ledger.snapshot(),
+                reason=reason,
+                detail=f"steps {self.max_steps}/{self.max_steps}",
+                termination_reason=LoopTerminationReason.MAX_STEPS,
+            )
+        await self._fail(
+            LoopTerminationReason.MAX_STEPS,
+            reason,
+            source="max_steps",
+        )
+        raise AssertionError("_fail must not return")
+
+    async def _cancel_turn(self) -> None:
+        host = self.host
+        host._turn_abort_signal.cancel()
+        host._repair_after_cancel()
+        await self.state.fail(
+            LoopTerminationReason.CANCELLED,
+            "turn cancelled",
+        )
+        await host._emit(TaskStateChanged(
+            task_id=host.current_task_id,
+            state="cancelled",
+            previous_state="running",
+            reason="turn cancelled",
+            turn_id=self.turn_id,
+        ))
+        await host._emit(RunCancelled(turn_id=self.turn_id))
 
     async def _handle_recovery(self, decision: RecoveryDecision) -> None:
         await record_recovery_decision(self.host, decision)
@@ -322,37 +374,24 @@ class TurnLoopRunner:
         self.progress.reset_after_replan()
 
     async def _verify(self, text: str) -> str | None:
+        """Run acceptance for a candidate answer.
+
+        Returns the final text when the turn completes, ``None`` when the loop
+        should keep working (retryable gap), and raises through ``_fail`` when
+        the turn cannot continue.
+        """
         host = self.host
         state = self.state
-        terminal = await self._extension(
+        await self._extension(
             ExtensionLifecyclePoint.VERIFY_BEFORE,
             metadata={"candidate_text": text[:2_000]},
         )
-        if terminal is not None:
-            return terminal
         attempt = await state.begin_verification(
             "model requested completion; running acceptance")
         result = await host._evaluate_acceptance(text)
         host.acceptance_result = result
-        if result is not None:
-            for evidence in result.evidence:
-                artifact = evidence.artifact
-                if artifact is None:
-                    continue
-                await host._emit(ArtifactLifecycleChanged(
-                    artifact_id=artifact.id,
-                    status="ready" if evidence.passed else "validating",
-                    kind=evidence.kind or "artifact",
-                    version=artifact.version,
-                    digest=artifact.digest,
-                    summary=evidence.summary,
-                    metadata={
-                        "deliverable_id": evidence.deliverable_id,
-                        "source": evidence.source,
-                        "passed": evidence.passed,
-                    },
-                ))
-        terminal = await self._extension(
+        await self._publish_evidence(result)
+        await self._extension(
             ExtensionLifecyclePoint.VERIFY_AFTER,
             metadata={
                 "attempt": attempt,
@@ -361,35 +400,11 @@ class TurnLoopRunner:
                     result.status.value if result is not None else ""),
             },
         )
-        if terminal is not None:
-            return terminal
         contract = host.agent_contract
         if result is None or result.passed or contract is None:
-            terminal = await self._extension(
-                ExtensionLifecyclePoint.TASK_COMPLETE,
-                metadata={"candidate_text": text[:2_000]},
-            )
-            if terminal is not None:
-                return terminal
-            await host._emit(TaskStateChanged(
-                task_id=host.current_task_id,
-                state="completed",
-                previous_state="running",
-                reason="task verification passed",
-                turn_id=self.turn_id,
-            ))
-            await state.complete(text)
-            await host._emit(RunFinished(text, turn_id=self.turn_id))
-            return text
+            return await self._complete(text)
         gaps = contract_verification_gaps(result)
-        retryable = (
-            contract is not None
-            and contract.enforce_acceptance
-            and result.status is AcceptanceStatus.FAILED
-            and attempt < contract.max_verification_attempts
-            and all(gap.retryable for gap in gaps)
-        )
-        if retryable:
+        if self._retryable(result, contract, gaps, attempt):
             await host._record_verification_gaps(gaps, attempt)
             await self._phase(
                 LoopPhase.PREPARE,
@@ -397,49 +412,9 @@ class TurnLoopRunner:
             )
             return None
         if result.status is AcceptanceStatus.NEEDS_REVIEW:
-            answer = await host.request_user_input(
-                "任务已完成但验收需要人工确认。是否批准完成？",
-                ("approve", "reject"),
-                allow_free_text=False,
-            )
-            if answer is not None and answer.casefold() in {
-                "approve", "approved", "yes", "y", "批准", "通过",
-            }:
-                principal = getattr(
-                    getattr(host, "tool_context", None),
-                    "principal",
-                    None,
-                )
-                approver_id = str(
-                    getattr(principal, "subject", "") or "interactive-user")
-                signature = HumanReviewSignature.from_result(
-                    result,
-                    approver_id=approver_id,
-                    metadata={"source": "interactive-review"},
-                )
-                host.acceptance_result = replace(
-                    result,
-                    status=AcceptanceStatus.PASSED,
-                    reason="human review approved",
-                    human_review=signature,
-                    metadata={
-                        **dict(result.metadata),
-                        "human_review": "approved",
-                        "human_review_signature": signature.to_dict(),
-                    },
-                )
-                terminal = await self._extension(
-                    ExtensionLifecyclePoint.TASK_COMPLETE,
-                    metadata={
-                        "candidate_text": text[:2_000],
-                        "human_review": "approved",
-                    },
-                )
-                if terminal is not None:
-                    return terminal
-                await state.complete(text)
-                await host._emit(RunFinished(text, turn_id=self.turn_id))
-                return text
+            answered = await self._apply_human_review(text, result)
+            if answered is not None:
+                return answered
             await self._fail(
                 LoopTerminationReason.REVIEW_REQUIRED,
                 f"验收需要人工复核: {result.reason}",
@@ -453,6 +428,105 @@ class TurnLoopRunner:
             exception=AcceptanceGateError(result),
         )
         return None
+
+    async def _publish_evidence(self, result: AcceptanceResult | None) -> None:
+        if result is None:
+            return
+        for evidence in result.evidence:
+            artifact = evidence.artifact
+            if artifact is None:
+                continue
+            await self.host._emit(ArtifactLifecycleChanged(
+                artifact_id=artifact.id,
+                status="ready" if evidence.passed else "validating",
+                kind=evidence.kind or "artifact",
+                version=artifact.version,
+                digest=artifact.digest,
+                summary=evidence.summary,
+                metadata={
+                    "deliverable_id": evidence.deliverable_id,
+                    "source": evidence.source,
+                    "passed": evidence.passed,
+                },
+            ))
+
+    def _retryable(
+        self,
+        result: AcceptanceResult,
+        contract: AgentContract,
+        gaps: tuple[VerificationGap, ...],
+        attempt: int,
+    ) -> bool:
+        return (
+            contract.enforce_acceptance
+            and result.status is AcceptanceStatus.FAILED
+            and attempt < contract.max_verification_attempts
+            and all(gap.retryable for gap in gaps)
+        )
+
+    async def _complete(self, text: str) -> str:
+        host = self.host
+        await self._extension(
+            ExtensionLifecyclePoint.TASK_COMPLETE,
+            metadata={"candidate_text": text[:2_000]},
+        )
+        await host._emit(TaskStateChanged(
+            task_id=host.current_task_id,
+            state="completed",
+            previous_state="running",
+            reason="task verification passed",
+            turn_id=self.turn_id,
+        ))
+        await self.state.complete(text)
+        await host._emit(RunFinished(text, turn_id=self.turn_id))
+        return text
+
+    async def _apply_human_review(
+        self,
+        text: str,
+        result: AcceptanceResult,
+    ) -> str | None:
+        """Let the operator approve a NEEDS_REVIEW verdict; ``None`` when not."""
+        host = self.host
+        answer = await host.request_user_input(
+            "任务已完成但验收需要人工确认。是否批准完成？",
+            ("approve", "reject"),
+            allow_free_text=False,
+        )
+        if answer is None or answer.casefold() not in {
+            "approve", "approved", "yes", "y", "批准", "通过",
+        }:
+            return None
+        principal = getattr(
+            getattr(host, "tool_context", None), "principal", None)
+        approver_id = str(
+            getattr(principal, "subject", "") or "interactive-user")
+        signature = HumanReviewSignature.from_result(
+            result,
+            approver_id=approver_id,
+            metadata={"source": "interactive-review"},
+        )
+        host.acceptance_result = replace(
+            result,
+            status=AcceptanceStatus.PASSED,
+            reason="human review approved",
+            human_review=signature,
+            metadata={
+                **dict(result.metadata),
+                "human_review": "approved",
+                "human_review_signature": signature.to_dict(),
+            },
+        )
+        await self._extension(
+            ExtensionLifecyclePoint.TASK_COMPLETE,
+            metadata={
+                "candidate_text": text[:2_000],
+                "human_review": "approved",
+            },
+        )
+        await self.state.complete(text)
+        await host._emit(RunFinished(text, turn_id=self.turn_id))
+        return text
 
     async def _phase(self, phase: LoopPhase, reason: str) -> None:
         transition = await self.state.transition(
@@ -488,11 +562,11 @@ class TurnLoopRunner:
         *,
         metadata: dict[str, object] | None = None,
         enforce: bool = True,
-    ) -> str | None:
+    ) -> None:
         host = self.host
         pipeline = host.middleware_pipeline
         if pipeline is None:
-            return None
+            return
         application = host.application_request
         plan_control = host._turn_tool_context.plan_control
         budget = host.budget_ledger
@@ -527,7 +601,7 @@ class TurnLoopRunner:
                     patch.to_dict() for patch in applied),
             ))
         if not enforce:
-            return None
+            return
         if result.action is MiddlewareAction.DENY:
             await self._fail(
                 LoopTerminationReason.POLICY_DENIED,
@@ -543,8 +617,7 @@ class TurnLoopRunner:
                 )
             await self.state.complete(text)
             await host._emit(RunFinished(text, turn_id=self.turn_id))
-            return text
-        return None
+            raise _ExtensionTerminated(text)
 
     async def _fail(
         self,

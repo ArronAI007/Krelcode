@@ -114,3 +114,69 @@ def test_edge_baseline_documents_every_known_edge() -> None:
         "新增且未登记": sorted(set(actual) - set(baseline)),
         "过期条目": sorted(set(baseline) - set(actual)),
     }
+
+
+# -- Loop 编排器的结构预算 ---------------------------------------------------------------------
+#
+# `TurnLoopRunner.run()` 曾是 225 行的单一函数，把五个阶段、预算门、扩展点、恢复和
+# 取消收敛全揉在一起；读者无法回答"这段属于哪个阶段"。现在 run() 只做循环与终止判定，
+# 每个阶段一个具名方法，并用行数与调用关系把这件事钉住。
+
+LOOP_RUNNER = TURN_DIR / "loop_runner.py"
+RUNNER_CLASS = "TurnLoopRunner"
+RUN_MAX_LINES = 60
+METHOD_MAX_LINES = 70
+STAGE_CALLS = ("_step_prepare", "_step_model", "_step_act", "_verify")
+PHASE_MECHANICS = (
+    "_llm_turn",
+    "_apply_tool_results",
+    "_evaluate_acceptance",
+)
+
+
+def _class_methods() -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    tree = ast.parse(LOOP_RUNNER.read_text(encoding="utf-8"))
+    runner = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == RUNNER_CLASS
+    )
+    return {
+        node.name: node for node in runner.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+
+def test_loop_runner_run_stays_an_orchestrator() -> None:
+    run = _class_methods()["run"]
+    lines = run.end_lineno - run.lineno + 1
+    assert lines <= RUN_MAX_LINES, (
+        f"{RUNNER_CLASS}.run() 已有 {lines} 行（上限 {RUN_MAX_LINES}）；"
+        "新逻辑请放进对应的阶段方法")
+
+
+def test_loop_runner_pipeline_stages_are_named_methods() -> None:
+    methods = _class_methods()
+    for name in STAGE_CALLS:
+        assert name in methods, f"缺少阶段方法 {name}"
+
+
+def test_loop_runner_run_delegates_phase_mechanics() -> None:
+    run = _class_methods()["run"]
+    called = {
+        node.func.attr for node in ast.walk(run)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    }
+    leaked = sorted(called & set(PHASE_MECHANICS))
+    assert not leaked, (
+        f"{RUNNER_CLASS}.run() 直接调用了阶段机制 {leaked}；"
+        "它只能编排 _step_* 方法")
+
+
+def test_loop_runner_methods_stay_small() -> None:
+    oversized = {
+        name: node.end_lineno - node.lineno + 1
+        for name, node in _class_methods().items()
+        if node.end_lineno - node.lineno + 1 > METHOD_MAX_LINES
+    }
+    assert not oversized, (
+        f"以下方法超过 {METHOD_MAX_LINES} 行，请按阶段再拆：{oversized}")
