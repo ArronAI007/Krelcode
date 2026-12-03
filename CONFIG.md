@@ -729,7 +729,11 @@ paths = ["./output-styles"]          # 追加 configured 样式文件或目录
 
 [status_line]                        # 仅模板变量，不执行 shell
 enabled = true
-template = "{provider}/{model} · {permission} · {context} · {branch}"
+# 可用变量：{status} {cwd} {branch} {provider} {model} {provider_model}
+#           {context} {tokens} {permission} {session}
+# {cwd} 在 home 下显示为 ~/…（含 (branch)），{provider_model} 在缺一侧时自动退化。
+# 默认模板：{status} · {cwd} · {provider_model} · {context} · {permission}
+template = "{status} · {cwd} · {provider_model} · {context} · {permission}"
 max_length = 160
 
 [web]                                # WebFetch 安全网络边界

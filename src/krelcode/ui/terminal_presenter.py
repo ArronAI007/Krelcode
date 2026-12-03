@@ -51,7 +51,7 @@ from .repl_primitives import (
     _stdout_write,
 )
 from .repl_surface import match_slash_commands, print_banner
-from .status_line import StatusLineRenderer, read_git_branch
+from .status_line import StatusLineRenderer, format_cwd, read_git_branch
 from .tui.mouse import MouseEvent
 from .tui.panels import build_panels
 
@@ -179,6 +179,8 @@ class TerminalPresenter:
             if isinstance(configured_status_renderer, StatusLineRenderer)
             else StatusLineRenderer())
         self.status_branch = read_git_branch(self.workspace_root)
+        self.status_cwd = format_cwd(
+            self.workspace_root, branch=self.status_branch)
 
     def _prompt_write(self, text: str) -> None:
         # Preserve the current draft while an asynchronous event writes output.
@@ -405,7 +407,7 @@ class TerminalPresenter:
             permission=(
                 f"权限 {self.controller.permission_manager.mode.value}"),
             session=session,
-            cwd=str(self.workspace_root),
+            cwd=self.status_cwd,
             status=progress,
             tokens=str(tokens),
             context=context,
