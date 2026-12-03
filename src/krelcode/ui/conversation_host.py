@@ -55,7 +55,9 @@ from ..session.state import SessionViewState
 from .approval import ApprovalBroker
 from .channel_bootstrap import build_repl_channel_bootstrap
 from .command_dispatch import _handle_command
-from .repl_primitives import RUNNING_HINT, ReplControl, TerminalSubmission
+from .repl_primitives import (
+    RUNNING_HINT, ReplControl, TerminalSubmission, quick_task_status,
+)
 from .repl_surface import (
     _format_job_notification,
     _queue_label,
@@ -251,7 +253,10 @@ class ConversationHost:
         quick_task: Optional[asyncio.Task[ShellShortcutResult]] = None
         quick_unsubscribe: Optional[Callable[[], None]] = None
 
+        reader_error: Optional[BaseException] = None
+
         async def reader() -> None:
+            nonlocal reader_error
             assert self.input_fn is not None
             while True:
                 try:
@@ -265,6 +270,12 @@ class ConversationHost:
                     return
                 except asyncio.CancelledError:
                     raise
+                except BaseException as exc:  # noqa: BLE001
+                    # 输入源异常必须让前台退出：吞掉它会让 process_inputs
+                    # 永远等在下一条输入上（CI 表现为挂起而不是失败）。
+                    reader_error = exc
+                    await raw_inbox.put(None)
+                    return
                 await raw_inbox.put(line)
 
         def start_stdin_reader() -> None:
@@ -427,18 +438,10 @@ class ConversationHost:
                 if quick_task is not None and quick_task in done:
                     try:
                         direct_result = quick_task.result()
-                        lines = [
-                            " ".join(line.split())
-                            for line in direct_result.content.splitlines()
-                            if line.strip()
-                        ]
-                        preview = next(
-                            (line for line in lines if not line.startswith("exit_code:")),
-                            lines[0] if lines else "无输出",
+                        self.presenter.quick_status = quick_task_status(
+                            direct_result.content,
+                            is_error=direct_result.is_error,
                         )
-                        self.presenter.quick_status = (
-                            f"shell · {'失败' if direct_result.is_error else '完成'}"
-                            f" · {preview[:100]}")
                     except asyncio.CancelledError:
                         self.presenter.quick_status = "shell · 已中止"
                     except Exception as exc:
@@ -523,6 +526,8 @@ class ConversationHost:
                             run_queued=False,
                             show_stopped_note=False,
                         )
+                    if reader_error is not None:
+                        raise reader_error
                     return 0
 
                 prompt.submitted(raw=state.raw_input)

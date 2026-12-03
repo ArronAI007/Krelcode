@@ -1,0 +1,153 @@
+"""In-process single-use approval grant consumption.
+
+A durable :class:`ApprovalGrantConsumptionStorePort` protects single-use grants
+across processes and restarts. A host that has no durable store — a library
+embedding, a test fixture, an SDK caller that constructs ``AgentLoop`` directly
+— still has to enforce *single use*: the grant must not be replayed inside the
+process even when persistence is unavailable.
+
+This store provides exactly that guarantee, and nothing more:
+
+* ``reserve`` binds one grant to one action/idempotency pair; a second, different
+  reservation of the same grant raises ``ApprovalConsumptionConflict``;
+* ``settle`` moves the record to a terminal status and terminal states are
+  irreversible;
+* ``get`` / ``for_action`` are read-only projections.
+
+Durability, auditability and restart recovery stay the durable store's job, so
+composition must inject the durable implementation whenever one exists.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from dataclasses import replace
+from typing import Mapping, Optional
+
+from ..contracts.approval_consumption import (
+    ApprovalConsumptionConflict,
+    ApprovalGrantConsumption,
+    ApprovalGrantConsumptionStatus,
+)
+
+__all__ = ["InMemoryApprovalGrantConsumptionStore"]
+
+
+class InMemoryApprovalGrantConsumptionStore:
+    """Bounded, thread-safe, non-durable consumption registry."""
+
+    def __init__(self, *, max_records: int = 4_096) -> None:
+        self.max_records = max(1, int(max_records))
+        self._lock = threading.RLock()
+        self._records: dict[str, ApprovalGrantConsumption] = {}
+        self._order: list[str] = []
+
+    # -- port --------------------------------------------------------------
+    def reserve(
+        self,
+        *,
+        grant_id: str,
+        case_id: str,
+        action_id: str,
+        idempotency_key: str,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> ApprovalGrantConsumption:
+        key = str(grant_id or "")
+        with self._lock:
+            existing = self._records.get(key)
+            if existing is not None:
+                if (
+                    existing.action_id == action_id
+                    and existing.idempotency_key == idempotency_key
+                ):
+                    status = ApprovalGrantConsumptionStatus(existing.status)
+                    if status is ApprovalGrantConsumptionStatus.RELEASED:
+                        rebound = replace(
+                            existing,
+                            status=ApprovalGrantConsumptionStatus.RESERVED,
+                            settled_at=None,
+                            result_digest="",
+                            side_effect_status="",
+                        )
+                        self._records[key] = rebound
+                        return rebound
+                    if status in {
+                        ApprovalGrantConsumptionStatus.CONSUMED,
+                        ApprovalGrantConsumptionStatus.UNKNOWN_HOLD,
+                    }:
+                        raise ApprovalConsumptionConflict(
+                            "approval grant 已完成或处于 unknown_hold")
+                    return existing
+                raise ApprovalConsumptionConflict(
+                    "approval grant 已绑定其他 action/idempotency")
+            record = ApprovalGrantConsumption(
+                consumption_id="approval-consumption-" + hashlib.sha256(
+                    f"{key}:{action_id}:{idempotency_key}".encode("utf-8")
+                ).hexdigest()[:16],
+                grant_id=key,
+                case_id=case_id,
+                action_id=action_id,
+                idempotency_key=idempotency_key,
+                metadata=dict(metadata or {}),
+            )
+            self._store(key, record)
+            return record
+
+    def settle(
+        self,
+        grant_id: str,
+        *,
+        status: ApprovalGrantConsumptionStatus | str,
+        result_digest: str = "",
+        side_effect_status: str = "",
+    ) -> ApprovalGrantConsumption:
+        key = str(grant_id or "")
+        with self._lock:
+            current = self._records.get(key)
+            if current is None:
+                raise KeyError(f"未知 approval consumption: {key}")
+            selected = ApprovalGrantConsumptionStatus(status)
+            if selected is ApprovalGrantConsumptionStatus.RESERVED:
+                raise ApprovalConsumptionConflict(
+                    "settle 不能把 approval consumption 重置为 reserved")
+            current_status = ApprovalGrantConsumptionStatus(current.status)
+            if current_status is not ApprovalGrantConsumptionStatus.RESERVED:
+                if selected is current_status:
+                    return current
+                raise ApprovalConsumptionConflict(
+                    "approval consumption 终态不可逆: "
+                    f"{current_status.value} -> {selected.value}")
+            updated = replace(
+                current,
+                status=selected,
+                settled_at=time.time(),
+                result_digest=result_digest or current.result_digest,
+                side_effect_status=(
+                    side_effect_status or current.side_effect_status),
+            )
+            self._records[key] = updated
+            return updated
+
+    def get(self, grant_id: str) -> ApprovalGrantConsumption | None:
+        with self._lock:
+            return self._records.get(str(grant_id or ""))
+
+    def for_action(self, action_id: str) -> ApprovalGrantConsumption | None:
+        target = str(action_id or "")
+        if not target:
+            return None
+        with self._lock:
+            for record in self._records.values():
+                if record.action_id == target:
+                    return record
+        return None
+
+    # -- internals ---------------------------------------------------------
+    def _store(self, key: str, record: ApprovalGrantConsumption) -> None:
+        self._records[key] = record
+        self._order.append(key)
+        while len(self._order) > self.max_records:
+            oldest = self._order.pop(0)
+            self._records.pop(oldest, None)

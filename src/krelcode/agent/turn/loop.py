@@ -16,8 +16,7 @@ from krelcode.core.hooks import HookPort
 from krelcode.core.interactions import UserInputPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.context_usage import ContextUsageSnapshot
-from krelcode.core.events import EventBus, QueryPhaseChanged, RunStarted, TaskStateChanged
-from krelcode.core.events import AgentEvent
+from krelcode.core.events import EventBus, QueryPhaseChanged, RunStarted, TaskStateChanged, AgentEvent
 from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
 from krelcode.contracts import AcceptanceEvaluatorPort, KnowledgeServicePort
@@ -81,6 +80,7 @@ from krelcode.agent.turn.runtime_sinks import RuntimeSinkMixin
 from krelcode.agent.turn.media_turn import ingest_user_images_for_turn
 from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.agent.turn.workflows import TaskWorkflowSelection, select_task_workflow
+from krelcode.agent.turn.approval_runtime import approval_consumption_store_for
 from krelcode.safety.policy import ApprovalPolicy
 from krelcode.contracts.trace import TraceContext
 from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, TurnAbortSignal, DurableToolOperation  # noqa: E501
@@ -212,6 +212,7 @@ class AgentLoop(
         self.middleware_pipeline: LoopMiddlewarePort = middleware_pipeline or LoopMiddlewarePipeline()
         self.verification_ports = dict(verification_ports or {})
         self.evidence_lifecycle_store = evidence_lifecycle_store
+        self.approval_consumption_store = approval_consumption_store_for(policy)
         self.observability_trace_context: Optional[TraceContext] = None
         self.pending_trace_links: tuple[dict[str, object], ...] = ()
         self.acceptance_evidence_projection = (
@@ -310,10 +311,7 @@ class AgentLoop(
             return
         self.pending_trace_links = (*self.pending_trace_links, record)
 
-    def set_observability_trace_context(
-        self,
-        trace: TraceContext | None,
-    ) -> None:
+    def set_observability_trace_context(self, trace: TraceContext | None) -> None:
         """Bind the process-wide observability trace to this turn engine."""
         self.observability_trace_context = trace
 

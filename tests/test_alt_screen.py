@@ -22,7 +22,7 @@ def test_alt_screen_owns_scroll_copy_click_and_restore(monkeypatch):
     copied: list[str] = []
     clicked: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        "shutil.get_terminal_size", lambda _fallback: os.terminal_size((20, 6)))
+        "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((20, 6)))
     surface = AltScreenSurface(
         write=output.append,
         clipboard=lambda text: copied.append(text) or True,
@@ -71,7 +71,7 @@ def test_alt_screen_owns_scroll_copy_click_and_restore(monkeypatch):
 def test_alt_screen_prompt_renders_fixed_input_and_status(monkeypatch):
     output: list[str] = []
     monkeypatch.setattr(
-        "shutil.get_terminal_size", lambda _fallback: os.terminal_size((30, 8)))
+        "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((30, 8)))
     surface = AltScreenSurface(write=output.append, color=False)
     surface.start()
     try:
@@ -97,7 +97,7 @@ def test_alt_screen_proxies_print_without_recursing(monkeypatch):
     stream = io.StringIO()
     monkeypatch.setattr(sys, "stdout", stream)
     monkeypatch.setattr(
-        "shutil.get_terminal_size", lambda _fallback: os.terminal_size((30, 8)))
+        "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((30, 8)))
     surface = AltScreenSurface(color=False)
     surface.start()
     try:
@@ -113,7 +113,7 @@ def test_alt_screen_proxies_print_without_recursing(monkeypatch):
 def test_alt_screen_keeps_one_bottom_input_and_renders_markdown(monkeypatch):
     output: list[str] = []
     monkeypatch.setattr(
-        "shutil.get_terminal_size", lambda _fallback: os.terminal_size((50, 12)))
+        "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((50, 12)))
     surface = AltScreenSurface(write=output.append, color=False)
     surface.start()
     try:
@@ -143,7 +143,7 @@ def test_alt_screen_keeps_one_bottom_input_and_renders_markdown(monkeypatch):
 def test_thinking_block_expands_and_collapses_in_place(monkeypatch):
     output: list[str] = []
     monkeypatch.setattr(
-        "shutil.get_terminal_size", lambda _fallback: os.terminal_size((60, 14)))
+        "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((60, 14)))
     surface = AltScreenSurface(write=output.append, color=False)
     surface.start()
     surface.set_click_handler(
@@ -181,7 +181,7 @@ def test_thinking_block_expands_and_collapses_in_place(monkeypatch):
 def test_renderer_slash_thinking_toggles_alt_screen_block(monkeypatch):
     output: list[str] = []
     monkeypatch.setattr(
-        "shutil.get_terminal_size", lambda _fallback: os.terminal_size((60, 14)))
+        "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((60, 14)))
     surface = AltScreenSurface(write=output.append, color=False)
     surface.start()
     try:

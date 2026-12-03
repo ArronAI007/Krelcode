@@ -634,12 +634,29 @@ class TerminalLineEditor:
         )
 
 
+def quick_task_status(content: str, *, is_error: bool) -> str:
+    """One-line shell shortcut status: first meaningful output line, bounded."""
+    lines = [
+        " ".join(line.split()) for line in str(content or "").splitlines()
+        if line.strip()
+    ]
+    preview = next(
+        (line for line in lines if not line.startswith("exit_code:")),
+        lines[0] if lines else "无输出",
+    )
+    return (
+        f"shell · {'失败' if is_error else '完成'}"
+        f" · {preview[:100]}"
+    )
+
+
 __all__ = [
     "CYAN",
     "DIM",
     "IDLE_PROMPT",
     "MENU_ROWS",
     "PanelController",
+    "quick_task_status",
     "PromptWriter",
     "RESET",
     "RUNNING_HINT",

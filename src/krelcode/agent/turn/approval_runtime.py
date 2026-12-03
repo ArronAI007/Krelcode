@@ -22,6 +22,9 @@ from ...contracts.tool_execution import ActionRequest, ToolExecutionResult
 from ...contracts.tool_execution import ActionResultStatus, ActionStatus
 from ...core.messages import ToolCall
 from ...core.events import ApprovalResolved
+from ...safety.approval_consumption import (
+    InMemoryApprovalGrantConsumptionStore,
+)
 from ...safety.approval_context import validate_approval_grant
 from .tool_governance import _emit_security_decision, _security_decision
 from .action_plane import emit_action_state
@@ -137,6 +140,18 @@ async def emit_authorized_action(
                 revalidation="passed",
             ))
     return security_decision
+
+
+def approval_consumption_store_for(policy: object) -> object:
+    """Return the host's grant-consumption store.
+
+    Composition configures a durable store on the approval policy; a host with
+    no durable store (SDK embedding, test fixture) still has to enforce single
+    use, so it falls back to the in-process registry instead of refusing every
+    granted action.
+    """
+    store = getattr(policy, "approval_consumption_store", None)
+    return store if store is not None else InMemoryApprovalGrantConsumptionStore()
 
 
 async def reserve_approval_consumption(
@@ -295,6 +310,7 @@ __all__ = [
     "action_final_status",
     "apply_action_approval",
     "emit_authorized_action",
+    "approval_consumption_store_for",
     "reserve_approval_consumption",
     "settle_approval_consumption",
 ]
