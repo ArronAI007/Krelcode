@@ -107,7 +107,7 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 | 提示词内容/顺序 | `agent/prompt/`、`agent/context/` | 不要在 `LoopRunner` 里拼字符串 |
 | 多一步工具调用策略 | `agent/turn/tool_pool.py`、`tool_governance.py` | 不要在 `model_turn` 里过滤 tool_calls |
 | 新增一个内置工具 | `tools/builtin/`（实现）+ `tools/registry.py`（注册）+ `contracts/tool.py`（schema） | 不要在 `agent/turn` 里直接执行工具 |
-| 审批策略 | `safety/policy.py`、`safety/rules.py` | 不要在工具实现里判断要不要审批 |
+| 审批策略 | `safety/policy.py`、`safety/rules.py`（链路见 [approval-chain.md](approval-chain.md)） | 不要在工具实现里判断要不要审批 |
 | 一个新的扩展生命周期点 | `contracts/extensions.py` + `loop_runner._extension` 调用点 | 不要给 `AgentLoop` 加返回值传递链 |
 | 一个新的 UI/观测消费者 | 订阅 `EventBus`（参考 `session/recorder.py`） | 不要在 turn 里回调 UI |
 | 任务排队/并发/恢复 | `runtime/execution/task_runtime*.py` | 不要在 harness 里做重试/排队 |
@@ -132,6 +132,7 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 8. 验收不通过 → 继续下一步，达到 `max_recovery_attempts` 后 `failed`。
 
 恢复手段：`/undo`（检查点）、`--resume`（任务状态）、`doctor`（环境与状态诊断）。
+审批链路的完整顺序与不变量见 [approval-chain.md](approval-chain.md)。
 
 ---
 

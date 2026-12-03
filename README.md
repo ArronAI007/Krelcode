@@ -732,6 +732,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [Agent 团队编排](docs/team-orchestration.md)
 - [兼容层说明](docs/compatibility-facades.md)
 - [一次请求的生命周期](docs/request-lifecycle.md)
+- [审批与授权链路](docs/approval-chain.md)
 - [架构维护手册](docs/architecture-maintenance.md)
 - [AGENTS.md（仓库工作规则）](AGENTS.md)
 
