@@ -1,18 +1,40 @@
-"""Unified manifests and consistency contracts for layered Agent state."""
+"""Physical state-object contracts: manifests, pointers and consistency.
+
+Split out of ``contracts.state_objects``. Derivation from resources lives in
+``state_object_derivation`` so this module stays a pure shape."""
 
 from __future__ import annotations
 
-import hashlib
-import json
-import time
-import uuid
+import hashlib, json, time, uuid
+from .architecture import ResourceRef
+from .catalog import MetadataVisibility, PolicyRef
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
-from typing import Iterable, Mapping, Protocol, Sequence
+from typing import Iterable, Mapping, Sequence
 
-from .architecture import ResourceKind, ResourceRef
-from .catalog import MetadataVisibility, PolicyRef
+__all__ = [
+    "CrossStoreCommitPlan",
+    "DeletionMode",
+    "RebuildCostClass",
+    "SemanticEntityType",
+    "SemanticRelationType",
+    "StateAccessPolicy",
+    "StateConsistencyClass",
+    "StateConsistencyRequirement",
+    "StateObjectKind",
+    "StateObjectManifest",
+    "StateObjectStatus",
+    "StatePointer",
+    "StateScope",
+    "StorageCapabilities",
+    "_default_metadata_visibility",
+    "_digest",
+    "_maximum_sensitivity",
+    "_normalize_policy_refs",
+    "_strictest_visibility",
+    "_strings",
+]
 
 
 class StateObjectKind(str, Enum):
@@ -53,13 +75,11 @@ class StateConsistencyClass(str, Enum):
     EVENTUAL_SEARCH = "eventual_search"
     RELATIONAL = "relational"
 
-
 class RebuildCostClass(str, Enum):
     NONE = "none"
     CHEAP = "cheap"
     MODERATE = "moderate"
     EXPENSIVE = "expensive"
-
 
 class StateObjectStatus(str, Enum):
     DRAFT = "draft"
@@ -82,7 +102,6 @@ class DeletionMode(str, Enum):
     TOMBSTONE = "tombstone"
     LEGAL_HOLD = "legal_hold"
 
-
 class SemanticEntityType(str, Enum):
     REPOSITORY = "repository"
     MODULE = "module"
@@ -96,7 +115,6 @@ class SemanticEntityType(str, Enum):
     OWNERSHIP = "ownership"
     CHANGE = "change"
 
-
 class SemanticRelationType(str, Enum):
     IMPORTS = "imports"
     EXPOSES = "exposes"
@@ -106,7 +124,6 @@ class SemanticRelationType(str, Enum):
     DEPENDS_ON = "depends_on"
     CONTAINS = "contains"
     REFERENCES = "references"
-
 
 @dataclass(frozen=True)
 class StateAccessPolicy:
@@ -149,7 +166,6 @@ class StateAccessPolicy:
             "sensitivity": self.sensitivity,
             "metadata": dict(self.metadata),
         }
-
 
 @dataclass(frozen=True)
 class StateObjectManifest:
@@ -416,7 +432,6 @@ class StateObjectManifest:
             record["manifest_digest"] = self.manifest_digest
         return record
 
-
 @dataclass(frozen=True)
 class StorageCapabilities:
     backend: str
@@ -454,7 +469,6 @@ class StorageCapabilities:
             "consistency_model": self.consistency_model,
             "metadata": dict(self.metadata),
         }
-
 
 @dataclass(frozen=True)
 class StateConsistencyRequirement:
@@ -509,7 +523,6 @@ class StateConsistencyRequirement:
             "recovery_guarantee": self.recovery_guarantee,
             "metadata": dict(self.metadata),
         }
-
 
 @dataclass(frozen=True)
 class StatePointer:
@@ -603,123 +616,6 @@ class StatePointer:
             "metadata": dict(self.metadata),
         }
 
-
-class DerivedIndexStatus(str, Enum):
-    FRESH = "fresh"
-    BUILDING = "building"
-    STALE = "stale"
-    FAILED = "failed"
-
-
-@dataclass(frozen=True)
-class DerivedIndexState:
-    index_id: str
-    source_manifest_digest: str
-    builder_version: str
-    status: DerivedIndexStatus | str = DerivedIndexStatus.STALE
-    active_generation: int = 0
-    previous_generation: int = 0
-    embedding_model_version: str = ""
-    rebuild_error: str = ""
-    updated_at: float = field(default_factory=time.time)
-    metadata: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        for name in (
-            "index_id", "source_manifest_digest", "builder_version",
-            "embedding_model_version", "rebuild_error",
-        ):
-            object.__setattr__(
-                self, name, str(getattr(self, name) or "").strip())
-        if not self.index_id:
-            raise ValueError("DerivedIndexState.index_id 不能为空")
-        object.__setattr__(
-            self, "status", DerivedIndexStatus(self.status))
-        object.__setattr__(
-            self, "active_generation",
-            max(0, int(self.active_generation)))
-        object.__setattr__(
-            self, "previous_generation",
-            max(0, int(self.previous_generation)))
-        object.__setattr__(
-            self, "updated_at", max(0.0, float(self.updated_at)))
-        object.__setattr__(
-            self, "metadata", MappingProxyType(dict(self.metadata)))
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "index_id": self.index_id,
-            "source_manifest_digest": self.source_manifest_digest,
-            "builder_version": self.builder_version,
-            "status": DerivedIndexStatus(self.status).value,
-            "active_generation": self.active_generation,
-            "previous_generation": self.previous_generation,
-            "embedding_model_version": self.embedding_model_version,
-            "rebuild_error": self.rebuild_error,
-            "updated_at": self.updated_at,
-            "metadata": dict(self.metadata),
-        }
-
-
-@dataclass(frozen=True)
-class ObjectReference:
-    reference_id: str
-    source_object_id: str
-    target_object_id: str
-    reference_type: str
-    strong: bool = True
-    created_by_task: str = ""
-    created_at: float = field(default_factory=time.time)
-    metadata: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        for name in (
-            "reference_id", "source_object_id", "target_object_id",
-            "reference_type", "created_by_task",
-        ):
-            object.__setattr__(
-                self, name, str(getattr(self, name) or "").strip())
-        if not self.source_object_id or not self.target_object_id:
-            raise ValueError("ObjectReference 缺少 source/target")
-        object.__setattr__(self, "strong", bool(self.strong))
-        object.__setattr__(
-            self, "created_at", max(0.0, float(self.created_at)))
-        object.__setattr__(
-            self, "metadata", MappingProxyType(dict(self.metadata)))
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "reference_id": self.reference_id,
-            "source_object_id": self.source_object_id,
-            "target_object_id": self.target_object_id,
-            "reference_type": self.reference_type,
-            "strong": self.strong,
-            "created_by_task": self.created_by_task,
-            "created_at": self.created_at,
-            "metadata": dict(self.metadata),
-        }
-
-
-@dataclass(frozen=True)
-class GarbageCollectionResult:
-    candidate_ids: tuple[str, ...] = ()
-    collected_ids: tuple[str, ...] = ()
-    protected_ids: tuple[str, ...] = ()
-    errors: tuple[str, ...] = ()
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "candidate_ids": list(self.candidate_ids),
-            "collected_ids": list(self.collected_ids),
-            "protected_ids": list(self.protected_ids),
-            "errors": list(self.errors),
-        }
-
-
-
-
-
-
 @dataclass(frozen=True)
 class CrossStoreCommitPlan:
     plan_id: str
@@ -786,313 +682,6 @@ class CrossStoreCommitPlan:
             "metadata": dict(self.metadata),
         }
 
-
-@dataclass(frozen=True)
-class CrossStoreCommitResult:
-    plan_id: str
-    committed: bool
-    atomic_components: tuple[str, ...] = ()
-    eventual_components: tuple[str, ...] = ()
-    compensated_components: tuple[str, ...] = ()
-    stale_objects: tuple[str, ...] = ()
-    errors: tuple[str, ...] = ()
-    metadata: Mapping[str, object] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "plan_id": self.plan_id,
-            "committed": self.committed,
-            "atomic_components": list(self.atomic_components),
-            "eventual_components": list(self.eventual_components),
-            "compensated_components": list(self.compensated_components),
-            "stale_objects": list(self.stale_objects),
-            "errors": list(self.errors),
-            "metadata": dict(self.metadata),
-        }
-
-
-@dataclass(frozen=True)
-class StateObjectDeletionPlan:
-    root_object_id: str
-    mode: DeletionMode | str
-    affected_object_ids: tuple[str, ...] = ()
-    blocked_object_ids: tuple[str, ...] = ()
-    purge_object_ids: tuple[str, ...] = ()
-    derived_indexes: tuple[str, ...] = ()
-    reason: str = ""
-    policy_version: str = ""
-    metadata: Mapping[str, object] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "root_object_id": self.root_object_id,
-            "mode": DeletionMode(self.mode).value,
-            "affected_object_ids": list(self.affected_object_ids),
-            "blocked_object_ids": list(self.blocked_object_ids),
-            "purge_object_ids": list(self.purge_object_ids),
-            "derived_indexes": list(self.derived_indexes),
-            "reason": self.reason,
-            "policy_version": self.policy_version,
-            "metadata": dict(self.metadata),
-        }
-
-
-@dataclass(frozen=True)
-class ProjectSemanticEntity:
-    entity_id: str
-    entity_type: SemanticEntityType | str
-    name: str
-    scope: StateScope | str = StateScope.PROJECT
-    tenant_id: str = ""
-    project_id: str = ""
-    source: str = ""
-    version: str = ""
-    digest: str = ""
-    status: str = "active"
-    metadata: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        for name in (
-            "entity_id", "name", "tenant_id", "project_id",
-            "source", "version", "digest", "status",
-        ):
-            object.__setattr__(
-                self, name, str(getattr(self, name) or "").strip())
-        if not self.entity_id or not self.name:
-            raise ValueError("ProjectSemanticEntity 缺少 id/name")
-        object.__setattr__(
-            self, "entity_type", SemanticEntityType(self.entity_type))
-        object.__setattr__(self, "scope", StateScope(self.scope))
-        object.__setattr__(
-            self, "metadata", MappingProxyType(dict(self.metadata)))
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "entity_id": self.entity_id,
-            "entity_type": SemanticEntityType(self.entity_type).value,
-            "name": self.name,
-            "scope": StateScope(self.scope).value,
-            "tenant_id": self.tenant_id,
-            "project_id": self.project_id,
-            "source": self.source,
-            "version": self.version,
-            "digest": self.digest,
-            "status": self.status,
-            "metadata": dict(self.metadata),
-        }
-
-
-@dataclass(frozen=True)
-class ProjectSemanticRelation:
-    relation_id: str
-    relation_type: SemanticRelationType | str
-    source_entity_id: str
-    target_entity_id: str
-    confidence: float = 1.0
-    source: str = ""
-    digest: str = ""
-    metadata: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        for name in (
-            "relation_id", "source_entity_id", "target_entity_id",
-            "source", "digest",
-        ):
-            object.__setattr__(
-                self, name, str(getattr(self, name) or "").strip())
-        if not all((
-            self.relation_id,
-            self.source_entity_id,
-            self.target_entity_id,
-        )):
-            raise ValueError("ProjectSemanticRelation 缺少 id/endpoint")
-        object.__setattr__(
-            self, "relation_type", SemanticRelationType(self.relation_type))
-        object.__setattr__(
-            self,
-            "confidence",
-            min(1.0, max(0.0, float(self.confidence))),
-        )
-        object.__setattr__(
-            self, "metadata", MappingProxyType(dict(self.metadata)))
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "relation_id": self.relation_id,
-            "relation_type": SemanticRelationType(
-                self.relation_type).value,
-            "source_entity_id": self.source_entity_id,
-            "target_entity_id": self.target_entity_id,
-            "confidence": self.confidence,
-            "source": self.source,
-            "digest": self.digest,
-            "metadata": dict(self.metadata),
-        }
-
-
-
-
-
-
-
-
-
-def resource_ref_to_manifest(
-    resource: ResourceRef,
-    *,
-    object_kind: StateObjectKind | str,
-    consistency_class: StateConsistencyClass | str,
-    source: str = "",
-    owner: str = "",
-    retention: str = "",
-) -> StateObjectManifest:
-    return StateObjectManifest(
-        object_id=resource.stable_id,
-        object_kind=object_kind,
-        scope=_resource_scope(resource),
-        tenant_id=resource.tenant_id,
-        principal_id=resource.owner_principal_id,
-        project_id=str(resource.metadata.get("project_id") or ""),
-        session_id=str(resource.metadata.get("session_id") or ""),
-        task_id=resource.task_id,
-        owner=owner,
-        source=source or resource.uri,
-        version=resource.version,
-        generation=resource.generation,
-        digest=resource.digest,
-        retention=retention or resource.retention,
-        consistency_class=consistency_class,
-        physical_backend=resource.storage_backend,
-        resource_ref=resource,
-        metadata=dict(resource.metadata),
-    )
-
-
-def default_state_consistency_requirements(
-) -> Mapping[StateObjectKind, StateConsistencyRequirement]:
-    values = (
-        StateConsistencyRequirement(
-            StateObjectKind.TASK_STATE,
-            StateConsistencyClass.CAS,
-            ("transactional", "object_versioning", "snapshot"),
-            "exactly_one_authoritative_state_pointer",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.EVENT_LOG,
-            StateConsistencyClass.APPEND_ONLY,
-            ("append_only",),
-            "monotonic_event_cursor",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.CHECKPOINT,
-            StateConsistencyClass.CAS,
-            ("object_versioning", "snapshot"),
-            "resume_safe_checkpoint",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.SNAPSHOT,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("snapshot",),
-            "restorable_snapshot",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.WORKSPACE,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("object_versioning", "snapshot"),
-            "workspace_generation_integrity",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.ARTIFACT,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("object_versioning", "atomic_delete"),
-            "content_digest_integrity",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.EVIDENCE,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("object_versioning",),
-            "immutable_evidence_reference",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.MEMORY,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("object_versioning", "full_text_search"),
-            "scoped_memory_revision",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.KNOWLEDGE_DOCUMENT,
-            StateConsistencyClass.EVENTUAL_SEARCH,
-            ("object_versioning", "full_text_search"),
-            "source_version_and_freshness",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.KNOWLEDGE_CHUNK,
-            StateConsistencyClass.EVENTUAL_SEARCH,
-            ("full_text_search",),
-            "rebuildable_derived_index",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.CONTEXT_SUMMARY,
-            StateConsistencyClass.EVENTUAL_SEARCH,
-            ("object_versioning",),
-            "source_covered_compaction",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.REPO_MAP_CACHE,
-            StateConsistencyClass.EVENTUAL_SEARCH,
-            ("object_versioning",),
-            "rebuildable_project_projection",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.EVALUATION_DATA,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("object_versioning",),
-            "protected_evaluation_evidence",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.SEMANTIC_ENTITY,
-            StateConsistencyClass.RELATIONAL,
-            ("graph_relations", "object_versioning"),
-            "graph_identity_integrity",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.SEMANTIC_RELATION,
-            StateConsistencyClass.RELATIONAL,
-            ("graph_relations",),
-            "graph_relation_integrity",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.SKILL,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("object_versioning",),
-            "versioned_capability_asset",
-        ),
-        StateConsistencyRequirement(
-            StateObjectKind.TEMPLATE,
-            StateConsistencyClass.OBJECT_VERSIONED,
-            ("object_versioning",),
-            "immutable_template_version",
-        ),
-    )
-    return MappingProxyType({
-        StateObjectKind(item.object_kind): item for item in values
-    })
-
-
-def _resource_scope(resource: ResourceRef) -> StateScope:
-    if resource.task_id:
-        return StateScope.TASK
-    if resource.metadata.get("session_id"):
-        return StateScope.SESSION
-    if resource.metadata.get("project_id"):
-        return StateScope.PROJECT
-    if resource.owner_principal_id:
-        return StateScope.USER
-    if resource.tenant_id:
-        return StateScope.TENANT
-    return StateScope.GLOBAL
-
-
 def _strings(value: object) -> tuple[str, ...]:
     if isinstance(value, str):
         values: Sequence[object] = (value,)
@@ -1105,7 +694,6 @@ def _strings(value: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(
         text for item in values if (text := str(item).strip())))
 
-
 def _default_metadata_visibility(scope: StateScope) -> MetadataVisibility:
     return {
         StateScope.GLOBAL: MetadataVisibility.PUBLIC,
@@ -1117,7 +705,6 @@ def _default_metadata_visibility(scope: StateScope) -> MetadataVisibility:
         StateScope.TASK: MetadataVisibility.PRIVATE,
     }[scope]
 
-
 def _normalize_policy_refs(
     values: Sequence[PolicyRef],
 ) -> tuple[PolicyRef, ...]:
@@ -1127,7 +714,6 @@ def _normalize_policy_refs(
             raise ValueError("policy_refs 只能包含 PolicyRef")
         output.setdefault((item.policy_id, item.version), item)
     return tuple(output.values())
-
 
 def _strictest_visibility(
     values: Iterable[MetadataVisibility],
@@ -1146,7 +732,6 @@ def _strictest_visibility(
         key=lambda item: order[MetadataVisibility(item)],
     )
 
-
 def _maximum_sensitivity(*values: str) -> str:
     order = {
         "public": 0,
@@ -1157,7 +742,6 @@ def _maximum_sensitivity(*values: str) -> str:
     normalized = tuple(value for value in values if value)
     return max(normalized, key=lambda value: order.get(value, 1))
 
-
 def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(
         value,
@@ -1166,31 +750,3 @@ def _digest(value: object) -> str:
         separators=(",", ":"),
         default=str,
     ).encode("utf-8")).hexdigest()
-
-
-__all__ = [
-    "CrossStoreCommitPlan",
-    "CrossStoreCommitResult",
-    "DerivedIndexState",
-    "DerivedIndexStatus",
-    "DeletionMode",
-    "GarbageCollectionResult",
-    "ObjectReference",
-    "ProjectSemanticEntity",
-    "ProjectSemanticRelation",
-    "RebuildCostClass",
-    "SemanticEntityType",
-    "SemanticRelationType",
-    "StateAccessPolicy",
-    "StateConsistencyClass",
-    "StateConsistencyRequirement",
-    "StateObjectDeletionPlan",
-    "StateObjectKind",
-    "StateObjectManifest",
-    "StateObjectStatus",
-    "StatePointer",
-    "StateScope",
-    "StorageCapabilities",
-    "resource_ref_to_manifest",
-    "default_state_consistency_requirements",
-]

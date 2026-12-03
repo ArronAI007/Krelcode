@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterator, Mapping, cast
 
-from ..contracts.state_objects import StatePointer
+from krelcode.contracts.state_objects import StatePointer
 from ..core.durable_files import atomic_write_text
 
 

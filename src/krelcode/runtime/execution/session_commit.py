@@ -22,10 +22,8 @@ from ...contracts.session_commit import (
     SessionTaskRuntimePort,
     SessionTaskUpdate,
 )
-from ...contracts.state_objects import (
-    CrossStoreCommitPlan,
-    CrossStoreCommitResult,
-)
+from krelcode.contracts.state_objects import CrossStoreCommitPlan
+from krelcode.contracts.state_pointers import CrossStoreCommitResult
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 from ..state_consistency import DurableCrossStoreCommitCoordinator
 

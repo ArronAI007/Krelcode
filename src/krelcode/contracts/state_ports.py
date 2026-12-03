@@ -4,12 +4,8 @@ from __future__ import annotations
 
 from typing import Mapping, Protocol, Sequence
 
-from .state_objects import (
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
-    SemanticRelationType,
-    StorageCapabilities,
-)
+from krelcode.contracts.state_objects import SemanticRelationType, StorageCapabilities
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 
 
 class TransactionalStateStoragePort(Protocol):

@@ -9,13 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Sequence
 
-from ..contracts.state_objects import (
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
-    SemanticEntityType,
-    SemanticRelationType,
-    StateScope,
-)
+from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType, StateScope
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 from .repo_index import IndexFingerprint
 from .symbols import SOURCE_EXTENSIONS
 

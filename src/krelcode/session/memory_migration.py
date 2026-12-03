@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
-from ..contracts.state_objects import StateObjectStatus
+from krelcode.contracts.state_objects import StateObjectStatus
 from .memory_base import MemoryStoreBase
 from .memory_models import (
     MEMORY_SCOPE_ORDER,

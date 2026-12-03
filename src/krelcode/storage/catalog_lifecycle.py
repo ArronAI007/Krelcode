@@ -15,7 +15,7 @@ from ..contracts.catalog_lifecycle import (
     ensure_lifecycle_action_compatible,
     planning_timestamp,
 )
-from ..contracts.state_objects import (
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateObjectKind,
     StateObjectManifest,

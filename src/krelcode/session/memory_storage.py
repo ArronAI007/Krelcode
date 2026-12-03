@@ -16,7 +16,7 @@ from typing import ContextManager, Iterable, List, Mapping, Optional
 
 from ..core.redact import MASK, SecretRedactor
 from ..core.file_lock import InterProcessFileLock
-from ..contracts.state_objects import StateObjectStatus
+from krelcode.contracts.state_objects import StateObjectStatus
 from .memory_record_codec import MemoryStoreRecordMixin
 from .memory_metadata_index import LocalMemoryMetadataIndex
 from .memory_retrieval import (

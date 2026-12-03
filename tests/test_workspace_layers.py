@@ -14,7 +14,7 @@ from krelcode.contracts.environment import (
     EnvironmentIsolation,
     EnvironmentKind,
 )
-from krelcode.contracts.state_objects import ObjectReference
+from krelcode.contracts.state_pointers import ObjectReference
 from krelcode.contracts.workspace import WorkspaceArea
 from krelcode.contracts.workspace_layers import WorkspaceBackendCapabilities
 from krelcode.contracts.workspace_layers import (

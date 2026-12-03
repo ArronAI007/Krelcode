@@ -5,11 +5,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from ..contracts.catalog import CatalogQuery, MetadataVisibility
-from ..contracts.state_objects import (
-    StateObjectKind,
-    StateObjectManifest,
-    StateObjectStatus,
-)
+from krelcode.contracts.state_objects import StateObjectKind, StateObjectManifest, StateObjectStatus
 
 
 def query_catalog(

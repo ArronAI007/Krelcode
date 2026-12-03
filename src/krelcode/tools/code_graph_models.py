@@ -6,11 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
-from ..contracts.state_objects import (
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
-    StateScope,
-)
+from krelcode.contracts.state_objects import StateScope
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 from ..contracts.derived_view import (
     DerivedViewKind,
     DerivedViewStatus,

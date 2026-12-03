@@ -20,7 +20,7 @@ from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.task_lifecycle import TaskEventCursor
 from krelcode.contracts.side_effects import SideEffectStatus
-from krelcode.contracts.state_objects import ObjectReference
+from krelcode.contracts.state_pointers import ObjectReference
 from krelcode.contracts.waiting import WaitRecord
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.runtime import AgentRuntime

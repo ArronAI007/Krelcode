@@ -6,7 +6,7 @@ import json
 from typing import Mapping
 
 from ..contracts.asset import AssetEnvelope
-from ..contracts.state_objects import StateObjectStatus
+from krelcode.contracts.state_objects import StateObjectStatus
 from ..core.redact import SecretRedactor
 from .memory_base import MemoryStoreBase
 from .memory_models import (

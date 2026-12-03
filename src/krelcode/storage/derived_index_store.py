@@ -10,9 +10,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ..contracts.catalog import MetadataVisibility, PolicyRef
-from ..contracts.state_objects import (
-    DerivedIndexState,
-    DerivedIndexStatus,
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateConsistencyClass,
     StateObjectKind,
@@ -20,6 +18,7 @@ from ..contracts.state_objects import (
     StateObjectStatus,
     StateScope,
 )
+from krelcode.contracts.state_pointers import DerivedIndexState, DerivedIndexStatus
 from ..core.durable_files import atomic_write_text
 
 

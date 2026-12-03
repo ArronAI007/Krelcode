@@ -20,7 +20,8 @@ from ..contracts.derived_view import (
     evaluate_derived_read,
     evidence_freshness_envelope,
 )
-from ..contracts.state_objects import ProjectSemanticEntity, SemanticEntityType
+from krelcode.contracts.state_objects import SemanticEntityType
+from krelcode.contracts.state_semantics import ProjectSemanticEntity
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from .code_graph import (
     CodeGraphIndex,

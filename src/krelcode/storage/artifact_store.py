@@ -22,7 +22,7 @@ from krelcode.contracts.artifact import (
     ArtifactStatus,
     ArtifactStorePort,
 )
-from krelcode.contracts.state_objects import GarbageCollectionResult
+from krelcode.contracts.state_pointers import GarbageCollectionResult
 from krelcode.contracts.storage_scope import StorageAccessScope, StorageScopeError
 from krelcode.contracts.storage_lifecycle import StorageRetentionClass
 from krelcode.contracts.storage_lifecycle import (

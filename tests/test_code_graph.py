@@ -8,11 +8,8 @@ from pathlib import Path
 from typing import Mapping, cast
 
 from krelcode.contracts.json import JsonObject
-from krelcode.contracts.state_objects import (
-    ProjectSemanticRelation,
-    SemanticEntityType,
-    SemanticRelationType,
-)
+from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType
+from krelcode.contracts.state_semantics import ProjectSemanticRelation
 from krelcode.contracts.tool import ToolContext
 from krelcode.tools.code_graph import (
     CodeGraphIndex,

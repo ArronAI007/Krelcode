@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..contracts.state_objects import StateObjectStatus
+from krelcode.contracts.state_objects import StateObjectStatus
 
 
 def lifecycle_penalty(review_state: object, lifecycle_status: object) -> float:

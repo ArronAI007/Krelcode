@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Mapping
 from ...contracts.architecture import ResourceKind, ResourceRef
-from ...contracts.state_objects import ObjectReference
+from krelcode.contracts.state_pointers import ObjectReference
 from ...contracts.checkpoint import CheckpointTrigger
 from ...contracts.environment import EnvironmentSnapshotRef
 from ...contracts.environment_runtime import EnvironmentLease

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
 
-from .state_objects import (
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateObjectKind,
     StateObjectManifest,

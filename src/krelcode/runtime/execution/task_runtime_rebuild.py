@@ -347,7 +347,7 @@ class TaskRebuildMixin:
                     self.object_reference_registry, "add", None)
                 if callable(add_reference):
                     try:
-                        from krelcode.contracts.state_objects import ObjectReference
+                        from krelcode.contracts.state_pointers import ObjectReference
                         add_reference(ObjectReference(
                             reference_id="",
                             source_object_id=state.task_id,

@@ -19,8 +19,6 @@ from krelcode.contracts.knowledge import (
 from krelcode.contracts.state_objects import (
     CrossStoreCommitPlan,
     DeletionMode,
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
     SemanticEntityType,
     SemanticRelationType,
     StateConsistencyClass,
@@ -29,9 +27,9 @@ from krelcode.contracts.state_objects import (
     StatePointer,
     StateScope,
     StorageCapabilities,
-    ObjectReference,
-    DerivedIndexStatus,
 )
+from krelcode.contracts.state_pointers import DerivedIndexStatus, ObjectReference
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 from krelcode.knowledge.adapters import (
     LocalDeterministicVectorIndex,
     LocalHybridSearchAdapter,

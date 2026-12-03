@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from ..contracts.state_objects import GarbageCollectionResult, ObjectReference
+from krelcode.contracts.state_pointers import GarbageCollectionResult, ObjectReference
 from ..core.durable_files import atomic_write_text
 
 

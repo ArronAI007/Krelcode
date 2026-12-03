@@ -8,10 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence, TypeVar, cast
 
-from ..contracts.state_objects import (
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
-)
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 
 _SnapshotT = TypeVar("_SnapshotT")
 

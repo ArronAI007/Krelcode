@@ -56,7 +56,35 @@ from .state import (
     component_digest,
 )
 from .semantic_events import EventVisibility, SemanticCategory
-from .state_objects import CrossStoreCommitPlan, CrossStoreCommitResult, DerivedIndexState, DerivedIndexStatus, DeletionMode, GarbageCollectionResult, ObjectReference, ProjectSemanticEntity, ProjectSemanticRelation, RebuildCostClass, SemanticEntityType, SemanticRelationType, StateAccessPolicy, StateConsistencyClass, StateConsistencyRequirement, StateObjectDeletionPlan, StateObjectKind, StateObjectManifest, StateObjectStatus, StatePointer, StateScope, StorageCapabilities, resource_ref_to_manifest, default_state_consistency_requirements
+from krelcode.contracts.state_object_derivation import (
+    default_state_consistency_requirements,
+    resource_ref_to_manifest,
+)
+from krelcode.contracts.state_objects import (
+    CrossStoreCommitPlan,
+    DeletionMode,
+    RebuildCostClass,
+    SemanticEntityType,
+    SemanticRelationType,
+    StateAccessPolicy,
+    StateConsistencyClass,
+    StateConsistencyRequirement,
+    StateObjectKind,
+    StateObjectManifest,
+    StateObjectStatus,
+    StatePointer,
+    StateScope,
+    StorageCapabilities,
+)
+from krelcode.contracts.state_pointers import (
+    CrossStoreCommitResult,
+    DerivedIndexState,
+    DerivedIndexStatus,
+    GarbageCollectionResult,
+    ObjectReference,
+    StateObjectDeletionPlan,
+)
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 from krelcode.contracts.state_ports import DistributedObjectStoragePort, GraphStorePort, HybridSearchPort, TransactionalStateStoragePort, VectorIndexPort
 from .storage import StoragePorts
 from .workspace import (

@@ -18,7 +18,7 @@ from typing import Iterable, Optional, Sequence, cast
 from ..core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryCandidateObserved
-from ..contracts.state_objects import DeletionMode
+from krelcode.contracts.state_objects import DeletionMode
 from .memory import MemoryStore
 from .memory_models import (
     MemoryEntry,

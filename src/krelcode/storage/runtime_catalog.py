@@ -14,7 +14,7 @@ from ..contracts.attribution import stable_project_id
 from ..contracts.derived_view import DerivedViewKind, DerivedViewWatermark
 from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from krelcode.contracts.runtime_state import RuntimeTaskState
-from ..contracts.state_objects import (
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateConsistencyClass,
     StateObjectKind,

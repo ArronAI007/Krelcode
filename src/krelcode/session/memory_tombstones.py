@@ -13,7 +13,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Iterator, Mapping, Sequence
 
-from ..contracts.state_objects import DeletionMode
+from krelcode.contracts.state_objects import DeletionMode
 from .memory_models import MemoryEntry, MemoryScope, coerce_memory_scope
 from .memory_utils import memory_digest
 

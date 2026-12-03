@@ -66,7 +66,7 @@ from krelcode.contracts.tool_invocation import (
     ModelToolDispatch,
     ToolInvocationStatus,
 )
-from krelcode.contracts.state_objects import CrossStoreCommitResult
+from krelcode.contracts.state_pointers import CrossStoreCommitResult
 from krelcode.contracts.task_lifecycle import EventLogIntegrityResult, TaskCancelMode, TaskEventCompactionResult, TaskEventRetentionPolicy
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskEventCursor
 from krelcode.contracts.task_attachment import TaskAttachment

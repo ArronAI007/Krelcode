@@ -13,7 +13,7 @@ from ..contracts.ontology import (
     OntologySchemaState,
     OntologySchemaStatus,
 )
-from ..contracts.state_objects import SemanticEntityType, SemanticRelationType
+from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType
 from ..core.durable_files import atomic_write_text
 
 

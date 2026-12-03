@@ -126,7 +126,7 @@ from ...storage.durable_execution_metrics_store import (
     LocalDurableExecutionMetricsStore,
 )
 from ...storage.project_semantics import LocalProjectSemanticGraph
-from ...contracts.state_objects import StorageCapabilities
+from krelcode.contracts.state_objects import StorageCapabilities
 from ...session.memory_models import memory_storage_capabilities
 from ...session.memory_models import memory_entry_state_object, MAX_ENTRIES
 from ...contracts.knowledge import (

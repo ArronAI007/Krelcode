@@ -18,13 +18,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from ..contracts.state_objects import (
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
-    SemanticEntityType,
-    SemanticRelationType,
-    StateScope,
-)
+from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType, StateScope
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 from ..contracts.ontology import OntologySchemaStatus
 from ..contracts.derived_view import DerivedViewStatus, DerivedViewWatermark
 from ..core.durable_files import atomic_write_text

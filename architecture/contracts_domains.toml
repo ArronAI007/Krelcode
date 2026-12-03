@@ -259,8 +259,11 @@ state = [
   "external_state",
   "session_commit",
   "state",
+  "state_object_derivation",
   "state_objects",
+  "state_pointers",
   "state_ports",
+  "state_semantics",
   "workflow_checkpoint",
   "workflow_execution",
 ]

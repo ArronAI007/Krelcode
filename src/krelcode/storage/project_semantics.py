@@ -9,9 +9,7 @@ from collections import deque
 from pathlib import Path
 from typing import Mapping
 
-from ..contracts.state_objects import (
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
     SemanticRelationType,
     StateConsistencyClass,
@@ -19,6 +17,7 @@ from ..contracts.state_objects import (
     StateObjectManifest,
     StateScope,
 )
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 from ..contracts.catalog import MetadataVisibility, PolicyRef
 
 

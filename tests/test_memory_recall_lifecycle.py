@@ -51,12 +51,8 @@ from krelcode.session.memory_retrieval import (
     ProjectSemanticGraphMemoryAdapter,
     score_memory_entry,
 )
-from krelcode.contracts.state_objects import (
-    ProjectSemanticEntity,
-    ProjectSemanticRelation,
-    SemanticEntityType,
-    SemanticRelationType,
-)
+from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType
+from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSemanticRelation
 from krelcode.storage.project_semantics import LocalProjectSemanticGraph
 
 

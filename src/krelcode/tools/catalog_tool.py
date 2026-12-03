@@ -6,7 +6,7 @@ from typing import Any, Dict, Mapping
 
 from ..contracts.catalog import CatalogQuery
 from ..contracts.json import ensure_json_object
-from ..contracts.state_objects import StateObjectManifest
+from krelcode.contracts.state_objects import StateObjectManifest
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from .prompt import ToolPromptExample
 

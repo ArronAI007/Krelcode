@@ -13,7 +13,7 @@ from typing import Mapping
 
 from ...contracts.catalog import MetadataVisibility, PolicyRef
 from ...contracts.storage_scope import StorageAccessScope, StorageScopeError
-from ...contracts.state_objects import (
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateConsistencyClass,
     StateObjectKind,

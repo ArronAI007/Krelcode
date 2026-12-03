@@ -10,18 +10,18 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Mapping, cast
 
-from ..contracts.state_objects import (
+from krelcode.contracts.state_object_derivation import default_state_consistency_requirements
+from krelcode.contracts.state_objects import (
     DeletionMode,
     RebuildCostClass,
-    StateObjectDeletionPlan,
+    StateAccessPolicy,
     StateObjectKind,
     StateObjectManifest,
-    StateAccessPolicy,
     StateObjectStatus,
     StateScope,
     StorageCapabilities,
-    default_state_consistency_requirements,
 )
+from krelcode.contracts.state_pointers import StateObjectDeletionPlan
 from ..contracts.architecture import ResourceRef
 from ..contracts.catalog import (
     CatalogInvalidationReport,

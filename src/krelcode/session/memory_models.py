@@ -18,10 +18,10 @@ from ..contracts.asset import (
     AssetScope,
     AssetSensitivity,
 )
-from ..contracts.state_objects import (
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
-    StateConsistencyClass,
     StateAccessPolicy,
+    StateConsistencyClass,
     StateObjectKind,
     StateObjectManifest,
     StateObjectStatus,

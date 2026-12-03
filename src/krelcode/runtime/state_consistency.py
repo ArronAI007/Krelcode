@@ -10,10 +10,8 @@ from ..contracts.durable_commit import (
     DurableCommitStorePort,
     new_transaction_id,
 )
-from ..contracts.state_objects import (
-    CrossStoreCommitPlan,
-    CrossStoreCommitResult,
-)
+from krelcode.contracts.state_objects import CrossStoreCommitPlan
+from krelcode.contracts.state_pointers import CrossStoreCommitResult
 
 
 class CrossStoreCommitFailed(RuntimeError):

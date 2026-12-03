@@ -12,11 +12,8 @@ from ..contracts.ontology import (
     OntologyRuleResult,
     OntologyRuleStatus,
 )
-from ..contracts.state_objects import (
-    ProjectSemanticEntity,
-    SemanticEntityType,
-    SemanticRelationType,
-)
+from krelcode.contracts.state_objects import SemanticEntityType, SemanticRelationType
+from krelcode.contracts.state_semantics import ProjectSemanticEntity
 from .code_graph import CodeGraphSnapshot, ImpactRecord
 
 

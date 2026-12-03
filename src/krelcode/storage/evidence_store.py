@@ -13,7 +13,7 @@ from ..contracts.artifact import (
 )
 from ..contracts.storage_scope import StorageAccessScope
 from ..contracts.storage_lifecycle import StorageRetentionClass
-from ..contracts.state_objects import StateObjectKind
+from krelcode.contracts.state_objects import StateObjectKind
 from .artifact_store import LocalArtifactStore
 from .runtime_catalog import artifact_manifest
 

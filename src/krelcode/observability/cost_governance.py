@@ -16,7 +16,7 @@ from ..contracts.cost_governance import (
     CostLedgerEntry,
     CostRollupReport,
 )
-from ..contracts.state_objects import StateObjectManifest
+from krelcode.contracts.state_objects import StateObjectManifest
 from ..contracts.storage_lifecycle import StorageLifecycleEvent
 from ..core.durable_files import fsync_directory
 

@@ -15,7 +15,7 @@ from ..contracts.asset import (
     AssetRetention,
     AssetStatus,
 )
-from ..contracts.state_objects import DeletionMode, StateObjectStatus
+from krelcode.contracts.state_objects import DeletionMode, StateObjectStatus
 from ..governance.asset_registry import AssetDependencyGraph
 from .memory_base import MemoryStoreBase
 from .memory_models import (

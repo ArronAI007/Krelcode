@@ -20,7 +20,7 @@ from .derived_view import (
 )
 from .ontology import CodeEntityAnchor
 from .catalog import MetadataVisibility, PolicyRef
-from .state_objects import (
+from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateAccessPolicy,
     StateConsistencyClass,
