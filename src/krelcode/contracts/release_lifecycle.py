@@ -10,7 +10,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
-from .evaluation_control import RolloutStage
+from krelcode.contracts.evaluation_release import RolloutStage
 from .release_components import (
     ReleaseComponent,
     ReleaseComponentRequirement,

@@ -27,11 +27,8 @@ from krelcode.contracts.evaluation_bundle import (
     ProtectedEvaluationAsset,
     ProtectedEvaluationBundle,
 )
-from krelcode.contracts.evaluation_control import (
-    EvaluationLayer,
-    ScoreRecord,
-    ScorerDefinition,
-)
+from krelcode.contracts.evaluation_control import EvaluationLayer, ScorerDefinition
+from krelcode.contracts.evaluation_scores import ScoreRecord
 from krelcode.contracts.rollout import FailureAttribution, RolloutStatus
 from krelcode.llm.providers.mock import MockProvider
 

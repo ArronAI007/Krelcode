@@ -4,11 +4,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from ..contracts.evaluation_control import (
-    ResolvedTruth,
-    TruthClaim,
-    TruthSource,
-)
+from krelcode.contracts.evaluation_release import ResolvedTruth, TruthClaim, TruthSource
 from ..contracts.outcome import BusinessOutcome, OutcomeStatus
 
 

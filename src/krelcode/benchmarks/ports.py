@@ -21,10 +21,8 @@ from ..contracts.evaluation import (
     TraceReplayPort,
     VersionManifestPort,
 )
-from ..contracts.evaluation_control import (
-    EvaluationRunManifest,
-    RegressionSet,
-)
+from krelcode.contracts.evaluation_control import EvaluationRunManifest
+from krelcode.contracts.evaluation_regression import RegressionSet
 from ..contracts.governance import GovernanceDecision
 from ..contracts.outcome import OutcomeEvaluationReport
 from .release_policy import ReleasePolicy

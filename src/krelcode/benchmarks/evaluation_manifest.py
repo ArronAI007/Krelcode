@@ -8,7 +8,7 @@ import platform
 import sys
 from typing import Mapping
 
-from ..contracts.evaluation_control import EvaluationRunManifest
+from krelcode.contracts.evaluation_control import EvaluationRunManifest
 
 
 def build_evaluation_manifest(

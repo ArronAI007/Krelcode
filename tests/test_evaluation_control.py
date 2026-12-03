@@ -42,19 +42,23 @@ from krelcode.contracts.evaluation import BehaviorFixture
 from krelcode.contracts.evaluation_control import (
     EvaluationLayer,
     EvaluationRunManifest,
+    ScorerDefinition,
+)
+from krelcode.contracts.evaluation_regression import (
     HarnessPatch,
     PatchType,
     RegressionCase,
     RegressionCategory,
     RegressionSet,
+)
+from krelcode.contracts.evaluation_release import (
     ReleaseStatus,
     RolloutPlan,
     RolloutStage,
-    ScoreRecord,
-    ScorerDefinition,
     TruthClaim,
     TruthSource,
 )
+from krelcode.contracts.evaluation_scores import ScoreRecord
 from krelcode.contracts.outcome import OutcomeEvaluationReport
 
 

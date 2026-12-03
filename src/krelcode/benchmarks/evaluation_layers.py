@@ -10,8 +10,8 @@ from ..contracts.change_admission import (
     EvaluationCheck,
     EvaluationReport,
 )
-from ..contracts.evaluation_control import (
-    EvaluationLayer,
+from krelcode.contracts.evaluation_control import EvaluationLayer
+from krelcode.contracts.evaluation_scores import (
     LayeredEvaluationReport,
     OutcomeScore,
     ScoreRecord,

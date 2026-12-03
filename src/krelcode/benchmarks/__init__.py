@@ -262,7 +262,7 @@ def __getattr__(name: str) -> Any:
 
         return getattr(release_policy, name)
     if name == "EvaluationRunManifest":
-        from ..contracts.evaluation_control import EvaluationRunManifest
+        from krelcode.contracts.evaluation_control import EvaluationRunManifest
 
         return EvaluationRunManifest
     if name in {

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from ..contracts.evaluation import BehaviorFixture
-from ..contracts.evaluation_control import (
+from krelcode.contracts.evaluation_regression import (
     FailureCluster,
     RegressionCase,
     RegressionCategory,

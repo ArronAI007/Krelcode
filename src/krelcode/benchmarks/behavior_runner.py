@@ -21,7 +21,7 @@ from .. import __version__
 from ..agent.prompts import PromptProfileResolution, resolve_prompt_profile
 from ..core.errors import ConfigError, LLMError, LLMHTTPError
 from ..core.redact import SecretRedactor
-from ..contracts.evaluation_control import EvaluationRunManifest
+from krelcode.contracts.evaluation_control import EvaluationRunManifest
 from ..contracts.environment import EnvironmentSnapshotRef
 from ..contracts.environment_models import EnvironmentContract
 from ..contracts.environment_runtime import EnvironmentLoadProfile

@@ -6,11 +6,7 @@ from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 from ..contracts.application import RiskLevel
-from ..contracts.evaluation_control import (
-    FailureCluster,
-    HarnessPatch,
-    PatchType,
-)
+from krelcode.contracts.evaluation_regression import FailureCluster, HarnessPatch, PatchType
 from ..contracts.change_admission import EvaluationReport
 from .tuning import FailureCause, PromptTuningReport
 

@@ -9,11 +9,8 @@ import marshal
 from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable, Mapping
 
-from ..contracts.evaluation_control import (
-    EvaluationLayer,
-    ScoreRecord,
-    ScorerDefinition,
-)
+from krelcode.contracts.evaluation_control import EvaluationLayer, ScorerDefinition
+from krelcode.contracts.evaluation_scores import ScoreRecord
 
 
 @dataclass(frozen=True)

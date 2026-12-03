@@ -27,7 +27,6 @@ max_unlisted_lines = 800
 "agent/turn/loop.py" = 803
 "agent/turn/runtime.py" = 1446
 "subagent/manager.py" = 824
-"contracts/evaluation_control.py" = 854
 "enterprise/auth.py" = 846
 "llm/base.py" = 891
 "safety/sandbox_audit.py" = 899

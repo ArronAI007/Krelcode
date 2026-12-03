@@ -13,12 +13,8 @@ from ..contracts.change_admission import (
     AdmissionStatus,
     ChangeCandidate,
 )
-from ..contracts.evaluation_control import (
-    EvaluationRunManifest,
-    ReleaseRecommendation,
-    ReleaseStatus,
-    RolloutStage,
-)
+from krelcode.contracts.evaluation_control import EvaluationRunManifest
+from krelcode.contracts.evaluation_release import ReleaseRecommendation, ReleaseStatus, RolloutStage
 from ..contracts.release_components import (
     ReleaseComponent,
     ReleaseComponentRequirement,

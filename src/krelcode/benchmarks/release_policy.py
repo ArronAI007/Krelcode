@@ -7,9 +7,9 @@ from typing import Mapping, Sequence
 
 from ..contracts.application import RiskLevel
 from ..contracts.change_admission import AdmissionDecision
-from ..contracts.evaluation_control import (
-    EvaluationRunManifest,
-    RegressionSet,
+from krelcode.contracts.evaluation_control import EvaluationRunManifest
+from krelcode.contracts.evaluation_regression import RegressionSet
+from krelcode.contracts.evaluation_release import (
     ReleaseRecommendation,
     ReleaseStatus,
     RolloutPlan,

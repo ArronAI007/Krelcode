@@ -15,8 +15,8 @@ from krelcode.contracts.change_admission import (
     ChangeCandidate,
     ChangeType,
 )
-from krelcode.contracts.evaluation_control import (
-    EvaluationRunManifest,
+from krelcode.contracts.evaluation_control import EvaluationRunManifest
+from krelcode.contracts.evaluation_release import (
     ReleaseRecommendation,
     ReleaseStatus,
     RolloutPlan,

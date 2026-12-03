@@ -7,12 +7,9 @@ from typing import Sequence
 from ..contracts.application import RiskLevel
 from ..contracts.change_admission import AdmissionDecision
 from ..contracts.evaluation import BehaviorFixture
-from ..contracts.evaluation_control import (
-    EvaluationImprovementPlan,
-    EvaluationRunManifest,
-    ReleaseRecommendation,
-    RegressionSet,
-)
+from krelcode.contracts.evaluation_control import EvaluationRunManifest
+from krelcode.contracts.evaluation_regression import EvaluationImprovementPlan, RegressionSet
+from krelcode.contracts.evaluation_release import ReleaseRecommendation
 from ..contracts.outcome import OutcomeEvaluationReport
 from .failure_clusters import FailureClusterer, HarnessPatchPlanner
 from .regression_corpus import RegressionCorpusBuilder

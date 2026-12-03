@@ -23,7 +23,7 @@ from krelcode.contracts.change_admission import (
     RollbackManifest,
 )
 from krelcode.contracts.evaluation import BehaviorFixture
-from krelcode.contracts.evaluation_control import (
+from krelcode.contracts.evaluation_regression import (
     RegressionCase,
     RegressionCategory,
     RegressionSet,
