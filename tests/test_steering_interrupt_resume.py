@@ -15,11 +15,8 @@ from krelcode.agent.turn.runtime_adapter import AgentLoopTurnAdapter
 from krelcode.agent.turn.loop import AgentLoop
 from krelcode.agent.turn.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
-from krelcode.contracts.directives import (
-    DirectiveKind,
-    DirectivePriority,
-    directive_from_text,
-)
+from krelcode.contracts.directives import DirectiveKind, DirectivePriority
+from krelcode.contracts.directives_derivation import directive_from_text
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
     EnvironmentInstance,

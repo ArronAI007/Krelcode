@@ -58,6 +58,7 @@ modules = [
   "dependency_policy",
   "derived_view",
   "directives",
+  "directives_derivation",
   "durable_commit",
   "durable_execution",
   "egress",
@@ -120,6 +121,7 @@ agent = [
   "application",
   "attribution",
   "directives",
+  "directives_derivation",
   "identity",
   "plan",
   "plan_control",
@@ -332,4 +334,32 @@ workspace = [
   "workspace_ports",
   "workspace_runtime",
   "workspace_storage",
+]
+
+[derivation_exceptions]
+# "派生逻辑不许住在 DTO 模块" 的历史遗留，只减不增。
+#
+# 这些函数返回的正是同模块定义的 DTO，即"造形状"而非"形状"。它们在 contracts
+# 变成第二内核的过程中长出来，逐个迁往 *_derivation.py / *_state_objects.py。
+# tests/test_contracts_domains.py 会拒绝新增条目，也要求迁移完的条目立刻删除。
+functions = [
+  "a2ui.a2ui_component",
+  "agui.agui_event",
+  "catalog_lifecycle.default_catalog_lifecycle_policy",
+  "checkpoint.decide_incremental_checkpoint",
+  "communication.negotiate_communication_contract",
+  "cost_quality.cost_quality_metrics_from_knowledge_ab",
+  "cost_quality.evaluate_cost_quality_acceptance",
+  "derived_view.evaluate_derived_read",
+  "derived_view.evidence_freshness_envelope",
+  "environment.evaluate_environment_contract",
+  "gateway_diagnostics.gateway_stage_durations",
+  "release_components.evaluate_release_compatibility",
+  "release_components.release_components_from_manifest",
+  "release_lifecycle.evaluate_canary_control",
+  "release_lifecycle.transition_release_batch",
+  "remote_task.project_remote_runtime_status",
+  "side_effects.advance_side_effect_commit_phase",
+  "side_effects.evaluate_side_effect_replay",
+  "task_lifecycle.classify_task_error",
 ]

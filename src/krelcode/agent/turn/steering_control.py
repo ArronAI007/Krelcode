@@ -12,8 +12,8 @@ from ...contracts.directives import (
     InterruptRequest,
     InterruptScope,
     TaskDirective,
-    directive_from_text,
 )
+from ...contracts.directives_derivation import directive_from_text
 from ...core.events import DirectiveApplied, InterruptAcknowledged, InterruptRequested
 from krelcode.core.events import AgentEvent
 from ...core.messages import ImageRef, SteeringInput

@@ -180,8 +180,8 @@ from .directives import (
     InterruptRequest,
     InterruptScope,
     TaskDirective,
-    directive_from_text,
 )
+from .directives_derivation import directive_from_text
 from .degradation import DegradationDecision
 from .environment import (
     CleanupMode,

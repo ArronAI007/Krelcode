@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import re
 import tomllib
 
 PROJECT_ROOT = pathlib.Path(__file__).parent.parent
@@ -107,3 +108,70 @@ def test_aggregation_modules_only_reexport() -> None:
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 offenders.append(f"{name}.py:{node.name}")
     assert not offenders, f"聚合面不允许定义代码: {offenders}"
+
+
+# -- 派生与形状分离 ---------------------------------------------------------------------------
+#
+# contracts 里最贵的错误不是文件太长，而是"造形状的函数"住在"形状"里：读者以为在
+# 看字段定义，实际在读业务推导；改动时也分不清是改契约还是改策略。
+#
+# 规则：一个模块如果定义了 3 个以上 dataclass（即它是 DTO 模块），它的顶层公开函数
+# 就不许返回这些 DTO。序列化/反序列化（from_/to_/as_）是形状自身的职责，放行。
+# 派生逻辑请放在 `*_derivation.py` / `*_state_objects.py` 这类模块里。
+
+_DTO_MIN_COUNT = 3
+_SERIALIZATION_PREFIXES = ("from_", "to_", "as_")
+
+
+def _is_dataclass(node: ast.ClassDef) -> bool:
+    """``@dataclass`` may be a bare name or a call (``@dataclass(frozen=True)``)."""
+    for decorator in node.decorator_list:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if isinstance(target, ast.Name) and target.id == "dataclass":
+            return True
+        if isinstance(target, ast.Attribute) and target.attr == "dataclass":
+            return True
+    return False
+
+
+def _dto_modules() -> dict[str, set[str]]:
+    modules: dict[str, set[str]] = {}
+    for path in sorted(CONTRACTS_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        dtos = {node.name for node in tree.body
+                if isinstance(node, ast.ClassDef) and _is_dataclass(node)}
+        if len(dtos) >= _DTO_MIN_COUNT:
+            modules[path.stem] = dtos
+    return modules
+
+
+def derivation_violations() -> set[str]:
+    """DTO modules that still build their own shapes (``module.function``)."""
+    offenders: set[str] = set()
+    for stem, dtos in _dto_modules().items():
+        tree = ast.parse((CONTRACTS_DIR / f"{stem}.py").read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if node.name.startswith("_") or node.name.startswith(
+                    _SERIALIZATION_PREFIXES):
+                continue
+            returns = ast.unparse(node.returns) if node.returns else ""
+            if any(re.search(rf"\b{dto}\b", returns) for dto in dtos):
+                offenders.add(f"{stem}.{node.name}")
+    return offenders
+
+
+def test_derivation_functions_do_not_live_in_dto_modules() -> None:
+    """派生逻辑不许住在 DTO 模块里；历史遗留登记在 [derivation_exceptions]，只减不增。"""
+    exceptions = set(
+        _manifest().get("derivation_exceptions", {}).get("functions", ()))
+    actual = derivation_violations()
+
+    assert actual <= exceptions or exceptions == actual, (
+        "新增的派生函数落在了 DTO 模块里（请移到 *_derivation.py / "
+        f"*_state_objects.py）：\n  " + "\n  ".join(sorted(actual - exceptions)))
+    stale = sorted(exceptions - actual)
+    assert not stale, (
+        "以下条目已不再违反规则，请从 [derivation_exceptions] 删除："
+        f"{stale}")
