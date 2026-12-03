@@ -156,6 +156,21 @@ async function loadSLO() {
   }
 }
 
+// provider 与 model 任一缺失都不应渲染成 "/model" 或空串。
+function providerModelLabel(provider, model) {
+  const name = [provider, model].filter(Boolean).join("/");
+  return name || "—";
+}
+
+// 控制台头部只留最后两段路径，完整路径放 title 提示，避免挤掉 provider/model。
+function formatCwd(cwd, keep = 2) {
+  const text = String(cwd || "").replace(/[\\/]+$/, "");
+  if (!text) return "";
+  const parts = text.split(/[\\/]/).filter(Boolean);
+  if (parts.length <= keep) return text;
+  return `…/${parts.slice(-keep).join("/")}`;
+}
+
 function renderRuns() {
   const root = $("run-list");
   root.replaceChildren();
@@ -167,9 +182,13 @@ function renderRuns() {
     const button = make("button", "run-item");
     if (run.run_id === state.currentRunId) button.classList.add("active");
     button.type = "button";
-    button.title = run.run_id;
+    button.title = [
+      run.run_id,
+      run.workspace_root || "",
+      run.permission_mode ? `permission ${run.permission_mode}` : "",
+    ].filter(Boolean).join("\n");
     button.append(
-      make("span", "run-model", `${run.provider || "provider"} · ${run.model || "model"}`),
+      make("span", "run-model", providerModelLabel(run.provider, run.model)),
     );
     const meta = make("span", "run-meta");
     meta.append(
@@ -222,12 +241,18 @@ async function selectRun(runId) {
 function renderRunHeader(payload) {
   const manifest = payload.manifest || {};
   const metrics = payload.metrics || {};
-  $("run-title").textContent = `${manifest.provider || "provider"} / ${manifest.model || "model"}`;
-  $("run-subtitle").textContent = [
+  const title = $("run-title");
+  title.textContent = providerModelLabel(manifest.provider, manifest.model);
+  title.title = [manifest.provider, manifest.model].filter(Boolean).join(" / ");
+  const subtitle = $("run-subtitle");
+  subtitle.textContent = [
+    formatCwd(manifest.workspace_root),
+    manifest.permission_mode ? `权限 ${manifest.permission_mode}` : "",
     `run ${shortId(manifest.run_id, 18)}`,
     manifest.session_id ? `session ${shortId(manifest.session_id, 14)}` : "",
     manifest.experiment_name ? `experiment ${manifest.experiment_name}` : "",
   ].filter(Boolean).join(" · ");
+  subtitle.title = manifest.workspace_root || "";
   const badge = $("run-badge");
   badge.textContent = String(metrics.status || "running").toUpperCase();
   badge.className = `run-badge ${metrics.status || "running"}`;

@@ -278,6 +278,7 @@ krelcode
 
 Web UI 可以提供：
 
+- 控制台头部显示工作目录、provider 与 model（与 TUI 状态栏一致）。
 - Agent 实时时间线。
 - 工具调用与结果轨迹。
 - Context、Cache、Memory 和 Compact 状态。

@@ -199,6 +199,9 @@ ENTRY
 
 ## 6. Web 页面
 
+- **控制台头部**：工作目录（末两段，完整路径在 `title` 提示）+ 权限模式 +
+  `provider/model`（任一侧缺失时自动退化，不会出现 `/model`），与 TUI 状态栏
+  的信息口径一致；侧边栏 run 列表显示同样的 `provider/model`；
 - **Live Timeline**：模型、工具、Context、Memory、MCP、Subagent、错误事件；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
   用户可见首输出、TPOT/吞吐、Run/Agent/Session Token 与成本、重复工具和失败等

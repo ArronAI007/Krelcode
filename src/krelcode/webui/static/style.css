@@ -57,7 +57,7 @@ button { cursor: pointer; }
 .eyebrow { margin: 0 0 5px; color: var(--accent); font-size: 10px; letter-spacing: .15em; font-weight: 700; }
 .topbar h2 { margin: 0; font-size: 24px; letter-spacing: -.035em; }
 .muted { color: var(--muted); }
-#run-subtitle { margin: 5px 0 0; }
+#run-subtitle { margin: 5px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-badge {
   padding: 7px 11px; border: 1px solid var(--line); border-radius: 999px;
   color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .12em;

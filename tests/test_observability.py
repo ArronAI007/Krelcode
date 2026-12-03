@@ -376,3 +376,36 @@ def test_bootstrapped_application_owns_webui_lifecycle(
     assert asyncio.run(app.run()) == 0
     asyncio.run(app.close())
     assert events == ["webui.start", "session.run", "webui.close", "telemetry.close", "runtime.close"]
+
+
+def test_web_console_header_has_workspace_provider_and_model(tmp_path: Path) -> None:
+    """Web 控制台头部依赖 manifest 的三项定位信息（与 TUI 状态栏对齐）。"""
+
+    async def write() -> None:
+        sink = ObservabilitySink(
+            tmp_path, _manifest("run-header"), SecretRedactor(), queue_size=16)
+        await sink.start()
+        await sink.close()
+
+    asyncio.run(write())
+    store = DashboardStore(tmp_path)
+
+    run = store.get_run("run-header")["manifest"]
+    assert run["provider"] == "deepseek"
+    assert run["model"] == "deepseek-chat"
+    assert run["workspace_root"] == "/tmp/workspace"
+    assert run["permission_mode"] == "default"
+
+    # 侧边栏摘要与详情同源：列表项也必须带定位信息
+    summary = store.list_runs()[0]
+    for key in ("provider", "model", "workspace_root", "permission_mode"):
+        assert summary[key] == run[key]
+
+    # 静态资产的接线 smoke check：头部确实读取这些字段并可优雅退化
+    static = Path(__file__).parent.parent / "src" / "krelcode" / "webui" / "static"
+    app_js = (static / "app.js").read_text(encoding="utf-8")
+    assert 'providerModelLabel(manifest.provider, manifest.model)' in app_js
+    assert "formatCwd(manifest.workspace_root)" in app_js
+    assert "run-subtitle" in app_js
+    css = (static / "style.css").read_text(encoding="utf-8")
+    assert "text-overflow: ellipsis" in css
