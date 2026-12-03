@@ -6,6 +6,9 @@ import os
 from typing import Mapping, Optional
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
+from krelcode.contracts.agent_contract_migration import (
+    migrate_agent_contract,
+)
 from krelcode.contracts.attribution import AttributionStatus, UsageAttribution
 from krelcode.contracts.architecture import ExecutionTopology, RuntimeResponsibilityManifest
 from krelcode.contracts.isolation import TaskCapabilityGrant
@@ -138,7 +141,10 @@ def task_from_mapping(raw: object) -> RuntimeTask:
             normalized_sandbox.setdefault(
                 "environment", sandbox.environment.to_dict())
             normalized_contract["sandbox"] = normalized_sandbox
-        agent_contract = AgentContract.from_dict(normalized_contract)
+        # Identity-only drift (older build wrote a pre-freeze hash) is migrated
+        # here; anything semantic still fails closed inside from_dict.
+        migration = migrate_agent_contract(normalized_contract)
+        agent_contract = AgentContract.from_dict(dict(migration.mapping))
     else:
         agent_contract = None
     return RuntimeTask(

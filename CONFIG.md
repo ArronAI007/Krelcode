@@ -38,7 +38,7 @@ krelcode [子命令] [选项]
 
 | 子命令 | 说明 | 专属旗标 |
 |--------|------|----------|
-| `doctor` | 环境自检（Python/key/配置/git/工作区/任务状态/Sandbox/MCP 命令），✓⚠✗ 报告；有 ✗ 退出码 1 | `--quarantine-stale-state`（把当前版本无法读取的持久化任务状态移入 `tasks.stale-<时间戳>`，不动会话历史与记忆） |
+| `doctor` | 环境自检（Python/key/配置/git/工作区/任务状态/Sandbox/MCP 命令），✓⚠✗ 报告；有 ✗ 退出码 1 | `--migrate-task-state`（旧版本写入的任务状态重算 `AgentContract` 身份并落盘，只重算 hash/id，不改语义）、`--quarantine-stale-state`（把当前版本无法读取的持久化任务状态移入 `tasks.stale-<时间戳>`，不动会话历史与记忆） |
 | `init` | 生成 `krelcode.toml` + `AGENTS.md` 模板（不覆盖已有文件） | `--force` |
 | `review` | 评审当前 git 变更（只读工具集，天然安全） | `--staged`（只评审暂存区）、`--focus "重点"` |
 | `security-review` | 防御性安全审查：security-review Workflow、本地只读工具池、JSON Schema 报告与 CI 风险门禁 | `--staged`、`--focus "重点"`、`--fail-on <严重度>`、`--output-format json` |

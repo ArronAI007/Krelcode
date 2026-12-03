@@ -52,10 +52,8 @@ def _run_doctor(args: argparse.Namespace) -> int:
         print(f"配置错误: {exc}")
         return 1
     workspace = Path(args.workspace).resolve()
-    note = doctor_mod.maybe_quarantine_stale_task_state(
-        workspace, bool(getattr(args, "quarantine_stale_state", False)))
-    if note:
-        print(note)
+    for line in doctor_mod.maybe_maintain_task_state(workspace, args):
+        print(line)
     results = doctor_mod.run_all_checks(
         workspace,
         bundle.data,

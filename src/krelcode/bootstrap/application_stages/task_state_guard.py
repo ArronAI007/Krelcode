@@ -24,8 +24,10 @@ def open_task_runtime(**kwargs: object) -> LocalTaskRuntime:
         raise BuildStageError(
             "持久化任务状态与当前版本不兼容，无法安全恢复：\n"
             f"  {state_directory}\n"
-            "  旧版本写入的 AgentContract 重新校验哈希失败（升级后的预期行为）。\n"
-            "  推荐处置（只隔离无法读取的记录，已完成会话与记忆不受影响）：\n"
+            "  旧版本写入的 AgentContract 无法重新校验（升级后的预期行为）。\n"
+            "  先试身份迁移（只重算 hash/id，不改语义，保留任务历史）：\n"
+            "    krelcode doctor --migrate-task-state\n"
+            "  仍无法读取时再隔离（只移走读不了的记录，会话与记忆不受影响）：\n"
             "    krelcode doctor --quarantine-stale-state\n"
             "  或手动移走整个目录（会丢弃全部未完成任务历史）：\n"
             f"    mv {state_directory} {state_directory}.stale-$(date +%Y%m%d-%H%M%S)"

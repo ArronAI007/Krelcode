@@ -399,15 +399,29 @@ def check_task_state(workspace: Path) -> CheckResult:
     inspection = inspect_task_state(directory)
     if not inspection.total:
         return CheckResult("任务状态", STATUS_OK, "无持久化任务状态")
-    if inspection.ok:
+    if inspection.ok and not inspection.migratable:
         return CheckResult(
             "任务状态", STATUS_OK,
             f"{inspection.readable} 个可恢复")
+    if inspection.ok:
+        return CheckResult(
+            "任务状态", STATUS_WARN,
+            f"{len(inspection.migratable)}/{inspection.total} 个由旧版本写入，"
+            "加载时会重算契约身份（不影响恢复）；"
+            "运行 `krelcode doctor --migrate-task-state` 将迁移落盘")
     return CheckResult(
         "任务状态", STATUS_FAIL,
         f"{len(inspection.issues)}/{inspection.total} 个无法读取"
         f"（{inspection.reason_summary()}）；"
         "运行 `krelcode doctor --quarantine-stale-state` 隔离旧状态")
+
+
+def migrate_task_state(workspace: Path) -> tuple[str, ...]:
+    """Persist identity-only migrations for records written by older builds."""
+    from .runtime.execution.task_state_maintenance import migrate_task_state as _run
+
+    directory = WorkspaceLayout.for_workspace(workspace).runtime_task_state_dir
+    return _run(directory)
 
 
 def quarantine_stale_task_state(workspace: Path) -> tuple[str, ...]:
@@ -531,19 +545,30 @@ def format_report(results: List[CheckResult]) -> str:
 def exit_code(results: List[CheckResult]) -> int:
     return 1 if any(r.status == STATUS_FAIL for r in results) else 0
 
-def maybe_quarantine_stale_task_state(
-    workspace: Path,
-    enabled: bool,
-) -> str:
-    """Quarantine unreadable task state and return a one-line report.
+def _summarize(action: str, names: tuple[str, ...], *, none: str) -> str:
+    if not names:
+        return none
+    preview = ", ".join(names[:5]) + (" …" if len(names) > 5 else "")
+    return f"{action} {len(names)} 个任务状态：{preview}"
 
-    Returns an empty string when the action was not requested or nothing needed
-    to move, so callers can print the result unconditionally.
+
+def maybe_maintain_task_state(
+    workspace: Path,
+    args: Any,
+) -> tuple[str, ...]:
+    """Run the requested task-state maintenance and return printable lines.
+
+    Migration runs first so an identity-only record is never quarantined.
     """
-    if not enabled:
-        return ""
-    moved = quarantine_stale_task_state(workspace)
-    if not moved:
-        return "没有需要隔离的任务状态。"
-    preview = ", ".join(moved[:5]) + (" …" if len(moved) > 5 else "")
-    return f"已隔离 {len(moved)} 个当前版本无法读取的任务状态：{preview}"
+    migrate = bool(getattr(args, "migrate_task_state", False))
+    quarantine = bool(getattr(args, "quarantine_stale_state", False))
+    lines: list[str] = []
+    if migrate:
+        lines.append(_summarize(
+            "已迁移", migrate_task_state(workspace),
+            none="没有需要迁移的任务状态。"))
+    if quarantine:
+        lines.append(_summarize(
+            "已隔离", quarantine_stale_task_state(workspace),
+            none="没有需要隔离的任务状态。"))
+    return tuple(lines)
