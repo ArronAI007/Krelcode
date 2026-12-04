@@ -458,6 +458,13 @@ Sandbox and safety:
         raw = b"".join(chunks)
         output, truncated = _bounded_output(raw)
         exit_code = proc.returncode if proc.returncode is not None else -1
+        # bwrap/容器会按 shell 约定返回 128+N；还原成负信号号，保持与直跑一致。
+        if (
+            exit_code > 128
+            and sandbox is not None
+            and getattr(prepared, "backend", "") in {"bubblewrap", "container"}
+        ):
+            exit_code = -(exit_code - 128)
         content = f"exit_code: {exit_code}\n{output if output.strip() else '（无输出）'}"
         if profile_value == "user-install":
             content += (

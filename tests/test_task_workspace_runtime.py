@@ -40,7 +40,7 @@ def _sandbox(workspace: Path) -> ExecutionSandbox:
         network=False,
         resource_limits=SandboxResourceLimits(
             cpu_seconds=30,
-            memory_mb=512,
+            memory_mb=2048,
             storage_mb=100,
             process_limit=32,
         ),
@@ -58,7 +58,7 @@ def _contract() -> EnvironmentContract:
         ),
         resources=EnvironmentResourceLimits(
             cpu_seconds=30,
-            memory_mb=512,
+            memory_mb=2048,
             storage_mb=100,
             process_limit=32,
         ),

@@ -19,6 +19,7 @@ from krelcode.bootstrap.composition.security import build_execution_sandbox
 from krelcode.safety.appcontainer_sandbox import AppContainerSandbox
 from krelcode.safety.appcontainer_win import available, launcher_argv
 from krelcode.safety.sandbox import SandboxError
+from krelcode.safety.sandbox_degradation import is_degraded
 
 WINDOWS = sys.platform == "win32"
 ENABLED = WINDOWS and os.environ.get("KRELCODE_TEST_APPCONTAINER") == "1"
@@ -54,7 +55,7 @@ def test_appcontainer_capabilities_claim_os_isolation(tmp_path: Path) -> None:
     assert capabilities.filesystem_isolation is True
     assert capabilities.network_isolation is True
     assert sandbox.requested_backend == "appcontainer"
-    assert sandbox.degraded is False
+    assert is_degraded(sandbox) is False
 
 
 @pytest.mark.skipif(not ENABLED, reason="set KRELCODE_TEST_APPCONTAINER=1 on Windows")

@@ -95,6 +95,9 @@ jobs:
             grep -E "^(FAILED|ERROR)" appcontainer.out | head -20 | while IFS= read -r line; do
               echo "::error title=appcontainer::${line}"
             done
+            tail -30 appcontainer.out | while IFS= read -r line; do
+              echo "::error title=appcontainer-detail::${line}"
+            done
             {
               echo "## AppContainer integration failure"
               echo '```'
