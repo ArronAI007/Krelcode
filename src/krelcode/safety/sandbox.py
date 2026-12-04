@@ -27,6 +27,7 @@ from .sandbox_environment import (
 )
 from .sandbox_install import inferred_user_install_roots
 from .sandbox_runtime import SandboxRuntimePolicy
+from .bubblewrap_binds import bubblewrap_system_binds
 from .sandbox_audit import (
     SYSTEM_READ_ROOTS,
     _inside,
@@ -657,19 +658,8 @@ class ExecutionSandbox:
         if allow_network:
             out.append("--share-net")
         out += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
-        bind_roots: List[Path] = []
-        # Deduplicate by literal path, not resolved path: on usr-merged Linux
-        # /bin -> /usr/bin, and skipping /bin makes /bin/sh disappear inside
-        # the namespace ("bwrap: execvp /bin/sh: No such file or directory").
-        bound_literals: set[str] = set()
-        for raw in SYSTEM_READ_ROOTS:
-            root = Path(raw)
-            if str(root) in {"/dev", "/proc"} or str(root) in bound_literals:
-                continue
-            if root.exists():
-                bound_literals.add(str(root))
-                bind_roots.append(root)
-                out += ["--ro-bind", str(root), str(root)]
+        system_args, bind_roots = bubblewrap_system_binds(SYSTEM_READ_ROOTS)
+        out += system_args
         prefix = Path(sys.prefix).resolve()
         if not any(_inside(prefix, seen) for seen in bind_roots):
             bind_roots.append(prefix)
