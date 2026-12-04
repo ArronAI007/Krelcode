@@ -110,3 +110,18 @@ def test_rename_cannot_raise_the_budget() -> None:
     }}
     violations = ratchet_violations(previous, current)
     assert violations and "提高到" in violations[0]
+
+
+def test_stale_rename_entry_does_not_create_a_false_violation() -> None:
+    """重命名已落到基线后，残留的 renames 条目不应把文件当成新增超限。"""
+    ratchet_violations = load_script().ratchet_violations
+    previous = {"file_size": {
+        "max_unlisted_lines": 800,
+        "limits": {"agent/turn/entry/loop.py": 803},
+    }}
+    current = {"file_size": {
+        "max_unlisted_lines": 800,
+        "renames": {"agent/turn/entry/loop.py": "agent/turn/loop.py"},
+        "limits": {"agent/turn/entry/loop.py": 803},
+    }}
+    assert ratchet_violations(previous, current) == []

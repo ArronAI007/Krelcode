@@ -432,6 +432,24 @@ PRAGMA/语句才允许让调用失败。**
 
 ---
 
+## 9.3 观测旁路的三条"不许"
+
+观测（journal / SSE / 指标）是旁路：它坏了不能让 turn 失败——但**也不能让证据消失**。
+
+1. **标识符不许混用**：`correlation_id`（如 `"turn-1:call-1"`，审计 join key）≠
+   `trace_id`（W3C，32 hex）。混用会撞上 `TraceContext` 校验，导致整条事件被丢弃。
+   关联信息进 `evidence["correlation_id"]`，`trace_id` 只放真正的 trace id。
+2. **单个字段畸形不许丢整条事件**：投影层先 `is_trace_id()` 校验再采纳，不合法就沿用
+   本轮 run 的 trace。审计证据的价值远高于它携带的某个标识符。
+3. **丢弃原因必须人类可读**：`on_drop` 不能把裸 reason（`projection_error`）打到终端，
+   要给出"什么没写进去 + 去哪儿看详情"（`.krelcode/observability/runs/<run>/manifest.json`）。
+
+排查手法：`grep -rn "<reason>" src` 找到 `_note_drop` 的调用点，读同函数里的
+`self.last_error`（它保存 `projection: <ExcType>: <msg>`），再用一个
+`EventProjector` 探针 monkeypatch `project` 打印失败事件类型——比读日志快得多。
+
+---
+
 ## 9.2 大目录重组（`agent/turn` → 五个阶段子包）
 
 80 个模块搬进子包，影响 204 个包外文件、342 条 import 语句。固定动作：

@@ -74,6 +74,9 @@ def ratchet_violations(
             f"{previous_default} 提高到 {current_default}")
     for path, limit in current_limits.items():
         old_limit = previous_limits.get(renames.get(path, path))
+        if old_limit is None:
+            # 重命名已经落到基线里（rename 条目残留），回退到同名比较
+            old_limit = previous_limits.get(path)
         if old_limit is not None and limit > old_limit:
             violations.append(
                 f"{path} 上限从 {old_limit} 提高到 {limit}")

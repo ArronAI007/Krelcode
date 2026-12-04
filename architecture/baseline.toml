@@ -17,11 +17,9 @@ allowed_files = [
 # capped at their current size and may only shrink.
 max_unlisted_lines = 800
 
-[file_size.renames]
-# 纯文件移动（目录重组）不应被当成"新增超限文件"。只登记经过评审的重命名，
-# 不做内容相似度猜测——否则超限额度会被悄悄转移到别的文件上。
-"agent/turn/entry/loop.py" = "agent/turn/loop.py"
-"agent/turn/entry/runtime.py" = "agent/turn/runtime.py"
+# 纯文件移动（目录重组）不应被当成"新增超限文件"：移动那一批提交时在此登记
+# `[file_size.renames]`（"新路径" = "旧路径"），合并后即可删除——比较逻辑会在旧路径
+# 消失时回退到同名比较。不做内容相似度猜测，否则额度会被悄悄转移到别的文件上。
 
 [file_size.limits]
 "agent/context/compact_summary.py" = 859
