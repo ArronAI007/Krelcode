@@ -24,6 +24,7 @@ from krelcode.safety.policy import (
     SandboxPolicy,
 )
 from krelcode.safety.sandbox import ExecutionSandbox, SandboxError
+from krelcode.safety.appcontainer_sandbox import AppContainerSandbox
 from krelcode.safety.sandbox_degradation import (
     degradation_notice,
     degradation_reason,
@@ -201,7 +202,11 @@ def build_execution_sandbox(
     allowed_domains = section.get("allowed_domains") or ()
     if isinstance(allowed_domains, str):
         allowed_domains = [allowed_domains]
-    sandbox = ExecutionSandbox(
+    factory: Callable[..., ExecutionSandbox] = (
+        AppContainerSandbox if str(backend).strip().lower() == "appcontainer"
+        else ExecutionSandbox
+    )
+    sandbox = factory(
         workspace_root,
         backend=str(backend),
         network=network,

@@ -67,6 +67,14 @@ jobs:
       - name: Typecheck all Python source
         run: python -m mypy
 
+      - name: Run AppContainer integration (Windows only)
+        if: runner.os == 'Windows'
+        env:
+          KRELCODE_TEST_APPCONTAINER: "1"
+        run: |
+          python -m pytest -q tests/test_appcontainer_backend.py \
+            -k "capabilities or runs_command"
+
       - name: Run full test suite
         run: python -m pytest -q
 

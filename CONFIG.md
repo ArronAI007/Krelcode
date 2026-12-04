@@ -1512,8 +1512,12 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 
 `auto` 会实际探测 `sandbox-exec`/`bwrap` 是否可运行；探测失败自动降级为
 `static` 并在启动时告警（`SandboxDegraded` 事件 + `[sandbox] 已降级` 日志）。
-Windows 当前没有受支持的 OS 级文件/网络 Sandbox：AppContainer 与 Job Object
-后端均未实现，只提供 `static` 审计和 taskkill 进程树隔离，不宣称内核级安全。
+Windows 的 `auto` 不启用 AppContainer；默认只提供 `static` 审计和 taskkill
+进程树隔离。需要 OS 级隔离时可显式选择 `--sandbox-backend appcontainer`
+（实验特性：创建 per-workspace AppContainer profile、授予工作区/临时目录 ACL、
+用 `CreateProcessW` + `SECURITY_CAPABILITIES` 启动子进程；任何 Win32 失败都
+fail-closed，不会退回无隔离执行）。AppContainer 需要 Windows 10+ 与
+`userenv.dll`，且无网络能力（网络默认关闭）。
 需要强隔离的部署应使用 Linux（bubblewrap/container）或 macOS（Seatbelt）；
 若要求“没有 OS 隔离就不启动”，设置 `[sandbox].require_os_isolation = true`，
 `auto` 降级时会直接失败并给出原因。需要强隔离时应显式检查

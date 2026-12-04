@@ -140,7 +140,8 @@ def test_windows_reason_declares_os_isolation_unsupported(
     reason = degradation_reason(sandbox)
 
     assert "Windows" in reason
-    assert "AppContainer" in reason and "Job Object" in reason
+    assert "AppContainer" in reason
+    assert "appcontainer" in reason
     assert "require_os_isolation" in reason
 
 

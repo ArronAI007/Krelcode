@@ -103,4 +103,6 @@
 
 - 第三阶段不新增前端、不新增模型供应商、不扩展 MCP 生态。
 - 评测任务集规模先做 10–20 个，放在 `benchmarks/`，不引入外部数据集依赖。
-- 沙箱后端仍为 seatbelt / bubblewrap / container / static；新增后端不在本期。
+- 沙箱后端在 Linux/macOS 为 seatbelt / bubblewrap / container / static；
+  Windows 提供**显式 opt-in** 的 AppContainer（实验，fail-closed），
+  `auto` 仍保持 static 并发出降级事件。
