@@ -28,10 +28,21 @@ def is_degraded(sandbox: ExecutionSandbox) -> bool:
 def degradation_reason(sandbox: ExecutionSandbox) -> str:
     if not is_degraded(sandbox):
         return ""
+    platform = sandbox.process_platform
+    if platform.windows or platform.system.lower().startswith("win"):
+        # Explicit non-support: there is no AppContainer/Job Object backend yet.
+        # Do not let "auto" imply kernel-level isolation on Windows.
+        return (
+            "Windows 暂无受支持的 OS 级沙箱后端"
+            "（AppContainer/Job Object 尚未实现）；"
+            "当前仅 static 命令审计 + taskkill 进程树隔离，"
+            "不提供文件/网络隔离。需要强隔离请使用 Linux/macOS，"
+            "或在 [sandbox].require_os_isolation=true 时让启动失败"
+        )
     if sandbox.requested_backend == "auto":
         return (
             "auto 未找到可用的 OS 级后端"
-            f"（platform={sandbox.process_platform.system}），"
+            f"（platform={platform.system}），"
             "已回退 static：仅静态命令审计，无文件/网络隔离"
         )
     return (

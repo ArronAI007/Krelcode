@@ -9,7 +9,13 @@ import pytest
 
 import krelcode.doctor as doctor
 import krelcode.safety.sandbox as sandbox_module
-from krelcode.bootstrap.composition.security import announce_sandbox_degradation
+from types import SimpleNamespace
+
+from krelcode.bootstrap.composition.security import (
+    announce_sandbox_degradation,
+    build_execution_sandbox,
+)
+from krelcode.core.process import ProcessPlatform
 from krelcode.core.events import EventBus, SandboxDegraded
 from krelcode.safety.sandbox import ExecutionSandbox, SandboxError
 from krelcode.safety.sandbox_degradation import (
@@ -111,3 +117,72 @@ def test_doctor_reports_degradation(
     assert result.status == doctor.STATUS_WARN
     assert "已降级" in result.detail
     assert "requested=auto" in result.detail
+
+
+def test_windows_reason_declares_os_isolation_unsupported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sandbox_module,
+        "_detect_backend",
+        lambda requested, platform=None: "static",
+    )
+    windows = ProcessPlatform(
+        family="windows",
+        system="Windows",
+        shell="cmd.exe",
+        shell_args=("/c",),
+        shell_dialect="cmd",
+    )
+    sandbox = ExecutionSandbox(tmp_path, backend="auto", process_platform=windows)
+
+    reason = degradation_reason(sandbox)
+
+    assert "Windows" in reason
+    assert "AppContainer" in reason and "Job Object" in reason
+    assert "require_os_isolation" in reason
+
+
+def test_require_os_isolation_fails_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sandbox_module,
+        "_detect_backend",
+        lambda requested, platform=None: "static",
+    )
+    args = SimpleNamespace(
+        no_sandbox=False,
+        sandbox_backend="auto",
+        sandbox_network=None,
+    )
+
+    with pytest.raises(SandboxError, match="OS 级沙箱隔离"):
+        build_execution_sandbox(
+            args,
+            {"sandbox": {"require_os_isolation": True}},
+            tmp_path,
+        )
+
+
+def test_require_os_isolation_is_opt_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sandbox_module,
+        "_detect_backend",
+        lambda requested, platform=None: "static",
+    )
+    args = SimpleNamespace(
+        no_sandbox=False,
+        sandbox_backend="auto",
+        sandbox_network=None,
+    )
+
+    sandbox = build_execution_sandbox(args, {"sandbox": {}}, tmp_path)
+
+    assert sandbox is not None
+    assert is_degraded(sandbox)

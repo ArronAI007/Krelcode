@@ -483,6 +483,7 @@ install_network = true               # 仅安装类命令可绕过 network=false
 user_install_paths = [".hermes"]     # 可选的额外用户安装目录，必须位于 HOME 下
 # allowed_domains = ["docs.example.com"]  # network=true 时的显式域名 allowlist
 # container_image = "python:3.12-slim"
+require_os_isolation = false         # true 时 auto 降级到 static 直接启动失败（Windows 默认无法满足）
 
 [sandbox.resources]                   # 默认已在生产 composition 中启用
 cpu_seconds = 3600
@@ -1510,8 +1511,12 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 | `static` 降级模式 | 跨平台硬性审计：越界/敏感路径、`sh -c`/`eval`/`cmd /c`/PowerShell `-Command` 递归、命令替换、`%VAR%`/`!VAR!`、编码 PowerShell、已知网络命令；**不能抵御解释器代码中的动态绕过** |
 
 `auto` 会实际探测 `sandbox-exec`/`bwrap` 是否可运行；探测失败自动降级为
-`static` 并在启动时告警。Windows 当前没有 OS 级文件/网络 Sandbox，使用
-`static` 审计和 taskkill 进程树隔离，不宣称内核级安全。需要强隔离时应显式检查
+`static` 并在启动时告警（`SandboxDegraded` 事件 + `[sandbox] 已降级` 日志）。
+Windows 当前没有受支持的 OS 级文件/网络 Sandbox：AppContainer 与 Job Object
+后端均未实现，只提供 `static` 审计和 taskkill 进程树隔离，不宣称内核级安全。
+需要强隔离的部署应使用 Linux（bubblewrap/container）或 macOS（Seatbelt）；
+若要求“没有 OS 隔离就不启动”，设置 `[sandbox].require_os_isolation = true`，
+`auto` 降级时会直接失败并给出原因。需要强隔离时应显式检查
 启动日志/`krelcode doctor` 中的 `[sandbox] backend/platform/shell`；Linux 可安装
 bubblewrap，macOS 使用系统 Seatbelt。
 

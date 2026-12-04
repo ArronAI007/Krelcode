@@ -23,7 +23,7 @@ from krelcode.safety.policy import (
     EnterpriseGuardPolicy,
     SandboxPolicy,
 )
-from krelcode.safety.sandbox import ExecutionSandbox
+from krelcode.safety.sandbox import ExecutionSandbox, SandboxError
 from krelcode.safety.sandbox_degradation import (
     degradation_notice,
     degradation_reason,
@@ -201,7 +201,7 @@ def build_execution_sandbox(
     allowed_domains = section.get("allowed_domains") or ()
     if isinstance(allowed_domains, str):
         allowed_domains = [allowed_domains]
-    return ExecutionSandbox(
+    sandbox = ExecutionSandbox(
         workspace_root,
         backend=str(backend),
         network=network,
@@ -222,6 +222,12 @@ def build_execution_sandbox(
         container_image=str(
             section.get("container_image") or "python:3.12-slim"),
     )
+    if bool(section.get("require_os_isolation", False)) and is_degraded(sandbox):
+        raise SandboxError(
+            "配置要求 OS 级沙箱隔离，但当前无法提供："
+            + degradation_reason(sandbox)
+        )
+    return sandbox
 
 
 def _optional_positive_int(value: object) -> Optional[int]:
