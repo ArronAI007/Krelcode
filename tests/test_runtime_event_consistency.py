@@ -298,3 +298,59 @@ def test_invalid_task_transition_is_rejected() -> None:
             RuntimeTaskStatus.COMPLETED,
             RuntimeTaskStatus.RUNNING,
         )
+
+
+# -- 任务事件日志：read 不许每次重解析整个文件 ---------------------------------------------------
+#
+# `read()` 曾无条件 `_read_file()`（整文件 JSON 解析）。一次 turn 里 read 会被调用多次
+# （continuation 抓取、状态投影、UI 轮询）且文件同时在增长 → O(n²)，实测 5 次 read 4.3s。
+# 现在解析结果按记录缓存，本进程 append 直接并入缓存。
+
+def test_read_reuses_parsed_records(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "events.jsonl"
+    journal = LocalTaskEventJournal(path)
+    for index in range(3):
+        journal.append("task-1", {"index": index}, event_type="step")
+
+    calls: list[int] = []
+    original = journal._read_file
+
+    def counting() -> list[dict[str, object]]:
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(journal, "_read_file", counting)
+    assert len(journal.read("task-1")) == 3
+    assert len(journal.read("task-1")) == 3
+    assert calls == []                    # 没有变化 → 完全不读文件
+
+
+def test_own_append_does_not_trigger_a_reload(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "events.jsonl"
+    journal = LocalTaskEventJournal(path)
+    journal.append("task-1", {"index": 0}, event_type="step")
+    journal.read("task-1")
+
+    calls: list[int] = []
+    monkeypatch.setattr(
+        journal, "_reload", lambda: calls.append(1))
+
+    journal.append("task-1", {"index": 1}, event_type="step")
+
+    assert calls == []
+    assert [item["sequence"] for item in journal.read("task-1")] == [1, 2]
+
+
+def test_external_appends_are_picked_up(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    writer = LocalTaskEventJournal(path)
+    reader = LocalTaskEventJournal(path)
+
+    writer.append("task-1", {"index": 0}, event_type="step")
+    assert len(reader.read("task-1")) == 1
+
+    writer.append("task-1", {"index": 1}, event_type="step")
+    records = reader.read("task-1")
+
+    assert len(records) == 2
+    assert [item["sequence"] for item in records] == [1, 2]

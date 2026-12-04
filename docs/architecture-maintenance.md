@@ -544,6 +544,31 @@ A/B（同一台机器，worktree 对照 HEAD，7 次中位数）：
 
 ---
 
+## 9.6 事件日志：read 不要重解析整个文件
+
+`LocalTaskEventJournal.read()` 曾经无条件 `_read_file()`（整文件 JSON 解析）。一次 turn 里
+`read_events` 会被调用多次（continuation 抓取、状态投影、UI 轮询），而文件同时在增长 →
+**O(n²)**。实测（mock、4 条消息的会话）：
+
+```
+read_events          5 次调用  4354 ms  →  21 ms
+capture_current      1 次      1073 ms  →  124 ms
+ContextCheckpointCreated 事件  1315 ms  →  408 ms
+RunFinished 分发      1 次      1562 ms  →  775 ms
+```
+
+修法：把解析结果按"已消费字节偏移"缓存起来，`read()` 直接用缓存；本进程 append 把新记录
+并入缓存并更新 `_observed_size`；只有文件变短（截断/重写）才整体重解析。`LocalEventLog`
+（会话/观测日志）同理，只是它按字节偏移而不是整文件。
+
+**判据**：任何"read 时解析全量持久化文件"的实现，只要调用频率随 turn 内事件增长，就一定是
+O(n²)。用"偏移 + 尾部解析"替换全量解析，语义完全不变。
+
+**同类坑**：`capture_current` 还会再算一次 `workspace_fingerprint`（`_capture` 刚算过），
+每个 turn 多一次 git 子进程（~100 ms）。属于待办，不是必须。
+
+---
+
 ## 10. 一页速查
 
 ```text
@@ -557,6 +582,7 @@ SQLite        → busy_timeout + WAL 切换必须 best-effort（WAL 不遵守超
 TUI 验证      → scripts/capture_tui.py（env+winsize 一致、Enter 是 \r）
 等待 vs 失败  → 锁/DB 超时给足并退避抖动，别把机器负载变成用户错误
 缓存键        → 覆盖"真正读到的输入"，不覆盖"调用方手里的对象"；A/B 实测
+日志 read     → 按字节偏移增量解析；全量重解析 = O(n²)
 布局/配置     → core/layout.py / core/settings.py 是唯一所有者
 mypy          → **TypedDict；协议补成员；classmethod 泛型化
 宿主循环      → 上游异常必须终止前台，禁止静默吞掉（否则 CI 挂起）

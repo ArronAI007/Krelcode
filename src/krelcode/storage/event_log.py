@@ -45,6 +45,11 @@ class LocalEventLog(EventLogPort):
         self._latest_sequence = 0
         self._latest_digest = ""
         self._observed_size = -1
+        # 解析后的条目 + 已消费的字节偏移：append-only 文件只在尾部增长，所以
+        # `read()` 只解析新增部分；文件变短（截断/重写）才整体重解析。以前每次
+        # read 都重读整个文件，一次 turn 里 5 次 read_events 就是 5 次全量解析。
+        self._entry_cache: list[EventLogEntry] = []
+        self._parsed_bytes = 0
         self.last_error = ""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._scan()
@@ -127,6 +132,9 @@ class LocalEventLog(EventLogPort):
                 self._latest_sequence = sequence
                 self._latest_digest = digest
                 self._observed_size = self.path.stat().st_size
+                # 刚写的记录并入解析缓存（下次 read 只解析后续追加）
+                if self._parsed_bytes and self._file_size() > self._parsed_bytes:
+                    self._parse_tail(self._file_size())
             except OSError as exc:
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 raise
@@ -176,14 +184,43 @@ class LocalEventLog(EventLogPort):
             self._observed_size = 0
 
     def _entries(self) -> list[EventLogEntry]:
-        if not self.path.is_file():
+        size = self._file_size()
+        if size < 0:
+            self._entry_cache = []
+            self._parsed_bytes = 0
             return []
+        if size < self._parsed_bytes:
+            # 文件被截断或重写：整体失效
+            self._entry_cache = []
+            self._parsed_bytes = 0
+        if size > self._parsed_bytes:
+            self._parse_tail(size)
+        return list(self._entry_cache)
+
+    def _file_size(self) -> int:
         try:
-            text = self.path.read_text(encoding="utf-8", errors="replace")
+            return self.path.stat().st_size
         except OSError:
-            return []
+            return -1
+
+    def _parse_tail(self, size: int) -> None:
+        """Parse only the bytes appended since the last read."""
+        try:
+            with open(self.path, "rb") as handle:
+                handle.seek(self._parsed_bytes)
+                chunk = handle.read(size - self._parsed_bytes)
+        except OSError:
+            return
+        end = chunk.rfind(b"\n")
+        if end < 0:
+            return                      # 没有完整行，等下一次写入
+        text = chunk[:end].decode("utf-8", errors="replace")
+        self._entry_cache.extend(self._parse_text(text, len(self._entry_cache)))
+        self._parsed_bytes += end + 1
+
+    def _parse_text(self, text: str, base: int) -> list[EventLogEntry]:
         entries: list[EventLogEntry] = []
-        previous_hash = ""
+        previous_hash = self._entry_cache[-1].digest if self._entry_cache else ""
         for raw_line in text.splitlines():
             line = raw_line.strip()
             if not line:
@@ -194,7 +231,7 @@ class LocalEventLog(EventLogPort):
                 continue
             if not isinstance(record, Mapping):
                 continue
-            sequence = len(entries) + 1
+            sequence = base + len(entries) + 1
             metadata_raw = record.get(EVENT_LOG_META_KEY)
             metadata = (
                 dict(metadata_raw)

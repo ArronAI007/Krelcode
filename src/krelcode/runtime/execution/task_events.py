@@ -46,6 +46,9 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             if self.path is not None else None
         )
         self._observed_size = -1
+        # 已解析的记录：read() 之前每次都要 _read_file()（整文件 JSON 解析），
+        # 而一次 turn 里 read 会被调用多次、文件还在增长 → O(n²)。
+        self._records: list[dict[str, object]] = []
         if self.path is not None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._reload()
@@ -125,6 +128,12 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             )
             self._latest[identifier] = cursor
             self._event_ids[(identifier, resolved_event_id)] = cursor
+            if self.path is not None:
+                self._records.append(record)
+                try:
+                    self._observed_size = self.path.stat().st_size
+                except OSError:
+                    self._observed_size = -1
             return cursor
 
     def read(
@@ -140,7 +149,7 @@ class LocalTaskEventJournal(TaskEventJournalPort):
         with self._lock, self._file_lock():
             self._reload_if_changed()
             records = (
-                self._read_file() if self.path is not None else self._memory)
+                self._records if self.path is not None else self._memory)
             output: list[dict[str, object]] = []
             snapshot = self._snapshots.get(identifier)
             base_sequence = (
@@ -544,6 +553,7 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             event_id = str(record.get("event_id") or "")
             if event_id:
                 event_ids[(task_id, event_id)] = latest[task_id]
+        self._records = list(records)
         self._latest = latest
         self._event_ids = event_ids
         try:
