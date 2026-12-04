@@ -411,7 +411,10 @@ class GovernanceDecision:
                         if self.allowed else SecurityDecisionValue.DENY
                     ),
                     sandbox_profile=self.sandbox_profile,
-                    trace_id=self.audit.trace_id or self.audit.correlation_id,
+                    # correlation_id 是 join key（"turn:call"），不是 W3C trace id；
+                    # 混用会让下游 TraceContext 校验失败并丢掉整条审计事件。
+                    trace_id=self.audit.trace_id,
+                    evidence={"correlation_id": self.audit.correlation_id},
                 ),
             )
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from krelcode.core.context_usage import ContextUsageSnapshot
+from krelcode.core.trace_ids import is_trace_id
 from krelcode.core.events import ActionInterrupted, ActionStateChanged, AcceptanceEvaluated, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, DirectiveApplied, EnvironmentLifecycleChanged, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, MiddlewareEvaluated, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFinished, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, TaskStateChanged, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, CompactionRehydrated, CompactionValidated, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
@@ -174,8 +175,10 @@ class EventProjector:
         if event.parent_span_id:
             parent_span_id = event.parent_span_id
         trace = self._trace_context(span_id, parent_span_id)
-        if event.trace_id and not event.traceparent and (
-            event.trace_id != trace.trace_id
+        if (
+            is_trace_id(event.trace_id)
+            and not event.traceparent
+            and event.trace_id != trace.trace_id
         ):
             trace = TraceContext(
                 trace_id=event.trace_id,
@@ -184,7 +187,11 @@ class EventProjector:
                 trace_flags=trace.trace_flags,
                 trace_state=trace.trace_state,
             )
-        event_trace_id = str(event.trace_id or trace.trace_id)
+        # 只有合法的 W3C trace id 才透传；否则沿用本轮 run 的 trace，
+        # 事件本身（审计证据）必须保留。
+        event_trace_id = (
+            str(event.trace_id)
+            if is_trace_id(event.trace_id) else trace.trace_id)
         event_traceparent = str(event.traceparent or trace.traceparent)
         envelope = EventEnvelope(
             event_id=event_id,

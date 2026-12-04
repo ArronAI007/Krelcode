@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from krelcode.core.events import EventBus, RunFinished, RunStarted, ToolCallStarted
+from krelcode.core.events import (
+    EventBus,
+    RunFinished,
+    RunStarted,
+    SecurityDecisionRecorded,
+    ToolCallStarted,
+)
+from krelcode.core.trace_ids import is_trace_id
 from krelcode.core.context_events import ContextDropped
 from krelcode.core.messages import ToolCall
 from krelcode.core.redact import SecretRedactor
@@ -409,3 +416,55 @@ def test_web_console_header_has_workspace_provider_and_model(tmp_path: Path) -> 
     assert "run-subtitle" in app_js
     css = (static / "style.css").read_text(encoding="utf-8")
     assert "text-overflow: ellipsis" in css
+
+
+# -- 畸形 trace_id 不能吞掉事件 ---------------------------------------------------------------
+#
+# 曾经 `SecurityDecision.trace_id` 被填成 `correlation_id`（形如 "turn-1:call_demo_1"）。
+# 投影层把它塞进 TraceContext 触发 `ValueError`，整条审计事件被丢弃，用户只看到一行
+# 裸的 `projection_error`。审计证据不该因为一个标识符格式问题而丢失。
+
+def test_projection_keeps_event_with_unusable_trace_id() -> None:
+    projector = EventProjector("run-1", SecretRedactor(), max_string_chars=128)
+    root = projector.project(RunStarted("hello"), 1)
+
+    envelope = projector.project(
+        SecurityDecisionRecorded(
+            tool_call_id="call-1",
+            security={"decision": "allow"},
+            trace_id="turn-1:call-1",
+        ),
+        2,
+    )
+
+    assert envelope.payload["security"]["decision"] == "allow"
+    assert envelope.trace_id == root.trace_id      # 沿用本轮 run 的 trace
+    assert is_trace_id(envelope.trace_id)
+
+
+def test_projection_accepts_well_formed_trace_id() -> None:
+    projector = EventProjector("run-1", SecretRedactor(), max_string_chars=128)
+    trace_id = "0123456789abcdef0123456789abcdef"
+
+    envelope = projector.project(
+        SecurityDecisionRecorded(
+            tool_call_id="call-1", security={}, trace_id=trace_id), 1)
+
+    assert envelope.trace_id == trace_id
+    assert envelope.traceparent.startswith(f"00-{trace_id}-")
+
+
+def test_sink_does_not_drop_security_events_with_bad_trace_id() -> None:
+    drops: list[str] = []
+    sink = ObservabilitySink(
+        Path("/tmp/observability-test"),
+        _manifest(),
+        SecretRedactor(),
+        on_drop=drops.append,
+    )
+
+    sink.on_event(SecurityDecisionRecorded(
+        tool_call_id="call-1", security={}, trace_id="not-a-trace-id"))
+
+    assert sink.projection_failures == 0
+    assert drops == []

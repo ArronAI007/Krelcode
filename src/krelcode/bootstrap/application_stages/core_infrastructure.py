@@ -191,7 +191,9 @@ async def build_observability_sink(
             include_text_previews=options.include_text_previews,
             capture_policy=options.capture_policy,
             retention_policy=options.retention_policy(),
-            on_drop=context.note,
+            on_drop=lambda reason: context.note(
+                f"[observability] 事件未写入 journal（{reason}）；"
+                "详情见 .krelcode/observability/runs/<run>/manifest.json"),
             metric_exporter=InMemoryMetricExporter(),
         )
         await observability.start()

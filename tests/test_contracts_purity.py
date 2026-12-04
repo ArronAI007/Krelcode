@@ -259,3 +259,21 @@ def test_every_all_entry_is_defined_in_the_module() -> None:
     assert not dangling, (
         "这些 __all__ 条目在模块里并不存在（名字搬走了但没更新公开面）："
         f"{dangling}")
+
+
+def test_governance_decision_does_not_misuse_correlation_as_trace_id() -> None:
+    """契约层的同一条规则：correlation_id 进 evidence，不进 trace_id。"""
+    from krelcode.contracts.governance import (
+        AuditCorrelation,
+        GovernanceDecision,
+        PolicyVersion,
+    )
+
+    decision = GovernanceDecision(
+        allowed=True,
+        policy_version=PolicyVersion(source="local", version="1"),
+        audit=AuditCorrelation(correlation_id="turn-1:call-1"),
+    )
+
+    assert decision.security_decision.trace_id == ""
+    assert decision.security_decision.evidence["correlation_id"] == "turn-1:call-1"

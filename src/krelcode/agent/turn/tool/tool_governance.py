@@ -44,11 +44,10 @@ def _security_decision(
         reason=reason,
         approval_id=approval_id,
         sandbox_profile=governance.sandbox_profile,
-        trace_id=(
-            governance.audit.trace_id
-            or governance.audit.correlation_id
-        ),
+        # 只用真正的 W3C trace id；correlation_id 进 evidence 保持可 join
+        trace_id=governance.audit.trace_id,
         evidence={
+            "correlation_id": governance.audit.correlation_id,
             "governance_decision_hash": governance.decision_hash,
             "policy_organization": governance.policy_version.organization,
             "policy_digest": governance.policy_version.digest,

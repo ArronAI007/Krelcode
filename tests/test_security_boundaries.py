@@ -388,3 +388,69 @@ def test_optional_file_scanner_removes_rejected_download(
     assert result.is_error is True
     assert result.data["file_scan_status"] == "malicious"
     assert not (tmp_path / "inputs" / "bad.bin").exists()
+
+
+def test_security_decision_keeps_correlation_out_of_trace_id() -> None:
+    """correlation_id 是审计 join key，不是 W3C trace id。
+
+    曾经这里写成 `audit.trace_id or audit.correlation_id`，结果是 "turn-1:call-1"
+    这样的字符串进了 TraceContext，投影失败并丢掉整条安全决策事件。
+    """
+    from krelcode.agent.turn.tool.tool_governance import _security_decision
+    from krelcode.contracts.governance import (
+        AuditCorrelation,
+        GovernanceDecision,
+        PolicyVersion,
+        SandboxProfile,
+        SecurityDecisionValue,
+    )
+    from krelcode.core.messages import ToolCall
+    from krelcode.core.trace_ids import is_trace_id
+
+    governance = GovernanceDecision(
+        allowed=True,
+        policy_version=PolicyVersion(source="local", version="1"),
+        audit=AuditCorrelation(
+            correlation_id="turn-1:call-1",
+            turn_id="turn-1",
+            request_id="call-1",
+        ),
+    )
+
+    decision = _security_decision(
+        governance,
+        ToolCall("call-1", "read_file", {"path": "a.py"}),
+        decision=SecurityDecisionValue.ALLOW,
+        policy_id="local",
+    )
+
+    assert decision.trace_id == ""
+    assert decision.evidence["correlation_id"] == "turn-1:call-1"
+    assert not is_trace_id(decision.trace_id)
+
+
+def test_security_decision_passes_through_real_trace_id() -> None:
+    from krelcode.agent.turn.tool.tool_governance import _security_decision
+    from krelcode.contracts.governance import (
+        AuditCorrelation,
+        GovernanceDecision,
+        PolicyVersion,
+        SecurityDecisionValue,
+    )
+    from krelcode.core.messages import ToolCall
+
+    trace_id = "0123456789abcdef0123456789abcdef"
+    governance = GovernanceDecision(
+        allowed=True,
+        policy_version=PolicyVersion(source="local", version="1"),
+        audit=AuditCorrelation(trace_id=trace_id, correlation_id="turn-1:call-1"),
+    )
+
+    decision = _security_decision(
+        governance,
+        ToolCall("call-1", "read_file", {"path": "a.py"}),
+        decision=SecurityDecisionValue.ALLOW,
+        policy_id="local",
+    )
+
+    assert decision.trace_id == trace_id
