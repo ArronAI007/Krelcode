@@ -177,6 +177,12 @@ ENTRY
     └── STEP
 ```
 
+事件本身已携带 `trace_id/span_id/parent_span_id`：`AgentLoop` 在发射时用
+`core/trace_spans.py` 绑定 `run → turn（TaskStateChanged）→ step → model/tool`，
+审批事件挂在对应 tool span 下。`semantic_trace` 优先复用事件里的 span id，
+只在读取旧会话（事件没有 span）时按调用关系合成；跨进程/跨语言消费者因此
+不必复刻投影算法，直接按事件组树即可。
+
 工具 Span 不把审批等待算入实际执行窗口；Guardrail 和 HITL 保持独立节点，并通过
 `target_span_id` 指向被保护的 LLM、TOOL 或 AGENT。子 Agent 的模型与工具节点来自
 带父 `tool_call_id` 的子事件 Feed，并真实挂在派发 TOOL 下。

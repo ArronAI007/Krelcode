@@ -165,7 +165,7 @@ class _Builder:
 
     def _run_started(self, event: EventEnvelope, at: float) -> None:
         self.entry = self._add(
-            self._span_id("entry", self.run_id),
+            event.span_id or self._span_id("entry", self.run_id),
             "",
             AgentSemanticKind.ENTRY,
             "entry",
@@ -211,7 +211,7 @@ class _Builder:
         parent = self._agent_parent()
         step = event.payload.get("step", 0)
         self.current_step = self._add(
-            self._span_id("step", str(step)),
+            event.span_id or self._span_id("step", str(step)),
             parent,
             AgentSemanticKind.STEP,
             f"step {step}",
@@ -273,7 +273,7 @@ class _Builder:
         tool_call = payload if isinstance(payload, Mapping) else {}
         call_id = str(tool_call.get("id") or event.event_id)
         span = self._add(
-            self._span_id("tool", call_id),
+            event.span_id or self._span_id("tool", call_id),
             self._active_parent(),
             AgentSemanticKind.TOOL,
             f"execute_tool {tool_call.get('name') or 'tool'}",
@@ -652,7 +652,7 @@ class _Builder:
     ) -> _Draft:
         attributes = dict(extra_attributes or {})
         span = self._add(
-            self._span_id(kind.value.lower(), event.event_id),
+            event.span_id or self._span_id(kind.value.lower(), event.event_id),
             parent or self._active_parent(),
             kind,
             name,

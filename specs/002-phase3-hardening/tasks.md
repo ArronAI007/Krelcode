@@ -32,9 +32,9 @@
 
 ## Phase 3: G3 — 事件 span 链（P2）
 
-- [ ] T011 turn/model/tool 事件在生成时填 `span_id` / `parent_span_id`，根 span 唯一
-- [ ] T012 `observability/semantic_trace.py` 改为只投影、不补造
-- [ ] T013 新增 `tests/test_event_span_chain.py`，断言跨进程消费者可直接组树
+- [x] T011 turn/model/tool 事件在生成时填 `span_id` / `parent_span_id`，根 span 唯一
+- [x] T012 `observability/semantic_trace.py` 改为只投影、不补造
+- [x] T013 新增 `tests/test_event_span_chain.py`，断言跨进程消费者可直接组树
 
 ---
 

@@ -17,6 +17,7 @@ from krelcode.core.interactions import UserInputPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import EventBus, QueryPhaseChanged, RunStarted, TaskStateChanged, AgentEvent
+from krelcode.core.trace_spans import TraceSpanBinder
 from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
 from krelcode.contracts import AcceptanceEvaluatorPort, KnowledgeServicePort
@@ -173,6 +174,7 @@ class AgentLoop(
                 ),
             )
         self._runtime_state = AgentRuntimeState()
+        self._trace_binder = TraceSpanBinder()
         self.services = build_agent_services(
             llm=llm,
             registry=registry,
@@ -314,14 +316,11 @@ class AgentLoop(
     def set_observability_trace_context(self, trace: TraceContext | None) -> None:
         """Bind the process-wide observability trace to this turn engine."""
         self.observability_trace_context = trace
+        if trace is not None:
+            self._trace_binder.bind_context(trace)
 
     async def _emit(self, event: AgentEvent) -> None:
-        trace = self.observability_trace_context
-        if trace is not None and not event.trace_id:
-            event = replace(
-                event,
-                trace_id=str(getattr(trace, "trace_id", "") or ""),
-            )
+        event = self._trace_binder.bind(event)
         previous_state = self._routing_state_key()
         outcomes = self.routing_tracker.observe(event)
         for outcome in outcomes:
