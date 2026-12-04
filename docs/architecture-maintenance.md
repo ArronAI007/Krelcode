@@ -218,8 +218,21 @@ grep -rn "src/krelcode/[a-z_/]*\.py" --include='*.py' src/krelcode/benchmarks/ |
 > 一个模块若定义了 ≥3 个 dataclass，它的顶层公开函数就不许返回这些 DTO；
 > `from_`/`to_`/`as_` 是形状自身职责，放行。
 
-派生逻辑放 `*_derivation.py` / `*_state_objects.py`。历史遗留登记在
-`[derivation_exceptions]`，只减不增。
+派生逻辑放 `*_derivation.py` / `*_state_objects.py`。命名规则：`<x>_derivation`
+与其 DTO 模块 `<x>` 同域（派生模块继承被派生对象的命名，不为它另造域名）。
+
+**迁移一条派生函数的固定动作**（本轮清完 20 条，平均 15 分钟/条）：
+
+1. 把函数连同它**独占**的私有辅助/常量一起搬出（被 DTO 的 `__post_init__` 用到的
+   `_strings` 之类必须留下；判断依据是"其余定义是否还引用它"，注意不要漏掉 class
+   里的引用——只扫顶层函数会误判）；
+2. 新模块从原模块导入它用到的 DTO；
+3. 重定向消费者（`from krelcode.contracts.x import f` → `...x_derivation`），
+   汇总面 `_aggregateN` 同步；
+4. 原模块 `__all__` 删条目（公开面诚实性闸门会检查）；
+5. 清单：域名列表加 `<x>_derivation`，删除 `[derivation_exceptions]` 对应条目。
+
+20 条全部清空后 `[derivation_exceptions]` 已从清单删除；闸门现在是"默认没有例外"。
 
 **写闸门时必须反向验证**：先用一处真实违规证明它会失败，再相信"零违反"。
 实例：最初版规则只匹配 `ast.Name`，而 `@dataclass(frozen=True)` 是 `ast.Call`，
