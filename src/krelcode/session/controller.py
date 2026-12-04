@@ -415,6 +415,7 @@ class SessionController:
             outbound_data_guard=current_services.outbound_data_guard,
             file_scanner=current_services.file_scanner,
             agent_identity_registry=current_services.agent_identity_registry,
+            file_versions=current_services.file_versions,
         )
 
     def _command_context(self, request: CommandRequest) -> CommandContext:

@@ -258,6 +258,25 @@ class CommandDescriptor:
     source: str = "builtin"
 
 
+@runtime_checkable
+class FileVersionRegistryPort(Protocol):
+    """Session-scoped record of the file content the agent last observed.
+
+    The registry never enters model context: it exists so a later write can
+    detect that the file changed underneath the agent. Implementations must be
+    isolated per session (one ``AgentLoop``), not shared globally.
+    """
+
+    def get(self, path: str) -> Optional[str]:
+        """Return the recorded digest for an absolute workspace path."""
+
+    def record(self, path: str, digest: str) -> None:
+        """Record the digest observed after a successful read or write."""
+
+    def forget(self, path: str) -> None:
+        """Drop a record when the file no longer exists."""
+
+
 @dataclass(frozen=True)
 class ToolServices:
     commands: Tuple[CommandDescriptor, ...] = ()
@@ -267,6 +286,7 @@ class ToolServices:
     outbound_data_guard: Optional[OutboundDataGuardPort] = None
     file_scanner: Optional[FileScannerPort] = None
     agent_identity_registry: Optional[AgentIdentityRegistryPort] = None
+    file_versions: Optional[FileVersionRegistryPort] = None
 
     def has_command(self, name: str) -> bool:
         normalized = name if name.startswith("/") else f"/{name}"
@@ -692,4 +712,5 @@ __all__ = [
     "ToolSource",
     "ToolTier",
     "TurnAbortSignal",
+    "FileVersionRegistryPort",
 ]

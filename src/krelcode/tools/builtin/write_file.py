@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Dict
 
 from ...contracts.tool import ToolContext
@@ -11,6 +12,7 @@ from ..paths import (
     PathOutsideWorkspaceError,
     UnsafeFileError,
     atomic_write_text,
+    read_text_file_with_snapshot,
     resolve_in_workspace,
 )
 from ..prompt import ToolPromptExample
@@ -81,10 +83,35 @@ file when the full final content is known.
             return ToolResult(content=f"目标是已存在的目录: {path}", is_error=True)
 
         existed = path.exists()
+        snapshot = None
+        registry = ctx.services.file_versions
+        if existed:
+            try:
+                current_text, snapshot = read_text_file_with_snapshot(path)
+            except (OSError, UnsafeFileError, FileChangedError) as e:
+                return ToolResult(content=f"读取目标失败: {e}", is_error=True)
+            expected_digest = (
+                registry.get(str(path)) if registry is not None else None
+            )
+            if (
+                expected_digest is not None
+                and hashlib.sha256(
+                    current_text.encode("utf-8")).hexdigest() != expected_digest
+            ):
+                return ToolResult(
+                    content=(
+                        f"文件在读取后已被外部修改，已拒绝覆盖: {path}。"
+                        "请重新读取该文件后再决定写入内容。"
+                    ),
+                    is_error=True,
+                )
         try:
-            atomic_write_text(path, content)
+            atomic_write_text(path, content, expected=snapshot)
         except (OSError, UnsafeFileError, FileChangedError) as e:
             return ToolResult(content=f"写入失败: {e}", is_error=True)
+        if registry is not None:
+            registry.record(
+                str(path), hashlib.sha256(content.encode("utf-8")).hexdigest())
 
         verb = "覆盖" if existed else "创建"
         n_lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)

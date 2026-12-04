@@ -143,7 +143,9 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 5. 审批被拒/超时 → 该 tool_call 记为拒绝，不执行；
 6. 单次授权已消费 → 重放被拒（`safety/approval_consumption.py`）；
 7. 预算耗尽 → `budget_exhausted` 或 `partial_delivery`，不再继续；
-8. 验收不通过 → 继续下一步，达到 `max_recovery_attempts` 后 `failed`。
+8. 验收不通过 → 继续下一步，达到 `max_recovery_attempts` 后 `failed`；
+9. 文件在会话内读取后被外部修改 → `write_file` / `edit_file` 拒绝写入并提示重新读取
+   （会话级版本记录在 `tools/runtime/file_versions.py`，由工具层注入，不进入模型上下文）。
 
 恢复手段：`/undo`（检查点）、`--resume`（任务状态）、`doctor`（环境与状态诊断）。
 审批链路的完整顺序与不变量见 [approval-chain.md](approval-chain.md)。

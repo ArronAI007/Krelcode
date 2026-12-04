@@ -13,7 +13,7 @@ the remaining call sites migrate incrementally.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -493,6 +493,21 @@ def build_agent_services(
     artifact_store: Optional["ArtifactStorePort"] = None,
 ) -> AgentServices:
     """Build the stable service graph shared by all turn executors."""
+    # A session-scoped file-version registry detects stale whole-file writes.
+    # It is injected here (once per loop) rather than created inside tools, so
+    # two sessions never share a registry and tools stay dependency-free.
+    if tool_context.services.file_versions is None:
+        from krelcode.tools.runtime.file_versions import (
+            InMemoryFileVersionRegistry,
+        )
+
+        tool_context = replace(
+            tool_context,
+            services=replace(
+                tool_context.services,
+                file_versions=InMemoryFileVersionRegistry(),
+            ),
+        )
     # Import concrete agent-layer implementations lazily to keep this helper out
     # of import cycles while retaining the same construction semantics as before.
     from krelcode.agent.context.context_assembler import ContextAssembler

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 from typing import Any, Dict, List
 
 from ...contracts.tool import ToolContext
@@ -131,6 +132,22 @@ expand the context. Do not guess whitespace or force an ambiguous replacement.
         except (ValueError, OSError, UnsafeFileError, FileChangedError) as e:
             return ToolResult(content=str(e), is_error=True)
 
+        registry = ctx.services.file_versions
+        if registry is not None:
+            expected_digest = registry.get(str(path))
+            if (
+                expected_digest is not None
+                and hashlib.sha256(text.encode("utf-8")).hexdigest()
+                != expected_digest
+            ):
+                return ToolResult(
+                    content=(
+                        f"文件在读取后已被外部修改，已拒绝编辑: {path}。"
+                        "请重新读取该文件后再编辑。"
+                    ),
+                    is_error=True,
+                )
+
         count = text.count(old)
         if count == 0:
             hint = _close_line_hint(text, old)
@@ -154,6 +171,9 @@ expand the context. Do not guess whitespace or force an ambiguous replacement.
             atomic_write_text(path, updated, expected=snapshot)
         except (OSError, UnsafeFileError, FileChangedError) as e:
             return ToolResult(content=f"写入失败: {e}", is_error=True)
+        if registry is not None:
+            registry.record(
+                str(path), hashlib.sha256(updated.encode("utf-8")).hexdigest())
 
         diff = _unified_diff(text, updated, str(path))
         return ToolResult(

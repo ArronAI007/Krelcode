@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Dict
 
@@ -86,6 +87,13 @@ of the runtime contract and must not be bypassed.
             text = read_text_file(path)
         except (ValueError, OSError, UnsafeFileError, FileChangedError) as e:
             return ToolResult(content=str(e), is_error=True)
+
+        # Remember the full pre-redaction body so a later write can detect an
+        # external edit. Never derive this from the sliced/redacted view.
+        registry = ctx.services.file_versions
+        if registry is not None:
+            registry.record(
+                str(path), hashlib.sha256(text.encode("utf-8")).hexdigest())
 
         redacted = category in ("redact_env", "redact_toml")
         if category == "redact_env":
