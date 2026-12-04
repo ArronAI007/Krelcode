@@ -42,7 +42,7 @@ def _sandbox(workspace: Path) -> ExecutionSandbox:
             cpu_seconds=30,
             memory_mb=2048,
             storage_mb=100,
-            process_limit=32,
+            process_limit=512,
         ),
     )
 
@@ -60,7 +60,7 @@ def _contract() -> EnvironmentContract:
             cpu_seconds=30,
             memory_mb=2048,
             storage_mb=100,
-            process_limit=32,
+            process_limit=512,
         ),
         workspace=EnvironmentWorkspacePolicy(enabled=True),
     )

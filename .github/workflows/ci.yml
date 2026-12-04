@@ -118,6 +118,9 @@ jobs:
             grep -E "^(FAILED|ERROR)" pytest.out | head -40 | while IFS= read -r line; do
               echo "::error title=pytest::${line}"
             done
+            tail -40 pytest.out | while IFS= read -r line; do
+              echo "::error title=pytest-tail::${line}"
+            done
             {
               echo "## Full test suite failures"
               echo '```'
