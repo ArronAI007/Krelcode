@@ -1,0 +1,630 @@
+version = 1
+# Harness 基线清单（机器可读）
+#
+# 作用：把 `specs/001-harness-baseline/spec.md` 的 P0 需求固定成
+#       "需求 → 模块 → 测试 → 状态" 的映射，供
+#       `tests/test_harness_baseline.py` 机械校验。
+#
+# 约定：
+# 1. `modules` 与 `tests` 是**仓库根相对路径**，禁止绝对路径与 `..`。
+# 2. `tests` 只登记已经存在的测试文件；尚未落地的断言写在 `assertions`。
+# 3. `status` 三态：satisfied（已有断言）/ assertion_gap（实现有、断言缺）/ missing（都没有）。
+# 4. 新增/修改本文件必须在同一提交里更新 `specs/001-harness-baseline/traceability.md`。
+# 5. 这是基线，不是愿望清单：只登记可验证的能力，不登记"计划中"的产品功能。
+
+[meta]
+baseline = "P0"
+spec = "specs/001-harness-baseline/spec.md"
+traceability = "specs/001-harness-baseline/traceability.md"
+suite = "tests/test_harness_baseline.py"
+suite_timeout_seconds = 60
+minimum_p0_requirements = 40
+
+[domains]
+loop = "回合循环与终止语义"
+context = "上下文装配与预算"
+tools = "工具声明与执行"
+safety = "审批、凭据与沙箱边界"
+model = "模型端口与能力协商"
+session = "会话状态、检查点与恢复"
+events = "事件模型与可观测"
+structure = "组装根、配置所有权与依赖方向"
+failure = "失败、超时与取消语义"
+governance = "基线清单、追溯与文档同步"
+
+# ---------------------------------------------------------------------------
+# A. 回合循环
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-001"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = ["src/krelcode/session/controller.py"]
+tests = ["tests/test_session_controller.py", "tests/test_harness_baseline.py"]
+assertions = ["test_single_flight_turn"]
+
+[[requirement]]
+id = "FR-002"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = [
+  "src/krelcode/agent/turn/assemble",
+  "src/krelcode/agent/turn/model",
+  "src/krelcode/agent/turn/tool",
+  "src/krelcode/agent/turn/replay",
+]
+tests = ["tests/test_turn_phases.py", "tests/test_explicit_loop_state.py"]
+assertions = ["test_tool_loop_emits_all_five_phases_and_observation"]
+
+[[requirement]]
+id = "FR-003"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = ["src/krelcode/agent/turn/entry/loop.py"]
+tests = [
+  "tests/test_agent_loop.py",
+  "tests/test_explicit_loop_state.py",
+  "tests/test_harness_baseline.py",
+]
+assertions = [
+  "test_loop_stops_on_no_tool_calls",
+  "test_stagnation_terminates_with_reason",
+]
+
+[[requirement]]
+id = "FR-004"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = ["src/krelcode/agent/turn/assemble/budget_control.py"]
+tests = [
+  "tests/test_budget_ledger.py",
+  "tests/test_budget_semantics.py",
+  "tests/test_harness_baseline.py",
+]
+assertions = ["test_budget_exhaustion_before_model_call"]
+
+[[requirement]]
+id = "FR-005"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = ["src/krelcode/agent/turn/tool"]
+tests = ["tests/test_e2e_files.py", "tests/test_harness_baseline.py"]
+assertions = ["test_tool_error_is_result_not_exception"]
+
+[[requirement]]
+id = "FR-006"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = ["src/krelcode/core/abort.py"]
+tests = ["tests/test_steering_interrupt_resume.py", "tests/test_harness_baseline.py"]
+assertions = ["test_cancel_stops_side_effects"]
+
+[[requirement]]
+id = "FR-007"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = ["src/krelcode/contracts/loop.py"]
+tests = ["tests/test_explicit_loop_state.py"]
+assertions = ["test_hard_budget_termination_carries_unfinished_manifest"]
+
+[[requirement]]
+id = "FR-008"
+priority = "P0"
+domain = "loop"
+status = "satisfied"
+modules = ["src/krelcode/agent/turn/replay"]
+tests = ["tests/test_turn_phases.py", "tests/test_harness_baseline.py"]
+assertions = ["test_replay_same_inputs_same_calls"]
+
+# ---------------------------------------------------------------------------
+# B. 上下文装配
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-009"
+priority = "P0"
+domain = "context"
+status = "satisfied"
+modules = [
+  "src/krelcode/agent/turn/assemble/context_turn.py",
+  "src/krelcode/contracts/context_manifest.py",
+]
+tests = ["tests/test_context_assembler.py", "tests/test_context_manifest.py"]
+assertions = ["test_assembler_uses_category_priority_and_source_order"]
+
+[[requirement]]
+id = "FR-010"
+priority = "P0"
+domain = "context"
+status = "satisfied"
+modules = ["src/krelcode/agent/turn/assemble/context_turn.py"]
+tests = ["tests/test_context_assembler.py", "tests/test_harness_baseline.py"]
+assertions = ["test_assembly_is_deterministic"]
+
+[[requirement]]
+id = "FR-011"
+priority = "P1"
+domain = "context"
+status = "satisfied"
+modules = [
+  "src/krelcode/agent/context/compression.py",
+  "src/krelcode/llm/cache_planner.py",
+]
+tests = ["tests/test_context_cache_ledger.py", "tests/test_harness_baseline.py"]
+assertions = ["test_static_prefix_stable_across_turns"]
+
+[[requirement]]
+id = "FR-012"
+priority = "P0"
+domain = "context"
+status = "satisfied"
+modules = ["src/krelcode/core/durable_files.py", "src/krelcode/tools/runtime"]
+tests = ["tests/test_rich_tool_results.py", "tests/test_harness_baseline.py"]
+assertions = ["test_large_output_spilled_with_reference"]
+
+[[requirement]]
+id = "FR-013"
+priority = "P0"
+domain = "context"
+status = "satisfied"
+modules = ["src/krelcode/core/layout.py", "src/krelcode/agent/prompt"]
+tests = ["tests/test_layered_rules.py", "tests/test_context.py"]
+assertions = ["test_nonexistent_nested_target_uses_nearest_existing_ancestor_rules"]
+
+[[requirement]]
+id = "FR-014"
+priority = "P0"
+domain = "context"
+status = "satisfied"
+modules = ["src/krelcode/agent/turn/assemble", "src/krelcode/core/context_events.py"]
+tests = ["tests/test_harness_baseline.py"]
+assertions = ["test_source_failure_emits_warning"]
+
+# ---------------------------------------------------------------------------
+# C. 工具
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-015"
+priority = "P0"
+domain = "tools"
+status = "satisfied"
+modules = ["src/krelcode/contracts/tool.py", "src/krelcode/tools/schema.py"]
+tests = ["tests/test_tool_schema.py"]
+assertions = ["test_invalid_arguments_fail_before_policy_and_execute"]
+
+[[requirement]]
+id = "FR-016"
+priority = "P0"
+domain = "tools"
+status = "satisfied"
+modules = ["src/krelcode/tools/builtin"]
+tests = ["tests/test_e2e_files.py", "tests/test_e2e_shell.py", "tests/test_harness_baseline.py"]
+assertions = ["test_baseline_tool_set_present"]
+
+[[requirement]]
+id = "FR-017"
+priority = "P0"
+domain = "tools"
+status = "satisfied"
+modules = ["src/krelcode/tools/builtin/edit_file.py"]
+tests = ["tests/test_e2e_files.py", "tests/test_harness_baseline.py"]
+assertions = ["test_edit_requires_unique_match"]
+
+[[requirement]]
+id = "FR-018"
+priority = "P0"
+domain = "tools"
+status = "satisfied"
+modules = [
+  "src/krelcode/tools/builtin/run_command.py",
+  "src/krelcode/core/process.py",
+]
+tests = ["tests/test_e2e_shell.py", "tests/test_shell_jobs.py"]
+assertions = [
+  "test_kill_terminates_running_process_and_marks_killed",
+  "test_long_output_keeps_bounded_tail_and_reports_truncation",
+]
+
+[[requirement]]
+id = "FR-019"
+priority = "P0"
+domain = "tools"
+status = "satisfied"
+modules = ["src/krelcode/core/events.py"]
+tests = ["tests/test_semantic_event_protocol.py", "tests/test_harness_baseline.py"]
+assertions = ["test_tool_events_paired"]
+note = "截断标记在结果正文（全文已存盘引用），不是独立事件字段"
+
+[[requirement]]
+id = "FR-020"
+priority = "P0"
+domain = "tools"
+status = "satisfied"
+modules = ["src/krelcode/tools"]
+tests = ["tests/test_architecture.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-021"
+priority = "P1"
+domain = "tools"
+status = "satisfied"
+modules = ["src/krelcode/tools/extension", "src/krelcode/mcp"]
+tests = ["tests/test_command_mcp.py", "tests/test_harness_baseline.py"]
+assertions = ["test_extension_tools_share_registry"]
+
+# ---------------------------------------------------------------------------
+# D. 安全与审批
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-022"
+priority = "P0"
+domain = "safety"
+status = "satisfied"
+modules = ["src/krelcode/contracts/tool.py"]
+tests = ["tests/test_action_approvals.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-023"
+priority = "P0"
+domain = "safety"
+status = "satisfied"
+modules = ["src/krelcode/safety/policy.py"]
+tests = ["tests/test_action_approvals.py"]
+assertions = ["test_write_requires_approval_by_default"]
+
+[[requirement]]
+id = "FR-024"
+priority = "P0"
+domain = "safety"
+status = "satisfied"
+modules = ["src/krelcode/contracts/approvals.py"]
+tests = ["tests/test_approval_broker.py", "tests/test_action_approvals.py"]
+assertions = ["test_policy_emits_action_bound_preview_and_grant"]
+
+[[requirement]]
+id = "FR-025"
+priority = "P0"
+domain = "safety"
+status = "satisfied"
+modules = ["src/krelcode/safety/approval_consumption.py"]
+tests = ["tests/test_action_approvals.py", "tests/test_harness_baseline.py"]
+assertions = ["test_allow_once_grant_not_reused", "test_concurrent_grant_consumption"]
+
+[[requirement]]
+id = "FR-026"
+priority = "P0"
+domain = "safety"
+status = "satisfied"
+modules = ["src/krelcode/safety/policy.py", "src/krelcode/safety/runtime.py"]
+tests = ["tests/test_approval_broker.py", "tests/test_harness_baseline.py"]
+assertions = ["test_approval_wait_cancels_on_upstream_death"]
+
+[[requirement]]
+id = "FR-027"
+priority = "P1"
+domain = "safety"
+status = "satisfied"
+modules = ["src/krelcode/safety/sandbox.py"]
+tests = ["tests/test_isolation_control.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-028"
+priority = "P0"
+domain = "safety"
+status = "satisfied"
+modules = ["src/krelcode/safety/credentials.py", "src/krelcode/core/redact.py"]
+tests = ["tests/test_security_boundaries.py"]
+assertions = ["test_outbound_data_guard_denies_secrets_classification_and_inspector"]
+
+# ---------------------------------------------------------------------------
+# E. 模型端口
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-029"
+priority = "P0"
+domain = "model"
+status = "satisfied"
+modules = ["src/krelcode/llm/base.py", "src/krelcode/llm/providers"]
+tests = ["tests/test_provider_tool_streaming.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-030"
+priority = "P0"
+domain = "model"
+status = "satisfied"
+modules = ["src/krelcode/llm/base.py"]
+tests = ["tests/test_prompt_profiles.py", "tests/test_harness_baseline.py"]
+assertions = ["test_capability_downgrade_at_assembly"]
+
+[[requirement]]
+id = "FR-031"
+priority = "P0"
+domain = "model"
+status = "satisfied"
+modules = ["src/krelcode/llm/retry.py", "src/krelcode/llm/error_policy.py"]
+tests = ["tests/test_gateway_attempt_budget.py"]
+assertions = ["test_fallback_attempts_have_independent_metadata_and_usage"]
+
+[[requirement]]
+id = "FR-032"
+priority = "P0"
+domain = "model"
+status = "satisfied"
+modules = ["src/krelcode/core/pricing.py", "src/krelcode/llm/base.py"]
+tests = ["tests/test_context_observability.py"]
+assertions = []
+
+# ---------------------------------------------------------------------------
+# F. 会话与持久化
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-033"
+priority = "P0"
+domain = "session"
+status = "satisfied"
+modules = ["src/krelcode/session/recorder.py", "src/krelcode/session/checkpoint.py"]
+tests = [
+  "tests/test_checkpoint.py",
+  "tests/test_event_log.py",
+  "tests/test_harness_baseline.py",
+]
+assertions = ["test_event_log_monotonic_and_checkpointed"]
+
+[[requirement]]
+id = "FR-034"
+priority = "P0"
+domain = "session"
+status = "satisfied"
+modules = ["src/krelcode/session/task_recovery.py"]
+tests = ["tests/test_durable_recovery_actions.py", "tests/test_harness_baseline.py"]
+assertions = ["test_unknown_side_effect_goes_to_reconcile"]
+
+[[requirement]]
+id = "FR-035"
+priority = "P0"
+domain = "session"
+status = "satisfied"
+modules = ["src/krelcode/session/state.py"]
+tests = ["tests/test_state_checkpoint.py", "tests/test_harness_baseline.py"]
+assertions = ["test_old_format_gives_migration_hint"]
+
+[[requirement]]
+id = "FR-036"
+priority = "P0"
+domain = "session"
+status = "satisfied"
+modules = ["src/krelcode/session/controller.py", "src/krelcode/ui/command_dispatch.py"]
+tests = ["tests/test_command_handlers.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-037"
+priority = "P1"
+domain = "session"
+status = "assertion_gap"
+modules = ["src/krelcode/bootstrap"]
+tests = ["tests/test_fork_context.py"]
+assertions = ["test_two_sessions_do_not_share_mutable_state"]
+
+# ---------------------------------------------------------------------------
+# G. 事件与可观测
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-038"
+priority = "P0"
+domain = "events"
+status = "satisfied"
+modules = ["src/krelcode/core/events.py"]
+tests = ["tests/test_repl_event_architecture.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-039"
+priority = "P0"
+domain = "events"
+status = "satisfied"
+modules = ["src/krelcode/core/events.py"]
+tests = ["tests/test_session_event_contract.py"]
+assertions = ["test_every_concrete_agent_event_has_a_stable_session_family"]
+
+[[requirement]]
+id = "FR-040"
+priority = "P1"
+domain = "events"
+status = "satisfied"
+modules = ["src/krelcode/core/trace_ids.py"]
+tests = ["tests/test_runtime_event_consistency.py", "tests/test_harness_baseline.py"]
+assertions = ["test_trace_context_links_run_and_tool_events"]
+note = "trace_id 已传播并可断言；span 父子链尚未逐事件生成（P1）"
+
+[[requirement]]
+id = "FR-041"
+priority = "P0"
+domain = "events"
+status = "satisfied"
+modules = ["src/krelcode/core/events.py"]
+tests = ["tests/test_event_log.py", "tests/test_harness_baseline.py"]
+assertions = ["test_subscriber_failure_isolated"]
+
+[[requirement]]
+id = "FR-042"
+priority = "P1"
+domain = "events"
+status = "satisfied"
+modules = ["src/krelcode/ui", "src/krelcode/channel"]
+tests = ["tests/test_channel_task_events.py", "tests/test_harness_baseline.py"]
+assertions = ["test_events_render_without_loop"]
+
+# ---------------------------------------------------------------------------
+# H. 组装、配置与依赖
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-043"
+priority = "P0"
+domain = "structure"
+status = "satisfied"
+modules = ["src/krelcode/bootstrap/application_builder.py"]
+tests = ["tests/test_architecture.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-044"
+priority = "P0"
+domain = "structure"
+status = "satisfied"
+modules = ["src/krelcode/core/settings.py", "src/krelcode/core/layout.py"]
+tests = ["tests/test_architecture.py", "tests/test_harness_baseline.py"]
+assertions = ["test_layout_and_settings_are_single_owners"]
+
+[[requirement]]
+id = "FR-045"
+priority = "P0"
+domain = "structure"
+status = "satisfied"
+modules = ["src/krelcode/contracts", "src/krelcode/core"]
+tests = ["tests/test_architecture.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-046"
+priority = "P0"
+domain = "structure"
+status = "satisfied"
+modules = ["architecture/baseline.toml", "scripts/check_architecture_ratchet.py"]
+tests = ["tests/test_architecture_ratchet.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-047"
+priority = "P1"
+domain = "structure"
+status = "satisfied"
+modules = ["src/krelcode/bootstrap", "src/krelcode/llm/providers"]
+tests = ["tests/test_provider_tool_streaming.py", "tests/test_harness_baseline.py"]
+assertions = ["test_new_provider_adapter_without_kernel_change"]
+
+# ---------------------------------------------------------------------------
+# I. 失败语义
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-048"
+priority = "P0"
+domain = "failure"
+status = "satisfied"
+modules = ["src/krelcode/core/errors.py"]
+tests = ["tests/test_harness_baseline.py"]
+assertions = ["test_all_waits_have_timeout_or_death"]
+
+[[requirement]]
+id = "FR-049"
+priority = "P0"
+domain = "failure"
+status = "satisfied"
+modules = ["src/krelcode/core/process.py"]
+tests = ["tests/test_e2e_shell.py"]
+assertions = []
+
+[[requirement]]
+id = "FR-050"
+priority = "P0"
+domain = "failure"
+status = "satisfied"
+modules = ["src/krelcode/core/errors.py", "src/krelcode/doctor.py"]
+tests = ["tests/test_doctor_init.py", "tests/test_bootstrap_architecture.py"]
+assertions = ["test_stale_task_state_becomes_an_actionable_build_error"]
+
+[[requirement]]
+id = "FR-051"
+priority = "P0"
+domain = "failure"
+status = "satisfied"
+modules = ["tests/test_architecture.py"]
+tests = ["tests/test_architecture.py"]
+assertions = []
+
+# ---------------------------------------------------------------------------
+# J. 基线治理
+# ---------------------------------------------------------------------------
+
+[[requirement]]
+id = "FR-052"
+priority = "P0"
+domain = "governance"
+status = "satisfied"
+modules = ["architecture/harness_baseline.toml"]
+tests = ["tests/test_harness_baseline.py"]
+assertions = [
+  "test_baseline_manifest_schema",
+  "test_security_deviations_reference_requirements",
+]
+
+[[requirement]]
+id = "FR-053"
+priority = "P0"
+domain = "governance"
+status = "satisfied"
+modules = ["specs/001-harness-baseline/traceability.md"]
+tests = ["tests/test_harness_baseline.py"]
+assertions = ["test_every_p0_requirement_has_assertion"]
+
+[[requirement]]
+id = "FR-054"
+priority = "P0"
+domain = "governance"
+status = "satisfied"
+modules = [
+  "src/krelcode/contracts/loop.py",
+  "architecture/turn_phases.toml",
+]
+tests = ["tests/test_turn_phases.py"]
+assertions = ["test_phase_vocabulary_mapping_documented"]
+
+[[requirement]]
+id = "FR-055"
+priority = "P0"
+domain = "governance"
+status = "satisfied"
+modules = ["docs/harness-baseline.md"]
+tests = ["tests/test_harness_baseline.py"]
+assertions = ["test_baseline_docs_reference_live_modules"]
+
+# ---------------------------------------------------------------------------
+# 安全差异登记
+# ---------------------------------------------------------------------------
+#
+# 基线不变量见 FR-023/025/026。任何"实现达不到基线"的地方都登记在这里，
+# 而不是通过放宽断言让它变绿。每条差异必须有 scope 与 exit_criteria。
+
+[security]
+required_invariants = [
+  "single_use_grants",
+  "approval_wait_must_terminate",
+  "auto_allow_must_be_auditable",
+]
+
+[[security.deviation]]
+id = "SEC-001"
+requirement = "FR-023"
+scope = "non-interactive run mode"
+status = "accepted"
+detail = "headless 模式按 workspace-write 语义放行 write_file/edit_file，不逐次审批；交互式 REPL 默认 review_writes=True。"
+exit_criteria = "二选一后删除本条：装配期显式声明信任边界（--auto-approve / sandbox profile），或改为默认逐次审批。"
