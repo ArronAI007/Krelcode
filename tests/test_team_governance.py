@@ -42,11 +42,11 @@ from krelcode.contracts.team_governance import (
 )
 from krelcode.core.redact import SecretRedactor
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.team_coordinator import (
+from krelcode.runtime.orchestration.team.team_coordinator import (
     TeamCoordinator,
     TemplateTeamSubmissionFactory,
 )
-from krelcode.runtime.execution.team_observability import (
+from krelcode.runtime.orchestration.team.team_observability import (
     TeamObservationProjector,
     high_risk_audit_allows,
 )

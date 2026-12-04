@@ -16,7 +16,7 @@ from .task_phase import (
     TaskPhaseHandlerRegistry,
     TaskPhaseKey,
 )
-from .team_coordinator import (
+from ..orchestration.team.team_coordinator import (
     MemberPreflightResult,
     NoEligibleTeamMember,
     TeamCoordinator,
@@ -25,26 +25,26 @@ from .team_coordinator import (
     TeamSubmissionFactoryPort,
     TemplateTeamSubmissionFactory,
 )
-from .team_topology import TeamTopologyPolicy
-from .team_authority import (
+from ..orchestration.team.team_topology import TeamTopologyPolicy
+from ..orchestration.team.team_authority import (
     authority_boundary,
     build_authority_snapshot,
     intersect_authority,
 )
-from .team_metrics import TeamMetricsReport, build_team_metrics
-from .team_observability import (
+from ..orchestration.team.team_metrics import TeamMetricsReport, build_team_metrics
+from ..orchestration.team.team_observability import (
     TeamObservationProjector,
     TeamObservabilityRecord,
     high_risk_audit_allows,
 )
-from .team_routing import (
+from ..orchestration.team.team_routing import (
     AgentRouteLike,
     TeamDynamicRouter,
     TeamRoutingCandidate,
     TeamRoutingDecision,
     TeamRoutingProposal,
 )
-from .team_adapters import (
+from ..orchestration.team.team_adapters import (
     CodingAgentMemberAdapter,
     FrameworkAgentMemberAdapter,
     LocalTeamArtifactPublisher,

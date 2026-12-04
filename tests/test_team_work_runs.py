@@ -22,7 +22,7 @@ from krelcode.contracts.team import (
     WorkItemRunStatus,
 )
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.team_coordinator import (
+from krelcode.runtime.orchestration.team.team_coordinator import (
     TeamCoordinator,
     TemplateTeamSubmissionFactory,
 )

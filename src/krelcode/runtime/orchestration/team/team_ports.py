@@ -14,18 +14,18 @@ from typing import Mapping, Protocol, Sequence
 from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
-from ...contracts.delegation_primitives import DelegationKnownContext
+from ....contracts.delegation_primitives import DelegationKnownContext
 from krelcode.contracts.plan import PlanRevision
-from ...contracts.team_governance import TeamTraceContext
+from ....contracts.team_governance import TeamTraceContext
 from .team_routing import TeamDynamicRouter, TeamRoutingDecision
-from ...contracts.team_store import TeamStorePort
+from ....contracts.team_store import TeamStorePort
 from .team_metrics import TeamMetricsReport
 from .team_observability import TeamObservationProjector, TeamObservabilityRecord
-from ...contracts.communication import (
+from ....contracts.communication import (
     CommunicationContract,
     CommunicationNegotiation,
 )
-from ...contracts.team import (
+from ....contracts.team import (
     MemberAdapterManifest,
     MemberAdapterProbe,
     TeamArtifactDelivery,

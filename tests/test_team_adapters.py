@@ -26,14 +26,14 @@ from krelcode.contracts.team import (
 )
 from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.gateway.remote_agent import RemoteAgentTaskExecutor
-from krelcode.runtime.execution.team_adapters import (
+from krelcode.runtime.orchestration.team.team_adapters import (
     CodingAgentMemberAdapter,
     FrameworkAgentMemberAdapter,
     LocalTeamArtifactPublisher,
     PersonalAssistantMemberAdapter,
     TeamMemberAdapterRegistry,
 )
-from krelcode.runtime.execution.team_coordinator import (
+from krelcode.runtime.orchestration.team.team_coordinator import (
     TeamCoordinator,
     TemplateTeamSubmissionFactory,
 )

@@ -10,20 +10,20 @@ from typing import Callable, Mapping, Protocol, Sequence
 from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
-from ...contracts.communication import (
+from ....contracts.communication import (
     CommunicationContract,
     CommunicationNegotiation,
     TransportDisposition,
 )
 from krelcode.contracts.communication_derivation import negotiate_communication_contract
-from ...contracts.team_governance import (
+from ....contracts.team_governance import (
     TeamSpanLink,
     TeamTraceContext,
 )
 from krelcode.contracts.plan import PlanRevision
-from ...contracts.delegation_primitives import DelegationKnownContext
-from ...contracts.team_store import TeamStorePort
-from ...contracts.team import (
+from ....contracts.delegation_primitives import DelegationKnownContext
+from ....contracts.team_store import TeamStorePort
+from ....contracts.team import (
     TeamCompletionProjection,
     TeamConflict,
     TeamConflictStatus,

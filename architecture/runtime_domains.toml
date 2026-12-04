@@ -1,0 +1,45 @@
+# runtime 域归属清单
+#
+# `runtime/` 承担执行侧的全部职责，也是最容易重新长成"大泥球"的地方：任务运行时内部
+# （队列/租约/检查点/事件）、环境生命周期、编排单元（团队）、跨存储一致性混在一起时，
+# 改一处要先分清"这是谁的语义"。
+#
+# 这份清单让三件事变成可校验事实（tests/test_runtime_domains.py）：
+#   1. `runtime/` 下每个模块必须且只能归属一个域；
+#   2. 域之间允许的依赖方向是固定的（见 [edges]），反向依赖直接失败；
+#   3. 子包即域：`runtime/orchestration/` 下的模块不许散落到 `execution/`。
+version = 1
+
+[domains]
+# 任务运行时：排队、租约、fencing、检查点、事件日志、恢复、保留与状态分层。
+execution = [
+  "execution",
+]
+
+# 环境生命周期：环境契约、供给、池化、复用、重置、健康探测。
+environment = [
+  "environment",
+]
+
+# 编排单元：团队（成员/拓扑/派发/评审/消息/度量）。只依赖 contracts，不依赖任务运行时内部。
+orchestration = [
+  "orchestration",
+]
+
+# 跨存储提交一致性：多存储事务的协调者，被 execution 使用。
+state = [
+  "state_consistency",
+]
+
+# 容量控制：并发/容量快照，被 execution 与 orchestration 共用。
+capacity = [
+  "capacity",
+]
+
+[edges]
+# "依赖方 -> 被依赖方"：只允许这些方向存在（tests/test_runtime_domains.py 校验）。
+"execution -> state" = true
+"execution -> capacity" = true
+"execution -> environment" = true
+"execution -> orchestration" = true
+"orchestration -> capacity" = true

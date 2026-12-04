@@ -6,11 +6,11 @@ import time
 from dataclasses import dataclass
 from typing import Mapping
 
-from ...contracts.observability_metrics import (
+from ....contracts.observability_metrics import (
     DEFAULT_LATENCY_BUCKETS_MS,
     MetricObservation,
 )
-from ...contracts.team import (
+from ....contracts.team import (
     TeamMessageDeliveryStatus,
     TeamMessageKind,
     TeamState,

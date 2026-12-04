@@ -8,7 +8,7 @@ from typing import Mapping, Protocol, Sequence
 
 from krelcode.contracts.remote_update import RemoteTaskUpdateMode
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor
-from ...contracts.team import TeamMember, TeamWorkItem
+from ....contracts.team import TeamMember, TeamWorkItem
 
 
 class AgentRouteLike(Protocol):

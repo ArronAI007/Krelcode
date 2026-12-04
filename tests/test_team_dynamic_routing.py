@@ -14,11 +14,11 @@ from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.team import TeamManifest, TeamMember, TeamWorkItem
 from krelcode.gateway.agent_routing import AgentRoute, AgentRouteHealth
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.team_coordinator import (
+from krelcode.runtime.orchestration.team.team_coordinator import (
     TeamCoordinator,
     TemplateTeamSubmissionFactory,
 )
-from krelcode.runtime.execution.team_routing import (
+from krelcode.runtime.orchestration.team.team_routing import (
     TeamDynamicRouter,
     TeamRoutingProposal,
 )

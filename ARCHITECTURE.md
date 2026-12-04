@@ -402,3 +402,32 @@ agent/turn/
    `runtime_environment_support.py`，正是这条规则的示例。
 
 维护细则见 [`docs/architecture-maintenance.md`](docs/architecture-maintenance.md)。
+
+---
+
+## 23. `runtime/` 的域边界
+
+`runtime/` 是执行侧的落点，也最容易重新长成"大泥球"：任务运行时内部、环境生命周期、编排
+单元、跨存储一致性混在一个目录里时，改一处要先分清"这是谁的语义"。
+
+现在按域分目录（清单 [`architecture/runtime_domains.toml`](architecture/runtime_domains.toml)，
+由 `tests/test_runtime_domains.py` 守护）：
+
+| 域 | 位置 | 职责 |
+|---|---|---|
+| `execution` | `runtime/execution/` | 排队、租约、fencing、检查点、事件日志、恢复、保留、状态分层 |
+| `environment` | `runtime/environment/` | 环境契约、供给、池化、复用、重置、健康探测 |
+| `orchestration` | `runtime/orchestration/` | 编排单元（团队：成员/拓扑/派发/评审/消息/度量） |
+| `state` | `runtime/state_consistency.py` | 跨存储提交一致性 |
+| `capacity` | `runtime/capacity.py` | 容量/并发快照，被 execution 与 orchestration 共用 |
+
+规则：
+
+1. **每个模块恰好一个域**：新增文件不登记就失败；
+2. **目录承载的域必须真的在那个目录下**：`orchestration/` 的模块不许散落在 `execution/`；
+3. **命名兜底**：`execution/` 下不允许出现 `team_*.py`（前缀式域归属发现不了"挪回去"）；
+4. **依赖方向固定**（`[edges]`）：`orchestration` 只依赖 `contracts` 与 `capacity`，
+   不许依赖 `execution` 的内部实现——编排单元通过端口与任务运行时对话。
+
+`orchestration/team/` 的 19 个模块原先住在 `runtime/execution/`，对 `execution` 其他模块
+**零依赖**，因此这是一次纯搬移（0 行逻辑改动）。

@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
-from ...contracts.team_governance import TeamObservabilityPolicy
-from ...core.redact import SecretRedactor
+from ....contracts.team_governance import TeamObservabilityPolicy
+from ....core.redact import SecretRedactor
 
 
 def _digest(value: object) -> str:

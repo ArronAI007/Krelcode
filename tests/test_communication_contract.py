@@ -33,7 +33,7 @@ from krelcode.contracts.team import (
     TeamState,
 )
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.team_coordinator import (
+from krelcode.runtime.orchestration.team.team_coordinator import (
     TeamCoordinator,
     TemplateTeamSubmissionFactory,
 )

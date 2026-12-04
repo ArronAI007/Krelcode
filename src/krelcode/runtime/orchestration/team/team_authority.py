@@ -6,18 +6,18 @@ import hashlib
 import json
 from typing import Mapping, Sequence
 
-from ...contracts.delegation_verification import DelegationGrant
-from ...contracts.identity import RuntimeIdentity
-from ...contracts.isolation import TaskCapabilityGrant
-from ...contracts.principal import VerifiedPrincipal
-from ...contracts.team import (
+from ....contracts.delegation_verification import DelegationGrant
+from ....contracts.identity import RuntimeIdentity
+from ....contracts.isolation import TaskCapabilityGrant
+from ....contracts.principal import VerifiedPrincipal
+from ....contracts.team import (
     TeamManifest,
     TeamMember,
     TeamState,
     TeamWorkItem,
     WorkItemRun,
 )
-from ...contracts.team_governance import (
+from ....contracts.team_governance import (
     AuthorityBoundaryRef,
     AuthorityIntersection,
     SubjectKind,

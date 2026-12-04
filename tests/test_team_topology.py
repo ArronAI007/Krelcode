@@ -17,11 +17,11 @@ from krelcode.contracts.team import (
     TopologySelectionContext,
 )
 from krelcode.runtime.execution import LocalTaskRuntime
-from krelcode.runtime.execution.team_coordinator import (
+from krelcode.runtime.orchestration.team.team_coordinator import (
     TeamCoordinator,
     TemplateTeamSubmissionFactory,
 )
-from krelcode.runtime.execution.team_topology import TeamTopologyPolicy
+from krelcode.runtime.orchestration.team.team_topology import TeamTopologyPolicy
 from krelcode.storage.team_store import LocalTeamStore
 
 
