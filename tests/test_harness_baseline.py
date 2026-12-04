@@ -365,11 +365,12 @@ def _build_loop(
     policy_factory: Callable[[EventBus], ApprovalPolicy] | None = None,
     context_assembler: ContextAssembler | None = None,
     tool_output_inline_limit: int = 12_000,
+    event_bus: EventBus | None = None,
 ) -> tuple[AgentLoop, MockProvider, list[object]]:
     """共享夹具：真实文件工具 + 脚本化 provider + 事件收集器。"""
     provider = MockProvider(scripted=scripted, usage=usage)
     events: list[object] = []
-    bus = EventBus()
+    bus = event_bus if event_bus is not None else EventBus()
     bus.subscribe(events.append)
     policy = policy_factory(bus) if policy_factory is not None else AllowAllPolicy()
     loop = AgentLoop(
@@ -1271,3 +1272,72 @@ def test_baseline_docs_reference_live_modules() -> None:
             if not (ROOT / candidate).exists():
                 dead.append(f"{document.name}:{candidate}")
     assert not dead, f"文档引用了不存在的路径: {dead}"
+
+
+def test_two_sessions_do_not_share_mutable_state(tmp_path: Path) -> None:
+    """两个并发会话不得共享历史、事件总线、工具注册表或工作上下文。"""
+    (tmp_path / "a.txt").write_text("A\n", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("B\n", encoding="utf-8")
+
+    loop_a, _provider_a, events_a = _build_loop(
+        tmp_path,
+        [_tool_call("read_file", {"path": "a.txt"}, "ra"), "A完成"],
+    )
+    loop_b, _provider_b, events_b = _build_loop(
+        tmp_path,
+        [_tool_call("read_file", {"path": "b.txt"}, "rb"), "B完成"],
+    )
+
+    async def scenario() -> tuple[str, str]:
+        return await asyncio.gather(loop_a.run("任务A"), loop_b.run("任务B"))
+
+    reply_a, reply_b = asyncio.run(scenario())
+
+    assert (reply_a, reply_b) == ("A完成", "B完成")
+
+    # 对象不共享
+    assert loop_a.history is not loop_b.history
+    assert loop_a.services.core.bus is not loop_b.services.core.bus
+    assert loop_a.services.core.registry is not loop_b.services.core.registry
+    assert (
+        loop_a.services.context.working_context
+        is not loop_b.services.context.working_context
+    )
+    assert loop_a._turn_counter is not loop_b._turn_counter
+    assert loop_a.budget_ledger is not loop_b.budget_ledger
+
+    # 历史与事件都不串
+    text_a = "\n".join(str(message.content or "") for message in loop_a.history)
+    text_b = "\n".join(str(message.content or "") for message in loop_b.history)
+    assert "任务A" in text_a and "任务B" not in text_a
+    assert "任务B" in text_b and "任务A" not in text_b
+
+    starts_a = [event.user_input for event in events_a if isinstance(event, RunStarted)]
+    starts_b = [event.user_input for event in events_b if isinstance(event, RunStarted)]
+    assert starts_a == ["任务A"]
+    assert starts_b == ["任务B"]
+
+
+def test_shared_event_bus_is_explicit(tmp_path: Path) -> None:
+    """共享总线必须由调用方显式注入；共享后两个会话的事件都可被同一订阅者看到。"""
+    shared = EventBus()
+    observed: list[object] = []
+    shared.subscribe(observed.append)
+
+    loop_a, _, _ = _build_loop(
+        tmp_path, ["A完成"], event_bus=shared,
+    )
+    loop_b, _, _ = _build_loop(
+        tmp_path, ["B完成"], event_bus=shared,
+    )
+
+    async def scenario() -> None:
+        await asyncio.gather(loop_a.run("任务A"), loop_b.run("任务B"))
+
+    asyncio.run(scenario())
+
+    inputs = [
+        event.user_input for event in observed if isinstance(event, RunStarted)
+    ]
+    assert sorted(inputs) == ["任务A", "任务B"]
+    assert loop_a.services.core.bus is loop_b.services.core.bus is shared

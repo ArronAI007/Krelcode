@@ -417,10 +417,13 @@ assertions = []
 id = "FR-037"
 priority = "P1"
 domain = "session"
-status = "assertion_gap"
+status = "satisfied"
 modules = ["src/krelcode/bootstrap"]
-tests = ["tests/test_fork_context.py"]
-assertions = ["test_two_sessions_do_not_share_mutable_state"]
+tests = ["tests/test_fork_context.py", "tests/test_harness_baseline.py"]
+assertions = [
+  "test_two_sessions_do_not_share_mutable_state",
+  "test_shared_event_bus_is_explicit",
+]
 
 # ---------------------------------------------------------------------------
 # G. 事件与可观测

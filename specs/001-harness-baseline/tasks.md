@@ -156,6 +156,18 @@ description: "Task list for 001-harness-baseline"
 
 ---
 
+## Phase 8.5: P1 补充 - 会话隔离（FR-037）
+
+**Goal**: 证明两个并发会话不共享可变单例，共享资源必须显式注入。
+
+**Independent Test**: `python -m pytest -q tests/test_harness_baseline.py -k two_sessions`
+
+- [x] T051 [P] [US6] `test_two_sessions_do_not_share_mutable_state`：并发两轮后历史、事件、注册表、工作上下文、预算账本均不共享；`test_shared_event_bus_is_explicit`：共享总线只能由调用方显式注入
+
+**Checkpoint**: FR-037 转 `satisfied`，基线清单 55/55
+
+---
+
 ## Phase 9: Polish
 
 - [x] T046 [P] `test_every_p0_requirement_has_assertion`：遍历清单，P0 条目必须有存在的测试函数名

@@ -202,7 +202,7 @@ requested ──rule match──> auto_allowed
 | G8 | 类型化事件总线 | `core/events.py`（不可变 dataclass + `EventBus`） | ✅ 满足 | 补订阅者异常隔离的基线断言 |
 | G9 | 运行时零第三方依赖 | `pyproject.toml` → `dependencies = []` | ✅ 满足 | 保持；新增依赖需走基线变更 |
 | G10 | P0 需求 → 模块 → 测试 的机器可读清单 | `architecture/harness_baseline.toml`（55 条 FR）+ `tests/test_harness_baseline.py` 已落地 | ✅ 满足 | 后续新增需求必须同提交登记 |
-| G11 | 每条 P0 需求有可执行断言 | 48 条 P0 全部有真实断言；`test_every_p0_requirement_has_assertion` 守护；仅 FR-037（P1）待补 | ✅ 满足 | 新增 P0 必须同提交补断言 |
+| G11 | 每条 P0 需求有可执行断言 | 55 条需求（含 P1）全部有真实断言；`test_every_p0_requirement_has_assertion` 守护 | ✅ 满足 | 新增需求必须同提交登记模块、测试与断言 |
 | G12 | 文件 ≤800 行 | `architecture/baseline.toml` 存量 20+ 条超限，最大 `runtime/execution/task_runtime.py` 3317 行 | ⚠️ 部分 | 不抬基线；登记下降顺序（先 1446/1331，再 3317） |
 | G13 | P0 边界清晰 | `agent/turn` 约 2.3 万行、`contracts` 100+ 模块，无"最小链"标注 | ⚠️ 部分 | 在清单中标注 P0 子系统，非 P0 模块不计入基线套件 |
 | G15 | 默认拒绝（FR-023） | 交互式 REPL `review_writes=True`；headless 按 workspace-write 隐式放行写入 | ⚠️ 部分 | 差异登记为 SEC-001，P1 二选一收敛（显式信任边界或默认审批） |

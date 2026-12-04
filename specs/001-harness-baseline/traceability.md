@@ -70,7 +70,7 @@
 | FR-034 恢复与对账 | `session/task_recovery.py` | `test_durable_recovery_actions.py`、`tests/test_harness_baseline.py` | ✅ | `test_unknown_side_effect_goes_to_reconcile`（已落地） |
 | FR-035 格式版本与迁移 | `session/state.py`、`krelcode doctor --migrate-task-state` | `test_state_checkpoint.py`、`tests/test_harness_baseline.py` | ✅ | `test_old_format_gives_migration_hint`（已落地） |
 | FR-036 命令不进上下文 | `session/controller.py`、`ui/command_dispatch.py` | `test_command_handlers.py` | ✅ | — |
-| FR-037 会话隔离 | `bootstrap/`、`session/` | `test_fork_context.py` | ⚠️ | `test_two_sessions_do_not_share_mutable_state` |
+| FR-037 会话隔离 | `bootstrap/`、`session/` | `test_fork_context.py`、`tests/test_harness_baseline.py` | ✅ | `test_two_sessions_do_not_share_mutable_state`、`test_shared_event_bus_is_explicit`（已落地） |
 
 ## G. 事件与可观测
 
@@ -114,8 +114,8 @@
 
 | 状态 | 数量 | 说明 |
 |---|---|---|
-| ✅ 已满足 | 54 | 无需改代码，纳入基线套件即可 |
-| ⚠️ 已实现缺断言 | 1 | 仅剩 FR-037（P1，双会话隔离） |
+| ✅ 已满足 | 55 | 无需改代码，纳入基线套件即可 |
+| ⚠️ 已实现缺断言 | 0 | 基线清单闭环 |
 | ❌ 缺失 | 0 | 清单与路径校验已落地；剩余为断言补全 |
 
 结论：基线工作的主体是**把已有行为固定成断言**，而不是补功能。
