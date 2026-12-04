@@ -1,0 +1,113 @@
+"""Phase 3 / G1: sandbox degradation must be visible, explicit failure stays fail-closed."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+import krelcode.doctor as doctor
+import krelcode.safety.sandbox as sandbox_module
+from krelcode.bootstrap.composition.security import announce_sandbox_degradation
+from krelcode.core.events import EventBus, SandboxDegraded
+from krelcode.safety.sandbox import ExecutionSandbox, SandboxError
+from krelcode.safety.sandbox_degradation import (
+    degradation_notice,
+    degradation_reason,
+    is_degraded,
+)
+
+
+def _degraded_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ExecutionSandbox:
+    monkeypatch.setattr(
+        sandbox_module,
+        "_detect_backend",
+        lambda requested, platform=None: "static",
+    )
+    return ExecutionSandbox(tmp_path, backend="auto")
+
+
+def test_auto_fallback_marks_degraded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sandbox = _degraded_sandbox(tmp_path, monkeypatch)
+
+    assert sandbox.requested_backend == "auto"
+    assert sandbox.backend == "static"
+    assert is_degraded(sandbox) is True
+    assert "无文件/网络隔离" in degradation_reason(sandbox)
+
+    notice = degradation_notice(sandbox)
+    assert "requested=auto" in notice
+    assert "effective=static" in notice
+    assert "已降级" in notice
+
+
+def test_explicit_backend_failure_is_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    sandbox_module._detect_backend.cache_clear()
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _name: None)
+
+    with pytest.raises(SandboxError) as caught:
+        sandbox_module._detect_backend("bubblewrap", "linux")
+
+    message = str(caught.value)
+    assert "bubblewrap" in message
+    assert "Linux" in message or "用户命名空间" in message
+
+
+def test_degradation_event_is_emitted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sandbox = _degraded_sandbox(tmp_path, monkeypatch)
+    bus = EventBus()
+    events: list[object] = []
+    logs: list[str] = []
+    bus.subscribe(events.append)
+
+    async def scenario() -> bool:
+        return await announce_sandbox_degradation(bus, sandbox, logs.append)
+
+    changed = asyncio.run(scenario())
+
+    assert changed is True
+    assert logs and "已降级" in logs[0]
+    assert len(events) == 1
+    event = events[0]
+    assert isinstance(event, SandboxDegraded)
+    assert event.requested_backend == "auto"
+    assert event.effective_backend == "static"
+    assert "无文件/网络隔离" in event.reason
+
+
+def test_no_degradation_is_silent(tmp_path: Path) -> None:
+    sandbox = ExecutionSandbox(tmp_path, backend="static")
+    assert is_degraded(sandbox) is False
+    assert degradation_reason(sandbox) == ""
+    assert degradation_notice(sandbox) == ""
+
+    bus = EventBus()
+    events: list[object] = []
+    logs: list[str] = []
+    bus.subscribe(events.append)
+
+    async def scenario() -> bool:
+        return await announce_sandbox_degradation(bus, sandbox, logs.append)
+
+    assert asyncio.run(scenario()) is False
+    assert events == [] and logs == []
+
+
+def test_doctor_reports_degradation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _degraded_sandbox(tmp_path, monkeypatch)
+
+    result = doctor.check_sandbox({"sandbox": {}})
+
+    assert result.status == doctor.STATUS_WARN
+    assert "已降级" in result.detail
+    assert "requested=auto" in result.detail

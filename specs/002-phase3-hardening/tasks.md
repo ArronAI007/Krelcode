@@ -23,10 +23,10 @@
 
 ## Phase 2: G1 — 沙箱降级可见（P1）
 
-- [ ] T007 定义 `SandboxDegraded` 事件（`requested_backend` / `effective_backend` / `reason`）
-- [ ] T008 `auto` 回退 `static` 时发事件；启动横幅与 `doctor` 输出实际后端
-- [ ] T009 显式请求不可用后端保持 fail-closed，补安装提示断言
-- [ ] T010 新增 `tests/test_sandbox_degradation.py`
+- [x] T007 定义 `SandboxDegraded` 事件（`requested_backend` / `effective_backend` / `reason`）
+- [x] T008 `auto` 回退 `static` 时发事件；启动横幅与 `doctor` 输出实际后端
+- [x] T009 显式请求不可用后端保持 fail-closed，补安装提示断言
+- [x] T010 新增 `tests/test_sandbox_degradation.py`
 
 ---
 

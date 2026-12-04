@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from ..contracts.semantic_events import EventVisibility, SemanticCategory
 from ..core.events import AcceptanceEvaluated, ActionInterrupted, ActionStateChanged, ApprovalRequested, ApprovalResolved, ArtifactLifecycleChanged, BudgetThresholdReached, BudgetUpdated, DirectiveApplied, EnvironmentLifecycleChanged, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, LoopPhaseChanged, MiddlewareEvaluated, ObservationRecorded, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFailed, RunFinished, RunStarted, SecurityDecisionRecorded, ShellJobFinished, ShellJobOutput, ShellJobStarted, SideEffectConfirmationRequired, StepStarted, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, TaskStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UsageUpdated, UserInputRequested, UserInputResolved, UserSteered
-from krelcode.core.events import AgentEvent
+from krelcode.core.events import SandboxDegraded, AgentEvent
 from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextManifestCreated, ContextMicrocompacted, ContextWarning, KnowledgeLoaded, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 
 
@@ -59,6 +59,9 @@ def classify_event(event: AgentEvent) -> SemanticClassification:
         return SemanticClassification(
             SemanticCategory.STATE, EventVisibility.USER)
     if isinstance(event, EnvironmentLifecycleChanged):
+        return SemanticClassification(
+            SemanticCategory.STATE, EventVisibility.OPERATOR)
+    if isinstance(event, SandboxDegraded):
         return SemanticClassification(
             SemanticCategory.STATE, EventVisibility.OPERATOR)
     if isinstance(event, RunStarted):

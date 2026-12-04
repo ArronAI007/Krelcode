@@ -31,6 +31,7 @@ from .agent.pricing import match_context_window
 from .config import DEFAULT_PATHS, ConfigBundle
 from .llm.registry import API_KEY_ENV, PROVIDERS, resolve_settings
 from .safety.sandbox import ExecutionSandbox, SandboxError
+from .safety.sandbox_degradation import degradation_reason, is_degraded
 from .core.process import process_isolation_kwargs
 
 STATUS_OK = "ok"
@@ -460,14 +461,20 @@ def check_sandbox(config: Optional[Dict[str, Any]] = None) -> CheckResult:
         f"user-install={'on' if sandbox.allow_user_install else 'off'} "
         f"install-network={'on' if sandbox.install_network else 'off'}"
     )
+    backend = (
+        f"{sandbox.backend}（requested={sandbox.requested_backend}，已降级）"
+        if is_degraded(sandbox)
+        else sandbox.backend
+    )
     platform = (
         f"platform={capabilities.platform} "
-        f"shell={capabilities.shell_dialect} backend={sandbox.backend} {state}"
+        f"shell={capabilities.shell_dialect} backend={backend} {state}"
     )
     if sandbox.backend == "static":
         return CheckResult(
             "运行时 Sandbox", STATUS_WARN,
-            f"{platform}（仅静态护栏；无 OS 文件/网络隔离；进程树统一终止）")
+            f"{platform}（仅静态护栏；无 OS 文件/网络隔离；进程树统一终止）"
+            + (f"；{degradation_reason(sandbox)}" if is_degraded(sandbox) else ""))
     isolation = (
         "OS 文件/网络隔离"
         if capabilities.filesystem_isolation and capabilities.network_isolation

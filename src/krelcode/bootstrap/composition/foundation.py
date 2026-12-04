@@ -72,6 +72,7 @@ from .security import (
     _configured_features,
     _disabled_tools,
     build_execution_sandbox,
+    announce_sandbox_degradation,
     build_policy,
     resolve_permission_mode,
     resolve_run_mode,
@@ -226,6 +227,7 @@ async def build_runtime_foundation(
             redactor=redactor,
         )
     sandbox = build_execution_sandbox(args, config, workspace_root)
+    await announce_sandbox_degradation(bus, sandbox, log)
     tool_context = ToolContext(
         workspace_root=workspace_root,
         sandbox=sandbox,

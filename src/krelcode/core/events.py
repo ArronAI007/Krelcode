@@ -372,6 +372,20 @@ class ArtifactLifecycleChanged(AgentEvent):
     metadata: Mapping[str, object] = field(default_factory=dict)
 
 @dataclass(frozen=True)
+class SandboxDegraded(AgentEvent):
+    """Requested sandbox backend could not be honoured; ``auto`` fell back.
+
+    Content-light by design: only backend names, platform and a bounded reason
+    are exposed, never the command line or workspace contents.
+    """
+
+    requested_backend: str
+    effective_backend: str
+    platform: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class EnvironmentLifecycleChanged(AgentEvent):
     """One task Environment lifecycle transition.
 

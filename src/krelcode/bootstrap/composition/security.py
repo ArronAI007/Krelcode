@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any, Dict, Optional, cast
+from typing import Any, Callable, Dict, Optional, cast
 
 from krelcode.config import load_managed_config
 from krelcode.contracts.governance import SandboxResourceLimits
 from krelcode.contracts.tool import PermissionMode, RunMode
-from krelcode.core.events import EventBus
+from krelcode.core.events import EventBus, SandboxDegraded
 from krelcode.core.layout import WorkspaceLayout
 from krelcode.enterprise.policy import (
     EnterprisePolicy,
@@ -24,10 +24,38 @@ from krelcode.safety.policy import (
     SandboxPolicy,
 )
 from krelcode.safety.sandbox import ExecutionSandbox
+from krelcode.safety.sandbox_degradation import (
+    degradation_notice,
+    degradation_reason,
+    is_degraded,
+)
 from krelcode.storage.approval_cases import LocalApprovalCaseStore
 from krelcode.storage.approval_consumptions import (
     LocalApprovalGrantConsumptionStore,
 )
+
+
+async def announce_sandbox_degradation(
+    bus: EventBus,
+    sandbox: Optional[ExecutionSandbox],
+    log: Callable[[str], None],
+) -> bool:
+    """Log and emit one degradation notice; return whether it was degraded.
+
+    Called from the composition root before the first turn so a user who asked
+    for ``auto`` never silently ends up with static-only auditing. Late event
+    subscribers still see the event if they attach before the first turn.
+    """
+    if sandbox is None or not is_degraded(sandbox):
+        return False
+    log(degradation_notice(sandbox))
+    await bus.emit(SandboxDegraded(
+        requested_backend=sandbox.requested_backend,
+        effective_backend=sandbox.backend,
+        platform=sandbox.process_platform.system,
+        reason=degradation_reason(sandbox),
+    ))
+    return True
 
 
 def build_policy(

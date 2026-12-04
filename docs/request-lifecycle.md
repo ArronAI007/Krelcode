@@ -47,6 +47,11 @@ Runtime          LocalTaskRuntime（排队/租约/fencing/检查点/恢复）· 
 | 6 | Turn 循环 | `agent/turn/replay/loop_runner.py`（`TurnLoopRunner`） | prepare/model/act/observe/verify，含预算门与扩展生命周期点 |
 | 7 | 收尾 | 验收端口 + `session/recorder.py` + 旁路订阅者 | 最终状态提交、事件落盘、观测结束、memory 候选、auto-commit |
 
+启动期还有一条安全提示：`--sandbox-backend auto` 找不到 OS 级后端时会回退
+`static`，此时打印 `[sandbox] 已降级: requested=auto effective=static ...` 并发出
+`SandboxDegraded` 事件；显式指定 `seatbelt` / `bubblewrap` 但不可用则 fail-closed。
+判据在 `safety/sandbox_degradation.py`，由 `tests/test_sandbox_degradation.py` 守护。
+
 启动期有两条硬校验，早于任何模型调用：`AgentContract` 预检，以及**持久化任务状态可恢复性**（`bootstrap/application_stages/task_state_guard.py`）。后者给出可执行提示而不是 traceback，见 `krelcode doctor --migrate-task-state`。
 
 ---
