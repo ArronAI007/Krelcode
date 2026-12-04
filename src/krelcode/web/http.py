@@ -197,7 +197,7 @@ class SafeHttpClient:
             raise UnsafeUrlError(f"DNS 解析失败: {hostname}") from exc
         output: list[str] = []
         for info in infos:
-            address = info[4][0]
+            address = str(info[4][0])
             if address not in output:
                 output.append(address)
         return tuple(output)

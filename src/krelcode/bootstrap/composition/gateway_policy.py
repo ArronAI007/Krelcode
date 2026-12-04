@@ -35,7 +35,7 @@ def build_gateway_policy_snapshot(
         or gateway_config.get("routes")
     )
     fallback = _fallback_chains(llm)
-    retry = {
+    retry: dict[str, object] = {
         key: runtime_config[key]
         for key in (
             "retry_attempts",

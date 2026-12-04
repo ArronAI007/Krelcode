@@ -243,7 +243,8 @@ class LSPManager:
                 created = self._create_client(server, root)
                 if hasattr(created, "__await__"):
                     created = await created
-                client = await created.start()
+                started_client: LSPClient = await created.start()
+                client = started_client
             except Exception as exc:
                 self.issues.append(
                     f"{server.name} 启动失败: {type(exc).__name__}: {exc}")

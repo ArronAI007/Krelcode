@@ -134,11 +134,12 @@ def _load_language(suffix: str) -> Optional[object]:
     factory = getattr(module, factory_name)
     raw = factory()
     try:
-        from tree_sitter import Language  # type: ignore[import-untyped]
+        module = importlib.import_module("tree_sitter")
     except (ImportError, OSError):
         return None
+    language = getattr(module, "Language")
     try:
-        return cast(object, Language(raw))
+        return cast(object, language(raw))
     except TypeError:
         return cast(object, raw)
 
@@ -156,12 +157,13 @@ def _tree_sitter_symbols(source: str, suffix: str) -> Optional[Tuple[Symbol, ...
         language = _load_language(suffix)
         if language is None:
             return None
-        from tree_sitter import Parser
+        parser_class = getattr(
+            importlib.import_module("tree_sitter"), "Parser")
         parser: Any
         try:
-            parser = Parser(language)
+            parser = parser_class(language)
         except TypeError:
-            parser = Parser()
+            parser = parser_class()
             parser.set_language(language)
         tree = cast(_TreeSitterTree, parser.parse(source.encode("utf-8")))
     except (ImportError, OSError, AttributeError, TypeError, ValueError):

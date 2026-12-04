@@ -1124,12 +1124,10 @@ async def build_core_services(
         workspace_storage_config.get(
             "shared_filesystem_enabled", False))
     shared_filesystem = (
-        LocalSharedFilesystemAdapter(Path(
+        LocalSharedFilesystemAdapter(Path(str(
             workspace_storage_config.get("shared_filesystem_root")
-            or (
-                layout.shared_filesystem
-            )
-        ))
+            or layout.shared_filesystem
+        )))
         if shared_filesystem_enabled else None
     )
     runtime.workspace_storage_policy = WorkspaceStoragePolicy()

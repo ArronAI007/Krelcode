@@ -94,7 +94,7 @@ class MediaMemoryIngestTool:
                 content=f"不是受支持的图片、音频或视频: {media_type or 'unknown'}",
                 is_error=True,
             )
-        metadata = {
+        metadata: dict[str, object] = {
             key: args[key]
             for key in (
                 "caption", "ocr_text", "transcript",

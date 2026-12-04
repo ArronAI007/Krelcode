@@ -21,7 +21,7 @@ classifiers = [
 [project.optional-dependencies]
 dev = [
     "pytest",
-    "mypy",
+    "mypy==2.4.1",
 ]
 syntax = [
     "tree-sitter>=0.22",

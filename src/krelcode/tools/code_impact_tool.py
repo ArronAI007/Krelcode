@@ -389,8 +389,7 @@ evidence, then read affected code and tests before editing.
         }
         return ToolResult(
             content="\n".join(lines),
-            data=cast(ToolExecutionData, ensure_json_object(
-                data, path="code_impact.data")),
+            data=ensure_json_object(data, path="code_impact.data"),
         )
 
     def _start_derived_job(self, root: Path) -> str:
@@ -610,7 +609,7 @@ def _status_result(
     )
     return ToolResult(
         content=content,
-        data=cast(ToolExecutionData, ensure_json_object({
+        data=ensure_json_object({
             "generation": snapshot.generation,
             "previous_generation": snapshot.previous_generation,
             "graph_digest": snapshot.graph_digest,
@@ -618,7 +617,7 @@ def _status_result(
             "state_path": state["state_path"],
             "rolled_back": rolled_back,
             "ontology": schema,
-        }, path="code_impact.status")),
+        }, path="code_impact.status"),
     )
 
 
@@ -638,8 +637,7 @@ def _schema_result(
     data["rolled_back"] = rolled_back
     return ToolResult(
         content=content,
-        data=cast(ToolExecutionData, ensure_json_object(
-            data, path="code_impact.schema")),
+        data=ensure_json_object(data, path="code_impact.schema"),
     )
 
 

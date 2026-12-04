@@ -420,10 +420,11 @@ class MemorySemanticMergeSuggestion:
     created_at: str = field(default_factory=_now)
 
     def __post_init__(self) -> None:
+        digest = hashlib.sha256(
+            "|".join(self.candidate_ids).encode()).hexdigest()[:12]
         object.__setattr__(
             self, "suggestion_id",
-            str(self.suggestion_id or f"merge-{hashlib.sha256(
-                '|'.join(self.candidate_ids).encode()).hexdigest()[:12]}"))
+            str(self.suggestion_id or f"merge-{digest}"))
         object.__setattr__(
             self, "candidate_ids",
             tuple(dict.fromkeys(self.candidate_ids)))

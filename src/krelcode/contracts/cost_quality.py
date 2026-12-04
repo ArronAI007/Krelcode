@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 from typing import Mapping
@@ -130,7 +130,8 @@ class CostQualityAcceptanceReport:
     metrics: CostQualityMetrics
     checks: tuple[CostQualityCheck, ...]
     violations: tuple[str, ...] = ()
-    metadata: Mapping[str, object] = MappingProxyType({})
+    metadata: Mapping[str, object] = field(
+        default_factory=lambda: MappingProxyType({}))
 
     def to_dict(self) -> dict[str, object]:
         return {

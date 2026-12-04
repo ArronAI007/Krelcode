@@ -6,7 +6,7 @@ import fnmatch
 import os
 import urllib.parse
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -86,7 +86,8 @@ class MCPParameterPolicy:
     network_allowed: bool = False
     allowed_domains: tuple[str, ...] = ()
     argument_rules: tuple[MCPArgumentRule, ...] = ()
-    metadata: Mapping[str, object] = MappingProxyType({})
+    metadata: Mapping[str, object] = field(
+        default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
         object.__setattr__(

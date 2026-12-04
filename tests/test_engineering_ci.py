@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -11,7 +12,12 @@ def test_runtime_stays_dependency_free_and_dev_extra_is_explicit():
     project = pyproject["project"]
 
     assert project["dependencies"] == []
-    assert set(project["optional-dependencies"]["dev"]) == {"pytest", "mypy"}
+    dev_requirements = project["optional-dependencies"]["dev"]
+    # Version pins are allowed; the point is that the dev extra stays explicit.
+    assert {
+        re.split(r"[<>=!~]", requirement, maxsplit=1)[0]
+        for requirement in dev_requirements
+    } == {"pytest", "mypy"}
     mypy = pyproject["tool"]["mypy"]
     assert mypy["strict"] is True
     assert mypy["files"] == ["src/krelcode"]

@@ -14,6 +14,24 @@ from .secrets import resolve_mcp_secrets
 _ENV_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
+def _as_float(value: object, default: float) -> float:
+    if isinstance(value, (int, float, str)):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+    return default
+
+
+def _as_int(value: object, default: int) -> int:
+    if isinstance(value, (int, float, str)):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+    return default
+
+
 def _expand_env(value: Any) -> Any:
     if isinstance(value, str):
         return _ENV_VARIABLE.sub(
@@ -192,17 +210,19 @@ def config_from_spec(
             )
         ),
         health_probe_arguments=probe_arguments,
-        health_probe_ttl_seconds=float(
+        health_probe_ttl_seconds=_as_float(
             health_probe.get(
                 "ttl_seconds",
                 spec.get("health_probe_ttl_seconds", 300.0),
-            )
+            ),
+            300.0,
         ),
-        health_probe_timeout_seconds=float(
+        health_probe_timeout_seconds=_as_float(
             health_probe.get(
                 "timeout_seconds",
                 spec.get("health_probe_timeout_seconds", 15.0),
-            )
+            ),
+            15.0,
         ),
         source=source,
         source_path=str(spec.get("_source_path") or ""),
@@ -224,41 +244,47 @@ def config_from_spec(
             require_egress_proxy
             or egress.get("require_proxy", False)
             or spec.get("require_egress_proxy", False)),
-        max_request_bytes=int(
+        max_request_bytes=_as_int(
             http_limits.get(
                 "max_request_bytes",
                 spec.get("max_request_bytes", 8 * 1024 * 1024),
-            )
+            ),
+            8 * 1024 * 1024,
         ),
-        max_response_bytes=int(
+        max_response_bytes=_as_int(
             http_limits.get(
                 "max_response_bytes",
                 spec.get("max_response_bytes", 16 * 1024 * 1024),
-            )
+            ),
+            16 * 1024 * 1024,
         ),
-        max_sse_event_bytes=int(
+        max_sse_event_bytes=_as_int(
             http_limits.get(
                 "max_sse_event_bytes",
                 spec.get("max_sse_event_bytes", 4 * 1024 * 1024),
-            )
+            ),
+            4 * 1024 * 1024,
         ),
-        max_sse_buffer_bytes=int(
+        max_sse_buffer_bytes=_as_int(
             http_limits.get(
                 "max_sse_buffer_bytes",
                 spec.get("max_sse_buffer_bytes", 8 * 1024 * 1024),
-            )
+            ),
+            8 * 1024 * 1024,
         ),
-        max_sse_event_lines=int(
+        max_sse_event_lines=_as_int(
             http_limits.get(
                 "max_sse_event_lines",
                 spec.get("max_sse_event_lines", 100_000),
-            )
+            ),
+            100_000,
         ),
-        max_sse_parse_seconds=float(
+        max_sse_parse_seconds=_as_float(
             http_limits.get(
                 "max_sse_parse_seconds",
                 spec.get("max_sse_parse_seconds", 300.0),
-            )
+            ),
+            300.0,
         ),
         secret_references=secret_references,
         resolved_secrets=resolved_secrets,

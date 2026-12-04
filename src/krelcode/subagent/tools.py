@@ -257,7 +257,7 @@ status and report; do not treat an intermediate feed message as a completed resu
                 sections.append(
                     f"[{handle.id}] {label}（等待 {timeout:g}s 超时）。可稍后再次 wait_agent。")
             else:
-                body = handle.result if handle.status == "completed" else (handle.error or "")
+                body = (handle.result or "") if handle.status == "completed" else (handle.error or "")
                 result = next(
                     (item for item in report.results if item.agent_id == handle.id),
                     None,

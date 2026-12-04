@@ -320,9 +320,9 @@ class AgentRecordStore:
         current = self.load(agent_id) or {"agent_id": agent_id}
         record = {**current, **values, "agent_id": agent_id,
                   "updated_at": time.time(), "schema_version": 1}
-        record = _redact_record(record, self.redactor)
-        atomic_write_json(self._path(agent_id), record)
-        return record
+        redacted: Dict[str, Any] = _redact_record(record, self.redactor)
+        atomic_write_json(self._path(agent_id), redacted)
+        return redacted
 
     def load(self, agent_id: str) -> Optional[Dict[str, Any]]:
         try:
