@@ -5,11 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence, cast
 
-from ...contracts.environment import (
-    EnvironmentCapabilities,
-    EnvironmentCompatibility,
-    evaluate_environment_contract,
-)
+from ...contracts.environment import EnvironmentCapabilities, EnvironmentCompatibility
+from krelcode.contracts.environment_derivation import evaluate_environment_contract
 from ...contracts.environment_models import (
     EnvironmentContract,
     EnvironmentKind,

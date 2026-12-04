@@ -13,8 +13,8 @@ from krelcode.contracts.checkpoint import (
     CheckpointRetentionPolicy,
     CheckpointTrigger,
     RecoveryObjective,
-    decide_incremental_checkpoint,
 )
+from krelcode.contracts.checkpoint_derivation import decide_incremental_checkpoint
 from krelcode.contracts.runtime_state import TaskRecoveryBundle
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort

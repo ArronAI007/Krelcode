@@ -24,8 +24,8 @@ from ...contracts.environment import (
     EnvironmentRuntimePort,
     EnvironmentSnapshotRef,
     EnvironmentState,
-    evaluate_environment_contract,
 )
+from krelcode.contracts.environment_derivation import evaluate_environment_contract
 from ...contracts.environment_models import EnvironmentResourceLimits, PersistenceMode
 from ...core.redact import SecretRedactor
 from ...core.secret_guard import classify_secret_path

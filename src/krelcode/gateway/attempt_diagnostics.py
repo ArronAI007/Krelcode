@@ -10,8 +10,8 @@ from ..contracts.gateway_diagnostics import (
     GatewayFailureOrigin,
     GatewayStageDurations,
     attempt_failure_origin,
-    gateway_stage_durations,
 )
+from krelcode.contracts.gateway_diagnostics_derivation import gateway_stage_durations
 
 
 def attempt_stage_durations(

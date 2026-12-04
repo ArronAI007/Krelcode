@@ -165,8 +165,8 @@ from .checkpoint import (
     IncrementalCheckpointDecision,
     RecoveryObjective,
     RecoveryObjectiveEvaluation,
-    decide_incremental_checkpoint,
 )
+from krelcode.contracts.checkpoint_derivation import decide_incremental_checkpoint
 from .durable_execution import (
     DurableExecutionMetrics,
     DurableTaskLocation,

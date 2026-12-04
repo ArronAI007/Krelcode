@@ -210,8 +210,8 @@ from .environment import (
     SecretDelivery,
     SecretReference,
     environment_isolation,
-    evaluate_environment_contract,
 )
+from krelcode.contracts.environment_derivation import evaluate_environment_contract
 from .evaluation import (
     BehaviorFixture,
     BehaviorFixturePort,

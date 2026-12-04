@@ -11,10 +11,10 @@ from ..contracts.catalog_lifecycle import (
     CatalogLifecyclePolicy,
     CatalogLifecycleRule,
     catalog_temperature_for_age,
-    default_catalog_lifecycle_policy,
     ensure_lifecycle_action_compatible,
     planning_timestamp,
 )
+from krelcode.contracts.catalog_lifecycle_derivation import default_catalog_lifecycle_policy
 from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateObjectKind,

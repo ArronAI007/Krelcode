@@ -23,8 +23,8 @@ from krelcode.contracts.environment import (
     PersistencePolicy,
     SecretDelivery,
     SecretReference,
-    evaluate_environment_contract,
 )
+from krelcode.contracts.environment_derivation import evaluate_environment_contract
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.identity import RuntimeSandboxBinding

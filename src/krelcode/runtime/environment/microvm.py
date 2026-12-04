@@ -16,8 +16,8 @@ from ...contracts.environment import (
     EnvironmentRuntimePort,
     EnvironmentSnapshotRef,
     EnvironmentState,
-    evaluate_environment_contract,
 )
+from krelcode.contracts.environment_derivation import evaluate_environment_contract
 from ...contracts.environment_models import EnvironmentResourceLimits
 from ...contracts.isolation import (
     IsolationAttestationPort,

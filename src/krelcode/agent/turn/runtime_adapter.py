@@ -25,8 +25,8 @@ from krelcode.contracts.environment import (
     EnvironmentContract,
     EnvironmentInstance,
     EnvironmentKind,
-    evaluate_environment_contract,
 )
+from krelcode.contracts.environment_derivation import evaluate_environment_contract
 from krelcode.core.events import EventBus
 from krelcode.core.messages import ImageRef, SteeringInput, ToolCall
 from krelcode.contracts.tool_execution import ToolExecutionResult

@@ -42,8 +42,8 @@ from krelcode.contracts.checkpoint import (
     CheckpointRetentionPolicy,
     CheckpointTrigger,
     IncrementalCheckpointDecision,
-    decide_incremental_checkpoint,
 )
+from krelcode.contracts.checkpoint_derivation import decide_incremental_checkpoint
 from krelcode.contracts.concurrency import ConcurrencySnapshot
 from krelcode.contracts.architecture import (
     ExecutionLocation,

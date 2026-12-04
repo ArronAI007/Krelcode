@@ -145,6 +145,7 @@ environment = [
   "environment",
   "environment_api",
   "environment_dependency",
+  "environment_derivation",
   "environment_models",
   "environment_reset",
   "environment_reuse",
@@ -172,6 +173,7 @@ gateway = [
   "gateway_analytics",
   "gateway_decision",
   "gateway_diagnostics",
+  "gateway_diagnostics_derivation",
   "gateway_metrics",
   "gateway_policy",
   "gateway_ports",
@@ -194,6 +196,7 @@ governance = [
 knowledge = [
   "catalog",
   "catalog_lifecycle",
+  "catalog_lifecycle_derivation",
   "context_manifest",
   "knowledge",
   "knowledge_index",
@@ -242,6 +245,7 @@ runtime = [
   "call",
   "capacity",
   "checkpoint",
+  "checkpoint_derivation",
   "concurrency",
   "execution_fence",
   "execution_health",
@@ -345,14 +349,10 @@ workspace = [
 # 变成第二内核的过程中长出来，逐个迁往 *_derivation.py / *_state_objects.py。
 # tests/test_contracts_domains.py 会拒绝新增条目，也要求迁移完的条目立刻删除。
 functions = [
-  "catalog_lifecycle.default_catalog_lifecycle_policy",
-  "checkpoint.decide_incremental_checkpoint",
   "cost_quality.cost_quality_metrics_from_knowledge_ab",
   "cost_quality.evaluate_cost_quality_acceptance",
   "derived_view.evaluate_derived_read",
   "derived_view.evidence_freshness_envelope",
-  "environment.evaluate_environment_contract",
-  "gateway_diagnostics.gateway_stage_durations",
   "release_components.evaluate_release_compatibility",
   "release_components.release_components_from_manifest",
   "release_lifecycle.evaluate_canary_control",
