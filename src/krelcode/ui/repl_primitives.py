@@ -340,6 +340,7 @@ class TerminalLineEditor:
                     self._refresh(prompt_text(), buffer, search=search)
                     continue
                 if char == "\r":
+                    self._swallow_crlf_tail(fd)
                     return TerminalSubmission(
                         buffer.text,
                         images=tuple(self._pending_images),
@@ -397,6 +398,35 @@ class TerminalLineEditor:
                 self._set_mouse_reporting(fd, False)
             self._set_bracketed_paste(fd, False)
             termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+    def _swallow_crlf_tail(self, fd: int) -> None:
+        """丢掉紧跟 CR 的单个 LF。
+
+        Enter 在本编辑器里是 CR、Ctrl-J 是 LF。粘贴以 CRLF 结尾的文本、或者某个
+        终端/包装层重新打开了 ICRNL 时，提交后还会剩下一个 LF —— 它会在下一次
+        输入里插入一个空行，看起来像"回车两次"。只吞一个字符，且必须立即可读。
+        """
+        if self._pending_input:
+            if bytes(self._pending_input[:1]) == b"\n":
+                del self._pending_input[:1]
+            return
+        try:
+            ready = select.select([fd], [], [], 0.0)[0]
+        except (OSError, ValueError):
+            return
+        if not ready:
+            return
+        try:
+            data = os.read(fd, 1)
+        except OSError:
+            return
+        if data == b"\n":
+            return
+        if not data:
+            return
+        if data == b"\r":                 # \r\n 的 CR 已经在输入里
+            return
+        self._pending_input = bytearray(data)
 
     def _read_one(self, fd: int) -> bytes:
         if self._pending_input:

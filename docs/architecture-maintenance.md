@@ -480,6 +480,40 @@ PRAGMA/语句才允许让调用失败。**
 
 ---
 
+## 9.4 验证 TUI 输出：用 `scripts/capture_tui.py`，别手搓 pty
+
+手工抓 TUI 输出有两个必踩的坑，都会让"看起来坏了"其实是抓包环境坏了：
+
+1. **窗口尺寸自相矛盾**。`shutil.get_terminal_size()` 优先读 `COLUMNS`/`LINES`，
+   而终端按 pty 的 `winsize` 换行。只设一个 → 产品按 env 渲染、终端按 winsize 折行，
+   捕获结果像"输出错乱"。必须两边都设（env + `fcntl.ioctl(TIOCSWINSZ)`）。
+2. **回车是 `
+` 不是 `
+`**。编辑器保留 CR 作为 Enter、LF 是 Ctrl-J（见
+   `repl_primitives` 里清 `ICRNL` 的注释）。发 `
+` 只会把换行插进输入框——
+   表现成"回答了但界面上什么都没有"。
+
+```bash
+python scripts/capture_tui.py                      # 100×40，默认问题
+python scripts/capture_tui.py --width 80 --height 24
+python scripts/capture_tui.py --json | jq .        # 逐行 diff 前后差异
+```
+
+脚本还会在 `\x1b[?1049l`（退出 alt screen）处截断：退出后写入的字节会粘在旧屏幕上，
+那是抓包产物，不是 UI 缺陷。
+
+**顺带的鲁棒性修复**：CRLF 结尾的粘贴（或重新打开 `ICRNL` 的终端）会在提交后留下一个
+LF，下一次输入就多出一个空行。`TerminalLineEditor._swallow_crlf_tail()` 只吞紧跟 CR 的
+单个 LF，且必须立即可读（不阻塞、不误吞普通字符）。
+
+同类教训（等待 vs 失败）：跨进程文件锁原默认 5s、固定 50ms 轮询，全量测试跑满机器时
+4 个写者会撞出 `FileLockTimeout`。现在默认 30s（与 SQLite `busy_timeout` 对齐）+ 指数
+退避 + 抖动——**"等一会儿"永远优于把负载直接变成用户可见的错误**，陈旧锁由
+`stale_after` 兜底。
+
+---
+
 ## 10. 一页速查
 
 ```text
@@ -490,6 +524,8 @@ turn 阶段归属  → 目录即阶段（assemble/model/tool/replay/entry）；�
 门面退休      → 映射看门面自身 import；治理契约 pin 的路径最后处理
 契约层        → DTO + 纯函数；IO/时钟/熵下沉 core；域归属与派生分离都有闸门
 SQLite        → busy_timeout + WAL 切换必须 best-effort（WAL 不遵守超时）
+TUI 验证      → scripts/capture_tui.py（env+winsize 一致、Enter 是 \r）
+等待 vs 失败  → 锁/DB 超时给足并退避抖动，别把机器负载变成用户错误
 布局/配置     → core/layout.py / core/settings.py 是唯一所有者
 mypy          → **TypedDict；协议补成员；classmethod 泛型化
 宿主循环      → 上游异常必须终止前台，禁止静默吞掉（否则 CI 挂起）

@@ -192,3 +192,93 @@ def test_plain_paragraph_wraps_without_fake_indent() -> None:
     rows = wrap_line("x" * 60, 30)
 
     assert rows == ["x" * 30, "x" * 30]
+
+
+# -- CRLF 末端：提交后不许再插一个空行 ---------------------------------------------------------
+#
+# Enter 在本编辑器里是 CR、Ctrl-J 是 LF（见 repl_primitives 的 ICRNL 注释）。粘贴以
+# CRLF 结尾的文本、或某个终端/包装层重新打开 ICRNL 时，提交后还会剩下一个 LF——它会在
+# 下一次输入里插入空行，看起来像"回车按了两次"。
+
+def _editor():
+    from krelcode.ui.prompt_writer import PromptWriter
+    from krelcode.ui.repl_primitives import TerminalLineEditor
+
+    return TerminalLineEditor(PromptWriter(enabled=False), lambda _text: [])
+
+
+def test_crlf_tail_is_swallowed_after_submit() -> None:
+    import os
+
+    editor = _editor()
+    read_fd, write_fd = os.pipe()
+    try:
+        os.write(write_fd, b"\nnext")
+        editor._swallow_crlf_tail(read_fd)
+
+        assert editor._read_one(read_fd) == b"n"      # "\n" 已被吞掉
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+def test_swallow_keeps_a_real_next_character() -> None:
+    import os
+
+    editor = _editor()
+    read_fd, write_fd = os.pipe()
+    try:
+        os.write(write_fd, b"x")
+        editor._swallow_crlf_tail(read_fd)
+
+        assert editor._read_one(read_fd) == b"x"      # 普通字符必须保留
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+def test_swallow_handles_pending_input_buffer() -> None:
+    editor = _editor()
+    editor._pending_input = bytearray(b"\nbody")
+    editor._swallow_crlf_tail(-1)                     # fd 不该被读
+
+    assert editor._read_one(-1) == b"b"
+
+
+def test_swallow_is_a_noop_without_pending_bytes() -> None:
+    import os
+
+    editor = _editor()
+    read_fd, write_fd = os.pipe()
+    try:
+        editor._swallow_crlf_tail(read_fd)            # 没有数据：不应阻塞
+        os.write(write_fd, b"z")
+        assert editor._read_one(read_fd) == b"z"
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+# -- 文件锁：等待而不是失败（高负载下的多写者） -------------------------------------------------
+
+def test_file_lock_backoff_grows_and_caps(tmp_path) -> None:
+    from krelcode.core.file_lock import InterProcessFileLock
+
+    lock = InterProcessFileLock(tmp_path / "x.lock", poll_interval=0.05,
+                                max_poll_interval=0.25)
+
+    early = lock._backoff(0)
+    later = lock._backoff(3)
+    capped = lock._backoff(20)
+
+    assert 0 < early <= 0.05
+    assert early < later <= 0.25
+    assert capped <= 0.25
+
+
+def test_file_lock_default_timeout_is_load_tolerant(tmp_path) -> None:
+    from krelcode.core.file_lock import InterProcessFileLock
+
+    lock = InterProcessFileLock(tmp_path / "x.lock")
+
+    assert lock.timeout >= 30.0        # 与 SQLite busy_timeout 对齐，别让负载变成错误
