@@ -774,8 +774,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
                 parent_context.metadata.get("tool_call_id") or ""),
             relation_kind=relation_kind.value,
             responsibility_owner=responsibility_owner,
-            contract_hash=effective_contract.contract_hash,
-        ))
+            contract_hash=effective_contract.contract_hash, resumable=handle.resumable))
         return handle
 
     # -- child feed ---------------------------------------------------------------

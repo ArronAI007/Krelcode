@@ -486,6 +486,8 @@ class SubagentSpawned(AgentEvent):
     relation_kind: str = "delegation"
     responsibility_owner: str = ""
     contract_hash: str = ""
+    # 子代理不进任务运行时，因此不参与恢复；这里显式声明，避免下游误以为可 resume
+    resumable: bool = False
 
 @dataclass(frozen=True)
 class SubagentFeedUpdated(AgentEvent):

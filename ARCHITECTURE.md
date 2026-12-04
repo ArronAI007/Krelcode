@@ -431,3 +431,31 @@ agent/turn/
 
 `orchestration/team/` 的 19 个模块原先住在 `runtime/execution/`，对 `execution` 其他模块
 **零依赖**，因此这是一次纯搬移（0 行逻辑改动）。
+
+---
+
+## 24. 编排单元的恢复语义
+
+三类"编排单元"看起来类似，恢复语义完全不同——这个差异必须显式，否则读者会默认都能 resume：
+
+| 单元 | 执行底座 | 崩溃后 | 可恢复 |
+|---|---|---|---|
+| `subagent` | 自己起 `AgentLoop` + `asyncio.create_task`，进程内信号量限流 | sidechain（`.krelcode/sidechain/<run>/<agent>.jsonl`）保留，可在 `/agents sidechain` 回看 | ❌ `SUBAGENT_DURABILITY = "best_effort"` |
+| `team` | `runtime.submit(...)` → 持久化 `RuntimeTask` | 租约 + 检查点 + 事件游标 → takeover | ✅ |
+| `workflow` | `runtime.submit_submission(...)` | 同上，另有 `workflow_checkpoint_binding` | ✅ |
+
+显式化的位置：
+
+- `subagent/models.py` 的 `SUBAGENT_DURABILITY` 常量与 `AgentHandle.resumable=False`；
+- `SubagentSpawned` 事件的 `resumable` 字段（UI / 审计可直接读）；
+- `/agents list` 末尾的一行说明。
+
+**为什么子代理不因恢复而改造**：子代理是交互式短任务，它的价值在"快"——每次 spawn 多一次
+持久化提交（实测 ~60ms）会拖慢每一个委派；而且 sidechain 已经保留了完整 transcript，人工
+回看的成本接近 resume。需要"可恢复的多单元编排"时用 `team`/`workflow`，它们本来就为长任务
+设计。
+
+若未来确实需要子代理可恢复（例如 daemon 长跑场景），路径是：把 `SubagentManager.spawn`
+的 `asyncio.create_task(self._run(...))` 换成 `runtime.submit(RuntimeTask, executor)`，
+并让 `_spawn_slots` 让位给任务运行时的并发槽——需要单独的恢复语义测试（中断点、租约回收、
+sidechain 与检查点的一致性）。

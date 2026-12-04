@@ -139,3 +139,45 @@ def test_domain_dependencies_follow_the_declared_directions() -> None:
 def test_manifest_domains_are_not_empty() -> None:
     for domain, entries in _manifest()["domains"].items():
         assert entries, f"空域: {domain}"
+
+
+# -- 编排单元的恢复语义必须显式 ----------------------------------------------------------------
+#
+# 子代理不注册 RuntimeTask（没有排队槽、租约、检查点、事件游标），因此**不参与任务恢复**；
+# team/workflow 走 runtime.submit，是持久的。这个差异以前只存在于实现细节里，读者会默认
+# "都是编排单元，应该都能 resume"。
+
+def test_subagent_durability_is_declared() -> None:
+    from krelcode.subagent.models import SUBAGENT_DURABILITY, AgentHandle
+
+    assert SUBAGENT_DURABILITY == "best_effort"
+    assert AgentHandle.__dataclass_fields__["resumable"].default is False
+
+
+def test_spawned_event_carries_resumability() -> None:
+    from krelcode.core.events import SubagentSpawned
+
+    event = SubagentSpawned(agent_id="a1", task="do it")
+
+    assert event.resumable is False
+
+
+def test_agents_command_states_the_recovery_semantics() -> None:
+    """`/agents` 输出必须说明子代理不参与恢复，避免用户以为能 resume。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from krelcode.session.commands.handlers.command_ops import handle_agents
+
+    manager = SimpleNamespace(
+        status_lines=lambda: ["sub-1 running · task"],
+        definition_lines=lambda: [],
+    )
+    ctx = SimpleNamespace(
+        subagents=manager,
+        request=SimpleNamespace(arguments=""),
+    )
+    result = asyncio.run(handle_agents(ctx))
+    rendered = "\n".join(getattr(result, "lines", ()) or ()) or str(result)
+
+    assert "不参与任务恢复" in rendered
