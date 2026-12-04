@@ -112,7 +112,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          python -m pytest -q -rf -p no:cacheprovider > pytest.out 2>&1
+          python -m pytest -q -rf -p no:cacheprovider --timeout=180 > pytest.out 2>&1
           rc=$?
           if [ "$rc" -ne 0 ]; then
             grep -E "^(FAILED|ERROR)" pytest.out | head -40 | while IFS= read -r line; do
