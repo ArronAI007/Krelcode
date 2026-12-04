@@ -65,7 +65,18 @@ jobs:
         run: python -m pytest -q tests/test_architecture.py tests/test_compatibility_facades.py
 
       - name: Typecheck all Python source
-        run: python -m mypy
+        shell: bash
+        run: |
+          set +e
+          python -m mypy > mypy.out 2>&1
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep "error:" mypy.out | head -40 | while IFS= read -r line; do
+              echo "::error title=mypy::${line}"
+            done
+            cat mypy.out
+          fi
+          exit "$rc"
 
       - name: Run AppContainer integration (Windows only)
         if: runner.os == 'Windows'
@@ -78,6 +89,9 @@ jobs:
             -k "capabilities or runs_command" > appcontainer.out 2>&1
           rc=$?
           if [ "$rc" -ne 0 ]; then
+            grep -E "^(FAILED|ERROR)" appcontainer.out | head -20 | while IFS= read -r line; do
+              echo "::error title=appcontainer::${line}"
+            done
             {
               echo "## AppContainer integration failure"
               echo '```'
@@ -95,6 +109,9 @@ jobs:
           python -m pytest -q -rf > pytest.out 2>&1
           rc=$?
           if [ "$rc" -ne 0 ]; then
+            grep -E "^(FAILED|ERROR)" pytest.out | head -40 | while IFS= read -r line; do
+              echo "::error title=pytest::${line}"
+            done
             {
               echo "## Full test suite failures"
               echo '```'
