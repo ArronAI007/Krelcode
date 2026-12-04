@@ -25,9 +25,9 @@ description: "Task list for 001-harness-baseline"
 
 **目的**: 把规格变成仓库里的可执行骨架
 
-- [ ] T001 用本仓库的硬约束填充 `.specify/memory/constitution.md`（分层白名单、契约纯度、阶段声明、体积棘轮、无静默异常），替换全部占位符
+- [x] T001 用本仓库的硬约束填充 `.specify/memory/constitution.md`（分层白名单、契约纯度、阶段声明、体积棘轮、无静默异常），替换全部占位符
 - [x] T002 [P] 新建 `docs/harness-baseline.md`：从 `spec.md` 摘要 P0 能力清单与 12 步验证，作为对外入口（不复制整份规格）
-- [ ] T003 [P] 在 `README.md` 的架构章节加入指向 `docs/harness-baseline.md` 与 `specs/001-harness-baseline/` 的链接
+- [x] T003 [P] 在 `README.md` 的架构章节加入指向 `docs/harness-baseline.md` 与 `specs/001-harness-baseline/` 的链接
 
 ---
 

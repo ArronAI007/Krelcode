@@ -4,6 +4,13 @@ Krelcode 是一个面向真实软件工程的本地 Coding Agent。它可以在�
 
 Krelcode 强调可操作、可观测和可控：所有重要行为都能检查，高风险操作受权限与 Sandbox 约束，长期上下文可以在压缩、恢复和分支后继续使用。
 
+## 架构与基线
+
+- [Harness 基线架构](docs/harness-baseline.md)：最小可运行系统的 P0 能力、不变量与 12 步验证。
+- [基线规格与追溯](specs/001-harness-baseline/spec.md)：55 条需求、契约、数据模型、FR → 模块 → 测试。
+- [完整架构蓝图](ARCHITECTURE.md) 与 [维护手册](docs/architecture-maintenance.md)。
+- 贡献规则：[AGENTS.md](AGENTS.md) 与 [项目宪法](.specify/memory/constitution.md)。
+
 ## 重大更新
 
 当前版本：`v0.81.0`

@@ -1,7 +1,7 @@
 # Specification Quality Checklist: Coding Agent Harness 基线参考架构
 
 **Purpose**: 在进入规划与实现前，验证规格完整、可测、无实现泄漏
-**Created**: 2025-12-04
+**Created**: 2026-12-04
 **Feature**: [spec.md](../spec.md)
 
 ## Content Quality

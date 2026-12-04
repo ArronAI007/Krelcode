@@ -24,5 +24,9 @@ npm-debug.log*
 
 # 本机 speckit / agent 脚手架（工具产物，不入库）
 .agents/
-.specify/
 .pi/
+.specify/*
+# 例外：仓库宪法属于项目治理，必须入库
+!.specify/memory/
+.specify/memory/*
+!.specify/memory/constitution.md

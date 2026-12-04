@@ -1,6 +1,6 @@
 # Implementation Plan: Coding Agent Harness 基线参考架构
 
-**Branch**: `001-harness-baseline` | **Date**: 2025-12-04 | **Spec**: [spec.md](./spec.md)
+**Branch**: `001-harness-baseline` | **Date**: 2026-12-04 | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `/specs/001-harness-baseline/spec.md`
 
