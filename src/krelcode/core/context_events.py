@@ -102,6 +102,19 @@ class ContextManifestCreated(AgentEvent):
 
 
 @dataclass(frozen=True)
+class ContextWarning(AgentEvent):
+    """One context source failed or contributed invalid layers.
+
+    Isolation is the point: the turn continues, but the failure has to be
+    observable. Only the source name and a bounded error code/type are kept;
+    source bodies and exception messages may contain secrets.
+    """
+
+    source: str
+    error: str
+
+
+@dataclass(frozen=True)
 class ContextDropped(AgentEvent):
     """Budget or scope filtering omitted one or more context sources.
 

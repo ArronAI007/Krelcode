@@ -13,7 +13,15 @@ from dataclasses import replace
 from typing import Callable, List, Mapping, Optional, Sequence, cast
 
 from krelcode.core.context_usage import ContextUsageSnapshot
-from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextCompressed, ContextDropped, ContextMicrocompacted, KnowledgeLoaded
+from krelcode.core.context_events import (
+    CompactCheckpointCreated,
+    ContextAssembled,
+    ContextCompressed,
+    ContextDropped,
+    ContextMicrocompacted,
+    ContextWarning,
+    KnowledgeLoaded,
+)
 from krelcode.agent.turn.assemble.context_memory_events import emit_memory_loaded, runtime_memory_access
 from krelcode.agent.context.compaction_attempt import (
     compaction_attempt_keys,
@@ -632,6 +640,11 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             context_snapshot,
             ledger=ledger.as_dict() if ledger is not None else None,
         ))
+        for issue in context_assembly.issues or ():
+            await host._emit(ContextWarning(
+                source=issue.source,
+                error=issue.error,
+            ))
         if context_snapshot.dropped_items:
             await host._emit(ContextDropped(
                 items=tuple(context_snapshot.dropped_items),

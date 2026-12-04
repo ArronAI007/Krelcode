@@ -6,9 +6,10 @@ handler 可以是同步或异步函数；subscribe 返回退订函数。
 
 import inspect
 import time
+from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import (
-    Awaitable, Callable, Dict, List, Mapping, Optional, Tuple, Union,
+    Awaitable, Callable, Deque, Dict, List, Mapping, Optional, Tuple, Union,
 )
 
 from .messages import Message, ToolCall, ToolResultBlock
@@ -561,9 +562,38 @@ class ErrorClassified(AgentEvent):
 
 EventHandler = Callable[[AgentEvent], Union[None, Awaitable[None]]]
 
+@dataclass(frozen=True)
+class SubscriberFailure:
+    """One isolated subscriber failure, kept for diagnostics and assertions."""
+
+    handler: str
+    error_type: str
+    message: str
+
+
+def _handler_name(handler: object) -> str:
+    return str(
+        getattr(handler, "__qualname__", "")
+        or getattr(handler, "__name__", "")
+        or type(handler).__name__
+    )
+
+
 class EventBus:
-    def __init__(self) -> None:
+    """按订阅顺序分发不可变事件。
+
+    订阅者异常默认**隔离**：主链继续，失败被记录为 ``SubscriberFailure``，
+    并向其余订阅者补发一条 ``ErrorClassified(subscriber_failed)``——
+    "隔离"不等于"吞掉"。需要尽早暴露 bug 的宿主（例如单元测试）可显式
+    ``EventBus(strict=True)`` 让异常继续向上传播。
+    """
+
+    def __init__(self, *, strict: bool = False, max_failures: int = 64) -> None:
         self._handlers: List[EventHandler] = []
+        self._strict = bool(strict)
+        self._max_failures = max(1, int(max_failures))
+        self._failures: Deque[SubscriberFailure] = deque(maxlen=self._max_failures)
+        self._failure_count = 0
 
     def subscribe(self, handler: EventHandler) -> Callable[[], None]:
         """注册 handler，返回退订函数。"""
@@ -578,7 +608,7 @@ class EventBus:
         return unsubscribe
 
     async def emit(self, event: AgentEvent) -> None:
-        """按订阅顺序分发事件；handler 抛出的异常向上传播（尽早暴露 bug）。"""
+        """按订阅顺序分发事件；订阅者失败被隔离并记录。"""
         if not event.observed_at:
             event = replace(event, observed_at=time.time())
         if not event.source_timestamp:
@@ -586,11 +616,73 @@ class EventBus:
                 event,
                 source_timestamp=event.observed_at,
             )
+        failed: Dict[int, EventHandler] = {}
+        notices: List[ErrorClassified] = []
         for handler in list(self._handlers):
+            error = await self._deliver(handler, event)
+            if error is None:
+                continue
+            if self._strict:
+                raise error
+            failed[id(handler)] = handler
+            notices.append(ErrorClassified(
+                category="internal",
+                code="subscriber_failed",
+                message=(
+                    f"{_handler_name(handler)} 处理 {type(event).__name__} 失败: "
+                    f"{type(error).__name__}: {error}"
+                )[:500],
+                source="event_bus",
+                details={
+                    "event_type": type(event).__name__,
+                    "error_type": type(error).__name__,
+                },
+            ))
+        if not notices:
+            return
+        # 只通知本轮未失败的订阅者；通知过程中失败的订阅者也一并隔离，
+        # 避免"记录失败的事件又触发失败"的递归风暴。
+        for notice in notices:
+            for handler in list(self._handlers):
+                if id(handler) in failed:
+                    continue
+                error = await self._deliver(handler, notice)
+                if error is not None:
+                    failed[id(handler)] = handler
+                    if self._strict:
+                        raise error
+
+    async def _deliver(
+        self,
+        handler: EventHandler,
+        event: AgentEvent,
+    ) -> Optional[Exception]:
+        try:
             result = handler(event)
             if inspect.isawaitable(result):
                 await result
+        except Exception as exc:  # noqa: BLE001 - 隔离后必须记录，不能静默
+            self._failure_count += 1
+            self._failures.append(SubscriberFailure(
+                handler=_handler_name(handler),
+                error_type=type(exc).__name__,
+                message=str(exc)[:500],
+            ))
+            return exc
+        return None
 
     @property
     def handler_count(self) -> int:
         return len(self._handlers)
+
+    @property
+    def strict(self) -> bool:
+        return self._strict
+
+    @property
+    def failure_count(self) -> int:
+        return self._failure_count
+
+    @property
+    def failures(self) -> Tuple[SubscriberFailure, ...]:
+        return tuple(self._failures)
