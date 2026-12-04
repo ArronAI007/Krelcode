@@ -182,10 +182,23 @@ class TerminalPresenter:
         self.status_cwd = format_cwd(
             self.workspace_root, branch=self.status_branch)
 
+    def _emit(self, text: str) -> None:
+        """The single output path for non-streamed lines.
+
+        In fullscreen mode the viewport owns the screen: writing straight to
+        stdout leaves artifacts behind the alt screen (the banner used to be
+        printed twice-spaced and scrollable-by-nobody). Everything that is not
+        streamed must go through the surface transcript instead.
+        """
+        if self.alt_screen is not None:
+            self.alt_screen.write_transcript(text)
+            return
+        _stdout_write(text)
+
     def _prompt_write(self, text: str) -> None:
         # Preserve the current draft while an asynchronous event writes output.
         self.prompt.suspend()
-        _stdout_write(text)
+        self._emit(text)
         self._output_row_sequence += text.count("\n")
 
     @property
@@ -289,8 +302,16 @@ class TerminalPresenter:
         return False
 
     def show_banner(self) -> None:
+        # print_banner 的 write 是"打印一行"语义（print 会补换行），
+        # 而 _emit 原样写入，所以在边界处补换行。
         print_banner(
-            self.loop, self.tool_names, session_path=self.session_path)
+            self.loop,
+            self.tool_names,
+            session_path=self.session_path,
+            write=lambda line: self._emit(f"{line}\n"),
+        )
+        if self.alt_screen is not None:
+            self.alt_screen.render(force=True)
 
     def suggest(self, text: str) -> list[tuple[str, str]]:
         if self.state is None or self.processor is None:
@@ -455,7 +476,7 @@ class TerminalPresenter:
 
     def notice(self, message: str) -> None:
         self.prompt.suspend()
-        _stdout_write(f"  {message}\n")
+        self._emit(f"  {message}\n")
         if self.state is not None and self.state.is_running:
             self.refresh_status(self.state, force=True)
 
@@ -465,7 +486,7 @@ class TerminalPresenter:
 
     def show_attachment_notes(self, action: InputAction) -> None:
         for note_text in action.notes:
-            print(f"  [@] {note_text}")
+            self._emit(f"  [@] {note_text}")
 
     def mark_submitted(self) -> None:
         if self.state is not None:
@@ -515,25 +536,25 @@ class TerminalPresenter:
         command = tool_call.arguments.get("command")
         detail = command if command is not None else tool_call.arguments
         self.prompt.suspend()
-        _stdout_write(f"  [审批] {tool_call.name}: {self.redact(detail)}\n")
-        _stdout_write(f"  原因: {self.redact(request.reason)}\n")
+        self._emit(f"  [审批] {tool_call.name}: {self.redact(detail)}\n")
+        self._emit(f"  原因: {self.redact(request.reason)}\n")
         if request.action_request is not None:
             approval = request.action_request
             preview = approval.preview
-            _stdout_write(
+            self._emit(
                 "  范围: "
                 f"{ApprovalScope(approval.requested_scope).value} · "
                 f"风险: {approval.risk} · "
                 f"副作用: {approval.side_effect} · "
                 f"可逆性: {approval.reversibility}\n")
-            _stdout_write(
+            self._emit(
                 f"  目标: {self.redact(preview.resource)}\n")
             if preview.target_versions:
                 versions = ", ".join(
                     f"{self.redact(key)}={value[:12]}"
                     for key, value in preview.target_versions.items())
-                _stdout_write(f"  对象版本: {versions}\n")
-            _stdout_write(
+                self._emit(f"  对象版本: {versions}\n")
+            self._emit(
                 "  批准仅绑定当前参数、目标版本和 Environment；"
                 "批准后发生变化将重新校验。\n")
 
@@ -541,20 +562,20 @@ class TerminalPresenter:
             tool_call, self.workspace_root, redactor=self.redactor)
         self.approval_review = review
         if review.has_changes:
-            _stdout_write(f"  差异审阅: {self.redact(review.stats)}\n")
+            self._emit(f"  差异审阅: {self.redact(review.stats)}\n")
             for line in review.summary_lines(limit=4):
-                _stdout_write(f"    {self.redact(line)}\n")
+                self._emit(f"    {self.redact(line)}\n")
             for line in review.preview_lines(limit=7):
-                _stdout_write(f"    {self.redact(line)}\n")
+                self._emit(f"    {self.redact(line)}\n")
             self.activate_review(review, can_decide=True)
-            _stdout_write(
+            self._emit(
                 "  j/k 滚动 · PgUp/PgDn 翻页 · [/] 切换文件 · "
                 "y 允许 · n 拒绝 · q 返回\n")
             return
 
         if review.notice:
-            _stdout_write(f"  {self.redact(review.notice)}\n")
-        _stdout_write(
+            self._emit(f"  {self.redact(review.notice)}\n")
+        self._emit(
             "  允许执行? [y]是 / [n]否 / [a]始终允许此命令（直接 Enter=否）\n")
 
     async def handle_diff_command(self, arguments: str) -> bool:
@@ -564,7 +585,7 @@ class TerminalPresenter:
         try:
             parts = shlex.split(arguments) if arguments.strip() else []
         except ValueError as exc:
-            print(f"  [diff] 参数解析失败: {exc}")
+            self._emit(f"  [diff] 参数解析失败: {exc}")
             return True
         operation = parts[0].lower() if parts else ""
 
@@ -577,7 +598,7 @@ class TerminalPresenter:
             else:
                 staged = operation == "staged"
                 if operation not in {"", "staged", "refresh"}:
-                    print("  用法: /diff [staged|refresh|next|prev|file <n>|close]")
+                    self._emit("  用法: /diff [staged|refresh|next|prev|file <n>|close]")
                     return True
                 review = await asyncio.to_thread(
                     collect_git_review,
@@ -587,7 +608,7 @@ class TerminalPresenter:
                 )
                 self.git_review = review
                 if not review.files:
-                    print(f"  [diff] {review.notice or '没有可审阅差异'}")
+                    self._emit(f"  [diff] {review.notice or '没有可审阅差异'}")
                     return True
                 self.activate_review(review, can_decide=False)
 
@@ -604,12 +625,12 @@ class TerminalPresenter:
             pager.switch_file(-1)
         elif operation == "file":
             if len(parts) != 2:
-                print("  用法: /diff file <n>")
+                self._emit("  用法: /diff file <n>")
                 return True
             try:
                 index = max(1, int(parts[1])) - 1
             except ValueError:
-                print("  用法: /diff file <n>")
+                self._emit("  用法: /diff file <n>")
                 return True
             pager.select_file(index)
         elif operation == "top":
@@ -631,19 +652,19 @@ class TerminalPresenter:
                 )
                 self.git_review = review
                 if not review.files:
-                    print(f"  [diff] {review.notice or '没有可审阅差异'}")
+                    self._emit(f"  [diff] {review.notice or '没有可审阅差异'}")
                     return True
                 self.activate_review(review, can_decide=False)
                 pager = self.review_pager
         else:
-            print("  用法: /diff [staged|refresh|next|prev|file <n>|close]")
+            self._emit("  用法: /diff [staged|refresh|next|prev|file <n>|close]")
             return True
 
         if pager is not None:
             self.refresh_panels(queue_size=len(self.runner.queue))
-            print(f"  [diff] {pager.review.stats}")
+            self._emit(f"  [diff] {pager.review.stats}")
             for line in pager.review.summary_lines(limit=4):
-                print(f"    {line}")
+                self._emit(f"    {line}")
         return True
 
 

@@ -541,8 +541,8 @@ def test_banner_contains_key_info(tmp_path):
     text = "\n".join(lines)
     assert "─" in text
     assert "██╗" in text and "v0." in text
-    assert "model" in text and "openai" in text and "deepseek-flash" in text
-    assert "workspace" in text and tmp_path.name in text
+    # model / workspace 已移出横幅（状态行常驻显示），横幅只留一次性信息
+    assert "provider" in text and "openai" in text and "deepseek-flash" in text
     assert "tools" in text and "2" in text
     assert "session" in text and "demo-session" in text
     assert "sandbox" in text and "off" in text

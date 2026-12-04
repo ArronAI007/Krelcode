@@ -396,7 +396,8 @@ def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
     provider = getattr(loop.llm, "name", "?")
     model = getattr(loop.llm, "model", "?")
     workspace = loop.tool_context.workspace_root
-    columns = shutil.get_terminal_size((80, 24)).columns
+    size = shutil.get_terminal_size((80, 24))
+    columns, rows = size.columns, size.lines
     width = max(36, min(columns - 4, 72))
     divider = "─" * width
     divider_rendered = f"{DIM}{divider}{RESET}" if color else divider
@@ -429,7 +430,8 @@ def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
         safety = f"{sandbox_backend} · {sandbox_network}"
 
     wordmark_width = max(_display_width(line) for line in _WORDMARK) + 2
-    if columns >= wordmark_width:
+    # 矮终端用紧凑标题：6 行大字 + 5 行卡片会把首屏内容全挤掉。
+    if columns >= wordmark_width and rows >= 20:
         for line, tone in zip(_WORDMARK, _wordmark_colors()):
             write(f"  {brand(line, tone)}")
         version = f"v{__version__}"
@@ -438,8 +440,8 @@ def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
         title = f"✻ Krelcode v{__version__}"
         write(f"  {brand(title)}")
     write(f"  {divider_rendered}")
-    row("model", f"{model} · {provider}")
-    row("workspace", str(workspace), path=True)
+    # model / workspace 已在状态行常驻显示，横幅不再重复：少一行就多一行回答。
+    row("provider", f"{model} · {provider}")
     if session_path:
         row("session", Path(session_path).stem)
     row("tools", f"{len(tool_names or [])} 个")
