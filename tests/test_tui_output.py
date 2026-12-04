@@ -282,3 +282,72 @@ def test_file_lock_default_timeout_is_load_tolerant(tmp_path) -> None:
     lock = InterProcessFileLock(tmp_path / "x.lock")
 
     assert lock.timeout >= 30.0        # 与 SQLite busy_timeout 对齐，别让负载变成错误
+
+
+# -- 退出时不要把横幅刷回终端 ------------------------------------------------------------------
+#
+# `AltScreenSurface.stop(print_final=True)` 会把 transcript 回填到主屏幕（退出后仍可回看
+# 对话）。但横幅属于"启动装饰"：`/exit` 之后又把 logo 打一遍是噪音。回填还要限长，
+# 否则长会话会把 shell 刷满。
+
+def test_exit_dump_skips_the_banner(monkeypatch) -> None:
+    from krelcode.ui import alt_screen as module
+
+    written: list[str] = []
+    surface = module.AltScreenSurface(color=False, write=written.append)
+    surface.start()
+    surface.write_transcript("  ██╗  ██╗ logo\n", header=True)
+    surface.write_transcript("❯ 问题\n")
+    surface.write_transcript("⏺ 回答\n")
+
+    written.clear()                  # 只看 stop() 写出的字节
+    surface.stop()
+
+    dumped = "".join(written)
+    assert "logo" not in dumped
+    assert "❯ 问题" in dumped and "⏺ 回答" in dumped
+
+
+def test_exit_dump_keeps_print_final_false_silent(monkeypatch) -> None:
+    from krelcode.ui import alt_screen as module
+
+    written: list[str] = []
+    surface = module.AltScreenSurface(color=False, write=written.append)
+    surface.start()
+    surface.write_transcript("❯ 问题\n")
+    written.clear()
+
+    surface.stop(print_final=False)
+
+    assert "❯ 问题" not in "".join(written)
+
+
+def test_exit_dump_is_capped(monkeypatch) -> None:
+    from krelcode.ui import alt_screen as module
+
+    monkeypatch.setattr(module.AltScreenSurface, "FINAL_DUMP_MAX_LINES", 5)
+    written: list[str] = []
+    surface = module.AltScreenSurface(color=False, write=written.append)
+    surface.start()
+    surface.write_transcript("".join(f"line-{i}\n" for i in range(20)))
+
+    written.clear()                  # 只看 stop() 写出的字节
+    surface.stop()
+
+    dumped = "".join(written)
+    assert "更早的内容已省略" in dumped
+    assert "line-19" in dumped
+    assert "line-0" not in dumped
+
+
+def test_presenter_banner_is_marked_as_header(monkeypatch) -> None:
+    from krelcode.ui import terminal_presenter
+
+    presenter = _fake_presenter(terminal_presenter)
+    presenter.show_banner()
+
+    surface = presenter.alt_screen
+    assert surface._header_rows                     # 横幅行被标记
+    assert any("Krelcode" in line or "██" in line
+               for index, line in enumerate(surface.transcript)
+               if index in surface._header_rows)

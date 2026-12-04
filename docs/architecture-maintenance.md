@@ -569,6 +569,24 @@ O(n²)。用"偏移 + 尾部解析"替换全量解析，语义完全不变。
 
 ---
 
+## 9.7 退出全屏后回填什么
+
+`AltScreenSurface.stop(print_final=True)` 会把 transcript 回填到主屏幕——这样 `/exit` 之后
+用户还能回看对话。但它一开始把**整个** transcript（含启动横幅）打回去，于是退出后终端上
+又出现一遍 logo。
+
+现在分两类内容：
+
+- **header**（`write_transcript(..., header=True)`）：启动装饰，只渲染进视口，回填时跳过；
+  `presenter.show_banner()` 走 `_emit(..., header=True)`；
+- **普通内容**：照常回填，并且最多 `FINAL_DUMP_MAX_LINES`（200）行，更早的部分折叠成
+  `…（更早的内容已省略）`，避免长会话把 shell 刷满。
+
+判断标准很简单：**用户退出后还需要读到的东西才回填**。logo、快捷键提示属于"入场一次"，
+不属于"结果"。
+
+---
+
 ## 10. 一页速查
 
 ```text
@@ -583,6 +601,7 @@ TUI 验证      → scripts/capture_tui.py（env+winsize 一致、Enter 是 \r�
 等待 vs 失败  → 锁/DB 超时给足并退避抖动，别把机器负载变成用户错误
 缓存键        → 覆盖"真正读到的输入"，不覆盖"调用方手里的对象"；A/B 实测
 日志 read     → 按字节偏移增量解析；全量重解析 = O(n²)
+退出回填      → 只回填"结果类"内容；启动装饰（横幅）标记 header 后跳过
 布局/配置     → core/layout.py / core/settings.py 是唯一所有者
 mypy          → **TypedDict；协议补成员；classmethod 泛型化
 宿主循环      → 上游异常必须终止前台，禁止静默吞掉（否则 CI 挂起）

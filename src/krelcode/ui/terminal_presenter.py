@@ -182,7 +182,7 @@ class TerminalPresenter:
         self.status_cwd = format_cwd(
             self.workspace_root, branch=self.status_branch)
 
-    def _emit(self, text: str) -> None:
+    def _emit(self, text: str, *, header: bool = False) -> None:
         """The single output path for non-streamed lines.
 
         In fullscreen mode the viewport owns the screen: writing straight to
@@ -191,7 +191,7 @@ class TerminalPresenter:
         streamed must go through the surface transcript instead.
         """
         if self.alt_screen is not None:
-            self.alt_screen.write_transcript(text)
+            self.alt_screen.write_transcript(text, header=header)
             return
         _stdout_write(text)
 
@@ -308,7 +308,7 @@ class TerminalPresenter:
             self.loop,
             self.tool_names,
             session_path=self.session_path,
-            write=lambda line: self._emit(f"{line}\n"),
+            write=lambda line: self._emit(f"{line}\n", header=True),
         )
         if self.alt_screen is not None:
             self.alt_screen.render(force=True)

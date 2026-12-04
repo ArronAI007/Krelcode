@@ -163,6 +163,9 @@ class _TranscriptWriter(io.TextIOBase):
 class AltScreenSurface:
     """Fullscreen viewport with application-owned scrolling and selection."""
 
+    # 退出时回填到主屏幕的最大行数；更早的内容省略，避免刷屏整屏历史。
+    FINAL_DUMP_MAX_LINES = 200
+
     def __init__(
         self,
         *,
@@ -178,6 +181,8 @@ class AltScreenSurface:
         self._old_stdout: Optional[TextIO] = None
         self._proxy = _TranscriptWriter(self)
         self.transcript: list[str] = []
+        # 启动横幅所在的行号：退出回填时跳过（见 write_transcript/stop）
+        self._header_rows: set[int] = set()
         self._pending = ""
         self.scroll_top = 0
         self.follow_end = True
@@ -256,7 +261,15 @@ class AltScreenSurface:
         if not self._active:
             return
         self._flush_pending()
-        final = "\n".join(strip_ansi(line) for line in self.transcript).rstrip()
+        final = "\n".join(
+            strip_ansi(line)
+            for index, line in enumerate(self.transcript)
+            if index not in self._header_rows
+        ).rstrip()
+        if self.FINAL_DUMP_MAX_LINES and final.count("\n") + 1 > (
+                self.FINAL_DUMP_MAX_LINES):
+            kept = final.split("\n")[-self.FINAL_DUMP_MAX_LINES:]
+            final = "…（更早的内容已省略）\n" + "\n".join(kept)
         self._terminal_write(DISABLE_BUTTON_MOUSE + LEAVE_ALT_SCREEN + RESET)
         if self._old_stdout is not None:
             sys.stdout = self._old_stdout
@@ -384,9 +397,16 @@ class AltScreenSurface:
             self._clickables[row] = (kind, value)
             self.render()
 
-    def write_transcript(self, text: str) -> None:
+    def write_transcript(self, text: str, *, header: bool = False) -> None:
+        """Append output; ``header=True`` marks startup chrome (the banner).
+
+        Header rows are rendered like everything else but excluded from the
+        final screen dump on exit: `stop(print_final=True)` restores the
+        conversation to the terminal, and re-printing the logo there is noise.
+        """
         if not text:
             return
+        before_rows = len(self.transcript)
         remaining = text
         while remaining:
             match = _REWRITE_RE.search(remaining)
@@ -403,6 +423,9 @@ class AltScreenSurface:
                 continue
             self._append_fragment(remaining, commit=True)
             remaining = ""
+        if header:
+            self._header_rows.update(
+                range(before_rows, len(self.transcript)))
         if self.follow_end:
             self.scroll_to_end(render=False)
         self.render()
