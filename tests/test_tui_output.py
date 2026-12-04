@@ -119,3 +119,76 @@ def _fake_presenter(module):
     presenter.prompt = SimpleNamespace(suspend=lambda: None)
     presenter.alt_screen.start()
     return presenter
+
+
+# -- 内容折行，不许截断 ------------------------------------------------------------------------
+#
+# 视口曾用 fit_line 把超宽行截成 "…"，长回答的剩余部分在界面上不可达。内容必须折行，
+# 只有固定 dock（输入行/状态行）可以裁剪。
+
+def test_wrap_line_is_cjk_aware() -> None:
+    from krelcode.ui.alt_screen import wrap_line
+
+    rows = wrap_line("中文中文中文中文中文", 10)
+    assert rows == ["中文中文中", "文中文中文"]
+    assert all(len(r) * 2 <= 10 for r in rows)
+
+
+def test_wrap_line_keeps_short_lines_untouched() -> None:
+    from krelcode.ui.alt_screen import wrap_line
+
+    assert wrap_line("short", 40) == ["short"]
+    assert wrap_line("", 40) == [""]
+
+
+def test_viewport_wraps_instead_of_truncating(monkeypatch) -> None:
+    from krelcode.ui import alt_screen as module
+
+    monkeypatch.setattr(
+        module.shutil, "get_terminal_size",
+        lambda _fallback=None: os.terminal_size((40, 12)),
+    )
+    surface = module.AltScreenSurface(color=False)
+    surface.start()
+    surface.write_transcript("长" * 80)
+
+    content, _ = surface._render_content(40)
+
+    assert len(content) == 4                    # 80 个全角字 / 40 列 = 4 行
+    assert "".join(content) == "长" * 80        # 一个字都没丢
+    assert not any("…" in line for line in content)
+
+
+def test_clickable_anchor_follows_wrapped_rows(monkeypatch) -> None:
+    from krelcode.ui import alt_screen as module
+
+    surface = module.AltScreenSurface(color=False)
+    surface.start()
+    surface.write_transcript("x" * 100 + "\nsecond")
+
+    content, clicks = surface._render_content(40)
+
+    assert len(content) > 2                      # 第一行被折成多行
+    surface.mark_tool(1)                         # 标记逻辑行 1
+    content, clicks = surface._render_content(40)
+    assert clicks == {3: ("tool", "1")}          # 锚点落在"second"的实际行号上
+
+
+def test_wrapped_continuation_aligns_under_the_marker() -> None:
+    """带标记（⏺ / ❯）的行折行后，续行要与正文列对齐，而不是顶格。"""
+    from krelcode.ui.alt_screen import wrap_line
+
+    rows = wrap_line("\x1b[36m⏺\x1b[0m " + "中文" * 18, 40)
+
+    assert len(rows) == 2
+    # 首行正文从第 2 列开始，续行也对齐到第 2 列
+    assert rows[0][:2] == "⏺ "
+    assert rows[1].startswith("  文")
+
+
+def test_plain_paragraph_wraps_without_fake_indent() -> None:
+    from krelcode.ui.alt_screen import wrap_line
+
+    rows = wrap_line("x" * 60, 30)
+
+    assert rows == ["x" * 30, "x" * 30]

@@ -46,6 +46,47 @@ def visible_width(text: str) -> int:
     return _display_width(text)
 
 
+_HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯•·✻]?[ \t]?)")
+
+
+def hanging_indent(text: str) -> int:
+    """以标记/缩进开头的内容，续行对齐到正文列（最多 4 列）。"""
+    match = _HANGING_PREFIX.match(text)
+    return min(4, _display_width(match.group(1)) if match else 0)
+
+
+def wrap_line(text: str, width: int) -> list[str]:
+    """Wrap one logical line to ``width`` display columns (CJK-aware).
+
+    The viewport used to *truncate* over-wide lines, so a long answer ended in
+    "…" and the rest was unreachable. Content must wrap; only the fixed dock
+    (input/status) may be clipped.
+    """
+    if width <= 0:
+        return [""]
+    if _display_width(text) <= width:
+        return [text]
+    # 折行后跨行的 SGR 状态不可靠，长行以纯文本折行（颜色让位于可读性）
+    plain = strip_ansi(text)
+    # 用去色后的文本判断缩进：标记前常带 ANSI，直接匹配原文会得到 0
+    indent = hanging_indent(plain)
+    pad = " " * indent
+    rows: list[str] = []
+    current: list[str] = []
+    used = 0
+    for char in plain:
+        char_width = 2 if _display_width(char) == 2 else 1
+        limit = width if not rows else width - indent
+        if used + char_width > limit:
+            rows.append("".join(current))
+            current = [pad] if pad else []
+            used = len(pad)
+        current.append(char)
+        used += char_width
+    rows.append("".join(current))
+    return rows
+
+
 def fit_line(text: str, width: int) -> str:
     """Fit an ANSI line to a terminal width without splitting escape codes."""
     if width <= 0:
@@ -236,6 +277,7 @@ class AltScreenSurface:
 
     def _render_content(
         self,
+        columns: int = 0,
     ) -> tuple[list[str], dict[int, tuple[str, str]]]:
         source = (
             [*self.transcript, self._pending]
@@ -257,10 +299,14 @@ class AltScreenSurface:
                     rendered = render_markdown(block.content, self._color)
                     lines.extend(f"  {item}" for item in rendered.splitlines())
                 continue
-            lines.append(line)
+            start = len(lines)
+            if columns > 0:
+                lines.extend(wrap_line(line, columns))
+            else:
+                lines.append(line)
             target = self._clickables.get(row)
             if target is not None:
-                clicks[len(lines) - 1] = target
+                clicks[start] = target
         return lines, clicks
 
     def mark_tool(self, index: int) -> None:
@@ -528,7 +574,7 @@ class AltScreenSurface:
         self._viewport_width = max(1, columns)
         bottom = self._bottom_lines(columns)
         self._viewport_height = max(1, rows - len(bottom))
-        content, clickables = self._render_content()
+        content, clickables = self._render_content(columns)
         max_top = max(0, len(content) - self._viewport_height)
         if self.follow_end:
             self.scroll_top = max_top
