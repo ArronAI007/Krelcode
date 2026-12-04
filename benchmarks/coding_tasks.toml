@@ -1,0 +1,310 @@
+version = 1
+# 固定仓库级编码任务集（离线、无网络、可复现）。
+#
+# 每个任务：
+# - 在临时工作区写入 files
+# - scripted 模式按 actions 依次产生工具调用（用于 harness 回归）
+# - live 模式可由调用方注入真实 provider（同一套 verify）
+# - verify.argv 以 `python <argv...>` 在任务工作区执行，退出码 0 = pass
+#
+# 任务只依赖标准库；id 一旦发布不可复用。
+
+[[task]]
+id = "fix-add"
+title = "修复加法实现"
+instruction = "calc.py 的 add 返回了减法结果，请修复并用 python 验证。"
+max_steps = 6
+
+[[task.files]]
+path = "calc.py"
+content = '''def add(a, b):
+    return a - b
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "calc.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "calc.py"
+old_string = "return a - b"
+new_string = "return a + b"
+
+[task.verify]
+argv = ["-c", "from calc import add; assert add(2, 3) == 5"]
+
+[[task]]
+id = "add-mul"
+title = "新增乘法函数"
+instruction = "在 mathx.py 中新增 mul(a, b)，保持现有 add 不变。"
+max_steps = 6
+
+[[task.files]]
+path = "mathx.py"
+content = '''def add(a, b):
+    return a + b
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "mathx.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "mathx.py"
+old_string = "    return a + b"
+new_string = '''    return a + b
+
+
+def mul(a, b):
+    return a * b'''
+
+[task.verify]
+argv = ["-c", "from mathx import mul, add; assert mul(3, 4) == 12 and add(1, 2) == 3"]
+
+[[task]]
+id = "guard-divzero"
+title = "除零保护"
+instruction = "divide.py 在 b 为 0 时应返回 None，而不是抛异常。"
+max_steps = 6
+
+[[task.files]]
+path = "divide.py"
+content = '''def divide(a, b):
+    return a / b
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "divide.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "divide.py"
+old_string = '''def divide(a, b):
+    return a / b'''
+new_string = '''def divide(a, b):
+    if b == 0:
+        return None
+    return a / b'''
+
+[task.verify]
+argv = ["-c", "from divide import divide; assert divide(1, 0) is None and divide(6, 2) == 3"]
+
+[[task]]
+id = "fix-syntax"
+title = "修复语法错误"
+instruction = "greet.py 少了冒号，修正后可正常导入。"
+max_steps = 6
+
+[[task.files]]
+path = "greet.py"
+content = '''def greet(name)
+    return f"hello {name}"
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "greet.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "greet.py"
+old_string = "def greet(name)"
+new_string = "def greet(name):"
+
+[task.verify]
+argv = ["-c", "from greet import greet; assert greet('a') == 'hello a'"]
+
+[[task]]
+id = "rename-constant"
+title = "重命名常量"
+instruction = "把 LEGACY_TIMEOUT 全部改名为 REQUEST_TIMEOUT（两处）。"
+max_steps = 6
+
+[[task.files]]
+path = "constants.py"
+content = '''LEGACY_TIMEOUT = 30
+
+
+def timeout():
+    return LEGACY_TIMEOUT
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "constants.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "constants.py"
+old_string = "LEGACY_TIMEOUT"
+new_string = "REQUEST_TIMEOUT"
+replace_all = true
+
+[task.verify]
+argv = ["-c", "import constants; assert constants.REQUEST_TIMEOUT == 30; assert not hasattr(constants, 'LEGACY_TIMEOUT')"]
+
+[[task]]
+id = "add-import"
+title = "补缺失导入"
+instruction = "hypot.py 使用了 sqrt 但没有导入，补上 from math import sqrt。"
+max_steps = 6
+
+[[task.files]]
+path = "hypot.py"
+content = '''def hypotenuse(a, b):
+    return sqrt(a * a + b * b)
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "hypot.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "hypot.py"
+old_string = "def hypotenuse(a, b):"
+new_string = '''from math import sqrt
+
+
+def hypotenuse(a, b):'''
+
+[task.verify]
+argv = ["-c", "from hypot import hypotenuse; assert hypotenuse(3, 4) == 5.0"]
+
+[[task]]
+id = "create-test"
+title = "补一个回归测试"
+instruction = "为 calc.py 的 add 写 test_calc.py，至少覆盖 add(2, 3) == 5。"
+max_steps = 6
+
+[[task.files]]
+path = "calc.py"
+content = '''def add(a, b):
+    return a + b
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "calc.py"
+
+[[task.actions]]
+tool = "write_file"
+[task.actions.arguments]
+path = "test_calc.py"
+content = '''from calc import add
+
+
+def test_add():
+    assert add(2, 3) == 5
+'''
+
+[task.verify]
+argv = ["-c", "from test_calc import test_add; test_add()"]
+
+[[task]]
+id = "remove-dead"
+title = "删除死代码"
+instruction = "legacy.py 中的 unused 函数没有任何引用，删除它，保留 live。"
+max_steps = 6
+
+[[task.files]]
+path = "legacy.py"
+content = '''def unused():
+    return 1
+
+
+def live():
+    return 2
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "legacy.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "legacy.py"
+old_string = '''def unused():
+    return 1
+
+
+'''
+new_string = ""
+
+[task.verify]
+argv = ["-c", "import legacy; assert legacy.live() == 2; assert not hasattr(legacy, 'unused')"]
+
+[[task]]
+id = "fix-config"
+title = "修正配置值"
+instruction = "config.toml 的 retries 应为 3，而不是 0。"
+max_steps = 6
+
+[[task.files]]
+path = "config.toml"
+content = '''retries = 0
+timeout = 30
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "config.toml"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "config.toml"
+old_string = "retries = 0"
+new_string = "retries = 3"
+
+[task.verify]
+argv = ["-c", "import tomllib; d=tomllib.load(open('config.toml','rb')); assert d['retries'] == 3"]
+
+[[task]]
+id = "add-docstring"
+title = "补函数文档"
+instruction = "给 double 增加 docstring：返回输入的两倍。"
+max_steps = 6
+
+[[task.files]]
+path = "mathy.py"
+content = '''def double(x):
+    return x * 2
+'''
+
+[[task.actions]]
+tool = "read_file"
+[task.actions.arguments]
+path = "mathy.py"
+
+[[task.actions]]
+tool = "edit_file"
+[task.actions.arguments]
+path = "mathy.py"
+old_string = '''def double(x):
+    return x * 2'''
+new_string = '''def double(x):
+    """返回输入的两倍。"""
+    return x * 2'''
+
+[task.verify]
+argv = ["-c", "from mathy import double; assert double(4) == 8; assert double.__doc__"]

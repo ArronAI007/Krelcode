@@ -66,6 +66,8 @@ jobs:
             tests/test_step107_prompt_parity.py \
             tests/test_step111_prompt_release.py \
             tests/test_nightly_deepseek_regression.py
+          python -m krelcode.benchmarks.coding_eval \
+            --baseline benchmarks/baselines/coding_eval.json
 
       - name: Run DeepSeek live regression
         id: live
