@@ -658,12 +658,16 @@ class ExecutionSandbox:
             out.append("--share-net")
         out += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
         bind_roots: List[Path] = []
+        # Deduplicate by literal path, not resolved path: on usr-merged Linux
+        # /bin -> /usr/bin, and skipping /bin makes /bin/sh disappear inside
+        # the namespace ("bwrap: execvp /bin/sh: No such file or directory").
+        bound_literals: set[str] = set()
         for raw in SYSTEM_READ_ROOTS:
             root = Path(raw)
-            if str(root) in {"/dev", "/proc"}:
+            if str(root) in {"/dev", "/proc"} or str(root) in bound_literals:
                 continue
-            if root.exists() and not any(
-                    _inside(root, seen) for seen in bind_roots):
+            if root.exists():
+                bound_literals.add(str(root))
                 bind_roots.append(root)
                 out += ["--ro-bind", str(root), str(root)]
         prefix = Path(sys.prefix).resolve()

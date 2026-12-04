@@ -65,6 +65,9 @@ jobs:
         run: python -m pytest -q tests/test_architecture.py tests/test_compatibility_facades.py
 
       - name: Typecheck all Python source
+        # mypy targets one stdlib platform; POSIX lanes cover it. Windows
+        # runtime behaviour is covered by the full suite + AppContainer job.
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set +e

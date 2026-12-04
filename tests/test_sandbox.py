@@ -524,6 +524,7 @@ def test_auto_backend_falls_back_when_seatbelt_probe_fails(monkeypatch):
 
 
 def test_auto_backend_uses_probed_seatbelt(monkeypatch, tmp_path):
+    monkeypatch.setattr(sandbox_module.sys, "platform", "darwin")
     monkeypatch.setattr(sandbox_module.shutil, "which", lambda name: "/usr/bin/sandbox-exec")
     monkeypatch.setattr(sandbox_module, "_probe_seatbelt", lambda executable: True)
     sandbox_module._detect_backend.cache_clear()
@@ -793,3 +794,22 @@ def test_rebind_uses_child_worktree_root(tmp_path):
     assert child.backend == "static"
     assert child.workspace_root == child_root.resolve()
     assert child.audit_command("cat ../secret", child_root)
+
+
+def test_bubblewrap_binds_symlinked_system_roots_literally(tmp_path, monkeypatch):
+    """usr-merged /bin -> /usr/bin must still be bound as /bin.
+
+    Otherwise bwrap starts but /bin/sh is missing inside the namespace.
+    """
+    usr = tmp_path / "usr"
+    (usr / "bin").mkdir(parents=True)
+    (usr / "bin" / "sh").write_text("", encoding="utf-8")
+    bin_link = tmp_path / "bin"
+    bin_link.symlink_to(usr / "bin")
+    monkeypatch.setattr(sandbox_module, "SYSTEM_READ_ROOTS", (str(usr), str(bin_link)))
+    sandbox = sandbox_module.ExecutionSandbox(
+        tmp_path, backend="static", process_platform=None)
+
+    argv = sandbox._bubblewrap_argv(["sh", "-c", "true"], tmp_path, ())
+
+    assert f"--ro-bind {bin_link} {bin_link}" in " ".join(argv)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+
+from .posix_lock import lock_fd, unlock_fd
 import threading
 import time
 from contextlib import contextmanager
@@ -226,20 +228,10 @@ class LocalExecutionFenceStore:
             0o600,
         )
         try:
-            try:
-                import fcntl
-
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
-            except (ImportError, OSError):
-                pass
+            lock_fd(descriptor)
             yield
         finally:
-            try:
-                import fcntl
-
-                fcntl.flock(descriptor, fcntl.LOCK_UN)
-            except (ImportError, OSError):
-                pass
+            unlock_fd(descriptor)
             os.close(descriptor)
 
     def _save(self) -> None:
