@@ -25,12 +25,15 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from ..agent.prompts import build_system_prompt
+from ..config import load_config_layers
 from ..agent.turn.entry.loop import AgentLoop
 from ..core.events import EventBus, StepStarted, UsageUpdated
 from ..core.messages import Message, ToolCall
 from ..llm.base import LLMProvider
 from ..llm.providers.mock import MockProvider
+from ..llm.registry import API_KEY_ENV, ProviderSettings, create_provider, resolve_settings
 from ..safety.policy import AllowAllPolicy
+from ..safety.sandbox import ExecutionSandbox
 from ..safety.tool_context import ToolContext
 from ..tools.builtin.edit_file import EditFileTool
 from ..tools.builtin.glob import GlobTool
@@ -231,7 +234,10 @@ def run_task(
         loop = AgentLoop(
             llm=provider,
             registry=_workspace_tools(),
-            tool_context=ToolContext(workspace_root=workspace),
+            tool_context=ToolContext(
+                workspace_root=workspace,
+                sandbox=ExecutionSandbox(workspace, backend="static"),
+            ),
             policy=AllowAllPolicy(),
             bus=bus,
             system_prompt=build_system_prompt(),
@@ -324,6 +330,44 @@ def compare_with_baseline(
     return regressions
 
 
+def resolve_live_settings(
+    *,
+    config_path: Path | str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+) -> ProviderSettings:
+    """Resolve a real provider for live coding eval, rejecting mock/no-key.
+
+    Defaults to ``benchmarks/deepseek-live.toml`` when no config is given so
+    ``--mode live`` reproduces the nightly provider profile.
+    """
+    explicit = (
+        Path(config_path) if config_path
+        else Path(__file__).resolve().parents[3] / "benchmarks" / "deepseek-live.toml"
+    )
+    if not explicit.is_file():
+        raise ValueError(f"live 配置文件不存在: {explicit}")
+    bundle = load_config_layers(explicit_path=explicit)
+    settings = resolve_settings(
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        config=bundle.data,
+    )
+    if settings.provider == "mock":
+        raise ValueError("live coding eval 需要真实 provider；mock 只能用于离线")
+    if not settings.api_key:
+        env_name = API_KEY_ENV.get(settings.provider) or "provider 配置"
+        raise ValueError(
+            f"live coding eval 缺少 {settings.provider} API key；"
+            f"请在 {explicit} 或 {env_name} 中配置"
+        )
+    return settings
+
+
 def _render(report: CodingEvalReport, regressions: Sequence[str]) -> str:
     lines = [
         f"coding eval ({report.mode}): pass@1 "
@@ -349,8 +393,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--tasks", default=str(DEFAULT_TASKS))
     parser.add_argument("--task", action="append", default=[])
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--report", default=None,
+                        help="把 JSON 报告写到指定路径")
     parser.add_argument("--baseline", default=None)
     parser.add_argument("--write-baseline", default=None)
+    parser.add_argument("--mode", choices=("scripted", "live"), default="scripted")
+    parser.add_argument("--config", default=None,
+                        help="live 模式的 provider 配置（默认 benchmarks/deepseek-live.toml）")
+    parser.add_argument("--provider", default=None)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--base-url", default=None)
+    parser.add_argument("--api-key", default=None)
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     tasks = load_tasks(args.tasks)
@@ -360,7 +413,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not tasks:
             parser.error(f"没有匹配的任务: {sorted(wanted)}")
 
-    report = run_suite(tasks)
+    provider_factory: ProviderFactory | None = None
+    if args.mode == "live":
+        try:
+            settings = resolve_live_settings(
+                config_path=args.config,
+                provider=args.provider,
+                model=args.model,
+                base_url=args.base_url,
+                api_key=args.api_key,
+            )
+        except Exception as exc:  # noqa: BLE001 - 配置错误必须给出可读提示
+            print(f"live coding eval 配置错误: {exc}", file=sys.stderr)
+            return 2
+
+        def provider_factory(_task: CodingTask) -> LLMProvider:
+            return create_provider(settings)
+
+    report = run_suite(
+        tasks, provider_factory=provider_factory, mode=args.mode)
     payload = report.as_dict()
     regressions: list[str] = []
     if args.baseline:
@@ -369,6 +440,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         payload["regressions"] = regressions
     if args.write_baseline:
         Path(args.write_baseline).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    if args.report:
+        Path(args.report).write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )

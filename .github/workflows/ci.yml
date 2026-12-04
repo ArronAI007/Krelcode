@@ -239,9 +239,15 @@ jobs:
         run: npm run build
 
   harness-baseline:
-    name: Harness baseline suite
-    runs-on: ubuntu-latest
+    name: Harness baseline suite / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
 
     steps:
       - name: Checkout

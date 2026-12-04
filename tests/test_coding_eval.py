@@ -5,14 +5,19 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from krelcode.benchmarks.coding_eval import (
     CodingEvalReport,
     CodingTask,
     TaskAction,
     TaskFile,
     TaskResult,
+    _scripted_provider,
     compare_with_baseline,
     load_tasks,
+    main,
+    resolve_live_settings,
     run_suite,
     run_task,
 )
@@ -92,3 +97,51 @@ def test_baseline_round_trip(tmp_path: Path) -> None:
 
     loaded = json.loads(path.read_text(encoding="utf-8"))
     assert compare_with_baseline(report, loaded) == []
+
+
+def test_live_mode_uses_injected_provider() -> None:
+    tasks = load_tasks(TASKS)[:1]
+
+    report = run_suite(
+        tasks,
+        provider_factory=lambda task: _scripted_provider(task),
+        mode="live",
+    )
+
+    payload = report.as_dict()
+    assert report.mode == "live"
+    assert payload["mode"] == "live"
+    assert report.passed == 1
+
+
+def test_live_settings_require_real_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "empty.toml"
+    config.write_text('default_provider = "openai"\n', encoding="utf-8")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("KRELCODE_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="API key"):
+        resolve_live_settings(config_path=config, provider="openai")
+
+
+def test_live_cli_without_key_exits_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "empty.toml"
+    config.write_text('default_provider = "openai"\n', encoding="utf-8")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("KRELCODE_API_KEY", raising=False)
+
+    assert main(["--mode", "live", "--config", str(config)]) == 2
+
+
+def test_live_settings_reject_missing_config(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="配置文件不存在"):
+        resolve_live_settings(
+            config_path=tmp_path / "missing.toml",
+            provider="openai",
+        )

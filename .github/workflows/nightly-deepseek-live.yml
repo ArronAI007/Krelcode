@@ -24,6 +24,14 @@ on:
         required: true
         default: "3"
         type: string
+      coding_eval_live:
+        description: "Also run the 10-task live coding evaluation"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: read
@@ -68,6 +76,16 @@ jobs:
             tests/test_nightly_deepseek_regression.py
           python -m krelcode.benchmarks.coding_eval \
             --baseline benchmarks/baselines/coding_eval.json
+
+      - name: Run live coding evaluation (opt-in)
+        if: ${{ inputs.coding_eval_live == 'true' }}
+        run: |
+          mkdir -p .nightly
+          python -m krelcode.benchmarks.coding_eval \
+            --mode live \
+            --config benchmarks/deepseek-live.toml \
+            --report .nightly/coding_eval_live.json \
+            --json
 
       - name: Run DeepSeek live regression
         id: live

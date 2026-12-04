@@ -58,3 +58,14 @@
 - 每个 Phase 有独立测试文件，失败能定位到具体缺口
 - 不新增产品表面能力；不抬 001 基线
 - G1/G3 完成后回填 `docs/request-lifecycle.md` 与 `docs/agent-observability.md`
+
+---
+
+## Phase 5: 交付补强（follow-up）
+
+- [x] T017 live 模式：`resolve_live_settings` 解析配置/环境，`--mode live` 注入真实 provider，缺 key 退出码 2
+- [x] T018 live 与 scripted 分开报告：`mode` 字段 + `--report` 落盘；scripted 基线不受影响
+- [x] T019 Windows 明确声明不支持 OS 级隔离（AppContainer/Job Object 未实现），新增 `[sandbox].require_os_isolation` 降级即失败
+- [x] T020 CONFIG.md 更新 Windows 声明与 `require_os_isolation`
+- [x] T021 CI `harness-baseline` 增加 macOS 矩阵（ubuntu + macos）
+- [x] T022 nightly 增加 opt-in live coding eval（workflow_dispatch 输入，产物随 .nightly 上传）
