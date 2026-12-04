@@ -68,10 +68,26 @@ class FakeProc:
         self.killed = True
 
 
+def _posix_platform():
+    from krelcode.core.process import ProcessPlatform
+    return ProcessPlatform(
+        family="posix", system="Linux", shell="sh",
+        shell_args=("-c",), shell_dialect="posix")
+
+
+def _windows_platform():
+    from krelcode.core.process import ProcessPlatform
+    return ProcessPlatform(
+        family="windows", system="Windows", shell="cmd.exe",
+        shell_args=("/c",), shell_dialect="cmd")
+
+
 def test_terminate_posix_uses_killpg(monkeypatch):
+    import krelcode.core.process as process_module
     from krelcode.tools.builtin.run_command import _terminate_process_tree
     calls = []
-    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(
+        process_module, "current_process_platform", _posix_platform)
     monkeypatch.setattr(os, "getpgid", lambda pid: 999)
     monkeypatch.setattr(os, "killpg", lambda pgid, sig: calls.append((pgid, sig)))
     proc = FakeProc()
@@ -81,8 +97,10 @@ def test_terminate_posix_uses_killpg(monkeypatch):
 
 
 def test_terminate_posix_killpg_failure_falls_back(monkeypatch):
+    import krelcode.core.process as process_module
     from krelcode.tools.builtin.run_command import _terminate_process_tree
-    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(
+        process_module, "current_process_platform", _posix_platform)
     monkeypatch.setattr(os, "getpgid", lambda pid: 999)
     def boom(pgid, sig):
         raise OSError("not permitted")
@@ -93,11 +111,13 @@ def test_terminate_posix_killpg_failure_falls_back(monkeypatch):
 
 
 def test_terminate_windows_fallback(monkeypatch):
+    import krelcode.core.process as process_module
     from krelcode.tools.builtin.run_command import _terminate_process_tree
-    monkeypatch.setattr(os, "name", "nt")
-    # Windows 上 os.killpg/SIGKILL 不存在——代码不得触碰它们
-    monkeypatch.delattr(os, "killpg", raising=False)
-    monkeypatch.delattr(signal, "SIGKILL", raising=False)
+    monkeypatch.setattr(
+        process_module, "current_process_platform", _windows_platform)
+    monkeypatch.setattr(
+        process_module, "_terminate_windows_tree",
+        lambda pid, force=True: False)
     proc = FakeProc()
     _terminate_process_tree(proc)
     assert proc.killed

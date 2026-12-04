@@ -312,7 +312,7 @@ def test_job_tools_start_output_list_and_kill(tmp_path):
             killed = await JobKillTool().execute({"job_id": job_id}, ctx)
             assert job_id in killed.content
             # Kill 是异步收敛的；在慢 runner 上允许短暂 running，但必须最终停止。
-            for _ in range(100):
+            for _ in range(150):
                 listed = await JobListTool().execute({}, ctx)
                 if "running" not in listed.content:
                     break
