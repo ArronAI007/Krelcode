@@ -138,6 +138,8 @@ class RuntimeSettings:
     # strict：每次状态转换都落盘；balanced：同序列转换合并；ephemeral：不落盘
     # （仅内存，进程崩溃丢任务——交互会话可用，生产 daemon 不要用）。
     durability_profile: str = "balanced"
+    # 全局编排并发上限（任务 + 子代理）；0 表示不限制（与历史行为一致）
+    max_orchestration_concurrency: int = 0
     max_queue_size: int = 100
     max_instances: int = 0
     default_timeout_seconds: float = 0.0
@@ -172,6 +174,8 @@ class RuntimeSettings:
         return cls(
             max_concurrency=max(1, r.number("max_concurrency", 2)),
             durability_profile=raw_profile,
+            max_orchestration_concurrency=max(
+                0, r.number("max_orchestration_concurrency", 0)),
             max_queue_size=max(0, r.number("max_queue_size", 100)),
             max_instances=max(0, r.number("max_instances", 0)),
             default_timeout_seconds=r.real("default_timeout_seconds", 0.0),

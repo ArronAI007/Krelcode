@@ -166,3 +166,23 @@ def test_unknown_durability_profile_is_tolerated() -> None:
 
     assert settings.durability_profile == "balanced"
     assert any(issue.key == "durability_profile" for issue in issues)
+
+
+def test_orchestration_concurrency_defaults_to_unlimited() -> None:
+    """0 = 不限制，保持既有行为（子代理只受 max_subagents 约束）。"""
+    from krelcode.core.settings import RuntimeSettings
+
+    settings = RuntimeSettings.from_config({}, [])
+
+    assert settings.max_orchestration_concurrency == 0
+
+
+def test_orchestration_concurrency_is_read_and_floored() -> None:
+    from krelcode.core.settings import RuntimeSettings
+
+    assert RuntimeSettings.from_config(
+        {"max_orchestration_concurrency": 6}, []
+    ).max_orchestration_concurrency == 6
+    assert RuntimeSettings.from_config(
+        {"max_orchestration_concurrency": -3}, []
+    ).max_orchestration_concurrency == 0

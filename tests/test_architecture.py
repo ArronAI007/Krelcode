@@ -979,7 +979,10 @@ def test_production_composition_injects_runtime_and_harness_ports():
     guard = (
         ROOT / "bootstrap" / "application_stages" / "task_state_guard.py"
     ).read_text(encoding="utf-8")
-    assert "task_runtime=open_task_runtime(" in core
+    # 任务运行时经 guard 打开（可执行提示而非 traceback），单独成变量以便
+    # composition 把 active_task_ids 喂给编排上限。
+    assert "task_runtime = open_task_runtime(" in core
+    assert "task_runtime=task_runtime" in core
     assert "state_path=runtime_state_path" in core
     assert "LocalTaskRuntime(**kwargs)" in guard
     assert "RuntimeStateStoreCorrupted" in guard

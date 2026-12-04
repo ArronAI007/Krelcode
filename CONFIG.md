@@ -421,6 +421,8 @@ mode = "fullscreen"                  # fullscreen（应用管理视口与剪贴�
 max_concurrency = 2                  # 本地 Runtime 并发槽
 durability_profile = "balanced"      # strict（每次状态转换落盘）/ balanced（同序列合并）
                                      # / ephemeral（不落盘，进程崩溃丢任务；仅交互使用）
+# max_orchestration_concurrency = 0  # 全局编排上限（任务 + 子代理）；0 = 不限制
+                                     # 配置后子代理会让路给正在运行的任务
 max_queue_size = 100                 # 排队上限；0 表示只接受空闲槽任务
 # default_timeout_seconds = 3600     # 未在 TaskBudget 中指定 deadline 时使用
 retry_attempts = 1                    # 默认不重试

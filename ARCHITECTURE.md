@@ -459,3 +459,29 @@ agent/turn/
 的 `asyncio.create_task(self._run(...))` 换成 `runtime.submit(RuntimeTask, executor)`，
 并让 `_spawn_slots` 让位给任务运行时的并发槽——需要单独的恢复语义测试（中断点、租约回收、
 sidechain 与检查点的一致性）。
+
+---
+
+## 25. 编排并发：两个旋钮 + 一个天花板
+
+历史上并发是两套互不相干的旋钮：
+
+| 旋钮 | 默认 | 作用域 |
+|---|---|---|
+| `runtime.max_concurrency` | 2 | 任务运行时槽位（调度器 + 租约） |
+| `max_subagents` | 8 | 子代理信号量（不与任务共享） |
+
+两者互不可见 → 一个会话可能同时在跑 `2 个任务 × 8 个子代理 = 16` 路模型流，只有每轮 token
+预算在兜底。
+
+`runtime/orchestration/limiter.py` 补上**总量天花板**：
+
+- `runtime.max_orchestration_concurrency`（默认 **0 = 不限制**，行为与历史一致）；
+- 配置后，子代理在 `acquire` 时需要满足 `任务活跃数 + 子代理活跃数 < 总量`，即
+  **子代理让路给任务**；
+- 任务侧只被**观察**（`task_runtime.active_task_ids`），不改变任务运行时自己的调度与恢复
+  语义——这是刻意的：动调度循环会牵动租约/检查点，收益不抵风险。
+
+`agent` 侧只依赖 `OrchestrationLimiterPort`（两个方法），不 import 运行时实现。
+`OrchestrationLimiter.snapshot()` 给出 `{total, active_tasks, active_subagents, saturated}`，
+可接到面板/指标。

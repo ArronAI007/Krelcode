@@ -26,6 +26,7 @@ from .feed import AgentFeedEntry
 from .feed_projection import project_feed_event as _feed_event
 from .models import INTERRUPT_MARKER, AgentHandle
 from .worktrees import SubagentWorktreeManager
+from ..contracts.orchestration_limiter import OrchestrationLimiterPort
 
 
 class SubagentControlMixin:
@@ -35,6 +36,32 @@ class SubagentControlMixin:
     worktrees: SubagentWorktreeManager
     _handles: Dict[str, AgentHandle]
     _spawn_slots: asyncio.Semaphore
+    orchestration_limiter: OrchestrationLimiterPort | None
+
+    async def _acquire_slots(self, handle: AgentHandle) -> None:
+        """拿并发槽与编排槽；后者失败要归还前者，避免槽位泄漏。"""
+        await self._spawn_slots.acquire()
+        handle.global_slot_acquired = True
+        limiter = self.orchestration_limiter
+        if limiter is None:
+            return
+        try:
+            await limiter.acquire_subagent()
+            handle.orchestration_slot_acquired = True
+        except Exception:
+            self._release_slots(handle)
+            raise
+
+    def _release_slots(self, handle: AgentHandle) -> None:
+        """归还编排槽与并发槽（两个槽要么都拿到，要么都没拿）。"""
+        if handle.orchestration_slot_acquired:
+            limiter = self.orchestration_limiter
+            if limiter is not None:
+                limiter.release_subagent()
+            handle.orchestration_slot_acquired = False
+        if handle.global_slot_acquired:
+            self._spawn_slots.release()
+            handle.global_slot_acquired = False
 
     async def spawn(self, *args: Any, **kwargs: Any) -> AgentHandle:
         raise NotImplementedError
@@ -149,9 +176,7 @@ class SubagentControlMixin:
         try:
             await run_handle(self, handle, message)
         finally:
-            if handle.global_slot_acquired:
-                self._spawn_slots.release()
-                handle.global_slot_acquired = False
+            self._release_slots(handle)
 
     def get(self, agent_id: str) -> Optional[AgentHandle]:
         return self._handles.get(agent_id)
@@ -243,8 +268,7 @@ class SubagentControlMixin:
             )
             replacement.retry_count = handle.retry_count + 1
             return replacement
-        await self._spawn_slots.acquire()
-        handle.global_slot_acquired = True
+        await self._acquire_slots(handle)
         handle.retry_count += 1
         handle.kill_requested = False
         handle.result = None

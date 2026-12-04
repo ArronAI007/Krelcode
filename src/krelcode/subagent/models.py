@@ -99,6 +99,7 @@ class AgentHandle:
     application_request: Optional[ApplicationRequest] = None
     agent_contract: Optional[AgentContract] = None
     global_slot_acquired: bool = False
+    orchestration_slot_acquired: bool = False
     delegation_contract: Optional[DelegationContract] = None
     delegation_relation: Optional[DelegationRelation] = None
     handoff_contract: Optional[HandoffContract] = None

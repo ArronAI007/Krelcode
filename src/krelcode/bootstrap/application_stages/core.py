@@ -49,6 +49,7 @@ from ...mcp.supervisor import MCPSupervisor
 from ...mcp.task_runtime import TaskMCPRuntime
 from ...plugins import PluginManager
 from .task_state_guard import open_task_runtime
+from ...runtime.orchestration.limiter import OrchestrationLimiter  # 编排上限
 from ...runtime.execution import (
     LocalRuntimeResourceRegistry,
     LocalTaskRuntime,
@@ -566,6 +567,19 @@ async def build_core_services(
         return input_broker.resolve(
             content, request_id=request_id).accepted
 
+    task_runtime = open_task_runtime(
+        state_path=runtime_state_path,
+        state_directory=runtime_state_path.with_suffix(""),
+        fence_store=LocalExecutionFenceStore(runtime_state_path.with_name("execution-fences.json")),
+        authoritative_query=authoritative_query, redactor=redactor,
+        max_concurrency=runtime_settings.max_concurrency, max_queue_size=runtime_settings.max_queue_size,
+        durability_profile=runtime_settings.durability_profile, default_timeout_seconds=(runtime_settings.default_timeout_seconds or None),
+        recovery_verifier=SessionTaskRecoveryVerifier(loop, resource_verifier=inventory.verify))
+    limiter_total = runtime_settings.max_orchestration_concurrency
+    if limiter_total > 0 and hasattr(subagents, "orchestration_limiter"):
+        subagents.orchestration_limiter = OrchestrationLimiter(
+            total=limiter_total, task_active=lambda: len(task_runtime.active_task_ids))
+
     runtime = AgentRuntime(
         loop,
         subagents=subagents,
@@ -573,20 +587,7 @@ async def build_core_services(
         mcp_reload=reload_mcp,
         acceptance_evaluator=DefaultAcceptanceEvaluator(),
         control_plane=DefaultControlPlane(),
-        task_runtime=open_task_runtime(
-            state_path=runtime_state_path,
-            state_directory=runtime_state_path.with_suffix(""),
-            fence_store=LocalExecutionFenceStore(
-                runtime_state_path.with_name("execution-fences.json")),
-            authoritative_query=authoritative_query,
-            redactor=redactor,
-            max_concurrency=runtime_settings.max_concurrency,
-            durability_profile=runtime_settings.durability_profile, max_queue_size=runtime_settings.max_queue_size,
-            default_timeout_seconds=(
-                runtime_settings.default_timeout_seconds or None),
-            recovery_verifier=SessionTaskRecoveryVerifier(
-                loop, resource_verifier=inventory.verify),
-        ),
+        task_runtime=task_runtime,
         resource_registry=LocalRuntimeResourceRegistry(),
         strict_application_request=True,
         runtime_identity=runtime_identity,
@@ -1325,7 +1326,6 @@ async def build_core_services(
         environment_pool=environment_pool,
         environment_reaper=environment_reaper,
     )
-
 
 
 __all__ = ["CoreServices", "build_core_services"]

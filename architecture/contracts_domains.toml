@@ -111,6 +111,9 @@ modules = [
 ]
 
 [domains]
+orchestration = [
+  "orchestration_limiter",
+]
 agent = [
   "agent",
   "agent_authority",

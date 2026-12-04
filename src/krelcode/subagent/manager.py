@@ -7,6 +7,7 @@
 
 
 from ..core.layout import WorkspaceLayout
+from ..contracts.orchestration_limiter import OrchestrationLimiterPort
 import asyncio
 import time
 from dataclasses import replace
@@ -144,6 +145,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
             delegation_grants or _MemoryDelegationGrantStore())
         self.max_concurrent = max(1, int(max_concurrent))
         self._spawn_slots = asyncio.Semaphore(self.max_concurrent)
+        self.orchestration_limiter: Optional[OrchestrationLimiterPort] = None  # None = 不限制
         self._handles: Dict[str, AgentHandle] = {}
         self._counter = 0
         self.worktrees = SubagentWorktreeManager(tool_context.workspace_root)
@@ -753,14 +755,12 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         child_bus.subscribe(partial(self._on_child_event, handle))
         sidechain.append_message("user", effective_task, source="initial_task")
         sidechain.append_state(STATUS_RUNNING, reason="spawn")
-        await self._spawn_slots.acquire()
-        handle.global_slot_acquired = True
+        await self._acquire_slots(handle)
         try:
             handle.task_obj = asyncio.create_task(
                 self._run(handle, effective_task))
         except Exception:
-            self._spawn_slots.release()
-            handle.global_slot_acquired = False
+            self._release_slots(handle)
             raise
         await self.bus.emit(SubagentSpawned(
             agent_id,
@@ -774,7 +774,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
                 parent_context.metadata.get("tool_call_id") or ""),
             relation_kind=relation_kind.value,
             responsibility_owner=responsibility_owner,
-            contract_hash=effective_contract.contract_hash, resumable=handle.resumable))
+            contract_hash=effective_contract.contract_hash, resumable=False))
         return handle
 
     # -- child feed ---------------------------------------------------------------
