@@ -1,8 +1,11 @@
 """Step 53 测试：终端 UI（启动横幅、提示符、助手侧标记、无多余换行）。"""
 
 import os
-import pty
 import threading
+
+import pytest
+
+pty = pytest.importorskip("pty")
 from types import SimpleNamespace
 
 from krelcode.core.events import (
