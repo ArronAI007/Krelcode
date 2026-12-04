@@ -6,7 +6,7 @@ import time
 from dataclasses import replace
 from typing import Optional
 
-from ..contracts.communication import negotiate_communication_contract
+from krelcode.contracts.communication_derivation import negotiate_communication_contract
 from ..contracts.delegation import DelegationResult, DelegationStatus
 from ..contracts.remote_task import RemoteTaskError, RemoteTaskEvent, RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot, remote_task_status
 from krelcode.contracts.remote_wire import RemoteTaskAdmission, RemoteTaskBackpressureError, RemoteTaskControl, RemoteTaskEventKind, RemoteTaskStatus

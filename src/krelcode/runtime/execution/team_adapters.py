@@ -8,10 +8,8 @@ from pathlib import Path
 from typing import Callable, Mapping, Protocol, Sequence
 
 from ...contracts.artifact import ArtifactStorePort
-from ...contracts.communication import (
-    CommunicationContract,
-    negotiate_communication_contract,
-)
+from ...contracts.communication import CommunicationContract
+from krelcode.contracts.communication_derivation import negotiate_communication_contract
 from ...contracts.remote_task import RemoteAgentTransportPort
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor
 from krelcode.contracts.runtime_task import RuntimeTask

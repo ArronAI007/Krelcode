@@ -50,8 +50,8 @@ from .communication import (
     CommunicationSemantics,
     TransportBackpressure,
     TransportDisposition,
-    negotiate_communication_contract,
 )
+from krelcode.contracts.communication_derivation import negotiate_communication_contract
 from .business_document import (
     BusinessDocument,
     BusinessDocumentMigration,

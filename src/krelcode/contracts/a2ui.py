@@ -159,12 +159,6 @@ class A2UIAction:
         )
 
 
-def a2ui_component(
-    component_id: str,
-    component: str,
-    **props: object,
-) -> A2UIComponent:
-    return A2UIComponent(component_id, component, props)
 
 
 def a2ui_children(value: Sequence[str]) -> tuple[str, ...]:
@@ -185,5 +179,4 @@ __all__ = [
     "A2UIComponent",
     "A2UISurface",
     "a2ui_children",
-    "a2ui_component",
 ]

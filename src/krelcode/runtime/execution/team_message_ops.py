@@ -14,8 +14,8 @@ from ...contracts.communication import (
     CommunicationContract,
     CommunicationNegotiation,
     TransportDisposition,
-    negotiate_communication_contract,
 )
+from krelcode.contracts.communication_derivation import negotiate_communication_contract
 from ...contracts.team_governance import (
     TeamSpanLink,
     TeamTraceContext,

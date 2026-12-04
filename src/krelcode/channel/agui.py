@@ -24,8 +24,8 @@ from ..contracts.agui import (
     AGUI_TOOL_CALL_START,
     AGUIEvent,
     AGUIRunInput,
-    agui_event,
 )
+from krelcode.contracts.agui_derivation import agui_event
 from ..contracts.channel import (
     ChannelBinding,
     ChannelCapabilities,

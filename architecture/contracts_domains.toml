@@ -58,7 +58,6 @@ modules = [
   "dependency_policy",
   "derived_view",
   "directives",
-  "directives_derivation",
   "durable_commit",
   "durable_execution",
   "egress",
@@ -211,10 +210,13 @@ observability = [
 protocol = [
   "a2a",
   "a2ui",
+  "a2ui_derivation",
   "agui",
+  "agui_derivation",
   "business_document",
   "channel",
   "communication",
+  "communication_derivation",
   "external_event",
   "json",
   "remote_agent",
@@ -343,11 +345,8 @@ workspace = [
 # 变成第二内核的过程中长出来，逐个迁往 *_derivation.py / *_state_objects.py。
 # tests/test_contracts_domains.py 会拒绝新增条目，也要求迁移完的条目立刻删除。
 functions = [
-  "a2ui.a2ui_component",
-  "agui.agui_event",
   "catalog_lifecycle.default_catalog_lifecycle_policy",
   "checkpoint.decide_incremental_checkpoint",
-  "communication.negotiate_communication_contract",
   "cost_quality.cost_quality_metrics_from_knowledge_ab",
   "cost_quality.evaluate_cost_quality_acceptance",
   "derived_view.evaluate_derived_read",

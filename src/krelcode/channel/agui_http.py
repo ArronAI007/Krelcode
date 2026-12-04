@@ -19,8 +19,8 @@ from ..contracts.agui import (
     AGUI_RUN_STARTED,
     AGUI_STATE_SNAPSHOT,
     AGUIEvent,
-    agui_event,
 )
+from krelcode.contracts.agui_derivation import agui_event
 from .agui import AGUIRunRequest
 from .agui_utils import int_value
 from .task_events import decode_task_event

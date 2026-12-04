@@ -9,10 +9,8 @@ import time
 from dataclasses import replace
 from typing import AsyncIterator, Mapping, Protocol, Sequence
 
-from ..contracts.communication import (
-    TransportBackpressure,
-    negotiate_communication_contract,
-)
+from ..contracts.communication import TransportBackpressure
+from krelcode.contracts.communication_derivation import negotiate_communication_contract
 from ..contracts.a2a import (
     A2AAgentCard,
     A2AProtocolMessage,

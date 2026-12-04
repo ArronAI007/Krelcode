@@ -74,8 +74,7 @@ def test_prefix_exceptions_are_exactly_the_current_ones() -> None:
         f"prefix_exceptions 里有不存在或未归属的模块: {sorted(exceptions - set(declared))}")
     actual = {
         name for domain, modules in _manifest()["domains"].items()
-        for name in modules
-        if not (name == domain or name.startswith(domain + "_"))
+        for name in prefix_violations(domain, modules)
     }
     assert exceptions == actual, {
         "新增例外需要显式登记（并说明为何不按域前缀命名）": sorted(actual - exceptions),
@@ -87,11 +86,10 @@ def test_domain_members_share_a_prefix() -> None:
     exceptions = set(_manifest().get("prefix_exceptions", {}).get("modules", ()))
     violations: list[str] = []
     for domain, modules in _manifest()["domains"].items():
-        for name in modules:
+        for name in sorted(prefix_violations(domain, modules)):
             if name in exceptions:
                 continue
-            if not (name == domain or name.startswith(domain + "_")):
-                violations.append(f"{name} → {domain}")
+            violations.append(f"{name} → {domain}")
     assert not violations, (
         "域内模块应共享前缀；跨域复用的通用模块请考虑拆分，"
         f"确属例外则登记到 [prefix_exceptions]：{violations}")
@@ -132,6 +130,23 @@ def _is_dataclass(node: ast.ClassDef) -> bool:
         if isinstance(target, ast.Attribute) and target.attr == "dataclass":
             return True
     return False
+
+
+def prefix_violations(domain: str, members: list[str]) -> set[str]:
+    """域内成员命名规则。
+
+    允许三类：`<domain>` 本身、`<domain>_*`、以及 `<x>_derivation`（跟着它的 DTO
+    模块 `<x>` 走——派生模块继承被派生对象的命名，不该为它另造一个域名）。
+    """
+    member_set = set(members)
+    offenders: set[str] = set()
+    for name in members:
+        if name == domain or name.startswith(domain + "_"):
+            continue
+        if name.endswith("_derivation") and name[: -len("_derivation")] in member_set:
+            continue
+        offenders.add(name)
+    return offenders
 
 
 def _dto_modules() -> dict[str, set[str]]:

@@ -192,19 +192,6 @@ class AGUIRunInput:
         )
 
 
-def agui_event(
-    event_type: str,
-    *,
-    event_id: str = "",
-    cursor: str = "",
-    **payload: object,
-) -> AGUIEvent:
-    return AGUIEvent(
-        event_type,
-        payload,
-        event_id=event_id,
-        cursor=cursor,
-    )
 
 
 def _message(raw: Mapping[str, object]) -> AGUIMessage:
@@ -283,5 +270,4 @@ __all__ = [
     "AGUIEvent",
     "AGUIMessage",
     "AGUIRunInput",
-    "agui_event",
 ]

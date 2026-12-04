@@ -16,8 +16,8 @@ from krelcode.contracts.communication import (
     CommunicationSemantics,
     TransportBackpressure,
     TransportDisposition,
-    negotiate_communication_contract,
 )
+from krelcode.contracts.communication_derivation import negotiate_communication_contract
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.remote_task import RemoteTaskEvent, RemoteTaskEventPage
