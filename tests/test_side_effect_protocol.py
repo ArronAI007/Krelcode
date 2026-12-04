@@ -18,7 +18,16 @@ from krelcode.contracts.external_state import (
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
-from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectCommitProtocolError, SideEffectIdempotencyCapability, SideEffectIdentity, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, advance_side_effect_commit_phase, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import (
+    SideEffectCommitPhase,
+    SideEffectCommitProtocolError,
+    SideEffectIdempotencyCapability,
+    SideEffectIdentity,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+)
+from krelcode.contracts.side_effects_derivation import advance_side_effect_commit_phase, evaluate_side_effect_replay
 from krelcode.contracts.tool import (
     SideEffectKind,
     ToolDescriptor,

@@ -18,7 +18,13 @@ from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRecoveryContextPort
 from ...contracts.task_lifecycle import TaskRecoveryCheck
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryDecision
-from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import (
+    SideEffectCommitPhase,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+)
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from .task_state_control import unsafe_checkpoint_recovery
 
 

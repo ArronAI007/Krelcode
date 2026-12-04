@@ -38,7 +38,14 @@ from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.recovery import RecoveryStrategy
 from krelcode.contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask
 from krelcode.contracts.task_lifecycle import TaskErrorClass
-from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIdempotencyCapability, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import (
+    SideEffectCommitPhase,
+    SideEffectIdempotencyCapability,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+)
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from krelcode.contracts.verification import (
     VerificationLevel,
     VerificationPolicy,

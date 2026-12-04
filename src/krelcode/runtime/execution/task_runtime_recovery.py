@@ -19,7 +19,8 @@ from krelcode.contracts.checkpoint import CheckpointMetrics, CheckpointTrigger
 from krelcode.contracts.execution_fence import ExecutionFence, ExecutionFenceAcquireMode, FenceConflictError
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.contracts.task_lifecycle import RuntimeStateCommit, TaskEventCursor, TaskRecoveryCheck, TaskRecoveryDecision
-from krelcode.contracts.side_effects import SideEffectStatus, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import SideEffectStatus
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from krelcode.contracts.waiting import WakeEvent
 from .task_state_store import RuntimeStateStoreCorrupted, load_runtime_task_records, state_from_mapping, state_to_mapping, task_from_mapping, task_to_mapping
 from .wait_gate import PendingWaitGateAction, evaluate_pending_wait_gate

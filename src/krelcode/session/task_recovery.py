@@ -25,7 +25,7 @@ from krelcode.contracts.runtime_task import RuntimeTask
 from ..contracts.tool import ToolContext
 from ..contracts.task_lifecycle import TaskRecoveryCheck
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryDecision
-from krelcode.contracts.side_effects import evaluate_side_effect_replay
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 
 
 class _RecoveryLoopPort(Protocol):

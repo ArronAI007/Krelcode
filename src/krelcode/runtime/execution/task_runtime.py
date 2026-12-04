@@ -68,12 +68,7 @@ from krelcode.runtime.state_consistency import (
     DurableCrossStoreCommitCoordinator,
     LocalCrossStoreCommitCoordinator,
 )
-from krelcode.contracts.execution_fence import (
-    ExecutionFence,
-    ExecutionFenceAcquireMode,
-    ExecutionFencePort,
-    FenceConflictError,
-)
+from krelcode.contracts.execution_fence import ExecutionFence, ExecutionFenceAcquireMode, ExecutionFencePort, FenceConflictError
 from krelcode.contracts.external_state import AuthoritativeObjectQueryPort
 from krelcode.contracts.workspace_control import (
     WorkspaceFencingEvent,
@@ -94,19 +89,14 @@ from krelcode.contracts.task_lifecycle import (
 )
 from krelcode.contracts.task_lifecycle_derivation import classify_task_error
 from krelcode.contracts.task_lifecycle import TaskErrorClass, TaskErrorInfo
-from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from krelcode.contracts.task_notifications import (
     TaskNotificationSinkPort,
     TaskStateNotification,
 )
 from krelcode.contracts.task_phase import TaskPhaseDescriptor
-from krelcode.contracts.waiting import (
-    WaitRecord,
-    WaitRecordStatus,
-    WaitRecordStorePort,
-    WaitTimeoutAction,
-    WakeEvent,
-)
+from krelcode.contracts.waiting import WaitRecord, WaitRecordStatus, WaitRecordStorePort, WaitTimeoutAction, WakeEvent
 from .task_state_store import (
     RUNTIME_TASK_STATE_VERSION,
     RuntimeStateStoreCorrupted,
@@ -135,14 +125,7 @@ from .task_rebuild import (
     TaskSchedulableRebuildResult,
     TaskSchedulingRebuildPolicy,
 )
-from ...contracts.task_errors import (
-    RuntimeCapacityExceeded,
-    RuntimeSideEffectRecoveryRequired,
-    RuntimeStateCommitError,
-    RuntimeTaskConflict,
-    RuntimeTaskRecoveryBlocked,
-    RuntimeTaskTimeout,
-)
+from ...contracts.task_errors import RuntimeCapacityExceeded, RuntimeSideEffectRecoveryRequired, RuntimeStateCommitError, RuntimeTaskConflict, RuntimeTaskRecoveryBlocked, RuntimeTaskTimeout
 from .task_handle import LocalRuntimeTaskHandle
 from .task_state_control import TaskStateControlMixin
 from .progress_commit import DurableProgressCoalescer

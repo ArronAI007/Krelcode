@@ -178,7 +178,12 @@ def derivation_violations() -> set[str]:
 
 
 def test_derivation_functions_do_not_live_in_dto_modules() -> None:
-    """派生逻辑不许住在 DTO 模块里；历史遗留登记在 [derivation_exceptions]，只减不增。"""
+    """派生逻辑不许住在 DTO 模块里。
+
+    历史遗留（20 条）已全部迁往 `*_derivation.py`，`[derivation_exceptions]` 现已
+    清空并从清单里删除。若将来确有必要新增例外，必须同时补上该表并在评审中说明
+    为什么不能迁移——本测试默认认为"没有例外"。
+    """
     exceptions = set(
         _manifest().get("derivation_exceptions", {}).get("functions", ()))
     actual = derivation_violations()

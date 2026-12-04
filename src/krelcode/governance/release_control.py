@@ -19,9 +19,8 @@ from ..contracts.release_components import (
     ReleaseComponent,
     ReleaseComponentRequirement,
     ReleaseCompatibilityReport,
-    evaluate_release_compatibility,
-    release_components_from_manifest,
 )
+from krelcode.contracts.release_components_derivation import evaluate_release_compatibility, release_components_from_manifest
 from ..contracts.release_candidate import (
     ReleaseCandidateRecord,
     ReleaseCandidateStatus,
@@ -40,9 +39,8 @@ from ..contracts.release_lifecycle import (
     ReleaseTargetAcknowledgement,
     ReleaseTargetStatus,
     canary_bucket,
-    evaluate_canary_control,
-    transition_release_batch,
 )
+from krelcode.contracts.release_lifecycle_derivation import evaluate_canary_control, transition_release_batch
 from ..contracts.runtime_release import RuntimeReleaseManifest
 from ..contracts.release_rollback import ReleasePropagationSummary
 

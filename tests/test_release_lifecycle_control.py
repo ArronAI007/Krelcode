@@ -23,11 +23,8 @@ from krelcode.contracts.evaluation_release import (
     RolloutStage,
 )
 from krelcode.contracts.identity import HarnessReleaseIdentity
-from krelcode.contracts.release_components import (
-    ReleaseComponent,
-    ReleaseComponentRequirement,
-    evaluate_release_compatibility,
-)
+from krelcode.contracts.release_components import ReleaseComponent, ReleaseComponentRequirement
+from krelcode.contracts.release_components_derivation import evaluate_release_compatibility
 from krelcode.contracts.release_lifecycle import (
     ReleaseBatchStatus,
     ReleaseLifecycleError,

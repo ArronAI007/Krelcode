@@ -25,7 +25,14 @@ from krelcode.contracts.recovery_actions import (
     project_task_recovery,
 )
 from krelcode.contracts.task_lifecycle import TaskContinuation
-from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIdempotencyCapability, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import (
+    SideEffectCommitPhase,
+    SideEffectIdempotencyCapability,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+)
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from krelcode.contracts.tool import (
     SideEffectKind,
     ToolSideEffectContract,

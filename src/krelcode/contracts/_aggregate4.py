@@ -181,7 +181,17 @@ from .task_lifecycle import (
 from krelcode.contracts.task_lifecycle_derivation import classify_task_error
 from krelcode.contracts.task_lifecycle import TaskErrorClass, TaskErrorInfo
 from krelcode.contracts.task_attachment import TaskAttachment
-from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectCommitProtocolError, SideEffectIdentity, SideEffectIdempotencyCapability, SideEffectReplayDecision, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, advance_side_effect_commit_phase, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import (
+    SideEffectCommitPhase,
+    SideEffectCommitProtocolError,
+    SideEffectIdentity,
+    SideEffectIdempotencyCapability,
+    SideEffectReplayDecision,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+)
+from krelcode.contracts.side_effects_derivation import advance_side_effect_commit_phase, evaluate_side_effect_replay
 from .recovery_actions import (
     SideEffectRecoveryProjection,
     TaskRecoveryAction,

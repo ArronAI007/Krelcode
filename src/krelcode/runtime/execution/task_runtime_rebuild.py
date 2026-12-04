@@ -17,7 +17,8 @@ from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
 from krelcode.contracts.checkpoint import CheckpointMetrics, CheckpointTrigger
 from krelcode.contracts.execution_fence import FenceConflictError
 from krelcode.contracts.task_lifecycle import RuntimeStateCommit, TaskEventCursor, TaskRecoveryCheck
-from krelcode.contracts.side_effects import SideEffectStatus, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import SideEffectStatus
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from .task_state_store import RuntimeStateStoreCorrupted, load_runtime_task_records, state_to_mapping, task_to_mapping
 from .task_rebuild import TaskRebuildAction, TaskSchedulableRebuildResult, TaskSchedulingRebuildPolicy
 from ...contracts.task_errors import RuntimeTaskRecoveryBlocked

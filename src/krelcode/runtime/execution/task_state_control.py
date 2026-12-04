@@ -19,7 +19,14 @@ from ...contracts.gateway_routing_policy import RoutingTaskState
 from ...contracts.task_lifecycle import EventLogIntegrityResult, TaskContinuation, TaskEventCursor, TaskEventCompactionResult, TaskEventRetentionPolicy, TaskRecoveryCheck, TaskRecoveryDecision, TaskResultLocation
 from krelcode.contracts.task_lifecycle import TaskErrorClass
 from krelcode.contracts.task_attachment import TaskAttachment
-from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectIdempotencyCapability, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, evaluate_side_effect_replay
+from krelcode.contracts.side_effects import (
+    SideEffectCommitPhase,
+    SideEffectIdempotencyCapability,
+    SideEffectStatus,
+    SideEffectSubmissionCertainty,
+    TaskSideEffectRecord,
+)
+from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from ...contracts.task_phase import (
     TaskPhaseDescriptor,
     TaskPhaseStatus,

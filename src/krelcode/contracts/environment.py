@@ -520,7 +520,6 @@ __all__ = [
     "SecretDelivery",
     "SecretReference",
     "environment_isolation",
-    "evaluate_environment_contract",
 ]
 
 
