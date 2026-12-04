@@ -133,3 +133,36 @@ def test_layered_loader_result_feeds_settings(tmp_path: Path) -> None:
     assert settings.runtime.max_concurrency == 6
     assert settings.sandbox.network is True
     assert settings.clean
+
+
+# -- durability_profile：写放大旋钮 ------------------------------------------------------------
+#
+# 每个任务状态转换都会原子落盘（tmp + fsync + rename + dir fsync）。实测一个两步 turn 有
+# 62 次状态提交、145 次原子写；ephemeral 能省掉约 1/3（但崩溃即丢任务）。默认 balanced，
+# 非法取值容忍退回到 balanced 并记录 issue。
+
+def test_durability_profile_defaults_to_balanced() -> None:
+    from krelcode.core.settings import RuntimeSettings
+
+    settings = RuntimeSettings.from_config({}, [])
+    assert settings.durability_profile == "balanced"
+
+
+def test_durability_profile_accepts_known_values() -> None:
+    from krelcode.core.settings import RuntimeSettings
+
+    for value in ("strict", "balanced", "ephemeral"):
+        settings = RuntimeSettings.from_config(
+            {"durability_profile": value}, [])
+        assert settings.durability_profile == value
+
+
+def test_unknown_durability_profile_is_tolerated() -> None:
+    from krelcode.core.settings import RuntimeSettings
+
+    issues: list = []
+    settings = RuntimeSettings.from_config(
+        {"durability_profile": "very-fast"}, issues)
+
+    assert settings.durability_profile == "balanced"
+    assert any(issue.key == "durability_profile" for issue in issues)

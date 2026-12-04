@@ -354,3 +354,23 @@ def test_external_appends_are_picked_up(tmp_path: Path) -> None:
 
     assert len(records) == 2
     assert [item["sequence"] for item in records] == [1, 2]
+
+
+def test_directory_fsync_only_on_file_creation(tmp_path: Path, monkeypatch) -> None:
+    """目录项只在文件创建时变化；后续 append 只需 fsync 文件本身。
+
+    之前每条任务事件都 fsync 目录：一次 turn ~65 次多余的目录同步。
+    """
+    import krelcode.runtime.execution.task_events as module
+
+    calls: list[Path] = []
+    monkeypatch.setattr(
+        module, "fsync_directory", lambda path: calls.append(path))
+
+    journal = LocalTaskEventJournal(tmp_path / "events.jsonl")
+    journal.append("task-1", {"index": 0}, event_type="step")
+    assert len(calls) == 1                 # 首次创建：目录必须持久化
+
+    for index in range(1, 5):
+        journal.append("task-1", {"index": index}, event_type="step")
+    assert len(calls) == 1                 # 后续 append 不再同步目录

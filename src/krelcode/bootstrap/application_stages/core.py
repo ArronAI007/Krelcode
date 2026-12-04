@@ -581,7 +581,7 @@ async def build_core_services(
             authoritative_query=authoritative_query,
             redactor=redactor,
             max_concurrency=runtime_settings.max_concurrency,
-            max_queue_size=runtime_settings.max_queue_size,
+            durability_profile=runtime_settings.durability_profile, max_queue_size=runtime_settings.max_queue_size,
             default_timeout_seconds=(
                 runtime_settings.default_timeout_seconds or None),
             recovery_verifier=SessionTaskRecoveryVerifier(

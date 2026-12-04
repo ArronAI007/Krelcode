@@ -1,0 +1,197 @@
+"""Typed configuration reading: issue reporting and per-value coercion.
+
+Split out of ``core.settings``: the section dataclasses are shapes, while
+``_Reader`` plus the value coercion helpers are the mechanism that turns an
+untyped TOML mapping into those shapes (tolerating bad values by recording a
+``SettingsIssue`` instead of raising).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import (
+    Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple,
+)
+
+
+@dataclass(frozen=True)
+class SettingsIssue:
+    """One tolerated configuration problem, reported instead of raised."""
+
+    section: str
+    key: str
+    expected: str
+    actual_type: str
+
+    def as_text(self) -> str:
+        return (
+            f"[{self.section}] {self.key} 期望 {self.expected}，"
+            f"实际为 {self.actual_type}；已使用默认值"
+        )
+
+
+def _mapping(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _bool(value: object, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off"}:
+            return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return bool(value)
+    return default
+
+
+def _int(value: object, default: int) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return default
+    return default
+
+
+def _float(value: object, default: float) -> float:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return default
+    return default
+
+
+def _text(value: object, default: str) -> str:
+    return value if isinstance(value, str) else default
+
+
+def _tables(value: object) -> Tuple[Mapping[str, object], ...]:
+    """Coerce a list of tables, dropping non-mapping entries."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(item for item in value if isinstance(item, Mapping))
+
+
+def _texts(value: object) -> Tuple[str, ...]:
+    if isinstance(value, str):
+        items: Sequence[object] = (value,)
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        items = ()
+    return tuple(
+        dict.fromkeys(
+            str(item).strip() for item in items if str(item).strip()
+        )
+    )
+
+
+class _Reader:
+    """Reads one section, coercing values and collecting tolerated issues."""
+
+    __slots__ = ("section_name", "data", "issues")
+
+    def __init__(
+        self,
+        section: str,
+        data: object,
+        issues: list[SettingsIssue],
+    ) -> None:
+        self.section_name = section
+        self.issues = issues
+        self.declares_table(data)
+        self.data = _mapping(data)
+
+    def raw(self, key: str) -> object:
+        return self.data.get(key)
+
+    def has(self, key: str) -> bool:
+        return key in self.data
+
+    def _report(self, key: str, expected: str, value: object) -> None:
+        self.issues.append(SettingsIssue(
+            section=self.section_name,
+            key=key,
+            expected=expected,
+            actual_type=type(value).__name__,
+        ))
+
+    def flag(self, key: str, default: bool) -> bool:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        if isinstance(value, bool):
+            return value
+        coerced = _bool(value, default)
+        if not isinstance(value, (bool, str)) and not isinstance(value, (int, float)):
+            self._report(key, "bool", value)
+        return coerced
+
+    def number(self, key: str, default: int) -> int:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        coerced = _int(value, default)
+        if not isinstance(value, int) or isinstance(value, bool):
+            self._report(key, "int", value)
+        return coerced
+
+    def real(self, key: str, default: float) -> float:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        coerced = _float(value, default)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            self._report(key, "float", value)
+        return coerced
+
+    def text(self, key: str, default: str = "") -> str:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        if isinstance(value, str):
+            return value
+        self._report(key, "str", value)
+        return default
+
+    def texts(self, key: str, default: Tuple[str, ...] = ()) -> Tuple[str, ...]:
+        if key not in self.data:
+            return default
+        value = self.data[key]
+        if isinstance(value, str):
+            return (value.strip(),) if value.strip() else default
+        if isinstance(value, (list, tuple)):
+            return _texts(value)
+        self._report(key, "list[str]", value)
+        return default
+
+    def declares_table(self, value: object) -> bool:
+        """Record an issue when a whole section is not a table."""
+        if value is None or isinstance(value, Mapping):
+            return True
+        self._report("<section>", "table", value)
+        return False
+
+    def section(self, key: str) -> Mapping[str, object]:
+        value = self.data.get(key)
+        if value is None:
+            return {}
+        if isinstance(value, Mapping):
+            return value
+        self._report(key, "table", value)
+        return {}

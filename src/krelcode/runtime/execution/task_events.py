@@ -503,6 +503,9 @@ class LocalTaskEventJournal(TaskEventJournalPort):
         if self.path is None:
             self._memory.append(dict(record))
             return
+        # 目录项只在文件创建时变化；对已存在文件的 append 只需 fsync 文件本身。
+        # 之前每条事件都 fsync 目录：一次 turn ~65 次多余的目录同步。
+        created = not self.path.exists()
         try:
             with open(self.path, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(
@@ -513,7 +516,8 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 ) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-            fsync_directory(self.path.parent)
+            if created:
+                fsync_directory(self.path.parent)
             self._observed_size = self.path.stat().st_size
         except OSError as exc:
             raise RuntimeError(f"task event journal 写入失败: {exc}") from exc

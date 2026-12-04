@@ -49,187 +49,22 @@ __all__ = [
 # ---------------------------------------------------------------------------
 # coercion helpers
 # ---------------------------------------------------------------------------
-@dataclass(frozen=True)
-class SettingsIssue:
-    """One tolerated configuration problem, reported instead of raised."""
-
-    section: str
-    key: str
-    expected: str
-    actual_type: str
-
-    def as_text(self) -> str:
-        return (
-            f"[{self.section}] {self.key} 期望 {self.expected}，"
-            f"实际为 {self.actual_type}；已使用默认值"
-        )
 
 
-def _mapping(value: object) -> dict[str, object]:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _bool(value: object, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        lowered = value.strip().lower()
-        if lowered in {"1", "true", "yes", "on"}:
-            return True
-        if lowered in {"0", "false", "no", "off"}:
-            return False
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return bool(value)
-    return default
 
 
-def _int(value: object, default: int) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
-            return default
-    return default
 
 
-def _float(value: object, default: float) -> float:
-    if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        try:
-            return float(value.strip())
-        except ValueError:
-            return default
-    return default
 
 
-def _text(value: object, default: str) -> str:
-    return value if isinstance(value, str) else default
 
 
-def _tables(value: object) -> Tuple[Mapping[str, object], ...]:
-    """Coerce a list of tables, dropping non-mapping entries."""
-    if not isinstance(value, (list, tuple)):
-        return ()
-    return tuple(item for item in value if isinstance(item, Mapping))
 
 
-def _texts(value: object) -> Tuple[str, ...]:
-    if isinstance(value, str):
-        items: Sequence[object] = (value,)
-    elif isinstance(value, (list, tuple)):
-        items = value
-    else:
-        items = ()
-    return tuple(
-        dict.fromkeys(
-            str(item).strip() for item in items if str(item).strip()
-        )
-    )
 
 
-class _Reader:
-    """Reads one section, coercing values and collecting tolerated issues."""
-
-    __slots__ = ("section_name", "data", "issues")
-
-    def __init__(
-        self,
-        section: str,
-        data: object,
-        issues: list[SettingsIssue],
-    ) -> None:
-        self.section_name = section
-        self.issues = issues
-        self.declares_table(data)
-        self.data = _mapping(data)
-
-    def raw(self, key: str) -> object:
-        return self.data.get(key)
-
-    def has(self, key: str) -> bool:
-        return key in self.data
-
-    def _report(self, key: str, expected: str, value: object) -> None:
-        self.issues.append(SettingsIssue(
-            section=self.section_name,
-            key=key,
-            expected=expected,
-            actual_type=type(value).__name__,
-        ))
-
-    def flag(self, key: str, default: bool) -> bool:
-        if key not in self.data:
-            return default
-        value = self.data[key]
-        if isinstance(value, bool):
-            return value
-        coerced = _bool(value, default)
-        if not isinstance(value, (bool, str)) and not isinstance(value, (int, float)):
-            self._report(key, "bool", value)
-        return coerced
-
-    def number(self, key: str, default: int) -> int:
-        if key not in self.data:
-            return default
-        value = self.data[key]
-        coerced = _int(value, default)
-        if not isinstance(value, int) or isinstance(value, bool):
-            self._report(key, "int", value)
-        return coerced
-
-    def real(self, key: str, default: float) -> float:
-        if key not in self.data:
-            return default
-        value = self.data[key]
-        coerced = _float(value, default)
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
-            self._report(key, "float", value)
-        return coerced
-
-    def text(self, key: str, default: str = "") -> str:
-        if key not in self.data:
-            return default
-        value = self.data[key]
-        if isinstance(value, str):
-            return value
-        self._report(key, "str", value)
-        return default
-
-    def texts(self, key: str, default: Tuple[str, ...] = ()) -> Tuple[str, ...]:
-        if key not in self.data:
-            return default
-        value = self.data[key]
-        if isinstance(value, str):
-            return (value.strip(),) if value.strip() else default
-        if isinstance(value, (list, tuple)):
-            return _texts(value)
-        self._report(key, "list[str]", value)
-        return default
-
-    def declares_table(self, value: object) -> bool:
-        """Record an issue when a whole section is not a table."""
-        if value is None or isinstance(value, Mapping):
-            return True
-        self._report("<section>", "table", value)
-        return False
-
-    def section(self, key: str) -> Mapping[str, object]:
-        value = self.data.get(key)
-        if value is None:
-            return {}
-        if isinstance(value, Mapping):
-            return value
-        self._report(key, "table", value)
-        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -253,6 +88,18 @@ class ContextSettings:
             background_compact=r.flag("background_compact", False),
             background_compact_ratio=r.real("background_compact_ratio", 0.85),
         )
+
+from .settings_reader import (  # noqa: F401 - 对外保持原有导入路径
+    SettingsIssue,
+    _Reader,
+    _bool,
+    _float,
+    _int,
+    _mapping,
+    _tables,
+    _text,
+    _texts,
+)
 
 
 @dataclass(frozen=True)
@@ -288,6 +135,9 @@ class MemorySettings:
 @dataclass(frozen=True)
 class RuntimeSettings:
     max_concurrency: int = 2
+    # strict：每次状态转换都落盘；balanced：同序列转换合并；ephemeral：不落盘
+    # （仅内存，进程崩溃丢任务——交互会话可用，生产 daemon 不要用）。
+    durability_profile: str = "balanced"
     max_queue_size: int = 100
     max_instances: int = 0
     default_timeout_seconds: float = 0.0
@@ -309,8 +159,19 @@ class RuntimeSettings:
         cls, data: object, issues: list[SettingsIssue]
     ) -> "RuntimeSettings":
         r = _Reader("runtime", data, issues)
+        raw_profile = str(
+            r.text("durability_profile", "balanced") or "balanced").strip().lower()
+        if raw_profile not in {"strict", "balanced", "ephemeral"}:
+            issues.append(SettingsIssue(
+                section="runtime",
+                key="durability_profile",
+                expected="strict | balanced | ephemeral",
+                actual_type=raw_profile or "<empty>",
+            ))
+            raw_profile = "balanced"
         return cls(
             max_concurrency=max(1, r.number("max_concurrency", 2)),
+            durability_profile=raw_profile,
             max_queue_size=max(0, r.number("max_queue_size", 100)),
             max_instances=max(0, r.number("max_instances", 0)),
             default_timeout_seconds=r.real("default_timeout_seconds", 0.0),
