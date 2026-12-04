@@ -344,3 +344,77 @@ def test_agent_loop_persists_conflict_report_and_hash_is_deterministic(tmp_path)
     assert snapshot.conflicts[0]["winner_fragment_id"] == "project:rules"
     actual = PromptConflictAnalyzer().analyze(loop.last_prompt_plan.fragments)
     assert snapshot.conflict_hash == actual.report_hash
+
+
+# -- 分析结果缓存（按 directive 集合粒度） ------------------------------------------------------
+#
+# 每次装配都会跑一次冲突分析；prompt 的大部分内容（系统提示、规则、playbook）跨步不变。
+# 缓存粒度是"被分析的指令集合"而不是 fragment 列表——否则每步新增的对话 fragment 会让
+# 缓存永远不命中。
+
+def test_identical_directives_hit_the_cache() -> None:
+    fragments = (
+        _fragment("a", "Always use pytest for tests."),
+        _fragment("b", "Never use pytest for tests."),
+    )
+    analyzer = PromptConflictAnalyzer()
+
+    first = analyzer.analyze(fragments)
+    second = analyzer.analyze(fragments)
+
+    assert first.conflicts == second.conflicts
+    assert analyzer.cache_hits == 1
+    assert analyzer.cache_misses == 1
+
+
+def test_cache_is_keyed_by_directives_not_by_fragment_list() -> None:
+    """新增一个不产生指令的 fragment 不应让缓存失效。"""
+    fragments = (
+        _fragment("a", "Always use pytest for tests."),
+        _fragment("b", "Never use pytest for tests."),
+    )
+    analyzer = PromptConflictAnalyzer()
+    analyzer.analyze(fragments)
+
+    # evidence 类 fragment 不参与指令分析（_instruction_fragment 会排除它）
+    extra = PromptFragment(
+        id="tool-output",
+        source="tool-output",
+        title="tool-output",
+        content="pytest 输出：12 passed in 3.4s",
+        cacheable=False,
+        compactable=True,
+        layer=LAYER_L3_PROJECT_RULES,
+        trust=TRUST_PROJECT,
+        stability=STABILITY_SESSION,
+        metadata={"source_role": "evidence"},
+    )
+    report = analyzer.analyze((*fragments, extra))
+
+    assert analyzer.cache_hits == 1        # 指令集合没变 → 复用冲突核心
+    assert report.fragment_count == 3      # 但计数仍然按本次输入计算
+    assert report.conflicts == analyzer.analyze(fragments).conflicts
+
+
+def test_changed_instruction_text_invalidates_the_cache() -> None:
+    analyzer = PromptConflictAnalyzer()
+    analyzer.analyze((_fragment("a", "Always use pytest for tests."),))
+
+    analyzer.analyze((_fragment("a", "Always use unittest for tests."),))
+
+    assert analyzer.cache_misses == 2
+
+
+def test_cached_report_keeps_per_call_counts() -> None:
+    analyzer = PromptConflictAnalyzer()
+    base = (
+        _fragment("a", "Always use pytest for tests."),
+        _fragment("b", "Never use pytest for tests."),
+    )
+    first = analyzer.analyze(base)
+    second = analyzer.analyze((*base, _fragment("c", "Ship it.")))
+
+    assert first.analyzed_fragment_count == 2
+    assert second.analyzed_fragment_count == 3
+    assert second.directive_count >= first.directive_count
+    assert first.truncated is False and second.truncated is False

@@ -514,6 +514,36 @@ LF，下一次输入就多出一个空行。`TerminalLineEditor._swallow_crlf_ta
 
 ---
 
+## 9.5 缓存粒度：按"真正参与计算的输入"键控
+
+`PromptConflictAnalyzer.analyze` 每次装配都跑一次（每步一次、压缩回退时同一步可能 3 次）。
+
+**踩过的坑（值得记住）**：
+
+1. 第一版按"fragment 列表 + 内容摘要"缓存 → 每步都不命中：对话 fragment 每步都新增/变化，
+   而其中真正参与分析的（`_instruction_fragment` 认可的指令层）常常只有 1–3 条。
+2. 第二版按"`_compare` 两两结果"缓存 → A/B 实测**变慢**（换集合 140 → 193 ms）：
+   键构造 + 查询开销超过了收益，因为候选对集合每步都变（索引会整体位移）。
+3. 正确的粒度是**被分析的指令集合**（`(fragment.id, layer, source, scope, authority,
+   sentence, polarity, conditional)` 的摘要）：冲突结果只依赖它。
+
+A/B（同一台机器，worktree 对照 HEAD，7 次中位数）：
+
+| 场景 | HEAD | 现在 |
+|---|---|---|
+| 同集合（压缩回退重算） | 232 ms | **7 ms** |
+| 换集合（真正每步） | 248 ms | 220 ms（未解决） |
+
+**仍未解决**：`runtime:working-context` 每步贡献 1–3 条指令（用户原话），它让指令集合
+每步都变 → 整份重算。下一步应是"按 fragment 增量"：静态子集命中缓存，只对易变 fragment
+的指令做 `新 × 全部` 比对再合并（需要保持 `max_comparisons` 截断的语义等价，务必先写
+等价性测试）。
+
+**通用判据**：缓存键要覆盖"函数真正读到的输入"，而不是"调用方手里的对象"。键太宽会
+永远不命中，键太窄会返回过期结果；两者都要用 A/B 实测验证，不要凭直觉。
+
+---
+
 ## 10. 一页速查
 
 ```text
@@ -526,6 +556,7 @@ turn 阶段归属  → 目录即阶段（assemble/model/tool/replay/entry）；�
 SQLite        → busy_timeout + WAL 切换必须 best-effort（WAL 不遵守超时）
 TUI 验证      → scripts/capture_tui.py（env+winsize 一致、Enter 是 \r）
 等待 vs 失败  → 锁/DB 超时给足并退避抖动，别把机器负载变成用户错误
+缓存键        → 覆盖"真正读到的输入"，不覆盖"调用方手里的对象"；A/B 实测
 布局/配置     → core/layout.py / core/settings.py 是唯一所有者
 mypy          → **TypedDict；协议补成员；classmethod 泛型化
 宿主循环      → 上游异常必须终止前台，禁止静默吞掉（否则 CI 挂起）
