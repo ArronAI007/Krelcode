@@ -4,6 +4,21 @@
 REPL / headless / stream-json / Python SDK 的共同语义。配置项的权威速查仍以
 [`CONFIG.md`](../CONFIG.md) 为准。
 
+## 0. P0 基线子集
+
+本文描述的是完整能力；[`docs/harness-baseline.md`](harness-baseline.md) 的 P0 只要求其中五件事：
+
+| P0 要求 | 本文对应章节 | 可执行断言 |
+|---|---|---|
+| 片段化 + 稳定度分层 | §1、§2 | `test_fragments_have_source_and_stability` |
+| 装配确定性（同输入同输出） | §2 | `test_assembly_is_deterministic` |
+| 静态前缀跨轮稳定 | §4 | `test_static_prefix_stable_across_turns` |
+| 大输出落盘 + 引用 | §6 | `test_large_output_spilled_with_reference` |
+| 单源失败隔离且可观察 | §2 | `test_source_failure_emits_warning`（`ContextWarning` 事件） |
+
+Knowledge、分层 Memory、Structured Compact、Web/Evidence 注入属于 P1/P2，
+不计入最小可运行基线，但不得破坏上述五条不变量。
+
 ## 1. 设计边界
 
 Krelcode 把“本轮模型实际看到的上下文”拆成五个可独立检查的部分：

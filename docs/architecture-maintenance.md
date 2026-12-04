@@ -272,6 +272,22 @@ settings.section("legacy")         # 未迁移消费者的原始视图
 
 ---
 
+## 5.1 扩展点：新增 provider / 工具 / 前端
+
+| 扩展 | 落点 | 必须做 | 不许做 | 验证 |
+|---|---|---|---|---|
+| provider | `llm/providers/` | 实现 `stream()` 统一事件流；声明 `capabilities`；规范化 `finish_reason`/`usage`；错误转 `StreamFinished` | 在 `agent/` 里判断 wire 格式；在适配器里执行工具 | `test_provider_tool_streaming.py`；`test_new_provider_adapter_without_kernel_change` |
+| 工具 | `tools/builtin/` 或 `tools/extension/` | 统一 `ToolSpec` + 显式 `permission`；错误是 `ToolResult`；发开始/结束事件 | 依赖 `session`/`agent` 内部；在工具里判断审批 | `test_tool_schema.py`；`test_extension_tools_share_registry` |
+| 前端 | `ui/` `webui/` `channel/` | 只订阅 `EventBus`、只发命令；渲染只依赖事件字段 | 持有 `AgentLoop`；直接调用工具；读会话内部状态 | `test_channel_task_events.py`；`test_events_render_without_loop` |
+| 上下文来源 | `agent/context/*_source.py` | 声明 `name`；失败隔离；稳定 `content_hash` | 让单个来源抛穿整轮 | `test_source_failure_emits_warning` |
+
+通用检查清单：
+
+1. 新增文件后跑 `pytest --collect-only -q`，确认 0 error。
+2. 新增模块必须在 `architecture/turn_phases.toml`（turn 内）或依赖白名单（新包）登记。
+3. 新增 provider/工具不得修改 `agent/turn` 与 `contracts/` 的分层边。
+4. 在 `architecture/harness_baseline.toml` 的对应 `FR` 下补 `tests` 与 `assertions`，否则基线门禁不会覆盖它。
+
 ## 6. 类型检查（mypy）常见坑
 
 ### 6.1 `**dict[str, str]` 会绑到不相关的参数

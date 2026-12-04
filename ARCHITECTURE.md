@@ -3,6 +3,17 @@
 本文总结主流 coding agent（Claude Code、OpenAI Codex CLI、Cursor、Aider、OpenHands、Gemini CLI）
 的通用架构与技术栈，作为 Krelcode 逐步实现的设计蓝图。
 
+> **基线入口**：[`docs/harness-baseline.md`](docs/harness-baseline.md)。
+> 本文是完整设计蓝图；**P0 基线**由 §1–§5、§21–§22 与
+> [`specs/001-harness-baseline/`](specs/001-harness-baseline/spec.md) 共同定义，
+> 其余章节是 P1/P2 演进记录。
+>
+> **导航**：§1 总体 · §2 主循环 · §3 工具 · §4 上下文 · §5 安全 · §6 技术栈对照 ·
+> §7 分步映射 · §8 REPL 对齐 · §13 IDE · §14 浏览器/Notebook · §15 TUI/Diff ·
+> §16 Benchmark/遥测 · §17 Web UI/观测 · §18 Capability/Gateway · §19 环境契约 ·
+> §20 审批 · §21 契约边界 · §22 Turn 四阶段 · §23 runtime 域边界 ·
+> §24 恢复语义 · §25 编排并发
+
 ## 1. 总体架构
 
 所有主流产品都收敛到同一模式：**LLM 主循环 + 工具执行 + 上下文管理**，外加安全层与交互层。
@@ -360,7 +371,7 @@ unlink/iterdir/glob/resolve` 等路径操作、`subprocess.*`、`urllib.request.
 维护这些边界的可操作规则（拆分、批量改导入、门面退休、类型检查与验证协议）
 见 [`docs/architecture-maintenance.md`](docs/architecture-maintenance.md)。
 
-## 22. 一次 Turn 的四阶段与模块归属（`agent/turn`）
+## 22. 一次 Turn 的四阶段与模块归属（`agent/turn`，P0 基线）
 
 `agent/turn` 曾经按"防循环依赖"这条轴切分（`runtime_{state,state_models,state_view,
 services,service_view,ports,control_adapters,composition,adapter}` 九个模块），结果是

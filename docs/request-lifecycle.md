@@ -16,7 +16,8 @@
                  │   只消费事件流，不直接持有 AgentLoop
 会话/查询        SessionController → AgentRuntime.start_query → QueryEngine → RuntimeTask
                  │   提交任务，换回 QuerySession（有界事件流）
-Harness turn     LoopRunner 五阶段：prepare → model → act → observe → verify
+Harness turn     LoopRunner 五阶段事件：prepare → model → act → observe → verify
+                 （目录四阶段；映射见 §3）
                  │   纯语义，只依赖端口：LLMProvider / ToolPool / ApprovalPolicy / EventBus
 Runtime          LocalTaskRuntime（排队/租约/fencing/检查点/恢复）· EnvironmentPool · Sandbox
                  │
@@ -39,11 +40,11 @@ Runtime          LocalTaskRuntime（排队/租约/fencing/检查点/恢复）· 
 | # | 阶段 | 关键代码 | 做什么 |
 |---|---|---|---|
 | 1 | 启动装配 | `bootstrap/application_builder.py`（6 个 stage） | 分层配置 → 审批/输入 broker → sandbox/策略/MCP/任务运行时/环境池/观测 → 上下文 → 扩展/Skills/MCP 工具 → session 服务 |
-| 2 | 输入 | `ui/conversation_host.py`、`ui/input_processor.py` | 三队列（raw input / action / job 通知）；斜杠命令**不进模型** |
+| 2 | 输入 | `ui/conversation_host.py`、`ui/command_dispatch.py` | 三队列（raw input / action / job 通知）；斜杠命令**不进模型** |
 | 3 | 会话 | `session/controller.py::start_query` | 组装 `SessionPrompt`，做单飞与归属校验后交给 harness |
-| 4 | 提交任务 | `agent/turn/runtime.py::start_query` → `agent/turn/query.py::QueryEngine` | 先订阅事件再提交 `RuntimeTask`，返回 `QuerySession` |
+| 4 | 提交任务 | `agent/turn/entry/runtime.py::start_query` → `agent/turn/entry/query.py::QueryEngine` | 先订阅事件再提交 `RuntimeTask`，返回 `QuerySession` |
 | 5 | 执行单元 | `runtime/execution/task_runtime.py` | 排队、并发上限、租约与 fencing、超时、取消、检查点、恢复 |
-| 6 | Turn 循环 | `agent/turn/loop_runner.py`（`TurnLoopRunner`） | prepare/model/act/observe/verify，含预算门与扩展生命周期点 |
+| 6 | Turn 循环 | `agent/turn/replay/loop_runner.py`（`TurnLoopRunner`） | prepare/model/act/observe/verify，含预算门与扩展生命周期点 |
 | 7 | 收尾 | 验收端口 + `session/recorder.py` + 旁路订阅者 | 最终状态提交、事件落盘、观测结束、memory 候选、auto-commit |
 
 启动期有两条硬校验，早于任何模型调用：`AgentContract` 预检，以及**持久化任务状态可恢复性**（`bootstrap/application_stages/task_state_guard.py`）。后者给出可执行提示而不是 traceback，见 `krelcode doctor --migrate-task-state`。
@@ -53,6 +54,19 @@ Runtime          LocalTaskRuntime（排队/租约/fencing/检查点/恢复）· 
 ## 3 Turn 的五阶段
 
 `LoopPhase`（`contracts/loop.py`）：`prepare → model → act → observe → verify`，另有 `waiting / completed / failed`。
+
+**两套阶段名不是矛盾，而是粒度不同**：目录按"数据边界"切四段，`LoopPhase` 按"可观测步骤"切五段。
+两者用下面这张表固定衔接，新增代码只能按此映射归属，不得再引入第三套命名。
+单一来源：目录 = [`architecture/turn_phases.toml`](../architecture/turn_phases.toml)，
+枚举 = [`contracts/loop.py`](../src/krelcode/contracts/loop.py)，本表是两者之间唯一的转换说明。
+
+| 目录阶段（数据边界） | LoopPhase（事件/指标） | 说明 |
+|---|---|---|
+| `assemble` | `prepare` | 装配上下文、工具边界与预算 |
+| `model` | `model` | 一次模型调用 |
+| `tool` | `act` + `observe` | 执行与结果应用共享同一份执行上下文，不拆目录 |
+| `replay` | `verify` | 结果回填后判定是否继续/验收 |
+| `entry` | —— | 进程级编排，不属于任何单一阶段 |
 
 | 阶段 | 关键模块 | 只做这些 |
 |---|---|---|
@@ -64,7 +78,7 @@ Runtime          LocalTaskRuntime（排队/租约/fencing/检查点/恢复）· 
 
 每个阶段前后都有 `ExtensionLifecyclePoint`（`MODEL_BEFORE/AFTER`、`ACTION_BEFORE`、`STATE_COMMIT`、`VERIFY_BEFORE` …），扩展可以短路并给出终止原因。`ProgressMonitor` 在停滞/重复失败时给出恢复决策。
 
-`AgentLoop`（`agent/turn/loop.py`）只做编排，机制在具体执行器里：
+`AgentLoop`（`agent/turn/entry/loop.py`）只做编排，机制在具体执行器里：
 
 ```
 _llm_turn()            → ModelTurnExecutor（提示词装配 + provider 流式协议）
@@ -105,7 +119,7 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 | 想改的东西 | 落点 | 不要碰 |
 |---|---|---|
 | 提示词内容/顺序 | `agent/prompt/`、`agent/context/` | 不要在 `LoopRunner` 里拼字符串 |
-| 多一步工具调用策略 | `agent/turn/tool_pool.py`、`tool_governance.py` | 不要在 `model_turn` 里过滤 tool_calls |
+| 多一步工具调用策略 | `agent/turn/tool/tool_pool.py`、`agent/turn/tool/tool_governance.py` | 不要在 `model_turn` 里过滤 tool_calls |
 | 新增一个内置工具 | `tools/builtin/`（实现）+ `tools/registry.py`（注册）+ `contracts/tool.py`（schema） | 不要在 `agent/turn` 里直接执行工具 |
 | 审批策略 | `safety/policy.py`、`safety/rules.py`（链路见 [approval-chain.md](approval-chain.md)） | 不要在工具实现里判断要不要审批 |
 | 一个新的扩展生命周期点 | `contracts/extensions.py` + `loop_runner._extension` 调用点 | 不要给 `AgentLoop` 加返回值传递链 |
@@ -133,6 +147,33 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 
 恢复手段：`/undo`（检查点）、`--resume`（任务状态）、`doctor`（环境与状态诊断）。
 审批链路的完整顺序与不变量见 [approval-chain.md](approval-chain.md)。
+
+### 6.1 恢复与对账
+
+```
+append-only 事件日志 + state checkpoint(event_sequence)
+        │ 进程中断 / 重启
+        v
+latest_for_session → 只恢复到 event_sequence 指向的最后一条已确认事件
+        │
+        ├── 已确认副作用（consumed）：不重放
+        └── unknown_hold / pending_side_effects：进入待对账清单
+                → 人工确认后 settle，或显式放弃
+```
+
+实现落点：
+
+| 概念 | 代码 |
+|---|---|
+| 事件序号与哈希链 | `storage/event_log.py::LocalEventLog` |
+| 状态检查点（含 `event_sequence`） | `storage/state_store.py::LocalTransactionalStateStore` |
+| 单次授权消费状态 | `safety/approval_consumption.py`（`reserved/consumed/released/unknown_hold`） |
+| 未确认副作用清单 | `contracts/runtime_state.py::RuntimeCheckpointRef.pending_side_effects` |
+| 恢复动作投影 | `session/task_recovery.py` |
+| 旧格式迁移提示 | `bootstrap/application_stages/task_state_guard.py` |
+
+**不可自动重放**：超时或中断时无法确定副作用是否已发生，重放可能造成二次写入。
+只有人工确认（或显式放弃）后才能把 `unknown_hold` 结算为终态。
 
 ---
 

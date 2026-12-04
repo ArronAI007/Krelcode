@@ -181,6 +181,28 @@ ENTRY
 `target_span_id` 指向被保护的 LLM、TOOL 或 AGENT。子 Agent 的模型与工具节点来自
 带父 `tool_call_id` 的子事件 Feed，并真实挂在派发 TOOL 下。
 
+### 事件到渲染的最小字段表
+
+任一前端（TUI / Web / SDK / 审计）只订阅事件即可重建一次任务。最小字段集与
+[`specs/001-harness-baseline/contracts/events.md`](../specs/001-harness-baseline/contracts/events.md) 对齐：
+
+| 要渲染的东西 | 依赖事件 | 字段 |
+|---|---|---|
+| 用户说了什么 | `RunStarted` | `user_input` |
+| 模型流式文本 | `LLMStreamDelta` | `text` |
+| 最终答复 | `RunFinished` | `final_text` |
+| 工具调用与结果 | `ToolCallStarted` / `ToolCallCompleted` | `tool_call`、`is_error`、`execution.status`、`execution.duration_ms` |
+| 工具输出是否落盘 | `ToolCallCompleted` | `content` 中的"全文已存盘"引用或 `metadata.full_output_path` |
+| 审批请求与决策 | `ApprovalRequested` / `ApprovalResolved` | `reason`、`decision`、`scope`、`rule_id` |
+| 只读/规则放行 | `SecurityDecisionRecorded` | `security.decision`、`security.resource`、`matched_rule_ids` |
+| 终止原因 | `RunFinished` / `RunFailed` / `RunCancelled` | `final_text`、`reason`、`termination` |
+| 订阅者故障 | `ErrorClassified(code="subscriber_failed")` | `source`、`message`、`details` |
+
+订阅者隔离语义：`EventBus` 默认隔离订阅者异常，失败计数与最近失败可在
+`bus.failure_count` / `bus.failures` 读取，并向其余订阅者补发
+`ErrorClassified(code="subscriber_failed")`。需要"失败即中断"的宿主使用
+`EventBus(strict=True)`。
+
 ## 5. RunManifest
 
 每次运行在首个事件前冻结以下信息：

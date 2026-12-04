@@ -13,6 +13,7 @@ src/krelcode/llm/           模型端口与 provider 适配器（只允许依赖
 src/krelcode/tools/         工具实现与注册表（不得依赖 agent / session）
 src/krelcode/safety/        审批、沙箱、凭据、egress（不得依赖 tools）
 src/krelcode/agent/turn/    一次 turn 的四阶段（装配 → 模型 → 工具 → 回填）
+                            四阶段目录 ↔ `LoopPhase` 五阶段的映射见 docs/request-lifecycle.md §3
 src/krelcode/runtime/       生产运行时（任务、环境、沙箱、调度）
 src/krelcode/session/       会话状态、命令、记忆
 src/krelcode/bootstrap/     唯一的组装根（允许知道一切）

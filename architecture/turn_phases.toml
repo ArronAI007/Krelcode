@@ -12,6 +12,8 @@ version = 1
 # 1. `agent/turn/<phase>/*.py` 下的每个模块必须登记在本文件对应阶段里；
 # 2. 跨阶段 import 边记录在 [edges]，只允许下降（同其他棘轮）；
 # 3. 想新增一条跨阶段边，先问是不是拆错了模块，而不是抬高基线。
+# 4. 本文件是“目录阶段”的单一来源；`contracts/loop.py::LoopPhase` 是“事件阶段”的
+#    单一来源。两者的固定映射写在 docs/request-lifecycle.md §3，不要再引入第三套命名。
 
 [phases.assemble]
 modules = [
