@@ -7,7 +7,7 @@ from typing import Any, Dict
 import pytest
 
 from krelcode.agent.context.compression import EVICTION_MARKER, SUMMARY_PREFIX, ContextManager, MIN_EVICT_CHARS, MIN_MESSAGES_TO_COMPRESS, render_messages
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.tokens import estimate_history_tokens, estimate_message_tokens, estimate_text_tokens
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import ContextCompressed

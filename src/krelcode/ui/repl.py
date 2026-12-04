@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
-from ..agent.turn.runtime import AgentRuntime
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.runtime import AgentRuntime
+from ..agent.turn.entry.loop import AgentLoop
 from ..core.redact import SecretRedactor
 from ..session.commands.ports import (
     MCPReloadPort,

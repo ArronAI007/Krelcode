@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Awaitable, Callable, Optional, cast
 
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..core.tokens import estimate_history_tokens
 from ..core.events import RunStarted
 from krelcode.core.events import AgentEvent

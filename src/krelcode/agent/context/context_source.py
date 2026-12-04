@@ -52,7 +52,7 @@ from krelcode.agent.context.knowledge_context_source import KnowledgeContextSour
 from krelcode.agent.context.team_context_source import TeamContextSource
 
 if TYPE_CHECKING:
-    from krelcode.agent.turn.workflows import TaskWorkflowSelection
+    from krelcode.agent.turn.assemble.workflows import TaskWorkflowSelection
     from krelcode.agent.context.working_context import WorkingContextSnapshot
 
 

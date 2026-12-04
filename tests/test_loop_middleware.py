@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.loop_state import (
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.replay.loop_state import (
     AgentLoopTerminated,
     AgentLoopStateMachine,
     LoopTransitionError,
 )
-from krelcode.agent.turn.middleware import (
+from krelcode.agent.turn.replay.middleware import (
     LoopMiddlewarePipeline,
     MiddlewarePipelineError,
 )

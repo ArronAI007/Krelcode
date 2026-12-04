@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.knowledge import LocalKnowledgeBase
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

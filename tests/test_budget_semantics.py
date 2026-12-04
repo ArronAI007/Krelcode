@@ -12,7 +12,7 @@ from krelcode.agent.pricing import (
     estimate_billing,
     price_version,
 )
-from krelcode.agent.turn.budget import BudgetLedger
+from krelcode.agent.turn.assemble.budget import BudgetLedger
 from krelcode.contracts.application import TaskBudget
 from krelcode.contracts.budget import (
     BudgetGrant,

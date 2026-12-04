@@ -4,7 +4,7 @@ import inspect
 
 import pytest
 
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core import context_events as event_context_module
 from krelcode.core import events as event_module
 from krelcode.core.events import (

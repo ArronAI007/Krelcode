@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from ..agent.context.attachments import ContextAttachmentKind, attachment_id
-from ..agent.turn.tool_pool import TurnToolPool
+from ..agent.turn.tool.tool_pool import TurnToolPool
 from ..contracts.tool import PermissionMode, RuntimeSnapshot, ToolContext
 from ..core.messages import ToolCall
 from ..llm.base import LLMProvider

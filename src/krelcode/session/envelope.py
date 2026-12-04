@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
-from ..agent.turn.query import QueryEvent
+from ..agent.turn.entry.query import QueryEvent
 from ..contracts.semantic_events import EventVisibility, SemanticCategory
 from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor

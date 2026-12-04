@@ -21,7 +21,7 @@ from krelcode.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.agent.context.context_source import CATEGORY_MEMORY, CATEGORY_SYSTEM, ContextLayer, ContextRequest, MemoryContextSource, RuntimeHookContextSource, TRUST_SYSTEM, TRUST_UNTRUSTED, default_context_sources
 from krelcode.agent.context.compression import ContextManager
 from krelcode.agent.prompt.fragments import PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_fragments
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.rules import RuleLoader
 from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.core.errors import LLMError

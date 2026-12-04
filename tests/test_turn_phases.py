@@ -4,8 +4,8 @@
 模块，导致读者无法回答"一次 turn 的某个阶段归谁"。现在改为按 turn 阶段归属，
 并用本测试把两件事钉住：
 
-1. **完整性**：`agent/turn` 下每个模块必须恰好登记在一个阶段里。新增模块必须显式
-   声明它属于哪个阶段，否则失败——这样"无主的工具性模块"不会再悄悄长出来。
+1. **完整性**：`agent/turn/<phase>/` 下每个模块必须恰好登记在对应阶段里。目录与清单
+   必须一致：放在 `tool/` 里却登记为 `replay`，或新增模块不登记，都会失败。
 2. **只降不升的耦合基线**：跨阶段的 import 边记录在 `architecture/turn_phases.toml`
    的 `[edges]` 里。允许的边数只允许下降；想新增一条边，先问是不是模块拆错了，
    而不是抬高基线。
@@ -43,12 +43,23 @@ def _phase_owner() -> dict[str, str]:
     return owner
 
 
+PHASE_DIRS = ("assemble", "model", "tool", "replay", "entry")
+
+
 def _turn_modules() -> dict[str, pathlib.Path]:
-    return {
-        path.stem: path
-        for path in TURN_DIR.glob("*.py")
-        if path.name != "__init__.py"
-    }
+    """`<phase>/<module>.py` → 模块名到路径（模块名在本包内唯一）。"""
+    modules: dict[str, pathlib.Path] = {}
+    for phase in PHASE_DIRS:
+        for path in sorted((TURN_DIR / phase).glob("*.py")):
+            if path.name == "__init__.py":
+                continue
+            modules[path.stem] = path
+    return modules
+
+
+def _phase_dir_of(name: str) -> str | None:
+    path = _turn_modules().get(name)
+    return path.parent.name if path else None
 
 
 def _cross_phase_edges(owner: dict[str, str]) -> Counter[str]:
@@ -78,6 +89,24 @@ def test_every_turn_module_declares_exactly_one_phase() -> None:
         "未登记阶段（请在 architecture/turn_phases.toml 声明归属）": sorted(modules - set(declared)),
         "登记了不存在的模块": sorted(set(declared) - modules),
     }
+
+
+def test_module_lives_in_its_declared_phase_directory() -> None:
+    misplaced = {
+        name: (_phase_dir_of(name), phase)
+        for name, phase in _phase_owner().items()
+        if _phase_dir_of(name) != phase
+    }
+    assert not misplaced, (
+        "模块所在的阶段目录与清单登记不一致（移动文件或改登记）："
+        f"{misplaced}")
+
+
+def test_no_module_left_at_the_package_root() -> None:
+    stray = sorted(
+        path.name for path in TURN_DIR.glob("*.py")
+        if path.name != "__init__.py")
+    assert not stray, f"agent/turn 根目录只能有 __init__.py，其余按阶段归位: {stray}"
 
 
 def test_phase_names_are_the_documented_four_plus_entry() -> None:
@@ -122,7 +151,7 @@ def test_edge_baseline_documents_every_known_edge() -> None:
 # 取消收敛全揉在一起；读者无法回答"这段属于哪个阶段"。现在 run() 只做循环与终止判定，
 # 每个阶段一个具名方法，并用行数与调用关系把这件事钉住。
 
-LOOP_RUNNER = TURN_DIR / "loop_runner.py"
+LOOP_RUNNER = TURN_DIR / "replay" / "loop_runner.py"
 RUNNER_CLASS = "TurnLoopRunner"
 RUN_MAX_LINES = 60
 METHOD_MAX_LINES = 70

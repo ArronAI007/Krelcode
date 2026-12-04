@@ -8,9 +8,9 @@ from pathlib import Path
 
 from krelcode.agent.context.compact_summary import COMPACT_SUMMARY_JSON_SCHEMA, CompactSummary, CompactSummaryError, merge_summaries
 from krelcode.agent.context.compression import ContextManager, _choose_compact_cut
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.core.errors import LLMError
 from krelcode.core.events import EventBus, RunFinished, RunStarted

@@ -12,9 +12,9 @@ from krelcode.core.redact import SecretRedactor
 from krelcode.core.layout import WorkspaceLayout
 
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
-from ...agent.turn.runtime import AgentRuntime
+from ...agent.turn.entry.runtime import AgentRuntime
 from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
-from ...agent.turn.runtime_services import MCPServicePort
+from ...agent.turn.assemble.runtime_services import MCPServicePort
 from ...capabilities import CapabilityRegistry
 from krelcode.contracts.identity import RuntimeSandboxBinding
 from ...contracts.waiting import WaitExecutionPolicy

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from krelcode.agent.context.context_checkpoint import ContextCheckpointStore
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider

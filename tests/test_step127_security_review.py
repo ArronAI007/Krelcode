@@ -9,9 +9,9 @@ import subprocess
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_surface_catalog import auxiliary_prompt_surfaces
-from krelcode.agent.turn.workflows import TaskType, select_task_workflow
+from krelcode.agent.turn.assemble.workflows import TaskType, select_task_workflow
 from krelcode.core.redact import SecretRedactor
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

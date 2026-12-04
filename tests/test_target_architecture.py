@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.tool_execution import ToolIntent
 from krelcode.application import (
     AcceptanceContract,

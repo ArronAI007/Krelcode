@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from ..agent.turn.query import QuerySession
+from ..agent.turn.entry.query import QuerySession
 
 
 async def start_runtime_query(

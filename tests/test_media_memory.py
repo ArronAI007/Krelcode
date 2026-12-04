@@ -18,7 +18,7 @@ from krelcode.contracts.media_memory import (
     MediaTimeRange,
 )
 from krelcode.contracts.tool import ToolResult
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, RunStarted
 from krelcode.core.messages import ImageBlock, ResourceBlock
 from krelcode.core.messages import ImageRef

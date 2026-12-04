@@ -432,10 +432,40 @@ PRAGMA/语句才允许让调用失败。**
 
 ---
 
+## 9.2 大目录重组（`agent/turn` → 五个阶段子包）
+
+80 个模块搬进子包，影响 204 个包外文件、342 条 import 语句。固定动作：
+
+1. **先出影响面**：`grep -rl "agent\.turn\." src tests | wc -l`、按路径断言的测试
+   （`ROOT / "agent" / "turn" / ...`）、`baseline.toml` 条目、门面记录里的 `new_imports`；
+2. `git mv` 到 `<phase>/`，每个子包补 `__init__.py`；
+3. **包内相对导入**：同阶段保持 `.module`，跨阶段改 `..<phase>.<module>`，指向包外的
+   （`...contracts.x`）层级 +1。**不要**把相对导入改写成绝对导入——风格混用后读者更
+   难判断"这是同包还是跨包"；
+4. **包外导入**：`krelcode.agent.turn.<m>` → `...turn.<phase>.<m>`，也包含
+   `from ..agent.turn.<m>` 这种相对形式（要重算点号）；
+5. 更新 `turn_phases.toml` 路径语义、`baseline.toml` 路径、
+   `compatibility_facades.toml` 的 `new_imports`、文档里的路径表；
+6. **棘轮要能识别纯移动**：`baseline.toml` 的 `[file_size.renames]` 显式登记
+   `"新路径" = "旧路径"`，否则移动会被当成"新增超限文件"。只登记评审过的重命名，
+   不做内容相似度猜测。
+
+两个真实陷阱：
+
+- **`if TYPE_CHECKING:` 块里的导入同样要重写**，但它们有缩进；脚本必须保留
+  `node.col_offset`，否则会把块内导入压到 0 列（`IndentationError` 或更糟：看起来
+  合法、实际把类体一起拉平）。
+- **"修复错位缩进"的脚本会吃掉块后的模块级导入**：它允许跨空行继续扫描，于是把
+  `if TYPE_CHECKING:` 之后的模块级 `from ... import (` 也缩进进块里，运行期直接
+  `NameError`（测试才暴露）。修复这类文件最稳的办法是 `git show HEAD:<old path>`
+  取回原文，只重跑**针对该文件**的重写。
+
+---
+
 ## 10. 一页速查
 
 ```text
-turn 阶段归属  → 新模块必须在 turn_phases.toml 声明阶段；跨阶段边只降不升
+turn 阶段归属  → 目录即阶段（assemble/model/tool/replay/entry）；清单与目录必须一致
 拆模块        → 重定向导入；不加转发层；共享类型下沉第三模块
 体积上限      → ≤800；基线只降不升；按职责切而非按行切
 批量改 import → 锚定 __future__；保留相对/绝对风格与原缩进；先 compile() 再 mypy

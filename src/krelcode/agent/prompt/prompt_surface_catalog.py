@@ -29,13 +29,13 @@ from krelcode.agent.prompt.prompt_surface_contract import (
     contract_for_hook,
 )
 from krelcode.core.tokens import estimate_text_tokens
-from krelcode.agent.turn.workflows import DEFAULT_TASK_WORKFLOW_CATALOG, TaskClassification
+from krelcode.agent.turn.assemble.workflows import DEFAULT_TASK_WORKFLOW_CATALOG, TaskClassification
 
 if TYPE_CHECKING:
     from .fragments import PromptSnapshot
     from .prompt_models import PromptPlan
     from ..prompts import PromptProfileResolution
-    from krelcode.agent.turn.runtime_services import AgentServices
+    from krelcode.agent.turn.assemble.runtime_services import AgentServices
     from krelcode.core.messages import Message
 
 

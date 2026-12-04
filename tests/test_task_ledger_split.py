@@ -6,8 +6,8 @@ import asyncio
 from pathlib import Path
 
 from krelcode.agent.usage import UsageTracker
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEngine
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEngine
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.attribution import AttributionStatus, UsageAttribution
 from krelcode.contracts.cost_governance import CostDimensions

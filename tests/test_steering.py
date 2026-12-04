@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.turn.loop import INTERRUPTED_NOTE, STEERING_PREFIX, AgentLoop
+from krelcode.agent.turn.entry.loop import INTERRUPTED_NOTE, STEERING_PREFIX, AgentLoop
 from krelcode.core.events import EventBus, UserSteered
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished

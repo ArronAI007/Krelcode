@@ -10,7 +10,7 @@ import argparse
 
 from .. import __version__
 from ..agent.context.compression import DEFAULT_MAX_TOKENS as DEFAULT_CONTEXT_BUDGET
-from ..agent.turn.loop import DEFAULT_MAX_STEPS
+from ..agent.turn.entry.loop import DEFAULT_MAX_STEPS
 
 
 def build_parser() -> argparse.ArgumentParser:

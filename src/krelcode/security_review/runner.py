@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, List, Optional
 
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
 from ..agent.prompt.prompt_surface_contract import PromptSurfaceExecutor, observe_surface_result
 from ..agent.usage import UsageTracker

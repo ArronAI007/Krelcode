@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Tuple, cast
 
-from ...agent.turn.runtime_services import (
+from ...agent.turn.assemble.runtime_services import (
     CommandServicePort,
     ExtensionRegistryServicePort,
     PluginServicePort,

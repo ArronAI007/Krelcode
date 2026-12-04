@@ -22,7 +22,7 @@ from krelcode.agent.prompts import (
     prompt_release_id_from_config,
     resolve_prompt_profile,
 )
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.usage import UsageTracker
 from krelcode.contracts.application import RiskLevel
 from krelcode.contracts.change_admission import (

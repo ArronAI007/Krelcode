@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.acceptance import AcceptanceGateError
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.assemble.acceptance import AcceptanceGateError
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.application.acceptance import DefaultAcceptanceEvaluator
 from krelcode.contracts.agent import (
     AgentContractFactory,

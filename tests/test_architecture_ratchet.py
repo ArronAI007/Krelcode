@@ -77,3 +77,36 @@ def test_new_listed_file_within_default_is_allowed():
 def test_invalid_toml_is_reported():
     with pytest.raises(ratchet.RatchetError, match="无法解析"):
         ratchet.load_baseline_bytes(b"[broken", "memory")
+
+
+def test_reviewed_rename_keeps_its_budget() -> None:
+    """纯移动的文件继承原预算；未登记的"新超限文件"仍然被拒。"""
+    ratchet_violations = load_script().ratchet_violations
+    previous = {"file_size": {"max_unlisted_lines": 800,
+                              "limits": {"agent/turn/loop.py": 803}}}
+    renamed = {"file_size": {
+        "max_unlisted_lines": 800,
+        "renames": {"agent/turn/entry/loop.py": "agent/turn/loop.py"},
+        "limits": {"agent/turn/entry/loop.py": 803},
+    }}
+    assert ratchet_violations(previous, renamed) == []
+
+    unregistered = {"file_size": {
+        "max_unlisted_lines": 800,
+        "limits": {"agent/turn/entry/loop.py": 803},
+    }}
+    violations = ratchet_violations(previous, unregistered)
+    assert violations and "新基线文件" in violations[0]
+
+
+def test_rename_cannot_raise_the_budget() -> None:
+    ratchet_violations = load_script().ratchet_violations
+    previous = {"file_size": {"max_unlisted_lines": 800,
+                              "limits": {"old.py": 900}}}
+    current = {"file_size": {
+        "max_unlisted_lines": 800,
+        "renames": {"new.py": "old.py"},
+        "limits": {"new.py": 950},
+    }}
+    violations = ratchet_violations(previous, current)
+    assert violations and "提高到" in violations[0]

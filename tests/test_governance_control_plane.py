@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompts import resolve_prompt_profile, select_prompt_release
 from krelcode.contracts.governance import (
     ArtifactIdentity,

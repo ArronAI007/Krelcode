@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import krelcode.ui.atfiles as atfiles
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.messages import ImageRef, Message, ToolCall
 from krelcode.llm import collect
 from krelcode.llm.providers.anthropic import AnthropicProvider, to_anthropic_request_messages

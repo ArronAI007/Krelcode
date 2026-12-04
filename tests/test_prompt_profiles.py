@@ -9,7 +9,7 @@ import pytest
 
 from krelcode.agent.prompt.fragments import LAYER_L1_BASE_AGENT, STABILITY_STATIC, TRUST_MANAGED, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, base_fragments, replace_base_fragments
 from krelcode.agent.context.context_inspection import ContextInspectionService
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompts import (
     DEFAULT_PROMPT_PROFILE,
     PROMPT_BASE_SECTIONS,

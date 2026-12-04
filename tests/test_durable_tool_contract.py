@@ -6,7 +6,7 @@ import asyncio
 import time
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import ExternalObjectRef
 from krelcode.contracts.loop import WaitCondition

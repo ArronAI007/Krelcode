@@ -13,9 +13,9 @@ import pytest
 
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
 from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_plan import PromptFragmentSnapshot, PromptMemoryHitSnapshot, PromptPlanSnapshot
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import ContextAssembled
 from krelcode.core.messages import Message

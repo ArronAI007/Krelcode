@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.turn.action_plane import build_action_request
+from krelcode.agent.turn.tool.action_plane import build_action_request
 from krelcode.browser.tools import BrowserDownloadTool
 from krelcode.contracts.agent_identity_lifecycle import AgentIdentityEvidence
 from krelcode.contracts.context_manifest import (

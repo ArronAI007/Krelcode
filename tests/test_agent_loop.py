@@ -10,8 +10,8 @@ from typing import List
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop, max_steps_reached_text
-from krelcode.agent.turn.loop_state import AgentLoopTerminated
+from krelcode.agent.turn.entry.loop import AgentLoop, max_steps_reached_text
+from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
 from krelcode.core.events import (
     ActionStateChanged, AgentEvent, LLMResponseReceived, PermissionDenied, RunFinished,
     RunStarted, StepStarted, ToolCallCompleted, ToolCallStarted,
@@ -248,10 +248,10 @@ def test_policy_and_tool_share_per_call_descriptor_snapshot():
 
 
 def test_turn_runtime_is_composed_from_explicit_dependencies_and_executors():
-    from krelcode.agent.turn.context_turn import ContextTurnCoordinator
-    from krelcode.agent.turn.dependencies import AgentDependencies
-    from krelcode.agent.turn.model_turn import ModelTurnExecutor
-    from krelcode.agent.turn.tool_turn import ToolBatchExecutor
+    from krelcode.agent.turn.assemble.context_turn import ContextTurnCoordinator
+    from krelcode.agent.turn.assemble.dependencies import AgentDependencies
+    from krelcode.agent.turn.model.model_turn import ModelTurnExecutor
+    from krelcode.agent.turn.tool.tool_turn import ToolBatchExecutor
 
     loop, _, _ = make_loop(["ok"])
     assert isinstance(loop.dependencies, AgentDependencies)

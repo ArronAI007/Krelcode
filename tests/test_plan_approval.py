@@ -3,8 +3,8 @@
 import asyncio
 from types import SimpleNamespace
 
-from krelcode.agent.turn.query import QueryEvent
-from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.bootstrap.composition import default_tools
 from krelcode.core.events import PlanUpdated
 from krelcode.safety.runtime import (

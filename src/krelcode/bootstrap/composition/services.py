@@ -27,7 +27,7 @@ from krelcode.agent.context.context_checkpoint import (
 )
 from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.agent.rules import RuleLoader
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.service_ports import PrincipalPort, ShellJobManagerPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.policy import EnterprisePolicy

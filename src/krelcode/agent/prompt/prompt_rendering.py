@@ -59,7 +59,7 @@ from krelcode.agent.prompt.fragments import (
 from krelcode.agent.prompt.prompt_channels import _fragment_channel, _render_system_fragments
 from krelcode.agent.prompt.prompt_models import PromptLayerPlan
 from krelcode.agent.prompt.prompt_plan import PromptOmissionSnapshot
-from krelcode.agent.turn.reminders import SelectedReminder
+from krelcode.agent.turn.assemble.reminders import SelectedReminder
 
 
 def _empty_dynamic_assembly(engine: str) -> ContextAssembly:

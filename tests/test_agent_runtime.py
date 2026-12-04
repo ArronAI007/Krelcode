@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.context_events import ContextCheckpointCreated
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.execution import LocalTaskRuntime

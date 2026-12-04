@@ -8,11 +8,11 @@ import json
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextRequest
 from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragments
-from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompts import PROMPT_BASE_SECTIONS
 from krelcode.agent.prompt.tool_playbooks import DEFAULT_TOOL_PLAYBOOK_CATALOG
-from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.bootstrap.composition import default_tools
 from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
 from krelcode.browser.tools import (

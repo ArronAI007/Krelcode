@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.side_effect_runtime import record_side_effect_event
+from krelcode.agent.turn.tool.side_effect_runtime import record_side_effect_event
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
     ExternalObjectObservation,

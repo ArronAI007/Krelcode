@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.runtime_environment_query import EnvironmentQueryMixin
+from krelcode.agent.turn.assemble.runtime_environment_query import EnvironmentQueryMixin
 from krelcode.contracts.artifact import (
     ArtifactProvenance,
     ArtifactStatus,

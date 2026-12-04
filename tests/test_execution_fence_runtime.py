@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.action_plane import execution_fence_violation
+from krelcode.agent.turn.tool.action_plane import execution_fence_violation
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
     ExternalObjectObservation,

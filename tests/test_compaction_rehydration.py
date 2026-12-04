@@ -12,8 +12,8 @@ from krelcode.agent.context.rehydration import (
     CompactionRehydrator,
 )
 from krelcode.agent.context.working_context import WorkingContextStore
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import EventBus
 from krelcode.core.context_events import CompactionRehydrated, CompactionValidated
 from krelcode.core.messages import Message, ToolCall

@@ -7,8 +7,8 @@ import asyncio
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.identity import RuntimeIdentity
 from krelcode.contracts.runtime_task import RuntimeTask

@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict
 
-from krelcode.agent.turn.budget import BudgetLedger
-from krelcode.agent.turn.observation import tool_observation
+from krelcode.agent.turn.assemble.budget import BudgetLedger
+from krelcode.agent.turn.replay.observation import tool_observation
 from krelcode.contracts.application import TaskBudget
 from krelcode.contracts.delegation import (
     DelegationFailurePolicy,

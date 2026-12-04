@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Mapping, Optional
 
-from ..agent.turn.query import QueryEvent
+from ..agent.turn.entry.query import QueryEvent
 from ..core.context_usage import ContextUsageSnapshot
 from ..core.events import ActionInterrupted, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, DirectiveApplied, ErrorClassified, ErrorOccurred, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, InterruptAcknowledged, InterruptRequested, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RunCancelled, RunFinished, RunStarted, SideEffectConfirmationRequired, StepStarted, TaskStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
 from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextCompressed, ContextDropped, ContextMicrocompacted, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten

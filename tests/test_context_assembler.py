@@ -10,8 +10,8 @@ from krelcode.agent.context import ContextSection, WorkspaceContext
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import CATEGORY_MEMORY, CATEGORY_RUNTIME, CATEGORY_SYSTEM, CATEGORY_WORKSPACE, ContextLayer, ContextRequest, ContextTokenContribution, PromptSnapshotContextSource, ToolDirectoryContextSource, default_context_sources
 from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment, workspace_fragments
-from krelcode.agent.turn.intent import TurnIntent
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.assemble.intent import TurnIntent
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.commands.builtin import builtin_command_registry
@@ -21,7 +21,7 @@ from krelcode.session.commands.types import CommandRequest
 from krelcode.contracts.tool import ToolResult
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
-from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.core.messages import Message
 
 

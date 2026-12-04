@@ -17,8 +17,8 @@ from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
 from krelcode.core.tokens import estimate_history_tokens
 
 if TYPE_CHECKING:
-    from krelcode.agent.turn.runtime_services import AgentServices
-    from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
+    from krelcode.agent.turn.assemble.runtime_services import AgentServices
+    from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
     from krelcode.core.messages import Message
 
 

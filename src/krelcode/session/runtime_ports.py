@@ -16,7 +16,7 @@ from ..core.messages import ToolCall
 from .commands.ports import CheckpointManagerPort, MCPSupervisorPort
 
 if TYPE_CHECKING:
-    from ..agent.turn.loop import AgentLoop
+    from ..agent.turn.entry.loop import AgentLoop
 
 
 class CheckpointGroupPort(Protocol):

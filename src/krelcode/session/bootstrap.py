@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional, cast
 
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..core.redact import SecretRedactor
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from .continuation import SessionContinuationAdapter

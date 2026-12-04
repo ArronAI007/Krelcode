@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompts import build_system_prompt
 from krelcode.agent.usage import UsageTracker
 from krelcode.bootstrap.composition import default_tools

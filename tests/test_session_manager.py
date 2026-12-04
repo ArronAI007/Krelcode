@@ -88,7 +88,7 @@ def test_resolve_resume_targets(sessions_dir):
 def test_repl_resume_swaps_history(sessions_dir, tmp_path):
     """/resume 的核心动作：restore_session 换掉 loop.history。"""
     from krelcode.bootstrap.composition import restore_session
-    from krelcode.agent.turn.loop import AgentLoop
+    from krelcode.agent.turn.entry.loop import AgentLoop
     from krelcode.llm.providers.mock import MockProvider
     from krelcode.safety.policy import AllowAllPolicy
     from krelcode.safety.tool_context import ToolContext

@@ -9,8 +9,8 @@ from pathlib import Path
 from krelcode.agent.context import ContextSection, WorkspaceContext
 from krelcode.agent.context.context_usage import build_context_usage_snapshot, estimate_tool_schema_tokens
 from krelcode.agent.prompt.fragments import GROUP_RUNTIME, PromptFragment, PromptFragmentRegistry, base_fragment, workspace_fragments
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.tokens import estimate_history_tokens
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.events import EventBus, LLMStreamDelta, RunFinished

@@ -1,14 +1,16 @@
 version = 1
 
-# 一次 Turn 的四阶段归属（见 ARCHITECTURE.md §22）。
+# 一次 Turn 的四阶段目录（见 ARCHITECTURE.md §22）。
 #
-# `assemble` 装配上下文/提示词/预算 → `model` 调用模型 → `tool` 执行工具 →
-# `replay` 回填结果与验收；`entry` 是进程级入口（loop/runtime/query/steering），
-# 它编排四个阶段但不属于任何单一阶段。
+#   agent/turn/assemble/  装配上下文/提示词/预算
+#   agent/turn/model/     一次模型调用与其路由证据
+#   agent/turn/tool/      工具池、执行、审批、副作用、等待
+#   agent/turn/replay/    结果应用、中间件提交、验收、进度与停滞恢复
+#   agent/turn/entry/     进程级入口（loop/runtime/query/steering），编排四个阶段
 #
 # 规则：
-# 1. `agent/turn` 下每个模块必须**恰好**登记在一个阶段里（新模块必须声明归属）；
-# 2. 跨阶段 import 边记录在 [edges] 中，只允许**下降**（同其他棘轮）；
+# 1. `agent/turn/<phase>/*.py` 下的每个模块必须登记在本文件对应阶段里；
+# 2. 跨阶段 import 边记录在 [edges]，只允许下降（同其他棘轮）；
 # 3. 想新增一条跨阶段边，先问是不是拆错了模块，而不是抬高基线。
 
 [phases.assemble]
@@ -110,6 +112,7 @@ modules = [
   "steering_queue",
   "steering_runtime",
 ]
+
 
 [edges]
 # "from -> to" = 允许的 import 次数上限（只允许下降）

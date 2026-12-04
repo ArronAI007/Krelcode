@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Sequence
 
-from ..agent.turn.query import QueryEvent, QuerySession
+from ..agent.turn.entry.query import QueryEvent, QuerySession
 from ..core.events import PlanUpdated
 from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor

@@ -9,8 +9,8 @@ from copy import deepcopy
 from krelcode.agent.context.compression import ContextManager
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.tokens import estimate_history_tokens
 from krelcode.agent.context.tool_microcompact import COMPACTED_PREFIX, ToolMicrocompactor
 from krelcode.agent.context.working_context import WorkingContextSource, WorkingContextStore

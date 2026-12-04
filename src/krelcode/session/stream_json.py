@@ -13,7 +13,7 @@ from typing import Any, Dict, Mapping, Optional
 from ..core.events import AcceptanceEvaluated, ApprovalRequested, BudgetThresholdReached, BudgetUpdated, ErrorOccurred, HookTriggered, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, LoopPhaseChanged, MiddlewareEvaluated, ObservationRecorded, PermissionDenied, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, SecurityDecisionRecorded, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved
 from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
 from ..core.messages import ImageRef
-from ..agent.turn.query import QueryEvent
+from ..agent.turn.entry.query import QueryEvent
 from ..contracts.application import ApplicationRequest
 from ..contracts.agent import AgentContract
 from ..contracts.semantic_events import EventVisibility

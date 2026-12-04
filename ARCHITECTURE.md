@@ -364,18 +364,19 @@ unlink/iterdir/glob/resolve` 等路径操作、`subprocess.*`、`urllib.request.
 
 `agent/turn` 曾经按"防循环依赖"这条轴切分（`runtime_{state,state_models,state_view,
 services,service_view,ports,control_adapters,composition,adapter}` 九个模块），结果是
-**没人能回答"一次 turn 的某个阶段归谁"**。现在改为按 turn 阶段归属，归属清单在
-[`architecture/turn_phases.toml`](architecture/turn_phases.toml)，由
-`tests/test_turn_phases.py` 守护。
+**没人能回答"一次 turn 的某个阶段归谁"**。现在改为按 turn 阶段归属：**目录即阶段**。
 
 ```
-entry   loop / runtime / query / steering        ← 进程级编排，不属于单一阶段
-  │
-  ├─ assemble  装配：上下文、提示词、预算、环境、契约预检
-  ├─ model     模型：一次模型调用与其路由证据
-  ├─ tool      工具：工具池、执行、审批、副作用、等待
-  └─ replay    回填：结果应用、中间件提交、验收、进度与停滞恢复
+agent/turn/
+├── entry/      loop · runtime · query · steering    进程级编排，不属于单一阶段
+├── assemble/   装配：上下文、提示词、预算、环境、契约预检
+├── model/      模型：一次模型调用与其路由证据
+├── tool/       工具：工具池、执行、审批、副作用、等待
+└── replay/     回填：结果应用、中间件提交、验收、进度与停滞恢复
 ```
+
+归属清单在 [`architecture/turn_phases.toml`](architecture/turn_phases.toml)，由
+`tests/test_turn_phases.py` 守护（清单 ↔ 目录必须一致，根目录只允许 `__init__.py`）。
 
 | 阶段 | 拥有的职责 | 代表模块 |
 |---|---|---|
@@ -387,9 +388,10 @@ entry   loop / runtime / query / steering        ← 进程级编排，不属于
 
 ### 规则
 
-1. **每个模块恰好一个阶段**。新增 `agent/turn` 模块时必须在
-   `architecture/turn_phases.toml` 里声明归属，否则 `tests/test_turn_phases.py`
-   失败——"无主的工具性模块"不再能悄悄长出来。
+1. **目录即阶段，清单必须一致**。新增模块放在 `<phase>/` 下并登记到
+   `architecture/turn_phases.toml`；放在 `tool/` 却登记为 `replay`，或把模块留在
+   包根目录，都会让 `tests/test_turn_phases.py` 失败——"无主的工具性模块"不再能
+   悄悄长出来。
 2. **跨阶段 import 边只允许下降**。当前允许的边（例如 `tool -> assemble` 7 处）
    是评审过的存量；想新增一条边，先问**是不是模块归属错了**，而不是抬基线。
 3. **阶段内不要出现新的 `*_view` / `*_ports` / `*_service_view` 分层**。这类模块

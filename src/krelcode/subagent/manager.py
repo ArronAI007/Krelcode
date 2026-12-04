@@ -20,9 +20,9 @@ from ..agent.prompt.fragments import (
     PromptFragmentRegistry,
     apply_prompt_snapshot,
 )
-from ..agent.turn.loop import DEFAULT_MAX_STEPS, AgentLoop
-from krelcode.agent.turn.runtime_state_models import InstructionLayerPort
-from ..agent.turn.tool_pool import normalize_tool_allowlist
+from ..agent.turn.entry.loop import DEFAULT_MAX_STEPS, AgentLoop
+from krelcode.agent.turn.assemble.runtime_state_models import InstructionLayerPort
+from ..agent.turn.tool.tool_pool import normalize_tool_allowlist
 from ..agent.prompt.prompt_release import ModelProfileCalibration
 from ..agent.prompts import PROMPT_PROFILE_AUTO, resolve_prompt_profile
 from ..agent.context.working_context import WorkingContextStore

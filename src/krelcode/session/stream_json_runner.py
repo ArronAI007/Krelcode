@@ -19,8 +19,8 @@ from itertools import count
 from pathlib import Path
 from typing import Any, cast, Callable, Iterator, Optional, Protocol, TextIO
 
-from ..agent.turn.loop import AgentLoop
-from ..agent.turn.runtime import AgentRuntime
+from ..agent.turn.entry.loop import AgentLoop
+from ..agent.turn.entry.runtime import AgentRuntime
 from ..agent.usage import UsageTotals, UsageTracker
 from ..core.events import ShellJobFinished, ShellJobOutput, ShellJobStarted
 from krelcode.core.events import AgentEvent
@@ -36,7 +36,7 @@ from ..contracts.channel import (
     ChannelInputEvent,
     ChannelThreadRef,
 )
-from ..agent.turn.query import QueryEvent, QuerySession
+from ..agent.turn.entry.query import QueryEvent, QuerySession
 from .controller import SessionController
 from .input import InputAction, InputEnvelope, InputKind, InputProcessor
 from .runtime_ports import ApprovalBrokerPort, UserInputBrokerPort

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Mapping, Optional, Tuple
 
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..agent.prompts import PROMPT_PROFILE_AUTO, build_system_prompt
 from ..contracts.delegation import (
     DelegationContract,

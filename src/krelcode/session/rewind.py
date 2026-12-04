@@ -19,8 +19,8 @@ from typing import Callable, List, Optional, Tuple
 
 from ..agent.context.context_plan import ContextPlanSnapshot
 from ..agent.context.context_checkpoint import ContextCheckpointStore
-from ..agent.turn.loop import AgentLoop
-from ..agent.turn.runtime import AgentRuntime
+from ..agent.turn.entry.loop import AgentLoop
+from ..agent.turn.entry.runtime import AgentRuntime
 from ..core.events import EventBus, PlanUpdated, RunCancelled, RunFinished, RunStarted
 from krelcode.core.events import AgentEvent
 from ..core.messages import Message

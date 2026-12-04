@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.contracts.environment_models import EnvironmentContract
 from krelcode.contracts.governance import SandboxResourceLimits

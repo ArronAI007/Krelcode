@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.events import EventBus, LLMResponseReceived, RunStarted
 from krelcode.core.messages import Message

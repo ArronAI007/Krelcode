@@ -70,13 +70,13 @@ from krelcode.agent.prompt.prompt_rendering import (
     _select_attachment_fragments,
     _token_contributions,
 )
-from krelcode.agent.turn.reminders import SelectedReminder
+from krelcode.agent.turn.assemble.reminders import SelectedReminder
 from krelcode.core.tokens import estimate_text_tokens
 from krelcode.agent.prompt.tool_playbooks import (
     DEFAULT_TOOL_PLAYBOOK_CATALOG,
     ToolPlaybookCatalog,
 )
-from krelcode.agent.turn.workflows import DEFAULT_TASK_WORKFLOW_CATALOG, TaskWorkflowCatalog
+from krelcode.agent.turn.assemble.workflows import DEFAULT_TASK_WORKFLOW_CATALOG, TaskWorkflowCatalog
 
 
 class PromptAssembler:

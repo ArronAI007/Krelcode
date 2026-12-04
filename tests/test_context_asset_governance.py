@@ -11,8 +11,8 @@ from krelcode.agent.context.context_contracts import ContextLayer
 from krelcode.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.agent.context.context_policy import ContextBudgetPolicy
 from krelcode.agent.context.context_request import ContextRequest
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEngine
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEngine
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.asset import (
     AssetDeletionMode,

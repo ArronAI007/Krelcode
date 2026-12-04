@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.messages import ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import SandboxPolicy

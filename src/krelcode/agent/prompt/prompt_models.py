@@ -24,7 +24,7 @@ from krelcode.agent.context.context_source import (
 from krelcode.agent.prompt.fragments import PromptCacheBoundary, PromptFragment, PromptSnapshot
 from krelcode.agent.prompt.prompt_conflicts import PromptConflictReport
 from krelcode.agent.prompt.prompt_omission import PromptOmissionSnapshot
-from krelcode.agent.turn.reminders import SelectedReminder
+from krelcode.agent.turn.assemble.reminders import SelectedReminder
 
 
 @dataclass(frozen=True)

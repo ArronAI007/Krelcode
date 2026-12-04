@@ -654,7 +654,7 @@ class FinalAcceptanceRunner:
         }
 
     def _probe_tool_pool(self) -> tuple[bool, str, Mapping[str, object]]:
-        from ..agent.turn.tool_pool import TurnToolPool
+        from ..agent.turn.tool.tool_pool import TurnToolPool
         from ..contracts.tool import PermissionMode, RuntimeSnapshot
         from ..tools.builtin.read_file import ReadFileTool
         from ..tools.builtin.write_file import WriteFileTool
@@ -705,7 +705,7 @@ class FinalAcceptanceRunner:
         }
 
     def _probe_safety(self) -> tuple[bool, str, Mapping[str, object]]:
-        from ..agent.turn.tool_pool import TurnToolPool
+        from ..agent.turn.tool.tool_pool import TurnToolPool
         from ..safety.policy import classify_protected_path
         from ..contracts.tool import PermissionMode, RuntimeSnapshot
         from ..tools.builtin.write_file import WriteFileTool

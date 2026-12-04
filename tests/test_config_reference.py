@@ -79,7 +79,7 @@ def test_tui_mouse_defaults_to_native_copy_and_scroll(tmp_path: Path):
 
 
 def test_default_max_steps_matches_agent_default():
-    from krelcode.agent.turn.loop import DEFAULT_MAX_STEPS
+    from krelcode.agent.turn.entry.loop import DEFAULT_MAX_STEPS
     from krelcode.bootstrap.composition import build_parser
 
     assert DEFAULT_MAX_STEPS >= 50

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEngine
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEngine
 from krelcode.core.errors import LLMError
 from krelcode.core.events import (
     LLMStreamDelta,

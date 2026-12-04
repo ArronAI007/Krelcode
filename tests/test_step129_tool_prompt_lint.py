@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.bootstrap.composition import default_tools
 from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
 from krelcode.browser.tools import (

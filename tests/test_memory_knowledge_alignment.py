@@ -12,7 +12,7 @@ from krelcode.agent.context.context_source import (
     ContextRequest,
     KnowledgeContextSource,
 )
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.contracts.identity import RuntimeIdentity

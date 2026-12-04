@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, List, Optional, cast
 
-from ..agent.turn.loop import AgentLoop
-from ..agent.turn.runtime import AgentRuntime
+from ..agent.turn.entry.loop import AgentLoop
+from ..agent.turn.entry.runtime import AgentRuntime
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
 from ..agent.context.context_checkpoint import ContextCheckpoint

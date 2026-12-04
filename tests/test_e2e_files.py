@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompts import build_system_prompt
 from krelcode.core.events import EventBus, ToolCallCompleted
 from krelcode.core.messages import Message, ToolCall

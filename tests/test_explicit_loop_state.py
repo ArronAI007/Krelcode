@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.loop_state import (
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.replay.loop_state import (
     AgentLoopStateMachine,
     LoopTransitionError,
 )
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.application.acceptance import DefaultAcceptanceEvaluator
 from krelcode.contracts.acceptance import AcceptanceStatus
 from krelcode.contracts.agent import AgentContractFactory

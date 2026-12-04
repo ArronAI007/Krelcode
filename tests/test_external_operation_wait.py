@@ -6,9 +6,9 @@ import asyncio
 import time
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.runtime import AgentRuntime
-from krelcode.agent.turn.wait_executor import WaitRecordExecutor
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.agent.turn.tool.wait_executor import WaitRecordExecutor
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (
     ExternalObjectObservation,

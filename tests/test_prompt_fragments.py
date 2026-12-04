@@ -14,7 +14,7 @@ from krelcode.agent.context.compression import ContextManager, SUMMARY_PREFIX
 from krelcode.agent.context.attachments import ContextAttachmentKind, attachment_id
 from krelcode.agent.context import ContextSection, WorkspaceContext
 from krelcode.agent.prompt.fragments import GROUP_RUNTIME, GROUP_SYSTEM, GROUP_WORKSPACE, PromptFragment, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_fragments
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.tokens import estimate_history_tokens
 from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.core.messages import Message, ToolCall

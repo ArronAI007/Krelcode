@@ -6,9 +6,9 @@ import asyncio
 import io
 import json
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
 from krelcode.bootstrap.composition import default_tools
 from krelcode.core.redact import SecretRedactor
@@ -121,7 +121,7 @@ def test_ask_user_fails_closed_without_frontend(tmp_path):
 
 
 def test_ask_user_and_plan_tools_are_local_read_only_in_plan_mode(tmp_path):
-    from krelcode.agent.turn.tool_pool import TurnToolPool
+    from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 
     pool = TurnToolPool(
         ToolRegistry([AskUserTool(), UpdatePlanTool()]),

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider

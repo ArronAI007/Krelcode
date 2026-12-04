@@ -15,8 +15,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Awaitable, Callable, Optional, Protocol, Sequence, cast
 
-from ..agent.turn.runtime import AgentRuntime
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.runtime import AgentRuntime
+from ..agent.turn.entry.loop import AgentLoop
 from ..core.events import ShellJobFinished
 from krelcode.core.events import AgentEvent
 from ..core.messages import ImageRef

@@ -15,10 +15,10 @@ from krelcode.agent.context.context_inspection import ContextInspectionService
 from krelcode.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.agent.context.context_source import ContextRequest
 from krelcode.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
-from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
+from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished

@@ -9,10 +9,10 @@ import pytest
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextRequest
 from krelcode.agent.prompt.fragments import LAYER_L5_MODE_CONTRACT, STABILITY_SESSION, TRUST_MANAGED, PromptFragmentRegistry, base_fragments
-from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompt.tool_playbooks import ToolGuidance, ToolPlaybook, ToolPlaybookCatalog, tool_playbook_fragments
-from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.core.messages import Message
 from krelcode.contracts.tool import ToolResult, ToolTier
 from krelcode.tools.registry import ToolRegistry

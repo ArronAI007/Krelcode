@@ -6,9 +6,9 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.events import (
     LLMStreamDelta,
     PlanUpdated,

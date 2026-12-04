@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from krelcode.agent.turn.verification import VERIFICATION_AGENT_ALLOWED_TOOLS, VERIFICATION_AGENT_PROMPT_VERSION, VERIFICATION_AGENT_SYSTEM_PROMPT, VERIFICATION_CHANGE_PROFILES, VERIFICATION_OUTPUT_FORMAT, VERIFICATION_RATIONALIZATIONS, build_verification_agent_prompt
+from krelcode.agent.turn.replay.verification import VERIFICATION_AGENT_ALLOWED_TOOLS, VERIFICATION_AGENT_PROMPT_VERSION, VERIFICATION_AGENT_SYSTEM_PROMPT, VERIFICATION_CHANGE_PROFILES, VERIFICATION_OUTPUT_FORMAT, VERIFICATION_RATIONALIZATIONS, build_verification_agent_prompt
 from krelcode.bootstrap.composition import default_tools
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message

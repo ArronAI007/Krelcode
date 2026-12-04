@@ -15,10 +15,10 @@ if TYPE_CHECKING:
     from ...contracts.agent import AgentContract
     from ...contracts.application import ApplicationRequest
     from ...agent.prompt.fragments import PromptSnapshot
-    from ...agent.turn.tool_pool import TurnToolPool
-    from ...agent.turn.workflows import TaskWorkflowSelection
+    from ..turn.tool.tool_pool import TurnToolPool
+    from ..turn.assemble.workflows import TaskWorkflowSelection
     from .working_context import WorkingContextSnapshot
-    from ...agent.turn.intent import TurnIntent
+    from ..turn.assemble.intent import TurnIntent
 
 
 @dataclass(frozen=True)

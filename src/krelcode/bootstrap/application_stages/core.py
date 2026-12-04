@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence, cast
 
 from ... import __version__
-from ...agent.turn.runtime import AgentRuntime
+from ...agent.turn.entry.runtime import AgentRuntime
 from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...application.acceptance import DefaultAcceptanceEvaluator
 from ...capabilities import CapabilityRegistry
@@ -81,7 +81,7 @@ from ...session.task_recovery import SessionTaskRecoveryVerifier
 from ...session.continuation import SessionContinuationAdapter
 from ...session.recovery_resources import RuntimeResourceInventory
 from ...skills import SkillManager
-from ...agent.turn.runtime_services import MCPServicePort, RuntimeServiceBinderPort
+from ...agent.turn.assemble.runtime_services import MCPServicePort, RuntimeServiceBinderPort
 from ...safety.sandbox import ExecutionSandbox, SandboxError
 from ...safety.credentials import LocalCredentialBroker
 from ...safety.egress import (
@@ -207,7 +207,7 @@ from ..composition import (
     install_mcp_gateway,
 )
 from ..composition.model_switcher import SubagentManagerPort
-from ...agent.turn.loop import AgentLoop
+from ...agent.turn.entry.loop import AgentLoop
 from .context import (
     ApplicationBuildContext,
     BuildStageError,

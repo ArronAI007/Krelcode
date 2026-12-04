@@ -5,6 +5,11 @@ The architecture tests enforce current file budgets.  This script adds the
 missing temporal guarantee: an already recorded budget may shrink or disappear,
 but it may never be raised.  New oversized files likewise need an explicit
 review through the architecture policy rather than silently entering a baseline.
+
+A pure file move must not look like a new oversized file, so the baseline may
+declare reviewed renames in ``[file_size.renames]`` (``"new/path" = "old/path"``).
+Renaming is deliberate: guessing renames from similar content would silently
+transfer an exemption to a different file.
 """
 
 from __future__ import annotations
@@ -33,7 +38,9 @@ def load_baseline_bytes(data: bytes, source: str) -> dict[str, Any]:
     return value
 
 
-def _file_budget(value: Mapping[str, Any]) -> tuple[int, dict[str, int]]:
+def _file_budget(
+    value: Mapping[str, Any],
+) -> tuple[int, dict[str, int], dict[str, str]]:
     file_size = value.get("file_size", {})
     if not isinstance(file_size, dict):
         raise RatchetError("file_size 必须是 TOML table")
@@ -46,7 +53,11 @@ def _file_budget(value: Mapping[str, Any]) -> tuple[int, dict[str, int]]:
         if not isinstance(path, str):
             raise RatchetError("file_size.limits 的 key 必须是字符串")
         limits[path] = int(limit)
-    return default, limits
+    raw_renames = file_size.get("renames", {})
+    if not isinstance(raw_renames, dict):
+        raise RatchetError("file_size.renames 必须是 TOML table")
+    renames = {str(key): str(value) for key, value in raw_renames.items()}
+    return default, limits, renames
 
 
 def ratchet_violations(
@@ -54,15 +65,15 @@ def ratchet_violations(
     current: Mapping[str, Any],
 ) -> list[str]:
     """Return human-readable limit increases with no override mechanism."""
-    previous_default, previous_limits = _file_budget(previous)
-    current_default, current_limits = _file_budget(current)
+    previous_default, previous_limits, _ = _file_budget(previous)
+    current_default, current_limits, renames = _file_budget(current)
     violations: list[str] = []
     if current_default > previous_default:
         violations.append(
             "file_size.max_unlisted_lines 从 "
             f"{previous_default} 提高到 {current_default}")
     for path, limit in current_limits.items():
-        old_limit = previous_limits.get(path)
+        old_limit = previous_limits.get(renames.get(path, path))
         if old_limit is not None and limit > old_limit:
             violations.append(
                 f"{path} 上限从 {old_limit} 提高到 {limit}")

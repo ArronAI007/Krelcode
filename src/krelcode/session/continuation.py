@@ -30,7 +30,7 @@ from krelcode.contracts.plan import PlanNodeStatus
 from krelcode.contracts.plan_control import PlanControl
 from ..core.messages import Message, SteeringInput
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
-from ..agent.turn.steering_runtime import project_recovery_directives
+from ..agent.turn.entry.steering_runtime import project_recovery_directives
 from .restore import refresh_skill_system_prompt, restore_session
 from .state_checkpoint import LocalStateCheckpointStore
 

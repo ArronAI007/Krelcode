@@ -12,11 +12,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast, Optional, Sequence
 
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..agent.context.context_checkpoint_ports import CheckpointLoopPort
-from ..agent.turn.planning import PlanControlPolicy
-from ..agent.turn.runtime import AgentRuntime
-from ..agent.turn.query import QuerySession
+from ..agent.turn.assemble.planning import PlanControlPolicy
+from ..agent.turn.entry.runtime import AgentRuntime
+from ..agent.turn.entry.query import QuerySession
 from ..contracts.application import ApplicationRequest
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime_task import PermissionMode

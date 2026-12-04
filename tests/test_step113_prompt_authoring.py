@@ -11,7 +11,7 @@ import pytest
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextRequest
 from krelcode.agent.prompt.fragments import LAYER_L3_PROJECT_RULES, LAYER_L6_CATALOG, STABILITY_SESSION, STABILITY_TURN, TRUST_MANAGED, PromptFragmentRegistry, base_fragments
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_authoring import PROMPT_AUTHORING_FRAGMENT_ID, PromptAuthoringContract, PromptAuthoringItem, PromptAuthoringRequest, PromptAuthoringTool, PromptAuthoringValidationCase, PromptAuthoringValidator, prompt_authoring_fragment
 from krelcode.agent.prompts import prompt_authoring_enabled_from_config
 from krelcode.agent.prompt.prompt_conflicts import PromptConflictAnalyzer

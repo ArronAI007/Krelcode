@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Iterable, Mapping
 
-from ...agent.turn.loop import AgentLoop
+from ...agent.turn.entry.loop import AgentLoop
 from ...agent.context.context_policy import ContextBudgetPolicy
 from ...agent.context.rehydration import CompactionRehydrationPolicy
 from krelcode.contracts.runtime_release import (

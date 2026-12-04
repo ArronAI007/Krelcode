@@ -3,8 +3,8 @@
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, MODE_GENERAL, infer_turn_intent
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, MODE_GENERAL, infer_turn_intent
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompts import build_system_prompt
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider

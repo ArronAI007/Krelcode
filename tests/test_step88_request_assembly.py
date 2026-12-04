@@ -11,10 +11,10 @@ import pytest
 from fakes import FakeTransport, sse
 from krelcode.agent.context.compression import ContextManager
 from krelcode.agent.context.context_usage import build_context_usage_snapshot
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.tokens import estimate_history_tokens, estimate_text_tokens
-from krelcode.agent.turn.workflows import select_task_workflow
+from krelcode.agent.turn.assemble.workflows import select_task_workflow
 from krelcode.core.context_usage import CacheSegmentSnapshot
 from krelcode.core.context_events import ContextAssembled, ContextCompressed
 from krelcode.core.messages import Message

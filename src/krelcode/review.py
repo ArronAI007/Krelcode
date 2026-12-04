@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .agent.prompt.cyber_risk import prepend_cyber_risk_prompt
-from .agent.turn.loop import AgentLoop
+from .agent.turn.entry.loop import AgentLoop
 from .agent.prompt.prompt_surface import (
     PromptSurfaceDescriptor,
     PromptSurfaceKind,

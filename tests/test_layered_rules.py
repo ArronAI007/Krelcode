@@ -10,7 +10,7 @@ from krelcode.agent.context import ContextOptions, build_workspace_context_bundl
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextRequest, DirectoryRulesContextSource
 from krelcode.agent.prompt.fragments import STABILITY_SESSION, PromptFragmentRegistry, agent_definition_fragment, base_fragment
-from krelcode.agent.turn.intent import TurnIntent
+from krelcode.agent.turn.assemble.intent import TurnIntent
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.rules import (
     RuleLimits,
@@ -19,7 +19,7 @@ from krelcode.agent.rules import (
     extract_rule_targets,
     load_rules,
 )
-from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
+from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
 from krelcode.core.messages import Message, ToolCall
 from krelcode.session.commands.builtin import builtin_command_registry
 from krelcode.session.commands.context import CommandContext

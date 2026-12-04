@@ -11,11 +11,11 @@ import pytest
 
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.prompt.fragments import LAYER_L12_REMINDER, STABILITY_TURN, TRUST_MANAGED, base_fragment, PromptFragmentRegistry
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.turn.reminders import COMMAND_TOOL_SCOPE_REMINDER_ID, ReminderCatalog, ReminderContext, ReminderSpec, TRIGGER_ALWAYS, TRIGGER_TASK_TYPE
-from krelcode.agent.turn.runtime_state_models import AgentRuntimeState
+from krelcode.agent.turn.assemble.reminders import COMMAND_TOOL_SCOPE_REMINDER_ID, ReminderCatalog, ReminderContext, ReminderSpec, TRIGGER_ALWAYS, TRIGGER_TASK_TYPE
+from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

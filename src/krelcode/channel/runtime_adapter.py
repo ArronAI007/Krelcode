@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Awaitable, Callable, Optional, Sequence
 
-from ..agent.turn.query_session import QuerySession
-from ..agent.turn.runtime import AgentRuntime
+from ..agent.turn.entry.query_session import QuerySession
+from ..agent.turn.entry.runtime import AgentRuntime
 from ..contracts.channel import (
     ChannelBinding,
     ChannelControlAction,

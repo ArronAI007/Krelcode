@@ -25,6 +25,19 @@ DYNAMIC_IMPORT_CALLS = frozenset({
 })
 
 
+TURN_ROOT = ROOT / "agent" / "turn"
+_TURN_PHASE_DIRS = ("assemble", "model", "tool", "replay", "entry")
+
+
+def _turn_module_path(filename: str) -> Path:
+    """Resolve an ``agent/turn`` module by name across the five phase packages."""
+    for phase in _TURN_PHASE_DIRS:
+        candidate = TURN_ROOT / phase / filename
+        if candidate.exists():
+            return candidate
+    return TURN_ROOT / filename
+
+
 def _module_name(path: Path) -> str:
     parts = list(path.relative_to(ROOT.parent).with_suffix("").parts)
     if parts[-1] == "__init__":
@@ -391,7 +404,7 @@ def test_loop_dynamic_access_is_forbidden():
 
 
 def test_runtime_state_groups_do_not_expose_any_typed_fields():
-    path = ROOT / "agent" / "turn" / "runtime_state_models.py"
+    path = ROOT / "agent" / "turn" / "assemble" / "runtime_state_models.py"
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     state_classes = {
         "TurnRuntimeState",
@@ -428,7 +441,7 @@ def test_runtime_state_groups_do_not_expose_any_typed_fields():
 def test_runtime_state_has_no_reflective_fallback_api():
     """Typed properties are the only compatibility surface for loop state."""
     violations: dict[str, list[str]] = {}
-    for path in sorted((ROOT / "agent" / "turn").glob("runtime_state*.py")):
+    for path in sorted((ROOT / "agent" / "turn" / "assemble").glob("runtime_state*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         bad: list[str] = []
         for node in ast.walk(tree):
@@ -875,13 +888,13 @@ def test_agent_turn_runtime_has_explicit_executor_boundaries():
         "model_turn.py": "ModelTurnExecutor",
     }
     for filename, class_name in expected.items():
-        path = ROOT / "agent" / "turn" / filename
+        path = _turn_module_path(filename)
         assert path.exists(), filename
         _class_node(path, class_name)
 
 
 def test_tool_batch_executor_delegates_to_execution_runtime():
-    path = ROOT / "agent" / "turn" / "tool_turn.py"
+    path = ROOT / "agent" / "turn" / "tool" / "tool_turn.py"
     source = path.read_text(encoding="utf-8")
 
     assert "ToolRegistry" not in source
@@ -914,7 +927,7 @@ def test_agent_package_does_not_import_production_runtime_package():
 
 
 def test_harness_runtime_facade_uses_task_and_turn_ports():
-    path = ROOT / "agent" / "turn" / "runtime.py"
+    path = ROOT / "agent" / "turn" / "entry" / "runtime.py"
     source = path.read_text(encoding="utf-8")
 
     assert "HarnessTurnControlPort" in source
@@ -932,11 +945,11 @@ def test_harness_runtime_facade_uses_task_and_turn_ports():
 
 
 def test_query_engine_submits_runtime_tasks_instead_of_scheduling_loop():
-    path = ROOT / "agent" / "turn" / "query.py"
+    path = ROOT / "agent" / "turn" / "entry" / "query.py"
     source = path.read_text(encoding="utf-8")
     # The in-process fallback runtime (which implements the executor port) was
     # split into its own module, so the port boundary spans both files.
-    inline = (ROOT / "agent" / "turn" / "inline_runtime.py").read_text(
+    inline = (ROOT / "agent" / "turn" / "entry" / "inline_runtime.py").read_text(
         encoding="utf-8")
 
     assert "RuntimeTaskRuntimePort" in source
@@ -1010,7 +1023,7 @@ def test_restore_rewind_use_continuation_adapter():
 
 
 def test_agent_loop_is_a_thin_turn_orchestration_facade():
-    path = ROOT / "agent" / "turn" / "loop.py"
+    path = ROOT / "agent" / "turn" / "entry" / "loop.py"
     source = path.read_text(encoding="utf-8")
     assert len(source.splitlines()) < 1_000
     # Concrete context/model/tool mechanics must not drift back into the loop.
@@ -1040,7 +1053,7 @@ def test_runtime_executors_do_not_import_outer_layers():
     forbidden = ("krelcode.ui", "krelcode.session", "krelcode.entrypoints")
     violations = {}
     for filename in ("dependencies.py", "context_turn.py", "tool_turn.py", "model_turn.py"):
-        path = ROOT / "agent" / "turn" / filename
+        path = _turn_module_path(filename)
         imports = imported_modules(path)
         bad = sorted(
             name for name in imports
@@ -1055,9 +1068,9 @@ def test_agent_domain_compatibility_facades_reexport_public_classes():
     from krelcode.agent.context import ContextOptions
     from krelcode.agent.context.workspace import ContextOptions as ContextOptionsImpl
     from krelcode.agent.prompt.fragments import PromptFragmentRegistry
-    from krelcode.agent.turn.loop import AgentLoop
+    from krelcode.agent.turn.entry.loop import AgentLoop
     from krelcode.agent.prompt.fragments import PromptFragmentRegistry as RegistryImpl
-    from krelcode.agent.turn.loop import AgentLoop as AgentLoopImpl
+    from krelcode.agent.turn.entry.loop import AgentLoop as AgentLoopImpl
 
     assert ContextOptions is ContextOptionsImpl
     assert PromptFragmentRegistry is RegistryImpl

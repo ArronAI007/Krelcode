@@ -23,8 +23,8 @@ from ..contracts.tool import ToolContext
 from ..core.codec import history_from_dicts, history_to_dicts
 if TYPE_CHECKING:
     from ..agent.context.context_checkpoint_models import FileIntegrity
-    from ..agent.turn.runtime_ports import CompactCheckpointResultPort
-    from ..agent.turn.runtime_services import AgentServices
+    from ..agent.turn.assemble.runtime_ports import CompactCheckpointResultPort
+    from ..agent.turn.assemble.runtime_services import AgentServices
 
 
 from ..agent.context.context_checkpoint import (

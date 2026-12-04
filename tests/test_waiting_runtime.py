@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.external_events import LocalExternalEventBroker
+from krelcode.agent.turn.tool.external_events import LocalExternalEventBroker
 from krelcode.contracts.external_event import ExternalEvent
 from krelcode.contracts.waiting import (
     WaitRecord,

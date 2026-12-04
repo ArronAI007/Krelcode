@@ -17,7 +17,7 @@ from ..agent.context.context_assembler import ContextAssembler
 from ..agent.context.context_source import default_context_sources
 from ..agent.prompt.cyber_risk import cyber_risk_fragment
 from ..agent.prompt.fragments import PromptFragmentRegistry, base_fragment, sync_rule_fragments
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..agent.rules import RuleLoader
 from ..core.tokens import estimate_text_tokens
 from ..agent.context.working_context import WorkingContextStore

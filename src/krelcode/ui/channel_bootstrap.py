@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from ..agent.turn.loop import AgentLoop
-from ..agent.turn.runtime import AgentRuntime
+from ..agent.turn.entry.loop import AgentLoop
+from ..agent.turn.entry.runtime import AgentRuntime
 from ..channel.bindings import LocalChannelBindingStore
 from ..channel.identity import StaticChannelIdentityResolver
 from ..channel.input import ChannelInputNormalizer

@@ -14,7 +14,7 @@ from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import CATEGORY_MEMORY, ContextLayer, ContextRequest
 from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L1_BASE_AGENT, LAYER_L3_PROJECT_RULES, LAYER_L4_AGENT_STYLE, LAYER_L6_CATALOG, LAYER_L7_MEMORY, LAYER_L8_ENVIRONMENT, LAYER_L10_HISTORY, LAYER_L11_USER_REQUEST, LAYER_L12_REMINDER, PROMPT_LAYERS, STABILITY_STATIC, STABILITY_TURN, TRUST_MANAGED, TRUST_PROJECT, TRUST_UNTRUSTED, PromptFragment, PromptFragmentRegistry, base_fragment
 from krelcode.agent.context.context_usage import build_context_usage_snapshot
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm import (

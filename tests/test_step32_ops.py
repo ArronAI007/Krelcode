@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.bootstrap.composition import build_model_switcher, build_parser
 from krelcode.agent.usage import UsageTracker
 from krelcode.llm.providers.mock import MockProvider

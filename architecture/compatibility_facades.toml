@@ -83,7 +83,7 @@ internal_uses = [
 path = "src/krelcode/agent/tool_pool.py"
 legacy = "krelcode.agent.tool_pool"
 new_imports = [
-  "krelcode.agent.turn.tool_pool",
+  "krelcode.agent.turn.tool.tool_pool",
 ]
 deprecated_in = "0.81.0"
 remove_in = "1.0.0"

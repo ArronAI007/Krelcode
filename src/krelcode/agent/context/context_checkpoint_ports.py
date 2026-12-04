@@ -23,8 +23,8 @@ if TYPE_CHECKING:
         WorkspaceFingerprint,
     )
     from krelcode.agent.context.context_plan import ContextPlanSnapshot
-    from krelcode.agent.turn.runtime_ports import CompactCheckpointResultPort
-    from krelcode.agent.turn.budget import BudgetLedger
+    from krelcode.agent.turn.assemble.runtime_ports import CompactCheckpointResultPort
+    from krelcode.agent.turn.assemble.budget import BudgetLedger
     from krelcode.agent.prompt.prompt_models import PromptPlan
     from krelcode.contracts.application import ApplicationRequest
     from krelcode.contracts.agent import AgentContract

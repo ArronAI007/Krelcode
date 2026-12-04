@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 from .. import __version__
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..core.events import ShellJobFinished
 from ..contracts.plan import PlanDependencyPolicy
 from krelcode.contracts.plan import PlanControlMode

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.application.acceptance import DefaultAcceptanceEvaluator as AppEvaluator
 from krelcode.contracts.acceptance import AcceptanceEvidence, AcceptanceStatus
 from krelcode.contracts.application import (

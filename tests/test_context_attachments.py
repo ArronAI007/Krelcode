@@ -11,8 +11,8 @@ from krelcode.agent.context import ContextSection, WorkspaceContext
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextRequest
 from krelcode.agent.prompt.fragments import LAYER_L6_CATALOG, LAYER_L8_ENVIRONMENT, LAYER_L12_REMINDER, STABILITY_TURN, TRUST_UNTRUSTED, PromptFragmentRegistry, base_fragment, workspace_rule_fragments
-from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider

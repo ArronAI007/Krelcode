@@ -8,7 +8,7 @@ from pathlib import Path
 from krelcode.agent.context import ContextOptions, build_workspace_context_bundle
 from krelcode.agent.context.context_inspection import ContextInspectionService
 from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, PromptFragmentRegistry, apply_prompt_snapshot, base_fragment, workspace_rule_fragments
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.rules import RuleLoader, RuleScope
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

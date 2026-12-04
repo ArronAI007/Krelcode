@@ -9,12 +9,12 @@ from typing import Optional
 
 import pytest
 
-from krelcode.agent.turn.acceptance import acceptance_evidence_from_history
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.plan_verification import apply_plan_completion
-from krelcode.agent.turn.progress import ProgressMonitor
-from krelcode.agent.turn.query import QueryEvent
-from krelcode.agent.turn.verification_chain import apply_verification_policy
+from krelcode.agent.turn.assemble.acceptance import acceptance_evidence_from_history
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.assemble.plan_verification import apply_plan_completion
+from krelcode.agent.turn.replay.progress import ProgressMonitor
+from krelcode.agent.turn.entry.query import QueryEvent
+from krelcode.agent.turn.replay.verification_chain import apply_verification_policy
 from krelcode.application.acceptance import DefaultAcceptanceEvaluator
 from krelcode.contracts.acceptance import (
     AcceptanceResult,

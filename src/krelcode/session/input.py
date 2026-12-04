@@ -16,7 +16,7 @@ from typing import Awaitable, Callable, Optional
 from ..core.messages import ImageRef
 from .attachments import (
     IMAGE_EXTS,
-MAX_IMAGES,
+    MAX_IMAGES,
     expand_at_files,
     load_image_ref,
 )

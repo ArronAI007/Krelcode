@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.query_executor import LoopTurnExecutor
+from krelcode.agent.turn.entry.query_executor import LoopTurnExecutor
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.change_admission import (
     AdmissionDecision,

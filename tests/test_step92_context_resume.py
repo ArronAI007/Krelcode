@@ -12,9 +12,9 @@ from krelcode.agent.context.compact_summary import CompactSummary
 from krelcode.agent.context import ContextOptions
 from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
 from krelcode.agent.prompt.fragments import PromptFragmentRegistry, base_fragment
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.rules import RuleLoader
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message

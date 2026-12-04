@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.runtime import AgentRuntime
-from krelcode.agent.turn.runtime_ports import effective_turn_limits
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.agent.turn.assemble.runtime_ports import effective_turn_limits
 from krelcode.agent.context.context_source import ContextRequest
-from krelcode.agent.turn.query import QueryEngine
+from krelcode.agent.turn.entry.query import QueryEngine
 from krelcode.contracts.application import (
     ApplicationRequestFactory,
     TaskBudget,

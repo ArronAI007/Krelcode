@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.side_effect_runtime import _external_object_fields
+from krelcode.agent.turn.tool.side_effect_runtime import _external_object_fields
 from krelcode.channel.agui_recovery import build_recovery_snapshot
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.external_state import (

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.events import (
     EventBus, HookTriggered, PermissionDenied, RunFinished, RunStarted,
     ToolCallCompleted, ToolCallStarted,

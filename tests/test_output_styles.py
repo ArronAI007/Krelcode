@@ -20,7 +20,7 @@ from krelcode.session.commands.handlers.configuration_ops import handle_output_s
 from krelcode.session.commands.types import CommandRequest
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 
 
 def write_style(path: Path, name: str, body: str, description: str = "") -> None:

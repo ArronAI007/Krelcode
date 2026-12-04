@@ -1,11 +1,11 @@
-"""Compatibility facade for :mod:`krelcode.agent.turn.tool_pool`."""
+"""Compatibility facade for :mod:`krelcode.agent.turn.tool.tool_pool`."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from .turn import tool_pool as _impl
-from .turn.tool_pool import *  # noqa: F401,F403
+from .turn.tool import tool_pool as _impl
+from .turn.tool.tool_pool import *
 
 
 def __getattr__(name: str) -> Any:

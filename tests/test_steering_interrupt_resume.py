@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from krelcode.agent.turn.steering_queue import SteeringQueue
-from krelcode.agent.turn.steering_runtime import project_recovery_directives
-from krelcode.agent.turn.query_executor import LoopTurnExecutor
-from krelcode.agent.turn.runtime_adapter import AgentLoopTurnAdapter
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.steering_queue import SteeringQueue
+from krelcode.agent.turn.entry.steering_runtime import project_recovery_directives
+from krelcode.agent.turn.entry.query_executor import LoopTurnExecutor
+from krelcode.agent.turn.entry.runtime_adapter import AgentLoopTurnAdapter
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.directives import DirectiveKind, DirectivePriority
 from krelcode.contracts.directives_derivation import directive_from_text

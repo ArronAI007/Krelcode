@@ -19,7 +19,7 @@ from krelcode.agent.prompts import (
     PROMPT_PROFILES,
     resolve_prompt_profile,
 )
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.bootstrap.composition import build_loop, build_parser
 from krelcode.benchmarks import (
     BEHAVIOR_BENCHMARK_SCHEMA_VERSION,

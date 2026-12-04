@@ -36,9 +36,9 @@ from krelcode.agent.prompt.prompt_release_pipeline import (
     PromptReleaseProposalStore,
 )
 from krelcode.agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.governance.change_pipeline import DefaultAdmissionGate
-from krelcode.agent.turn.runtime_services import (
+from krelcode.agent.turn.assemble.runtime_services import (
     BrowserRuntimeServicePort,
     MCPServicePort,
     OutputStyleServicePort,
@@ -78,7 +78,7 @@ from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.models import build_subagent_system_prompt
 from krelcode.tools.registry import ToolRegistry
 from krelcode.tools.builtin.external_event import ExternalEventWaitTool
-from krelcode.agent.turn.external_events import LocalExternalEventBroker
+from krelcode.agent.turn.tool.external_events import LocalExternalEventBroker
 from krelcode.storage.external_event_inbox import LocalExternalEventInbox
 from krelcode.ui.status_line import StatusLineOptions, StatusLineRenderer
 

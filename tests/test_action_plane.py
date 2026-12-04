@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.contracts.tool import ToolExecutionRuntime, ToolResult
 from krelcode.contracts.tool_execution import (
     ActionPatchOperation,

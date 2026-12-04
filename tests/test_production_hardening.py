@@ -7,8 +7,8 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.loop_state import AgentLoopTerminated
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
 from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider

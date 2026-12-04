@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.planning import PlanControlPolicy
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.assemble.planning import PlanControlPolicy
 from krelcode.contracts.application import (
     ApplicationRequestFactory,
     RiskLevel,

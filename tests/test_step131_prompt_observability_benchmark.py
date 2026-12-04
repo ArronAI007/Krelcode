@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_surface import PromptSurfaceDescriptor, PromptSurfaceKind, PromptSurfaceRegistry, prompt_content_hash
 from krelcode.agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
 from krelcode.benchmarks import (

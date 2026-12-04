@@ -22,10 +22,10 @@ from krelcode.contracts.waiting import (
     WakeEvent,
 )
 from krelcode.contracts.workspace_lifecycle import WorkspaceContinuation
-from krelcode.agent.turn.wait_executor import WaitRecordExecutor
-from krelcode.agent.turn.wait_resume import WaitResumeVerifier
-from krelcode.agent.turn.waiting_policy import decide_wait_execution
-from krelcode.agent.turn.wait_projection import record_wait_record
+from krelcode.agent.turn.tool.wait_executor import WaitRecordExecutor
+from krelcode.agent.turn.tool.wait_resume import WaitResumeVerifier
+from krelcode.agent.turn.tool.waiting_policy import decide_wait_execution
+from krelcode.agent.turn.tool.wait_projection import record_wait_record
 from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
 from krelcode.storage.wait_store import LocalWaitRecordStore
 from krelcode.storage.wake_store import LocalWakeInbox

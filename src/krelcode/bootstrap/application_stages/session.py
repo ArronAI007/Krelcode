@@ -11,7 +11,7 @@ from ...observability.cost_governance import LocalCostLedger
 from ...session.autocommit import AutoCommitter
 from ...session.checkpoint import CheckpointManager
 from ...session.commands.ports import ModelSwitchPort
-from ...agent.turn.runtime_services import TelemetryServicePort
+from ...agent.turn.assemble.runtime_services import TelemetryServicePort
 from ...telemetry import TelemetryRuntime, build_telemetry_runtime
 from ..composition import build_model_switcher
 from .context import ApplicationBuildContext

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Awaitable, cast, Callable, List, Optional, TextIO
 
-from ..agent.turn.runtime import AgentRuntime
+from ..agent.turn.entry.runtime import AgentRuntime
 from ..agent.usage import UsageTracker
 from ..core.events import PermissionDenied, ToolCallCompleted
 from krelcode.core.events import AgentEvent

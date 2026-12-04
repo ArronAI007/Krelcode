@@ -15,7 +15,7 @@ from typing import (
 )
 
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
-from ..agent.turn.steering_runtime import project_recovery_directives
+from ..agent.turn.entry.steering_runtime import project_recovery_directives
 from ..contracts.application import TaskBudget
 from ..contracts.directives import DirectiveStatus, TaskDirective
 from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode

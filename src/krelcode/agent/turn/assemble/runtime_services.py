@@ -1,0 +1,597 @@
+"""Typed service container owned by one long-lived ``AgentLoop``.
+
+Runtime *state* changes with every turn (history, prompt plans, queue handles).
+Runtime *services* are stable resources with a lifecycle longer than a turn
+(provider, tools, stores, registries, MCP and session services).  Keeping the
+two together behind a dynamic dictionary made dependencies impossible to
+discover with the type checker.
+
+This module introduces the explicit service boundary used by new code.  Legacy
+``loop.<service>`` attributes are routed here by :class:`RuntimeStateHost` while
+the remaining call sites migrate incrementally.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+)
+
+from .runtime_ports import (
+    CompactCheckpointStorePort,
+    ContextAssemblerPort,
+    PromptAssemblerPort,
+    ReminderCatalogPort,
+    ToolMicrocompactorPort,
+    WorkingContextPort,
+)
+
+if TYPE_CHECKING:
+    from krelcode.agent.context.compression import ContextManager
+    from krelcode.agent.context.context_checkpoint import (
+        ContextCheckpointCoordinator,
+        ContextCheckpointStore,
+    )
+    from krelcode.agent.prompt.fragments import PromptFragmentRegistry
+    from krelcode.agent.prompt.prompt_surface import PromptSurfaceRegistry
+    from krelcode.agent.rules import RuleLoader
+    from krelcode.core.events import EventBus
+    from krelcode.core.hooks import HookPort
+    from krelcode.core.interactions import UserInputPort
+    from krelcode.core.redact import SecretRedactor
+    from krelcode.contracts.service_ports import EnterprisePolicyPort, PrincipalPort
+    from krelcode.contracts.knowledge_index import KnowledgeServicePort
+    from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult
+    from krelcode.contracts.artifact import ArtifactStorePort
+    from krelcode.core.messages import ImageRef
+    from krelcode.contracts.workspace import WorkspaceStorePort
+    from krelcode.contracts.governance import ControlPlanePort
+    from krelcode.contracts.tool_execution import ExecutionRuntimePort
+    from krelcode.llm.base import LLMProvider
+    from krelcode.safety.policy import ApprovalPolicy
+    from krelcode.tools.registry import ToolRegistry
+    from krelcode.agent.context.context_assembler import ContextAssembler
+    from krelcode.agent.context.tool_microcompact import ToolMicrocompactor
+    from krelcode.agent.context.working_context import WorkingContextStore
+    from krelcode.agent.prompt.prompt_assembler import PromptAssembler
+    from krelcode.agent.turn.assemble.reminders import ReminderCatalog
+
+
+
+class MemoryEntryServicePort(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def text(self) -> str: ...
+
+
+class MemoryServicePort(Protocol):
+    """Methods consumed from the session-scoped memory service.
+
+    ``memory`` is intentionally described structurally because ``agent`` must
+    not import the concrete ``session`` implementation.
+    """
+
+    redactor: Optional["SecretRedactor"]
+
+    def bind_session(self, session_id: str) -> None: ...
+
+    def copy_session(self, source: str, target: str) -> bool: ...
+
+    def search(
+        self,
+        query: str,
+        *,
+        limit: int = 8,
+    ) -> Sequence[MemoryEntryServicePort]: ...
+
+
+class MediaMemoryServicePort(Protocol):
+    """Artifact-backed media ingestion used at turn/tool boundaries."""
+
+    def ingest_image_refs(
+        self,
+        images: Sequence["ImageRef"],
+        *,
+        related_text: str = "",
+        task_id: str = "",
+        turn_id: str = "",
+        session_id: str = "",
+        project_id: str = "",
+        tenant_id: str = "",
+        principal_id: str = "",
+    ) -> tuple[object, ...]: ...
+
+    def ingest_tool_result(
+        self,
+        result: "ToolResult",
+        *,
+        tool_name: str = "",
+        task_id: str = "",
+        turn_id: str = "",
+        tool_call_id: str = "",
+        session_id: str = "",
+        project_id: str = "",
+        tenant_id: str = "",
+        principal_id: str = "",
+    ) -> tuple[object, ...]: ...
+
+
+class SessionRecorderPort(Protocol):
+    @property
+    def path(self) -> Path: ...
+
+    @property
+    def metadata(self) -> dict[str, object]: ...
+
+    def detach(self) -> None: ...
+
+    def flush_history(self, *, turn_id: str = "") -> None: ...
+
+    def update_metadata(self, **metadata: Any) -> None: ...
+
+    def record_rewind(
+        self,
+        *,
+        target_index: int,
+        target_turn_id: str,
+        removed_turns: int,
+        restored: int = 0,
+        deleted: int = 0,
+    ) -> None: ...
+
+
+class SkillServicePort(Protocol):
+    def prompt_index(self) -> str: ...
+
+    def apply_to_prompt(self, prompt: str) -> str: ...
+
+
+class PluginServicePort(Protocol):
+    @property
+    def mcp_servers(self) -> Mapping[str, object]: ...
+
+    def status_lines(self) -> list[str]: ...
+
+    def reload(self) -> object | Awaitable[object]: ...
+
+
+class AgentDefinitionViewPort(Protocol):
+    """Read-only identity exposed by one subagent definition."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def description(self) -> str: ...
+
+    @property
+    def system_prompt(self) -> str: ...
+
+    @property
+    def allowed_tools(self) -> Sequence[str]: ...
+
+    @property
+    def source(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def permission_mode(self) -> str: ...
+
+    @property
+    def mcp_servers(self) -> Optional[Sequence[str]]: ...
+
+    @property
+    def inherit_project_rules(self) -> bool: ...
+
+
+class AgentDefinitionServicePort(Protocol):
+    """Read-only subagent definition registry."""
+
+    def list(self) -> Sequence[AgentDefinitionViewPort]: ...
+
+
+class MCPServicePort(Protocol):
+    def status(self) -> list[object]: ...
+
+    async def close_all(self) -> None: ...
+
+
+class CommandServicePort(Protocol):
+    def names(self) -> tuple[str, ...]: ...
+
+
+class LspServicePort(Protocol):
+    def status_lines(self) -> Sequence[str]: ...
+
+    async def close(self) -> None: ...
+
+
+class WebOptionsServicePort(Protocol):
+    enabled: bool
+    timeout: float
+    max_bytes: int
+    allow_private: bool
+    allowed_ports: Collection[int]
+    search_enabled: bool
+    search_provider: str
+    search_api_key_env: str
+
+
+class WebRuntimeServicePort(Protocol):
+    options: WebOptionsServicePort
+
+
+class BrowserOptionsServicePort(Protocol):
+    enabled: bool
+    max_sessions: int
+
+
+class BrowserRuntimeServicePort(Protocol):
+    options: BrowserOptionsServicePort
+
+    @property
+    def backend_name(self) -> str: ...
+
+    @property
+    def capabilities(self) -> Collection[str]: ...
+
+    @property
+    def session_ids(self) -> tuple[str, ...]: ...
+
+
+class OutputStyleEntryServicePort(Protocol):
+    name: str
+    content: str
+    description: str
+    scope: str
+    path: Optional[Path]
+    source: str
+    keep_coding_instructions: bool
+
+
+class OutputStyleServicePort(Protocol):
+    @property
+    def styles(self) -> Sequence[OutputStyleEntryServicePort]: ...
+
+    def get(self, name: str) -> Optional[OutputStyleEntryServicePort]: ...
+
+    def reload(self) -> object: ...
+
+    def select(self, name: str) -> Optional[OutputStyleEntryServicePort]: ...
+
+    def apply_to_registry(self, registry: object) -> None: ...
+
+    def status_lines(self) -> Sequence[str]: ...
+
+
+class RuntimeServiceBinderPort(Protocol):
+    @property
+    def redactor(self) -> "SecretRedactor": ...
+
+    def add_secret(self, secret: Optional[str]) -> None: ...
+
+    def add_secrets(self, secrets: Sequence[str]) -> None: ...
+
+
+class ExtensionRegistryServicePort(Protocol):
+    def status_lines(
+        self,
+        *,
+        kind: Optional[str] = None,
+        source: str = "",
+    ) -> Sequence[str]: ...
+
+
+class TelemetryPreferencesServicePort(Protocol):
+    mode: str
+    endpoint: str
+
+
+class TelemetryConfigServicePort(Protocol):
+    mode: str
+
+
+class TelemetryServicePort(Protocol):
+    config: TelemetryConfigServicePort
+
+    def set_identity(self, provider: str, model: str) -> None: ...
+
+    def status(self) -> Mapping[str, object]: ...
+
+    def enable(
+        self,
+        mode: str = "local",
+        *,
+        endpoint: str = "",
+        sample_rate: Optional[float] = None,
+    ) -> TelemetryPreferencesServicePort: ...
+
+    def disable(self) -> TelemetryPreferencesServicePort: ...
+
+    def summary(self) -> Mapping[str, object]: ...
+
+    def export(self, destination: Path) -> Path: ...
+
+    def clear(self) -> bool: ...
+
+    async def flush(self, *, max_batches: int = 20) -> int: ...
+
+
+ExtensionRefresh = Callable[[], object | Awaitable[object]]
+
+
+@dataclass(slots=True)
+class CoreRuntimeServices:
+    """Provider, tools and turn-independent safety primitives."""
+
+    llm: "LLMProvider"
+    registry: "ToolRegistry"
+    control_plane: Optional["ControlPlanePort"]
+    execution_runtime: "ExecutionRuntimePort"
+    tool_context: "ToolContext"
+    bus: "EventBus"
+    policy: Optional["ApprovalPolicy"] = None
+    redactor: Optional["SecretRedactor"] = None
+    hook_port: Optional["HookPort"] = None
+    user_input_port: Optional["UserInputPort"] = None
+    runtime_snapshot_provider: Optional[
+        Callable[["RuntimeSnapshot"], "RuntimeSnapshot"]
+    ] = None
+    artifact_store: Optional["ArtifactStorePort"] = None
+    workspace_store: Optional["WorkspaceStorePort"] = None
+
+
+@dataclass(slots=True)
+class ContextRuntimeServices:
+    """Stable context assembly, persistence and rule-loading services."""
+
+    manager: Optional["ContextManager"]
+    assembler: ContextAssemblerPort
+    working_context: WorkingContextPort
+    tool_microcompactor: ToolMicrocompactorPort
+    reminder_catalog: ReminderCatalogPort
+    compact_checkpoint: Optional[CompactCheckpointStorePort] = None
+    checkpoint: Optional["ContextCheckpointStore"] = None
+    checkpoint_coordinator: Optional["ContextCheckpointCoordinator"] = None
+    rule_loader: Optional["RuleLoader"] = None
+    directory_rule_source: object | None = None
+    knowledge: Optional["KnowledgeServicePort"] = None
+
+
+@dataclass(slots=True)
+class PromptRuntimeServices:
+    """Prompt assembly and discovery services."""
+
+    assembler: PromptAssemblerPort
+    surface_registry: "PromptSurfaceRegistry"
+    registry: Optional["PromptFragmentRegistry"] = None
+
+
+@dataclass(slots=True)
+class ExtensionRuntimeServices:
+    """Installed extension and platform adapters with long-lived state."""
+
+    skills: Optional[SkillServicePort] = None
+    plugins: Optional[PluginServicePort] = None
+    commands: Optional[CommandServicePort] = None
+    agents: Optional[AgentDefinitionServicePort] = None
+    mcp: Optional[MCPServicePort] = None
+    custom_commands: object | None = None
+    output_styles: Optional[OutputStyleServicePort] = None
+    lsp: Optional[LspServicePort] = None
+    web: Optional[WebRuntimeServicePort] = None
+    browser: Optional[BrowserRuntimeServicePort] = None
+    auto_memory: object | None = None
+    telemetry: Optional[TelemetryServicePort] = None
+    auditor: object | None = None
+    extension_registry: Optional[ExtensionRegistryServicePort] = None
+    base_skill_paths: tuple[str, ...] = ()
+    extension_refresh: Optional[ExtensionRefresh] = None
+    plugin_reload: Optional[ExtensionRefresh] = None
+    custom_commands_reload: Optional[ExtensionRefresh] = None
+    notebook_options: object | None = None
+    migration_options: object | None = None
+    status_line_renderer: object | None = None
+    prompt_release_pipeline: object | None = None
+    prompt_release_approval_service: object | None = None
+    runtime_service_binder: object | None = None
+    runtime_services: object | None = None
+
+
+@dataclass(slots=True)
+class SessionRuntimeServices:
+    """Session persistence and authorization services."""
+
+    memory: Optional[MemoryServicePort] = None
+    media_memory: Optional[MediaMemoryServicePort] = None
+    recorder: Optional[SessionRecorderPort] = None
+    principal: Optional["PrincipalPort"] = None
+    enterprise_policy: Optional["EnterprisePolicyPort"] = None
+
+
+@dataclass(slots=True)
+class AgentServices:
+    """Typed, concern-grouped services shared by one agent lifecycle."""
+
+    core: CoreRuntimeServices
+    context: ContextRuntimeServices
+    prompt: PromptRuntimeServices
+    extensions: ExtensionRuntimeServices
+    session: SessionRuntimeServices
+
+
+__all__ = [
+    "build_agent_services",
+    "AgentDefinitionServicePort",
+    "AgentDefinitionViewPort",
+    "AgentServices",
+    "BrowserOptionsServicePort",
+    "BrowserRuntimeServicePort",
+    "CommandServicePort",
+    "ContextRuntimeServices",
+    "CoreRuntimeServices",
+    "ExtensionRefresh",
+    "ExtensionRegistryServicePort",
+    "ExtensionRuntimeServices",
+    "LspServicePort",
+    "MCPServicePort",
+    "MemoryEntryServicePort",
+    "MemoryServicePort",
+    "MediaMemoryServicePort",
+    "PluginServicePort",
+    "RuntimeServiceBinderPort",
+    "OutputStyleEntryServicePort",
+    "OutputStyleServicePort",
+    "PromptRuntimeServices",
+    "SessionRecorderPort",
+    "SessionRuntimeServices",
+    "SkillServicePort",
+    "TelemetryConfigServicePort",
+    "TelemetryPreferencesServicePort",
+    "TelemetryServicePort",
+    "WebOptionsServicePort",
+    "WebRuntimeServicePort",
+]
+
+
+def build_agent_services(
+    *,
+    llm: "LLMProvider",
+    registry: "ToolRegistry",
+    tool_context: "ToolContext",
+    policy: Optional["ApprovalPolicy"],
+    bus: Optional["EventBus"],
+    redactor: Optional["SecretRedactor"],
+    hook_port: Optional["HookPort"],
+    user_input_port: Optional["UserInputPort"],
+    system_prompt: str,
+    context_manager: Optional["ContextManager"],
+    context_assembler: Optional["ContextAssembler"],
+    prompt_assembler: Optional["PromptAssembler"],
+    working_context_store: Optional["WorkingContextStore"],
+    tool_microcompactor: Optional["ToolMicrocompactor"],
+    compact_checkpoint_store: Optional[CompactCheckpointStorePort],
+    reminder_catalog: Optional["ReminderCatalog"],
+    registry_provider: Callable[[], Optional["PromptFragmentRegistry"]],
+    execution_runtime: Optional["ExecutionRuntimePort"] = None,
+    control_plane: Optional["ControlPlanePort"] = None,
+    knowledge: Optional["KnowledgeServicePort"] = None,
+    artifact_store: Optional["ArtifactStorePort"] = None,
+) -> AgentServices:
+    """Build the stable service graph shared by all turn executors."""
+    # Import concrete agent-layer implementations lazily to keep this helper out
+    # of import cycles while retaining the same construction semantics as before.
+    from krelcode.agent.context.context_assembler import ContextAssembler
+    from krelcode.agent.context.context_source import (
+        RetrievedMemoryContextSource,
+        default_context_sources,
+    )
+    from krelcode.agent.context.tool_microcompact import ToolMicrocompactor
+    from krelcode.agent.context.working_context import WorkingContextStore
+    from krelcode.agent.context.working_context_source import WorkingContextSource
+    from krelcode.agent.prompt.prompt_assembler import PromptAssembler
+    from krelcode.agent.prompt.prompt_surface import (
+        PromptSurfaceRegistry,
+        main_prompt_surface,
+    )
+    from krelcode.agent.turn.assemble.reminders import default_reminder_catalog
+    from krelcode.core.events import EventBus
+    from krelcode.tools.runtime.execution import resolver_from_registry
+    from krelcode.tools.runtime.router import ExecutionRuntimeRouter
+
+    working_context = working_context_store or WorkingContextStore(
+        tool_context.workspace_root,
+        redactor=redactor.redact if redactor is not None else None,
+    )
+    if working_context.redactor is None and redactor is not None:
+        working_context.redactor = redactor.redact
+    if tool_microcompactor is not None and context_manager is not None:
+        context_manager.microcompactor = tool_microcompactor
+    if context_manager is not None:
+        if context_manager.working_context_provider is None:
+            context_manager.working_context_provider = (
+                lambda: working_context.snapshot())
+        if redactor is not None:
+            context_manager.redactor = redactor
+    microcompactor = (
+        tool_microcompactor
+        or (context_manager.microcompactor if context_manager is not None else None)
+        or ToolMicrocompactor()
+    )
+    if context_assembler is None:
+        effective_context_assembler = ContextAssembler(
+            default_context_sources(
+                working_context_store=working_context,
+                knowledge_retriever=knowledge,
+            ))
+    else:
+        effective_context_assembler = context_assembler
+        if (
+            working_context_store is not None
+            and "working_context" not in effective_context_assembler.source_names
+        ):
+            effective_context_assembler.register(
+                WorkingContextSource(working_context))
+        if "memory_retrieval" not in effective_context_assembler.source_names:
+            effective_context_assembler.register(RetrievedMemoryContextSource())
+        if knowledge is not None and "knowledge" not in effective_context_assembler.source_names:
+            from krelcode.agent.context.knowledge_context_source import KnowledgeContextSource
+            effective_context_assembler.register(KnowledgeContextSource(knowledge))
+    effective_prompt_assembler = prompt_assembler or PromptAssembler(
+        effective_context_assembler,
+        registry_provider=registry_provider,
+    )
+    surface_registry: PromptSurfaceRegistry = PromptSurfaceRegistry({
+        "main": (main_prompt_surface(system_prompt),),
+    })
+    resolved_execution_runtime = (
+        execution_runtime
+        or ExecutionRuntimeRouter(resolver_from_registry(registry))
+    )
+    return AgentServices(
+        core=CoreRuntimeServices(
+            llm=llm,
+            registry=registry,
+            control_plane=control_plane,
+            execution_runtime=resolved_execution_runtime,
+            tool_context=tool_context,
+            bus=bus or EventBus(),
+            policy=policy,
+            redactor=redactor,
+            hook_port=hook_port,
+            user_input_port=user_input_port,
+            artifact_store=artifact_store,
+        ),
+        context=ContextRuntimeServices(
+            manager=context_manager,
+            assembler=effective_context_assembler,
+            working_context=working_context,
+            tool_microcompactor=microcompactor,
+            reminder_catalog=reminder_catalog or default_reminder_catalog(),
+            compact_checkpoint=compact_checkpoint_store,
+            knowledge=knowledge,
+        ),
+        prompt=PromptRuntimeServices(
+            assembler=effective_prompt_assembler,
+            surface_registry=surface_registry,
+        ),
+        extensions=ExtensionRuntimeServices(),
+        session=SessionRuntimeServices(),
+    )
+
+
+__all__ = ["build_agent_services"]

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Callable, Mapping, Optional, Sequence
 
-from ...agent.turn.loop import AgentLoop
-from ...agent.turn.query_executor import LoopTurnExecutor
-from ...agent.turn.runtime_adapter import as_turn_control
+from ...agent.turn.entry.loop import AgentLoop
+from ...agent.turn.entry.query_executor import LoopTurnExecutor
+from ...agent.turn.entry.runtime_adapter import as_turn_control
 from krelcode.contracts.gateway_decision import GatewayDependencyMode
 from krelcode.contracts.gateway_request import MCPGatewayRequest
 from krelcode.contracts.gateway_ports import GatewayAuditPort, MCPCallerAuthenticatorPort, TenantQuotaPort

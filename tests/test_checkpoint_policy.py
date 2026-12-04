@@ -22,8 +22,8 @@ from krelcode.contracts.task_lifecycle import TaskEventCursor
 from krelcode.contracts.side_effects import SideEffectStatus
 from krelcode.contracts.state_pointers import ObjectReference
 from krelcode.contracts.waiting import WaitRecord
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.execution import LocalTaskRuntime

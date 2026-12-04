@@ -234,7 +234,7 @@ def test_context_budget_accounts_for_section_separators(ws, tmp_path):
 
 
 def test_runtime_hook_context_is_injected_without_polluting_history(tmp_path):
-    from krelcode.agent.turn.loop import AgentLoop
+    from krelcode.agent.turn.entry.loop import AgentLoop
     from krelcode.agent.prompts import build_system_prompt
     from krelcode.llm.providers.mock import MockProvider
     from krelcode.safety.policy import AllowAllPolicy

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.intent import MODE_EXPLAIN_FILES, TurnIntent
-from krelcode.agent.turn.tool_pool import TurnToolPool
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.assemble.intent import MODE_EXPLAIN_FILES, TurnIntent
+from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy

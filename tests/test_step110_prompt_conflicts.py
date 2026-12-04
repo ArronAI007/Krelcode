@@ -9,7 +9,7 @@ from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.agent.context.context_source import ContextRequest
 from krelcode.agent.prompt.fragments import LAYER_L0_MANAGED_POLICY, LAYER_L2_USER_GLOBAL, LAYER_L3_PROJECT_RULES, STABILITY_SESSION, TRUST_MANAGED, TRUST_PROJECT, TRUST_USER, PromptFragment, PromptFragmentRegistry, base_fragments
-from krelcode.agent.turn.loop import AgentLoop
+from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler, PromptAssemblyRequest
 from krelcode.agent.prompt.prompt_conflicts import STATUS_AMBIGUOUS, STATUS_RESOLVED, PromptConflictAnalyzer, PromptConflictReport
 from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot

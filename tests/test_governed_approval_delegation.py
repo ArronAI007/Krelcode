@@ -61,8 +61,8 @@ from krelcode.storage.approval_consumptions import (
 )
 from krelcode.storage.delegation_grants import LocalDelegationGrantStore
 from krelcode.storage.wait_store import LocalWaitRecordStore
-from krelcode.agent.turn.wait_projection import record_wait_record
-from krelcode.agent.turn.approval_runtime import (
+from krelcode.agent.turn.tool.wait_projection import record_wait_record
+from krelcode.agent.turn.tool.approval_runtime import (
     reserve_approval_consumption,
     settle_approval_consumption,
 )

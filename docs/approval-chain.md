@@ -21,7 +21,7 @@
   │
   ├─4 签发        grant_approval → ApprovalGrant（digest 绑定）  safety/approval_context
   │
-  ├─5 复验        apply_action_approval → validate_approval_grant  agent/turn/approval_runtime
+  ├─5 复验        apply_action_approval → validate_approval_grant  agent/turn/tool/approval_runtime
   │
   ├─6 消费        reserve → settle（单次，不可重放）             contracts/storage/safety
   │
@@ -48,9 +48,9 @@
 | src/krelcode/storage/approval_consumptions.py | 授权消费持久化（跨进程去重） | `LocalApprovalGrantConsumptionStore` |
 | src/krelcode/safety/approval_consumption.py | 无持久化 store 时的进程内消费登记（仍强制单次） | `InMemoryApprovalGrantConsumptionStore` |
 | src/krelcode/safety/approval_context.py | 组装请求、签发授权、复验授权、核对副作用 | `build_action_approval_request`、`grant_approval`、`validate_approval_grant`、`verify_action_effect` |
-| src/krelcode/agent/turn/tool_governance.py | 把工具调用翻译成治理请求、发安全决策事件 | `_governance_request` |
-| src/krelcode/agent/turn/approval_runtime.py | 执行前复验、消费记账、最终状态 | `apply_action_approval`、`reserve_approval_consumption`、`settle_approval_consumption`、`action_final_status` |
-| src/krelcode/agent/turn/tool_turn.py | 编排上述步骤（判定 → 请求 → 复验 → 消费 → 执行） | `ToolBatchExecutor.execute_one` |
+| src/krelcode/agent/turn/tool/tool_governance.py | 把工具调用翻译成治理请求、发安全决策事件 | `_governance_request` |
+| src/krelcode/agent/turn/tool/approval_runtime.py | 执行前复验、消费记账、最终状态 | `apply_action_approval`、`reserve_approval_consumption`、`settle_approval_consumption`、`action_final_status` |
+| src/krelcode/agent/turn/tool/tool_turn.py | 编排上述步骤（判定 → 请求 → 复验 → 消费 → 执行） | `ToolBatchExecutor.execute_one` |
 | src/krelcode/ui/approval.py | 人机交互：把用户输入变成 approve/deny/always | `ApprovalBroker`、`parse_approval_input` |
 | src/krelcode/safety/security_flow.py | 出站数据守则与 provenance（需要 step-up 升级时） | `RuleBasedOutboundDataGuard`、`evaluate_outbound` |
 
@@ -65,7 +65,7 @@
 | 工具不在 allowlist | deny | `safety/policy.py` |
 | 命中 deny 规则 | deny（优先级最高） | `safety/rules.py` |
 | 命中 ask 规则 / 写操作 / 高风险副作用 | ask | `safety/policy.py` |
-| 权限模式下需要授权但未带授权 | deny（`contract_approval_missing`） | `agent/turn/tool_turn.py` |
+| 权限模式下需要授权但未带授权 | deny（`contract_approval_missing`） | `agent/turn/tool/tool_turn.py` |
 | 授权过期 / 参数或环境 digest 变化 | deny（`approval_stale`）+ 案例转 reapproval | `safety/approval_context.py` |
 | 同一授权第二次消费 | 拒绝（`ApprovalConsumptionConflict`） | `contracts/approval_consumption.py` |
 | 出站数据超出等级 | step-up（要求升级审批） | `safety/security_flow.py` |

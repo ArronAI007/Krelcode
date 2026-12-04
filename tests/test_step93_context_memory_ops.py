@@ -11,8 +11,8 @@ import pytest
 
 from krelcode.agent.context.context_plan import ContextPlanSnapshot
 from krelcode.agent.context.context_source import ContextAssembly, ContextLayer, ContextTokenContribution
-from krelcode.agent.turn.loop import AgentLoop
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.loop import AgentLoop
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.context_usage import ContextUsageSnapshot
 from krelcode.core.context_events import CompactCheckpointCreated, ContextAssembled, ContextDropped, MemoryCandidateObserved, MemoryLoaded, MemoryWritten
 from krelcode.core.messages import Message
@@ -27,7 +27,7 @@ from krelcode.session.stream_json import (
     StreamJsonMetadata,
 )
 from krelcode.session.stream_json_runner import run_stream_json_session
-from krelcode.agent.turn.runtime import AgentRuntime
+from krelcode.agent.turn.entry.runtime import AgentRuntime
 from krelcode.agent.usage import UsageTracker
 from krelcode.core.redact import SecretRedactor
 from krelcode.safety.tool_context import ToolContext

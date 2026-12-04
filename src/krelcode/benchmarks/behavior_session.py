@@ -21,7 +21,7 @@ from ..agent.prompt.fragments import (
     base_fragments,
     sync_rule_fragments,
 )
-from ..agent.turn.loop import AgentLoop
+from ..agent.turn.entry.loop import AgentLoop
 from ..agent.prompts import resolve_prompt_profile
 from ..agent.prompt.prompt_surface_catalog import refresh_prompt_surfaces
 from ..agent.rules import RuleLoader

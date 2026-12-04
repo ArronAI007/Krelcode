@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import (
     LLMStreamDelta,
     RunStarted,

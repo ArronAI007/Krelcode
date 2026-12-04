@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 import pytest
 
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.events import (
     EventBus,
     SubagentFeedUpdated,

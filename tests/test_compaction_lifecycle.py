@@ -17,7 +17,7 @@ from krelcode.agent.context.compaction_lifecycle import (
     evaluate_compaction_quality,
     merge_compaction_summaries,
 )
-from krelcode.agent.turn.query import QueryEvent
+from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core.context_events import CompactionValidated
 from krelcode.core.messages import Message
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
