@@ -189,6 +189,7 @@ governance = [
   "change_admission",
   "cost_governance",
   "cost_quality",
+  "cost_quality_derivation",
   "dependency_policy",
   "governance",
   "rollout",
@@ -224,6 +225,7 @@ protocol = [
   "json",
   "remote_agent",
   "remote_task",
+  "remote_task_derivation",
   "remote_update",
   "remote_wire",
   "semantic_events",
@@ -267,6 +269,7 @@ security = [
 ]
 state = [
   "derived_view",
+  "derived_view_derivation",
   "durable_commit",
   "durable_execution",
   "event_log",
@@ -295,6 +298,7 @@ task = [
   "task_errors",
   "task_ledger",
   "task_lifecycle",
+  "task_lifecycle_derivation",
   "task_notifications",
   "task_observability",
   "task_phase",
@@ -349,16 +353,10 @@ workspace = [
 # 变成第二内核的过程中长出来，逐个迁往 *_derivation.py / *_state_objects.py。
 # tests/test_contracts_domains.py 会拒绝新增条目，也要求迁移完的条目立刻删除。
 functions = [
-  "cost_quality.cost_quality_metrics_from_knowledge_ab",
-  "cost_quality.evaluate_cost_quality_acceptance",
-  "derived_view.evaluate_derived_read",
-  "derived_view.evidence_freshness_envelope",
   "release_components.evaluate_release_compatibility",
   "release_components.release_components_from_manifest",
   "release_lifecycle.evaluate_canary_control",
   "release_lifecycle.transition_release_batch",
-  "remote_task.project_remote_runtime_status",
   "side_effects.advance_side_effect_commit_phase",
   "side_effects.evaluate_side_effect_replay",
-  "task_lifecycle.classify_task_error",
 ]

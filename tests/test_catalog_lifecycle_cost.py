@@ -13,12 +13,8 @@ from krelcode.contracts.cost_governance import (
     CostDimensions,
     CostRollupReport,
 )
-from krelcode.contracts.cost_quality import (
-    CostQualityMetrics,
-    CostQualityPolicy,
-    cost_quality_metrics_from_knowledge_ab,
-    evaluate_cost_quality_acceptance,
-)
+from krelcode.contracts.cost_quality import CostQualityMetrics, CostQualityPolicy
+from krelcode.contracts.cost_quality_derivation import cost_quality_metrics_from_knowledge_ab, evaluate_cost_quality_acceptance
 from krelcode.contracts.state_objects import (
     RebuildCostClass,
     StateObjectKind,

@@ -82,7 +82,17 @@ from krelcode.contracts.workspace_control import (
 from krelcode.contracts.environment_models import MountMode, NetworkMode
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.core.redact import SecretRedactor
-from krelcode.contracts.task_lifecycle import RuntimeStateCommit, TaskContinuation, TaskEventCursor, TaskRecoveryCheck, TaskRecoveryDecision, TaskRecoveryVerifierPort, TaskResultLocation, TaskStatusTransition, classify_task_error
+from krelcode.contracts.task_lifecycle import (
+    RuntimeStateCommit,
+    TaskContinuation,
+    TaskEventCursor,
+    TaskRecoveryCheck,
+    TaskRecoveryDecision,
+    TaskRecoveryVerifierPort,
+    TaskResultLocation,
+    TaskStatusTransition,
+)
+from krelcode.contracts.task_lifecycle_derivation import classify_task_error
 from krelcode.contracts.task_lifecycle import TaskErrorClass, TaskErrorInfo
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord, evaluate_side_effect_replay
 from krelcode.contracts.task_notifications import (

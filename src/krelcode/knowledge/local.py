@@ -20,12 +20,8 @@ from krelcode.contracts.knowledge_state_objects import knowledge_chunk_state_obj
 from krelcode.contracts.attribution import stable_project_id
 from krelcode.contracts.derived_view import DerivedViewWatermark
 from krelcode.contracts.cost_governance import CostDimensions
-from krelcode.contracts.derived_view import (
-    EvidenceAuthorityKind,
-    ReadConsistencyMode,
-    evaluate_derived_read,
-    evidence_freshness_envelope,
-)
+from krelcode.contracts.derived_view import EvidenceAuthorityKind, ReadConsistencyMode
+from krelcode.contracts.derived_view_derivation import evaluate_derived_read, evidence_freshness_envelope
 from krelcode.core.redact import SecretRedactor
 from .adapters import reciprocal_rank_fusion
 from .chunking import MAX_CHUNK_CHARS, chunk_document, chunk_search_text

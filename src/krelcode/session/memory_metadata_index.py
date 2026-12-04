@@ -20,8 +20,8 @@ from ..contracts.derived_view import (
     DerivedViewStatus,
     DerivedViewWatermark,
     ReadConsistencyMode,
-    evaluate_derived_read,
 )
+from krelcode.contracts.derived_view_derivation import evaluate_derived_read
 from ..core.durable_files import atomic_write_text
 from ..storage.derived_view_runtime import LocalDerivedViewRuntimeStore
 from ..storage.sqlite_support import connect_sqlite

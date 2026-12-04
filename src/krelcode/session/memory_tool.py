@@ -6,11 +6,8 @@ from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from ..core.evidence import evidence_record_from_memory, render_evidence_set
 from ..contracts.json import ensure_json_object
-from ..contracts.derived_view import (
-    EvidenceAuthorityKind,
-    ReadConsistencyMode,
-    evidence_freshness_envelope,
-)
+from ..contracts.derived_view import EvidenceAuthorityKind, ReadConsistencyMode
+from krelcode.contracts.derived_view_derivation import evidence_freshness_envelope
 from ..contracts.memory_governance import MemoryAccessGrant
 from .memory import MemoryStore
 from .memory_models import (

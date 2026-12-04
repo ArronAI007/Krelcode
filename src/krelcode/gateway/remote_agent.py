@@ -16,7 +16,15 @@ from ..contracts.delegation import (
     DelegationContract,
     DelegationParentContext,
 )
-from ..contracts.remote_task import RemoteAgentTransportPort, RemoteRuntimeTaskProjection, RemoteTaskEvent, RemoteTaskSnapshot, select_remote_update_mode, project_remote_runtime_status, submit_remote_task
+from ..contracts.remote_task import (
+    RemoteAgentTransportPort,
+    RemoteRuntimeTaskProjection,
+    RemoteTaskEvent,
+    RemoteTaskSnapshot,
+    select_remote_update_mode,
+    submit_remote_task,
+)
+from krelcode.contracts.remote_task_derivation import project_remote_runtime_status
 from krelcode.contracts.remote_update import RemoteTaskUpdateMode
 from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskAdmission, RemoteTaskStatus
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest

@@ -209,7 +209,23 @@ from .recovery import (
     RecoveryStrategy,
     Repairability,
 )
-from .remote_task import RemoteAgentAdmissionPort, RemoteAgentPushPort, RemoteAgentStreamingPort, RemoteAgentTransportPort, RemotePushRegistration, RemoteRuntimeTaskProjection, RemoteTaskError, RemoteTaskEvent, RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot, select_remote_update_mode, remote_task_status, project_remote_runtime_status, submit_remote_task
+from .remote_task import (
+    RemoteAgentAdmissionPort,
+    RemoteAgentPushPort,
+    RemoteAgentStreamingPort,
+    RemoteAgentTransportPort,
+    RemotePushRegistration,
+    RemoteRuntimeTaskProjection,
+    RemoteTaskError,
+    RemoteTaskEvent,
+    RemoteTaskEventPage,
+    RemoteTaskResult,
+    RemoteTaskSnapshot,
+    select_remote_update_mode,
+    remote_task_status,
+    submit_remote_task,
+)
+from krelcode.contracts.remote_task_derivation import project_remote_runtime_status
 from krelcode.contracts.remote_update import RemoteAgentTrustEvidence, RemoteTaskUpdateMode
 from krelcode.contracts.remote_wire import RemoteTaskAdmission, RemoteTaskBackpressureError, RemoteTaskControl, RemoteTaskEventKind, RemoteTaskStatus
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest, RemoteTaskSubmissionReceipt

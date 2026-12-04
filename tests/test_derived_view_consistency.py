@@ -14,8 +14,8 @@ from krelcode.contracts.derived_view import (
     DerivedViewStatus,
     DerivedViewWatermark,
     ReadConsistencyMode,
-    evaluate_derived_read,
 )
+from krelcode.contracts.derived_view_derivation import evaluate_derived_read
 from krelcode.contracts.knowledge_query import KnowledgeQuery
 from krelcode.contracts.tool import ToolContext
 from krelcode.knowledge import LocalKnowledgeBase

@@ -7,7 +7,8 @@ from dataclasses import replace
 
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.gateway_request import AgentGatewayRequest, GatewayContext
-from krelcode.contracts.remote_task import RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot, project_remote_runtime_status
+from krelcode.contracts.remote_task import RemoteTaskEventPage, RemoteTaskResult, RemoteTaskSnapshot
+from krelcode.contracts.remote_task_derivation import project_remote_runtime_status
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor, RemoteTaskBinding, RemoteTaskRequest
 from krelcode.contracts.remote_wire import RemoteTaskControl, RemoteTaskStatus
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus

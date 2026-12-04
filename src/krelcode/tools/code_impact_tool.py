@@ -14,12 +14,8 @@ from urllib.parse import unquote, urlparse
 
 from ..contracts.json import JsonObject, ToolExecutionData, ensure_json_object
 from ..contracts.ontology import OntologyRuleStatus
-from ..contracts.derived_view import (
-    EvidenceAuthorityKind,
-    ReadConsistencyMode,
-    evaluate_derived_read,
-    evidence_freshness_envelope,
-)
+from ..contracts.derived_view import EvidenceAuthorityKind, ReadConsistencyMode
+from krelcode.contracts.derived_view_derivation import evaluate_derived_read, evidence_freshness_envelope
 from krelcode.contracts.state_objects import SemanticEntityType
 from krelcode.contracts.state_semantics import ProjectSemanticEntity
 from ..contracts.tool import ToolContext, ToolResult, ToolTier

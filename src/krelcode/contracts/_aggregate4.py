@@ -162,7 +162,23 @@ from .storage_scope import (
     StorageScopeError,
     require_enterprise_access_scope,
 )
-from .task_lifecycle import EventLogIntegrityResult, RuntimeStateCommit, TaskCancelMode, TaskContinuation, TaskEventCursor, TaskEventCompactionResult, TaskEventJournalPort, TaskEventRetentionPolicy, TaskEventSnapshot, TaskRecoveryCheck, TaskRecoveryDecision, TaskRecoveryVerifierPort, TaskResultLocation, TaskStatusTransition, classify_task_error
+from .task_lifecycle import (
+    EventLogIntegrityResult,
+    RuntimeStateCommit,
+    TaskCancelMode,
+    TaskContinuation,
+    TaskEventCursor,
+    TaskEventCompactionResult,
+    TaskEventJournalPort,
+    TaskEventRetentionPolicy,
+    TaskEventSnapshot,
+    TaskRecoveryCheck,
+    TaskRecoveryDecision,
+    TaskRecoveryVerifierPort,
+    TaskResultLocation,
+    TaskStatusTransition,
+)
+from krelcode.contracts.task_lifecycle_derivation import classify_task_error
 from krelcode.contracts.task_lifecycle import TaskErrorClass, TaskErrorInfo
 from krelcode.contracts.task_attachment import TaskAttachment
 from krelcode.contracts.side_effects import SideEffectCommitPhase, SideEffectCommitProtocolError, SideEffectIdentity, SideEffectIdempotencyCapability, SideEffectReplayDecision, SideEffectStatus, SideEffectSubmissionCertainty, TaskSideEffectRecord, advance_side_effect_commit_phase, evaluate_side_effect_replay
