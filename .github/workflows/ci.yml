@@ -136,8 +136,6 @@ jobs:
           total=${#files[@]}
           chunk=30
           failed=0
-          summary="${RUNNER_TEMP:-/tmp}/windows-failures.txt"
-          : > "$summary"
           for ((i=0; i<total; i+=chunk)); do
             batch=("${files[@]:i:chunk}")
             python -m pytest -q -rf -p no:cacheprovider --timeout=90 \
@@ -146,14 +144,11 @@ jobs:
             if [ "$rc" -ne 0 ]; then
               failed=1
               tr '\r' '\n' < "chunk-${i}.out" > "chunk-${i}.clean"
-              grep -E "^(FAILED|ERROR)" "chunk-${i}.clean" >> "$summary"
-              tail -6 "chunk-${i}.clean" >> "$summary"
+              failures=$(grep -E "^(FAILED|ERROR)" "chunk-${i}.clean" |                 sed -E 's/ - .*//' | head -8 | tr '\n' ';' | cut -c1-1800)
+              count=$(grep -cE "^(FAILED|ERROR)" "chunk-${i}.clean")
+              echo "::error title=chunk-${i}-${count}-failures::${failures}"
             fi
           done
-          if [ -s "$summary" ]; then
-            combined=$(tr '\n' ';' < "$summary" | cut -c1-60000)
-            echo "::error title=windows-failures::${combined}"
-          fi
           exit "$failed"
 
       - name: Build sdist and wheel
