@@ -64,7 +64,9 @@ def test_recorder_writes_events_and_history_snapshot(tmp_path):
     asyncio.run(go())
 
     lines = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
-    types = [l["type"] for l in lines]
+    # ``entry`` records are the append-only /tree entries chain; the
+    # event audit stream remains the same once those are filtered out.
+    types = [l["type"] for l in lines if l["type"] != "entry"]
     assert types == ["user_input", "tool_call", "tool_result",
                      "permission_denied", "hook_triggered", "run_finished",
                      "history"]

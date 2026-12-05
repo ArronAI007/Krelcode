@@ -625,7 +625,12 @@ def test_compact_observability_is_content_free_across_state_recorder_and_json(tm
     recorder = SessionRecorder(path, lambda: [])
     recorder.attach(bus)
     asyncio.run(bus.emit(event))
-    record = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+    records = [
+        json.loads(line) for line in path.read_text(
+            encoding="utf-8").splitlines() if line.strip()
+    ]
+    record = next(
+        item for item in records if item.get("type") == "context_compressed")
     assert record["strategy"] == "structured_summary"
     assert record["source_savings"]["total"] == 160
     assert record["checkpoint_id"] == "000001-checkpoint"

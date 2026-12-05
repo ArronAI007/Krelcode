@@ -25,7 +25,10 @@ def _loop(workspace: Path) -> SimpleNamespace:
     )
 
 
-def _banner_lines(workspace: Path, size=(100, 40), color=False) -> list[str]:
+def _banner_lines(
+    workspace: Path, size=(100, 40), color=False,
+    webui_url: str | None = None,
+) -> list[str]:
     lines: list[str] = []
     with mock.patch.object(
         repl_surface.shutil,
@@ -36,6 +39,7 @@ def _banner_lines(workspace: Path, size=(100, 40), color=False) -> list[str]:
             _loop(workspace),
             ["get_time", "run_command"],
             session_path="/tmp/demo-session.jsonl",
+            webui_url=webui_url,
             write=lines.append,
             color=color,
         )
@@ -44,12 +48,14 @@ def _banner_lines(workspace: Path, size=(100, 40), color=False) -> list[str]:
 
 def test_banner_does_not_repeat_status_line_facts(tmp_path: Path) -> None:
     """model 与 workspace 常驻状态行，横幅不再重复（省下的行留给回答）。"""
-    text = "\n".join(_banner_lines(tmp_path))
+    text = "\n".join(_banner_lines(
+        tmp_path, webui_url="http://127.0.0.1:8765"))
 
     assert "provider" in text and "mock-model" in text
     assert "session" in text and "demo-session" in text
-    assert "tools" in text and "2" in text
-    assert "sandbox" in text
+    assert "webui" in text and "127.0.0.1:8765" in text
+    assert "tools" not in text
+    assert "sandbox" not in text
     assert "workspace " not in text
 
 
@@ -106,6 +112,7 @@ def _fake_presenter(module):
     )
     presenter.tool_names = ["get_time"]
     presenter.session_path = "/tmp/demo-session.jsonl"
+    presenter.webui_url = None
     presenter.use_color = False
     presenter.alt_screen = module.AltScreenSurface(color=False)
     presenter.redactor = lambda text: text
