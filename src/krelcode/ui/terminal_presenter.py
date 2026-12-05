@@ -79,6 +79,7 @@ class TerminalPresenter:
         *,
         tool_names: Optional[list[str]] = None,
         session_path: Optional[str] = None,
+        webui_url: Optional[str] = None,
         input_fn: Optional[Callable[[str], str | Awaitable[str]]] = None,
         redactor: Optional[SecretRedactor] = None,
         history_path: Optional[pathlib.Path] = None,
@@ -89,6 +90,7 @@ class TerminalPresenter:
         self.loop = loop
         self.tool_names = tool_names
         self.session_path = session_path
+        self.webui_url = webui_url
         self.input_fn = input_fn
         self.redactor = redactor
         self.tui_mouse = tui_mouse
@@ -308,6 +310,7 @@ class TerminalPresenter:
             self.loop,
             self.tool_names,
             session_path=self.session_path,
+            webui_url=self.webui_url,
             write=lambda line: self._emit(f"{line}\n", header=True),
         )
         if self.alt_screen is not None:

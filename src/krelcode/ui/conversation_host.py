@@ -70,7 +70,6 @@ InputCallback = Callable[[str], str | Awaitable[str]]
 RawInput = str | TerminalSubmission | ReplControl | None
 QueuedAction = InputAction | ReplControl | None
 
-
 class ShellShortcutResult(Protocol):
     @property
     def content(self) -> str: ...
@@ -87,6 +86,7 @@ class ConversationHost:
         loop: AgentLoop,
         tool_names: Optional[list[str]] = None,
         session_path: Optional[str] = None,
+        webui_url: Optional[str] = None,
         sessions_dir: Optional[Path] = None,
         mcp_supervisor: Optional[MCPSupervisorPort] = None,
         mcp_reload: Optional[MCPReloadPort] = None,
@@ -170,7 +170,7 @@ class ConversationHost:
         self.presenter = TerminalPresenter(
             self.loop,
             tool_names=tool_names,
-            session_path=session_path,
+            session_path=session_path, webui_url=webui_url,
             input_fn=input_fn,
             redactor=redactor,
             history_path=history_path,

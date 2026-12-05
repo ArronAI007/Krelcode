@@ -540,13 +540,15 @@ def test_banner_contains_key_info(tmp_path):
     lines = []
     print_banner(loop, ["get_time", "run_command"],
                  session_path="/tmp/demo-session.jsonl",
+                 webui_url="http://127.0.0.1:8765/?token=demo",
                  write=lines.append, color=False)
     text = "\n".join(lines)
     assert "─" in text
     assert "██╗" in text and "v0." in text
     # model / workspace 已移出横幅（状态行常驻显示），横幅只留一次性信息
     assert "provider" in text and "openai" in text and "deepseek-flash" in text
-    assert "tools" in text and "2" in text
+    assert "tools" not in text
+    assert "webui" in text and "http://127.0.0.1:8765/" in text
     assert "session" in text and "demo-session" in text
     assert "sandbox" in text and "off" in text
     assert "/help" in text and "/exit" in text

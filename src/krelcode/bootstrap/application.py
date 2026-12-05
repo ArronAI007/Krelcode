@@ -129,6 +129,7 @@ class BootstrappedApplication:
                 approval=core.approval_broker,
                 user_input=core.input_broker,
                 harness=core.loop,
+                webui_url=str(getattr(core.webui, "url", "")) if core.webui is not None else "",
             ),
             usage=core.usage,
             model_switch=core.model_switch,

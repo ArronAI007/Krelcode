@@ -117,6 +117,7 @@ class SessionRuntimePorts:
     approval: Optional[ApprovalBrokerPort] = None
     user_input: Optional[UserInputBrokerPort] = None
     harness: Optional["AgentLoop"] = None
+    webui_url: str = ""
 
 
 __all__ = [

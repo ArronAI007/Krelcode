@@ -388,6 +388,7 @@ def handle_plan_command(
 
 def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
                  session_path: Optional[str] = None,
+                 webui_url: Optional[str] = None,
                  write: Callable[[str], None] = print,
                  color: Optional[bool] = None) -> None:
     """Print a compact, low-noise startup card."""
@@ -444,7 +445,8 @@ def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
     row("provider", f"{model} · {provider}")
     if session_path:
         row("session", Path(session_path).stem)
-    row("tools", f"{len(tool_names or [])} 个")
+    if webui_url:
+        row("webui", webui_url)
     row("sandbox", safety)
     write(f"  {divider_rendered}")
 

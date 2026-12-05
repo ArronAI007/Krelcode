@@ -234,6 +234,7 @@ async def run_session(
             tool_names=runtime.tool_names,
             runtime=runtime,
             session_path=str(session_path) if session_path else None,
+            webui_url=ports.webui_url or None,
             sessions_dir=sessions_dir,
             mcp_supervisor=supervisor,
             mcp_reload=runtime.mcp_reload,
