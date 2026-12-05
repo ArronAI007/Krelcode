@@ -85,3 +85,26 @@ def test_compaction_and_branch_summary_are_entry_nodes(tmp_path: Path) -> None:
     assert flat[3].parent_id == flat[2].entry_id
     assert flat[3].payload["summary"] == "compacted handoff"
     assert recorder.current_entry_id == flat[3].entry_id
+
+
+def test_compaction_entry_replays_summary_instead_of_old_history(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    history = [Message.system("sys"), Message.user("very long old task"),
+               Message.assistant("old answer")]
+    path = tmp_path / "s.jsonl"
+    recorder = SessionRecorder(path, lambda: history)
+    recorder.flush_history()
+    recorder.record_compaction(SimpleNamespace(
+        before_tokens=12000, after_tokens=4000, strategy="structured",
+        generation=1, checkpoint_id="ck-1", summary="[上下文摘要] v2 compacted"))
+
+    roots = build_entry_tree(load_entry_records(path))
+    compaction = next(
+        node for node in flatten_entry_tree(roots) if node.kind == "compaction")
+    rebuilt = entry_history(compaction, roots)
+
+    assert [message.role for message in rebuilt] == ["system", "user"]
+    assert rebuilt[0].content == "sys"
+    assert rebuilt[1].content == "[上下文摘要] v2 compacted"
+    assert all("very long old task" not in (m.content or "") for m in rebuilt)

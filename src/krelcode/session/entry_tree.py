@@ -102,8 +102,28 @@ def flatten_entry_tree(roots: Sequence[EntryNode]) -> List[EntryNode]:
 
 
 def entry_history(node: EntryNode, roots: Sequence[EntryNode]) -> List[Message]:
-    """Rebuild history from the root path to one entry."""
+    """Rebuild history from the root path to one entry.
+
+    A compaction node replays the compacted context, not the pre-compaction
+    history: keep the system prompt and inject the stored summary.
+    """
     by_id: dict[str, EntryNode] = {item.entry_id: item for item in flatten_entry_tree(roots)}
+    if node.kind == "compaction":
+        summary = str(node.payload.get("summary") or "").strip()
+        if summary:
+            messages: list[Message] = []
+            ancestor = by_id.get(node.parent_id) if node.parent_id else None
+            while ancestor is not None:
+                if ancestor.message is not None:
+                    messages.append(ancestor.message)
+                ancestor = (
+                    by_id.get(ancestor.parent_id)
+                    if ancestor.parent_id else None)
+            system = next(
+                (message for message in reversed(messages)
+                 if message.role == "system"), None)
+            return ([system] if system is not None else []) + [
+                Message.user(summary)]
     chain: list[EntryNode] = []
     current: Optional[EntryNode] = node
     while current is not None:
