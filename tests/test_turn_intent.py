@@ -157,3 +157,12 @@ def test_unexposed_tool_is_blocked_at_execution_boundary(tmp_path):
     assert glob.calls == 0
     assert loop.history[-2].role == "tool"
     assert "工具在本轮不可用: glob" in loop.history[-2].content
+
+
+def test_explicit_delegation_and_skill_requests_preload_bundles(tmp_path):
+    assert "subagent" in infer_turn_intent(
+        tmp_path, "请用子代理并行调研这个仓库").tool_bundles
+    assert "skill" in infer_turn_intent(
+        tmp_path, "加载相关的 skill 再继续").tool_bundles
+    assert infer_turn_intent(
+        tmp_path, "修复这个 bug").tool_bundles == ()

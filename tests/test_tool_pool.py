@@ -479,3 +479,50 @@ def test_tools_command_reports_catalog_tier_loaded_and_excluded_states():
     assert "[loaded:discoverable] compact_tool:" in text
     assert "[excluded] disabled_tool:" in text
     assert "tool_search(query=..." in text
+
+
+def test_intent_bundle_preloads_only_the_named_family():
+    tools = [
+        CatalogTool("spawn_agent", ToolTier.DISCOVERABLE),
+        CatalogTool("wait_agent", ToolTier.DISCOVERABLE),
+        CatalogTool("list_skills", ToolTier.DISCOVERABLE),
+        CatalogTool("core_read", ToolTier.CORE),
+    ]
+    pool = TurnToolPool(
+        ToolRegistry(tools),
+        intent=TurnIntent(tool_bundles=("subagent",)),
+    )
+
+    assert set(pool.loaded_names()) == {
+        "core_read", "spawn_agent", "wait_agent"}
+    assert "list_skills" not in pool.loaded_names()
+    assert {spec["name"] for spec in pool.tool_specs()} == {
+        "core_read", "spawn_agent", "wait_agent"}
+
+
+def test_subagent_and_skill_families_are_discoverable():
+    from krelcode.skills.tools import build_skill_tools
+    from krelcode.subagent.tools import build_subagent_tools
+
+    assert all(
+        getattr(tool, "tool_tier", None) is ToolTier.DISCOVERABLE
+        for tool in build_subagent_tools(None)
+    )
+    assert all(
+        getattr(tool, "tool_tier", None) is ToolTier.DISCOVERABLE
+        for tool in build_skill_tools(None)
+    )
+
+
+def test_default_builtin_core_surface_stays_focused():
+    from krelcode.bootstrap.composition.tools import default_tools
+
+    core = {
+        tool.name for tool in default_tools()
+        if ToolDescriptor.from_tool(tool).tier is ToolTier.CORE
+    }
+    assert core == {
+        "ask_user", "edit_file", "get_time", "glob", "grep",
+        "read_file", "run_command", "tool_search", "update_plan",
+        "write_file",
+    }

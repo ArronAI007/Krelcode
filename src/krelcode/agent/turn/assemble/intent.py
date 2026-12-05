@@ -51,6 +51,10 @@ _ACTION_CONNECTOR_RE = re.compile(
     r"(?:并|然后|再|同时|随后|以及|且|and|then|also)\s*$",
     re.IGNORECASE,
 )
+_DELEGATION_TERMS = (
+    "子代理", "委派", "并行代理", "subagent", "delegate", "delegation",
+)
+_SKILL_TERMS = ("skill", "技能")
 
 
 def _has_term(text: str, term: str) -> bool:
@@ -88,6 +92,17 @@ def _action_dominates_read(intent_text: str) -> bool:
     return False
 
 
+def _requested_tool_bundles(text: str) -> Tuple[str, ...]:
+    """Preload a family only when the user explicitly asks for it."""
+    folded = text.casefold()
+    bundles: list[str] = []
+    if any(term in folded for term in _DELEGATION_TERMS):
+        bundles.append("subagent")
+    if any(term in folded for term in _SKILL_TERMS):
+        bundles.append("skill")
+    return tuple(bundles)
+
+
 def instruction_text(user_input: str) -> str:
     """Return bounded user prose without attachment bodies or fenced examples."""
     prose = _ATTACHED_FILE_RE.sub(" ", str(user_input or ""))
@@ -100,6 +115,7 @@ class TurnIntent:
 
     mode: str = MODE_GENERAL
     target_files: Tuple[Path, ...] = ()
+    tool_bundles: Tuple[str, ...] = ()
 
     @property
     def is_file_explanation(self) -> bool:
@@ -147,10 +163,11 @@ def infer_turn_intent(workspace_root: Path, user_input: str) -> TurnIntent:
     intent_text = prose
     for match in path_matches:
         intent_text = intent_text.replace(match, " ", 1)
+    tool_bundles = _requested_tool_bundles(prose)
 
     has_read_intent = any(_has_term(intent_text, term) for term in _READ_INTENT_TERMS)
     if not has_read_intent or _action_dominates_read(intent_text):
-        return TurnIntent()
+        return TurnIntent(tool_bundles=tool_bundles)
 
     root = workspace_root.resolve()
     targets = []
@@ -168,5 +185,9 @@ def infer_turn_intent(workspace_root: Path, user_input: str) -> TurnIntent:
         if resolved not in targets:
             targets.append(resolved)
     if not targets:
-        return TurnIntent()
-    return TurnIntent(mode=MODE_EXPLAIN_FILES, target_files=tuple(targets))
+        return TurnIntent(tool_bundles=tool_bundles)
+    return TurnIntent(
+        mode=MODE_EXPLAIN_FILES,
+        target_files=tuple(targets),
+        tool_bundles=tool_bundles,
+    )

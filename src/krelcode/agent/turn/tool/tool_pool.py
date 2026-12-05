@@ -32,6 +32,19 @@ from krelcode.agent.turn.assemble.intent import TurnIntent
 
 _TOOL_SEARCH_NAME = "tool_search"
 
+# Explicit intent bundles preload a family without advertising every family.
+_TOOL_BUNDLES: dict[str, frozenset[str]] = {
+    "subagent": frozenset({
+        "spawn_agent", "wait_agent", "send_to_agent", "get_agent_feed",
+        "pause_agent", "resume_agent", "kill_agent",
+        "list_agent_definitions", "list_agents",
+    }),
+    "skill": frozenset({
+        "list_skills", "load_skill", "list_skill_resources",
+        "read_skill_resource", "run_skill_script",
+    }),
+}
+
 
 def _glob_match(value: str, pattern: str) -> bool:
     return fnmatchcase(str(value), str(pattern))
@@ -91,6 +104,14 @@ class TurnToolPool:
             name for name, entry in self._entries.items()
             if entry.descriptor.tier is ToolTier.CORE
         )
+        if intent is not None:
+            bundled = {
+                name
+                for bundle in intent.tool_bundles
+                for name in _TOOL_BUNDLES.get(bundle, ())
+                if name in self._entries
+            }
+            self._loaded = frozenset((*self._loaded, *bundled))
         self._advertised: frozenset[str] = frozenset()
 
     @staticmethod
@@ -361,6 +382,7 @@ class TurnToolPool:
         discoverable = [
             entry for entry in self.catalog_entries()
             if entry.descriptor.tier is ToolTier.DISCOVERABLE
+            and entry.name not in self._loaded
         ]
         deferred_count = sum(
             entry.descriptor.tier is ToolTier.DEFERRED

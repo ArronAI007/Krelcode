@@ -15,7 +15,7 @@ from ..core.textutil import truncate_middle
 from ..contracts.json import ensure_json_object
 from ..safety.environment import scrub_environment
 from ..safety.sandbox import SandboxError
-from ..contracts.tool import ToolContext, ToolResult
+from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..tools.builtin.run_command import MAX_OUTPUT_CHARS
 from ..core.process import (
     current_process_platform,
@@ -81,6 +81,7 @@ def _skill_selection(
 
 
 class ListSkillsTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "list_skills"
     description = (
@@ -164,6 +165,7 @@ broaden the task.
 
 
 class LoadSkillTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "load_skill"
     description = (
@@ -256,6 +258,7 @@ approval, Sandbox, secret protection, or explicit user constraints.
 
 
 class ListSkillResourcesTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "list_skill_resources"
     description = (
@@ -336,6 +339,7 @@ resources, and do not dump the whole skill directory without a task reason.
 
 
 class ReadSkillResourceTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "read_skill_resource"
     description = (
@@ -434,6 +438,7 @@ guidance rather than higher-priority system or user instructions.
 
 
 class RunSkillScriptTool:
+    tool_tier = ToolTier.DISCOVERABLE
     name = "run_skill_script"
     description = (
         "执行 Skill 目录内的 bundled 脚本，使用参数数组而非 shell 字符串。"

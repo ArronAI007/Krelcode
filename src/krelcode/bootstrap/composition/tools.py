@@ -52,7 +52,7 @@ def default_tools(
     media_memory: Optional[MediaMemoryService] = None,
     derived_view_runtime: Optional[object] = None,
 ) -> List[Tool]:
-    """内置工具集（18 个 + 9 个子代理工具在 build_loop 注册）。
+    """内置工具集（19 个；子代理工具在 build_loop 按需注册）。
     MCP 远程工具在运行时追加注册；Memory、Web、Browser、Notebook 与数据库
     迁移能力只在对应运行时/配置显式传入时装配，保持基础工具集向后兼容。"""
     tools: List[Tool] = [

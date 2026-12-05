@@ -9,7 +9,7 @@ from __future__ import annotations
 import inspect
 from typing import Any, Dict, List, Mapping, cast
 
-from ..contracts.tool import ToolContext, ToolResult
+from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..contracts.delegation import DelegationFailurePolicy
 from ..tools.prompt import ToolPromptExample
 from .contracts import STATUS_PAUSED, STATUS_RUNNING, SubagentManagerPort
@@ -23,6 +23,7 @@ from .workspace_version import capture_workspace_version
 
 
 class SpawnAgentTool:
+    tool_tier = ToolTier.DISCOVERABLE
     name = "spawn_agent"
     description = (
         "创建一个后台子代理执行委派的子任务（独立上下文，与你的对话并行）。"
@@ -168,6 +169,7 @@ class SpawnAgentTool:
 
 
 class WaitAgentTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "wait_agent"
     description = (
@@ -338,6 +340,7 @@ status and report; do not treat an intermediate feed message as a completed resu
 
 
 class SendToAgentTool:
+    tool_tier = ToolTier.DISCOVERABLE
     name = "send_to_agent"
     description = (
         "给子代理追加任务（其上下文延续，记得之前的工作）。"
@@ -420,6 +423,7 @@ queued unless changed evidence requires it.
 
 
 class GetAgentFeedTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "get_agent_feed"
     description = (
@@ -488,6 +492,7 @@ prove task completion.
 
 
 class PauseAgentTool:
+    tool_tier = ToolTier.DISCOVERABLE
     name = "pause_agent"
     description = "在下一个安全 step 边界暂停子代理；保留 Task、上下文和消息队列。"
     prompt = """\
@@ -536,6 +541,7 @@ resume, send new input, or kill the child.
 
 
 class ResumeAgentTool:
+    tool_tier = ToolTier.DISCOVERABLE
     name = "resume_agent"
     description = "恢复已暂停的子代理；从原上下文和暂停点继续，不重建历史。"
     prompt = """\
@@ -583,6 +589,7 @@ do not use it to restart or silently broaden the task.
 
 
 class KillAgentTool:
+    tool_tier = ToolTier.DISCOVERABLE
     name = "kill_agent"
     description = (
         "终止整个子代理（与 interrupt 不同：不会继续处理原任务）。"
@@ -635,6 +642,7 @@ result, feed, or sidechain evidence.
 
 
 class ListAgentDefinitionsTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "list_agent_definitions"
     description = "列出内置与用户自定义 Agent Definition（名称、来源、工具范围）。"
@@ -675,6 +683,7 @@ that fits the task. Do not guess a definition name without checking the catalogu
 
 
 class ListAgentsTool:
+    tool_tier = ToolTier.DISCOVERABLE
     read_only = True
     name = "list_agents"
     description = "列出全部子代理的状态（id/状态/轮数/任务与结果预览）。"
