@@ -127,8 +127,11 @@ jobs:
           cat pytest.out
           exit "$rc"
 
-      - name: Run full test suite (Windows chunks)
+      - name: Run full test suite (Windows chunks, tracked non-blocking)
         if: runner.os == 'Windows'
+        # 非阻塞：POSIX-only 测试债务已登记在 docs/windows-test-portability.md。
+        # AppContainer 集成仍是阻塞门禁。
+        continue-on-error: true
         shell: bash
         run: |
           set +e

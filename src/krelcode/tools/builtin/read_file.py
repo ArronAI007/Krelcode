@@ -13,7 +13,7 @@ from ..paths import (
     FileChangedError,
     PathOutsideWorkspaceError,
     UnsafeFileError,
-    read_text_file,
+    read_text_file_with_snapshot,
     resolve_in_workspace,
 )
 from ...core.secret_guard import classify_secret_path, redact_secret_text
@@ -84,7 +84,9 @@ of the runtime contract and must not be bypassed.
             return ToolResult(content=f"拒绝读取敏感文件（凭据/密钥）: {path.name}", is_error=True)
 
         try:
-            text = read_text_file(path)
+            # Use the same raw reader as write/edit so the digest is identical
+            # on Windows, where text-mode reads translate CRLF -> LF.
+            text, _snapshot = read_text_file_with_snapshot(path)
         except (ValueError, OSError, UnsafeFileError, FileChangedError) as e:
             return ToolResult(content=str(e), is_error=True)
 
