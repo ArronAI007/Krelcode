@@ -78,3 +78,25 @@ def test_tools_settings_parse_team_allow_and_deny_lists():
     })
     assert settings.tooling.allowlist == ("read_*", "grep")
     assert settings.tooling.denylist == ("write_*",)
+
+
+def test_catalog_policy_persists_across_control_plane_instances(tmp_path: Path):
+    registry = _registry()
+    path = tmp_path / "tool-policy.json"
+    control = ToolCatalogControlPlane(
+        registry,
+        policy_path=path,
+        profile="team",
+    )
+    control.set_profile("team-delegation", packs=("web-browser",))
+    control.set_allowlist(("read_*", "grep", "spawn_agent"))
+    control.set_denylist(("grep",))
+
+    restored = ToolCatalogControlPlane(registry, policy_path=path)
+    assert restored.profile == "team-delegation"
+    assert restored.packs == ("web-browser",)
+    assert restored.allowlist == ("read_*", "grep", "spawn_agent")
+    assert restored.denylist == ("grep",)
+    snapshot = restored.snapshot()
+    assert snapshot.profile == "team-delegation"
+    assert snapshot.packs == ("web-browser",)

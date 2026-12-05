@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from krelcode.benchmarks.coding_eval import _scripted_provider
 from krelcode.benchmarks.tool_selection_eval import (
     evaluate_profile,
     evaluate_profiles,
@@ -29,3 +30,14 @@ def test_report_exposes_schema_cost_and_task_metrics():
     assert payload[0]["schema_tokens"] < payload[1]["schema_tokens"]
     assert payload[1]["schema_tokens"] < payload[2]["schema_tokens"]
     assert all(item["total"] == 3 for item in payload)
+
+
+def test_live_mode_accepts_injected_provider_factory():
+    report = evaluate_profile(
+        "team",
+        provider_factory=lambda task: _scripted_provider(task),
+        mode="live",
+    )
+    assert report.mode == "live"
+    assert report.passed == 3
+    assert report.as_dict()["mode"] == "live"

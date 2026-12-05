@@ -11,6 +11,7 @@ control = ToolCatalogControlPlane(
     trust_store=loop.dependencies.tool_definition_trust,
     profile="team",
     loaded_tools=loop.tool_profile or (),
+    policy_path=".krelcode/tool-policy.json",
 )
 snapshot = control.snapshot()
 control.trust("read_file", approved_by="security-team")
@@ -26,3 +27,7 @@ control.revoke("plugin__demo__exec")
 
 团队硬策略来自 `[tools] allowlist` / `denylist`，支持 glob，并在构建 registry 时移除
 不在允许列表中的工具；profile 只决定初始加载面，不删除完整目录。
+
+控制面策略是可选的原子 JSON 持久化文件（`policy_path`）：profile、packs、allowlist、
+denylist 在 `set_*` 后立即落盘，下一次构造控制面时恢复。它不写入模型上下文，也不注册
+为模型工具。

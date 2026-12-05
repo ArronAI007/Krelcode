@@ -7,7 +7,12 @@ status, manage the team allowlist, and approve or revoke a tool definition.
 
 from __future__ import annotations
 
+import json
+import os
+import tempfile
+import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Iterable, Optional
 
 from ..contracts.tool import ToolDescriptor
@@ -17,6 +22,72 @@ from ..safety.tool_definition_trust import (
     tool_definition_identity,
 )
 from .registry import ToolRegistry
+
+
+@dataclass(frozen=True)
+class ToolCatalogPolicy:
+    """Persisted team policy; intentionally separate from model tools."""
+
+    profile: str = "team"
+    packs: tuple[str, ...] = ()
+    allowlist: tuple[str, ...] = ()
+    denylist: tuple[str, ...] = ()
+    updated_at: float = 0.0
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "profile": self.profile,
+            "packs": list(self.packs),
+            "allowlist": list(self.allowlist),
+            "denylist": list(self.denylist),
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> "ToolCatalogPolicy":
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(
+            profile=str(raw.get("profile") or "team"),
+            packs=tuple(str(item) for item in raw.get("packs") or ()),
+            allowlist=tuple(str(item) for item in raw.get("allowlist") or ()),
+            denylist=tuple(str(item) for item in raw.get("denylist") or ()),
+            updated_at=float(raw.get("updated_at") or 0.0),
+        )
+
+
+class ToolCatalogPolicyStore:
+    """Atomic, tolerant JSON persistence for a team's catalog policy."""
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+
+    def load(self) -> ToolCatalogPolicy:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return ToolCatalogPolicy()
+        return ToolCatalogPolicy.from_dict(raw)
+
+    def save(self, policy: ToolCatalogPolicy) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            policy.as_dict(), ensure_ascii=False, indent=2) + "\n"
+        fd, temporary = tempfile.mkstemp(
+            prefix=f".{self.path.name}.", dir=str(self.path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self.path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
 @dataclass(frozen=True)
@@ -80,9 +151,23 @@ class ToolCatalogControlPlane:
         allowlist: Iterable[str] = (),
         denylist: Iterable[str] = (),
         loaded_tools: Iterable[str] = (),
+        policy_path: Path | str | None = None,
     ) -> None:
         self.registry = registry
         self.trust_store = trust_store
+        self._policy_store = (
+            ToolCatalogPolicyStore(policy_path)
+            if policy_path is not None else None
+        )
+        persisted = (
+            self._policy_store.load() if self._policy_store is not None
+            else None
+        )
+        if persisted is not None and persisted.updated_at:
+            profile = persisted.profile
+            packs = persisted.packs
+            allowlist = persisted.allowlist
+            denylist = persisted.denylist
         self.profile = str(profile or "team")
         self.packs = tuple(str(item) for item in packs if str(item))
         self.allowlist = tuple(str(item) for item in allowlist if str(item))
@@ -124,12 +209,26 @@ class ToolCatalogControlPlane:
     def set_profile(self, profile: str, packs: Iterable[str] = ()) -> None:
         self.profile = str(profile or "team")
         self.packs = tuple(str(item) for item in packs if str(item))
+        self._persist()
 
     def set_allowlist(self, names: Iterable[str]) -> None:
         self.allowlist = tuple(str(item) for item in names if str(item))
+        self._persist()
 
     def set_denylist(self, names: Iterable[str]) -> None:
         self.denylist = tuple(str(item) for item in names if str(item))
+        self._persist()
+
+    def _persist(self) -> None:
+        if self._policy_store is None:
+            return
+        self._policy_store.save(ToolCatalogPolicy(
+            profile=self.profile,
+            packs=self.packs,
+            allowlist=self.allowlist,
+            denylist=self.denylist,
+            updated_at=time.time(),
+        ))
 
     def trust(self, name: str, *, approved_by: str = "team-control-plane") -> bool:
         descriptor, prompt = self._identity_parts(name)
@@ -177,5 +276,7 @@ class ToolCatalogControlPlane:
 __all__ = [
     "CatalogToolRecord",
     "ToolCatalogControlPlane",
+    "ToolCatalogPolicy",
+    "ToolCatalogPolicyStore",
     "ToolCatalogSnapshot",
 ]

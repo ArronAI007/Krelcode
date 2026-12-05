@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import dataclass
 from typing import Any, Sequence, cast
 
@@ -28,12 +29,16 @@ from ..tools.builtin.notebook import NotebookOptions
 from ..tools.catalog_profiles import ToolProfileSelection
 from ..tools.catalog_tool import AssetCatalogTool
 from ..tools.registry import ToolRegistry
+from ..llm.base import LLMProvider
+from ..llm.registry import create_provider
 from ..web.tools import WebFetchTool, WebSearchTool
 from .coding_eval import (
     CodingTask,
+    ProviderFactory,
     TaskAction,
     TaskFile,
     TaskResult,
+    resolve_live_settings,
     run_suite,
 )
 
@@ -43,6 +48,7 @@ DEFAULT_PROFILES = ("minimal", "team", "full")
 @dataclass(frozen=True)
 class ProfileReport:
     profile: str
+    mode: str
     selected_tools: int
     schema_tokens: int
     passed: int
@@ -55,6 +61,7 @@ class ProfileReport:
     def as_dict(self) -> dict[str, object]:
         return {
             "profile": self.profile,
+            "mode": self.mode,
             "selected_tools": self.selected_tools,
             "schema_tokens": self.schema_tokens,
             "passed": self.passed,
@@ -147,11 +154,16 @@ def _schema_tokens(registry: ToolRegistry) -> int:
 def evaluate_profile(
     profile: str,
     tasks: Sequence[CodingTask] | None = None,
+    *,
+    provider_factory: ProviderFactory | None = None,
+    mode: str = "scripted",
 ) -> ProfileReport:
     selected_tasks = list(tasks if tasks is not None else _selection_tasks())
     registry = build_profile_registry(profile)
     report = run_suite(
         selected_tasks,
+        provider_factory=provider_factory,
+        mode=mode,
         tools_factory=lambda _task: registry,
     )
     passed = sum(
@@ -162,6 +174,7 @@ def evaluate_profile(
     )
     return ProfileReport(
         profile=profile,
+        mode=mode,
         selected_tools=len(registry.names()),
         schema_tokens=_schema_tokens(registry),
         passed=passed,
@@ -178,8 +191,18 @@ def evaluate_profiles(
     profiles: Sequence[str] = DEFAULT_PROFILES,
     *,
     tasks: Sequence[CodingTask] | None = None,
+    provider_factory: ProviderFactory | None = None,
+    mode: str = "scripted",
 ) -> list[ProfileReport]:
-    return [evaluate_profile(profile, tasks) for profile in profiles]
+    return [
+        evaluate_profile(
+            profile,
+            tasks,
+            provider_factory=provider_factory,
+            mode=mode,
+        )
+        for profile in profiles
+    ]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -188,17 +211,44 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Compare tool profiles by capability coverage and schema cost.",
     )
     parser.add_argument("--profile", action="append", default=[])
+    parser.add_argument("--mode", choices=("scripted", "live"), default="scripted")
+    parser.add_argument("--config", default=None)
+    parser.add_argument("--provider", default=None)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--base-url", default=None)
+    parser.add_argument("--api-key", default=None)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
+    provider_factory: ProviderFactory | None = None
+    if args.mode == "live":
+        try:
+            settings = resolve_live_settings(
+                config_path=args.config,
+                provider=args.provider,
+                model=args.model,
+                base_url=args.base_url,
+                api_key=args.api_key,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"live tool profile eval 配置错误: {exc}", file=sys.stderr)
+            return 2
+
+        def provider_factory(_task: CodingTask) -> LLMProvider:
+            return create_provider(settings)
+
     profiles = tuple(args.profile or DEFAULT_PROFILES)
-    reports = evaluate_profiles(profiles)
-    payload = {"profiles": [report.as_dict() for report in reports]}
+    reports = evaluate_profiles(
+        profiles, provider_factory=provider_factory, mode=args.mode)
+    payload = {
+        "mode": args.mode,
+        "profiles": [report.as_dict() for report in reports],
+    }
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         for report in reports:
             print(
-                f"{report.profile}: tools={report.selected_tools} "
+                f"{report.profile} ({report.mode}): tools={report.selected_tools} "
                 f"schema_tokens={report.schema_tokens} "
                 f"pass={report.passed}/{report.total} "
                 f"selection_errors={report.tool_selection_errors} "
