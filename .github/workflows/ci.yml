@@ -27,7 +27,6 @@ jobs:
         os:
           - ubuntu-latest
           - macos-latest
-          - windows-latest
         python-version:
           - "3.11"
           - "3.12"
@@ -81,35 +80,7 @@ jobs:
           fi
           exit "$rc"
 
-      - name: Run AppContainer integration (Windows only)
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          KRELCODE_TEST_APPCONTAINER: "1"
-        run: |
-          set +e
-          python -m pytest -q -s tests/test_appcontainer_backend.py \
-            -k "capabilities or runs_command" > appcontainer.out 2>&1
-          rc=$?
-          if [ "$rc" -ne 0 ]; then
-            grep -E "^(FAILED|ERROR)" appcontainer.out | head -20 | while IFS= read -r line; do
-              echo "::error title=appcontainer::${line}"
-            done
-            tail -30 appcontainer.out | while IFS= read -r line; do
-              echo "::error title=appcontainer-detail::${line}"
-            done
-            {
-              echo "## AppContainer integration failure"
-              echo '```'
-              tail -200 appcontainer.out
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          cat appcontainer.out
-          exit "$rc"
-
       - name: Run full test suite
-        if: runner.os != 'Windows'
         shell: bash
         run: |
           set +e
@@ -126,33 +97,6 @@ jobs:
           fi
           cat pytest.out
           exit "$rc"
-
-      - name: Run full test suite (Windows chunks, tracked non-blocking)
-        if: runner.os == 'Windows'
-        # 非阻塞：POSIX-only 测试债务已登记在 docs/windows-test-portability.md。
-        # AppContainer 集成仍是阻塞门禁。
-        continue-on-error: true
-        shell: bash
-        run: |
-          set +e
-          files=(tests/test_*.py)
-          total=${#files[@]}
-          chunk=30
-          failed=0
-          for ((i=0; i<total; i+=chunk)); do
-            batch=("${files[@]:i:chunk}")
-            python -m pytest -q -rf -p no:cacheprovider --timeout=90 \
-              "${batch[@]}" > "chunk-${i}.out" 2>&1
-            rc=$?
-            if [ "$rc" -ne 0 ]; then
-              failed=1
-              tr '\r' '\n' < "chunk-${i}.out" > "chunk-${i}.clean"
-              failures=$(grep -E "^(FAILED|ERROR)" "chunk-${i}.clean" |                 sed -E 's/ - .*//' | head -8 | tr '\n' ';' | cut -c1-1800)
-              count=$(grep -cE "^(FAILED|ERROR)" "chunk-${i}.clean")
-              echo "::error title=chunk-${i}-${count}-failures::${failures}"
-            fi
-          done
-          exit "$failed"
 
       - name: Build sdist and wheel
         run: python -m build

@@ -483,7 +483,7 @@ install_network = true               # 仅安装类命令可绕过 network=false
 user_install_paths = [".hermes"]     # 可选的额外用户安装目录，必须位于 HOME 下
 # allowed_domains = ["docs.example.com"]  # network=true 时的显式域名 allowlist
 # container_image = "python:3.12-slim"
-require_os_isolation = false         # true 时 auto 降级到 static 直接启动失败（Windows 默认无法满足）
+require_os_isolation = false         # true 时 auto 降级到 static 直接启动失败
 
 [sandbox.resources]                   # 默认已在生产 composition 中启用
 cpu_seconds = 3600
@@ -1499,25 +1499,20 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 | run_command 直接执行任意脚本/装依赖/删文件/git 写操作/网络/未知命令/重定向 | ASK |
 | run_skill_script（Skill 内 bundled 脚本） | ASK；参数数组不经过 shell，子进程走运行时 Sandbox |
 | run_command：sudo/su、dd/mkfs/diskutil、shutdown/reboot、rm 灾难目标、curl\|sh、fork 炸弹 | **DENY（不可越过，--auto-approve 也拒）** |
-| Windows 命令风险 | `del/erase/rmdir/rd` 至少 ASK；根盘及 `Windows/Program Files/Users/ProgramData` 等高风险目标 DENY；`diskpart/format/bcdedit` DENY；`cmd/powershell/pwsh` 执行代码为 ASK |
 | 统一规则优先级 | `deny > ask > allow`；`deny` 不能靠 auto-approve 越过，显式 `ask` 也不会被 auto-approve 跳过 |
 | 规则作用域 | `session` 仅当前进程；`workspace` 持久化到 `.krelcode/allow_rules.json`；`path` 必须是工作区相对 glob 且拒绝 `..` |
 | ASK 处理链 | 统一规则 → 旧版 allow 规则 → --auto-approve/运行时模式 → 交互 [y/n/a] → 都没有则拒绝（fail-closed） |
 | 文件/命令路径约束 | resolve 后限定工作区（含 symlink 逃逸防护）；Skill 根目录仅额外只读 |
 | 用户级全局安装 | `user-install` scope 额外允许 `~/.local/bin`、`~/.local/share`、`~/.local/lib`、`~/.local/state` 及 `[sandbox].user_install_paths`；普通命令不可使用；`sudo` 与 `/usr/local`、`/etc`、`/System`、`/Library` 始终拒绝 |
-| 子进程环境 | 剥离 API key/token/password/proxy/SSH agent/动态加载注入变量；HOME/TMP/cache 重定向到 `.krelcode/sandbox/`，Windows 同步重定向 USERPROFILE/APPDATA/LOCALAPPDATA |
+| 子进程环境 | 剥离 API key/token/password/proxy/SSH agent/动态加载注入变量；HOME/TMP/cache 重定向到 `.krelcode/sandbox/` |
 | OS 隔离后端 | macOS `seatbelt` 或 Linux `bubblewrap`：工作区可写、系统运行时只读、Home 不可读、网络默认关闭 |
-| 进程树隔离 | POSIX 使用独立 session/process group + `SIGTERM`/`SIGKILL`；Windows 使用 `CREATE_NEW_PROCESS_GROUP` + `taskkill /T`，graceful 超时自动 force |
+| 进程树隔离 | POSIX 使用独立 session/process group + `SIGTERM`/`SIGKILL`，graceful 超时自动 force |
 | `static` 降级模式 | 跨平台硬性审计：越界/敏感路径、`sh -c`/`eval`/`cmd /c`/PowerShell `-Command` 递归、命令替换、`%VAR%`/`!VAR!`、编码 PowerShell、已知网络命令；**不能抵御解释器代码中的动态绕过** |
 
 `auto` 会实际探测 `sandbox-exec`/`bwrap` 是否可运行；探测失败自动降级为
 `static` 并在启动时告警（`SandboxDegraded` 事件 + `[sandbox] 已降级` 日志）。
-Windows 的 `auto` 不启用 AppContainer；默认只提供 `static` 审计和 taskkill
-进程树隔离。需要 OS 级隔离时可显式选择 `--sandbox-backend appcontainer`
-（已在 Windows CI 验证的 opt-in 特性：创建 per-workspace AppContainer profile、授予工作区/临时目录 ACL、
-用 `CreateProcessW` + `SECURITY_CAPABILITIES` 启动子进程；任何 Win32 失败都
-fail-closed，不会退回无隔离执行）。AppContainer 需要 Windows 10+ 与
-`userenv.dll`，且无网络能力（网络默认关闭）。
+**Windows 已不在支持范围**（见 README）。`safety/appcontainer_*.py` 保留为历史实现，
+不再进入 CI 或发布承诺；macOS/Linux 请使用 seatbelt / bubblewrap / container / static。
 需要强隔离的部署应使用 Linux（bubblewrap/container）或 macOS（Seatbelt）；
 若要求“没有 OS 隔离就不启动”，设置 `[sandbox].require_os_isolation = true`，
 `auto` 降级时会直接失败并给出原因。需要强隔离时应显式检查
@@ -1578,10 +1573,9 @@ idle_timeout = 1800   # 无活动任务后退出；0 常驻
 
 CLI 覆盖：`--daemon` / `--no-daemon` / `--daemon-idle-timeout`。每个 workspace 只有一个
 daemon；锁、daemon.json、请求/响应目录和 token 都位于 `.krelcode/daemon/`。`daemon.json`
-从不包含 bearer token；POSIX 下 token 与状态文件为 `0600`，目录为 `0700`。Windows 使用
-当前用户目录边界，但不声称等价于 NTFS ACL 审计。
+从不包含 bearer token；token 与状态文件为 `0600`，目录为 `0700`。
 
-传输优先 Unix domain socket；Windows 使用 loopback TCP + 随机 bearer token。若托管环境、
+传输使用 Unix domain socket；若托管环境、
 沙箱或安全软件禁止 bind，则回退到原子的 file RPC（0700 目录、0600 消息文件）。所有入口都
 验证 token，不受信任的请求会在执行任何 Job/Subagent 操作前拒绝。
 

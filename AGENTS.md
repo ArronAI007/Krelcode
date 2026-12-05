@@ -25,6 +25,12 @@ tests/                      pytest；架构与纯度闸门也在其中
 分层依赖白名单是硬约束，权威定义在 `tests/test_architecture.py`
 （`PACKAGE_ALLOWED_DEPENDENCIES` / `ROOT_MODULE_ALLOWED_DEPENDENCIES`）。
 
+## 0.1 平台支持范围
+
+- 受支持：macOS、Linux。Windows 已移除支持：不进入 CI、不接受 Windows-only 修复、
+  新增测试不得引入 `pty`/`fcntl`/`AF_UNIX` 等 POSIX-only 导入而不做平台守卫。
+- `entrypoints` 在 Windows 上会直接返回 2 并给出提示；库层不再承诺 Windows 行为。
+
 ## 1. 验证策略（按改动范围，默认不要全量）
 
 **日常改动只跑受影响的测试 + `mypy`。全量 `pytest` 只用于交付、发版或大规模重构**（约 8–9 分钟）。

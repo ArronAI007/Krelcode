@@ -29,7 +29,6 @@ def test_primary_ci_covers_required_platforms_and_guarantees():
     for value in (
         "ubuntu-latest",
         "macos-latest",
-        "windows-latest",
         '"3.11"',
         '"3.12"',
         "tests/test_architecture.py",

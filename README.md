@@ -126,7 +126,7 @@ curl -fsSL https://raw.githubusercontent.com/ArronAI007/Krelcode/main/install.sh
 ### 环境要求
 
 - Python 3.11 或更高版本。
-- 支持 macOS、Linux 和 Windows。
+- 支持 macOS 与 Linux（Windows 已不在支持范围）。
 - 使用命令、浏览器、LSP 或语法增强能力时，可能需要额外系统工具。
 - 运行时默认不需要第三方 Python 包。
 
@@ -705,7 +705,6 @@ Sandbox 能力因平台而异：
 |------|----------|
 | macOS | Seatbelt，可用时自动启用 |
 | Linux | Bubblewrap，可用时自动启用 |
-| Windows | 静态策略；安装 Docker/Podman 后可显式使用 container backend |
 
 Sandbox 同时执行 CPU、内存、文件大小/临时存储和进程数配额；
 `backend = "container"` 时使用容器 network/pids/memory/ulimit 控制。

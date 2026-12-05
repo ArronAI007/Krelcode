@@ -29,6 +29,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"krelcode {__version__}")
         return 0
 
+    if sys.platform == "win32":
+        print(
+            "Krelcode 目前只支持 macOS 与 Linux；Windows 支持已移除。",
+            file=sys.stderr,
+        )
+        return 2
+
     # Lazy import is intentional: ordinary command help and non-Agent
     # subcommands should not pull in the composition root before they exist.
     full_main = import_module("krelcode.entrypoints.main").main

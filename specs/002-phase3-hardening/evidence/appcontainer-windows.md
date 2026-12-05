@@ -1,4 +1,8 @@
-# AppContainer Windows CI 验证证据
+# AppContainer Windows CI 验证证据（历史）
+
+> **状态：Windows 支持已于后续提交移除。** 本文仅记录当时的验证结果，
+> 不再代表当前支持范围；当前平台为 macOS / Linux。见
+> [`docs/windows-test-portability.md`](../../../docs/windows-test-portability.md)。
 
 **结论**：opt-in 的 Windows AppContainer 后端已在真实 `windows-latest` Runner 上通过
 集成测试；`auto` 仍保持 static，不改变默认安全姿态。

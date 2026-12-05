@@ -200,7 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
                    choices=("default", "read-only", "auto-approve", "plan"),
                    default=None,
                    help="工具权限模式（默认: 配置文件 permissions.mode 或 default）")
-    p.add_argument("--sandbox-backend", choices=("auto", "static", "seatbelt", "bubblewrap", "container", "appcontainer"),
+    p.add_argument("--sandbox-backend", choices=("auto", "static", "seatbelt", "bubblewrap", "container"),
                    default=None, help="运行时 Sandbox 后端（默认 auto；显式后端不可用则启动失败）")
     p.add_argument("--sandbox-network", action="store_true", default=None,
                    help="允许 Sandbox 子进程访问网络（默认关闭）")
