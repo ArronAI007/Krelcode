@@ -115,16 +115,18 @@ jobs:
           python -m pytest -q -rf -p no:cacheprovider --timeout=180 > pytest.out 2>&1
           rc=$?
           if [ "$rc" -ne 0 ]; then
-            grep -E "^(FAILED|ERROR)" pytest.out | head -40 | while IFS= read -r line; do
+            # pytest 的进度条用 \r；先归一化，否则 FAILED 行会被当成同一行。
+            tr '\r' '\n' < pytest.out > pytest.clean
+            grep -E "^(FAILED|ERROR)" pytest.clean | head -80 | while IFS= read -r line; do
               echo "::error title=pytest::${line}"
             done
-            head -60 pytest.out | while IFS= read -r line; do
+            head -30 pytest.clean | while IFS= read -r line; do
               echo "::error title=pytest-head::${line}"
             done
-            grep -inE "(timeout|Error|Exception|OSError|PermissionError|WinError|Traceback|INTERNALERROR)" pytest.out | head -40 | while IFS= read -r line; do
+            grep -inE "(timeout|Error|Exception|OSError|PermissionError|WinError|INTERNALERROR)" pytest.clean | head -40 | while IFS= read -r line; do
               echo "::error title=pytest-error::${line}"
             done
-            tail -40 pytest.out | while IFS= read -r line; do
+            tail -30 pytest.clean | while IFS= read -r line; do
               echo "::error title=pytest-tail::${line}"
             done
             {
