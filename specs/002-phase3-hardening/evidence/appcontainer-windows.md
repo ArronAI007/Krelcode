@@ -3,7 +3,19 @@
 **结论**：opt-in 的 Windows AppContainer 后端已在真实 `windows-latest` Runner 上通过
 集成测试；`auto` 仍保持 static，不改变默认安全姿态。
 
-## 证据
+## 最新全绿运行
+
+| 项目 | 值 |
+|---|---|
+| Commit | `ed42f4a` |
+| Run | [47473953525](https://github.com/ArronAI007/Krelcode/actions/runs/47473953525)（overall **success**） |
+| Python 3.11 / windows-latest | [job 145528862256](https://github.com/ArronAI007/Krelcode/actions/runs/47473953525/job/145528862256)：AppContainer 步骤 success |
+| Python 3.12 / windows-latest | [job 145528862127](https://github.com/ArronAI007/Krelcode/actions/runs/47473953525/job/145528862127)：AppContainer 步骤 success |
+
+Windows full suite 现为 **tracked non-blocking**（POSIX 测试债务见
+`docs/windows-test-portability.md`）；AppContainer 步骤是阻塞门禁。
+
+## 首次通过证据
 
 | 项目 | 值 |
 |---|---|
