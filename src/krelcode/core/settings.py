@@ -451,6 +451,10 @@ class ToolingSettings:
     database_enabled: bool = False
     lsp_enabled: bool = False
     web_search_enabled: bool = False
+    profile: str = "team"
+    packs: Tuple[str, ...] = ()
+    include: Tuple[str, ...] = ()
+    exclude: Tuple[str, ...] = ()
     raw: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
 
     @classmethod
@@ -462,12 +466,17 @@ class ToolingSettings:
             name: _Reader(name, root.get(name), issues)
             for name in ("browser", "notebook", "database", "lsp", "web_search")
         }
+        tools = _Reader("tools", root.get("tools"), issues)
         return cls(
             browser_enabled=readers["browser"].flag("enabled", False),
             notebook_enabled=readers["notebook"].flag("enabled", False),
             database_enabled=readers["database"].flag("enabled", False),
             lsp_enabled=readers["lsp"].flag("enabled", False),
             web_search_enabled=readers["web_search"].flag("enabled", False),
+            profile=tools.text("profile", "team") or "team",
+            packs=tools.texts("packs"),
+            include=tools.texts("include"),
+            exclude=tools.texts("exclude"),
             raw={name: dict(reader.data) for name, reader in readers.items()},
         )
 

@@ -4,14 +4,11 @@
 - 同批只读 tool_calls 并行、写操作串行，结果按原序回填
 - 卡死检测、重复失败守卫与最大步数守卫
 """
-
 from pathlib import Path
-
 from krelcode.core.layout import WorkspaceLayout
 import asyncio
 from dataclasses import replace
 from typing import Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, cast
-
 from krelcode.core.hooks import HookPort
 from krelcode.core.interactions import UserInputPort
 from krelcode.core.redact import SecretRedactor
@@ -175,6 +172,7 @@ class AgentLoop(
             )
         self._runtime_state = AgentRuntimeState()
         self._trace_binder = TraceSpanBinder()
+        self.tool_profile: Optional[frozenset[str]] = None
         self.services = build_agent_services(
             llm=llm,
             registry=registry,
@@ -468,6 +466,7 @@ class AgentLoop(
             self.services.core.registry,
             intent=self._turn_intent,
             runtime=self._turn_tool_context.runtime,
+            initial_tools=self.tool_profile,
         )
         skill_manager = getattr(self, "skill_manager", None)
         self.task_capability_lock = build_task_capability_lock(
@@ -748,6 +747,7 @@ class AgentLoop(
                 self.services.core.registry,
                 intent=self._turn_intent,
                 runtime=self._turn_tool_context.runtime,
+                initial_tools=self.tool_profile,
             )
         return self._active_tool_pool
 

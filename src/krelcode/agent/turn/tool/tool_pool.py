@@ -78,6 +78,7 @@ class TurnToolPool:
         registry: ToolRegistry,
         intent: Optional[TurnIntent] = None,
         runtime: Optional[RuntimeSnapshot] = None,
+        initial_tools: Optional[Iterable[str]] = None,
     ) -> None:
         self._registry = registry
         self._runtime = runtime
@@ -101,10 +102,14 @@ class TurnToolPool:
                 prompt_spec=prompt_spec,
             )
 
-        self._loaded = frozenset(
+        core_names = {
             name for name, entry in self._entries.items()
             if entry.descriptor.tier is ToolTier.CORE
-        )
+        }
+        if initial_tools is not None:
+            core_names.update(
+                name for name in initial_tools if name in self._entries)
+        self._loaded = frozenset(core_names)
         if intent is not None:
             bundled = {
                 name
@@ -367,6 +372,7 @@ class TurnToolPool:
             self._registry,
             intent=intent,
             runtime=runtime,
+            initial_tools=self._loaded,
         )
         rebuilt.load_tools(self.loaded_names())
         return rebuilt

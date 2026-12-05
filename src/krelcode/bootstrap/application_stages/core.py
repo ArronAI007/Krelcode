@@ -1,7 +1,5 @@
 """Core agent, policy, audit, and MCP runtime construction."""
 from __future__ import annotations
-
-
 import os
 import sys
 import time
@@ -9,7 +7,6 @@ import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Mapping, Optional, Sequence, cast
-
 from ... import __version__
 from ...agent.turn.entry.runtime import AgentRuntime
 from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
@@ -118,6 +115,7 @@ from ...storage.runtime_catalog import (
     register_workspace,
 )
 from ...tools.catalog_tool import AssetCatalogTool
+from ...tools.catalog_profiles import configured_tool_names
 from ...storage.state_pointer_store import LocalPartitionedStatePointerStore
 from ...storage.derived_index_store import LocalDerivedIndexStore
 from ...storage.object_references import LocalObjectReferenceRegistry
@@ -983,6 +981,8 @@ async def build_core_services(
         state_object_catalog,
         lifecycle_planner=LocalCatalogLifecyclePlanner(state_object_catalog),
     ))
+    loop.tool_profile = configured_tool_names(
+        context.settings.tooling, all_names=loop.registry.names())
     state_pointer_store = LocalPartitionedStatePointerStore(
         runtime_state_path.with_suffix("")
     )

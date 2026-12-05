@@ -678,6 +678,11 @@ open_browser = false                 # true 时启动 CLI 后自动打开浏览�
 enabled = []                         # 启用的功能开关名；工具池可按开关过滤
 
 [tools]
+profile = "team"                     # full / team / team-delegation / team-research / team-data / team-ops / minimal
+packs = []                           # 额外能力包：code-intelligence / memory-assets / delegation /
+                                     # skills / web-browser / notebook / database / jobs
+include = []                         # 显式加入不在 profile/pack 中的工具名
+exclude = []                         # 从 profile/pack 结果中排除工具名
 disabled = []                        # 本轮工具池永久排除的工具名
 
 [skills]
