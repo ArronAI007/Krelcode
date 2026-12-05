@@ -215,6 +215,10 @@ class ModelTurnExecutor:
                 finish_reason=finished.finish_reason or "",
             ))
             usage = dict(finished.usage)
+            coordinator = getattr(host, "context_coordinator", None)
+            record_usage = getattr(coordinator, "record_usage", None)
+            if callable(record_usage):
+                record_usage(usage)
             host._token_total += usage.get("total_tokens") or (
                 usage.get("input_tokens", 0) + usage.get("output_tokens", 0))
             runtime_execution_id = str(

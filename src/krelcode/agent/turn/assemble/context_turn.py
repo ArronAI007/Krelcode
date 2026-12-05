@@ -97,6 +97,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
     def __init__(self, host: ContextTurnHostPort, dependencies: AgentDependencies) -> None:
         self.host = host
         self.dependencies = dependencies
+        self.usage_ratio = 1.0
         self._initialize_observability_state()
     def _initialize_observability_state(self) -> None:
         host = self.host
@@ -123,7 +124,16 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         host.last_mode_permission_contract = None
         host.last_microcompact_report = None
         host.last_compact_checkpoint = None
+
+    def record_usage(self, usage: Mapping[str, int]) -> None:
+        """Use the provider's input usage as a calibration anchor."""
+        snapshot = getattr(self.host, "last_context_snapshot", None)
+        estimated = int(getattr(snapshot, "estimated_input_tokens", 0) or 0)
+        actual = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        if estimated > 0 and actual > 0:
+            self.usage_ratio = min(2.0, max(0.5, actual / estimated))
     def reset(self) -> None:
+        self.usage_ratio = 1.0
         host = self.host
         host.last_prompt_plan = None
         host.last_provider_messages = None
@@ -558,6 +568,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             provider_name=str(
                 getattr(self.dependencies.llm, "name", "") or ""),
             dropped_items=dropped_context_items(host),
+            usage_ratio=self.usage_ratio,
         )
 
     async def prepare_model_request(

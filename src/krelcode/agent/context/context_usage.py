@@ -60,6 +60,7 @@ def build_context_usage_snapshot(
     prepared_request: Optional[PreparedLLMRequest] = None,
     provider_name: str = "",
     output_reserve_tokens: Optional[int] = None,
+    usage_ratio: float = 1.0,
 ) -> ContextUsageSnapshot:
     """Build a compact snapshot for the messages about to be sent.
 
@@ -71,10 +72,14 @@ def build_context_usage_snapshot(
     message_list = list(messages)
     schema_tokens = estimate_tool_schema_tokens(tool_specs)
     heuristic_input = estimate_history_tokens(message_list) + schema_tokens
+    ratio = min(2.0, max(0.5, float(usage_ratio or 1.0)))
     estimated = (
         prepared_request.request_body_tokens
         if prepared_request is not None else heuristic_input
     )
+    if ratio != 1.0:
+        # 用上一次 provider usage 校准启发式，降低 chars/4 的系统偏差。
+        estimated = max(1, int(estimated * ratio))
 
     contributions: List[Tuple[str, str, int]] = []
     if context_assembly is not None:

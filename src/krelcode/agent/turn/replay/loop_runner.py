@@ -43,6 +43,7 @@ from krelcode.core.events import (
     MiddlewareEvaluated,
     RecoveryDecided,
 )
+from ....llm.base import FINISH_LENGTH
 from ..assemble.acceptance import AcceptanceGateError, AcceptanceReviewRequired
 from ....contracts.acceptance import HumanReviewSignature
 from ..assemble.contract_gate import contract_verification_gaps
@@ -232,6 +233,35 @@ class TurnLoopRunner:
             f"模型判断下一步（Step {step}）",
         )
         llm_turn = await host._llm_turn(step)
+        if (
+            llm_turn.finish_reason == FINISH_LENGTH
+            and not llm_turn.message.tool_calls
+        ):
+            # 输出被长度截断时先压缩上下文并重试一次；仍失败再按协议错误终止。
+            await record_llm_budget(
+                budget_host,
+                dict(llm_turn.usage),
+                total_tokens=host._token_total,
+            )
+            microcompact = getattr(host, "microcompact_tools", None)
+            if callable(microcompact):
+                await microcompact(trigger="length_recovery")
+            snapshot = getattr(host, "last_context_snapshot", None)
+            compress = getattr(host, "compress_context", None)
+            if callable(compress):
+                await compress(
+                    force=True,
+                    request_tokens=(
+                        snapshot.estimated_input_tokens
+                        if snapshot is not None else None),
+                    output_reserve_tokens=(
+                        snapshot.output_reserve_tokens
+                        if snapshot is not None else 0),
+                    model_context_window=(
+                        snapshot.model_context_window
+                        if snapshot is not None else None),
+                )
+            llm_turn = await host._llm_turn(step)
         if host.budget_ledger is not None:
             host.budget_ledger.record_step()
         await record_llm_budget(
