@@ -47,7 +47,10 @@ from krelcode.agent.context.attachments import (
 )
 from krelcode.agent.context.workspace import WorkspaceContext, build_workspace_context_bundle
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
-from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
+from krelcode.agent.context.context_plan import (
+    ContextPlanSnapshot,
+    HistoryMetricsCache,
+)
 from krelcode.agent.context.context_source import ContextAssembly, ContextRequest, MemoryContextSource
 from krelcode.agent.context.context_request import (
     resolve_runtime_identity,
@@ -81,7 +84,7 @@ from krelcode.agent.turn.assemble.reminders import (
     ReminderContext,
     ReminderSelection,
 )
-from krelcode.core.tokens import estimate_history_tokens
+from krelcode.core.tokens import MessageTokenCache
 from krelcode.agent.context.tool_microcompact import MicrocompactReport
 from krelcode.safety.contract import build_mode_permission_contract
 
@@ -98,6 +101,8 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         self.host = host
         self.dependencies = dependencies
         self.usage_ratio = 1.0
+        self.history_metrics = HistoryMetricsCache()
+        self.message_tokens = MessageTokenCache()
         self._initialize_observability_state()
     def _initialize_observability_state(self) -> None:
         host = self.host
@@ -134,6 +139,8 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             self.usage_ratio = min(2.0, max(0.5, actual / estimated))
     def reset(self) -> None:
         self.usage_ratio = 1.0
+        self.history_metrics.clear()
+        self.message_tokens.clear()
         host = self.host
         host.last_prompt_plan = None
         host.last_provider_messages = None
@@ -192,7 +199,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         manager = self.dependencies.context_manager
         if manager is None:
             return False
-        history_tokens = estimate_history_tokens(host.history)
+        history_tokens = self.history_metrics.measure(host.history).tokens
         before = max(history_tokens, int(request_tokens or 0))
         extra_tokens = max(0, before - history_tokens)
         needs_compression = force or manager.over_budget(
@@ -242,7 +249,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         working_snapshot = self.dependencies.working_context_store.snapshot()
         result = cast(Optional[CompactResult], manager.last_compact_result)
         rehydration = await apply_compaction_rehydration(host, workspace_root=self.dependencies.workspace_root, history=pre_compact_history, working_context=working_snapshot, trigger=result.trigger, generation=result.generation, policy=self.dependencies.compaction_rehydration_policy, redactor=self.dependencies.redactor.redact if self.dependencies.redactor is not None else None) if result is not None else None
-        after = estimate_history_tokens(host.history) + extra_tokens
+        after = self.history_metrics.measure(host.history).tokens + extra_tokens
         quality = await complete_compaction_lifecycle(host, commit=commit, summary=result.summary, pre_compact_history=pre_compact_history, head_end=result.boundary.head_end, middle_end=result.boundary.middle_end, before_tokens=before, after_tokens=after, rehydration_tokens=rehydration.total_tokens if rehydration is not None else 0, workspace_root=self.dependencies.workspace_root) if result is not None else None
         checkpoint, store = None, self.dependencies.compact_checkpoint_store
         if result is not None and store is not None:
@@ -347,7 +354,9 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         if not max_tokens:
             return 0.0
         return min(
-            1.0, estimate_history_tokens(self.host.history) / max_tokens)
+            1.0,
+            self.history_metrics.measure(self.host.history).tokens / max_tokens,
+        )
 
     def observe_prompt_surfaces(
         self,
@@ -482,7 +491,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             prompt_plan,
             turn_id=host._current_turn_id,
             step=step,
-            history_digest=history_digest(host.history),
+            history_digest=self.history_metrics.measure(host.history).digest,
             tools=tuple(prompt_specs or ()),
             dropped_items=dropped_context_items(host),
             previous=previous_prompt_plan,
@@ -571,6 +580,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
                 getattr(self.dependencies.llm, "name", "") or ""),
             dropped_items=dropped_context_items(host),
             usage_ratio=self.usage_ratio,
+            token_cache=self.message_tokens,
         )
 
     async def prepare_model_request(

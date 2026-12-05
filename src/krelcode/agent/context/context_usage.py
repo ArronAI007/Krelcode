@@ -14,6 +14,7 @@ from krelcode.agent.prompt.fragments import (
     GROUP_RUNTIME, GROUP_WORKSPACE, PromptFragment, PromptSnapshot,
 )
 from krelcode.core.tokens import (
+    MessageTokenCache,
     estimate_history_tokens,
     estimate_text_tokens,
 )
@@ -61,6 +62,7 @@ def build_context_usage_snapshot(
     provider_name: str = "",
     output_reserve_tokens: Optional[int] = None,
     usage_ratio: float = 1.0,
+    token_cache: MessageTokenCache | None = None,
 ) -> ContextUsageSnapshot:
     """Build a compact snapshot for the messages about to be sent.
 
@@ -71,7 +73,11 @@ def build_context_usage_snapshot(
     """
     message_list = list(messages)
     schema_tokens = estimate_tool_schema_tokens(tool_specs)
-    heuristic_input = estimate_history_tokens(message_list) + schema_tokens
+    heuristic_input = (
+        token_cache.total(message_list)
+        if token_cache is not None
+        else estimate_history_tokens(message_list)
+    ) + schema_tokens
     ratio = min(2.0, max(0.5, float(usage_ratio or 1.0)))
     estimated = (
         prepared_request.request_body_tokens
@@ -108,7 +114,15 @@ def build_context_usage_snapshot(
         else message_list
     )
     if history:
-        contributions.append(("history", "history", estimate_history_tokens(history)))
+        contributions.append((
+            "history",
+            "history",
+            (
+                token_cache.total(history)
+                if token_cache is not None
+                else estimate_history_tokens(history)
+            ),
+        ))
     if schema_tokens:
         contributions.append(("tool_schema", "tool_schema", schema_tokens))
 

@@ -51,3 +51,68 @@ def estimate_message_tokens(message: Message) -> int:
 
 def estimate_history_tokens(history: Iterable[Message]) -> int:
     return sum(estimate_message_tokens(message) for message in history)
+
+
+def _message_signature(message: Message) -> tuple[object, ...]:
+    """Cheap identity signature for cache invalidation.
+
+    Strings and containers are replaced rather than mutated in the turn loop;
+    comparing object identity avoids re-scanning long tool output on every
+    step while still detecting the common in-place content replacement.
+    """
+    calls = tuple(
+        (call.id, call.name, id(call.arguments))
+        for call in (message.tool_calls or ())
+    )
+    return (
+        message.role,
+        id(message.content),
+        calls,
+        id(message.tool_blocks),
+        id(message.images),
+        id(message.provider_meta),
+        id(message.tool_meta),
+    )
+
+
+class MessageTokenCache:
+    """Per-message token cache for repeated budget/usage snapshots.
+
+    A turn re-estimates the same history several times per step.  Keeping the
+    last estimate per message changes that from O(steps × history text) to
+    O(new messages + history length).  The cache holds the message object, so
+    CPython cannot recycle an ``id`` while an entry is live.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[int, tuple[tuple[object, ...], int, Message]] = {}
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+    def tokens(self, message: Message) -> int:
+        key = id(message)
+        signature = _message_signature(message)
+        cached = self._entries.get(key)
+        if (
+            cached is not None
+            and cached[0] == signature
+            and cached[2] is message
+        ):
+            return cached[1]
+        value = estimate_message_tokens(message)
+        self._entries[key] = (signature, value, message)
+        return value
+
+    def total(self, history: Iterable[Message]) -> int:
+        return sum(self.tokens(message) for message in history)
+
+
+__all__ = [
+    "CHARS_PER_TOKEN",
+    "MessageTokenCache",
+    "estimate_history_tokens",
+    "estimate_message_tokens",
+    "estimate_text_tokens",
+    "is_cjk",
+]

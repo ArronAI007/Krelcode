@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Iterable, Mapping, Sequence, cast
 
 from krelcode.core.messages import Message
+from krelcode.core.tokens import estimate_message_tokens
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
 from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
 
@@ -21,39 +22,149 @@ if TYPE_CHECKING:
     from krelcode.agent.context.context_source import ContextAssembly
 
 
-def history_digest(history: Iterable[Message]) -> str:
-    """Stable digest for normalized message history (not provider wire data)."""
-    payload = []
-    for message in history:
-        payload.append({
-            "role": message.role,
-            "content": message.content or "",
-            "tool_calls": [
-                {
-                    "id": call.id,
-                    "name": call.name,
-                    "arguments": call.arguments,
-                }
-                for call in (message.tool_calls or ())
-            ],
-            "tool_call_id": message.tool_call_id or "",
-            "tool_name": message.tool_name or "",
-            "tool_is_error": message.tool_is_error,
-            "tool_meta": message.tool_meta or {},
-            "provider_meta": message.provider_meta or {},
-            "images": [
-                {
-                    "media_type": image.media_type,
-                    "source_path": image.source_path or "",
-                }
-                for image in (message.images or ())
-            ],
-        })
-    encoded = json.dumps(
-        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+def history_message_payload(message: Message) -> dict[str, object]:
+    """Canonical, content-bearing payload for one history message."""
+    return {
+        "role": message.role,
+        "content": message.content or "",
+        "tool_calls": [
+            {
+                "id": call.id,
+                "name": call.name,
+                "arguments": call.arguments,
+            }
+            for call in (message.tool_calls or ())
+        ],
+        "tool_call_id": message.tool_call_id or "",
+        "tool_name": message.tool_name or "",
+        "tool_is_error": message.tool_is_error,
+        "tool_meta": message.tool_meta or {},
+        "provider_meta": message.provider_meta or {},
+        "images": [
+            {
+                "media_type": image.media_type,
+                "source_path": image.source_path or "",
+            }
+            for image in (message.images or ())
+        ],
+    }
+
+
+def _history_payload_bytes(message: Message) -> bytes:
+    return json.dumps(
+        history_message_payload(message),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
         default=str,
     ).encode("utf-8")
+
+
+def history_digest(history: Iterable[Message]) -> str:
+    """Stable digest for normalized message history (not provider wire data)."""
+    encoded = (
+        b"[" + b",".join(
+            _history_payload_bytes(message) for message in history) + b"]"
+    )
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _history_message_signature(message: Message) -> tuple[object, ...]:
+    """Identity-only signature used to invalidate the incremental cache."""
+    return (
+        id(message),
+        message.role,
+        id(message.content),
+        tuple(
+            (id(call), id(call.arguments), call.name)
+            for call in (message.tool_calls or ())
+        ),
+        id(message.tool_blocks),
+        id(message.images),
+        id(message.provider_meta),
+        id(message.tool_meta),
+    )
+
+
+@dataclass(frozen=True)
+class HistoryMetrics:
+    tokens: int
+    digest: str
+
+
+class HistoryMetricsCache:
+    """Incremental token total and digest for one evolving history list.
+
+    The digest algorithm is byte-for-byte identical to ``history_digest``:
+    a JSON array of ``history_message_payload`` objects.  Appends update a
+    running SHA-256 and token total; rewinds, replacements or in-place content
+    changes rebuild from scratch.
+    """
+
+    def __init__(self) -> None:
+        self._messages: list[Message] = []
+        self._signatures: list[tuple[object, ...]] = []
+        self._token_counts: list[int] = []
+        self._total_tokens = 0
+        self._hasher = hashlib.sha256(b"[")
+        self._count = 0
+
+    def clear(self) -> None:
+        self._messages.clear()
+        self._signatures.clear()
+        self._token_counts.clear()
+        self._total_tokens = 0
+        self._hasher = hashlib.sha256(b"[")
+        self._count = 0
+
+    def measure(self, history: Iterable[Message]) -> HistoryMetrics:
+        items = list(history)
+        if self._is_prefix(items):
+            for message in items[len(self._messages):]:
+                self._append(message)
+        elif not self._same(items):
+            self._rebuild(items)
+        return HistoryMetrics(
+            tokens=self._total_tokens,
+            digest=self._digest(),
+        )
+
+    def _is_prefix(self, items: Sequence[Message]) -> bool:
+        if len(items) < len(self._messages):
+            return False
+        return all(
+            items[index] is self._messages[index]
+            and _history_message_signature(items[index])
+            == self._signatures[index]
+            for index in range(len(self._messages))
+        )
+
+    def _same(self, items: Sequence[Message]) -> bool:
+        return (
+            len(items) == len(self._messages)
+            and self._is_prefix(items)
+        )
+
+    def _rebuild(self, items: Sequence[Message]) -> None:
+        self.clear()
+        for message in items:
+            self._append(message)
+
+    def _append(self, message: Message) -> None:
+        if self._count:
+            self._hasher.update(b",")
+        self._hasher.update(_history_payload_bytes(message))
+        tokens = estimate_message_tokens(message)
+        self._messages.append(message)
+        self._signatures.append(_history_message_signature(message))
+        self._token_counts.append(tokens)
+        self._total_tokens += tokens
+        self._count += 1
+
+    def _digest(self) -> str:
+        hasher = self._hasher.copy()
+        hasher.update(b"]")
+        return hasher.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -333,5 +444,8 @@ class ContextPlanSnapshot:
 __all__ = [
     "ContextPlanSnapshot",
     "ContextSourceSnapshot",
+    "HistoryMetrics",
+    "HistoryMetricsCache",
     "history_digest",
+    "history_message_payload",
 ]
