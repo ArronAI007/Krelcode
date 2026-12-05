@@ -378,12 +378,26 @@ Sandbox and safety:
         if credential_broker is not None and credential_grant is not None:
             await credential_broker.revoke(credential_grant.grant_id)
 
-        chunks: list[bytes] = []
         emitted_chars = 0
         overflow_notice_sent = False
+        head_text = ""
+        tail_text = ""
+        total_chars = 0
+        total_bytes = 0
+
+        def capture(text: str) -> None:
+            nonlocal head_text, tail_text, total_chars
+            if not text:
+                return
+            total_chars += len(text)
+            if len(head_text) < MAX_OUTPUT_CHARS:
+                head_text += text[:MAX_OUTPUT_CHARS - len(head_text)]
+            tail_text += text
+            if len(tail_text) > MAX_OUTPUT_CHARS:
+                tail_text = tail_text[-MAX_OUTPUT_CHARS:]
 
         async def consume_output() -> None:
-            nonlocal emitted_chars, overflow_notice_sent
+            nonlocal emitted_chars, overflow_notice_sent, total_bytes
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             assert proc.stdout is not None
             while True:
@@ -391,10 +405,11 @@ Sandbox and safety:
                 chunk = await proc.stdout.read(4096)
                 if not chunk:
                     break
-                chunks.append(chunk)
+                total_bytes += len(chunk)
                 text = decoder.decode(chunk)
                 if not text:
                     continue
+                capture(text)
                 remaining = max(0, MAX_OUTPUT_CHARS - emitted_chars)
                 if remaining:
                     delta = text[:remaining]
@@ -408,6 +423,7 @@ Sandbox and safety:
                     )
             tail = decoder.decode(b"", final=True)
             if tail:
+                capture(tail)
                 remaining = max(0, MAX_OUTPUT_CHARS - emitted_chars)
                 if remaining:
                     await ctx.emit_output(tail[:remaining], "combined")
@@ -424,13 +440,20 @@ Sandbox and safety:
                 },
             )
             reader_task = asyncio.create_task(consume_output())
-            await asyncio.wait_for(reader_task, timeout=timeout)
-            await proc.wait()
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            await asyncio.wait_for(
+                reader_task, timeout=max(0.001, deadline - loop.time()))
+            if proc.returncode is None:
+                await asyncio.wait_for(
+                    proc.wait(),
+                    timeout=max(0.001, deadline - loop.time()),
+                )
         except asyncio.TimeoutError:
             await stop_process_tree(proc, force=True, timeout=5)
             await ctx.emit_progress("命令超时，已终止整个进程组")
-            raw = b"".join(chunks)
-            output, truncated = _bounded_output(raw)
+            output, truncated = _bounded_text(
+                head_text, tail_text, total_chars)
             exit_code = proc.returncode
             return ToolResult(
                 content=f"命令超时（>{timeout:g}s），已终止进程组: {command}",
@@ -443,7 +466,7 @@ Sandbox and safety:
                     parent_pid=os.getpid(),
                     process_group_id=process_group,
                     duration_ms=_elapsed_ms(command_started),
-                    output_bytes=len(raw),
+                    output_bytes=total_bytes,
                     output_truncated=truncated,
                 ),
             )
@@ -455,8 +478,8 @@ Sandbox and safety:
             await stop_process_tree(proc, force=True, timeout=5)
             raise
 
-        raw = b"".join(chunks)
-        output, truncated = _bounded_output(raw)
+        output, truncated = _bounded_text(
+            head_text, tail_text, total_chars)
         exit_code = proc.returncode if proc.returncode is not None else -1
         # bwrap/容器会按 shell 约定返回 128+N；还原成负信号号，保持与直跑一致。
         if (
@@ -484,7 +507,7 @@ Sandbox and safety:
                 parent_pid=os.getpid(),
                 process_group_id=process_group,
                 duration_ms=_elapsed_ms(command_started),
-                output_bytes=len(raw),
+                output_bytes=total_bytes,
                 output_truncated=truncated,
             ) | {
                 "sandbox_backend": getattr(sandbox, "backend", "none"),
@@ -506,10 +529,27 @@ def _elapsed_ms(started: float) -> float:
     return max(0.0, (time.perf_counter() - started) * 1000.0)
 
 
-def _bounded_output(raw: bytes) -> tuple[str, bool]:
-    decoded = raw.decode("utf-8", "replace")
-    output = truncate_middle(decoded, MAX_OUTPUT_CHARS)
-    return output, output != decoded
+def _bounded_text(
+    head_text: str,
+    tail_text: str,
+    total_chars: int,
+) -> tuple[str, bool]:
+    """Compose the preview from bounded head/tail captures.
+
+    Keeping the full byte stream in memory makes a chatty command an
+    unbounded allocator; the marker count still reflects the real stream.
+    """
+    if total_chars <= MAX_OUTPUT_CHARS:
+        return head_text, False
+    head_chars = MAX_OUTPUT_CHARS * 2 // 3
+    tail_chars = MAX_OUTPUT_CHARS - head_chars
+    omitted = total_chars - head_chars - tail_chars
+    return (
+        head_text[:head_chars]
+        + f"\n…[中间截断 {omitted} 字符]…\n"
+        + tail_text[-tail_chars:],
+        True,
+    )
 
 
 def _command_data(

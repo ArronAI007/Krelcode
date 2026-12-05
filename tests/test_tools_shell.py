@@ -299,3 +299,26 @@ def test_run_command_strips_sensitive_env(ws, monkeypatch):
     assert "sk-super-secret-123" not in r.content
     assert "KRELCODE_TEST_API_KEY" not in r.content
     assert "KRELCODE_BENIGN_VAR=visible" in r.content
+
+
+def test_bounded_text_keeps_head_and_tail_with_real_marker():
+    from krelcode.tools.builtin.run_command import MAX_OUTPUT_CHARS, _bounded_text
+
+    head = "a" * MAX_OUTPUT_CHARS
+    tail = "z" * MAX_OUTPUT_CHARS
+    output, truncated = _bounded_text(head, tail, 10_000_000)
+
+    assert truncated
+    assert "中间截断" in output
+    assert output.startswith("a")
+    assert output.endswith("z")
+    assert len(output) < MAX_OUTPUT_CHARS + 100
+
+
+def test_tool_output_path_sanitizes_provider_call_id():
+    from krelcode.agent.turn.tool.tool_support import _safe_call_id
+
+    escaped = _safe_call_id("../../escape", 1)
+    assert "/" not in escaped and escaped.endswith("escape")
+    assert _safe_call_id("..", 7) == "call7"
+    assert _safe_call_id("call/with spaces", 2) == "callwithspaces"

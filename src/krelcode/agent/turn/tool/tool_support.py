@@ -91,6 +91,18 @@ def build_tool_execution_facts(
     }
 
 
+def _safe_call_id(value: object, history_size: int) -> str:
+    """Keep provider call ids from becoming path components."""
+    raw = str(value or "").strip()
+    safe = "".join(
+        char for char in raw
+        if char.isalnum() or char in "-_."
+    )[:80]
+    if safe in {"", ".", ".."}:
+        safe = f"call{history_size}"
+    return safe
+
+
 def persisted_output_path(content: str) -> str:
     match = re.search(r"全文已存盘:\s*([^\]\n]+)", content or "")
     return match.group(1).strip()[:1_000] if match else ""
@@ -113,7 +125,7 @@ def persist_tool_output(
             item if item.isalnum() or item in "-_" else "_"
             for item in tool_call.name
         )
-        call_id = tool_call.id or f"call{history_size}"
+        call_id = _safe_call_id(tool_call.id, history_size)
         path = out_dir / f"{safe_name}_{call_id}.txt"
         path.write_text(content, encoding="utf-8")
     except OSError as exc:
