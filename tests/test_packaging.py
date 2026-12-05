@@ -154,3 +154,14 @@ def test_parser_help_renders():
     text = build_parser().format_help()
     assert "--context-tokens" in text and "75%" in text
     assert "--output-format" in text and "review" in text
+
+
+def test_windows_shell_argv_wraps_quoted_executable():
+    from krelcode.core.process import ProcessPlatform
+    windows = ProcessPlatform(
+        family="windows", system="Windows", shell="cmd.exe",
+        shell_args=("/c",), shell_dialect="cmd")
+    command = '"C:\\Program Files\\Python\\python.exe" -c "print(1)"'
+    argv = windows.shell_argv(command)
+    assert argv[:2] == ["cmd.exe", "/c"]
+    assert argv[2] == f'"{command}"'

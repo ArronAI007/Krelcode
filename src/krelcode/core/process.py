@@ -49,6 +49,11 @@ class ProcessPlatform:
         return self.family == "windows"
 
     def shell_argv(self, command: str) -> list[str]:
+        if self.windows and command.startswith('"'):
+            # cmd /c strips the first/last quote when the command starts with
+            # a quoted executable ("C:\Program Files\..."). An extra wrapping
+            # pair keeps the inner quoting intact.
+            command = f'"{command}"'
         return [self.shell, *self.shell_args, command]
 
     def subprocess_kwargs(self) -> ProcessIsolationKwargs:

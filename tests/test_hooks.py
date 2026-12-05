@@ -52,8 +52,20 @@ def write_literal(target: str, text: str, *, append: bool = False) -> str:
 
 def json_out(pairs: str) -> str:
     return py(
-        "import json,sys; sys.stdout.write(json.dumps(" + pairs
-        + ", ensure_ascii=False))")
+        "import json,sys; sys.stdout.buffer.write(json.dumps(" + pairs
+        + ", ensure_ascii=False).encode('utf-8'))")
+
+
+def stdout_utf8(text: str) -> str:
+    return py(
+        "import sys; sys.stdout.buffer.write("
+        f"'{text}'.encode('utf-8'))")
+
+
+def stderr_utf8(text: str, exit_code: int = 0) -> str:
+    return py(
+        "import sys; sys.stderr.buffer.write("
+        f"'{text}'.encode('utf-8')); sys.exit({exit_code})")
 
 # -- 配置解析 ------------------------------------------------------------------------------
 
@@ -228,7 +240,7 @@ def test_user_input_hook_parse_is_supported(tmp_path):
 
 def test_repl_input_hook_context_reaches_model_history(tmp_path):
     runner = HookRunner(tmp_path, [
-        HookSpec("user_input", py("import sys; sys.stdout.write('项目规则：先读 AGENTS.md')")),
+        HookSpec("user_input", stdout_utf8("项目规则：先读 AGENTS.md")),
     ])
     processor = InputProcessor(
         tmp_path,
@@ -316,7 +328,7 @@ def test_structured_hook_output_can_block_before_tool(tmp_path):
 
 def test_pre_tool_exit_code_two_blocks_with_stderr_reason(tmp_path):
     runner = HookRunner(tmp_path, [
-        HookSpec("pre_tool_use", py("import sys; sys.stderr.write('安全检查失败'); sys.exit(2)")),
+        HookSpec("pre_tool_use", stderr_utf8("安全检查失败", 2)),
     ])
     result = asyncio.run(runner.before_tool(
         ToolCall("c1", "run_command", {"command": "ls"})))
