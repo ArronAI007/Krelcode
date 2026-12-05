@@ -111,6 +111,9 @@ class SessionRecorder:
             record["turn_id"] = turn_id
         self._write(record)
 
+    def set_inherited_parent(self, entry_id: str, history_count: int) -> None:
+        self.entries.set_inherited_parent(entry_id, history_count)
+
     def record_compaction(self, event: object) -> None:
         self.entries.record_compaction(event)
 

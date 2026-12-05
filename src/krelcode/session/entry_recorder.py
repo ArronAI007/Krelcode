@@ -45,6 +45,7 @@ class EntryRecorder:
         self.seq = 0
         self.current_id = ""
         self.pending_parent = ""
+        self.inherited_count = 0
         self._load()
 
     @property
@@ -53,6 +54,14 @@ class EntryRecorder:
 
     def _load(self) -> None:
         for record in load_entry_records(self.path):
+            if record.get("type") == "entry_inherit":
+                self.inherited_count = _as_int(
+                    record.get("history_count", 0), 0)
+                inherited = str(record.get("parent_entry_id") or "")
+                if inherited:
+                    self.current_id = inherited
+                    self.pending_parent = inherited
+                continue
             entry_id = str(record.get("entry_id") or "")
             if not entry_id:
                 continue
@@ -99,9 +108,23 @@ class EntryRecorder:
         self.current_id = entry_id
         return entry_id
 
+    def set_inherited_parent(
+        self,
+        entry_id: str,
+        history_count: int,
+    ) -> None:
+        self.pending_parent = str(entry_id or "")
+        self.inherited_count = max(0, int(history_count))
+        if entry_id:
+            self._write({
+                "type": "entry_inherit",
+                "history_count": self.inherited_count,
+                "parent_entry_id": str(entry_id),
+            })
+
     def record_new(self, history: Sequence[Message]) -> None:
-        start = 0
-        for index in range(len(history)):
+        start = min(self.inherited_count, len(history))
+        for index in range(start, len(history)):
             if (
                 self.links.get(index) is None
                 or self.digests.get(index) != message_digest(history[index])
@@ -140,6 +163,7 @@ class EntryRecorder:
                 "strategy": getattr(event, "strategy", ""),
                 "generation": getattr(event, "generation", 0),
                 "checkpoint_id": getattr(event, "checkpoint_id", ""),
+                "summary": getattr(event, "summary", ""),
             },
         )
         self.pending_parent = entry_id

@@ -38,6 +38,7 @@ class ContextCompressed(AgentEvent):
     low_watermark_tokens: int = 0
     source_savings: Tuple[Tuple[str, int], ...] = ()
     checkpoint_id: str = ""
+    summary: str = ""
     summary_attempt: Mapping[str, object] = field(default_factory=dict)
 
 

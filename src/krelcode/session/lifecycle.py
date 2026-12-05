@@ -22,6 +22,7 @@ from .manager import (
     inspect_session,
     resolve_session_target,
 )
+from .entry_tree import load_entry_records
 from .recorder import SessionRecorder, new_session_path
 
 
@@ -111,6 +112,7 @@ class SessionLifecycle:
         *,
         title: str,
         parent_id: str,
+        parent_entry_id: str = "",
         context_checkpoint: Optional[ContextCheckpoint] = None,
     ) -> None:
         if self.sessions_dir is None:
@@ -127,6 +129,9 @@ class SessionLifecycle:
             metadata=metadata,
         )
         recorder.attach(self.loop.services.core.bus)
+        if parent_entry_id:
+            recorder.set_inherited_parent(
+                parent_entry_id, len(self.loop.history))
         recorder.flush_history()
         self.loop.services.session.recorder = recorder
         self.session_path = path
@@ -162,6 +167,10 @@ class SessionLifecycle:
         title = title.strip() or f"Fork · {time.strftime('%Y-%m-%d %H:%M:%S')}"
         self._validate_title(title)
         self._flush_current()
+        recorder_before = self.loop.services.session.recorder
+        parent_entry_id = (
+            recorder_before.current_entry_id
+            if recorder_before is not None else "")
         parent_id = self.session_path.stem if self.session_path else ""
         source_session_id = parent_id
         if history is not None:
@@ -185,6 +194,7 @@ class SessionLifecycle:
             path,
             title=title,
             parent_id=parent_id,
+            parent_entry_id=parent_entry_id,
             context_checkpoint=copied_checkpoint,
         )
         return path
@@ -220,10 +230,14 @@ class SessionLifecycle:
                         session_id=new_path.stem,
                         parent_checkpoint_id=source_checkpoint.id,
                     )
+            source_entries = load_entry_records(path)
             self._activate(
                 new_path,
                 title=title[:80],
                 parent_id=parent_id,
+                parent_entry_id=(
+                    str(source_entries[-1].get("entry_id") or "")
+                    if source_entries else ""),
                 context_checkpoint=copied_checkpoint,
             )
         return True

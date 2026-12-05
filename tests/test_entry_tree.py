@@ -75,7 +75,7 @@ def test_compaction_and_branch_summary_are_entry_nodes(tmp_path: Path) -> None:
     recorder.record_branch_summary("left branch summary", to_turn="other")
     recorder.record_compaction(SimpleNamespace(
         before_tokens=12000, after_tokens=4000, strategy="structured",
-        generation=2, checkpoint_id="ck-1"))
+        generation=2, checkpoint_id="ck-1", summary="compacted handoff"))
 
     roots = build_entry_tree(load_entry_records(path))
     flat = flatten_entry_tree(roots)
@@ -83,4 +83,5 @@ def test_compaction_and_branch_summary_are_entry_nodes(tmp_path: Path) -> None:
     assert kinds == ["message", "message", "branch_summary", "compaction"]
     assert flat[2].parent_id == flat[1].entry_id
     assert flat[3].parent_id == flat[2].entry_id
+    assert flat[3].payload["summary"] == "compacted handoff"
     assert recorder.current_entry_id == flat[3].entry_id

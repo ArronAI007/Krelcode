@@ -13,6 +13,7 @@ from ...lifecycle import (
     SessionLifecycleError,
 )
 from ...manager import (
+    SessionInfo,
     format_sessions,
     inspect_session,
     list_sessions,
@@ -145,7 +146,21 @@ async def _handle_entry_tree(ctx: CommandContext, arguments: str) -> CommandResu
     ) or ctx.session_path
     if path is None:
         return _ok("  （当前没有会话文件）")
-    roots = build_entry_tree(load_entry_records(Path(path)))
+    records: list[dict[str, object]] = []
+    if ctx.sessions_dir is not None:
+        infos = {info.session_id: info for info in list_sessions(ctx.sessions_dir)}
+        current_info = infos.get(Path(path).stem)
+        seen: set[str] = set()
+        chain: list[SessionInfo] = []
+        while current_info is not None and current_info.session_id not in seen:
+            seen.add(current_info.session_id)
+            chain.append(current_info)
+            current_info = infos.get(current_info.parent_id)
+        for item in reversed(chain):
+            records.extend(load_entry_records(item.path))
+    if not records:
+        records = load_entry_records(Path(path))
+    roots = build_entry_tree(records)
     recorder = ctx.loop.services.session.recorder
     current_id = recorder.current_entry_id if recorder is not None else ""
     if not arguments:

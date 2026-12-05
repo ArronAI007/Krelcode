@@ -300,6 +300,8 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             source_savings=(
                 result.source_savings if result is not None else ()),
             checkpoint_id=checkpoint.id if checkpoint is not None else "",
+            summary=(
+                result.summary.render() if result is not None else ""),
             summary_attempt=summary_attempt,
         ))
         if rehydration is not None:

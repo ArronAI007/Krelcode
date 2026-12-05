@@ -29,6 +29,7 @@ from krelcode.session.recorder import (
     load_branch_summaries,
     load_history,
 )
+from krelcode.session.entry_tree import load_entry_records
 from krelcode.session.restore import restore_session
 from krelcode.contracts.tool import PermissionMode
 from krelcode.safety.tool_context import ToolContext
@@ -447,3 +448,31 @@ def test_tree_entries_lists_and_forks_at_entry(tmp_path):
     result = asyncio.run(controller.execute_command("/tree entries 2"))
     assert "已从 entry 2 创建分支" in "\n".join(result.output)
     assert load_branch_summaries(loop.session_recorder.path)
+
+
+def test_fork_links_first_entry_to_source_leaf(tmp_path):
+    loop, bus, controller, _ = build_controller(tmp_path, session=True)
+
+    async def scenario():
+        await emit_turn(
+            loop, bus, controller, turn_id="turn-1", user="第一轮",
+            answer="答一")
+
+    asyncio.run(scenario())
+    source_leaf = loop.session_recorder.current_entry_id
+    asyncio.run(controller.execute_command("/fork"))
+
+    new_path = loop.session_recorder.path
+    records = [
+        json.loads(line) for line in new_path.read_text(
+            encoding="utf-8").splitlines() if line.strip()
+    ]
+    inherited = [
+        record for record in records if record.get("type") == "entry_inherit"
+    ]
+    assert inherited
+    assert inherited[0]["parent_entry_id"] == source_leaf
+
+    result = asyncio.run(controller.execute_command("/tree entries"))
+    text = "\n".join(result.output)
+    assert "system:" in text and "user:" in text and "assistant:" in text
