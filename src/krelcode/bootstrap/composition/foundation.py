@@ -227,7 +227,7 @@ async def build_runtime_foundation(
             redactor=redactor,
         )
     sandbox = build_execution_sandbox(args, config, workspace_root)
-    await announce_sandbox_degradation(bus, sandbox, log)
+    await announce_sandbox_degradation(bus, sandbox)
     tool_context = ToolContext(
         workspace_root=workspace_root,
         sandbox=sandbox,

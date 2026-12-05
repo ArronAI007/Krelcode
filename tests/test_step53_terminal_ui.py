@@ -181,7 +181,9 @@ def test_prompt_writer_finish_leaves_clean_shell_line():
     p.submitted(raw=True)
     before = buf.text
     p.finish()
-    assert buf.text == before                    # 已提交后光标位于下边界之后
+    # 已提交的输入（如 /exit）在退出时擦除，不在 shell 里留一行命令。
+    assert buf.text != before
+    assert buf.text.endswith(p.CLEAR_BELOW)
 
     p.show(IDLE_PROMPT)
     before = buf.text
@@ -550,7 +552,7 @@ def test_banner_contains_key_info(tmp_path):
     assert "tools" not in text
     assert "webui" in text and "http://127.0.0.1:8765/" in text
     assert "session" in text and "demo-session" in text
-    assert "sandbox" in text and "off" in text
+    assert "sandbox" not in text
     assert "/help" in text and "/exit" in text
 
 

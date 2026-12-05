@@ -87,6 +87,7 @@ class PromptWriter:
         self._rendered_rows = 0
         self._cursor_row = 0
         self._submitted = False
+        self._submitted_offset = 0
         self._status = ""
         self._last_status = ""
         self._panel_lines: tuple[str, ...] = ()
@@ -307,6 +308,7 @@ class PromptWriter:
             self._last = None
             self._last_status = ""
             self._submitted = was_visible
+            self._submitted_offset = after_content if was_visible else 0
 
     def hide(self) -> None:
         with self._lock:
@@ -320,15 +322,21 @@ class PromptWriter:
             self._cursor_row = 0
 
     def finish(self) -> None:
-        """退出前结束当前终端行，不在 shell 留下孤立空行。"""
+        """退出前结束当前终端行；已提交的输入（如 /exit）不留在屏幕上。"""
         with self._lock:
             if not self.enabled:
                 return
             if self._visible:
                 self.hide()
-            if not self._submitted:
+            if self._submitted:
+                # submitted() 把光标停在输入块下方；上移整个块再清除。
+                if self._submitted_offset:
+                    self._write(self.CURSOR_UP * self._submitted_offset + "\r")
+                self._write(self.CLEAR_BELOW)
+            else:
                 self._write("\r\n")
             self._submitted = False
+            self._submitted_offset = 0
 
 
 __all__ = [

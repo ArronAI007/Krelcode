@@ -143,7 +143,6 @@ class WebUIService:
             self._url = f"http://{display_host}:{actual_port}/?token={self.token}"
             if self.options.open_browser:
                 webbrowser.open(self._url)
-            self.note(f"[webui] 本地控制台: {self._url}")
             return True
         suffix = f": {last_error}" if last_error else ""
         self.note(f"[webui] 无法启动本地服务，CLI 继续运行{suffix}")

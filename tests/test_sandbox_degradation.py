@@ -74,12 +74,12 @@ def test_degradation_event_is_emitted(
     bus.subscribe(events.append)
 
     async def scenario() -> bool:
-        return await announce_sandbox_degradation(bus, sandbox, logs.append)
+        return await announce_sandbox_degradation(bus, sandbox)
 
     changed = asyncio.run(scenario())
 
     assert changed is True
-    assert logs and "已降级" in logs[0]
+    assert logs == []
     assert len(events) == 1
     event = events[0]
     assert isinstance(event, SandboxDegraded)
@@ -100,10 +100,10 @@ def test_no_degradation_is_silent(tmp_path: Path) -> None:
     bus.subscribe(events.append)
 
     async def scenario() -> bool:
-        return await announce_sandbox_degradation(bus, sandbox, logs.append)
+        return await announce_sandbox_degradation(bus, sandbox)
 
     assert asyncio.run(scenario()) is False
-    assert events == [] and logs == []
+    assert events == []
 
 
 def test_doctor_reports_degradation(

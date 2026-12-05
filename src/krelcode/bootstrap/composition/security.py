@@ -26,7 +26,6 @@ from krelcode.safety.policy import (
 from krelcode.safety.sandbox import ExecutionSandbox, SandboxError
 from krelcode.safety.appcontainer_sandbox import AppContainerSandbox
 from krelcode.safety.sandbox_degradation import (
-    degradation_notice,
     degradation_reason,
     is_degraded,
 )
@@ -39,17 +38,14 @@ from krelcode.storage.approval_consumptions import (
 async def announce_sandbox_degradation(
     bus: EventBus,
     sandbox: Optional[ExecutionSandbox],
-    log: Callable[[str], None],
 ) -> bool:
-    """Log and emit one degradation notice; return whether it was degraded.
+    """Emit one degradation event; return whether it was degraded.
 
-    Called from the composition root before the first turn so a user who asked
-    for ``auto`` never silently ends up with static-only auditing. Late event
-    subscribers still see the event if they attach before the first turn.
+    Startup output stays clean: the observable record is the event, not a
+    console line. ``krelcode doctor`` still reports the effective backend.
     """
     if sandbox is None or not is_degraded(sandbox):
         return False
-    log(degradation_notice(sandbox))
     await bus.emit(SandboxDegraded(
         requested_backend=sandbox.requested_backend,
         effective_backend=sandbox.backend,

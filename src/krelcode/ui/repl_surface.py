@@ -419,17 +419,6 @@ def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
         rendered_label = f"{DIM}{label_text}{RESET}" if color else label_text
         write(f"  {rendered_label} {value}")
 
-    sandbox = getattr(loop.tool_context, "sandbox", None)
-    sandbox_backend = str(getattr(sandbox, "backend", "") or "off")
-    sandbox_network = (
-        "network on" if bool(getattr(sandbox, "network", False))
-        else "network off"
-    )
-    if sandbox_backend == "static":
-        safety = f"static (limited) · {sandbox_network}"
-    else:
-        safety = f"{sandbox_backend} · {sandbox_network}"
-
     wordmark_width = max(_display_width(line) for line in _WORDMARK) + 2
     # 矮终端用紧凑标题：6 行大字 + 5 行卡片会把首屏内容全挤掉。
     if columns >= wordmark_width and rows >= 20:
@@ -447,7 +436,6 @@ def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
         row("session", Path(session_path).stem)
     if webui_url:
         row("webui", webui_url)
-    row("sandbox", safety)
     write(f"  {divider_rendered}")
 
     write(
