@@ -33,6 +33,7 @@ from ..safety.runtime import (
     PlanSnapshot,
 )
 from ..contracts.tool import PermissionMode
+from .branch_summary import abandoned_suffix, summarize_branch
 from .checkpoint import (
     CheckpointRestoreError,
     RestoreTurnsResult,
@@ -321,6 +322,7 @@ class RewindCoordinator:
         self._ensure_idle()
         entry = self.timeline.get(turn_index)
         removed = self.timeline.entries_from(turn_index)
+        abandoned = abandoned_suffix(self.loop.history, entry.history_before)
         try:
             files = (
                 self.checkpoints.restore_turns(
@@ -379,6 +381,13 @@ class RewindCoordinator:
             if current_plan is None:
                 current_plan = ContextPlanSnapshot()
             self.loop.last_context_plan = current_plan.restored_for(self.loop.history, '', working_context_sequence=self.loop.working_context_store.snapshot().sequence)
+        summary = summarize_branch(
+            abandoned,
+            from_turn=str(turn_index),
+            to_turn=removed[-1].turn_id if removed else "",
+        )
+        if summary:
+            self.loop.add_runtime_context([summary], source="branch_summary")
         self.plan_manager.restore(entry.plan_before)
         self.timeline.truncate_before(turn_index)
 
@@ -420,6 +429,14 @@ class RewindCoordinator:
         fork_history = (
             checkpoint.history if checkpoint is not None and checkpoint.history
             else entry.history_after)
+        abandoned = abandoned_suffix(self.loop.history, fork_history)
+        summary = summarize_branch(
+            abandoned,
+            from_turn=str(turn_index),
+            to_turn="当前",
+        )
+        if summary:
+            self.loop.add_runtime_context([summary], source="branch_summary")
         try:
             path = self.session_lifecycle.fork(
                 fork_title,

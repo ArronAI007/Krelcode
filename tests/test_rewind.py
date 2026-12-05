@@ -366,3 +366,23 @@ def test_rewind_command_is_registered_and_undo_remains_available():
     assert registry.resolve("/rewind") is not None
     assert registry.resolve("/undo") is not None
     assert registry.resolve("/fork").argument_hint == "[--turn <n>] [名称]"
+
+
+def test_rewind_injects_branch_summary_into_runtime_context(tmp_path):
+    loop, bus, controller, _ = build_controller(tmp_path, session=True)
+
+    async def scenario():
+        await emit_turn(
+            loop, bus, controller, turn_id="turn-1", user="第一轮",
+            answer="答一")
+        await emit_turn(
+            loop, bus, controller, turn_id="turn-2", user="第二轮",
+            answer="答二")
+
+    asyncio.run(scenario())
+    controller.rewind.rewind(2)
+
+    assert any(
+        "[分支摘要]" in item and "第二轮" in item
+        for item in loop.runtime_context
+    )
