@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from ...contracts.tool import ToolContext
-from krelcode.contracts.tool import ToolResult
+from krelcode.contracts.tool import ToolResult, TurnAbortSignal
 from ..fsutils import filter_pruned
 from ..paths import (
     PathOutsideWorkspaceError, resolve_in_workspace, safe_file_in_workspace,
@@ -76,7 +76,7 @@ the relevant files. Do not use glob as a content search; use grep for content.
 
         try:
             shown, total = await asyncio.to_thread(
-                _scan_glob, base, pattern, ctx.workspace_root)
+                _scan_glob, base, pattern, ctx.workspace_root, ctx.abort)
         except (ValueError, OSError) as e:
             return ToolResult(content=f"非法 glob 模式: {e}", is_error=True)
 
@@ -95,8 +95,14 @@ def _scan_glob(
     base: Path,
     pattern: str,
     workspace_root: Path,
+    abort: TurnAbortSignal,
 ) -> tuple[List[Path], int]:
-    raw_matches = [p for p in base.glob(pattern) if p.is_file()]
+    abort.check()
+    raw_matches = []
+    for path in base.glob(pattern):
+        abort.check()
+        if path.is_file():
+            raw_matches.append(path)
     matches: List[Path] = [
         path for path in filter_pruned(raw_matches, base)
         if safe_file_in_workspace(path, workspace_root)

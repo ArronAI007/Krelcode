@@ -322,3 +322,22 @@ def test_tool_output_path_sanitizes_provider_call_id():
     assert "/" not in escaped and escaped.endswith("escape")
     assert _safe_call_id("..", 7) == "call7"
     assert _safe_call_id("call/with spaces", 2) == "callwithspaces"
+
+
+def test_scan_tools_check_abort_before_work(tmp_path):
+    from krelcode.contracts.tool import TurnAbortSignal
+    from krelcode.tools.builtin.find_refs import FindRefsTool
+    from krelcode.tools.builtin.glob import GlobTool
+
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        sandbox_enabled=False,
+        abort=TurnAbortSignal(),
+    )
+    ctx.abort.cancel("stop")
+
+    with pytest.raises(asyncio.CancelledError):
+        run(GlobTool().execute({"pattern": "**/*.py"}, ctx))
+    with pytest.raises(asyncio.CancelledError):
+        run(FindRefsTool().execute({"symbol": "x"}, ctx))

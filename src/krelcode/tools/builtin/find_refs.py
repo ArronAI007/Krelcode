@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
 
 from ...contracts.tool import ToolContext
-from krelcode.contracts.tool import ToolResult, ToolTier
+from krelcode.contracts.tool import ToolResult, ToolTier, TurnAbortSignal
 from ..fsutils import is_hidden_file, is_pruned_dir
 from ..paths import (
     PathOutsideWorkspaceError, resolve_in_workspace, safe_file_in_workspace,
@@ -140,7 +140,8 @@ references.
 
         root = ctx.workspace_root.resolve()
         lines_out, truncated, files_scanned = await asyncio.to_thread(
-            _scan_refs, base, ctx.workspace_root, root, symbol, max_results)
+            _scan_refs, base, ctx.workspace_root, root, symbol,
+            max_results, ctx.abort)
 
         if not lines_out:
             return ToolResult(
@@ -159,11 +160,14 @@ def _scan_refs(
     root: Path,
     symbol: str,
     max_results: int,
+    abort: TurnAbortSignal,
 ) -> tuple[List[str], bool, int]:
+    abort.check()
     lines_out: List[str] = []
     truncated = False
     files_scanned = 0
     for py_file in _iter_py_files(base, workspace_root):
+        abort.check()
         files_scanned += 1
         hits = _scan_file(py_file, symbol)
         if not hits:

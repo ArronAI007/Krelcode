@@ -95,6 +95,7 @@ def _read_file_sync(
     offset: int,
     limit: int,
 ) -> ToolResult:
+    ctx.abort.check()
     category = classify_secret_path(path, ctx.workspace_root)
     if category == "block":
         return ToolResult(
@@ -106,6 +107,7 @@ def _read_file_sync(
         # Use the same raw reader as write/edit so the digest is identical
         # on Windows, where text-mode reads translate CRLF -> LF.
         text, _snapshot = read_text_file_with_snapshot(path)
+        ctx.abort.check()
     except (ValueError, OSError, UnsafeFileError, FileChangedError) as e:
         return ToolResult(content=str(e), is_error=True)
 
