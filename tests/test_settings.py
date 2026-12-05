@@ -186,3 +186,30 @@ def test_orchestration_concurrency_is_read_and_floored() -> None:
     assert RuntimeSettings.from_config(
         {"max_orchestration_concurrency": -3}, []
     ).max_orchestration_concurrency == 0
+
+
+def test_context_model_overrides_resolve_by_specificity() -> None:
+    settings = Settings.from_config({
+        "context": {
+            "recent_window_messages": 10,
+            "recent_window_tokens": 4000,
+            "model_overrides": {
+                "*": {"recent_window_tokens": 2000},
+                "openai/*": {"recent_window_messages": 4},
+                "openai/gpt-4o": {"max_tokens": 32000},
+            },
+        },
+    })
+
+    base = settings.context.for_model("anthropic", "claude")
+    assert base.recent_window_tokens == 2000
+    assert base.recent_window_messages == 0
+
+    provider = settings.context.for_model("openai", "gpt-4o-mini")
+    assert provider.recent_window_messages == 4
+    assert provider.recent_window_tokens == 2000
+
+    exact = settings.context.for_model("openai", "gpt-4o")
+    assert exact.recent_window_messages == 4
+    assert exact.recent_window_tokens == 2000
+    assert exact.max_tokens == 32000

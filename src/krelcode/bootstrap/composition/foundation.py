@@ -212,13 +212,22 @@ async def build_runtime_foundation(
     context_manager: Optional[ContextManager] = None
     context_budget: Optional[int] = None
     if not args.no_compress:
+        model_context = settings.context.for_model(
+            str(getattr(llm, "name", "") or ""),
+            str(getattr(llm, "model", "") or ""),
+        )
         context_budget = (
             args.context_tokens
+            or model_context.max_tokens
             or default_budget_for(getattr(llm, "model", None))
             or DEFAULT_CONTEXT_BUDGET
         )
-        recent_window_messages = settings.context.recent_window_messages or 10
-        recent_window_tokens = settings.context.recent_window_tokens or 4_000
+        recent_window_messages = (
+            model_context.recent_window_messages
+            or settings.context.recent_window_messages or 10)
+        recent_window_tokens = (
+            model_context.recent_window_tokens
+            or settings.context.recent_window_tokens or 4_000)
         context_manager = ContextManager(
             llm,
             max_tokens=context_budget,

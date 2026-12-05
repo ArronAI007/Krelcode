@@ -71,23 +71,71 @@ __all__ = [
 # sections
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
+class ContextModelOverride:
+    """Per-model compaction budget; zero means "inherit global"."""
+
+    recent_window_messages: int = 0
+    recent_window_tokens: int = 0
+    max_tokens: int = 0
+
+
+@dataclass(frozen=True)
 class ContextSettings:
     recent_window_messages: int = 0
     recent_window_tokens: int = 0
     background_compact: bool = False
     background_compact_ratio: float = 0.85
+    model_overrides: Mapping[str, ContextModelOverride] = field(
+        default_factory=dict)
 
     @classmethod
     def from_config(
         cls, data: object, issues: list[SettingsIssue]
     ) -> "ContextSettings":
         r = _Reader("context", data, issues)
+        overrides: dict[str, ContextModelOverride] = {}
+        raw = data.get("model_overrides") if isinstance(data, Mapping) else None
+        if isinstance(raw, Mapping):
+            for key, value in raw.items():
+                if not isinstance(value, Mapping):
+                    continue
+                try:
+                    overrides[str(key)] = ContextModelOverride(
+                        recent_window_messages=max(
+                            0, int(value.get("recent_window_messages", 0) or 0)),
+                        recent_window_tokens=max(
+                            0, int(value.get("recent_window_tokens", 0) or 0)),
+                        max_tokens=max(
+                            0, int(value.get("max_tokens", 0) or 0)),
+                    )
+                except (TypeError, ValueError):
+                    continue
         return cls(
             recent_window_messages=r.number("recent_window_messages", 0),
             recent_window_tokens=r.number("recent_window_tokens", 0),
             background_compact=r.flag("background_compact", False),
             background_compact_ratio=r.real("background_compact_ratio", 0.85),
+            model_overrides=overrides,
         )
+
+    def for_model(self, provider: str, model: str) -> ContextModelOverride:
+        """Resolve exact provider/model, then model, provider/*, then *."""
+        candidates = (
+            f"{provider}/{model}", str(model), f"{provider}/*", "*")
+        selected = ContextModelOverride()
+        values: dict[str, int] = {}
+        for key in candidates:
+            override = self.model_overrides.get(key)
+            if override is None:
+                continue
+            for name in ("recent_window_messages", "recent_window_tokens",
+                         "max_tokens"):
+                value = getattr(override, name)
+                if value and name not in values:
+                    values[name] = value
+        if values:
+            selected = ContextModelOverride(**values)
+        return selected
 
 from .settings_reader import (  # noqa: F401 - 对外保持原有导入路径
     SettingsIssue,

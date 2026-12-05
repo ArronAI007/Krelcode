@@ -38,6 +38,7 @@ from krelcode.contracts.change_admission import (
 from krelcode.contracts.degradation import DegradationDecision
 from krelcode.contracts.tool import Tool
 from krelcode.core.errors import ConfigError
+from krelcode.core.settings import Settings
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.policy import EnterprisePolicy
@@ -66,6 +67,27 @@ class SubagentManagerPort(Protocol):
     def build_tools(self) -> List[Tool]: ...
 
     async def shutdown(self) -> None: ...
+
+
+def _apply_context_model_overrides(
+    loop: AgentLoop,
+    config: Dict[str, Any],
+    provider: LLMProvider,
+) -> None:
+    """Apply per-model reserve/keep values after a hot switch."""
+    manager = getattr(loop.services.context, "manager", None)
+    if manager is None:
+        return
+    override = Settings.from_config(config).context.for_model(
+        str(getattr(provider, "name", "") or ""),
+        str(getattr(provider, "model", "") or ""),
+    )
+    if override.recent_window_messages:
+        manager.keep_recent = max(2, override.recent_window_messages)
+    if override.recent_window_tokens:
+        manager.keep_recent_tokens = max(0, override.recent_window_tokens)
+    if override.max_tokens:
+        manager.max_tokens = max(1, override.max_tokens)
 
 
 def build_model_switcher(
@@ -266,6 +288,7 @@ def build_model_switcher(
                 f"（{admission.status.value}: {admission.reason}）"
             )
         loop.set_llm(provider)
+        _apply_context_model_overrides(loop, config, provider)
         loop.mark_model_routing_cache_epoch("manual_switch")
         if subagents is not None:
             subagents.llm = provider
