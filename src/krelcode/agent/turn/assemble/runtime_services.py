@@ -151,6 +151,14 @@ class SessionRecorderPort(Protocol):
         deleted: int = 0,
     ) -> None: ...
 
+    def record_branch_summary(
+        self,
+        summary: str,
+        *,
+        from_turn: str = "",
+        to_turn: str = "",
+    ) -> None: ...
+
 
 class SkillServicePort(Protocol):
     def prompt_index(self) -> str: ...

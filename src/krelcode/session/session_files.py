@@ -41,6 +41,32 @@ def load_history(path: Path) -> List[Message]:
     return last or []
 
 
+def load_branch_summaries(path: Path, *, limit: int = 3) -> List[str]:
+    """Return the latest persisted branch summaries (oldest first)."""
+    target = Path(path)
+    if target.suffix.lower() == ".json":
+        return []
+    summaries: List[str] = []
+    try:
+        with target.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if record.get("type") != "branch_summary":
+                    continue
+                text = str(record.get("summary") or "").strip()
+                if text:
+                    summaries.append(text)
+    except OSError:
+        return []
+    return summaries[-max(1, int(limit)):]
+
+
 def load_latest_context_checkpoint_id(path: Path) -> str:
     """Return the latest full-context checkpoint reference from a session."""
     checkpoint_id = ""

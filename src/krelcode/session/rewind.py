@@ -388,6 +388,13 @@ class RewindCoordinator:
         )
         if summary:
             self.loop.add_runtime_context([summary], source="branch_summary")
+            recorder = self.loop.services.session.recorder
+            if recorder is not None:
+                recorder.record_branch_summary(
+                    summary,
+                    from_turn=str(turn_index),
+                    to_turn=removed[-1].turn_id if removed else "",
+                )
         self.plan_manager.restore(entry.plan_before)
         self.timeline.truncate_before(turn_index)
 
@@ -446,6 +453,14 @@ class RewindCoordinator:
             )
         except Exception as exc:
             raise RewindError(f"历史分叉失败: {exc}") from exc
+        if summary:
+            recorder = self.loop.services.session.recorder
+            if recorder is not None:
+                recorder.record_branch_summary(
+                    summary,
+                    from_turn=str(turn_index),
+                    to_turn="current",
+                )
         self.plan_manager.restore(entry.plan_after)
         return TurnForkResult(
             source_turn=turn_index,

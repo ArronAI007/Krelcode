@@ -24,7 +24,12 @@ from krelcode.session.checkpoint import CheckpointManager
 from krelcode.session.commands import builtin_command_registry
 from krelcode.session.controller import SessionController
 from krelcode.session.manager import inspect_session
-from krelcode.session.recorder import SessionRecorder, load_history
+from krelcode.session.recorder import (
+    SessionRecorder,
+    load_branch_summaries,
+    load_history,
+)
+from krelcode.session.restore import restore_session
 from krelcode.contracts.tool import PermissionMode
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.write_file import WriteFileTool
@@ -382,6 +387,17 @@ def test_rewind_injects_branch_summary_into_runtime_context(tmp_path):
     asyncio.run(scenario())
     controller.rewind.rewind(2)
 
+    assert any(
+        "[分支摘要]" in item and "第二轮" in item
+        for item in loop.runtime_context
+    )
+    path = loop.session_recorder.path
+    assert load_branch_summaries(path)
+
+    # 冷恢复：清空内存后再从会话文件回填摘要。
+    loop.runtime_context.clear()
+    loop.history.clear()
+    assert restore_session(loop, path, log=lambda _message: None) is True
     assert any(
         "[分支摘要]" in item and "第二轮" in item
         for item in loop.runtime_context

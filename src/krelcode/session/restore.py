@@ -16,6 +16,7 @@ from ..agent.prompt.cyber_risk import prepend_cyber_risk_prompt
 from ..core.messages import Message
 from ..agent.context.context_checkpoint import restore_context_checkpoint
 from .recorder import (
+    load_branch_summaries,
     load_history,
     load_latest_context_checkpoint_id,
 )
@@ -102,6 +103,7 @@ def restore_session(
                 + ", ".join(stale[:6])
                 + ("…" if len(stale) > 6 else "")
                 + "）")
+        _restore_branch_summaries(loop, path)
         log(
             f"（已恢复会话 {path}：{result.history_messages} 条消息"
             f" · context {result.checkpoint_id}"
@@ -124,8 +126,14 @@ def restore_session(
     loop.rebuild_working_context()
     _refresh_now_if_possible(loop)
     refresh_skill_system_prompt(loop)
+    _restore_branch_summaries(loop, path)
     log(f"（已恢复会话 {path}，共 {len(history)} 条消息；旧格式无 ContextCheckpoint）")
     return True
+
+
+def _restore_branch_summaries(loop: CheckpointLoopPort, path: Path) -> None:
+    for summary in load_branch_summaries(path):
+        loop.add_runtime_context([summary], source="branch_summary")
 
 
 def _refresh_now_if_possible(loop: CheckpointLoopPort) -> None:

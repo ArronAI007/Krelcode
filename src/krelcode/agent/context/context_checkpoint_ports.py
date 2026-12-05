@@ -206,6 +206,12 @@ class CheckpointLoopPort(Protocol):
         link: Mapping[str, object],
     ) -> None: ...
 
+    def add_runtime_context(
+        self,
+        contents: Sequence[str],
+        source: str = "hook",
+    ) -> int: ...
+
     @property
     def services(self) -> CheckpointRuntimeServicesPort: ...
 

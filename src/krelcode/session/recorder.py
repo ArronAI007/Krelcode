@@ -27,6 +27,7 @@ from ..storage.event_log import LocalEventLog
 from .session_files import (
     _now as _now,
     latest_session as latest_session,
+    load_branch_summaries as load_branch_summaries,
     load_history as load_history,
     load_latest_context_checkpoint_id as load_latest_context_checkpoint_id,
     new_session_path as new_session_path,
@@ -91,6 +92,25 @@ class SessionRecorder:
         if turn_id:
             record["turn_id"] = turn_id
         self._write(record)
+
+    def record_branch_summary(
+        self,
+        summary: str,
+        *,
+        from_turn: str = "",
+        to_turn: str = "",
+    ) -> None:
+        """Persist one abandoned-branch summary for resume."""
+        text = str(summary or "").strip()
+        if not text:
+            return
+        self._write({
+            "type": "branch_summary",
+            "ts": _now(),
+            "summary": text,
+            "from_turn": str(from_turn or ""),
+            "to_turn": str(to_turn or ""),
+        })
 
     def record_rewind(
         self,
