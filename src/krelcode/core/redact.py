@@ -57,6 +57,68 @@ def redact_obvious_secrets(text: Optional[str]) -> str:
     return value
 
 
+def _secret_spans(text: str, secrets: Iterable[str]) -> Iterable[tuple[int, int]]:
+    for secret in secrets:
+        start = text.find(secret)
+        while start >= 0:
+            yield start, start + len(secret)
+            start = text.find(secret, start + 1)
+    for pattern in (*_TOKEN_PATTERNS, _COOKIE_HEADER_RE, _KEY_VALUE_SECRET_RE):
+        for match in pattern.finditer(text):
+            yield match.start(), match.end()
+
+
+def _safe_stream_cut(text: str, cut: int, secrets: Iterable[str]) -> int:
+    """Move a flush boundary left when it would split a credential."""
+    for start, end in _secret_spans(text, secrets):
+        if start < cut < end:
+            return start
+    # A private key block can span many small chunks. Keep the whole block
+    # buffered until its END marker arrives, even when no pattern matches yet.
+    begin = text.rfind("-----BEGIN")
+    if begin >= 0 and "-----END" not in text[begin:]:
+        return min(cut, begin)
+    return cut
+
+
+class StreamingRedactor:
+    """Incrementally redact live tool output without splitting secrets.
+
+    Known secrets and built-in token patterns may straddle two provider chunks.
+    The caller keeps a raw suffix; this helper only releases a prefix after
+    checking that no match spans the boundary. ``flush()`` handles the final
+    suffix when the tool completes.
+    """
+
+    def __init__(self, redactor: "SecretRedactor", *, hold: int = 256) -> None:
+        self._redactor = redactor
+        known = max((len(secret) for secret in redactor.secrets), default=0)
+        # A flush boundary must never fall inside a known credential or a
+        # common token pattern. 256 covers the built-in API/JWT patterns.
+        self._hold = max(256, int(hold), known)
+        self._pending = ""
+
+    def feed(self, text: str) -> str:
+        self._pending += text
+        cut = max(0, len(self._pending) - self._hold)
+        if cut <= 0:
+            return ""
+        cut = _safe_stream_cut(
+            self._pending, cut, self._redactor.secrets)
+        if cut <= 0:
+            return ""
+        raw = self._pending[:cut]
+        self._pending = self._pending[cut:]
+        return self._redactor.redact(raw)
+
+    def flush(self) -> str:
+        if not self._pending:
+            return ""
+        text = self._redactor.redact(self._pending)
+        self._pending = ""
+        return text
+
+
 class SecretRedactor:
     """持有少量敏感明文，统一做 replace 脱敏；永不打印/导出这些明文。"""
 

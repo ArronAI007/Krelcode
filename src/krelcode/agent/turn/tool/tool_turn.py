@@ -15,6 +15,7 @@ from krelcode.core.action_context import (
     reset_current_action_id,
     set_current_action_id,
 )
+from krelcode.core.redact import StreamingRedactor
 from krelcode.core.events import (
     ErrorOccurred,
     PermissionDenied,
@@ -290,11 +291,18 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
             await host._emit(ToolProgress(
                 tool_call.id, tool_call.name, safe_message, safe_data))
 
+        stream_redactor = (
+            StreamingRedactor(deps.redactor)
+            if deps.redactor is not None else None
+        )
+
         async def emit_output(text: str, stream: str) -> None:
             if not text:
                 return
-            redactor = deps.redactor
-            safe_text = redactor.redact(text) if redactor else text
+            if stream_redactor is not None:
+                safe_text = stream_redactor.feed(text)
+            else:
+                safe_text = text
             if safe_text:
                 await host._emit(ToolOutputDelta(
                     tool_call.id, tool_call.name, safe_text, stream))

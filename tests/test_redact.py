@@ -7,7 +7,7 @@ from krelcode.core.events import (
     EventBus, LLMStreamDelta, LLMThinkingDelta, RunStarted, ToolCallCompleted,
 )
 from krelcode.core.messages import Message, ToolCall
-from krelcode.core.redact import SecretRedactor
+from krelcode.core.redact import SecretRedactor, StreamingRedactor
 from krelcode.session.recorder import SessionRecorder
 from krelcode.ui.render import StreamRenderer
 
@@ -90,3 +90,31 @@ def test_recorder_redacts_secret_in_tool_result(tmp_path):
     assert "***" in raw
     # 仍可正常解析为 JSON
     [json.loads(l) for l in raw.splitlines()]
+
+
+# -- 流式脱敏跨 chunk ---------------------------------------------------------------
+
+def test_streaming_redactor_never_splits_known_secret():
+    secret = "sk-stream-secret-123"
+    redactor = SecretRedactor([secret])
+    stream = StreamingRedactor(redactor, hold=8)
+    emitted = []
+    for part in ("prefix sk-", "stream-", "secret-123 suffix"):
+        emitted.append(stream.feed(part))
+    emitted.append(stream.flush())
+
+    text = "".join(emitted)
+    assert secret not in text
+    assert "***" in text
+    assert "prefix " in text and " suffix" in text
+
+
+def test_streaming_redactor_handles_obvious_token_split():
+    stream = StreamingRedactor(SecretRedactor(), hold=4)
+    emitted = "".join((
+        stream.feed("token sk-abcdef"),
+        stream.feed("ghijklmn"),
+        stream.flush(),
+    ))
+    assert "sk-abcdefghijklmn" not in emitted
+    assert "***" in emitted
