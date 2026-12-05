@@ -7,6 +7,7 @@ import io
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,11 @@ class ScriptedInput:
         return self.lines.pop(0)
 
 
+def py(code: str) -> str:
+    """Cross-platform one-liner: works under POSIX sh and Windows cmd."""
+    return f'"{sys.executable}" -c "{code}"'
+
+
 def make_manager(tmp_path: Path, *, redactor=None, bus=None, **kwargs):
     bus = bus or EventBus()
     events = []
@@ -97,7 +103,7 @@ def test_background_output_is_visible_before_process_exit(tmp_path):
         manager, _, events = make_manager(tmp_path)
         try:
             job = await manager.start(
-                "printf first; sleep 0.25; printf second", cwd=tmp_path)
+                py("import time; print('first', end='', flush=True); time.sleep(0.25); print('second', end='', flush=True)"), cwd=tmp_path)
             page = await manager.output(job.job_id, wait_seconds=0.5)
             assert page.text == "first"
             assert manager.get(job.job_id).running is True
@@ -121,7 +127,7 @@ def test_output_cursor_is_monotonic_and_non_duplicating(tmp_path):
         manager, _, _ = make_manager(tmp_path)
         try:
             job = await manager.start(
-                "printf 'one\\n'; sleep 0.05; printf 'two\\n'", cwd=tmp_path)
+                py("import time; print('one'); time.sleep(0.05); print('two')"), cwd=tmp_path)
             await wait_terminal(manager, job.job_id)
             first = await manager.output(job.job_id)
             assert "one" in first.text and "two" in first.text
@@ -141,7 +147,7 @@ def test_nonzero_exit_and_finished_event_once(tmp_path):
         manager, _, events = make_manager(tmp_path)
         try:
             job = await manager.start(
-                "printf boom; exit 7", cwd=tmp_path)
+                py("import sys; print('boom', end='', flush=True); sys.exit(7)"), cwd=tmp_path)
             info = await wait_terminal(manager, job.job_id)
             await asyncio.sleep(0.05)
             assert info.status is ShellJobStatus.FAILED
@@ -163,7 +169,7 @@ def test_kill_terminates_running_process_and_marks_killed(tmp_path):
         manager, _, _ = make_manager(tmp_path)
         try:
             job = await manager.start(
-                "sleep 30 & child=$!; echo $child; wait $child", cwd=tmp_path)
+                py("import subprocess, sys; p=subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); print(p.pid, flush=True); p.wait()"), cwd=tmp_path)
             await manager.output(job.job_id, wait_seconds=0.2)
             info = await manager.kill(job.job_id)
             assert info.status is ShellJobStatus.KILLED
@@ -177,8 +183,8 @@ def test_kill_terminates_running_process_and_marks_killed(tmp_path):
 def test_list_and_shutdown_clean_all_running_jobs(tmp_path):
     async def scenario():
         manager, _, _ = make_manager(tmp_path)
-        one = await manager.start("sleep 30", cwd=tmp_path)
-        two = await manager.start("sleep 30", cwd=tmp_path)
+        one = await manager.start(py("import time; time.sleep(30)"), cwd=tmp_path)
+        two = await manager.start(py("import time; time.sleep(30)"), cwd=tmp_path)
         assert {job.job_id for job in manager.list_jobs()} == {
             one.job_id, two.job_id}
         await manager.shutdown()
@@ -196,10 +202,10 @@ def test_cwd_escape_and_active_limit_are_rejected(tmp_path):
         manager, _, _ = make_manager(tmp_path, max_active=1)
         try:
             with pytest.raises(ShellJobError, match="越出工作区"):
-                await manager.start("pwd", cwd=outside)
-            await manager.start("sleep 30", cwd=tmp_path)
+                await manager.start(py("import os; print(os.getcwd())"), cwd=outside)
+            await manager.start(py("import time; time.sleep(30)"), cwd=tmp_path)
             with pytest.raises(ShellJobError, match="并发上限"):
-                await manager.start("sleep 30", cwd=tmp_path)
+                await manager.start(py("import time; time.sleep(30)"), cwd=tmp_path)
         finally:
             await manager.shutdown()
 
@@ -221,8 +227,8 @@ def test_sandbox_audit_and_prepare_are_enforced(tmp_path):
         def prepare_shell(self, command, cwd):
             self.prepare_calls += 1
             return SandboxedCommand(
-                ["/bin/sh", "-c", "printf sandboxed"],
-                {"PATH": "/usr/bin:/bin"},
+                [sys.executable, "-c", "print('sandboxed', end='')"],
+                dict(os.environ),
                 "fake",
             )
 
@@ -233,7 +239,7 @@ def test_sandbox_audit_and_prepare_are_enforced(tmp_path):
             with pytest.raises(ShellJobError, match="Sandbox 拒绝"):
                 await manager.start("deny", cwd=tmp_path, sandbox=sandbox)
             job = await manager.start(
-                "printf original", cwd=tmp_path, sandbox=sandbox)
+                py("import time; time.sleep(0.01)"), cwd=tmp_path, sandbox=sandbox)
             await wait_terminal(manager, job.job_id)
             page = await manager.output(job.job_id)
             assert page.text == "sandboxed"
@@ -253,7 +259,7 @@ def test_realtime_stream_and_log_redact_split_secret(tmp_path):
         manager, _, events = make_manager(tmp_path, redactor=redactor)
         try:
             job = await manager.start(
-                "printf super; sleep 0.05; printf 'secret\\n'", cwd=tmp_path)
+                py("import time; print('super', end='', flush=True); time.sleep(0.05); print('secret')"), cwd=tmp_path)
             info = await wait_terminal(manager, job.job_id)
             page = await manager.output(job.job_id)
             assert page.text == "***\n"
@@ -276,7 +282,7 @@ def test_long_output_keeps_bounded_tail_and_reports_truncation(tmp_path):
         manager, _, _ = make_manager(tmp_path, max_output_chars=1000)
         try:
             job = await manager.start(
-                "i=0; while [ $i -lt 2000 ]; do printf x; i=$((i+1)); done",
+                py("import sys; sys.stdout.write('x'*2000); sys.stdout.flush()"),
                 cwd=tmp_path,
             )
             await wait_terminal(manager, job.job_id)
@@ -300,7 +306,7 @@ def test_job_tools_start_output_list_and_kill(tmp_path):
         )
         try:
             started = await JobStartTool().execute(
-                {"command": "printf tool-ready; sleep 30"}, ctx)
+                {"command": py("import time; print('tool-ready', end='', flush=True); time.sleep(30)")}, ctx)
             assert not started.is_error
             job_id = started.data["job_id"]
 
@@ -352,7 +358,7 @@ def test_jobs_slash_command_list_output_and_kill(tmp_path):
         manager, _, _ = make_manager(tmp_path)
         loop = make_loop(tmp_path)
         job = await manager.start(
-            "printf slash-output; sleep 30", cwd=tmp_path)
+            py("import time; print('slash-output', end='', flush=True); time.sleep(30)"), cwd=tmp_path)
 
         def context(arguments: str) -> CommandContext:
             return CommandContext(
@@ -484,7 +490,7 @@ def test_repl_idle_receives_background_completion_notice(tmp_path, capsys):
         async def start_after_subscribe():
             await asyncio.sleep(0.05)
             await manager.start(
-                "printf notified; sleep 0.01", cwd=tmp_path)
+                py("import time; print('notified', end='', flush=True); time.sleep(0.01)"), cwd=tmp_path)
 
         exit_sent = False
 
