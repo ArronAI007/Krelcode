@@ -9,35 +9,17 @@ from pathlib import Path
 from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.bootstrap.composition import default_tools
 from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
-from krelcode.browser.tools import (
-    BrowserClickTool,
-    BrowserCloseTool,
-    BrowserFillTool,
-    BrowserOpenTool,
-    BrowserScreenshotTool,
-    BrowserSnapshotTool,
-)
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.lsp.tools import build_lsp_tools
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
-from krelcode.skills.tools import build_skill_tools
-from krelcode.subagent.tools import build_subagent_tools
+from krelcode.skills.action_tools import build_skill_runtime_tools
+from krelcode.subagent.action_tools import build_subagent_runtime_tools
 from krelcode.contracts.tool import ToolDescriptor, ToolResult, ToolSource
 from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.database_migration import (
-    MigrationCreateTool,
-    MigrationInspectTool,
-    MigrationOptions,
-    MigrationValidateTool,
-)
+from krelcode.tools.builtin.database_migration import MigrationOptions
 from krelcode.session.memory_tool import MemorySearchTool
-from krelcode.tools.builtin.notebook import (
-    NotebookCreateTool,
-    NotebookEditTool,
-    NotebookInspectTool,
-    NotebookOptions,
-)
+from krelcode.tools.builtin.notebook import NotebookOptions
 from krelcode.agent.prompt.prompt_lab_tool import PromptLabTool
 from krelcode.tools.prompt import ToolPromptExample, ToolPromptSpec
 from krelcode.tools.catalog_tool import AssetCatalogTool
@@ -92,27 +74,19 @@ def _all_known_tools():
     notebook = NotebookOptions()
     migration = MigrationOptions()
     return [
-        *default_tools(),
+        *default_tools(
+            browser_runtime=browser,
+            notebook_options=notebook,
+            migration_options=migration,
+        ),
         MemorySearchTool(lambda: None),
         AssetCatalogTool(object()),
         PromptLabTool(),
-        *build_subagent_tools(manager),
+        *build_subagent_runtime_tools(manager),
         *build_lsp_tools(manager),
         WebFetchTool(manager),
         WebSearchTool(manager),
-        *build_skill_tools(manager),
-        BrowserOpenTool(browser),
-        BrowserSnapshotTool(browser),
-        BrowserClickTool(browser),
-        BrowserFillTool(browser),
-        BrowserScreenshotTool(browser),
-        BrowserCloseTool(browser),
-        NotebookInspectTool(notebook),
-        NotebookEditTool(notebook),
-        NotebookCreateTool(notebook),
-        MigrationInspectTool(migration),
-        MigrationValidateTool(migration),
-        MigrationCreateTool(migration),
+        *build_skill_runtime_tools(manager),
     ]
 
 
@@ -254,7 +228,7 @@ def test_all_known_model_visible_tools_have_schema_valid_examples():
 
     report = lint_tool_registry(registry)
 
-    assert len(tools) == 54
+    assert len(tools) == 38
     assert report.tool_count == len(tools)
     assert report.error_count == 0
     assert report.warning_count == 0

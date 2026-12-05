@@ -505,16 +505,10 @@ TOOL_PLAYBOOKS: Tuple[ToolPlaybook, ...] = (
             ToolGuidance(
                 tool="job_output",
                 text=(
-                    "Poll job_output incrementally and avoid dumping unbounded logs. Use "
-                    "the output to decide whether the process is ready, completed, or "
-                    "failed."
-                ),
-            ),
-            ToolGuidance(
-                tool="job_list",
-                text=(
-                    "Use job_list before assuming a background process is still running, "
-                    "especially after context compaction or when multiple jobs exist."
+                    "Use action=output to poll incrementally and avoid dumping unbounded "
+                    "logs; advance the sequence cursor. Use action=list before assuming a "
+                    "background process is still running, especially after compaction or "
+                    "when multiple jobs exist."
                 ),
             ),
             ToolGuidance(
@@ -535,83 +529,32 @@ TOOL_PLAYBOOKS: Tuple[ToolPlaybook, ...] = (
                 tool="spawn_agent",
                 text=(
                     "Delegate only independent, bounded work. Write task as a self-contained "
-                    "mental-model handoff: current state, verified facts versus assumptions, "
-                    "reason for delegation, exact files/symbols/commands/errors, scope and "
-                    "prohibited areas, deliverable, verification, and what the parent keeps. "
-                    "Do not make the child guess from vague references or 'what we discussed'. "
-                    "Treat task text such as 'fix the bug' or 'continue as before' as incomplete. "
-                    "When definition is omitted, general-purpose is selected. Choose Explore "
-                    "or Plan only for read-only research, and claude as the catch-all when no "
-                    "specialized definition fits. "
-                    "For fork_context=true, explicitly carry over "
-                    "confirmed state, completed work, active blockers, and remaining goal "
-                    "because Krelcode does not copy the parent's full history. Do not duplicate "
-                    "the delegated work locally. For risky changes, delegate independent "
-                    "verification to definition=\"verifier\" and provide the change scope, "
-                    "baseline, commands already run, and claims that must be challenged. "
-                    "For non-trivial delegation prefer the structured delegation contract: "
-                    "scope, known_context, capabilities, budget, output schema, evidence, "
-                    "failure_policy, retry_policy and acceptance. Use relation_kind=handoff "
-                    "only with recovery_checkpoint_id and explicit handoff_state; otherwise "
-                    "keep it a delegation with parent ownership."
+                    "handoff: current state, verified facts versus assumptions, reason for "
+                    "delegation, exact files/symbols/commands/errors, scope and prohibited "
+                    "areas, deliverable, verification, and what the parent keeps. Do not make "
+                    "the child guess from vague references. When definition is omitted, "
+                    "general-purpose is selected. For fork_context=true, explicitly carry over "
+                    "confirmed state, completed work, blockers, and remaining goal. Do not "
+                    "duplicate the delegated work locally. Prefer structured scope, budget, "
+                    "evidence and acceptance when the task is non-trivial."
                 ),
             ),
             ToolGuidance(
-                tool="wait_agent",
+                tool="agent_read",
                 text=(
-                    "Wait for subagents when their result is required for the next step. "
-                    "Use bounded waits and continue useful non-overlapping work instead of "
-                    "polling repeatedly."
+                    "Use action=wait only when the next parent step depends on a child "
+                    "result, with a bounded timeout. Use action=feed/list/definitions for "
+                    "progress and roster inspection; never treat an intermediate feed line "
+                    "as a completed result."
                 ),
             ),
             ToolGuidance(
-                tool="send_to_agent",
+                tool="agent_control",
                 text=(
-                    "Send concise corrections or additional constraints. Interrupt only "
-                    "when the existing direction is unsafe or materially wrong; otherwise "
-                    "queue the message so current work is not lost."
-                ),
-            ),
-            ToolGuidance(
-                tool="get_agent_feed",
-                text=(
-                    "Use the agent feed for progress visibility and diagnosis. Do not treat "
-                    "an intermediate feed message as a completed result."
-                ),
-            ),
-            ToolGuidance(
-                tool="pause_agent",
-                text=(
-                    "Pause a subagent when its direction must be inspected before more work "
-                    "continues or when resource usage must be stopped temporarily."
-                ),
-            ),
-            ToolGuidance(
-                tool="resume_agent",
-                text=(
-                    "Resume only after the blocking concern is resolved and the subagent "
-                    "still has a valid task."
-                ),
-            ),
-            ToolGuidance(
-                tool="kill_agent",
-                text=(
-                    "Kill a subagent when its task is obsolete, unsafe, unrecoverable, or "
-                    "duplicates another completed result. Report any useful partial output."
-                ),
-            ),
-            ToolGuidance(
-                tool="list_agents",
-                text=(
-                    "Use list_agents to recover the current subagent state before managing "
-                    "or waiting on agents, especially after compaction or resume."
-                ),
-            ),
-            ToolGuidance(
-                tool="list_agent_definitions",
-                text=(
-                    "Inspect available agent definitions before spawning when specialized "
-                    "roles exist. Choose the narrowest role that fits the task."
+                    "Use action=send for concise corrections, pause when direction must be "
+                    "inspected, resume only after the blocker is resolved, and kill only "
+                    "when the task is obsolete, unsafe, or unrecoverable. Report useful "
+                    "partial evidence after intervention."
                 ),
             ),
         ),

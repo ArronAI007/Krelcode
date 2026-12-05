@@ -76,6 +76,7 @@ from krelcode.storage import (
 from krelcode.subagent.definition import AgentDefinitionManager
 from krelcode.subagent.manager import SubagentManager
 from krelcode.subagent.models import build_subagent_system_prompt
+from krelcode.subagent.action_tools import build_subagent_runtime_tools
 from krelcode.tools.registry import ToolRegistry
 from krelcode.tools.builtin.external_event import ExternalEventWaitTool
 from krelcode.agent.turn.tool.external_events import LocalExternalEventBroker
@@ -371,7 +372,7 @@ async def build_loop(
                     1, int(runtime_options.get("max_subagents", 8) or 8)),
             ),
         )
-    for tool in manager.build_tools():
+    for tool in build_subagent_runtime_tools(manager):
         registry.register(
             tool, ToolDescriptor.from_tool(tool, source=ToolSource.SUBAGENT)
         )

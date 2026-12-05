@@ -177,8 +177,9 @@ class NotebookEditTool:
     tool_tier = ToolTier.DISCOVERABLE
     name = "notebook_edit"
     description = (
-        "以结构化操作修改工作区内 .ipynb：替换源码、插入/删除 cell、清空输出。"
-        "未修改的 cell 保留原 outputs 与 metadata；原子写回。"
+        "以结构化操作修改或创建 .ipynb：替换源码、插入/删除 cell、清空输出，"
+        "或用 action=create 创建新 notebook。未修改的 cell 保留原 outputs 与 "
+        "metadata；原子写回。"
     )
     prompt = """\
 Use notebook_edit for a targeted notebook structure change after
@@ -233,6 +234,11 @@ approved, sandboxed command and report its actual transcript.
     parameters: Dict[str, Any] = {
         "type": "object",
         "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["edit", "create"],
+                "description": "edit 修改现有 notebook；create 创建新 notebook",
+            },
             "path": {"type": "string", "maxLength": 500},
             "operation": {
                 "type": "string",
@@ -244,8 +250,24 @@ approved, sandboxed command and report its actual transcript.
             },
             "source": {"type": "string", "maxLength": 100000},
             "clear_outputs": {"type": "boolean"},
+            "cells": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 500,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "cell_type": {
+                            "type": "string", "enum": ["code", "markdown", "raw"],
+                        },
+                        "source": {"type": "string", "maxLength": 100000},
+                    },
+                    "required": ["cell_type", "source"],
+                },
+            },
+            "kernel_name": {"type": "string", "maxLength": 128},
         },
-        "required": ["path", "operation"],
+        "required": ["path"],
         "additionalProperties": False,
     }
 
@@ -253,6 +275,15 @@ approved, sandboxed command and report its actual transcript.
         self.options = options
 
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        action = str(args.get("action") or "edit").strip().lower()
+        if action == "create":
+            return await NotebookCreateTool(self.options).execute(
+                {key: value for key, value in args.items() if key != "action"},
+                ctx,
+            )
+        if action != "edit":
+            return ToolResult(
+                content=f"未知 notebook_edit action: {action}", is_error=True)
         operation = str(args.get("operation") or "").strip()
         if operation not in {"replace_source", "insert", "delete", "clear_outputs"}:
             return ToolResult(content="不支持的 notebook operation", is_error=True)

@@ -18,6 +18,7 @@ from .selection import (
     SkillSelectionRequest,
     SkillStage,
 )
+from .action_tools import build_skill_runtime_tools
 from .tools import build_skill_tools
 from .usage import (
     SkillUsageAction,
@@ -50,5 +51,6 @@ __all__ = [
     "SkillUsageSummary",
     "BUILTIN_SKILL_ROOT",
     "SkillManager",
+    "build_skill_runtime_tools",
     "build_skill_tools",
 ]

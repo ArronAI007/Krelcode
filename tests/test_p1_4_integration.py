@@ -30,15 +30,15 @@ def test_feature_tools_are_composed_only_when_runtime_or_options_are_passed(tmp_
     assert "migration_inspect" not in baseline
     assert {
         "browser_open",
-        "browser_snapshot",
         "browser_close",
         "notebook_inspect",
         "notebook_edit",
-        "notebook_create",
         "migration_inspect",
-        "migration_validate",
         "migration_create",
     } <= composed
+    assert not {
+        "browser_snapshot", "notebook_create", "migration_validate",
+    } & composed
 
 
 def test_read_only_pool_keeps_inspection_and_excludes_feature_mutations():
@@ -55,10 +55,10 @@ def test_read_only_pool_keeps_inspection_and_excludes_feature_mutations():
     names = set(pool.names())
 
     assert {
-        "browser_open", "browser_snapshot", "browser_close",
-        "notebook_inspect", "migration_inspect", "migration_validate",
+        "browser_open", "browser_close",
+        "notebook_inspect", "migration_inspect",
     } <= names
-    assert not {"notebook_edit", "notebook_create", "migration_create"} & names
+    assert not {"notebook_edit", "migration_create"} & names
 
 
 def test_disabled_or_missing_feature_surfaces_fail_closed():
@@ -72,9 +72,9 @@ def test_disabled_or_missing_feature_surfaces_fail_closed():
     }
 
     assert not {
-        "browser_open", "browser_snapshot", "browser_close",
-        "notebook_inspect", "notebook_edit", "notebook_create",
-        "migration_inspect", "migration_validate", "migration_create",
+        "browser_open", "browser_close",
+        "notebook_inspect", "notebook_edit",
+        "migration_inspect", "migration_create",
     } & names
 
 

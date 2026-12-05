@@ -106,13 +106,21 @@ succeeded when the backend reports that it is unsupported.
     parameters: Dict[str, Any] = {
         "type": "object",
         "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["open", "snapshot"],
+                "description": "open 打开新页面；snapshot 刷新现有会话",
+            },
             "url": {"type": "string", "description": "公开 http/https URL"},
+            "session_id": {
+                "type": "string",
+                "description": "action=snapshot 时的浏览器会话 id",
+            },
             "max_chars": {
                 "type": "integer", "minimum": 500, "maximum": 100000,
                 "description": "快照文本最大字符数",
             },
         },
-        "required": ["url"],
         "additionalProperties": False,
     }
 
@@ -120,6 +128,15 @@ succeeded when the backend reports that it is unsupported.
         self.runtime = runtime
 
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        action = str(args.get("action") or "open").strip().lower()
+        if action == "snapshot":
+            return await BrowserSnapshotTool(self.runtime).execute(
+                {key: value for key, value in args.items() if key != "action"},
+                ctx,
+            )
+        if action != "open":
+            return ToolResult(
+                content=f"未知 browser_open action: {action}", is_error=True)
         raw_url = str(args.get("url") or "").strip()
         if not raw_url:
             return ToolResult(content="url 不能为空", is_error=True)

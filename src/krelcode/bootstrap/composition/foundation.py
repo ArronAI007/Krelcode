@@ -49,7 +49,7 @@ from krelcode.session.memory_retrieval import (
     LocalTokenVectorMemoryAdapter,
     MemoryRetrievalAdapters,
 )
-from krelcode.skills import build_skill_tools
+from krelcode.skills import build_skill_runtime_tools, build_skill_tools
 from krelcode.tools.builtin.database_migration import MigrationOptions
 from krelcode.tools.builtin.notebook import NotebookOptions
 from krelcode.web.tools import WebOptions, WebRuntime
@@ -207,7 +207,10 @@ async def build_runtime_foundation(
     skill_manager = build_skill_manager(
         args, config, plugin_paths=list(plugin_manager.skill_paths)
     )
-    skill_tools = build_skill_tools(skill_manager) if skill_manager.enabled else []
+    skill_tools = (
+        build_skill_runtime_tools(skill_manager)
+        if skill_manager.enabled else []
+    )
     _log_extension_issues(plugin_manager, skill_manager, plugin_tools, log)
     context_manager: Optional[ContextManager] = None
     context_budget: Optional[int] = None

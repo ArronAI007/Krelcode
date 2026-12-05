@@ -35,13 +35,14 @@ _TOOL_SEARCH_NAME = "tool_search"
 # Explicit intent bundles preload a family without advertising every family.
 _TOOL_BUNDLES: dict[str, frozenset[str]] = {
     "subagent": frozenset({
-        "spawn_agent", "wait_agent", "send_to_agent", "get_agent_feed",
+        "spawn_agent", "agent_read", "agent_control",
+        "wait_agent", "send_to_agent", "get_agent_feed",
         "pause_agent", "resume_agent", "kill_agent",
         "list_agent_definitions", "list_agents",
     }),
     "skill": frozenset({
-        "list_skills", "load_skill", "list_skill_resources",
-        "read_skill_resource", "run_skill_script",
+        "load_skill", "skill", "run_skill_script",
+        "list_skills", "list_skill_resources", "read_skill_resource",
     }),
 }
 

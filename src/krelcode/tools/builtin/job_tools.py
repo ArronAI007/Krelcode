@@ -178,6 +178,11 @@ treat an intermediate log line as completion or dump unbounded logs into context
     parameters: Dict[str, Any] = {
         "type": "object",
         "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["output", "list"],
+                "description": "output 读取增量输出；list 列出后台任务",
+            },
             "job_id": {"type": "string", "description": "job_start 返回的 job id"},
             "after_sequence": {
                 "type": "integer",
@@ -191,10 +196,14 @@ treat an intermediate log line as completion or dump unbounded logs into context
                 "maximum": 30,
             },
         },
-        "required": ["job_id"],
     }
 
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        action = str(args.get("action") or "output").strip().lower()
+        if action == "list":
+            return await JobListTool().execute({}, ctx)
+        if action != "output":
+            return ToolResult(content=f"未知 job_output action: {action}", is_error=True)
         manager = _manager(ctx)
         if manager is None:
             return _manager_error()
@@ -321,10 +330,14 @@ partial output or remaining cleanup requirement afterward.
         "properties": {
             "job_id": {"type": "string", "description": "要终止的 job id"},
         },
-        "required": ["job_id"],
     }
 
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        action = str(args.get("action") or "output").strip().lower()
+        if action == "list":
+            return await JobListTool().execute({}, ctx)
+        if action != "output":
+            return ToolResult(content=f"未知 job_output action: {action}", is_error=True)
         manager = _manager(ctx)
         if manager is None:
             return _manager_error()
