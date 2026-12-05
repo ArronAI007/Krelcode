@@ -1514,7 +1514,7 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 `static` 并在启动时告警（`SandboxDegraded` 事件 + `[sandbox] 已降级` 日志）。
 Windows 的 `auto` 不启用 AppContainer；默认只提供 `static` 审计和 taskkill
 进程树隔离。需要 OS 级隔离时可显式选择 `--sandbox-backend appcontainer`
-（实验特性：创建 per-workspace AppContainer profile、授予工作区/临时目录 ACL、
+（已在 Windows CI 验证的 opt-in 特性：创建 per-workspace AppContainer profile、授予工作区/临时目录 ACL、
 用 `CreateProcessW` + `SECURITY_CAPABILITIES` 启动子进程；任何 Win32 失败都
 fail-closed，不会退回无隔离执行）。AppContainer 需要 Windows 10+ 与
 `userenv.dll`，且无网络能力（网络默认关闭）。

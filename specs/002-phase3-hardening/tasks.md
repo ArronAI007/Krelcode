@@ -78,4 +78,4 @@
 - [x] T023 `safety/appcontainer_win.py` + `appcontainer_launcher`：per-workspace profile、ACL 合并授权、`CreateProcessW` + `SECURITY_CAPABILITIES`，任何 Win32 失败返回 126（fail-closed）
 - [x] T024 `AppContainerSandbox`：复用 static 审计与环境清洗，仅替换最终 argv；`rebind` 不丢隔离
 - [x] T025 显式后端接入（CLI choices / builder / doctor / CONFIG），`auto` 不启用；Windows CI 步骤设置 `KRELCODE_TEST_APPCONTAINER=1` 跑集成测试
-- [ ] T026 在真实 Windows 上验证 profile/ACL/管道行为并冻结证据（CI 首跑后补；未验证前不改变 `auto`）
+- [x] T026 在真实 Windows 上验证 profile/ACL/管道行为并冻结证据：见 [evidence/appcontainer-windows.md](evidence/appcontainer-windows.md)（`auto` 保持不变）
