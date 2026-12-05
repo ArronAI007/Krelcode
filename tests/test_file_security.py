@@ -67,7 +67,8 @@ def test_edit_file_preserves_mode_and_replaces_atomically(tmp_path):
 
     assert not result.is_error
     assert target.read_text(encoding="utf-8") == "echo new\n"
-    assert target.stat().st_mode & 0o777 == 0o640
+    if os.name == "posix":
+        assert target.stat().st_mode & 0o777 == 0o640
     assert not list(tmp_path.glob(".script.sh.*.tmp"))
 
 
@@ -76,6 +77,8 @@ def test_atomic_write_rejects_stale_snapshot_and_keeps_new_content(tmp_path):
     target.write_text("version=1\n", encoding="utf-8")
     _, snapshot = read_text_file_with_snapshot(target)
     target.write_text("version=2\n", encoding="utf-8")
+    # 同长度改写 + Windows 时间戳粒度可能不改变 mtime；显式推进时间戳。
+    os.utime(target, None)
 
     with pytest.raises(FileChangedError, match="发生变化"):
         atomic_write_text(target, "version=3\n", expected=snapshot)
