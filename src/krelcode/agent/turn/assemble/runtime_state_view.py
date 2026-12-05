@@ -23,6 +23,7 @@ from typing import (
     cast,
 )
 
+from ....core.action_context import current_action_id as context_action_id
 from ....core.hooks import HookPort
 from krelcode.agent.turn.assemble.runtime_service_view import RuntimeServiceView
 from .runtime_ports import (
@@ -240,7 +241,10 @@ class RuntimeStateView:
 
     @property
     def current_action_id(self) -> str:
-        return self.runtime_state.turn.current_action_id
+        return (
+            context_action_id()
+            or self.runtime_state.turn.current_action_id
+        )
 
     @current_action_id.setter
     def current_action_id(self, value: str) -> None:

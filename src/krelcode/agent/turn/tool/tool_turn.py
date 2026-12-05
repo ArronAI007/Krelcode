@@ -11,6 +11,10 @@ import time
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, cast
 
+from krelcode.core.action_context import (
+    reset_current_action_id,
+    set_current_action_id,
+)
 from krelcode.core.events import (
     ErrorOccurred,
     PermissionDenied,
@@ -132,7 +136,9 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
             host._turn_tool_context,
         )
         started_at = time.time()
-        host.current_action_id = action.action_id if action is not None else ""
+        action_id = action.action_id if action is not None else ""
+        action_token = set_current_action_id(action_id)
+        host.current_action_id = action_id
         await emit_action_state(
             host,
             action,
@@ -189,7 +195,13 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
             )
             return result
         finally:
-            host.current_action_id = ""
+            reset_current_action_id(action_token)
+            # Another concurrent read-only tool may already have published its
+            # id; only clear the shared projection if it is still ours.
+            state = getattr(host, "runtime_state", None)
+            current = getattr(getattr(state, "turn", None), "current_action_id", None)
+            if current is None or current == action_id:
+                host.current_action_id = ""
 
     async def _execute_one_impl(
         self,

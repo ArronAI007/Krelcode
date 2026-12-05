@@ -64,25 +64,35 @@ async def execute_with_action_interrupt(
         cast(asyncio.Future[object], execution),
         cast(asyncio.Future[object], interrupt),
     }
-    await asyncio.wait(
-        waiters,
-        return_when=asyncio.FIRST_COMPLETED,
-    )
-    if interrupt.done() and not execution.done():
-        execution.cancel()
-        await asyncio.gather(execution, return_exceptions=True)
-        if signal.action_only:
-            return await _interrupted(
-                host, intent, action_id, source, signal.reason)
-        raise asyncio.CancelledError(signal.reason or "任务已中止")
-    interrupt.cancel()
-    await asyncio.gather(interrupt, return_exceptions=True)
     try:
-        return await execution
-    except ActionInterrupted as exc:
-        if not signal.action_only:
-            raise
-        return await _interrupted(host, intent, action_id, source, exc.reason)
+        await asyncio.wait(
+            waiters,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if interrupt.done() and not execution.done():
+            execution.cancel()
+            await asyncio.gather(execution, return_exceptions=True)
+            if signal.action_only:
+                return await _interrupted(
+                    host, intent, action_id, source, signal.reason)
+            raise asyncio.CancelledError(signal.reason or "任务已中止")
+        try:
+            return await execution
+        except ActionInterrupted as exc:
+            if not signal.action_only:
+                raise
+            return await _interrupted(
+                host, intent, action_id, source, exc.reason)
+    finally:
+        # Outer Task.cancel() can arrive while we are waiting; without this
+        # cleanup both helper tasks would outlive the turn and could keep a
+        # subprocess or remote operation alive.
+        if not interrupt.done():
+            interrupt.cancel()
+        await asyncio.gather(interrupt, return_exceptions=True)
+        if not execution.done():
+            execution.cancel()
+        await asyncio.gather(execution, return_exceptions=True)
 
 
 async def _interrupted(
