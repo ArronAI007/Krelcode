@@ -299,3 +299,23 @@ def test_readonly_completion_event_is_emitted_immediately():
 
     assert asyncio.run(loop.run("立即推送完成事件")) == "完成"
     assert tool.slow_timed_out is False
+
+
+def test_failure_guard_still_backfills_every_batch_result():
+    """Guard must not return before later tool results are paired.
+
+    An assistant message can contain several tool calls.  Returning early from
+    apply_results leaves the later calls without result blocks, so the next
+    provider request is protocol-invalid.
+    """
+    script = [
+        multi_tc(("c1", "flaky", {}), ("c2", "flaky", {})),
+        "恢复完成",
+    ]
+    tool = FlakyTool(fail_plan=[True, True])
+    loop, _ = build(script, [tool], repeat_failure_limit=2, max_steps=5)
+
+    assert asyncio.run(loop.run("x")) == "恢复完成"
+    tool_messages = [m for m in loop.history if m.role == "tool"]
+    assert [m.tool_call_id for m in tool_messages] == ["c1", "c2"]
+    assert all(m.tool_is_error for m in tool_messages)

@@ -27,6 +27,7 @@ class ToolResultApplicationMixin:
             """Append results in model order and return a loop-guard reason."""
             host = self.host
             redactor = self.dependencies.redactor
+            guard_reason = ""
             for tool_call, execution_result in zip(tool_calls, results):
                 result = execution_result.to_tool_result()
                 descriptor = host._current_tool_pool().descriptor(tool_call.name)
@@ -83,16 +84,22 @@ class ToolResultApplicationMixin:
                     host._failure_counts[signature] = (
                         host._failure_counts.get(signature, 0) + 1)
                     if (
-                        host._failure_counts[signature]
+                        not guard_reason
+                        and host._failure_counts[signature]
                         >= self.dependencies.repeat_failure_limit
                     ):
-                        return (
-                            f"同一调用连续失败 {host._failure_counts[signature]} 次: "
+                        guard_reason = (
+                            f"同一调用连续失败 "
+                            f"{host._failure_counts[signature]} 次: "
                             f"{signature}"
                         )
                 else:
                     host._failure_counts.pop(signature, None)
-            return None
+            # Every tool call in the assistant message must get a matching
+            # result before returning the guard.  Returning inside the loop
+            # leaves later results unpaired and makes the next model request
+            # protocol-invalid for providers such as Anthropic.
+            return guard_reason or None
 
 
         async def run_stream_tool(self, tool_call: ToolCall) -> ToolExecutionResult:
