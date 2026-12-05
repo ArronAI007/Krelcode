@@ -177,3 +177,101 @@ def test_stream_failure_cancels_early_tools_and_does_not_append_results():
     assert tool.cancelled is True
     assert completed == []
     assert all(message.role != "tool" for message in loop.history)
+
+
+class _RaiseTool:
+    name = "raise_tool"
+    description = "raises before runtime"
+    parameters = {"type": "object", "properties": {}}
+    read_only = True
+
+    async def execute(self, args, ctx):
+        return ToolResult(content="never")
+
+
+def test_execution_exception_still_emits_tool_call_completed(monkeypatch):
+    tool = _RaiseTool()
+    call = ToolCall("raise-1", "raise_tool", {})
+
+    async def first_round():
+        yield ToolCallReady(0, call)
+        yield StreamFinished(Message.assistant(tool_calls=[call]), FINISH_TOOLS)
+
+    async def second_round():
+        yield StreamFinished(Message.assistant("恢复"), FINISH_STOP)
+
+    loop = AgentLoop(
+        llm=StreamingToolProvider([first_round, second_round]),
+        registry=ToolRegistry([tool]),
+        tool_context=CTX,
+        policy=AllowAllPolicy(),
+        bus=EventBus(),
+        system_prompt="SYS",
+    )
+
+    async def boom(tool_call):
+        raise RuntimeError("pre-runtime failure")
+
+    monkeypatch.setattr(loop.tool_executor, "execute_one", boom)
+    completed = []
+    loop.bus.subscribe(
+        lambda event: completed.append(event)
+        if isinstance(event, ToolCallCompleted) else None)
+
+    assert asyncio.run(loop.run("x")) == "恢复"
+    assert len(completed) == 1
+    assert completed[0].is_error
+    assert "execution_exception" in completed[0].execution.get(
+        "error_category", "")
+
+
+class _WriteProbe:
+    name = "write_probe"
+    description = "probe write gating"
+    parameters = {"type": "object", "properties": {}}
+    read_only = False
+
+    def __init__(self):
+        self.started = asyncio.Event()
+
+    async def execute(self, args, ctx):
+        self.started.set()
+        return ToolResult(content="written")
+
+
+def test_write_starts_after_response_committed():
+    from krelcode.core.events import LLMResponseReceived, ToolCallStarted
+
+    tool = _WriteProbe()
+    call = ToolCall("write-1", "write_probe", {})
+
+    async def first_round():
+        yield ToolCallReady(0, call)
+        yield StreamFinished(Message.assistant(tool_calls=[call]), FINISH_TOOLS)
+
+    async def second_round():
+        yield StreamFinished(Message.assistant("done"), FINISH_STOP)
+
+    bus = EventBus()
+    events = []
+    bus.subscribe(events.append)
+    loop = AgentLoop(
+        llm=StreamingToolProvider([first_round, second_round]),
+        registry=ToolRegistry([tool]),
+        tool_context=CTX,
+        policy=AllowAllPolicy(),
+        bus=bus,
+        system_prompt="SYS",
+    )
+
+    assert asyncio.run(loop.run("write")) == "done"
+    response_index = next(
+        index for index, event in enumerate(events)
+        if isinstance(event, LLMResponseReceived))
+    started_index = next(
+        index for index, event in enumerate(events)
+        if isinstance(event, ToolCallStarted)
+        and event.tool_call.id == "write-1"
+    )
+    assert response_index < started_index
+    assert tool.started.is_set()

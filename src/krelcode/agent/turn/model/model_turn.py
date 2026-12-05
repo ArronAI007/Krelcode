@@ -179,7 +179,6 @@ class ModelTurnExecutor:
                 raise RuntimeError("LLMProvider 未产出 StreamFinished")
 
             final_calls = list(finished.message.tool_calls or [])
-            executor.register_final(final_calls)
             tool_invocations = tuple(
                 _tool_invocation(
                     tool_call,
@@ -245,6 +244,10 @@ class ModelTurnExecutor:
                     getattr(host, "_current_turn_id", "") or ""),
                 step=max(0, int(step)),
             ))
+            # Writes stay deferred until the assistant message and response
+            # event are committed. A later failure in this block must not
+            # leave an executed side effect without history.
+            executor.register_final(final_calls)
 
             results = (
                 await executor.wait_results(len(final_calls))

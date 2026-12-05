@@ -73,6 +73,11 @@ class StreamingToolExecutor:
         if unexpected:
             raise ValueError(
                 f"Provider 增量工具列表与最终消息不一致，多余索引: {unexpected}")
+        for index, tool_call in enumerate(tool_calls):
+            existing = self._ready.get(index)
+            if existing is not None and existing != tool_call:
+                raise ValueError(
+                    f"工具索引 {index} 的最终参数与增量参数不一致")
         self._finalized = True
         for index, tool_call in enumerate(tool_calls):
             self.register(index, tool_call)

@@ -6,12 +6,16 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+import asyncio
 from typing import Any, Dict, List, Optional, cast
 from krelcode.core.events import ErrorOccurred, ToolCallCompleted, ToolCallStarted
 from krelcode.core.messages import Message, ToolCall, ToolResultBlock
 from krelcode.agent.turn.replay.observation import tool_observation
 from krelcode.agent.turn.tool.tool_support import build_tool_execution_facts, call_signature, persist_tool_output, persisted_output_path, redact_json
-from krelcode.contracts.tool_execution import ToolExecutionResult
+from krelcode.contracts.tool_execution import (
+    ActionResultStatus,
+    ToolExecutionResult,
+)
 from krelcode.agent.turn.tool.action_plane import commit_action_patch
 from krelcode.agent.turn.assemble.media_turn import ingest_tool_media
 from krelcode.agent.turn.tool.tool_result_redaction import redact_tool_block
@@ -107,7 +111,15 @@ class ToolResultApplicationMixin:
             await self.host._before_tool_execution(tool_call)
             await self.host._emit(ToolCallStarted(tool_call))
             try:
-                result = await self.execute_one(tool_call)
+                try:
+                    result = await self.execute_one(tool_call)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    # ToolCallStarted was already published. Every started
+                    # tool must get a completion (even a failed one), otherwise
+                    # the UI and side-effect ledger stay in "running" forever.
+                    result = _execution_error_result(exc)
                 published = await self.publish_tool_result(tool_call, result)
                 await self.host._record_observation(tool_observation(
                     turn_id=self.host._current_turn_id,
@@ -184,3 +196,20 @@ class ToolResultApplicationMixin:
                 inline_limit=self.dependencies.tool_output_inline_limit,
                 history_size=len(self.host.history),
             )
+
+
+def _execution_error_result(exc: Exception) -> ToolExecutionResult:
+    """Convert a pre-runtime exception into a paired tool result."""
+    return ToolExecutionResult(
+        content=(
+            "工具执行异常: "
+            f"{type(exc).__name__}: {str(exc)[:500]}"
+        ),
+        is_error=True,
+        status=ActionResultStatus.FAILURE,
+        diagnostics={
+            "source": "tool_executor",
+            "error_kind": "execution_exception",
+            "exception_type": type(exc).__name__,
+        },
+    )
