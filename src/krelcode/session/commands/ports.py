@@ -13,6 +13,7 @@ from typing import (
     Any,
     Awaitable,
     Callable,
+    List,
     Mapping,
     Optional,
     Protocol,
@@ -447,7 +448,13 @@ class SessionLifecyclePort(Protocol):
     def metadata(self) -> Optional[Mapping[str, object]]: ...
 
     def resume(self, path: Path, *, log: Callable[[str], None]) -> bool: ...
-    def fork(self, title: str = "") -> Path: ...
+    def fork(
+        self,
+        title: str = "",
+        *,
+        history: Optional[List[Message]] = None,
+        context_checkpoint_id: str = "",
+    ) -> Path: ...
     def rename(self, title: str) -> Path: ...
     def delete(self, target: str, *, confirmed: bool = False) -> DeletedSessionPort: ...
 

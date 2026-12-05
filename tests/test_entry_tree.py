@@ -1,0 +1,64 @@
+"""Entry-level tree: recorder records, tree rebuilds history, render marks current."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from krelcode.core.messages import Message
+from krelcode.session.entry_tree import (
+    build_entry_tree,
+    entry_history,
+    flatten_entry_tree,
+    load_entry_records,
+    render_entry_tree,
+)
+from krelcode.session.recorder import SessionRecorder
+
+
+def test_recorder_writes_parent_linked_entries(tmp_path: Path) -> None:
+    history = [
+        Message.system("sys"),
+        Message.user("task"),
+        Message.assistant("done"),
+    ]
+    path = tmp_path / "s.jsonl"
+    recorder = SessionRecorder(path, lambda: history)
+    recorder.flush_history()
+
+    records = load_entry_records(path)
+    assert [record["history_index"] for record in records] == [0, 1, 2]
+    assert records[1]["parent_entry_id"] == records[0]["entry_id"]
+    assert records[2]["parent_entry_id"] == records[1]["entry_id"]
+    assert recorder.current_entry_id == records[-1]["entry_id"]
+
+    roots = build_entry_tree(records)
+    flat = flatten_entry_tree(roots)
+    assert [node.role for node in flat] == ["system", "user", "assistant"]
+    rebuilt = entry_history(flat[-1], roots)
+    assert [message.content for message in rebuilt] == ["sys", "task", "done"]
+    assert "* assistant" in "\n".join(
+        render_entry_tree(roots, current_id=flat[-1].entry_id))
+
+
+def test_rewind_truncates_entry_chain_without_reusing_ids(tmp_path: Path) -> None:
+    history = [
+        Message.system("sys"),
+        Message.user("task"),
+        Message.assistant("done"),
+    ]
+    path = tmp_path / "s.jsonl"
+    recorder = SessionRecorder(path, lambda: history)
+    recorder.flush_history()
+    first_ids = [record["entry_id"] for record in load_entry_records(path)]
+
+    del history[1:]
+    history.append(Message.user("next"))
+    history.append(Message.assistant("ok"))
+    recorder.flush_history()
+
+    records = load_entry_records(path)
+    new = [record for record in records if record["entry_id"] not in first_ids]
+    assert new
+    # rewind 后新 entry 的父节点链在截断点之后重建，且 id 不复用。
+    assert new[0]["parent_entry_id"] == first_ids[0]
+    assert all(record["entry_id"] not in first_ids for record in new)

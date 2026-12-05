@@ -19,7 +19,14 @@ from ...manager import (
     resolve_resume_target,
     search_sessions,
 )
-from ...branch_summary import summarize_branch
+from ...branch_summary import abandoned_suffix, summarize_branch
+from ...entry_tree import (
+    build_entry_tree,
+    entry_history,
+    flatten_entry_tree,
+    load_entry_records,
+    render_entry_tree,
+)
 from ...restore import restore_session
 from ...rewind import RewindError
 from ...session_tree import build_session_tree, flatten_tree, render_tree
@@ -93,6 +100,8 @@ async def handle_tree(ctx: CommandContext) -> CommandResult:
     if ctx.session_lifecycle is not None and ctx.session_lifecycle.session_path:
         current_id = ctx.session_lifecycle.session_path.stem
     arguments = ctx.request.arguments.strip()
+    if arguments == "entries" or arguments.startswith("entries "):
+        return await _handle_entry_tree(ctx, arguments[len("entries"):].strip())
     if not arguments:
         return _ok(*render_tree(roots, current_id=current_id))
     try:
@@ -125,6 +134,57 @@ async def handle_tree(ctx: CommandContext) -> CommandResult:
         *output,
         f"  [tree] 已切换到分支: {target.title or target_id}",
         clear_tool_outputs=restored,
+    )
+
+
+async def _handle_entry_tree(ctx: CommandContext, arguments: str) -> CommandResult:
+    path = (
+        ctx.session_lifecycle.session_path
+        if ctx.session_lifecycle is not None
+        else None
+    ) or ctx.session_path
+    if path is None:
+        return _ok("  （当前没有会话文件）")
+    roots = build_entry_tree(load_entry_records(Path(path)))
+    recorder = ctx.loop.services.session.recorder
+    current_id = recorder.current_entry_id if recorder is not None else ""
+    if not arguments:
+        return _ok(*render_entry_tree(roots, current_id=current_id))
+    try:
+        selected = int(arguments)
+    except ValueError:
+        return _ok("  用法: /tree entries [n]")
+    flat = flatten_entry_tree(roots)
+    if not 1 <= selected <= len(flat):
+        return _ok(f"  entry 编号超出范围（1-{len(flat)}）")
+    node = flat[selected - 1]
+    target_history = entry_history(node, roots)
+    if not target_history:
+        return _ok("  该 entry 没有可恢复的历史")
+    current_history = list(ctx.loop.history)
+    if target_history and target_history[0].role != "system" and current_history:
+        target_history.insert(0, current_history[0])
+    if ctx.session_lifecycle is None:
+        return _ok("  （会话分支切换不可用）")
+    summary = summarize_branch(
+        abandoned_suffix(current_history, target_history),
+        from_turn=str(selected),
+        to_turn="tree-entry",
+    )
+    try:
+        fork_path = ctx.session_lifecycle.fork(
+            f"Tree · entry {selected}", history=target_history)
+    except SessionLifecycleError as exc:
+        return _ok(f"  [tree] {exc}")
+    if summary:
+        ctx.loop.add_runtime_context([summary], source="branch_summary")
+        new_recorder = ctx.loop.services.session.recorder
+        if new_recorder is not None:
+            new_recorder.record_branch_summary(
+                summary, from_turn=str(selected), to_turn="tree-entry")
+    return _ok(
+        f"  [tree] 已从 entry {selected} 创建分支: {fork_path}",
+        clear_tool_outputs=True,
     )
 
 

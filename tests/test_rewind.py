@@ -137,8 +137,8 @@ def test_timeline_history_and_plan_rewind_to_turn_boundary(tmp_path):
         "SYS-CURRENT", "第一轮", "答一"]
     records = [json.loads(line) for line in recorder_path.read_text(
         encoding="utf-8").splitlines()]
-    assert records[-2]["type"] == "rewind"
-    assert records[-2]["removed_turns"] == 1
+    rewinds = [record for record in records if record["type"] == "rewind"]
+    assert rewinds and rewinds[-1]["removed_turns"] == 1
     assert records[-1]["type"] == "history"
 
 
@@ -426,3 +426,24 @@ def test_tree_switch_resumes_branch_and_records_summary(tmp_path):
     path = loop.session_recorder.path
     assert load_branch_summaries(path)
     assert any("[分支摘要]" in item for item in loop.runtime_context)
+
+
+def test_tree_entries_lists_and_forks_at_entry(tmp_path):
+    loop, bus, controller, _ = build_controller(tmp_path, session=True)
+
+    async def scenario():
+        await emit_turn(
+            loop, bus, controller, turn_id="turn-1", user="第一轮",
+            answer="答一")
+        await emit_turn(
+            loop, bus, controller, turn_id="turn-2", user="第二轮",
+            answer="答二")
+
+    asyncio.run(scenario())
+    listing = asyncio.run(controller.execute_command("/tree entries"))
+    text = "\n".join(listing.output)
+    assert "[1]" in text and "user:" in text and "*" in text
+
+    result = asyncio.run(controller.execute_command("/tree entries 2"))
+    assert "已从 entry 2 创建分支" in "\n".join(result.output)
+    assert load_branch_summaries(loop.session_recorder.path)

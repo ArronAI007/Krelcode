@@ -139,6 +139,9 @@ class SessionRecorderPort(Protocol):
 
     def flush_history(self, *, turn_id: str = "") -> None: ...
 
+    @property
+    def current_entry_id(self) -> str: ...
+
     def update_metadata(self, **metadata: Any) -> None: ...
 
     def record_rewind(
