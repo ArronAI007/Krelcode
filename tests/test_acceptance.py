@@ -34,7 +34,7 @@ from krelcode.subagent.manager import SubagentManager
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 
-PY = f"'{sys.executable}'"
+PY = f'"{sys.executable}"'
 MOCK_USAGE = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}
 
 
@@ -89,8 +89,10 @@ def read_records(path):
 
 # -- 场景 1：修 bug 全链路（安全审批 + 审计 + 用量 + git 提交 + 检查点回滚）----------------------------
 
-CHECK_CALC = (f"{PY} -B -c 'from calc import add; "
-              "assert add(2, 3) == 5; print(\"PASS\")'")
+CHECK_CALC = (
+    f'{PY} -B -c '
+    '"from calc import add; assert add(2, 3) == 5; print(\'PASS\')"'
+)
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git 不可用")
