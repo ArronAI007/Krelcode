@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import shutil
-import atexit
 import sys
 import threading
 import unicodedata
@@ -96,9 +95,6 @@ class PromptWriter:
         self._panel_lines: tuple[str, ...] = ()
         self._cursor_probe = cursor_probe
         self._lock = threading.RLock()
-        # 兜底：即使 UI 循环被 SystemExit/异常绕过，也不把 /exit 留在终端。
-        if write is None and self.enabled:
-            atexit.register(self._atexit_clear)
 
     @property
     def _rule(self) -> str:
@@ -358,7 +354,6 @@ class PromptWriter:
                 self._write(self.RESTORE_CURSOR + "\r" + self.CLEAR_BELOW)
             else:
                 self._write(self.CLEAR_LINE + "\r\n")
-            self._hard_clear()
             self._submitted = False
             self._submitted_offset = 0
 

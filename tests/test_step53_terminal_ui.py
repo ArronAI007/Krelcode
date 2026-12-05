@@ -183,13 +183,13 @@ def test_prompt_writer_finish_leaves_clean_shell_line():
     p.finish()
     # 已提交的输入（如 /exit）在退出时擦除，不在 shell 里留一行命令。
     assert buf.text != before
-    assert p.CURSOR_UP in buf.text
+    assert buf.text.endswith(p.CLEAR_BELOW)
 
     p.show(IDLE_PROMPT)
     before = buf.text
     p.finish()
     assert buf.text.startswith(before)
-    assert p.CURSOR_UP in buf.text
+    assert buf.text.endswith(p.CLEAR_LINE + "\r\n")
 
 
 def test_input_history_navigation_restores_draft():

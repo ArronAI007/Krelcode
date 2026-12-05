@@ -77,7 +77,6 @@ class ShellShortcutResult(Protocol):
     @property
     def is_error(self) -> bool: ...
 
-
 class ConversationHost:
     """Coordinate one interactive session without owning process bootstrap."""
 
@@ -530,7 +529,8 @@ class ConversationHost:
                         raise reader_error
                     return 0
 
-                prompt.submitted(raw=state.raw_input)
+                if action.command != "/exit":
+                    prompt.submitted(raw=state.raw_input)
 
                 # 队列属于当前终端前台状态，必须在审批和会话命令之前截获。
                 if action.kind is InputKind.UI_COMMAND and action.command == "/queue":
