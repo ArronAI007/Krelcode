@@ -189,7 +189,7 @@ def test_prompt_writer_finish_leaves_clean_shell_line():
     before = buf.text
     p.finish()
     assert buf.text.startswith(before)
-    assert buf.text.endswith(p.CLEAR_BELOW + "\r\n")
+    assert buf.text.endswith(p.CLEAR_LINE + "\r\n")
 
 
 def test_input_history_navigation_restores_draft():

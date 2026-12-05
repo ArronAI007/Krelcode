@@ -793,7 +793,7 @@ class ConversationHost:
             if input_broker is not None:
                 input_broker.cancel_all()
             state.finish_turn()
-            prompt.finish()
+            presenter.finish()
             presenter.stop_alt_screen()
 
 

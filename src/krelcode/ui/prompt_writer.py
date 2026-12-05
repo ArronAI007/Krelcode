@@ -71,6 +71,8 @@ class PromptWriter:
     CLEAR_BELOW = "\x1b[0J"
     CURSOR_UP = "\x1b[1A"
     CURSOR_DOWN = "\x1b[1B"
+    SAVE_CURSOR = "\x1b[s"
+    RESTORE_CURSOR = "\x1b[u"
 
     def __init__(self, write: Optional[Callable[[str], None]] = None,
                  enabled: Optional[bool] = None,
@@ -295,6 +297,7 @@ class PromptWriter:
             was_visible = self.enabled and self._visible
             if was_visible:
                 self._move_to_top()
+                self._write(self.SAVE_CURSOR)
                 self._write("\r")
                 after_content = (
                     len(self._panel_lines)
@@ -321,6 +324,11 @@ class PromptWriter:
             self._last_status = ""
             self._cursor_row = 0
 
+    def clear_current_line(self) -> None:
+        with self._lock:
+            if self.enabled:
+                self._write(self.CLEAR_LINE)
+
     def finish(self) -> None:
         """退出前结束当前终端行；已提交的输入（如 /exit）不留在屏幕上。"""
         with self._lock:
@@ -329,12 +337,11 @@ class PromptWriter:
             if self._visible:
                 self.hide()
             if self._submitted:
-                # submitted() 把光标停在输入块下方；上移整个块再清除。
-                if self._submitted_offset:
-                    self._write(self.CURSOR_UP * self._submitted_offset + "\r")
-                self._write(self.CLEAR_BELOW)
+                # submitted() 保存了输入块左上角；恢复后整块清除，
+                # 避免状态行/多行输入/menu 改变行数时偏移计算失准。
+                self._write(self.RESTORE_CURSOR + "\r" + self.CLEAR_BELOW)
             else:
-                self._write("\r\n")
+                self._write(self.CLEAR_LINE + "\r\n")
             self._submitted = False
             self._submitted_offset = 0
 

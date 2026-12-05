@@ -500,6 +500,7 @@ class TerminalPresenter:
 
     def finish(self) -> None:
         self.prompt.finish()
+        self.prompt.clear_current_line()
 
     def on_session_event(self, event: AgentEvent) -> None:
         self.renderer(event)
