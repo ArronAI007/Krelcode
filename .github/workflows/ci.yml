@@ -118,7 +118,10 @@ jobs:
             grep -E "^(FAILED|ERROR)" pytest.out | head -40 | while IFS= read -r line; do
               echo "::error title=pytest::${line}"
             done
-            grep -nE "(Error|Exception|OSError|PermissionError|WinError|Traceback)" pytest.out | head -40 | while IFS= read -r line; do
+            head -60 pytest.out | while IFS= read -r line; do
+              echo "::error title=pytest-head::${line}"
+            done
+            grep -inE "(timeout|Error|Exception|OSError|PermissionError|WinError|Traceback|INTERNALERROR)" pytest.out | head -40 | while IFS= read -r line; do
               echo "::error title=pytest-error::${line}"
             done
             tail -40 pytest.out | while IFS= read -r line; do
