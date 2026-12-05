@@ -1,6 +1,8 @@
 """Step 19 测试：Hook 系统（解析/触发映射/变量 quote/超时/失败安全/e2e）。"""
 
 import asyncio
+import json
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict
@@ -22,6 +24,36 @@ from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.repl import run_repl
 
+
+
+
+def py(code: str, *args: str) -> str:
+    """Cross-platform hook command (works under sh and cmd)."""
+    return f'"{sys.executable}" -c "{code}"' + "".join(f" {arg}" for arg in args)
+
+
+def write_arg(target: str, argument: str, *, append: bool = False, newline: bool = True) -> str:
+    mode = "a" if append else "w"
+    suffix = " + '\\n'" if newline else ""
+    return py(
+        "import pathlib,sys; "
+        f"pathlib.Path('{target}').open('{mode}', encoding='utf-8').write("
+        f"sys.argv[1]{suffix})",
+        argument,
+    )
+
+
+def write_literal(target: str, text: str, *, append: bool = False) -> str:
+    mode = "a" if append else "w"
+    return py(
+        "import pathlib; "
+        f"pathlib.Path('{target}').open('{mode}', encoding='utf-8').write('{text}\\n')")
+
+
+def json_out(pairs: str) -> str:
+    return py(
+        "import json,sys; sys.stdout.write(json.dumps(" + pairs
+        + ", ensure_ascii=False))")
 
 # -- 配置解析 ------------------------------------------------------------------------------
 
@@ -58,7 +90,7 @@ def emit_completed(bus, name, args, content="ok", is_error=False):
 def test_file_edited_hook_runs_with_path_var(tmp_path):
     logs = []
     runner = make_runner(tmp_path, [
-        HookSpec(on="file_edited", command="echo {path} > hook.log"),
+        HookSpec(on="file_edited", command=write_arg("hook.log", "{path}")),
     ], logs)
     bus = EventBus()
     runner.attach(bus)
@@ -70,7 +102,7 @@ def test_file_edited_hook_runs_with_path_var(tmp_path):
 
 def test_path_with_spaces_and_injection_is_quoted(tmp_path):
     runner = make_runner(tmp_path, [
-        HookSpec(on="file_edited", command="echo {path} > hook.log"),
+        HookSpec(on="file_edited", command=write_arg("hook.log", "{path}")),
     ])
     bus = EventBus()
     runner.attach(bus)
@@ -82,8 +114,8 @@ def test_path_with_spaces_and_injection_is_quoted(tmp_path):
 
 def test_tool_failed_only_on_error(tmp_path):
     runner = make_runner(tmp_path, [
-        HookSpec(on="tool_failed", command="echo {tool} >> failed.log"),
-        HookSpec(on="tool_completed", command="echo {tool}:{is_error} >> all.log"),
+        HookSpec(on="tool_failed", command=write_arg("failed.log", "{tool}", append=True)),
+        HookSpec(on="tool_completed", command=write_arg("all.log", "{tool}:{is_error}", append=True)),
     ])
     bus = EventBus()
     runner.attach(bus)
@@ -101,7 +133,7 @@ def test_tool_failed_only_on_error(tmp_path):
 
 def test_write_tool_error_does_not_trigger_file_edited(tmp_path):
     runner = make_runner(tmp_path, [
-        HookSpec(on="file_edited", command="echo x >> edited.log"),
+        HookSpec(on="file_edited", command=write_literal("edited.log", "x", append=True)),
     ])
     bus = EventBus()
     runner.attach(bus)
@@ -112,7 +144,7 @@ def test_write_tool_error_does_not_trigger_file_edited(tmp_path):
 
 def test_run_finished_reply_var(tmp_path):
     runner = make_runner(tmp_path, [
-        HookSpec(on="run_finished", command="echo {reply} > done.log"),
+        HookSpec(on="run_finished", command=write_arg("done.log", "{reply}")),
     ])
     bus = EventBus()
     runner.attach(bus)
@@ -123,7 +155,7 @@ def test_run_finished_reply_var(tmp_path):
 def test_hook_failure_does_not_raise(tmp_path):
     logs = []
     runner = make_runner(tmp_path, [
-        HookSpec(on="run_finished", command="exit 3"),
+        HookSpec(on="run_finished", command=py("import sys; sys.exit(3)")),
     ], logs)
     bus = EventBus()
     runner.attach(bus)
@@ -134,7 +166,7 @@ def test_hook_failure_does_not_raise(tmp_path):
 def test_hook_timeout_terminated(tmp_path):
     logs = []
     runner = make_runner(tmp_path, [
-        HookSpec(on="run_finished", command="sleep 30", timeout=0.5),
+        HookSpec(on="run_finished", command=py("import time; time.sleep(30)"), timeout=0.5),
     ], logs)
     bus = EventBus()
     runner.attach(bus)
@@ -150,8 +182,8 @@ def test_e2e_agent_loop_triggers_hook(tmp_path):
     logs = []
     bus = EventBus()
     runner = HookRunner(tmp_path, [
-        HookSpec(on="file_edited", command="echo {path} >> edited.log"),
-        HookSpec(on="run_finished", command="echo done >> edited.log"),
+        HookSpec(on="file_edited", command=write_arg("edited.log", "{path}", append=True)),
+        HookSpec(on="run_finished", command=write_literal("edited.log", "done", append=True)),
     ], log=logs.append)
     runner.attach(bus)
 
@@ -178,8 +210,8 @@ def test_user_input_hook_collects_context_and_failure_is_nonblocking(tmp_path):
     from krelcode.hooks import HookRunner, HookSpec
 
     runner = HookRunner(tmp_path, [
-        HookSpec("user_input", "printf 'CTX:%s' {prompt}", timeout=2),
-        HookSpec("user_input", "exit 7", timeout=2),
+        HookSpec("user_input", py("import sys; sys.stdout.write('CTX:'+sys.argv[1])", "{prompt}"), timeout=2),
+        HookSpec("user_input", py("import sys; sys.exit(7)"), timeout=2),
     ])
     contexts = asyncio.run(runner.collect_input_context("解释 @a.py"))
     assert contexts == ("CTX:解释 @a.py",)
@@ -196,7 +228,7 @@ def test_user_input_hook_parse_is_supported(tmp_path):
 
 def test_repl_input_hook_context_reaches_model_history(tmp_path):
     runner = HookRunner(tmp_path, [
-        HookSpec("user_input", "printf '项目规则：先读 AGENTS.md'"),
+        HookSpec("user_input", py("import sys; sys.stdout.write('项目规则：先读 AGENTS.md')")),
     ])
     processor = InputProcessor(
         tmp_path,
@@ -251,7 +283,11 @@ def test_hook_receives_json_payload_on_stdin_and_standard_env(tmp_path, monkeypa
     runner = HookRunner(tmp_path, [
         HookSpec(
             "pre_tool_use",
-            "cat > payload.json; printf '%s' \"${DEEPSEEK_API_KEY-unset}\" > env.txt",
+            py(
+                "import os,pathlib,sys; "
+                "pathlib.Path('payload.json').write_bytes(sys.stdin.buffer.read()); "
+                "pathlib.Path('env.txt').write_text("
+                "os.environ.get('DEEPSEEK_API_KEY','unset'))"),
         ),
     ])
     result = asyncio.run(runner.before_tool(
@@ -269,7 +305,7 @@ def test_structured_hook_output_can_block_before_tool(tmp_path):
     runner = HookRunner(tmp_path, [
         HookSpec(
             "pre_tool_use",
-            "printf '%s' '{\"decision\":\"block\",\"reason\":\"禁止写这个文件\"}'",
+            json_out("{'decision':'block','reason':'禁止写这个文件'}"),
         ),
     ])
     result = asyncio.run(runner.before_tool(
@@ -280,7 +316,7 @@ def test_structured_hook_output_can_block_before_tool(tmp_path):
 
 def test_pre_tool_exit_code_two_blocks_with_stderr_reason(tmp_path):
     runner = HookRunner(tmp_path, [
-        HookSpec("pre_tool_use", "printf '安全检查失败' >&2; exit 2"),
+        HookSpec("pre_tool_use", py("import sys; sys.stderr.write('安全检查失败'); sys.exit(2)")),
     ])
     result = asyncio.run(runner.before_tool(
         ToolCall("c1", "run_command", {"command": "ls"})))
@@ -290,9 +326,9 @@ def test_pre_tool_exit_code_two_blocks_with_stderr_reason(tmp_path):
 def test_hook_tool_matcher_only_runs_for_selected_tools(tmp_path):
     runner = HookRunner(tmp_path, [
         HookSpec(
-            "pre_tool_use", "echo edit >> matched.log", tools=("edit_*",)),
+            "pre_tool_use", write_literal("matched.log", "edit", append=True), tools=("edit_*",)),
         HookSpec(
-            "pre_tool_use", "echo read >> matched.log", tools=("read_file",)),
+            "pre_tool_use", write_literal("matched.log", "read", append=True), tools=("read_file",)),
     ])
     asyncio.run(runner.before_tool(ToolCall("c1", "write_file", {})))
     asyncio.run(runner.before_tool(ToolCall("c2", "edit_file", {})))
@@ -303,7 +339,7 @@ def test_structured_user_input_hook_injects_context(tmp_path):
     runner = HookRunner(tmp_path, [
         HookSpec(
             "user_prompt_submit",
-            "printf '%s' '{\"additional_context\":\"来自 Hook 的规则\"}'",
+            json_out("{'additional_context':'来自 Hook 的规则'}"),
         ),
     ])
     result = asyncio.run(runner.run_lifecycle(
@@ -318,8 +354,8 @@ def test_user_prompt_submit_runs_for_query_engine_and_stays_runtime_only(tmp_pat
     hooks = HookRunner(tmp_path, [
         HookSpec(
             "user_prompt_submit",
-            "printf '%s' '{\"additional_context\":\"headless-rule\","
-            "\"systemMessage\":\"hook loaded\"}'",
+            json_out(
+                "{'additional_context':'headless-rule','systemMessage':'hook loaded'}"),
         ),
     ])
     provider = MockProvider(scripted=["ok"])
@@ -347,7 +383,7 @@ def test_user_prompt_submit_runs_for_query_engine_and_stays_runtime_only(tmp_pat
 
 def test_template_values_are_not_recursively_expanded(tmp_path):
     runner = HookRunner(tmp_path, [
-        HookSpec("user_input", "printf '%s' {prompt} > prompt.txt"),
+        HookSpec("user_input", write_arg("prompt.txt", "{prompt}", newline=False)),
     ])
     asyncio.run(runner.collect_input_context("literal {workspace} value"))
     assert (tmp_path / "prompt.txt").read_text() == "literal {workspace} value"
@@ -362,8 +398,8 @@ def test_hook_context_logs_and_audit_are_redacted(tmp_path):
         tmp_path,
         [HookSpec(
             "user_prompt_submit",
-            "printf '%s' '{\"additional_context\":\"sk-secret-value\","
-            "\"systemMessage\":\"key=sk-secret-value\"}'",
+            json_out(
+                "{'additional_context':'sk-secret-value','systemMessage':'key=sk-secret-value'}"),
         )],
         redactor=Redactor(),
     )
@@ -391,7 +427,7 @@ def test_pretool_hook_blocks_before_policy_and_execution(tmp_path):
     hooks = HookRunner(tmp_path, [
         HookSpec(
             "pre_tool_use",
-            "printf '%s' '{\"decision\":\"block\",\"reason\":\"hook veto\"}'",
+            json_out("{'decision':'block','reason':'hook veto'}"),
             tools=("spy",),
         ),
     ])
@@ -426,7 +462,7 @@ def test_posttool_hook_context_is_appended_to_tool_result(tmp_path):
     hooks = HookRunner(tmp_path, [
         HookSpec(
             "post_tool_use",
-            "printf '%s' '{\"additional_context\":\"linter: 0 issues\"}'",
+            json_out("{'additional_context':'linter: 0 issues'}"),
             tools=("echo_tool",),
         ),
     ])
@@ -455,8 +491,8 @@ def test_session_start_context_and_session_end_hook_run_around_session(tmp_path)
     from types import SimpleNamespace
 
     hooks = HookRunner(tmp_path, [
-        HookSpec("session_start", "printf 'startup-context'"),
-        HookSpec("session_end", "echo ended >> lifecycle.log"),
+        HookSpec("session_start", py("import sys; sys.stdout.write('startup-context')")),
+        HookSpec("session_end", write_literal("lifecycle.log", "ended", append=True)),
     ])
     loop = AgentLoop(
         llm=MockProvider(scripted=["ok"]),
@@ -489,10 +525,10 @@ def test_pre_and_post_compact_hooks_inject_runtime_context(tmp_path):
     from krelcode.agent.context.compression import ContextManager
 
     hooks = HookRunner(tmp_path, [
-        HookSpec("pre_compact", "printf 'pre-compact-context'"),
+        HookSpec("pre_compact", py("import sys; sys.stdout.write('pre-compact-context')")),
         HookSpec(
             "post_compact",
-            "printf '%s' '{\"additional_context\":\"post-compact-context\"}'",
+            json_out("{'additional_context':'post-compact-context'}"),
         ),
     ])
     provider = MockProvider(scripted=["summary", "finished"])
