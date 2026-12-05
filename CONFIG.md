@@ -683,6 +683,8 @@ packs = []                           # 额外能力包：code-intelligence / mem
                                      # skills / web-browser / notebook / database / jobs
 include = []                         # 显式加入不在 profile/pack 中的工具名
 exclude = []                         # 从 profile/pack 结果中排除工具名
+allowlist = []                       # 团队硬允许列表（glob）；非空时移除其它 catalog 工具
+denylist = []                        # 团队硬拒绝列表（glob）；优先级最高
 disabled = []                        # 本轮工具池永久排除的工具名
 
 [skills]

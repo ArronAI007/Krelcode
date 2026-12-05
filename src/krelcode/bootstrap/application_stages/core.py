@@ -115,7 +115,10 @@ from ...storage.runtime_catalog import (
     register_workspace,
 )
 from ...tools.catalog_tool import AssetCatalogTool
-from ...tools.catalog_profiles import configured_tool_names
+from ...tools.catalog_profiles import (
+    apply_catalog_policy,
+    configured_tool_names,
+)
 from ...storage.state_pointer_store import LocalPartitionedStatePointerStore
 from ...storage.derived_index_store import LocalDerivedIndexStore
 from ...storage.object_references import LocalObjectReferenceRegistry
@@ -214,7 +217,6 @@ from .context import (
 )
 from .interactions import InteractionServices
 
-
 @dataclass(frozen=True)
 class CoreServices:
     """Runtime objects that exist for the whole application lifetime."""
@@ -235,7 +237,6 @@ class CoreServices:
     environment_lifecycle: EnvironmentLifecycleDriver
     environment_pool: EnvironmentPool
     environment_reaper: EnvironmentIdleReaper
-
 
 async def build_core_services(
     context: ApplicationBuildContext,
@@ -290,7 +291,6 @@ async def build_core_services(
             loop.auditor = auditor
         except AuditError as exc:
             raise BuildStageError(f"企业审计错误: {exc}") from exc
-
     elicitor = (
         MCPElicitationBridge(
             interactions.input_broker,
@@ -981,6 +981,7 @@ async def build_core_services(
         state_object_catalog,
         lifecycle_planner=LocalCatalogLifecyclePlanner(state_object_catalog),
     ))
+    apply_catalog_policy(loop.registry, context.settings.tooling)
     loop.tool_profile = configured_tool_names(
         context.settings.tooling, all_names=loop.registry.names())
     state_pointer_store = LocalPartitionedStatePointerStore(
@@ -1324,6 +1325,5 @@ async def build_core_services(
         environment_pool=environment_pool,
         environment_reaper=environment_reaper,
     )
-
 
 __all__ = ["CoreServices", "build_core_services"]

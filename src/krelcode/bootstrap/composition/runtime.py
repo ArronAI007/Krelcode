@@ -91,7 +91,10 @@ from ...contracts.service_ports import (
 from ...core.interactions import UserInputPort
 from ...core.layout import WorkspaceLayout
 from ...core.settings import Settings
-from ...tools.catalog_profiles import configured_tool_names
+from ...tools.catalog_profiles import (
+    apply_catalog_policy,
+    configured_tool_names,
+)
 from ...extensions import ExtensionRecord
 from ...plugins import PluginRecord
 from ...subagent.sidechain import SidechainStore
@@ -662,6 +665,7 @@ async def build_loop(
     )
     RuntimeServiceBinder(services).bind(loop=loop, subagents=manager)
     tooling = Settings.from_config(config).tooling
+    apply_catalog_policy(loop.registry, tooling)
     loop.tool_profile = configured_tool_names(
         tooling, all_names=loop.registry.names())
     return loop, manager

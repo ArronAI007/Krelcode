@@ -8,6 +8,7 @@ left untouched because their ownership is external to these built-in packs.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Iterable, Optional
 
 CORE_TOOLS: frozenset[str] = frozenset({
@@ -57,6 +58,8 @@ class ToolProfileSelection:
     packs: tuple[str, ...]
     include: tuple[str, ...]
     exclude: tuple[str, ...]
+    allowlist: tuple[str, ...] = ()
+    denylist: tuple[str, ...] = ()
 
     def selected_names(self) -> Optional[frozenset[str]]:
         """Return ``None`` when the full catalogue is allowed."""
@@ -69,6 +72,15 @@ class ToolProfileSelection:
             selected.update(TOOL_PACKS.get(pack, ()))
         selected.update(self.include)
         selected.difference_update(self.exclude)
+        if self.allowlist:
+            selected = {
+                name for name in selected
+                if any(fnmatchcase(name, pat) for pat in self.allowlist)
+            }
+        selected = {
+            name for name in selected
+            if not any(fnmatchcase(name, pat) for pat in self.denylist)
+        }
         return frozenset(selected)
 
 
@@ -78,6 +90,8 @@ def profile_selection(settings: object) -> ToolProfileSelection:
         packs=tuple(getattr(settings, "packs", ()) or ()),
         include=tuple(getattr(settings, "include", ()) or ()),
         exclude=tuple(getattr(settings, "exclude", ()) or ()),
+        allowlist=tuple(getattr(settings, "allowlist", ()) or ()),
+        denylist=tuple(getattr(settings, "denylist", ()) or ()),
     )
 
 
@@ -89,8 +103,31 @@ def configured_tool_names(
     """Return names to preload; ``None`` means no profile (core only)."""
     selection = profile_selection(settings)
     if selection.profile == "full":
-        return frozenset(all_names)
+        names = set(all_names)
+        if selection.allowlist:
+            names = {
+                name for name in names
+                if any(fnmatchcase(name, pat) for pat in selection.allowlist)
+            }
+        return frozenset(
+            name for name in names
+            if not any(fnmatchcase(name, pat) for pat in selection.denylist)
+        )
     return selection.selected_names()
+
+
+def apply_catalog_policy(registry: object, settings: object) -> None:
+    """Hard team allow/deny policy; unlike a profile this removes the tool."""
+    allowlist = tuple(getattr(settings, "allowlist", ()) or ())
+    denylist = tuple(getattr(settings, "denylist", ()) or ())
+    if not allowlist and not denylist:
+        return
+    for name in tuple(getattr(registry, "names")()):
+        allowed = not allowlist or any(
+            fnmatchcase(name, pattern) for pattern in allowlist)
+        denied = any(fnmatchcase(name, pattern) for pattern in denylist)
+        if denied or not allowed:
+            getattr(registry, "unregister")(name)
 
 
 __all__ = [
@@ -98,6 +135,7 @@ __all__ = [
     "PROFILE_PACKS",
     "TOOL_PACKS",
     "ToolProfileSelection",
+    "apply_catalog_policy",
     "configured_tool_names",
     "profile_selection",
 ]

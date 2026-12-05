@@ -455,6 +455,8 @@ class ToolingSettings:
     packs: Tuple[str, ...] = ()
     include: Tuple[str, ...] = ()
     exclude: Tuple[str, ...] = ()
+    allowlist: Tuple[str, ...] = ()
+    denylist: Tuple[str, ...] = ()
     raw: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
 
     @classmethod
@@ -477,6 +479,8 @@ class ToolingSettings:
             packs=tools.texts("packs"),
             include=tools.texts("include"),
             exclude=tools.texts("exclude"),
+            allowlist=tools.texts("allowlist"),
+            denylist=tools.texts("denylist"),
             raw={name: dict(reader.data) for name, reader in readers.items()},
         )
 
