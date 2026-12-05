@@ -271,3 +271,28 @@ def test_evicted_marker_mentions_reread():
     cm.evict_old_tool_results(h)
     evicted = [m for m in h if m.role == "tool" and "已驱逐" in (m.content or "")]
     assert evicted and "read_file" in evicted[0].content   # 提示可重新获取
+
+
+def test_split_turn_falls_back_to_assistant_boundary_when_forced():
+    from krelcode.agent.context.compression import _choose_compact_cut
+    from krelcode.core.messages import Message
+
+    history = [
+        Message.system("sys"),
+        Message.user("one huge turn"),
+        Message.assistant("part 1"),
+        Message.assistant("part 2"),
+    ]
+
+    cut, aligned, reason = _choose_compact_cut(
+        history, 1, 2, force=True, current_turn_id="",
+        allow_split_turn=True)
+
+    assert cut == 2
+    assert aligned is False
+    assert "split-turn" in reason
+
+    no_split, _, _ = _choose_compact_cut(
+        history, 1, 2, force=False, current_turn_id="",
+        allow_split_turn=False)
+    assert no_split is None

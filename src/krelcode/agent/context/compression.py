@@ -49,6 +49,10 @@ from krelcode.agent.prompt.prompt_surface_contract import (
     PromptSurfaceResult,
     observe_surface_result,
 )
+from krelcode.agent.context.compact_render import (
+    render_messages,
+    split_turn_cut,
+)
 from krelcode.agent.context.tool_microcompact import (
     DEFAULT_KEEP_RECENT_TOOLS as MICROCOMPACT_KEEP_RECENT_TOOLS,
     MicrocompactReport,
@@ -374,6 +378,7 @@ class ContextManager:
             current_turn_id=current_turn_id,
             require_new_content=not force,
             keep_recent_tokens=self.keep_recent_tokens,
+            allow_split_turn=force,
         )
         middle = work[head_count:cut] if cut is not None else []
         has_new_content = any(
@@ -724,6 +729,7 @@ def _choose_compact_cut(
     current_turn_id: str = "",
     require_new_content: bool = False,
     keep_recent_tokens: int = 0,
+    allow_split_turn: bool = False,
 ) -> Tuple[Optional[int], bool, str]:
     """Choose a safe completed-turn boundary, targeting the low watermark.
 
@@ -757,6 +763,11 @@ def _choose_compact_cut(
                 not is_compact_summary_message(message.content)
                 for message in history[head_count:index])
         ]
+    if not boundaries and allow_split_turn:
+        split = split_turn_cut(history, active_start, requested)
+        if split is not None:
+            return _safe_cut(history, split, head_count), False, (
+                "split-turn：单轮超过保留预算，在 assistant 边界切分")
     if boundaries:
         preferred = min(
             boundaries, key=lambda index: (abs(index - requested), -index))
@@ -787,7 +798,7 @@ def _active_turn_start(
     history: Sequence[Message], current_turn_id: str, head_count: int,
 ) -> int:
     """Return the latest legal cut index, preserving the whole active turn."""
-    last_user = len(history) - 1
+    last_user = head_count
     for index in range(len(history) - 1, head_count, -1):
         if (
             history[index].role == "user"
@@ -866,21 +877,3 @@ def _safe_cut(history: List[Message], cut: int, head_count: int) -> int:
     # 若切点前一条是带 tool_calls 的 assistant，其结果在保留区外会被摘要——
     # 该 assistant 消息本身在中段（被摘要），配对完整，无需处理。
     return cut
-
-
-def render_messages(messages: List[Message], max_chars: int = MAX_MESSAGE_RENDER_CHARS) -> str:
-    """把中段历史渲染成给摘要 LLM 的紧凑文本。"""
-    lines: List[str] = []
-    for m in messages:
-        parts = [f"[{m.role}]"]
-        if m.content:
-            content = m.content
-            if len(content) > max_chars:
-                content = content[:max_chars] + f"…[截断，原长 {len(m.content)}]"
-            parts.append(content)
-        if m.tool_calls:
-            calls = ", ".join(
-                f"{tc.name}({short_json(tc.arguments)})" for tc in m.tool_calls)
-            parts.append(f"调用工具: {calls}")
-        lines.append(" ".join(parts))
-    return "\n".join(lines)
