@@ -100,6 +100,12 @@ class CommandLoopPort(Protocol):
 
     history: list[Message]
     prompt_profile_resolution: "PromptProfileResolution | None"
+
+    def add_runtime_context(
+        self,
+        contents: Sequence[str],
+        source: str = "hook",
+    ) -> int: ...
     auxiliary_prompt_surfaces: tuple["PromptSurfaceDescriptor", ...]
     last_prompt_plan: "PromptPlan | None"
     prompt_registry: Optional["PromptFragmentRegistry"]

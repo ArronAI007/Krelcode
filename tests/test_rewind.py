@@ -402,3 +402,27 @@ def test_rewind_injects_branch_summary_into_runtime_context(tmp_path):
         "[分支摘要]" in item and "第二轮" in item
         for item in loop.runtime_context
     )
+
+
+def test_tree_lists_current_session_and_forks(tmp_path):
+    loop, bus, controller, _ = build_controller(tmp_path, session=True)
+    asyncio.run(controller.execute_command("/fork"))
+
+    result = asyncio.run(controller.execute_command("/tree"))
+    text = "\n".join(result.output)
+
+    assert "[1]" in text and "[2]" in text
+    assert "*" in text
+
+
+def test_tree_switch_resumes_branch_and_records_summary(tmp_path):
+    loop, bus, controller, _ = build_controller(tmp_path, session=True)
+    asyncio.run(controller.execute_command("/fork"))
+
+    result = asyncio.run(controller.execute_command("/tree 1"))
+    text = "\n".join(result.output)
+
+    assert "已切换到分支" in text
+    path = loop.session_recorder.path
+    assert load_branch_summaries(path)
+    assert any("[分支摘要]" in item for item in loop.runtime_context)

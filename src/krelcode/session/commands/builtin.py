@@ -74,6 +74,11 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
             help=("复制当前上下文到新会话并切换；/fork --turn <n> [名称] "
                   "从第 n 轮结束后的 history + plan 分叉（不恢复工作区文件）")),
         CommandSpec(
+            "tree", "查看会话分支树并切换分支",
+            argument_hint="[n]",
+            help=("以树形展示当前会话及其 fork 分支；/tree <n> 切换到第 n 个分支，"
+                  "并把当前分支摘要注入新分支")),
+        CommandSpec(
             "rewind", "回到任意 turn 开始前并联合恢复",
             argument_hint="[n|list|fork <n> [名称]]",
             help=("查看可回退 turn；/rewind <n> 回到第 n 轮开始前并恢复 "

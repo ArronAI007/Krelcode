@@ -52,6 +52,7 @@ from .session_ops import (
     handle_rewind,
     handle_session,
     handle_sessions,
+    handle_tree,
 )
 from .state_ops import handle_state
 
@@ -65,6 +66,7 @@ BUILTIN_HANDLERS: dict[str, CommandHandler] = {
     "session": handle_session,
     "state": handle_state,
     "sessions": handle_sessions,
+    "tree": handle_tree,
     "resume": handle_resume,
     "fork": handle_fork,
     "rewind": handle_rewind,

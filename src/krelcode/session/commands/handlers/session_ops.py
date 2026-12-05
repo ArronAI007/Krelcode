@@ -19,8 +19,10 @@ from ...manager import (
     resolve_resume_target,
     search_sessions,
 )
+from ...branch_summary import summarize_branch
 from ...restore import restore_session
 from ...rewind import RewindError
+from ...session_tree import build_session_tree, flatten_tree, render_tree
 from ..builtin import render_help
 from ..context import CommandContext
 from ..types import CommandResult
@@ -80,6 +82,50 @@ async def handle_sessions(ctx: CommandContext) -> CommandResult:
     if arguments:
         return _ok("  用法: /sessions | /sessions search <关键词>")
     return _ok(format_sessions(list_sessions(ctx.sessions_dir)))
+
+
+async def handle_tree(ctx: CommandContext) -> CommandResult:
+    if ctx.sessions_dir is None:
+        return _ok("  （会话目录未知）")
+    infos = list_sessions(ctx.sessions_dir)
+    roots = build_session_tree(infos)
+    current_id = ""
+    if ctx.session_lifecycle is not None and ctx.session_lifecycle.session_path:
+        current_id = ctx.session_lifecycle.session_path.stem
+    arguments = ctx.request.arguments.strip()
+    if not arguments:
+        return _ok(*render_tree(roots, current_id=current_id))
+    try:
+        selected = int(arguments)
+    except ValueError:
+        return _ok("  用法: /tree | /tree <n>")
+    flat = flatten_tree(roots)
+    if not 1 <= selected <= len(flat):
+        return _ok(f"  分支编号超出范围（1-{len(flat)}）")
+    target = flat[selected - 1]
+    target_id = target.session_id or target.path.stem
+    if target_id == current_id:
+        return _ok("  已经在该分支上")
+    if ctx.session_lifecycle is None:
+        return _ok("  （会话分支切换不可用）")
+    summary = summarize_branch(
+        tuple(ctx.loop.history)[-40:],
+        from_turn="current",
+        to_turn=target_id,
+    )
+    output: list[str] = []
+    restored = ctx.session_lifecycle.resume(target.path, log=output.append)
+    if restored and summary:
+        ctx.loop.add_runtime_context([summary], source="branch_summary")
+        recorder = ctx.loop.services.session.recorder
+        if recorder is not None:
+            recorder.record_branch_summary(
+                summary, from_turn="current", to_turn=target_id)
+    return _ok(
+        *output,
+        f"  [tree] 已切换到分支: {target.title or target_id}",
+        clear_tool_outputs=restored,
+    )
 
 
 async def handle_resume(ctx: CommandContext) -> CommandResult:
