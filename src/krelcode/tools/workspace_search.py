@@ -79,8 +79,9 @@ class WorkspaceSearcher:
         max_results: int,
         abort: TurnAbortSignal,
     ) -> SearchBatch:
-        files = tuple(_iter_safe_search_files(
-            base, workspace_root, include=include))
+        files = await asyncio.to_thread(
+            lambda: tuple(_iter_safe_search_files(
+                base, workspace_root, include=include)))
         abort.check()
         if not files:
             backend = "python"
@@ -397,6 +398,26 @@ def _parse_ripgrep_match(
 
 
 async def _python_search(
+    *,
+    regex: re.Pattern[str],
+    files: Sequence[Path],
+    workspace_root: Path,
+    max_results: int,
+    abort: TurnAbortSignal,
+    backend: str,
+) -> SearchBatch:
+    return await asyncio.to_thread(
+        _python_search_sync,
+        regex=regex,
+        files=files,
+        workspace_root=workspace_root,
+        max_results=max_results,
+        abort=abort,
+        backend=backend,
+    )
+
+
+def _python_search_sync(
     *,
     regex: re.Pattern[str],
     files: Sequence[Path],

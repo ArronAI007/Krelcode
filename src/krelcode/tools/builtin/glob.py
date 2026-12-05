@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -74,29 +75,39 @@ the relevant files. Do not use glob as a content search; use grep for content.
             return ToolResult(content=f"起始目录不存在: {base}", is_error=True)
 
         try:
-            raw_matches = [p for p in base.glob(pattern) if p.is_file()]
+            shown, total = await asyncio.to_thread(
+                _scan_glob, base, pattern, ctx.workspace_root)
         except (ValueError, OSError) as e:
             return ToolResult(content=f"非法 glob 模式: {e}", is_error=True)
 
-        matches: List[Path] = [
-            path for path in filter_pruned(raw_matches, base)
-            if safe_file_in_workspace(path, ctx.workspace_root)
-            and classify_secret_path(path, ctx.workspace_root) is None
-        ]
-
-        def mtime(path: Path) -> int:
-            try:
-                return path.stat().st_mtime_ns
-            except OSError:
-                return 0
-
-        matches.sort(key=mtime, reverse=True)
-        total = len(matches)
-        shown = matches[:MAX_RESULTS]
-
         root = ctx.workspace_root.resolve()
-        rels = [str(p.relative_to(root)) if p.is_relative_to(root) else str(p) for p in shown]
+        rels = [
+            str(p.relative_to(root)) if p.is_relative_to(root) else str(p)
+            for p in shown
+        ]
         if not rels:
             return ToolResult(content=f"未找到匹配: {pattern!r}", data={"count": 0})
         note = f"\n[共 {total} 个匹配，仅显示最新 {MAX_RESULTS} 个]" if total > MAX_RESULTS else ""
         return ToolResult(content="\n".join(rels) + note, data={"count": total})
+
+
+def _scan_glob(
+    base: Path,
+    pattern: str,
+    workspace_root: Path,
+) -> tuple[List[Path], int]:
+    raw_matches = [p for p in base.glob(pattern) if p.is_file()]
+    matches: List[Path] = [
+        path for path in filter_pruned(raw_matches, base)
+        if safe_file_in_workspace(path, workspace_root)
+        and classify_secret_path(path, workspace_root) is None
+    ]
+
+    def mtime(path: Path) -> int:
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    matches.sort(key=mtime, reverse=True)
+    return matches[:MAX_RESULTS], len(matches)

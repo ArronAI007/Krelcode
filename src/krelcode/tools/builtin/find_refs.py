@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import os
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
@@ -138,30 +139,8 @@ references.
         max_results = _clamp(args.get("max_results"))
 
         root = ctx.workspace_root.resolve()
-        lines_out: List[str] = []
-        truncated = False
-        files_scanned = 0
-        for py_file in _iter_py_files(base, ctx.workspace_root):
-            files_scanned += 1
-            hits = _scan_file(py_file, symbol)
-            if not hits:
-                continue
-            try:
-                source_lines = py_file.read_text(
-                    encoding="utf-8", errors="ignore").splitlines()
-            except OSError:
-                continue
-            rel = _rel(py_file, root)
-            for lineno, kind in sorted(hits):
-                snippet = source_lines[lineno - 1].strip() if 0 < lineno <= len(source_lines) else ""
-                if len(snippet) > SNIPPET_MAX_CHARS:
-                    snippet = snippet[:SNIPPET_MAX_CHARS] + "…"
-                lines_out.append(f"{rel}:{lineno}: [{kind}] {snippet}")
-                if len(lines_out) >= max_results:
-                    truncated = True
-                    break
-            if truncated:
-                break
+        lines_out, truncated, files_scanned = await asyncio.to_thread(
+            _scan_refs, base, ctx.workspace_root, root, symbol, max_results)
 
         if not lines_out:
             return ToolResult(
@@ -172,6 +151,43 @@ references.
         return ToolResult(
             content=header + "\n" + "\n".join(lines_out) + note,
             data={"count": len(lines_out), "truncated": truncated})
+
+
+def _scan_refs(
+    base: Path,
+    workspace_root: Path,
+    root: Path,
+    symbol: str,
+    max_results: int,
+) -> tuple[List[str], bool, int]:
+    lines_out: List[str] = []
+    truncated = False
+    files_scanned = 0
+    for py_file in _iter_py_files(base, workspace_root):
+        files_scanned += 1
+        hits = _scan_file(py_file, symbol)
+        if not hits:
+            continue
+        try:
+            source_lines = py_file.read_text(
+                encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        rel = _rel(py_file, root)
+        for lineno, kind in sorted(hits):
+            snippet = (
+                source_lines[lineno - 1].strip()
+                if 0 < lineno <= len(source_lines) else ""
+            )
+            if len(snippet) > SNIPPET_MAX_CHARS:
+                snippet = snippet[:SNIPPET_MAX_CHARS] + "…"
+            lines_out.append(f"{rel}:{lineno}: [{kind}] {snippet}")
+            if len(lines_out) >= max_results:
+                truncated = True
+                break
+        if truncated:
+            break
+    return lines_out, truncated, files_scanned
 
 
 def _iter_py_files(base: Path, workspace_root: Path) -> Iterator[Path]:

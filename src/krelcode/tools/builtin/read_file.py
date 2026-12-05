@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from pathlib import Path
 from typing import Any, Dict
@@ -79,39 +80,57 @@ of the runtime contract and must not be bypassed.
         if path.is_dir():
             return ToolResult(content=f"目标是目录，不是文件: {path}", is_error=True)
 
-        category = classify_secret_path(path, ctx.workspace_root)
-        if category == "block":
-            return ToolResult(content=f"拒绝读取敏感文件（凭据/密钥）: {path.name}", is_error=True)
-
-        try:
-            # Use the same raw reader as write/edit so the digest is identical
-            # on Windows, where text-mode reads translate CRLF -> LF.
-            text, _snapshot = read_text_file_with_snapshot(path)
-        except (ValueError, OSError, UnsafeFileError, FileChangedError) as e:
-            return ToolResult(content=str(e), is_error=True)
-
-        # Remember the full pre-redaction body so a later write can detect an
-        # external edit. Never derive this from the sliced/redacted view.
-        registry = ctx.services.file_versions
-        if registry is not None:
-            registry.record(
-                str(path), hashlib.sha256(text.encode("utf-8")).hexdigest())
-
-        redacted = category in ("redact_env", "redact_toml")
-        if category == "redact_env":
-            text = redact_secret_text(text, category)
-        elif category == "redact_toml":
-            text = redact_secret_text(text, category)
-
         offset = _positive_int(args.get("offset"), 1)
         limit = min(_positive_int(args.get("limit"), MAX_LINES), MAX_LINES)
-        data: ToolExecutionData = {
-            "path": str(path),
-            "total_lines": text.count("\n") + (1 if text and not text.endswith("\n") else 0),
-        }
-        if redacted:
-            data["redacted"] = True
-        return ToolResult(content=_render(text, offset, limit), data=data)
+        # File reads, digesting and line splitting are synchronous and can be
+        # large; run them off the event loop so parallel read-only tools keep
+        # making progress.
+        return await asyncio.to_thread(
+            _read_file_sync, path, ctx, offset, limit)
+
+
+def _read_file_sync(
+    path: Path,
+    ctx: ToolContext,
+    offset: int,
+    limit: int,
+) -> ToolResult:
+    category = classify_secret_path(path, ctx.workspace_root)
+    if category == "block":
+        return ToolResult(
+            content=f"拒绝读取敏感文件（凭据/密钥）: {path.name}",
+            is_error=True,
+        )
+
+    try:
+        # Use the same raw reader as write/edit so the digest is identical
+        # on Windows, where text-mode reads translate CRLF -> LF.
+        text, _snapshot = read_text_file_with_snapshot(path)
+    except (ValueError, OSError, UnsafeFileError, FileChangedError) as e:
+        return ToolResult(content=str(e), is_error=True)
+
+    # Remember the full pre-redaction body so a later write can detect an
+    # external edit. Never derive this from the sliced/redacted view.
+    registry = ctx.services.file_versions
+    if registry is not None:
+        registry.record(
+            str(path), hashlib.sha256(text.encode("utf-8")).hexdigest())
+
+    redacted = category in ("redact_env", "redact_toml")
+    if category == "redact_env":
+        text = redact_secret_text(text, category)
+    elif category == "redact_toml":
+        text = redact_secret_text(text, category)
+
+    data: ToolExecutionData = {
+        "path": str(path),
+        "total_lines": (
+            text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+        ),
+    }
+    if redacted:
+        data["redacted"] = True
+    return ToolResult(content=_render(text, offset, limit), data=data)
 
 
 def _positive_int(value: Any, default: int) -> int:
