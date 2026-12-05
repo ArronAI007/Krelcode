@@ -117,16 +117,15 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             # pytest 的进度条用 \r；先归一化，否则 FAILED 行会被当成同一行。
             tr '\r' '\n' < pytest.out > pytest.clean
-            grep -E "^(FAILED|ERROR)" pytest.clean | head -80 | while IFS= read -r line; do
+            # 先发失败用例名；GitHub 对单 check 的 annotation 数量有限，
+            # 不能被进度条/尾部日志挤掉。
+            grep -E "^(FAILED|ERROR)" pytest.clean | head -20 | while IFS= read -r line; do
               echo "::error title=pytest::${line}"
             done
-            head -30 pytest.clean | while IFS= read -r line; do
-              echo "::error title=pytest-head::${line}"
+            grep -nE "INTERNALERROR|Traceback \(most recent" pytest.clean | head -5 | while IFS= read -r line; do
+              echo "::error title=pytest-crash::${line}"
             done
-            grep -inE "(timeout|Error|Exception|OSError|PermissionError|WinError|INTERNALERROR)" pytest.clean | head -40 | while IFS= read -r line; do
-              echo "::error title=pytest-error::${line}"
-            done
-            tail -30 pytest.clean | while IFS= read -r line; do
+            tail -15 pytest.clean | while IFS= read -r line; do
               echo "::error title=pytest-tail::${line}"
             done
             {
