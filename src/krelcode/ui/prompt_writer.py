@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import atexit
 import sys
 import threading
 import unicodedata
@@ -95,6 +96,9 @@ class PromptWriter:
         self._panel_lines: tuple[str, ...] = ()
         self._cursor_probe = cursor_probe
         self._lock = threading.RLock()
+        # 兜底：即使 UI 循环被 SystemExit/异常绕过，也不把 /exit 留在终端。
+        if write is None and self.enabled:
+            atexit.register(self._atexit_clear)
 
     @property
     def _rule(self) -> str:
@@ -324,6 +328,18 @@ class PromptWriter:
             self._last_status = ""
             self._cursor_row = 0
 
+    def _hard_clear(self, lines: int = 5) -> None:
+        # 终端对 ESC[s/u 支持不一；退出时再向上清固定行数兜底，
+        # 确保 /exit、状态行和输入框都不留在 shell 里。
+        self._write(self.CLEAR_LINE + (
+            self.CURSOR_UP + self.CLEAR_LINE) * max(1, lines) + "\r")
+
+    def _atexit_clear(self) -> None:
+        try:
+            self._hard_clear()
+        except Exception:
+            return
+
     def clear_current_line(self) -> None:
         with self._lock:
             if self.enabled:
@@ -342,6 +358,7 @@ class PromptWriter:
                 self._write(self.RESTORE_CURSOR + "\r" + self.CLEAR_BELOW)
             else:
                 self._write(self.CLEAR_LINE + "\r\n")
+            self._hard_clear()
             self._submitted = False
             self._submitted_offset = 0
 

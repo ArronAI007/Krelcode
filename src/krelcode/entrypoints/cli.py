@@ -39,7 +39,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Lazy import is intentional: ordinary command help and non-Agent
     # subcommands should not pull in the composition root before they exist.
     full_main = import_module("krelcode.entrypoints.main").main
-    return int(full_main(args) or 0)
+    result = int(full_main(args) or 0)
+    if sys.stdout.isatty():
+        # 兜底清掉交互提示块（含 /exit、状态行），shell 提示符从干净行开始。
+        sys.stdout.write("\r\x1b[2K" + ("\x1b[1A\r\x1b[2K" * 6) + "\r")
+        sys.stdout.flush()
+    return result
 
 
 if __name__ == "__main__":
