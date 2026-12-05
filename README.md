@@ -611,6 +611,26 @@ OutcomeScore
 
 Scorer 通过 `ScorerRegistry` 按 `scorer_id + version` 注册，Scorer 配置、校准数据和人工一致性会进入 Registry Hash。
 
+### Tool Profile Evaluation
+
+工具 profile 的取舍可以用确定性的选择评测比较：
+
+```bash
+python -m krelcode.benchmarks.tool_selection_eval
+python -m krelcode.benchmarks.tool_selection_eval --json
+```
+
+评测对比 `minimal` / `team` / `full` 三个 profile 的：
+
+- 模型可见工具数
+- tool schema token
+- 任务通过数
+- Tool Selection Error
+- Tool Error
+
+评测使用 coding-eval 的任务 fixture 和 scripted provider，避免模型随机性掩盖
+profile 缺少能力的问题。
+
 ### Coding Simulation
 
 Behavior benchmark 支持声明式 coding scenario。Scenario 执行只产生对话轮次、Tool

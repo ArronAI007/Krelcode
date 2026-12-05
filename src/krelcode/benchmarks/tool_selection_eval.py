@@ -1,0 +1,211 @@
+"""Deterministic tool-profile evaluation.
+
+This suite measures the trade-off between the model-visible tool surface and
+the ability to execute tasks that need deferred capabilities. It reuses the
+coding-eval fixtures and scripted provider: the provider emits the expected
+tool sequence, so a missing profile capability shows up as an unknown/error
+tool result rather than being hidden by model variability.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from dataclasses import dataclass
+from typing import Any, Sequence, cast
+
+from ..agent.turn.tool.tool_pool import TurnToolPool
+from ..bootstrap.composition.tools import default_tools
+from ..browser import BrowserOptions, BrowserRuntime
+from ..contracts.tool import Tool
+from ..core.tokens import estimate_text_tokens
+from ..session.media_memory_tool import MediaMemoryIngestTool
+from ..session.memory_tool import MemorySearchTool
+from ..skills.action_tools import build_skill_runtime_tools
+from ..subagent.action_tools import build_subagent_runtime_tools
+from ..tools.builtin.database_migration import MigrationOptions
+from ..tools.builtin.notebook import NotebookOptions
+from ..tools.catalog_profiles import ToolProfileSelection
+from ..tools.catalog_tool import AssetCatalogTool
+from ..tools.registry import ToolRegistry
+from ..web.tools import WebFetchTool, WebSearchTool
+from .coding_eval import (
+    CodingTask,
+    TaskAction,
+    TaskFile,
+    TaskResult,
+    run_suite,
+)
+
+DEFAULT_PROFILES = ("minimal", "team", "full")
+
+
+@dataclass(frozen=True)
+class ProfileReport:
+    profile: str
+    selected_tools: int
+    schema_tokens: int
+    passed: int
+    total: int
+    tool_calls: int
+    tool_selection_errors: int
+    tool_errors: int
+    tasks: tuple[TaskResult, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "profile": self.profile,
+            "selected_tools": self.selected_tools,
+            "schema_tokens": self.schema_tokens,
+            "passed": self.passed,
+            "total": self.total,
+            "pass_at_1": round(self.passed / self.total, 4)
+            if self.total else 0.0,
+            "tool_calls": self.tool_calls,
+            "tool_selection_errors": self.tool_selection_errors,
+            "tool_errors": self.tool_errors,
+            "tasks": [task.as_dict() for task in self.tasks],
+        }
+
+
+def _all_tools() -> list[Tool]:
+    browser = BrowserRuntime.from_options(BrowserOptions())
+    notebook = NotebookOptions()
+    migration = MigrationOptions()
+    tools: list[Tool] = [
+        *default_tools(
+            browser_runtime=browser,
+            notebook_options=notebook,
+            migration_options=migration,
+        ),
+        MemorySearchTool(lambda: None),
+        MediaMemoryIngestTool(cast(Any, object())),
+        AssetCatalogTool(cast(Any, object())),
+        *build_subagent_runtime_tools(cast(Any, object())),
+        *build_skill_runtime_tools(cast(Any, object())),
+        WebFetchTool(cast(Any, object())),
+        WebSearchTool(cast(Any, object())),
+    ]
+    unique: dict[str, Tool] = {}
+    for tool in tools:
+        name = str(getattr(tool, "name", ""))
+        if name and name not in unique:
+            unique[name] = tool
+    return list(unique.values())
+
+
+def build_profile_registry(profile: str) -> ToolRegistry:
+    selection = ToolProfileSelection(
+        profile=profile, packs=(), include=(), exclude=())
+    names = selection.selected_names()
+    tools = _all_tools()
+    if names is not None:
+        tools = [tool for tool in tools if tool.name in names]
+    return ToolRegistry(tools)
+
+
+def _selection_tasks() -> list[CodingTask]:
+    files = (TaskFile(path="module.py", content="def target():\n    return 1\n"),)
+    return [
+        CodingTask(
+            id="select-find-refs",
+            title="Select find_refs",
+            instruction="Find the target symbol.",
+            files=files,
+            actions=(TaskAction("find_refs", {"symbol": "target"}),),
+            verify_argv=("-c", "pass"),
+        ),
+        CodingTask(
+            id="select-repo-map",
+            title="Select repo_map",
+            instruction="Inspect the repository map.",
+            files=files,
+            actions=(TaskAction("repo_map", {}),),
+            verify_argv=("-c", "pass"),
+        ),
+        CodingTask(
+            id="select-check-syntax",
+            title="Select check_syntax",
+            instruction="Check the module syntax.",
+            files=files,
+            actions=(TaskAction("check_syntax", {"path": "module.py"}),),
+            verify_argv=("-c", "pass"),
+        ),
+    ]
+
+
+def _schema_tokens(registry: ToolRegistry) -> int:
+    pool = TurnToolPool(
+        registry,
+        initial_tools=frozenset(registry.names()),
+    )
+    specs = [spec.as_tool_spec() for spec in pool.prompt_specs()]
+    rendered = json.dumps(specs, ensure_ascii=False, separators=(",", ":"))
+    return estimate_text_tokens(rendered)
+
+
+def evaluate_profile(
+    profile: str,
+    tasks: Sequence[CodingTask] | None = None,
+) -> ProfileReport:
+    selected_tasks = list(tasks if tasks is not None else _selection_tasks())
+    registry = build_profile_registry(profile)
+    report = run_suite(
+        selected_tasks,
+        tools_factory=lambda _task: registry,
+    )
+    passed = sum(
+        1 for task in report.tasks
+        if task.passed
+        and task.tool_selection_errors == 0
+        and task.tool_errors == 0
+    )
+    return ProfileReport(
+        profile=profile,
+        selected_tools=len(registry.names()),
+        schema_tokens=_schema_tokens(registry),
+        passed=passed,
+        total=report.total,
+        tool_calls=sum(task.tool_calls for task in report.tasks),
+        tool_selection_errors=sum(
+            task.tool_selection_errors for task in report.tasks),
+        tool_errors=sum(task.tool_errors for task in report.tasks),
+        tasks=tuple(report.tasks),
+    )
+
+
+def evaluate_profiles(
+    profiles: Sequence[str] = DEFAULT_PROFILES,
+    *,
+    tasks: Sequence[CodingTask] | None = None,
+) -> list[ProfileReport]:
+    return [evaluate_profile(profile, tasks) for profile in profiles]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m krelcode.benchmarks.tool_selection_eval",
+        description="Compare tool profiles by capability coverage and schema cost.",
+    )
+    parser.add_argument("--profile", action="append", default=[])
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    profiles = tuple(args.profile or DEFAULT_PROFILES)
+    reports = evaluate_profiles(profiles)
+    payload = {"profiles": [report.as_dict() for report in reports]}
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        for report in reports:
+            print(
+                f"{report.profile}: tools={report.selected_tools} "
+                f"schema_tokens={report.schema_tokens} "
+                f"pass={report.passed}/{report.total} "
+                f"selection_errors={report.tool_selection_errors} "
+                f"tool_errors={report.tool_errors}"
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -516,8 +516,11 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     "observability": frozenset({"contracts", "core"}),
     "webui": frozenset({"contracts", "core", "observability"}),
     "benchmarks": frozenset({
-        "agent", "app", "bootstrap", "config", "contracts", "core",
-        "extensions", "llm", "safety", "sdk", "session", "subagent", "tools",
+        # Evaluation harnesses import the concrete capability packages they
+        # measure; they are not part of the production runtime graph.
+        "agent", "app", "bootstrap", "browser", "config", "contracts",
+        "core", "extensions", "llm", "safety", "sdk", "session", "skills",
+        "subagent", "tools", "web",
     }),
     "entrypoints": frozenset({
         # The CLI process boundary maps parsed arguments to contract DTOs

@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -27,7 +28,9 @@ from typing import Callable, Mapping, Sequence
 from ..agent.prompts import build_system_prompt
 from ..config import load_config_layers
 from ..agent.turn.entry.loop import AgentLoop
-from ..core.events import EventBus, StepStarted, UsageUpdated
+from ..core.events import (
+    EventBus, StepStarted, ToolCallCompleted, ToolCallStarted, UsageUpdated,
+)
 from ..core.messages import Message, ToolCall
 from ..llm.base import LLMProvider
 from ..llm.providers.mock import MockProvider
@@ -82,6 +85,9 @@ class TaskResult:
     cost_usd: float
     duration_ms: float
     error: str = ""
+    tool_calls: int = 0
+    tool_selection_errors: int = 0
+    tool_errors: int = 0
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -92,6 +98,9 @@ class TaskResult:
             "cost_usd": self.cost_usd,
             "duration_ms": self.duration_ms,
             "error": self.error,
+            "tool_calls": self.tool_calls,
+            "tool_selection_errors": self.tool_selection_errors,
+            "tool_errors": self.tool_errors,
         }
 
 
@@ -122,6 +131,10 @@ class CodingEvalReport:
             "steps": sum(task.steps for task in self.tasks),
             "tokens": sum(task.tokens for task in self.tasks),
             "cost_usd": round(sum(task.cost_usd for task in self.tasks), 6),
+            "tool_calls": sum(task.tool_calls for task in self.tasks),
+            "tool_selection_errors": sum(
+                task.tool_selection_errors for task in self.tasks),
+            "tool_errors": sum(task.tool_errors for task in self.tasks),
             "tasks": [task.as_dict() for task in self.tasks],
         }
 
@@ -203,11 +216,23 @@ def _verify(task: CodingTask, workspace: Path) -> tuple[bool, str]:
     return False, (detail[-1][:300] if detail else f"exit {completed.returncode}")
 
 
+def _selection_errors(
+    expected: Sequence[str],
+    actual: Sequence[str],
+) -> int:
+    expected_counts = Counter(expected)
+    actual_counts = Counter(actual)
+    missing = sum((expected_counts - actual_counts).values())
+    extra = sum((actual_counts - expected_counts).values())
+    return missing + extra
+
+
 def run_task(
     task: CodingTask,
     *,
     provider_factory: ProviderFactory | None = None,
     keep_workspace: Path | None = None,
+    tools: ToolRegistry | None = None,
 ) -> TaskResult:
     started = time.monotonic()
     workspace_context: tempfile.TemporaryDirectory[str] | None = None
@@ -233,7 +258,7 @@ def run_task(
         bus.subscribe(events.append)
         loop = AgentLoop(
             llm=provider,
-            registry=_workspace_tools(),
+            registry=tools or _workspace_tools(),
             tool_context=ToolContext(
                 workspace_root=workspace,
                 sandbox=ExecutionSandbox(workspace, backend="static"),
@@ -243,6 +268,8 @@ def run_task(
             system_prompt=build_system_prompt(),
             max_steps=task.max_steps,
         )
+        if tools is not None:
+            loop.tool_profile = frozenset(tools.names())
         error = ""
         try:
             asyncio.run(loop.run(task.instruction))
@@ -253,6 +280,15 @@ def run_task(
         if error:
             passed = False
         steps = sum(1 for event in events if isinstance(event, StepStarted))
+        started_tools = [
+            event.tool_call.name for event in events
+            if isinstance(event, ToolCallStarted)
+        ]
+        expected_tools = [action.tool for action in task.actions]
+        selection_errors = _selection_errors(expected_tools, started_tools)
+        tool_errors = sum(
+            1 for event in events
+            if isinstance(event, ToolCallCompleted) and event.is_error)
         tokens, cost = _usage(events)
         return TaskResult(
             id=task.id,
@@ -262,6 +298,9 @@ def run_task(
             cost_usd=cost,
             duration_ms=round((time.monotonic() - started) * 1000, 1),
             error=error or verify_error,
+            tool_calls=len(started_tools),
+            tool_selection_errors=selection_errors,
+            tool_errors=tool_errors,
         )
     finally:
         if workspace_context is not None:
@@ -289,11 +328,15 @@ def run_suite(
     *,
     provider_factory: ProviderFactory | None = None,
     mode: str = "scripted",
+    tools_factory: Callable[[CodingTask], ToolRegistry] | None = None,
 ) -> CodingEvalReport:
     report = CodingEvalReport(mode=mode)
     for task in tasks:
-        report.tasks.append(
-            run_task(task, provider_factory=provider_factory))
+        report.tasks.append(run_task(
+            task,
+            provider_factory=provider_factory,
+            tools=(tools_factory(task) if tools_factory is not None else None),
+        ))
     return report
 
 
@@ -373,6 +416,8 @@ def _render(report: CodingEvalReport, regressions: Sequence[str]) -> str:
         f"coding eval ({report.mode}): pass@1 "
         f"{report.passed}/{report.total} = {report.pass_at_1:.0%}",
         f"steps={sum(t.steps for t in report.tasks)} "
+        f"tools={sum(t.tool_calls for t in report.tasks)} "
+        f"selection_errors={sum(t.tool_selection_errors for t in report.tasks)} "
         f"tokens={sum(t.tokens for t in report.tasks)} "
         f"cost=${sum(t.cost_usd for t in report.tasks):.6f}",
     ]
