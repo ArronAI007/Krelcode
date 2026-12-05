@@ -17,6 +17,8 @@ class EntryNode:
     parent_id: str
     role: str
     preview: str
+    kind: str = "message"
+    payload: dict[str, object] = field(default_factory=dict)
     message: Optional[Message] = None
     history_index: int = -1
     children: List["EntryNode"] = field(default_factory=list)
@@ -62,11 +64,15 @@ def build_entry_tree(records: Sequence[dict[str, object]]) -> List[EntryNode]:
         if isinstance(raw, dict):
             parsed = history_from_dicts([raw])
             message = parsed[0] if parsed else None
+        kind = str(record.get("kind") or "message")
+        payload = record.get("payload")
         nodes[entry_id] = EntryNode(
             entry_id=entry_id,
             parent_id=str(record.get("parent_entry_id") or ""),
-            role=str(record.get("role") or (message.role if message else "")),
+            role=str(record.get("role") or (message.role if message else kind)),
             preview=str(record.get("preview") or ""),
+            kind=kind,
+            payload=dict(payload) if isinstance(payload, dict) else {},
             message=message,
             history_index=_as_int(record.get("history_index", -1), -1),
         )
@@ -122,9 +128,17 @@ def render_entry_tree(
             return
         marker = "*" if node.entry_id == current_id else " "
         label = node.preview or node.role or node.entry_id
+        if node.kind == "compaction":
+            label = (
+                f"{node.payload.get('before_tokens', '?')}"
+                f"→{node.payload.get('after_tokens', '?')} tokens"
+            )
+        elif node.kind == "branch_summary":
+            label = label[:60]
+        kind_label = node.role if node.kind == "message" else node.kind
         lines.append(
             f" [{counter}] {prefix}{'└─ ' if last else '├─ '}{marker} "
-            f"{node.role}: {label[:60]}"
+            f"{kind_label}: {label[:60]}"
         )
         counter += 1
         child_prefix = prefix + ("   " if last else "│  ")

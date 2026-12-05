@@ -62,3 +62,25 @@ def test_rewind_truncates_entry_chain_without_reusing_ids(tmp_path: Path) -> Non
     # rewind 后新 entry 的父节点链在截断点之后重建，且 id 不复用。
     assert new[0]["parent_entry_id"] == first_ids[0]
     assert all(record["entry_id"] not in first_ids for record in new)
+
+
+def test_compaction_and_branch_summary_are_entry_nodes(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    history = [Message.system("sys"), Message.user("task")]
+    path = tmp_path / "s.jsonl"
+    recorder = SessionRecorder(path, lambda: history)
+    recorder.flush_history()
+
+    recorder.record_branch_summary("left branch summary", to_turn="other")
+    recorder.record_compaction(SimpleNamespace(
+        before_tokens=12000, after_tokens=4000, strategy="structured",
+        generation=2, checkpoint_id="ck-1"))
+
+    roots = build_entry_tree(load_entry_records(path))
+    flat = flatten_entry_tree(roots)
+    kinds = [node.kind for node in flat]
+    assert kinds == ["message", "message", "branch_summary", "compaction"]
+    assert flat[2].parent_id == flat[1].entry_id
+    assert flat[3].parent_id == flat[2].entry_id
+    assert recorder.current_entry_id == flat[3].entry_id

@@ -57,9 +57,20 @@ def load_branch_summaries(path: Path, *, limit: int = 3) -> List[str]:
                     record = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if record.get("type") != "branch_summary":
+                record_type = record.get("type")
+                if record_type == "branch_summary":
+                    text = str(record.get("summary") or "").strip()
+                elif (
+                    record_type == "entry"
+                    and record.get("kind") == "branch_summary"
+                ):
+                    payload = record.get("payload")
+                    text = str(
+                        (payload or {}).get("summary")
+                        if isinstance(payload, dict) else ""
+                    ).strip()
+                else:
                     continue
-                text = str(record.get("summary") or "").strip()
                 if text:
                     summaries.append(text)
     except OSError:

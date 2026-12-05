@@ -1,0 +1,170 @@
+"""Persist message/compaction/branch-summary nodes for the entry tree."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Callable, Iterable, Sequence
+
+from ..core.codec import history_from_dicts, history_to_dicts
+from ..core.messages import Message
+from .entry_tree import load_entry_records
+
+WriteRecord = Callable[[dict[str, object]], None]
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    if isinstance(value, (int, float, str)):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+    return default
+
+
+def message_digest(message: Message) -> str:
+    payload = json.dumps(
+        history_to_dicts([message])[0],
+        ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+class EntryRecorder:
+    def __init__(
+        self,
+        path: Path,
+        write: WriteRecord,
+        session_id: Callable[[], str],
+    ) -> None:
+        self.path = Path(path)
+        self._write = write
+        self._session_id = session_id
+        self.links: dict[int, str] = {}
+        self.digests: dict[int, str] = {}
+        self.seq = 0
+        self.current_id = ""
+        self.pending_parent = ""
+        self._load()
+
+    @property
+    def current_entry_id(self) -> str:
+        return self.current_id
+
+    def _load(self) -> None:
+        for record in load_entry_records(self.path):
+            entry_id = str(record.get("entry_id") or "")
+            if not entry_id:
+                continue
+            index = _as_int(record.get("history_index", -1), -1)
+            seq = _as_int(record.get("entry_seq", 0), 0)
+            self.seq = max(self.seq, seq)
+            if seq >= self.seq:
+                self.current_id = entry_id
+            if index >= 0:
+                self.links[index] = entry_id
+                raw = record.get("message")
+                if isinstance(raw, dict):
+                    parsed = history_from_dicts([raw])
+                    if parsed:
+                        self.digests[index] = message_digest(parsed[0])
+
+    def _append(
+        self,
+        *,
+        kind: str,
+        parent_id: str,
+        preview: str,
+        payload: dict[str, object] | None = None,
+        role: str = "",
+        message: object = None,
+        history_index: int = -1,
+        digest: str = "",
+    ) -> str:
+        self.seq += 1
+        entry_id = f"{self._session_id()}:{self.seq}"
+        self._write({
+            "type": "entry",
+            "entry_id": entry_id,
+            "entry_seq": self.seq,
+            "parent_entry_id": parent_id,
+            "history_index": history_index,
+            "entry_digest": digest,
+            "kind": kind,
+            "role": role or kind,
+            "preview": preview[:200],
+            "payload": dict(payload or {}),
+            "message": message,
+        })
+        self.current_id = entry_id
+        return entry_id
+
+    def record_new(self, history: Sequence[Message]) -> None:
+        start = 0
+        for index in range(len(history)):
+            if (
+                self.links.get(index) is None
+                or self.digests.get(index) != message_digest(history[index])
+            ):
+                break
+            start = index + 1
+        for index in list(self.links):
+            if index >= start:
+                self.links.pop(index, None)
+                self.digests.pop(index, None)
+        parent = self.pending_parent or self.links.get(start - 1, "")
+        for index in range(start, len(history)):
+            digest = message_digest(history[index])
+            entry_id = self._append(
+                kind="message",
+                parent_id=parent,
+                preview=str(history[index].content or ""),
+                role=history[index].role,
+                message=history_to_dicts([history[index]])[0],
+                history_index=index,
+                digest=digest,
+            )
+            self.links[index] = entry_id
+            self.digests[index] = digest
+            parent = entry_id
+        self.pending_parent = ""
+
+    def record_compaction(self, event: object) -> None:
+        entry_id = self._append(
+            kind="compaction",
+            parent_id=self.current_id,
+            preview="context compacted",
+            payload={
+                "before_tokens": getattr(event, "before_tokens", 0),
+                "after_tokens": getattr(event, "after_tokens", 0),
+                "strategy": getattr(event, "strategy", ""),
+                "generation": getattr(event, "generation", 0),
+                "checkpoint_id": getattr(event, "checkpoint_id", ""),
+            },
+        )
+        self.pending_parent = entry_id
+
+    def record_branch_summary(
+        self,
+        summary: str,
+        *,
+        from_turn: str = "",
+        to_turn: str = "",
+    ) -> None:
+        text = str(summary or "").strip()
+        if not text:
+            return
+        entry_id = self._append(
+            kind="branch_summary",
+            parent_id=self.current_id,
+            preview=text,
+            payload={
+                "summary": text,
+                "from_turn": str(from_turn or ""),
+                "to_turn": str(to_turn or ""),
+            },
+        )
+        self.pending_parent = entry_id
+
+
+__all__ = ["EntryRecorder", "message_digest"]

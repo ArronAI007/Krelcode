@@ -10,8 +10,6 @@ JSONL 格式，两类记录：
 """
 
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -20,16 +18,9 @@ from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
-from ..core.codec import history_from_dicts, history_to_dicts
+from ..core.codec import history_to_dicts
 from ..storage.event_log import LocalEventLog
-from .entry_tree import load_entry_records
-
-
-def _message_digest(message: Message) -> str:
-    payload = json.dumps(
-        history_to_dicts([message])[0],
-        ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+from .entry_recorder import EntryRecorder
 
 
 def _as_int(value: object, default: int = 0) -> int:
@@ -79,10 +70,11 @@ class SessionRecorder:
             self.path,
             redactor=self._redactor,
         )
-        self._entry_links: dict[int, str] = {}
-        self._entry_digests: dict[int, str] = {}
-        self._entry_seq = 0
-        self._load_existing_entries()
+        self.entries = EntryRecorder(
+            self.path,
+            self._write,
+            lambda: self._current_session_id or self.path.stem,
+        )
 
     def attach(self, bus: EventBus) -> None:
         self._unsub = bus.subscribe(self.on_event)
@@ -107,74 +99,24 @@ class SessionRecorder:
         if isinstance(event, (RunFinished, RunCancelled, RunFailed)):
             # 每轮结束落一份完整历史快照（resume 取最后一条）
             self.flush_history(turn_id=event.turn_id)
-
-    def _load_existing_entries(self) -> None:
-        for record in load_entry_records(self.path):
-            entry_id = str(record.get("entry_id") or "")
-            if not entry_id:
-                continue
-            index = _as_int(record.get("history_index", -1), -1)
-            seq = _as_int(record.get("entry_seq", 0), 0)
-            if index >= 0:
-                self._entry_links[index] = entry_id
-                raw = record.get("message")
-                if isinstance(raw, dict):
-                    parsed = history_from_dicts([raw])
-                    if parsed:
-                        self._entry_digests[index] = _message_digest(parsed[0])
-                self._entry_seq = max(self._entry_seq, seq)
-
-    @property
-    def current_entry_id(self) -> str:
-        if not self._entry_links:
-            return ""
-        return self._entry_links[max(self._entry_links)]
-
-    def _record_new_entries(self) -> None:
-        history = list(self._get_history())
-        start = 0
-        for index in range(len(history)):
-            recorded = self._entry_links.get(index)
-            if (
-                recorded is None
-                or self._entry_digests.get(index)
-                != _message_digest(history[index])
-            ):
-                break
-            start = index + 1
-        for index in list(self._entry_links):
-            if index >= start:
-                self._entry_links.pop(index, None)
-                self._entry_digests.pop(index, None)
-        session_id = self._current_session_id or self.path.stem
-        for index in range(start, len(history)):
-            parent = self._entry_links.get(index - 1, "")
-            self._entry_seq += 1
-            entry_id = f"{session_id}:{self._entry_seq}"
-            message = history_to_dicts([history[index]])[0]
-            self._write({
-                "type": "entry",
-                "ts": _now(),
-                "entry_id": entry_id,
-                "entry_seq": self._entry_seq,
-                "parent_entry_id": parent,
-                "history_index": index,
-                "entry_digest": _message_digest(history[index]),
-                "role": history[index].role,
-                "preview": str(history[index].content or "")[:200],
-                "message": message,
-            })
-            self._entry_links[index] = entry_id
-            self._entry_digests[index] = _message_digest(history[index])
+        elif isinstance(event, ContextCompressed):
+            self.entries.record_compaction(event)
 
     def flush_history(self, *, turn_id: str = "") -> None:
         """持久化当前完整历史；取消/分叉/rewind 后均以最后一条为准。"""
-        self._record_new_entries()
+        self.entries.record_new(self._get_history())
         record = {"type": "history", "ts": _now(),
                   "messages": history_to_dicts(self._get_history())}
         if turn_id:
             record["turn_id"] = turn_id
         self._write(record)
+
+    def record_compaction(self, event: object) -> None:
+        self.entries.record_compaction(event)
+
+    @property
+    def current_entry_id(self) -> str:
+        return self.entries.current_entry_id
 
     def record_branch_summary(
         self,
@@ -183,17 +125,8 @@ class SessionRecorder:
         from_turn: str = "",
         to_turn: str = "",
     ) -> None:
-        """Persist one abandoned-branch summary for resume."""
-        text = str(summary or "").strip()
-        if not text:
-            return
-        self._write({
-            "type": "branch_summary",
-            "ts": _now(),
-            "summary": text,
-            "from_turn": str(from_turn or ""),
-            "to_turn": str(to_turn or ""),
-        })
+        self.entries.record_branch_summary(
+            summary, from_turn=from_turn, to_turn=to_turn)
 
     def record_rewind(
         self,
