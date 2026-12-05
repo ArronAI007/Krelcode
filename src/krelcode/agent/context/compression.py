@@ -25,7 +25,8 @@ from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor, redact_obvious_secrets
-from krelcode.llm.base import LLMProvider, collect
+from krelcode.llm.base import LLMProvider
+from krelcode.llm.cache_policy import collect_without_cache
 from krelcode.agent.value_utils import short_json
 from krelcode.agent.context.compact_summary import (
     CompactFile,
@@ -610,12 +611,11 @@ class ContextManager:
             + "\n</conversation_to_compact>"
         )
         async def run_surface(safe_prompt: object) -> str:
-            finished = await collect(
+            # 摘要请求是一次性的：不要为它写入 provider cache 前缀。
+            finished = await collect_without_cache(
                 self.llm,
-                [
-                    Message.system(SUMMARY_SYSTEM_PROMPT),
-                    Message.user(str(safe_prompt)),
-                ],
+                [Message.system(SUMMARY_SYSTEM_PROMPT),
+                 Message.user(str(safe_prompt))],
             )
             return str(finished.message.content or "")
 

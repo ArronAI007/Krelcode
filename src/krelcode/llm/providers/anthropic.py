@@ -44,6 +44,7 @@ from ..cache import (
     CACHE_MODE_EXPLICIT, CacheCapabilities,
     normalize_cache_preference,
 )
+from ..cache_policy import is_prompt_cache_suppressed
 from ..cache_planner import CacheBreakpointPlan, DEFAULT_CACHE_BREAKPOINT_PLANNER
 from ..transport import (
     Transport, UrllibTransport, aread, asend, parse_json_event,
@@ -324,7 +325,8 @@ class AnthropicProvider:
             )
         system_blocks, wire_messages = _to_anthropic_request_messages(
             messages,
-            cache_all_without_boundary=self.prompt_cache,
+            cache_all_without_boundary=(
+                self.prompt_cache and not is_prompt_cache_suppressed()),
             evidence=evidence,
         )
         max_tokens = self.max_tokens
@@ -354,7 +356,10 @@ class AnthropicProvider:
         )
         cache_plan = DEFAULT_CACHE_BREAKPOINT_PLANNER.plan(
             candidates,
-            mode=self.cache_negotiation.effective_mode,
+            mode=(
+                self.cache_negotiation.effective_mode
+                if self.prompt_cache and not is_prompt_cache_suppressed()
+                else "off"),
             max_breakpoints=self.cache_negotiation.max_breakpoints,
             minimum_cacheable_tokens=self.cache_min_tokens,
         )
@@ -384,7 +389,8 @@ class AnthropicProvider:
         payload = json.loads(request["body"].decode("utf-8"))
         blocks = resolve_system_prompt_blocks(
             messages,
-            cache_all_without_boundary=self.prompt_cache,
+            cache_all_without_boundary=(
+                self.prompt_cache and not is_prompt_cache_suppressed()),
         )
         evidence_channel = resolve_evidence_channel(messages, evidence)
         segments, marker_chars, marker_hash = _anthropic_cache_segments(payload)
