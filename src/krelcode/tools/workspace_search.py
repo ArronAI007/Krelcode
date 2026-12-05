@@ -22,9 +22,11 @@ import os
 import re
 import shutil
 import stat
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from krelcode.contracts.tool import TurnAbortSignal
 from .fsutils import is_hidden_file, is_pruned_dir
@@ -66,6 +68,7 @@ class WorkspaceSearcher:
         self.backend = backend
         self._rg_path = rg_path
         self._rg_checked = rg_path is not None
+        self._file_index = WorkspaceFileIndex()
 
     async def search(
         self,
@@ -80,8 +83,7 @@ class WorkspaceSearcher:
         abort: TurnAbortSignal,
     ) -> SearchBatch:
         files = await asyncio.to_thread(
-            lambda: tuple(_iter_safe_search_files(
-                base, workspace_root, include=include)))
+            self._file_index.files, base, workspace_root, include, abort)
         abort.check()
         if not files:
             backend = "python"
@@ -133,22 +135,102 @@ class WorkspaceSearcher:
         return self._rg_path
 
 
+class WorkspaceFileIndex:
+    """Short-lived safe-file index for repeated grep calls.
+
+    Building the candidate list requires a directory walk plus a per-file
+    safety/binary check. Reuse it while the directory tree is unchanged; a
+    directory mtime signature catches file creation/removal, including in
+    nested directories. Content changes are intentionally not part of the
+    key: path-based secret classification is stable, and a changed binary file
+    is still re-checked by the search backend.
+    """
+
+    def __init__(self, *, max_entries: int = 8, ttl_seconds: float = 30.0):
+        self.max_entries = max(1, int(max_entries))
+        self.ttl_seconds = max(0.0, float(ttl_seconds))
+        self._lock = threading.RLock()
+        self._entries: Dict[
+            tuple[str, str, Optional[str]],
+            tuple[tuple[Path, ...], tuple[tuple[str, int], ...], float],
+        ] = {}
+
+    @staticmethod
+    def _tree_signature(
+        base: Path,
+        abort: Optional[TurnAbortSignal] = None,
+    ) -> tuple[tuple[str, int], ...]:
+        rows: List[tuple[str, int]] = []
+        root = base
+        for current, dirs, _files in os.walk(base):
+            if abort is not None:
+                abort.check()
+            dirs[:] = sorted(
+                name for name in dirs
+                if not is_pruned_dir(name)
+                and not Path(current, name).is_symlink()
+            )
+            try:
+                stamp = Path(current).stat().st_mtime_ns
+                rows.append((
+                    Path(current).relative_to(root).as_posix(),
+                    stamp,
+                ))
+            except (OSError, ValueError):
+                continue
+        return tuple(rows)
+
+    def files(
+        self,
+        base: Path,
+        workspace_root: Path,
+        include: Optional[str],
+        abort: TurnAbortSignal,
+    ) -> tuple[Path, ...]:
+        key = (str(base), str(workspace_root), include)
+        signature = self._tree_signature(base, abort)
+        now = time.monotonic()
+        with self._lock:
+            cached = self._entries.get(key)
+            if (
+                cached is not None
+                and cached[1] == signature
+                and now < cached[2]
+            ):
+                return cached[0]
+        files = tuple(_iter_safe_search_files(
+            base, workspace_root, include=include, abort=abort))
+        with self._lock:
+            self._entries[key] = (
+                files, signature, now + self.ttl_seconds)
+            while len(self._entries) > self.max_entries:
+                self._entries.pop(next(iter(self._entries)))
+        return files
+
+
 def _iter_safe_search_files(
     base: Path,
     workspace_root: Path,
     *,
     include: Optional[str],
+    abort: Optional[TurnAbortSignal] = None,
 ) -> Iterable[Path]:
     """Yield sorted, real, non-secret candidate files without reading contents."""
     root = workspace_root.resolve()
     candidates: List[Tuple[str, Path]] = []
+    if abort is not None:
+        abort.check()
     for current, dirs, files in os.walk(base):
+        if abort is not None:
+            abort.check()
         dirs[:] = sorted(
             name for name in dirs
             if not is_pruned_dir(name)
             and not Path(current, name).is_symlink()
         )
         for name in sorted(files):
+            if abort is not None:
+                abort.check()
             if is_hidden_file(name):
                 continue
             if include and not fnmatch.fnmatch(name, include):
