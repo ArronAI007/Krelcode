@@ -201,6 +201,10 @@ class WorkspaceLayout:
     def tool_definition_trust(self) -> Path:
         return self.security / "tool-definitions.json"
 
+    @property
+    def tool_catalog_policy(self) -> Path:
+        return self.security / "tool-catalog-policy.json"
+
     # -- artifacts, evidence, audit ---------------------------------------
     @property
     def artifacts(self) -> Path:

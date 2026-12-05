@@ -44,9 +44,12 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         store: DashboardStore,
         token: str,
+        *,
+        control: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
+        self.control = control
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -77,6 +80,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         self._dispatch_put()
+
+    def do_POST(self) -> None:
+        self._dispatch_post()
 
     def do_OPTIONS(self) -> None:
         self.send_error(HTTPStatus.METHOD_NOT_ALLOWED)
@@ -202,6 +208,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 after = _query_int(query, "after", 0, 0, 2_000_000_000)
                 self._stream_events(parts[3], after)
                 return
+            if path == "/api/v1/control/tools":
+                if self.dashboard.control is None:
+                    self._send_json(
+                        {"error": "control_plane_unavailable"},
+                        HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(
+                    getattr(self.dashboard.control, "snapshot_dict")())
+                return
+            if path == "/api/v1/control/tools/policy":
+                if self.dashboard.control is None:
+                    self._send_json(
+                        {"error": "control_plane_unavailable"},
+                        HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(
+                    getattr(self.dashboard.control, "policy_dict")())
+                return
             if path == "/api/v1/experiments/knobs":
                 self._send_json({
                     "knobs": [knob.to_dict() for knob in KNOBS],
@@ -265,6 +289,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if parsed.path not in {
             "/api/v1/experiments/active",
             "/api/v1/outcomes",
+            "/api/v1/control/tools/policy",
         } and not visible_output:
             self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
             return
@@ -285,6 +310,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not isinstance(raw, Mapping):
             self._send_json(
                 {"error": "body must be an object"}, HTTPStatus.BAD_REQUEST)
+            return
+        if parsed.path == "/api/v1/control/tools/policy":
+            if self.dashboard.control is None:
+                self._send_json(
+                    {"error": "control_plane_unavailable"},
+                    HTTPStatus.NOT_FOUND)
+                return
+            try:
+                updated = getattr(
+                    self.dashboard.control, "update_policy")(raw)
+            except (TypeError, ValueError) as exc:
+                self._send_json(
+                    {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except OSError as exc:
+                self._send_json(
+                    {"error": f"policy_write_failed: {exc}"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self._send_json(updated)
             return
         if visible_output:
             try:
@@ -339,6 +384,40 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "warnings": list(profile_warnings(profile)),
             "applies_next_run": True,
         })
+
+    def _dispatch_post(self) -> None:
+        parsed = urlsplit(self.path)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        if not self._authorized(query):
+            self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+            return
+        if not self._same_origin():
+            self._send_json({"error": "origin_rejected"}, HTTPStatus.FORBIDDEN)
+            return
+        parts = [part for part in parsed.path.split("/") if part]
+        if (
+            len(parts) == 6
+            and parts[:4] == ["api", "v1", "control", "tools"]
+            and parts[5] in {"trust", "revoke"}
+        ):
+            if self.dashboard.control is None:
+                self._send_json(
+                    {"error": "control_plane_unavailable"},
+                    HTTPStatus.NOT_FOUND)
+                return
+            name = parts[4]
+            try:
+                if parts[5] == "trust":
+                    ok = getattr(self.dashboard.control, "trust")(name)
+                else:
+                    ok = getattr(self.dashboard.control, "revoke")(name)
+            except (TypeError, ValueError) as exc:
+                self._send_json(
+                    {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({"name": name, "changed": bool(ok)})
+            return
+        self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
 
     def _stream_events(self, run_id: str, after: int) -> None:
         run_id = safe_run_id(run_id)

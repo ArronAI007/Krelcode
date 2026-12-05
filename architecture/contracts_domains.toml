@@ -337,6 +337,7 @@ tool = [
   "side_effects",
   "side_effects_derivation",
   "tool",
+  "tool_catalog_control",
   "tool_definition_trust",
   "tool_diagnostics",
   "tool_execution",

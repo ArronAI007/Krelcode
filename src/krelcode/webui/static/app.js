@@ -106,6 +106,34 @@ async function loadRuns() {
   }
 }
 
+async function loadToolCatalog() {
+  const root = $("tool-catalog");
+  try {
+    const payload = await fetchJSON("/api/v1/control/tools");
+    root.replaceChildren();
+    root.className = "kv";
+    root.append(
+      make("span", "key", "profile"),
+      make("strong", "value", payload.profile || "—"),
+      make("span", "key", "catalog"),
+      make("strong", "value", payload.catalog_version || "—"),
+      make("span", "key", "tools"),
+      make("strong", "value", formatNumber(payload.tools?.length || 0)),
+    );
+    const tools = make("div", "mini-events");
+    for (const tool of (payload.tools || []).slice(0, 80)) {
+      tools.append(make(
+        "div", "",
+        `${tool.name} · ${tool.tier} · ${tool.trust_status} · ${tool.source}`,
+      ));
+    }
+    root.append(tools);
+  } catch (error) {
+    root.textContent = `Tool catalogue unavailable: ${error.message}`;
+    root.className = "kv empty";
+  }
+}
+
 async function loadSLO() {
   try {
     const payload = await fetchJSON("/api/v1/slo");
@@ -839,6 +867,9 @@ function bindUI() {
       document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
       button.classList.add("active");
       $(`panel-${button.dataset.tab}`).classList.add("active");
+      if (button.dataset.tab === "tools") {
+        loadToolCatalog();
+      }
     });
   });
   document.querySelectorAll(".filter").forEach((button) => {

@@ -13,7 +13,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional
 
 from ..contracts.tool import ToolDescriptor
 from ..contracts.tool_definition_trust import ToolDefinitionTrustStatus
@@ -174,6 +174,28 @@ class ToolCatalogControlPlane:
         self.denylist = tuple(str(item) for item in denylist if str(item))
         self.loaded_tools = tuple(str(item) for item in loaded_tools if str(item))
         self._trusted: dict[str, str] = {}
+
+    def snapshot_dict(self) -> dict[str, object]:
+        return self.snapshot().as_dict()
+
+    def policy_dict(self) -> dict[str, object]:
+        return ToolCatalogPolicy(
+            profile=self.profile,
+            packs=self.packs,
+            allowlist=self.allowlist,
+            denylist=self.denylist,
+        ).as_dict()
+
+    def update_policy(self, values: object) -> dict[str, object]:
+        if not isinstance(values, Mapping):
+            raise ValueError("tool policy must be an object")
+        policy = ToolCatalogPolicy.from_dict(dict(values))
+        self.profile = policy.profile
+        self.packs = policy.packs
+        self.allowlist = policy.allowlist
+        self.denylist = policy.denylist
+        self._persist()
+        return self.policy_dict()
 
     def snapshot(self) -> ToolCatalogSnapshot:
         records: list[CatalogToolRecord] = []

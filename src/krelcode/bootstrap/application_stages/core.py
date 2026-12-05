@@ -190,6 +190,7 @@ from ...governance.control_plane import DefaultControlPlane
 from ...governance.control_plane.helpers import governance_for_change
 from ...enterprise.audit_archive import AuditArchive
 from ...webui.service import WebUIOptions, WebUIService
+from ..composition.webui import build_webui_service
 from .core_infrastructure import (
     build_observability_sink,
     wire_runtime_infrastructure,
@@ -664,23 +665,18 @@ async def build_core_services(
             context.run_mode is RunMode.REPL and sys.stdin.isatty()
         ),
     )
-    webui = (
-        WebUIService(
-            loop.tool_context.workspace_root,
-            webui_options,
-            note=context.note,
-            audit_path=(
-                auditor.path
-                if auditor is not None and auditor.enabled
-                else None
-            ),
-            audit_reader=(
-                AuditArchive(auditor.path)
-                if auditor is not None and auditor.enabled
-                else None
-            ),
-        )
-        if webui_options.enabled else None
+    webui = build_webui_service(
+        loop,
+        context,
+        options=webui_options,
+        audit_path=(
+            auditor.path
+            if auditor is not None and auditor.enabled else None
+        ),
+        audit_reader=(
+            AuditArchive(auditor.path)
+            if auditor is not None and auditor.enabled else None
+        ),
     )
     skill_manager = cast(SkillManager, loop.skill_manager)
     definitions = loop.agent_definitions
