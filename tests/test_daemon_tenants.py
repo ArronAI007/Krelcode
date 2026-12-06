@@ -123,3 +123,48 @@ def test_tenant_token_rotation_and_control_audit(tmp_path: Path):
         assert "tenant.rotate" in actions
 
     run(scenario())
+
+
+def test_tenant_policy_is_injected_into_runtime_request(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from krelcode.core.events import EventBus
+    from krelcode.daemon.server_runtime import DaemonAgentRuntime
+    from krelcode.daemon.tenants import TenantToolPolicy
+
+    captured = []
+
+    class Factory:
+        async def __call__(self, request):
+            captured.append(request)
+            return DaemonAgentRuntime(
+                task_runtime=SimpleNamespace(),
+                resources=SimpleNamespace(register=lambda _resource: None),
+                bus=EventBus(),
+                agents=SimpleNamespace(
+                    redactor=None,
+                    sidechains=SimpleNamespace(redactor=None),
+                    _handles={},
+                ),
+            )
+
+    server = DaemonServer(
+        tmp_path, idle_timeout=0, no_sandbox=True,
+        log=lambda _line: None, agent_runtime_factory=Factory())
+    record, _token = server.tenants.create("policy-tenant")
+    server.tenants.set_policy(record.id, TenantToolPolicy(
+        profile="team-research",
+        packs=("web-browser",),
+        allowlist=("read_*", "web_*"),
+    ))
+
+    async def scenario():
+        await server.agent_service._ensure_runtime(record.id)
+
+    asyncio.run(scenario())
+    assert captured
+    request = captured[0]
+    assert request.tenant_id == record.id
+    assert request.config["tools"]["profile"] == "team-research"
+    assert request.config["tools"]["packs"] == ["web-browser"]
+    assert request.config["tools"]["allowlist"] == ["read_*", "web_*"]

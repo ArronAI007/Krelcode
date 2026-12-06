@@ -58,3 +58,22 @@ a tenant policy as a filesystem/process sandbox.
 Tenant creation, rotation, disable and policy changes are recorded in the
 tenant store audit list (bounded, content-light). Tokens are rotated explicitly;
 the old token stops authenticating immediately.
+
+## Tenant policy in the daemon execution path
+
+The daemon agent service keeps one runtime per tenant. Before a runtime factory
+is called, the tenant's tool policy is merged into the runtime config:
+
+```text
+config["tools"].profile
+config["tools"].packs
+config["tools"].allowlist
+config["tools"].denylist
+```
+
+The request carries `tenant_id`, so the factory can additionally apply tenant
+workspace/sandbox isolation. Tool policy is applied by the normal `ToolProfile`
+and `apply_catalog_policy` path during composition.
+
+The runtime cache is keyed by tenant; event persistence is subscribed per tenant
+so one tenant's subagent events do not update another tenant's handles.

@@ -45,13 +45,8 @@ from .server_runtime import (
     DaemonAgentRuntimeRequest,
 )
 from .storage import AgentRecordStore, DurableJobRecord, JobRecordStore
-from .tenants import (
-    ROLE_ADMIN,
-    ROLE_MEMBER,
-    ROLE_VIEWER,
-    TenantStore,
-    TenantToolPolicy,
-)
+from .control_plane import dispatch_control
+from .tenants import ROLE_ADMIN, ROLE_MEMBER, TenantStore
 from .transport import (
     DaemonEndpoint,
     choose_endpoint,
@@ -121,6 +116,7 @@ class DaemonServer:
             permission_mode=self.permission_mode,
             runtime_factory=self.agent_runtime_factory,
             agent_store=self.agent_store,
+            tenant_policy_provider=self._tenant_policy,
             job_manager=self.jobs,
             redactor=self.redactor,
             instance_id=self.instance_id,
@@ -436,9 +432,11 @@ class DaemonServer:
         if op.startswith("job."):
             return await self._dispatch_job(op[4:], params)
         if op.startswith("agent."):
-            return await self.agent_service.dispatch(op[6:], params)
+            return await self.agent_service.dispatch(
+                op[6:], params, tenant_id=tenant_id)
         if op.startswith("task."):
-            return await self.agent_service.dispatch(op, params)
+            return await self.agent_service.dispatch(
+                op, params, tenant_id=tenant_id)
         raise RPCError(f"未知 daemon operation: {op}", code="unknown_operation")
 
     def _dispatch_control(
@@ -448,89 +446,7 @@ class DaemonServer:
         tenant_id: str,
         role: str,
     ) -> Any:
-        if operation == "control.tenant.create":
-            self._require_instance_admin(tenant_id, role)
-            record, token = self.tenants.create(
-                str(params.get("name") or ""),
-                role=str(params.get("role") or ROLE_MEMBER),
-                policy=TenantToolPolicy.from_mapping(params.get("policy")),
-            )
-            return {
-                "tenant": record.as_dict(),
-                "token": token,
-                "token_shown_once": True,
-            }
-        if operation == "control.tenant.list":
-            self._require_instance_admin(tenant_id, role)
-            return {"tenants": [item.as_dict() for item in self.tenants.list()]}
-        if operation == "control.tenant.disable":
-            self._require_instance_admin(tenant_id, role)
-            record = self.tenants.disable(str(params.get("tenant_id") or ""))
-            return {"tenant": record.as_dict()}
-        if operation == "control.tenant.rotate":
-            self._require_instance_admin(tenant_id, role)
-            record, token = self.tenants.rotate(
-                str(params.get("tenant_id") or ""))
-            return {
-                "tenant": record.as_dict(),
-                "token": token,
-                "token_shown_once": True,
-            }
-        if operation == "control.tenant.audit":
-            self._require_instance_admin(tenant_id, role)
-            return {"audit": list(self.tenants.audit(
-                limit=int(params.get("limit") or 100)))}
-        if operation in {
-            "control.tools.policy.get",
-            "control.tools.policy.set",
-        }:
-            target = str(params.get("tenant_id") or tenant_id)
-            if not target:
-                raise ValueError("tenant_id 不能为空")
-            minimum = (
-                ROLE_VIEWER
-                if operation == "control.tools.policy.get"
-                else ROLE_MEMBER
-            )
-            self._require_role(role, minimum, target, tenant_id)
-            tenant_record = self.tenants.get(target)
-            if tenant_record is None:
-                raise KeyError(f"未知 tenant: {target}")
-            if operation == "control.tools.policy.get":
-                return {
-                    "tenant_id": target,
-                    "policy": tenant_record.policy.as_dict(),
-                }
-            updated = self.tenants.set_policy(
-                target,
-                TenantToolPolicy.from_mapping(params.get("policy")),
-                actor=tenant_id or "instance-admin",
-            )
-            return {"tenant_id": target, "policy": updated.policy.as_dict()}
-        raise RPCError(
-            f"未知 daemon control operation: {operation}",
-            code="unknown_operation",
-        )
-
-    def _require_instance_admin(self, tenant_id: str, role: str) -> None:
-        if tenant_id or role != ROLE_ADMIN:
-            raise RPCError(
-                "只有 daemon instance admin 可以管理 tenant",
-                code="forbidden",
-            )
-
-    def _require_role(
-        self,
-        role: str,
-        minimum: str,
-        target_tenant: str = "",
-        caller_tenant: str = "",
-    ) -> None:
-        rank = {ROLE_VIEWER: 0, ROLE_MEMBER: 1, ROLE_ADMIN: 2}
-        if target_tenant and role != ROLE_ADMIN and target_tenant != caller_tenant:
-            raise RPCError("不能访问其他 tenant 的 control policy", code="forbidden")
-        if rank.get(role, -1) < rank.get(minimum, 99):
-            raise RPCError("control role 权限不足", code="forbidden")
+        return dispatch_control(self, operation, params, tenant_id, role)
 
     async def _delayed_stop(self) -> None:
         await asyncio.sleep(0.1)
@@ -538,13 +454,21 @@ class DaemonServer:
 
     # Compatibility wrappers for callers that used the historical private
     # methods before agent runtime management became a composed service.
-    async def _ensure_agent_runtime(
-        self,
-    ) -> Tuple[DaemonAgentRuntime, Any]:
-        return await self.agent_service._ensure_runtime()
+    def _tenant_policy(self, tenant_id: str) -> object | None:
+        record = self.tenants.get(tenant_id)
+        return record.policy if record is not None else None
 
-    async def _dispatch_agent(self, operation: str, params: Dict[str, Any]) -> Any:
-        return await self.agent_service.dispatch(operation, params)
+    async def _ensure_agent_runtime(
+        self, tenant_id: str = "",
+    ) -> Tuple[DaemonAgentRuntime, Any]:
+        return await self.agent_service._ensure_runtime(tenant_id)
+
+    async def _dispatch_agent(
+        self, operation: str, params: Dict[str, Any],
+        tenant_id: str = "",
+    ) -> Any:
+        return await self.agent_service.dispatch(
+            operation, params, tenant_id=tenant_id)
 
     async def _on_agent_event(self, event: AgentEvent) -> None:
         await self.agent_service.on_event(event)

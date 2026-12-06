@@ -34,7 +34,6 @@ from .server_runtime import (
 )
 from .storage import AgentRecordStore
 
-
 class _AsyncCloseResource(RuntimeResourcePort):
     def __init__(
         self,
@@ -54,7 +53,6 @@ class _AsyncCloseResource(RuntimeResourcePort):
             return
         self._closed = True
         await self._closer()
-
 
 class DaemonAgentService:
     """Owns lazy runtime creation, event persistence and agent RPC dispatch."""
@@ -76,6 +74,7 @@ class DaemonAgentService:
         redactor: SecretRedactor,
         instance_id: str,
         log: Callable[[str], None],
+        tenant_policy_provider: Optional[Callable[[str], Any]] = None,
     ) -> None:
         self.workspace_root = workspace_root
         self.config_path = config_path
@@ -91,103 +90,119 @@ class DaemonAgentService:
         self.redactor = redactor
         self.instance_id = instance_id
         self.log = log
-        self._agent_runtime: Optional[DaemonAgentRuntime] = None
-        self._agents: Any = None
+        self.tenant_policy_provider = tenant_policy_provider
+        self._runtimes: Dict[str, DaemonAgentRuntime] = {}
+        self._agents_by_tenant: Dict[str, Any] = {}
+        self._locks: Dict[str, asyncio.Lock] = {}
         self._agent_lock = asyncio.Lock()
 
     @property
     def runtime_loaded(self) -> bool:
-        return self._agents is not None
+        return bool(self._agents_by_tenant)
+
+    def _lock_for(self, tenant_id: str) -> asyncio.Lock:
+        return self._locks.setdefault(tenant_id, asyncio.Lock())
+
+    def _agents_for(self, tenant_id: str) -> Any:
+        return self._agents_by_tenant.get(tenant_id)
 
     def has_active_work(self) -> bool:
-        if self._agent_runtime is not None:
-            list_tasks = getattr(
-                self._agent_runtime.task_runtime, "list_tasks", None)
+        for runtime in self._runtimes.values():
+            list_tasks = getattr(runtime.task_runtime, "list_tasks", None)
             if callable(list_tasks):
                 try:
-                    if any(
-                        not state.status.terminal
-                        for state in list_tasks()
-                    ):
+                    if any(not state.status.terminal for state in list_tasks()):
                         return True
                 except Exception:
                     pass
-        if self._agents is None:
-            return False
-        try:
-            return any(
-                self._agents.is_running(handle)
-                for handle in self._agents._handles.values()
-            )
-        except Exception:
-            return False
+        for agents in self._agents_by_tenant.values():
+            try:
+                if any(
+                    agents.is_running(handle)
+                    for handle in agents._handles.values()
+                ):
+                    return True
+            except Exception:
+                continue
+        return False
 
     async def shutdown(self) -> None:
-        if self._agent_runtime is not None:
+        for runtime in list(self._runtimes.values()):
             preserve = getattr(
-                self._agent_runtime.task_runtime,
-                "preserve_for_restart",
-                None,
-            )
+                runtime.task_runtime, "preserve_for_restart", None)
             if callable(preserve):
                 try:
                     await preserve()
                 except Exception as exc:
                     self.log(
                         f"[daemon:task] preserve for restart failed: {exc}")
-            resources: RuntimeResourceRegistryPort = self._agent_runtime.resources
             try:
-                await resources.close_all()
+                await runtime.resources.close_all()
             except Exception:
                 pass
-            self._agent_runtime = None
-            self._agents = None
+        self._runtimes.clear()
+        self._agents_by_tenant.clear()
 
-    async def _ensure_runtime(self) -> Tuple[DaemonAgentRuntime, Any]:
-        async with self._agent_lock:
-            if self._agents is not None:
-                if self._agent_runtime is None:
-                    raise RuntimeError("daemon agent runtime 状态不一致")
-                return self._agent_runtime, self._agents
+    async def _ensure_runtime(
+        self, tenant_id: str = "",
+    ) -> Tuple[DaemonAgentRuntime, Any]:
+        key = str(tenant_id or "")
+        async with self._lock_for(key):
+            existing = self._runtimes.get(key)
+            agents = self._agents_for(key)
+            if existing is not None and agents is not None:
+                return existing, agents
             if self.runtime_factory is None:
                 raise RuntimeError(
                     "daemon agent runtime 未配置；请由组合根注入 "
                     "agent_runtime_factory")
+            config = dict(self.config)
+            policy = (
+                self.tenant_policy_provider(key)
+                if self.tenant_policy_provider is not None and key else None
+            )
+            if policy is not None:
+                tools = dict(config.get("tools") or {})
+                tools.update(policy.as_dict())
+                config["tools"] = tools
             runtime = await self.runtime_factory(DaemonAgentRuntimeRequest(
                 workspace_root=self.workspace_root,
                 config_path=self.config_path,
-                config=dict(self.config),
+                config=config,
                 no_sandbox=self.no_sandbox,
                 sandbox_backend=self.sandbox_backend,
                 sandbox_network=self.sandbox_network,
                 auto_approve=self.auto_approve,
                 permission_mode=self.permission_mode,
+                tenant_id=key,
                 log=lambda text: self.log(f"[daemon:agent] {text}"),
             ))
             agents = runtime.agents
             redactor = runtime.redactor or self.redactor
             agents.redactor = redactor
             agents.sidechains.redactor = redactor
-            # Child tools use the daemon's durable job manager, so jobs started
-            # by subagents remain controllable after the spawning client leaves.
             if runtime.tool_context is not None:
                 runtime.tool_context.shell_jobs = cast(
                     ShellJobManagerPort, self.job_manager)
             if getattr(agents, "tool_context", None) is not None:
                 agents.tool_context.shell_jobs = self.job_manager
             runtime.resources.register(_AsyncCloseResource(
-                "daemon_jobs",
-                self.job_manager.shutdown,
-            ))
-            runtime.bus.subscribe(self.on_event)
-            self._agent_runtime = runtime
-            self._agents = agents
+                "daemon_jobs", self.job_manager.shutdown))
+            async def _on_runtime_event(event: AgentEvent) -> None:
+                await self.on_event(event, tenant_id=key)
+
+            runtime.bus.subscribe(_on_runtime_event)
+            self._runtimes[key] = runtime
+            self._agents_by_tenant[key] = agents
             return runtime, agents
 
-    async def on_event(self, event: AgentEvent) -> None:
+    async def on_event(
+        self, event: AgentEvent, *, tenant_id: str = "",
+    ) -> None:
         try:
+            agents = self._agents_for(tenant_id)
             if isinstance(event, SubagentSpawned):
-                handle = self._agents.get(event.agent_id) if self._agents else None
+                handle = agents.get(event.agent_id) if agents else None
                 if handle is not None:
                     await asyncio.to_thread(
                         self.agent_store.upsert,
@@ -196,9 +211,9 @@ class DaemonAgentService:
                     )
                 return
             agent_id = getattr(event, "agent_id", "")
-            if not agent_id or self._agents is None:
+            if not agent_id or agents is None:
                 return
-            handle = self._agents.get(agent_id)
+            handle = agents.get(agent_id)
             if handle is None:
                 return
             values = _agent_record(handle, self.instance_id)
@@ -213,23 +228,29 @@ class DaemonAgentService:
         except Exception as exc:
             self.agent_store.issues.append(f"agent event 持久化失败: {exc}")
 
-    async def dispatch(self, operation: str, params: Dict[str, Any]) -> Any:
+    async def dispatch(
+        self,
+        operation: str,
+        params: Dict[str, Any],
+        *,
+        tenant_id: str = "",
+    ) -> Any:
         if operation.startswith("task."):
-            return await self._dispatch_task(operation, params)
+            return await self._dispatch_task(operation, params, tenant_id)
         if operation == "list":
             return self.merged_agents()
         if operation == "definitions":
-            _, manager = await self._ensure_runtime()
+            _, manager = await self._ensure_runtime(tenant_id)
             return {"lines": manager.definition_lines()}
         if operation == "sidechains":
-            _, manager = await self._ensure_runtime()
+            _, manager = await self._ensure_runtime(tenant_id)
             return {"lines": manager.sidechain_lines(limit=int(params.get("limit") or 50))}
         if operation == "sidechain":
-            _, manager = await self._ensure_runtime()
+            _, manager = await self._ensure_runtime(tenant_id)
             path, records = manager.read_sidechain(_required(params, "agent_id"))
             return {"path": str(path), "records": list(records)}
         if operation == "spawn":
-            _, manager = await self._ensure_runtime()
+            _, manager = await self._ensure_runtime(tenant_id)
             task = _required(params, "task")
             contract_raw = params.get("delegation_contract")
             parent_raw = params.get("delegation_parent")
@@ -282,7 +303,7 @@ class DaemonAgentService:
                     durable is not None
                     and durable.get("status") not in {"running", "paused", "queued"}):
                 return durable
-            _, manager = await self._ensure_runtime()
+            _, manager = await self._ensure_runtime(tenant_id)
             if operation == "wait":
                 handle = await manager.wait(
                     agent_id, timeout=float(params.get("timeout") or 60.0))
@@ -364,8 +385,9 @@ class DaemonAgentService:
         self,
         operation: str,
         params: Dict[str, Any],
+        tenant_id: str = "",
     ) -> Any:
-        runtime, _ = await self._ensure_runtime()
+        runtime, _ = await self._ensure_runtime(tenant_id)
         agent_runtime = runtime.agent_runtime
         task_runtime = runtime.task_runtime
         if agent_runtime is None:
@@ -565,8 +587,8 @@ class DaemonAgentService:
 
     def merged_agents(self) -> List[Dict[str, Any]]:
         records = {str(item.get("agent_id")): item for item in self.agent_store.list()}
-        if self._agents is not None:
-            for handle in self._agents._handles.values():
+        for agents in self._agents_by_tenant.values():
+            for handle in agents._handles.values():
                 records[handle.id] = _agent_record(handle, self.instance_id)
         ordered = sorted(
             records.values(),
@@ -575,17 +597,14 @@ class DaemonAgentService:
         )
         return ordered
 
-
 def _required(params: Dict[str, Any], key: str) -> str:
     value = str(params.get(key) or "").strip()
     if not value:
         raise ValueError(f"{key} 不能为空")
     return value
 
-
 def _optional_bool(value: Any) -> Optional[bool]:
     return None if value is None else bool(value)
-
 
 def _agent_record(handle: Any, instance_id: str) -> Dict[str, Any]:
     return {
@@ -645,7 +664,6 @@ def _agent_record(handle: Any, instance_id: str) -> Dict[str, Any]:
         "budget_usage": dict(getattr(handle, "budget_usage", {}) or {}),
     }
 
-
 def _handle_dict(handle: Any) -> Dict[str, Any]:
     return {
         "agent_id": handle.id,
@@ -700,7 +718,6 @@ def _handle_dict(handle: Any) -> Dict[str, Any]:
         "retry_count": getattr(handle, "retry_count", 0),
     }
 
-
 def _task_state_dict(state: Any) -> Dict[str, Any]:
     return {
         "task_id": state.task_id,
@@ -730,21 +747,17 @@ def _task_state_dict(state: Any) -> Dict[str, Any]:
         "recovery_action": state.recovery_action.to_dict(),
     }
 
-
 def _delegation_contract_dict(handle: Any) -> Dict[str, Any]:
     contract = getattr(handle, "delegation_contract", None)
     return cast(Dict[str, Any], contract.to_dict()) if contract is not None else {}
-
 
 def _delegation_relation_dict(handle: Any) -> Dict[str, Any]:
     relation = getattr(handle, "delegation_relation", None)
     return cast(Dict[str, Any], relation.to_dict()) if relation is not None else {}
 
-
 def _handoff_contract_dict(handle: Any) -> Dict[str, Any]:
     handoff = getattr(handle, "handoff_contract", None)
     return cast(Dict[str, Any], handoff.to_dict()) if handoff is not None else {}
-
 
 def _remote_task_binding_dict(handle: Any) -> Dict[str, Any]:
     local_task_id = str(getattr(handle, "origin_task_id", "") or "").strip()
@@ -760,7 +773,6 @@ def _remote_task_binding_dict(handle: Any) -> Dict[str, Any]:
             handle.feed.latest_sequence if handle.feed is not None else 0),
     )
     return binding.to_dict()
-
 
 def _daemon_application_request(
     params: Dict[str, Any],
