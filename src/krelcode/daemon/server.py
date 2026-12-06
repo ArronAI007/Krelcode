@@ -128,6 +128,7 @@ class DaemonServer:
             job_manager_provider=self._tenant_job_manager,
             tenant_sandbox_provider=self._tenant_sandbox,
             tenant_credential_prefix_provider=self._tenant_credential_prefix,
+            tenant_trust_store_provider=self._tenant_trust_path,
             job_manager=self.jobs,
             redactor=self.redactor,
             instance_id=self.instance_id,
@@ -515,6 +516,10 @@ class DaemonServer:
     def _tenant_credential_prefix(self, tenant_id: str) -> str:
         record = self.tenants.get(tenant_id)
         return record.credential_prefix if record is not None else ""
+
+    def _tenant_trust_path(self, tenant_id: str) -> str:
+        record = self.tenants.get(tenant_id)
+        return record.trust_store_path if record is not None else ""
 
     async def _ensure_agent_runtime(
         self, tenant_id: str = "",

@@ -26,6 +26,7 @@ class DaemonAgentRuntimeRequest:
     permission_mode: Optional[str] = None
     tenant_id: str = ""
     credential_prefix: str = ""
+    trust_store_path: str = ""
     log: Callable[[str], None] = print
 
 

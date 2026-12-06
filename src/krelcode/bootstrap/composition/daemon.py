@@ -1,7 +1,6 @@
 """Daemon worker and compatibility parser composition."""
 from __future__ import annotations
 
-
 import argparse
 import os
 from dataclasses import replace
@@ -154,24 +153,23 @@ from .gateways import (
 from .gateways import install_enterprise_mcp_gateway
 from .runtime import build_loop
 
-if TYPE_CHECKING:
-    from ...daemon.server import DaemonAgentRuntime, DaemonAgentRuntimeRequest
+from ...daemon.tenant_trust import apply_tenant_trust
 
+if TYPE_CHECKING:
+    from ...daemon.server import DaemonAgentRuntime
+    from ...daemon.server_runtime import DaemonAgentRuntimeRequest
 
 # re-exported from .daemon_support (public surface preserved)
 from .daemon_support import (
     _daemon_user_input_resolver as _daemon_user_input_resolver,
     build_storage_lifecycle_reaper as build_storage_lifecycle_reaper,
 )
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Backward-compatible import for tests and embedders.
 
     CLI ownership now lives in :mod:`krelcode.entrypoints.main`.
     """
     return _build_parser()
-
 async def build_daemon_agent_runtime(
     request: "DaemonAgentRuntimeRequest",
 ) -> "DaemonAgentRuntime":
@@ -206,6 +204,7 @@ async def build_daemon_agent_runtime(
         approver=approval_broker.request,
         user_input_port=input_broker,
     )
+    apply_tenant_trust(loop, request)
     redactor = loop.services.core.redactor or SecretRedactor()
     from ...config import load_managed_config
     from ...enterprise.policy import load_enterprise_policy

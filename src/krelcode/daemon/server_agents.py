@@ -87,6 +87,9 @@ class DaemonAgentService:
         tenant_credential_prefix_provider: Optional[
             Callable[[str], str]
         ] = None,
+        tenant_trust_store_provider: Optional[
+            Callable[[str], str]
+        ] = None,
     ) -> None:
         self.workspace_root = workspace_root
         self.config_path = config_path
@@ -108,6 +111,7 @@ class DaemonAgentService:
         self.job_manager_provider = job_manager_provider
         self.tenant_sandbox_provider = tenant_sandbox_provider
         self.tenant_credential_prefix_provider = tenant_credential_prefix_provider
+        self.tenant_trust_store_provider = tenant_trust_store_provider
         self._runtimes: Dict[str, DaemonAgentRuntime] = {}
         self._agents_by_tenant: Dict[str, Any] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
@@ -239,7 +243,6 @@ class DaemonAgentService:
         except Exception as exc:
             self._store_for(tenant_id).issues.append(
                 f"agent event 持久化失败: {exc}")
-
     async def dispatch(
         self,
         operation: str,
@@ -393,7 +396,6 @@ class DaemonAgentService:
             )
             return {"action": action, "agent": _handle_dict(handle)}
         raise RPCError(f"未知 agent operation: {operation}", code="unknown_operation")
-
     async def _dispatch_task(
         self,
         operation: str,
@@ -561,7 +563,6 @@ class DaemonAgentService:
             }
         raise RPCError(
             f"未知 task operation: {operation}", code="unknown_operation")
-
     def _durable_feed(
         self, agent_id: str, *, after_sequence: int, limit: int,
         tenant_id: str = "",
@@ -576,7 +577,6 @@ class DaemonAgentService:
             )
         except KeyError as exc:
             raise RPCError(str(exc), code="not_found") from exc
-
     def merged_agents(self, tenant_id: str = "") -> List[Dict[str, Any]]:
         records = {
             str(item.get("agent_id")): item

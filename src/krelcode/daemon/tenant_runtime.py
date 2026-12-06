@@ -28,6 +28,10 @@ def build_tenant_runtime_request(
             sandbox_backend, sandbox_network, no_sandbox = override
     if service.tenant_credential_prefix_provider is not None and key:
         credential_prefix = service.tenant_credential_prefix_provider(key)
+    trust_store_path = (
+        service.tenant_trust_store_provider(key)
+        if service.tenant_trust_store_provider is not None and key else ""
+    )
     policy = (
         service.tenant_policy_provider(key)
         if service.tenant_policy_provider is not None and key else None
@@ -47,6 +51,7 @@ def build_tenant_runtime_request(
         permission_mode=service.permission_mode,
         tenant_id=key,
         credential_prefix=credential_prefix,
+        trust_store_path=trust_store_path,
         log=lambda text: service.log(f"[daemon:agent] {text}"),
     )
 

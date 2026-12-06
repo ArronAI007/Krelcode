@@ -175,6 +175,8 @@ def test_tenant_policy_is_injected_into_runtime_request(tmp_path: Path):
     assert request.credential_prefix.startswith("KRELCODE_TENANT_")
     assert request.sandbox_backend == "bubblewrap"
     assert request.sandbox_network is True
+    assert request.trust_store_path.endswith("tool-definitions.json")
+    assert record.id in request.trust_store_path
 
 
 def test_daemon_tenant_catalog_snapshot_and_trust(tmp_path: Path):

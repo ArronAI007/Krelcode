@@ -75,6 +75,7 @@ class TenantRecord:
     sandbox_network: bool | None = None
     no_sandbox: bool = False
     credential_prefix: str = ""
+    trust_store_path: str = ""
     policy: TenantToolPolicy = field(default_factory=TenantToolPolicy)
 
     def as_dict(self) -> dict[str, object]:
@@ -89,6 +90,7 @@ class TenantRecord:
             "sandbox_network": self.sandbox_network,
             "no_sandbox": self.no_sandbox,
             "credential_prefix": self.credential_prefix,
+            "trust_store_path": self.trust_store_path,
             "policy": self.policy.as_dict(),
         }
 
@@ -113,6 +115,7 @@ class TenantRecord:
             ),
             no_sandbox=bool(raw.get("no_sandbox", False)),
             credential_prefix=prefix,
+            trust_store_path=str(raw.get("trust_store_path") or ""),
             policy=TenantToolPolicy.from_mapping(raw.get("policy")),
         )
 
@@ -209,6 +212,8 @@ class TenantStore:
             sandbox_network=sandbox_network,
             no_sandbox=bool(no_sandbox),
             credential_prefix=f"KRELCODE_TENANT_{tenant_id.upper()}_",
+            trust_store_path=str(
+                self.workspaces_root / tenant_id / "tool-definitions.json"),
             policy=policy or TenantToolPolicy(),
         )
         with self._lock:
@@ -255,6 +260,7 @@ class TenantStore:
                 sandbox_network=record.sandbox_network,
                 no_sandbox=record.no_sandbox,
                 credential_prefix=record.credential_prefix,
+                trust_store_path=record.trust_store_path,
                 policy=record.policy,
             )
             self._records[record.id] = updated
@@ -285,6 +291,7 @@ class TenantStore:
                 sandbox_network=record.sandbox_network,
                 no_sandbox=record.no_sandbox,
                 credential_prefix=record.credential_prefix,
+                trust_store_path=record.trust_store_path,
                 policy=policy,
             )
             self._records[record.id] = updated
@@ -312,6 +319,7 @@ class TenantStore:
                 sandbox_network=record.sandbox_network,
                 no_sandbox=record.no_sandbox,
                 credential_prefix=record.credential_prefix,
+                trust_store_path=record.trust_store_path,
                 policy=record.policy,
             )
             self._records[record.id] = updated
