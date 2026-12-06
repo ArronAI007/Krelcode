@@ -90,7 +90,7 @@ async def run_repl(
     history_path: Optional[Path] = None,
     persist_history: Optional[bool] = None,
     tui_mouse: bool = False,
-    ui_mode: str = "native",
+    ui_mode: str = "fullscreen",
 ) -> int:
     """Compatibility entrypoint for the extracted conversation host."""
     from .conversation_host import ConversationHost
