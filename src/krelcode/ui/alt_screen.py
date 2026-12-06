@@ -36,21 +36,17 @@ SHOW_CURSOR = "\x1b[?25h"
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
 _REWRITE_RE = re.compile(r"\r\x1b\[2K")
-
 def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
-
 def visible_width(text: str) -> int:
     return _display_width(text)
 
 
 _HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯•·✻]?[ \t]?)")
-
 def hanging_indent(text: str) -> int:
     """以标记/缩进开头的内容，续行对齐到正文列（最多 4 列）。"""
     match = _HANGING_PREFIX.match(text)
     return min(4, _display_width(match.group(1)) if match else 0)
-
 def wrap_line(text: str, width: int) -> list[str]:
     """Wrap one logical line to ``width`` display columns (CJK-aware).
 
@@ -600,10 +596,14 @@ class AltScreenSurface:
         if not text:
             return
         copied = self._clipboard(text)
-        if not copied:
-            encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
-            self._terminal_write(f"\x1b]52;c;{encoded}\x07")
-        self.write_transcript("  ⎿ Copied!\n")
+        # Also emit OSC 52: local pbcopy/xclip targets the host machine, while
+        # an IDE/SSH terminal may own the user's actual clipboard.
+        encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        self._terminal_write(f"\x1b]52;c;{encoded}\x07")
+        if copied:
+            self.write_transcript("  ⎿ Copied!\n")
+        else:
+            self.write_transcript("  ⎿ Copied! (OSC 52 fallback)\n")
 
     def render(self, *, force: bool = False) -> None:
         if not self._active:

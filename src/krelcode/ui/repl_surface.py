@@ -435,7 +435,9 @@ def print_banner(loop: AgentLoop, tool_names: Optional[list[str]],
     if session_path:
         row("session", Path(session_path).stem)
     if webui_url:
-        row("webui", webui_url)
+        # The URL carries the one-time Web token; never ellipsize it in the
+        # startup banner.  The terminal can soft-wrap a long URL safely.
+        write(f"  {'webui':<9} {webui_url}")
     write(f"  {divider_rendered}")
 
     write(

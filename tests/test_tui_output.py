@@ -358,3 +358,10 @@ def test_presenter_banner_is_marked_as_header(monkeypatch) -> None:
     assert any("Krelcode" in line or "██" in line
                for index, line in enumerate(surface.transcript)
                if index in surface._header_rows)
+
+
+def test_banner_shows_full_webui_url_without_ellipsis(tmp_path: Path) -> None:
+    url = "http://127.0.0.1:8765/?token=" + "a" * 120
+    text = "\n".join(_banner_lines(tmp_path, webui_url=url))
+    assert url in text
+    assert "…" not in next(line for line in text.splitlines() if "webui" in line)
