@@ -89,6 +89,7 @@ class WebUIService:
         audit_path: Optional[Path] = None,
         audit_reader: object | None = None,
         tool_control: object | None = None,
+        tenant_control: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.options = options
@@ -101,6 +102,7 @@ class WebUIService:
             audit_reader=audit_reader,  # type: ignore[arg-type]
         )
         self.tool_control = tool_control
+        self.tenant_control = tenant_control
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._url = ""
@@ -125,10 +127,11 @@ class WebUIService:
         last_error = ""
         for port in ports:
             try:
-                control_kwargs = (
-                    {"control": self.tool_control}
-                    if self.tool_control is not None else {}
-                )
+                control_kwargs: dict[str, object] = {}
+                if self.tool_control is not None:
+                    control_kwargs["control"] = self.tool_control
+                if self.tenant_control is not None:
+                    control_kwargs["tenant_control"] = self.tenant_control
                 server = DashboardHTTPServer(
                     (host, port), self.store, self.token,
                     **control_kwargs)

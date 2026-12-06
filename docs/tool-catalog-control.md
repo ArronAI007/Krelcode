@@ -142,3 +142,22 @@ tools.revoke
 
 The browser never receives the daemon instance token. The Web UI's existing
 loopback/token/same-origin protection remains the local frontend boundary.
+
+## Multi-tenant Web selector
+
+`TenantControlDirectory` keeps tenant tokens server-side in
+`.krelcode/daemon/webui-tenant-tokens.json` (mode `0600`). The browser receives
+only tenant ids/names; `tenant_id` is sent as a query parameter for control API
+calls.
+
+Admin Web UI endpoints (protected by the same local Web token and same-origin
+checks as the rest of the dashboard):
+
+```text
+GET  /api/v1/control/tenants
+POST /api/v1/control/tenants
+POST /api/v1/control/tenants/{id}/rotate
+```
+
+Create/rotate responses may include the one-time tenant token for the local
+operator; tenant list responses never include tokens.

@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional
 from ...core.layout import WorkspaceLayout
 from ...tools.catalog_control import ToolCatalogControlPlane
 from ...daemon.control_client import DaemonToolControlClient
+from ...daemon.control_directory import TenantControlDirectory
 from ...webui.service import WebUIOptions, WebUIService
 
 
@@ -62,4 +63,28 @@ def build_daemon_webui_service(
     )
 
 
-__all__ = ["build_daemon_webui_service", "build_webui_service"]
+def build_daemon_multitenant_webui_service(
+    workspace_root: Path,
+    options: WebUIOptions,
+    *,
+    admin_token: Optional[str] = None,
+    note: Optional[Callable[[str], None]] = None,
+) -> Optional[WebUIService]:
+    """Host one Web UI that can select among daemon tenants server-side."""
+    if not options.enabled:
+        return None
+    directory = TenantControlDirectory(
+        workspace_root, admin_token=admin_token)
+    return WebUIService(
+        workspace_root,
+        options,
+        note=note,
+        tenant_control=directory,
+    )
+
+
+__all__ = [
+    "build_daemon_multitenant_webui_service",
+    "build_daemon_webui_service",
+    "build_webui_service",
+]

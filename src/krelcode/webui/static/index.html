@@ -166,6 +166,13 @@
       <section id="panel-tools" class="panel">
         <article class="card">
           <div class="card-title">Tool Catalogue · Team Profile</div>
+          <div class="kv">
+            <label>tenant <select id="tenant-select"></select></label>
+            <button id="refresh-tenants" class="icon-button" title="刷新 tenant">↻</button>
+            <input id="new-tenant-name" type="text" placeholder="新 tenant 名称">
+            <button id="create-tenant" class="primary-button">创建 tenant</button>
+            <span id="tenant-status" class="muted"></span>
+          </div>
           <div id="tool-policy-form" class="kv">
             <label>profile <input id="tool-profile" type="text" placeholder="team"></label>
             <label>packs <input id="tool-packs" type="text" placeholder="delegation,web-browser"></label>

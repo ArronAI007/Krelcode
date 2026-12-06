@@ -14,6 +14,7 @@ const state = {
   visibilitySent: new Set(),
   knownSequences: new Set(),
   refreshTimer: null,
+  tenantId: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -106,6 +107,48 @@ async function loadRuns() {
   }
 }
 
+function controlPath(path) {
+  if (!state.tenantId) return path;
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}tenant_id=${encodeURIComponent(state.tenantId)}`;
+}
+
+async function loadTenantList() {
+  try {
+    const payload = await fetchJSON("/api/v1/control/tenants");
+    const select = $("tenant-select");
+    select.replaceChildren();
+    for (const tenant of payload.tenants || []) {
+      const option = make("option", "", tenant.name || tenant.id);
+      option.value = tenant.id;
+      select.append(option);
+    }
+    if (!state.tenantId && (payload.tenants || []).length) {
+      state.tenantId = payload.tenants[0].id;
+    }
+    if (state.tenantId) select.value = state.tenantId;
+    $("tenant-status").textContent = `${(payload.tenants || []).length} tenant(s)`;
+  } catch (error) {
+    $("tenant-status").textContent = `tenant 列表不可用: ${error.message}`;
+  }
+}
+
+async function createTenant() {
+  const name = $("new-tenant-name").value.trim();
+  if (!name) return;
+  try {
+    await fetchJSON("/api/v1/control/tenants", {
+      method: "POST",
+      body: JSON.stringify({name}),
+    });
+    $("new-tenant-name").value = "";
+    $("tenant-status").textContent = "tenant 已创建，token 已保存到服务端";
+    await loadTenantList();
+  } catch (error) {
+    $("tenant-status").textContent = `创建失败: ${error.message}`;
+  }
+}
+
 function splitList(value) {
   return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
 }
@@ -121,7 +164,7 @@ async function loadToolPolicy() {
 async function saveToolPolicy() {
   const status = $("tool-policy-status");
   try {
-    const payload = await fetchJSON("/api/v1/control/tools/policy", {
+    const payload = await fetchJSON(controlPath("/api/v1/control/tools/policy"), {
       method: "PUT",
       body: JSON.stringify({
         profile: $("tool-profile").value.trim() || "team",
@@ -139,7 +182,7 @@ async function saveToolPolicy() {
 
 async function trustTool(name, action) {
   try {
-    await fetchJSON(`/api/v1/control/tools/${encodeURIComponent(name)}/${action}`, {
+    await fetchJSON(controlPath(`/api/v1/control/tools/${encodeURIComponent(name)}/${action}`), {
       method: "POST",
     });
     await loadToolCatalog();
@@ -151,7 +194,7 @@ async function trustTool(name, action) {
 async function loadToolCatalog() {
   const root = $("tool-catalog");
   try {
-    const payload = await fetchJSON("/api/v1/control/tools");
+    const payload = await fetchJSON(controlPath("/api/v1/control/tools"));
     root.replaceChildren();
     root.className = "kv";
     root.append(
@@ -909,6 +952,13 @@ function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
   $("save-profile").addEventListener("click", saveProfile);
   $("save-tool-policy").addEventListener("click", saveToolPolicy);
+  $("refresh-tenants").addEventListener("click", loadTenantList);
+  $("create-tenant").addEventListener("click", createTenant);
+  $("tenant-select").addEventListener("change", (event) => {
+    state.tenantId = event.target.value;
+    loadToolPolicy().catch((error) => showError(error.message));
+    loadToolCatalog();
+  });
   document.querySelectorAll(".tab").forEach((button) => {
     button.addEventListener("click", () => {
       document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
@@ -916,6 +966,7 @@ function bindUI() {
       button.classList.add("active");
       $(`panel-${button.dataset.tab}`).classList.add("active");
       if (button.dataset.tab === "tools") {
+        loadTenantList().catch((error) => showError(error.message));
         loadToolPolicy().catch((error) => showError(error.message));
         loadToolCatalog();
       }

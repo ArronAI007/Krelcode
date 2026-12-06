@@ -46,10 +46,12 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         token: str,
         *,
         control: object | None = None,
+        tenant_control: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
         self.control = control
+        self.tenant_control = tenant_control
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -74,6 +76,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
     @property
     def dashboard(self) -> DashboardHTTPServer:
         return cast(DashboardHTTPServer, self.server)
+
+    def _tenant_id(self, query: Mapping[str, list[str]]) -> str:
+        requested = _query_string(query, "tenant_id")
+        if requested:
+            return requested
+        if self.dashboard.tenant_control is not None:
+            default = getattr(self.dashboard.tenant_control, "default_tenant")
+            if callable(default):
+                return str(default() or "")
+        return ""
+
+    def _control_for(self, query: Mapping[str, list[str]]) -> object | None:
+        tenant_id = self._tenant_id(query)
+        directory = self.dashboard.tenant_control
+        if directory is not None:
+            resolve = getattr(directory, "control")
+            if callable(resolve):
+                return cast(object | None, resolve(tenant_id))
+            return None
+        return self.dashboard.control
 
     def do_GET(self) -> None:
         self._dispatch_get()
@@ -208,23 +230,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 after = _query_int(query, "after", 0, 0, 2_000_000_000)
                 self._stream_events(parts[3], after)
                 return
+            if path == "/api/v1/control/tenants":
+                directory = self.dashboard.tenant_control
+                if directory is None:
+                    self._send_json({"tenants": []})
+                    return
+                list_tenants = getattr(directory, "list_tenants")
+                self._send_json({"tenants": list(list_tenants())})
+                return
             if path == "/api/v1/control/tools":
-                if self.dashboard.control is None:
+                control = self._control_for(query)
+                if control is None:
                     self._send_json(
                         {"error": "control_plane_unavailable"},
                         HTTPStatus.NOT_FOUND)
                     return
-                self._send_json(
-                    getattr(self.dashboard.control, "snapshot_dict")())
+                self._send_json(getattr(control, "snapshot_dict")())
                 return
             if path == "/api/v1/control/tools/policy":
-                if self.dashboard.control is None:
+                control = self._control_for(query)
+                if control is None:
                     self._send_json(
                         {"error": "control_plane_unavailable"},
                         HTTPStatus.NOT_FOUND)
                     return
-                self._send_json(
-                    getattr(self.dashboard.control, "policy_dict")())
+                self._send_json(getattr(control, "policy_dict")())
                 return
             if path == "/api/v1/experiments/knobs":
                 self._send_json({
@@ -312,14 +342,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 {"error": "body must be an object"}, HTTPStatus.BAD_REQUEST)
             return
         if parsed.path == "/api/v1/control/tools/policy":
-            if self.dashboard.control is None:
+            control = self._control_for(query)
+            if control is None:
                 self._send_json(
                     {"error": "control_plane_unavailable"},
                     HTTPStatus.NOT_FOUND)
                 return
             try:
-                updated = getattr(
-                    self.dashboard.control, "update_policy")(raw)
+                updated = getattr(control, "update_policy")(raw)
             except (TypeError, ValueError) as exc:
                 self._send_json(
                     {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -396,11 +426,57 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         parts = [part for part in parsed.path.split("/") if part]
         if (
+            len(parts) == 4
+            and parts[:4] == ["api", "v1", "control", "tenants"]
+        ):
+            directory = self.dashboard.tenant_control
+            if directory is None:
+                self._send_json(
+                    {"error": "tenant_control_unavailable"},
+                    HTTPStatus.NOT_FOUND)
+                return
+            try:
+                raw = self._read_json_body()
+            except (TypeError, ValueError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                created = getattr(directory, "create")(
+                    str(raw.get("name") or ""),
+                    role=str(raw.get("role") or "member"),
+                )
+            except (TypeError, ValueError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json(created)
+            return
+        if (
+            len(parts) == 6
+            and parts[:4] == ["api", "v1", "control", "tenants"]
+            and parts[5] == "rotate"
+        ):
+            directory = self.dashboard.tenant_control
+            if directory is None:
+                self._send_json(
+                    {"error": "tenant_control_unavailable"},
+                    HTTPStatus.NOT_FOUND)
+                return
+            raw = self._read_json_body()
+            try:
+                rotated = getattr(directory, "rotate")(
+                    str(raw.get("tenant_id") or parts[4]))
+            except (TypeError, ValueError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json(rotated)
+            return
+        if (
             len(parts) == 6
             and parts[:4] == ["api", "v1", "control", "tools"]
             and parts[5] in {"trust", "revoke"}
         ):
-            if self.dashboard.control is None:
+            control = self._control_for(query)
+            if control is None:
                 self._send_json(
                     {"error": "control_plane_unavailable"},
                     HTTPStatus.NOT_FOUND)
@@ -408,9 +484,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             name = parts[4]
             try:
                 if parts[5] == "trust":
-                    ok = getattr(self.dashboard.control, "trust")(name)
+                    ok = getattr(control, "trust")(name)
                 else:
-                    ok = getattr(self.dashboard.control, "revoke")(name)
+                    ok = getattr(control, "revoke")(name)
             except (TypeError, ValueError) as exc:
                 self._send_json(
                     {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -418,6 +494,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"name": name, "changed": bool(ok)})
             return
         self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
+
+    def _read_json_body(self) -> Mapping[str, Any]:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY_BYTES:
+            raise ValueError("invalid_body_size")
+        try:
+            raw = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid_json: {exc}") from exc
+        if not isinstance(raw, Mapping):
+            raise ValueError("body must be an object")
+        return raw
 
     def _stream_events(self, run_id: str, after: int) -> None:
         run_id = safe_run_id(run_id)
