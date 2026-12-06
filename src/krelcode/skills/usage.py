@@ -201,6 +201,29 @@ class SkillUsageStore:
                 self._sync()
         return record
 
+    @staticmethod
+    def _tail_lines(path: Path, limit: int) -> list[str]:
+        """Read only the tail of the JSONL ledger, bounded by bytes."""
+        try:
+            with path.open("rb") as handle:
+                handle.seek(0, 2)
+                position = handle.tell()
+                chunks: list[bytes] = []
+                newlines = 0
+                total = 0
+                while position > 0 and newlines <= limit and total < 4_000_000:
+                    step = min(65_536, position)
+                    position -= step
+                    handle.seek(position)
+                    chunk = handle.read(step)
+                    chunks.append(chunk)
+                    newlines += chunk.count(b"\n")
+                    total += len(chunk)
+        except OSError:
+            return []
+        data = b"".join(reversed(chunks))
+        return data.decode("utf-8", errors="replace").splitlines()[-limit:]
+
     def flush(self) -> None:
         with self._lock:
             self._sync()
@@ -220,11 +243,8 @@ class SkillUsageStore:
         if not self.path.is_file():
             return ()
         records: list[SkillUsageRecord] = []
-        try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return ()
-        for line in lines[-self.limit:]:
+        lines = self._tail_lines(self.path, self.limit)
+        for line in lines:
             try:
                 raw = json.loads(line)
                 record = SkillUsageRecord.from_dict(raw)

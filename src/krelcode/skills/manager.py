@@ -96,7 +96,8 @@ class SkillManager:
         self._selection_cache: BoundedCache[SkillSelectionDecision] = BoundedCache(512)
         self._loaded_cache: BoundedCache[str] = BoundedCache(256)
         self._body_cache: BoundedCache[str] = BoundedCache(128)
-        self._resource_cache: BoundedCache[Tuple[SkillResource, ...]] = BoundedCache(128)
+        self._resource_cache: BoundedCache[
+            tuple[int, Tuple[SkillResource, ...]]] = BoundedCache(128)
         self._revision = 0
         self._prompt_index_cache: Optional[tuple[int, str]] = None
         self._usage_cache: Optional[
@@ -441,6 +442,10 @@ class SkillManager:
             else:
                 self._usage_cache = None
 
+    async def prewarm_usage_async(self) -> None:
+        """Populate the usage cache off the event loop at startup."""
+        await asyncio.to_thread(self.usage_records)
+
     async def record_usage_async(
         self,
         decision: SkillSelectionDecision,
@@ -621,11 +626,17 @@ class SkillManager:
             self._revision, name, subpath, max_depth,
             effective_signature,
             manifest.digest if manifest is not None else "")
+        base = self._resolve_in_skill(skill, subpath or ".")
+        try:
+            base_stamp = base.stat().st_mtime_ns
+        except OSError:
+            base_stamp = 0
         cached = None if fresh else self._resource_cache.get(cache_key)
-        if cached is not None:
-            return list(cached)
+        if cached is not None and cached[0] == base_stamp:
+            return list(cached[1])
         entries = scan_skill_resources(skill, subpath, max_depth)
-        self._resource_cache.put(cache_key, tuple(entries))
+        self._resource_cache.put(
+            cache_key, (base_stamp, tuple(entries)))
         return entries
 
     def read_resource(

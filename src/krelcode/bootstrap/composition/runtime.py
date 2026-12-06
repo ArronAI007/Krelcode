@@ -673,4 +673,5 @@ async def build_loop(
             loop.tool_profile
             if loop.tool_profile is not None else loop.registry.names()),
     )
+    await skill_manager.prewarm_usage_async()
     return loop, manager
