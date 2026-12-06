@@ -343,10 +343,11 @@ class SkillManager:
         lines = [
             "<available_skills>",
             "Skills are specialized instruction packages. Select one only when its "
-            "description matches the task. Call list_skills for details, then "
-            "load_skill before following it. Use list_skill_resources/"
-            "read_skill_resource for referenced files; bundled scripts must be run "
-            "with run_skill_script.",
+            "description matches the task. Call load_skill(name) to read the full "
+            "instructions before following them. Use skill(action=\"resources\") "
+            "and skill(action=\"read_resource\") for referenced files; bundled "
+            "scripts must be run with run_skill_script. If these tools are not "
+            "visible yet, discover and load them with tool_search first.",
         ]
         used = sum(len(line) + 1 for line in lines)
         for skill in skills:
@@ -362,7 +363,8 @@ class SkillManager:
             if decision.availability.value == "discoverable_only":
                 line += " | currently unavailable: " + decision.reason
             if used + len(line) + 1 > MAX_PROMPT_CHARS:
-                lines.append("- …[更多 skill 请调用 list_skills]")
+                lines.append(
+                    '- …[更多 skill 请调用 skill(action=\"list\") 或 tool_search]')
                 break
             lines.append(line)
             used += len(line) + 1

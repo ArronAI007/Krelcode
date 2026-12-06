@@ -40,9 +40,11 @@ _TOOL_BUNDLES: dict[str, frozenset[str]] = {
         "pause_agent", "resume_agent", "kill_agent",
         "list_agent_definitions", "list_agents",
     }),
+    # Canonical runtime surface: load_skill + the consolidated read-only
+    # `skill` tool + script execution.  The old list_skills /
+    # list_skill_resources / read_skill_resource classes are not registered.
     "skill": frozenset({
         "load_skill", "skill", "run_skill_script",
-        "list_skills", "list_skill_resources", "read_skill_resource",
     }),
 }
 

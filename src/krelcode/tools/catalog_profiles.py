@@ -38,7 +38,11 @@ TOOL_PACKS: dict[str, frozenset[str]] = {
 }
 
 _TEAM_EXTRAS = frozenset({
-    "find_refs", "repo_map", "check_syntax", "memory_search", "load_skill",
+    "find_refs", "repo_map", "check_syntax", "memory_search",
+    # The read-only `skill` surface is part of the normal team workflow:
+    # resource lookup must work without an extra tool_search hop.  Bundled
+    # run_skill_script remains discoverable because it is mutating/high-risk.
+    "load_skill", "skill",
 })
 
 PROFILE_PACKS: dict[str, tuple[str, ...]] = {

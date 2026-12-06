@@ -93,6 +93,11 @@ def test_prompt_index_is_progressive_and_load_substitutes_arguments(tmp_path):
     assert "fix-tests" in prompt
     assert "Fix failing tests" in prompt
     assert "SECRET FULL BODY" not in prompt
+    # Only the canonical runtime tools are mentioned; old class names were
+    # never registered and made the model call a nonexistent tool.
+    assert "list_skills" not in prompt
+    assert 'skill(action="resources")' in prompt
+    assert 'skill(action="read_resource")' in prompt
 
     loaded = manager.user_prompt("fix-tests", "tests/test_math.py")
     assert "SECRET FULL BODY" in loaded
