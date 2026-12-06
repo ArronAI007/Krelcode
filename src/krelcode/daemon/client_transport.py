@@ -62,6 +62,7 @@ class DaemonClient:
         no_sandbox: bool = False,
         auto_approve: bool = False,
         permission_mode: Optional[str] = None,
+        auth_token: Optional[str] = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.paths = DaemonPaths(self.workspace_root)
@@ -72,6 +73,24 @@ class DaemonClient:
         self.no_sandbox = bool(no_sandbox)
         self.auto_approve = bool(auto_approve)
         self.permission_mode = permission_mode
+        # Tenant clients pass their one-time token here; None keeps the
+        # historical instance-token behavior.
+        self.auth_token = str(auth_token or "") or None
+
+    def auth_token_value(self, paths: DaemonPaths) -> str:
+        if self.auth_token:
+            return self.auth_token
+        return read_token(paths)
+
+    async def control_request(
+        self,
+        operation: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        timeout: float = DEFAULT_RPC_TIMEOUT,
+    ) -> Any:
+        return await self.request(
+            f"control.{operation}", params or {}, timeout=timeout)
 
     def state(self) -> Optional[Dict[str, Any]]:
         try:
@@ -114,7 +133,7 @@ class DaemonClient:
         if endpoint is None:
             raise DaemonUnavailable("daemon 未运行")
         try:
-            token = read_token(self.paths)
+            token = self.auth_token_value(self.paths)
         except DaemonStateError as exc:
             raise DaemonUnavailable(str(exc)) from exc
         request = RPCRequest.create(operation, params, token=token)
@@ -155,7 +174,7 @@ class DaemonClient:
         endpoint = self.endpoint()
         if endpoint is None:
             raise DaemonUnavailable("daemon 未运行")
-        token = read_token(self.paths)
+        token = self.auth_token_value(self.paths)
         request = RPCRequest.create(operation, params or {}, token=token)
         if endpoint.kind == "file":
             return self._request_file_sync(request, timeout=timeout)

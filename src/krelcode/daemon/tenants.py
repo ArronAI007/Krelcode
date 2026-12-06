@@ -1,0 +1,217 @@
+"""Tenant registry for the team control plane.
+
+Tenants own a tool-catalog policy and authenticate with an opaque bearer token.
+This is a control-plane tenancy boundary; workspace/task execution isolation is
+owned by the runtime factory and is intentionally not guessed here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable, Mapping
+
+from .paths import atomic_write_json, read_json
+
+ROLE_ADMIN = "admin"
+ROLE_MEMBER = "member"
+ROLE_VIEWER = "viewer"
+ROLES = frozenset({ROLE_ADMIN, ROLE_MEMBER, ROLE_VIEWER})
+
+
+def _as_float(value: object) -> float:
+    if not isinstance(value, (int, float, str)):
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class TenantToolPolicy:
+    profile: str = "team"
+    packs: tuple[str, ...] = ()
+    allowlist: tuple[str, ...] = ()
+    denylist: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "profile": self.profile,
+            "packs": list(self.packs),
+            "allowlist": list(self.allowlist),
+            "denylist": list(self.denylist),
+        }
+
+    @classmethod
+    def from_mapping(cls, raw: object) -> "TenantToolPolicy":
+        value = raw if isinstance(raw, Mapping) else {}
+        return cls(
+            profile=str(value.get("profile") or "team"),
+            packs=tuple(str(item) for item in value.get("packs") or ()),
+            allowlist=tuple(str(item) for item in value.get("allowlist") or ()),
+            denylist=tuple(str(item) for item in value.get("denylist") or ()),
+        )
+
+
+@dataclass(frozen=True)
+class TenantRecord:
+    id: str
+    name: str
+    token_hash: str
+    role: str
+    enabled: bool
+    created_at: float
+    policy: TenantToolPolicy = field(default_factory=TenantToolPolicy)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "role": self.role,
+            "enabled": self.enabled,
+            "created_at": self.created_at,
+            "policy": self.policy.as_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, object]) -> "TenantRecord":
+        return cls(
+            id=str(raw.get("id") or ""),
+            name=str(raw.get("name") or ""),
+            token_hash=str(raw.get("token_hash") or ""),
+            role=str(raw.get("role") or ROLE_MEMBER),
+            enabled=bool(raw.get("enabled", True)),
+            created_at=_as_float(raw.get("created_at")),
+            policy=TenantToolPolicy.from_mapping(raw.get("policy")),
+        )
+
+
+class TenantStore:
+    """Thread-safe, atomic registry of tenants and their tool policies."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._lock = threading.RLock()
+        self._records: dict[str, TenantRecord] = {}
+        self._load()
+
+    def _load(self) -> None:
+        raw = read_json(self.path)
+        if not isinstance(raw, Mapping):
+            return
+        values = raw.get("tenants")
+        if not isinstance(values, list):
+            return
+        for item in values:
+            if not isinstance(item, Mapping):
+                continue
+            record = TenantRecord.from_dict(item)
+            if record.id:
+                self._records[record.id] = record
+
+    def _save(self) -> None:
+        atomic_write_json(self.path, {
+            "schema_version": 1,
+            "tenants": [item.as_dict() for item in self._records.values()],
+        })
+
+    def create(
+        self,
+        name: str,
+        *,
+        role: str = ROLE_MEMBER,
+        policy: TenantToolPolicy | None = None,
+    ) -> tuple[TenantRecord, str]:
+        label = str(name or "").strip()
+        if not label:
+            raise ValueError("tenant name 不能为空")
+        selected_role = str(role or ROLE_MEMBER)
+        if selected_role not in ROLES:
+            raise ValueError(f"未知 tenant role: {selected_role}")
+        token = secrets.token_urlsafe(32)
+        record = TenantRecord(
+            id=f"tenant-{secrets.token_hex(8)}",
+            name=label,
+            token_hash=_token_hash(token),
+            role=selected_role,
+            enabled=True,
+            created_at=time.time(),
+            policy=policy or TenantToolPolicy(),
+        )
+        with self._lock:
+            self._records[record.id] = record
+            self._save()
+        return record, token
+
+    def authenticate(self, token: str) -> TenantRecord | None:
+        digest = _token_hash(token)
+        with self._lock:
+            for record in self._records.values():
+                if record.enabled and secrets.compare_digest(
+                        record.token_hash, digest):
+                    return record
+        return None
+
+    def get(self, tenant_id: str) -> TenantRecord | None:
+        with self._lock:
+            return self._records.get(str(tenant_id or ""))
+
+    def list(self) -> tuple[TenantRecord, ...]:
+        with self._lock:
+            return tuple(sorted(self._records.values(), key=lambda item: item.id))
+
+    def set_policy(self, tenant_id: str, policy: TenantToolPolicy) -> TenantRecord:
+        with self._lock:
+            record = self._records.get(str(tenant_id or ""))
+            if record is None:
+                raise KeyError(f"未知 tenant: {tenant_id}")
+            updated = TenantRecord(
+                id=record.id,
+                name=record.name,
+                token_hash=record.token_hash,
+                role=record.role,
+                enabled=record.enabled,
+                created_at=record.created_at,
+                policy=policy,
+            )
+            self._records[record.id] = updated
+            self._save()
+            return updated
+
+    def disable(self, tenant_id: str) -> TenantRecord:
+        with self._lock:
+            record = self._records.get(str(tenant_id or ""))
+            if record is None:
+                raise KeyError(f"未知 tenant: {tenant_id}")
+            updated = TenantRecord(
+                id=record.id,
+                name=record.name,
+                token_hash=record.token_hash,
+                role=record.role,
+                enabled=False,
+                created_at=record.created_at,
+                policy=record.policy,
+            )
+            self._records[record.id] = updated
+            self._save()
+            return updated
+
+
+__all__ = [
+    "ROLE_ADMIN",
+    "ROLE_MEMBER",
+    "ROLE_VIEWER",
+    "ROLES",
+    "TenantRecord",
+    "TenantStore",
+    "TenantToolPolicy",
+]

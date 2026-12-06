@@ -31,3 +31,24 @@ control.revoke("plugin__demo__exec")
 控制面策略是可选的原子 JSON 持久化文件（`policy_path`）：profile、packs、allowlist、
 denylist 在 `set_*` 后立即落盘，下一次构造控制面时恢复。它不写入模型上下文，也不注册
 为模型工具。
+
+## Daemon tenant control plane
+
+The daemon exposes tenant-scoped control RPCs over its existing JSON transport:
+
+```text
+control.tenant.create   instance admin only; returns a one-time tenant token
+control.tenant.list     instance admin only
+control.tenant.disable  instance admin only
+control.tools.policy.get  viewer/member/admin for own tenant
+control.tools.policy.set  member/admin for own tenant
+```
+
+The daemon instance token remains the instance-admin credential. Tenant tokens are
+stored as SHA-256 hashes in `.krelcode/daemon/tenants.json`; policy is stored in the
+same registry and is scoped by tenant. A tenant member cannot read or write another
+tenant's policy, and a tenant admin cannot create/disable tenants.
+
+This is a control-plane tenancy boundary. Workspace/task execution isolation is
+owned by the daemon runtime factory and must be configured separately; do not treat
+a tenant policy as a filesystem/process sandbox.

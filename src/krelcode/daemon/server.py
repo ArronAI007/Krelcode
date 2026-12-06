@@ -45,6 +45,13 @@ from .server_runtime import (
     DaemonAgentRuntimeRequest,
 )
 from .storage import AgentRecordStore, DurableJobRecord, JobRecordStore
+from .tenants import (
+    ROLE_ADMIN,
+    ROLE_MEMBER,
+    ROLE_VIEWER,
+    TenantStore,
+    TenantToolPolicy,
+)
 from .transport import (
     DaemonEndpoint,
     choose_endpoint,
@@ -90,6 +97,7 @@ class DaemonServer:
         self.redactor = SecretRedactor()
         self.job_store = JobRecordStore(self.paths, redactor=self.redactor)
         self.agent_store = AgentRecordStore(self.paths, redactor=self.redactor)
+        self.tenants = TenantStore(self.paths.tenants)
         self.jobs = ShellJobManager(
             self.bus, workspace_root=self.workspace_root, redactor=self.redactor)
         self._server: Optional[asyncio.AbstractServer] = None
@@ -296,14 +304,19 @@ class DaemonServer:
             if not isinstance(raw, dict):
                 return
             request = RPCRequest.from_dict(raw)
-            if not hmac.compare_digest(request.token, self.instance_token):
+            identity = self._authenticate(request.token)
+            if identity is None:
                 response = RPCResponse.failure(
                     request.id, "daemon token 无效", code="unauthorized")
             else:
                 self._touch()
+                tenant_id, role = identity
                 try:
                     response = RPCResponse.success(
-                        request.id, await self.dispatch(request))
+                        request.id,
+                        await self.dispatch(
+                            request, tenant_id=tenant_id, role=role),
+                    )
                 except RPCError as exc:
                     response = RPCResponse.failure(request.id, str(exc), code=exc.code)
                 except (KeyError, ShellJobNotFound) as exc:
@@ -357,13 +370,16 @@ class DaemonServer:
             raw = await read_message(reader, timeout=30.0)
             request = RPCRequest.from_dict(raw)
             request_id = request.id
-            if not hmac.compare_digest(request.token, self.instance_token):
+            identity = self._authenticate(request.token)
+            if identity is None:
                 response = RPCResponse.failure(
                     request.id, "daemon token 无效", code="unauthorized")
             else:
                 self._touch()
+                tenant_id, role = identity
                 try:
-                    result = await self.dispatch(request)
+                    result = await self.dispatch(
+                        request, tenant_id=tenant_id, role=role)
                     response = RPCResponse.success(request.id, result)
                 except RPCError as exc:
                     response = RPCResponse.failure(request.id, str(exc), code=exc.code)
@@ -391,9 +407,25 @@ class DaemonServer:
             except Exception:
                 pass
 
-    async def dispatch(self, request: RPCRequest) -> Any:
+    def _authenticate(self, token: str) -> Optional[tuple[str, str]]:
+        if hmac.compare_digest(str(token or ""), self.instance_token):
+            return "", ROLE_ADMIN
+        record = self.tenants.authenticate(str(token or ""))
+        if record is None:
+            return None
+        return record.id, record.role
+
+    async def dispatch(
+        self,
+        request: RPCRequest,
+        *,
+        tenant_id: str = "",
+        role: str = ROLE_ADMIN,
+    ) -> Any:
         op = request.operation
         params = request.params
+        if op.startswith("control."):
+            return self._dispatch_control(op, params, tenant_id, role)
         if op == "ping":
             return {"ok": True, "instance_id": self.instance_id}
         if op == "status":
@@ -408,6 +440,83 @@ class DaemonServer:
         if op.startswith("task."):
             return await self.agent_service.dispatch(op, params)
         raise RPCError(f"未知 daemon operation: {op}", code="unknown_operation")
+
+    def _dispatch_control(
+        self,
+        operation: str,
+        params: Dict[str, Any],
+        tenant_id: str,
+        role: str,
+    ) -> Any:
+        if operation == "control.tenant.create":
+            self._require_instance_admin(tenant_id, role)
+            record, token = self.tenants.create(
+                str(params.get("name") or ""),
+                role=str(params.get("role") or ROLE_MEMBER),
+                policy=TenantToolPolicy.from_mapping(params.get("policy")),
+            )
+            return {
+                "tenant": record.as_dict(),
+                "token": token,
+                "token_shown_once": True,
+            }
+        if operation == "control.tenant.list":
+            self._require_instance_admin(tenant_id, role)
+            return {"tenants": [item.as_dict() for item in self.tenants.list()]}
+        if operation == "control.tenant.disable":
+            self._require_instance_admin(tenant_id, role)
+            record = self.tenants.disable(str(params.get("tenant_id") or ""))
+            return {"tenant": record.as_dict()}
+        if operation in {
+            "control.tools.policy.get",
+            "control.tools.policy.set",
+        }:
+            target = str(params.get("tenant_id") or tenant_id)
+            if not target:
+                raise ValueError("tenant_id 不能为空")
+            minimum = (
+                ROLE_VIEWER
+                if operation == "control.tools.policy.get"
+                else ROLE_MEMBER
+            )
+            self._require_role(role, minimum, target, tenant_id)
+            tenant_record = self.tenants.get(target)
+            if tenant_record is None:
+                raise KeyError(f"未知 tenant: {target}")
+            if operation == "control.tools.policy.get":
+                return {
+                    "tenant_id": target,
+                    "policy": tenant_record.policy.as_dict(),
+                }
+            updated = self.tenants.set_policy(
+                target,
+                TenantToolPolicy.from_mapping(params.get("policy")),
+            )
+            return {"tenant_id": target, "policy": updated.policy.as_dict()}
+        raise RPCError(
+            f"未知 daemon control operation: {operation}",
+            code="unknown_operation",
+        )
+
+    def _require_instance_admin(self, tenant_id: str, role: str) -> None:
+        if tenant_id or role != ROLE_ADMIN:
+            raise RPCError(
+                "只有 daemon instance admin 可以管理 tenant",
+                code="forbidden",
+            )
+
+    def _require_role(
+        self,
+        role: str,
+        minimum: str,
+        target_tenant: str = "",
+        caller_tenant: str = "",
+    ) -> None:
+        rank = {ROLE_VIEWER: 0, ROLE_MEMBER: 1, ROLE_ADMIN: 2}
+        if target_tenant and role != ROLE_ADMIN and target_tenant != caller_tenant:
+            raise RPCError("不能访问其他 tenant 的 control policy", code="forbidden")
+        if rank.get(role, -1) < rank.get(minimum, 99):
+            raise RPCError("control role 权限不足", code="forbidden")
 
     async def _delayed_stop(self) -> None:
         await asyncio.sleep(0.1)

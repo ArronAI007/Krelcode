@@ -49,6 +49,10 @@ class DaemonPaths:
         return self.root / "daemon.lock"
 
     @property
+    def tenants(self) -> Path:
+        return self.root / "tenants.json"
+
+    @property
     def jobs_dir(self) -> Path:
         return self.root / "jobs"
 
