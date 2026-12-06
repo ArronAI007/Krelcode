@@ -62,7 +62,7 @@ grep -n "from \.<旧模块> import" <新模块>.py
 
 拆 `contracts/runtime.py → contracts/runtime_ports.py` 时，新模块若需要原模块的
 基础类型，环依然存在。正确做法是把**共享基础类型下沉到第三个模块**
-（例如 `team_ports.py`、`pool_support.py`、`behavior_trial_support.py`），
+（例如 `runtime_ports.py`、`pool_support.py`、`behavior_trial_support.py`），
 让 `原模块 → 新模块` 与 `新模块 → 支持模块` 两条边都单向。
 
 ### 1.2 体积上限是硬约束，不是建议

@@ -221,7 +221,6 @@ class DaemonRemoteAgentTransport:
             if request is not None:
                 inherited = replace(
                     inherited,
-                    tenant_id=request.tenant_id,
                     principal_id=request.principal_id,
                     session_id=request.session_id,
                     context_id=request.context_id,
@@ -255,7 +254,6 @@ class DaemonRemoteAgentTransport:
             remote_task_id=handle.id,
             agent_id=remote_agent_id,
             protocol=handle.remote_protocol or self.protocol,
-            tenant_id=request.tenant_id if request is not None else "",
             principal_id=request.principal_id if request is not None else "",
             session_id=request.session_id if request is not None else "",
             context_id=request.context_id if request is not None else "",

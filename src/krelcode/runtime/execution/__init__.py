@@ -16,43 +16,6 @@ from .task_phase import (
     TaskPhaseHandlerRegistry,
     TaskPhaseKey,
 )
-from ..orchestration.team.team_coordinator import (
-    MemberPreflightResult,
-    NoEligibleTeamMember,
-    TeamCoordinator,
-    TeamMessageTransportPort,
-    TeamRuntimeSubmission,
-    TeamSubmissionFactoryPort,
-    TemplateTeamSubmissionFactory,
-)
-from ..orchestration.team.team_topology import TeamTopologyPolicy
-from ..orchestration.team.team_authority import (
-    authority_boundary,
-    build_authority_snapshot,
-    intersect_authority,
-)
-from ..orchestration.team.team_metrics import TeamMetricsReport, build_team_metrics
-from ..orchestration.team.team_observability import (
-    TeamObservationProjector,
-    TeamObservabilityRecord,
-    high_risk_audit_allows,
-)
-from ..orchestration.team.team_routing import (
-    AgentRouteLike,
-    TeamDynamicRouter,
-    TeamRoutingCandidate,
-    TeamRoutingDecision,
-    TeamRoutingProposal,
-)
-from ..orchestration.team.team_adapters import (
-    CodingAgentMemberAdapter,
-    FrameworkAgentMemberAdapter,
-    LocalTeamArtifactPublisher,
-    PersonalAssistantMemberAdapter,
-    TeamArtifactPublisherPort,
-    TeamMemberAdapterPort,
-    TeamMemberAdapterRegistry,
-)
 from .progress_commit import (
     DurableProgressCoalescer,
     PendingProgress,
@@ -110,34 +73,6 @@ __all__ = [
     "TaskPhaseHandlerNotFound",
     "TaskPhaseHandlerRegistry",
     "TaskPhaseKey",
-    "NoEligibleTeamMember",
-    "MemberPreflightResult",
-    "TeamCoordinator",
-    "TeamTopologyPolicy",
-    "authority_boundary",
-    "build_authority_snapshot",
-    "intersect_authority",
-    "TeamMetricsReport",
-    "build_team_metrics",
-    "TeamObservationProjector",
-    "TeamObservabilityRecord",
-    "high_risk_audit_allows",
-    "AgentRouteLike",
-    "TeamDynamicRouter",
-    "TeamRoutingCandidate",
-    "TeamRoutingDecision",
-    "TeamRoutingProposal",
-    "TeamMessageTransportPort",
-    "TeamRuntimeSubmission",
-    "TeamSubmissionFactoryPort",
-    "TemplateTeamSubmissionFactory",
-    "CodingAgentMemberAdapter",
-    "FrameworkAgentMemberAdapter",
-    "LocalTeamArtifactPublisher",
-    "PersonalAssistantMemberAdapter",
-    "TeamArtifactPublisherPort",
-    "TeamMemberAdapterPort",
-    "TeamMemberAdapterRegistry",
     "DurableProgressCoalescer",
     "PendingProgress",
     "ProgressSink",

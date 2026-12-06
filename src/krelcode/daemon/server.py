@@ -45,10 +45,6 @@ from .server_runtime import (
     DaemonAgentRuntimeRequest,
 )
 from .storage import AgentRecordStore, DurableJobRecord, JobRecordStore
-from .control_plane import dispatch_control
-from .sandbox_builder import build_sandbox
-from .tenant_jobs import tenant_job_resources
-from .tenants import ROLE_ADMIN, ROLE_MEMBER, TenantStore
 from .transport import (
     DaemonEndpoint,
     choose_endpoint,
@@ -94,13 +90,8 @@ class DaemonServer:
         self.redactor = SecretRedactor()
         self.job_store = JobRecordStore(self.paths, redactor=self.redactor)
         self.agent_store = AgentRecordStore(self.paths, redactor=self.redactor)
-        self._agent_stores: Dict[str, AgentRecordStore] = {}
-        self.tenants = TenantStore(self.paths.tenants)
         self.jobs = ShellJobManager(
             self.bus, workspace_root=self.workspace_root, redactor=self.redactor)
-        self._tenant_jobs: Dict[
-            str, Tuple[ShellJobManager, JobRecordStore, EventBus]
-        ] = {}
         self._server: Optional[asyncio.AbstractServer] = None
         self._endpoint: Optional[DaemonEndpoint] = None
         self._stop_event = asyncio.Event()
@@ -122,13 +113,6 @@ class DaemonServer:
             permission_mode=self.permission_mode,
             runtime_factory=self.agent_runtime_factory,
             agent_store=self.agent_store,
-            agent_store_provider=self._tenant_agent_store,
-            tenant_policy_provider=self._tenant_policy,
-            tenant_workspace_provider=self._tenant_workspace,
-            job_manager_provider=self._tenant_job_manager,
-            tenant_sandbox_provider=self._tenant_sandbox,
-            tenant_credential_prefix_provider=self._tenant_credential_prefix,
-            tenant_trust_store_provider=self._tenant_trust_path,
             job_manager=self.jobs,
             redactor=self.redactor,
             instance_id=self.instance_id,
@@ -204,8 +188,6 @@ class DaemonServer:
             })
             lost_jobs = self.job_store.reconcile(self.instance_id)
             lost_agents = self.agent_store.reconcile(self.instance_id)
-            for tenant in self.tenants.list():
-                self._tenant_agent_store(tenant.id).reconcile(self.instance_id)
             if lost_jobs or lost_agents:
                 self.log(
                     "[daemon] 恢复 durable metadata: "
@@ -244,9 +226,6 @@ class DaemonServer:
             await asyncio.gather(*self._file_workers, return_exceptions=True)
             self._file_workers.clear()
         await self.agent_service.shutdown()
-        for manager, _store, _bus in self._tenant_jobs.values():
-            await manager.shutdown()
-        self._tenant_jobs.clear()
         try:
             await self.jobs.shutdown()
         finally:
@@ -318,18 +297,14 @@ class DaemonServer:
                 return
             request = RPCRequest.from_dict(raw)
             identity = self._authenticate(request.token)
-            if identity is None:
+            if not identity:
                 response = RPCResponse.failure(
                     request.id, "daemon token 无效", code="unauthorized")
             else:
                 self._touch()
-                tenant_id, role = identity
                 try:
                     response = RPCResponse.success(
-                        request.id,
-                        await self.dispatch(
-                            request, tenant_id=tenant_id, role=role),
-                    )
+                        request.id, await self.dispatch(request))
                 except RPCError as exc:
                     response = RPCResponse.failure(request.id, str(exc), code=exc.code)
                 except (KeyError, ShellJobNotFound) as exc:
@@ -368,12 +343,6 @@ class DaemonServer:
     def _has_active_work(self) -> bool:
         if any(job.running for job in self.jobs.list_jobs()):
             return True
-        if any(
-            job.running
-            for manager, _store, _bus in self._tenant_jobs.values()
-            for job in manager.list_jobs()
-        ):
-            return True
         return self.agent_service.has_active_work()
 
     def _touch(self) -> None:
@@ -390,15 +359,13 @@ class DaemonServer:
             request = RPCRequest.from_dict(raw)
             request_id = request.id
             identity = self._authenticate(request.token)
-            if identity is None:
+            if not identity:
                 response = RPCResponse.failure(
                     request.id, "daemon token 无效", code="unauthorized")
             else:
                 self._touch()
-                tenant_id, role = identity
                 try:
-                    result = await self.dispatch(
-                        request, tenant_id=tenant_id, role=role)
+                    result = await self.dispatch(request)
                     response = RPCResponse.success(request.id, result)
                 except RPCError as exc:
                     response = RPCResponse.failure(request.id, str(exc), code=exc.code)
@@ -426,25 +393,12 @@ class DaemonServer:
             except Exception:
                 pass
 
-    def _authenticate(self, token: str) -> Optional[tuple[str, str]]:
-        if hmac.compare_digest(str(token or ""), self.instance_token):
-            return "", ROLE_ADMIN
-        record = self.tenants.authenticate(str(token or ""))
-        if record is None:
-            return None
-        return record.id, record.role
+    def _authenticate(self, token: str) -> bool:
+        return hmac.compare_digest(str(token or ""), self.instance_token)
 
-    async def dispatch(
-        self,
-        request: RPCRequest,
-        *,
-        tenant_id: str = "",
-        role: str = ROLE_ADMIN,
-    ) -> Any:
+    async def dispatch(self, request: RPCRequest) -> Any:
         op = request.operation
         params = request.params
-        if op.startswith("control."):
-            return await self._dispatch_control(op, params, tenant_id, role)
         if op == "ping":
             return {"ok": True, "instance_id": self.instance_id}
         if op == "status":
@@ -453,85 +407,24 @@ class DaemonServer:
             asyncio.create_task(self._delayed_stop())
             return {"stopping": True, "instance_id": self.instance_id}
         if op.startswith("job."):
-            return await self._dispatch_job(op[4:], params, tenant_id)
+            return await self._dispatch_job(op[4:], params)
         if op.startswith("agent."):
-            return await self.agent_service.dispatch(
-                op[6:], params, tenant_id=tenant_id)
+            return await self.agent_service.dispatch(op[6:], params)
         if op.startswith("task."):
-            return await self.agent_service.dispatch(
-                op, params, tenant_id=tenant_id)
+            return await self.agent_service.dispatch(op, params)
         raise RPCError(f"未知 daemon operation: {op}", code="unknown_operation")
-
-    async def _dispatch_control(
-        self,
-        operation: str,
-        params: Dict[str, Any],
-        tenant_id: str,
-        role: str,
-    ) -> Any:
-        return await dispatch_control(
-            self, operation, params, tenant_id, role)
 
     async def _delayed_stop(self) -> None:
         await asyncio.sleep(0.1)
         await self.stop()
 
-    # Compatibility wrappers for callers that used the historical private
-    # methods before agent runtime management became a composed service.
-    def _tenant_agent_store(self, tenant_id: str) -> AgentRecordStore:
-        key = str(tenant_id or "")
-        if not key:
-            return self.agent_store
-        existing = self._agent_stores.get(key)
-        if existing is not None:
-            return existing
-        workspace = self._tenant_workspace(key)
-        store = AgentRecordStore(
-            DaemonPaths(workspace).ensure(), redactor=self.redactor)
-        self._agent_stores[key] = store
-        return store
-
-    def _tenant_policy(self, tenant_id: str) -> object | None:
-        record = self.tenants.get(tenant_id)
-        return record.policy if record is not None else None
-
-    def _tenant_workspace(self, tenant_id: str) -> Path:
-        record = self.tenants.get(tenant_id)
-        if record is None or not record.workspace_root:
-            return self.workspace_root
-        return Path(record.workspace_root)
-
-    def _tenant_sandbox(
-        self, tenant_id: str,
-    ) -> tuple[Optional[str], Optional[bool], bool] | None:
-        record = self.tenants.get(tenant_id)
-        if record is None:
-            return None
-        return (
-            record.sandbox_backend or None,
-            record.sandbox_network,
-            self.no_sandbox or record.no_sandbox,
-        )
-
-    def _tenant_credential_prefix(self, tenant_id: str) -> str:
-        record = self.tenants.get(tenant_id)
-        return record.credential_prefix if record is not None else ""
-
-    def _tenant_trust_path(self, tenant_id: str) -> str:
-        record = self.tenants.get(tenant_id)
-        return record.trust_store_path if record is not None else ""
-
-    async def _ensure_agent_runtime(
-        self, tenant_id: str = "",
-    ) -> Tuple[DaemonAgentRuntime, Any]:
-        return await self.agent_service._ensure_runtime(tenant_id)
+    async def _ensure_agent_runtime(self) -> Tuple[DaemonAgentRuntime, Any]:
+        return await self.agent_service._ensure_runtime()
 
     async def _dispatch_agent(
         self, operation: str, params: Dict[str, Any],
-        tenant_id: str = "",
     ) -> Any:
-        return await self.agent_service.dispatch(
-            operation, params, tenant_id=tenant_id)
+        return await self.agent_service.dispatch(operation, params)
 
     async def _on_agent_event(self, event: AgentEvent) -> None:
         await self.agent_service.on_event(event)
@@ -591,9 +484,8 @@ class DaemonServer:
 
     async def _dispatch_job(
         self, operation: str, params: Dict[str, Any],
-        tenant_id: str = "",
     ) -> Any:
-        manager, store, tenant_workspace = self._tenant_job_resources(tenant_id)
+        manager, store, tenant_workspace = self.jobs, self.job_store, self.workspace_root
         if operation == "start":
             command = str(params.get("command") or "").strip()
             if not command:
@@ -602,7 +494,7 @@ class DaemonServer:
             cwd = Path(cwd_text)
             if not cwd.is_absolute():
                 cwd = tenant_workspace / cwd
-            sandbox = self._build_sandbox(tenant_id)
+            sandbox = self._build_sandbox()
             permission_profile = str(
                 params.get("sandbox_permission") or "").strip() or None
             info = await manager.start(
@@ -669,15 +561,6 @@ class DaemonServer:
             return _job_info_dict(info)
         raise RPCError(f"未知 job operation: {operation}", code="unknown_operation")
 
-    def _tenant_job_resources(
-        self,
-        tenant_id: str,
-    ) -> Tuple[ShellJobManager, JobRecordStore, Path]:
-        return tenant_job_resources(self, tenant_id)
-
-    def _tenant_job_manager(self, tenant_id: str) -> ShellJobManager:
-        return self._tenant_job_resources(tenant_id)[0]
-
     def _merged_jobs(
         self,
         manager: Optional[ShellJobManager] = None,
@@ -705,10 +588,31 @@ class DaemonServer:
         ordered = sorted(records.values(), key=lambda item: item.started_at, reverse=True)
         return [_job_info_dict(record.info()) for record in ordered]
 
-    def _build_sandbox(
-        self, tenant_id: str = "",
-    ) -> Optional[ExecutionSandbox]:
-        return build_sandbox(self, tenant_id)
+    def _build_sandbox(self) -> Optional[ExecutionSandbox]:
+        if self.no_sandbox:
+            return None
+        section = self.config.get("sandbox") or {}
+        if not isinstance(section, dict):
+            section = {}
+        backend = self.sandbox_backend or section.get("backend", "auto")
+        network = (
+            bool(self.sandbox_network)
+            if self.sandbox_network is not None
+            else bool(section.get("network", False)))
+        raw_paths = (
+            section.get("user_install_paths")
+            or section.get("install_paths") or ())
+        if isinstance(raw_paths, str):
+            raw_paths = [raw_paths]
+        return ExecutionSandbox(
+            self.workspace_root,
+            backend=str(backend),
+            network=network,
+            allow_user_install=bool(section.get("user_install", True)),
+            install_network=bool(section.get("install_network", True)),
+            user_install_roots=tuple(
+                Path(path).expanduser() for path in raw_paths),
+        )
 
 
 def _required(params: Dict[str, Any], key: str) -> str:

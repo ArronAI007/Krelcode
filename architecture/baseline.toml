@@ -11,7 +11,6 @@ allowed_files = [
   "plugins/loader.py",
   "storage/posix_lock.py",
   "tools/symbols.py",
-  "webui/saml.py",
 ]
 
 [file_size]
@@ -46,7 +45,7 @@ max_unlisted_lines = 800
 "runtime/execution/task_runtime.py" = 3317
 "bootstrap/application_stages/core.py" = 1320
 "subagent/manager.py" = 823
-"bootstrap/composition/daemon.py" = 980
+"bootstrap/composition/daemon.py" = 978
 "runtime/environment/local.py" = 1127
 "runtime/environment/api.py" = 944
 "storage/project_workspace_store.py" = 1209

@@ -311,22 +311,6 @@ task = [
   "task_session_binding",
   "waiting",
 ]
-team = [
-  "team",
-  "team_context",
-  "team_enums",
-  "team_governance",
-  "team_handoff",
-  "team_lifecycle",
-  "team_manifest",
-  "team_membership",
-  "team_message",
-  "team_primitives",
-  "team_state",
-  "team_store",
-  "team_work",
-  "team_work_item",
-]
 tool = [
   "capability",
   "capability_lock",

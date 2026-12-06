@@ -9,7 +9,7 @@ business Outcome.
 Cards and gateway AgentRoutes. Model output may provide
 `TeamRoutingProposal.candidate_member_ids` as an untrusted ranking hint.
 Deterministic eligibility runs first, so a proposal cannot admit a candidate
-that fails capability, health, tenant, Workspace, trust or release checks.
+that fails capability, health, Workspace, trust or release checks.
 Invalid proposed members remain visible as rejection reasons. The selected
 member and decision are persisted in the owning WorkItem Run.
 
@@ -35,7 +35,7 @@ request, Gateway context, or the durable Session affinity store.
 1. Build the candidate set from the requested route or agent definition.
 2. Reject unavailable/unknown health, missing capabilities and missing
    environment requirements.
-3. Apply tenant and Gateway agent authorization.
+3. Apply Gateway agent authorization.
 4. Check Workspace affinity.
 5. Check route version compatibility.
 6. Sort deterministically by explicit preference, health, route priority,

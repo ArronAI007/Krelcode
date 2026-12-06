@@ -32,8 +32,7 @@ from .server_runtime import (
     DaemonAgentRuntimeFactory,
     DaemonAgentRuntimeRequest,
 )
-from .tenant_feed import durable_feed
-from .tenant_runtime import build_tenant_runtime_request
+from .feed import durable_feed
 from .storage import AgentRecordStore
 
 class _AsyncCloseResource(RuntimeResourcePort):
@@ -70,26 +69,10 @@ class DaemonAgentService:
         permission_mode: Optional[str],
         runtime_factory: Optional[DaemonAgentRuntimeFactory],
         agent_store: AgentRecordStore,
-        agent_store_provider: Optional[Callable[[str], AgentRecordStore]] = None,
         job_manager: ShellJobManager,
         redactor: SecretRedactor,
         instance_id: str,
         log: Callable[[str], None],
-        tenant_policy_provider: Optional[Callable[[str], Any]] = None,
-        tenant_workspace_provider: Optional[Callable[[str], Path]] = None,
-        job_manager_provider: Optional[Callable[[str], Any]] = None,
-        tenant_sandbox_provider: Optional[
-            Callable[
-                [str],
-                Optional[tuple[Optional[str], Optional[bool], bool]],
-            ]
-        ] = None,
-        tenant_credential_prefix_provider: Optional[
-            Callable[[str], str]
-        ] = None,
-        tenant_trust_store_provider: Optional[
-            Callable[[str], str]
-        ] = None,
     ) -> None:
         self.workspace_root = workspace_root
         self.config_path = config_path
@@ -101,17 +84,10 @@ class DaemonAgentService:
         self.permission_mode = permission_mode
         self.runtime_factory = runtime_factory
         self.agent_store = agent_store
-        self.agent_store_provider = agent_store_provider
         self.job_manager = job_manager
         self.redactor = redactor
         self.instance_id = instance_id
         self.log = log
-        self.tenant_policy_provider = tenant_policy_provider
-        self.tenant_workspace_provider = tenant_workspace_provider
-        self.job_manager_provider = job_manager_provider
-        self.tenant_sandbox_provider = tenant_sandbox_provider
-        self.tenant_credential_prefix_provider = tenant_credential_prefix_provider
-        self.tenant_trust_store_provider = tenant_trust_store_provider
         self._runtimes: Dict[str, DaemonAgentRuntime] = {}
         self._agents_by_tenant: Dict[str, Any] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
@@ -125,8 +101,6 @@ class DaemonAgentService:
     def _agents_for(self, tenant_id: str) -> Any:
         return self._agents_by_tenant.get(tenant_id)
     def _store_for(self, tenant_id: str) -> AgentRecordStore:
-        if self.agent_store_provider is not None and tenant_id:
-            return self.agent_store_provider(tenant_id)
         return self.agent_store
     def has_active_work(self) -> bool:
         for runtime in self._runtimes.values():
@@ -185,17 +159,23 @@ class DaemonAgentService:
                 raise RuntimeError(
                     "daemon agent runtime 未配置；请由组合根注入 "
                     "agent_runtime_factory")
-            request = build_tenant_runtime_request(self, key)
+            request = DaemonAgentRuntimeRequest(
+                workspace_root=self.workspace_root,
+                config_path=self.config_path,
+                config=dict(self.config),
+                no_sandbox=self.no_sandbox,
+                sandbox_backend=self.sandbox_backend,
+                sandbox_network=self.sandbox_network,
+                auto_approve=self.auto_approve,
+                permission_mode=self.permission_mode,
+                log=self.log,
+            )
             runtime = await self.runtime_factory(request)
             agents = runtime.agents
             redactor = runtime.redactor or self.redactor
             agents.redactor = redactor
             agents.sidechains.redactor = redactor
-            job_manager = (
-                self.job_manager_provider(key)
-                if self.job_manager_provider is not None and key
-                else self.job_manager
-            )
+            job_manager = self.job_manager
             if runtime.tool_context is not None:
                 runtime.tool_context.shell_jobs = cast(
                     ShellJobManagerPort, job_manager)
@@ -569,14 +549,15 @@ class DaemonAgentService:
     ) -> Dict[str, Any]:
         try:
             return durable_feed(
-                self,
+                self.workspace_root,
                 agent_id,
                 after_sequence=after_sequence,
                 limit=limit,
-                tenant_id=tenant_id,
+                redactor=self.redactor,
             )
         except KeyError as exc:
             raise RPCError(str(exc), code="not_found") from exc
+
     def merged_agents(self, tenant_id: str = "") -> List[Dict[str, Any]]:
         records = {
             str(item.get("agent_id")): item

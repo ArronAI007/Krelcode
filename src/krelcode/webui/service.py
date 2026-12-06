@@ -32,7 +32,6 @@ class WebUIOptions:
     open_browser: bool = False
     port_scan: int = 10
     slo_thresholds: SLOThresholds = field(default_factory=SLOThresholds)
-    role_tokens_path: str = ""
 
     @classmethod
     def from_args_and_config(
@@ -68,7 +67,6 @@ class WebUIOptions:
             port_scan=_bounded_int(raw.get("port_scan"), 10, 1, 100),
             slo_thresholds=thresholds_from_mapping(
                 slo if isinstance(slo, Mapping) else {}),
-            role_tokens_path=str(raw.get("role_tokens_path") or ""),
         )
 
 
@@ -91,10 +89,6 @@ class WebUIService:
         audit_path: Optional[Path] = None,
         audit_reader: object | None = None,
         tool_control: object | None = None,
-        tenant_control: object | None = None,
-        role_tokens: Mapping[str, str] | None = None,
-        role_tokens_path: Path | str | None = None,
-        authenticator: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.options = options
@@ -107,16 +101,6 @@ class WebUIService:
             audit_reader=audit_reader,  # type: ignore[arg-type]
         )
         self.tool_control = tool_control
-        self.tenant_control = tenant_control
-        role_tokens_path = role_tokens_path or (
-            options.role_tokens_path or None)
-        self.role_tokens_path = role_tokens_path
-        if role_tokens is None and role_tokens_path is not None:
-            from .auth import RoleTokenStore
-
-            role_tokens = RoleTokenStore(role_tokens_path).load()
-        self.role_tokens = dict(role_tokens or {})
-        self.authenticator = authenticator
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._url = ""
@@ -144,18 +128,6 @@ class WebUIService:
                 control_kwargs: dict[str, object] = {}
                 if self.tool_control is not None:
                     control_kwargs["control"] = self.tool_control
-                if self.tenant_control is not None:
-                    control_kwargs["tenant_control"] = self.tenant_control
-                if self.authenticator is not None:
-                    control_kwargs["authenticator"] = self.authenticator
-                elif self.role_tokens:
-                    from .auth import LocalRoleAuthenticator
-
-                    control_kwargs["authenticator"] = LocalRoleAuthenticator(
-                        self.token,
-                        self.role_tokens,
-                        role_tokens_path=self.role_tokens_path,
-                    )
                 server = DashboardHTTPServer(
                     (host, port), self.store, self.token,
                     **control_kwargs)

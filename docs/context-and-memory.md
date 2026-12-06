@@ -138,16 +138,6 @@ memory 作为独立的 `subagent:inherited-memory` L7 Evidence Fragment 注入�
 子代理不复制父级完整历史，并复用与主 Agent 相同的 cache boundary、stable/dynamic hash
 和 `/context why` 诊断。
 
-团队任务额外注入一个 `TeamContextView` 局部视图。它从 Team State 选择当前成员、
-当前 WorkItem、直接依赖、当前版本 Artifact、open blocker 和最近 Handoff，不复制
-完整团队消息历史、其他 WorkItem、历史 Run 或 superseded Artifact。该来源通过
-`team_context` ContextSource 进入普通装配与 `/context` 诊断流程。
-
-团队 Memory 仍使用本文描述的 scope、审核、revision、失效与重新验证机制。
-`MemoryAccessGrant` 可附带 Team/WorkItem 边界：标记给其他 Team 或 WorkItem 的
-memory 会被拒绝，未声明 Team 边界的项目级 memory 仍可共享。该过滤不会把 Memory
-提升为 instruction。
-
 ## 2. 配置
 
 配置文件仍是 `./krelcode.toml` 或 `~/.krelcode/config.toml`：

@@ -49,7 +49,6 @@ from krelcode.agent.context.context_contracts import (
 )
 from krelcode.agent.context.working_context_source import WorkingContextSource
 from krelcode.agent.context.knowledge_context_source import KnowledgeContextSource
-from krelcode.agent.context.team_context_source import TeamContextSource
 
 if TYPE_CHECKING:
     from krelcode.agent.turn.assemble.workflows import TaskWorkflowSelection
@@ -671,7 +670,6 @@ def default_context_sources(
         if normalized_engine == "v3" else PromptSnapshotContextSource()
     )
     sources: list[ContextSource] = [prompt_source]
-    sources.append(TeamContextSource())
     if rule_loader is not None:
         sources.append(DirectoryRulesContextSource(rule_loader))
     if normalized_engine == "v3" and memory_store is not None:

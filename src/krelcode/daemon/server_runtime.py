@@ -24,7 +24,6 @@ class DaemonAgentRuntimeRequest:
     sandbox_network: Optional[bool] = None
     auto_approve: bool = False
     permission_mode: Optional[str] = None
-    tenant_id: str = ""
     credential_prefix: str = ""
     trust_store_path: str = ""
     log: Callable[[str], None] = print

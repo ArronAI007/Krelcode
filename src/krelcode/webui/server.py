@@ -28,13 +28,14 @@ from krelcode.observability.experiments import (
 )
 from krelcode.observability.models import SCHEMA_VERSION
 
-from .auth import ROLE_ADMIN, ROLE_OPERATOR, ROLE_VIEWER
-
 from .store import DashboardStore, safe_run_id
 
 COOKIE_NAME = "krelcode_observe"
 MAX_BODY_BYTES = 1024 * 1024
 STATIC_ROOT = Path(__file__).with_name("static")
+ROLE_ADMIN = "admin"
+ROLE_OPERATOR = "operator"
+ROLE_VIEWER = "viewer"
 
 
 class DashboardHTTPServer(ThreadingHTTPServer):
@@ -48,18 +49,11 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         token: str,
         *,
         control: object | None = None,
-        tenant_control: object | None = None,
-        authenticator: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
         self.control = control
-        self.tenant_control = tenant_control
-        if authenticator is None:
-            from .auth import LocalRoleAuthenticator
-
-            authenticator = LocalRoleAuthenticator(token)
-        self.authenticator = authenticator
+        self.tenant_control = None
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -657,16 +651,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return str(values[0]) if values else ""
 
     def _role(self, query: Mapping[str, Sequence[str]]) -> Optional[str]:
-        authenticator = getattr(self.dashboard, "authenticator", None)
         supplied = self._supplied_token(query)
-        if authenticator is None:
-            return (
-                ROLE_ADMIN
-                if hmac.compare_digest(supplied, self.dashboard.token)
-                else None
-            )
-        role_for = getattr(authenticator, "role_for")
-        return cast(Optional[str], role_for(supplied))
+        return (
+            ROLE_ADMIN
+            if hmac.compare_digest(supplied, self.dashboard.token)
+            else None
+        )
 
     def _authorized(self, query: Mapping[str, Sequence[str]]) -> bool:
         return self._role(query) is not None
@@ -676,9 +666,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         query: Mapping[str, Sequence[str]],
         minimum: str,
     ) -> bool:
-        from .auth import role_at_least
-
-        if role_at_least(self._role(query), minimum):
+        del minimum
+        if self._authorized(query):
             return True
         self._send_json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
         return False

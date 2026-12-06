@@ -1,26 +1,23 @@
-"""Tenant-scoped durable subagent feed fallback."""
+"""Durable subagent feed reading for the single-workspace daemon."""
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any, Dict, Optional
 
+from ..core.redact import SecretRedactor
 from ..subagent.sidechain import SidechainStore, read_sidechain
 
 
 def durable_feed(
-    service: Any,
+    workspace_root: Path,
     agent_id: str,
     *,
     after_sequence: int,
     limit: int,
-    tenant_id: str = "",
+    redactor: Optional[SecretRedactor] = None,
 ) -> Dict[str, Any]:
-    workspace = (
-        service.tenant_workspace_provider(tenant_id)
-        if service.tenant_workspace_provider is not None and tenant_id
-        else service.workspace_root
-    )
-    store = SidechainStore(workspace, redactor=service.redactor)
+    store = SidechainStore(workspace_root, redactor=redactor)
     path = store.resolve(agent_id)
     if path is None:
         raise KeyError(f"未找到子代理 sidechain: {agent_id}")
@@ -37,8 +34,7 @@ def durable_feed(
         for item in records
         if item.get("type") == "feed"
         and int(item.get("sequence") or 0) > max(0, int(after_sequence))
-    ]
-    entries = entries[:max(1, min(int(limit), 1_000))]
+    ][:max(1, min(int(limit), 1_000))]
     latest = max(
         [int(item.get("sequence") or 0) for item in records
          if item.get("type") == "feed"] or [0])
@@ -46,7 +42,8 @@ def durable_feed(
         "agent_id": agent_id,
         "after_sequence": max(0, int(after_sequence)),
         "latest_sequence": latest,
-        "next_sequence": entries[-1]["sequence"] if entries else max(0, int(after_sequence)),
+        "next_sequence": (
+            entries[-1]["sequence"] if entries else max(0, int(after_sequence))),
         "dropped_through": 0,
         "entries": entries,
     }
