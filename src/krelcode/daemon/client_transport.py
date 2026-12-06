@@ -92,6 +92,16 @@ class DaemonClient:
         return await self.request(
             f"control.{operation}", params or {}, timeout=timeout)
 
+    def control_request_sync(
+        self,
+        operation: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        timeout: float = 30.0,
+    ) -> Any:
+        return self._request_sync(
+            f"control.{operation}", params or {}, timeout=timeout)
+
     def state(self) -> Optional[Dict[str, Any]]:
         try:
             raw = read_json(self.paths.state)

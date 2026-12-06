@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from ...core.layout import WorkspaceLayout
 from ...tools.catalog_control import ToolCatalogControlPlane
+from ...daemon.control_client import DaemonToolControlClient
 from ...webui.service import WebUIOptions, WebUIService
 
 
@@ -42,4 +43,23 @@ def build_webui_service(
     )
 
 
-__all__ = ["build_webui_service"]
+def build_daemon_webui_service(
+    workspace_root: Path,
+    options: WebUIOptions,
+    *,
+    tenant_token: str,
+    note: Optional[Callable[[str], None]] = None,
+) -> Optional[WebUIService]:
+    """Host the same Web control plane against one daemon tenant token."""
+    if not options.enabled:
+        return None
+    control = DaemonToolControlClient(workspace_root, tenant_token)
+    return WebUIService(
+        workspace_root,
+        options,
+        note=note,
+        tool_control=control,
+    )
+
+
+__all__ = ["build_daemon_webui_service", "build_webui_service"]

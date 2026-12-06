@@ -112,3 +112,33 @@ changes invalidate the cached tenant runtime, so the next task/agent call rebuil
 with the new profile. Legacy tenant records without a credential prefix are
 migrated to `KRELCODE_TENANT_<ID>_` at load time and never fall back to unprefixed
 host secrets.
+
+## Web UI against a multi-tenant daemon
+
+`bootstrap.composition.webui.build_daemon_webui_service` can host the same Web
+control panel against one daemon tenant token:
+
+```python
+from krelcode.bootstrap.composition.webui import build_daemon_webui_service
+from krelcode.webui.service import WebUIOptions
+
+service = build_daemon_webui_service(
+    workspace_root,
+    WebUIOptions(enabled=True, host="127.0.0.1", port=8765),
+    tenant_token=tenant_token,
+)
+service.start()
+```
+
+The adapter `DaemonToolControlClient` maps the Web port to daemon RPC:
+
+```text
+tools.snapshot
+tools.policy.get
+tools.policy.set
+tools.trust
+tools.revoke
+```
+
+The browser never receives the daemon instance token. The Web UI's existing
+loopback/token/same-origin protection remains the local frontend boundary.
