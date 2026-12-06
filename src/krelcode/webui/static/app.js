@@ -167,6 +167,20 @@ async function loadControlAudit() {
   }
 }
 
+async function rotateRole() {
+  const role = $("role-select").value;
+  try {
+    const payload = await fetchJSON(`/api/v1/control/roles/${encodeURIComponent(role)}/rotate`, {
+      method: "POST",
+      body: JSON.stringify({role}),
+    });
+    $("tenant-status").textContent = `${role} token 已轮换；请立即保存一次性 token`;
+    window.prompt("一次性角色 token（仅显示一次）", payload.token);
+  } catch (error) {
+    $("tenant-status").textContent = `角色轮换失败: ${error.message}`;
+  }
+}
+
 async function exportControlAudit() {
   try {
     const response = await fetch("/api/v1/control/audit/export", {
@@ -1008,6 +1022,7 @@ function bindUI() {
   $("refresh-tenants").addEventListener("click", loadTenantList);
   $("create-tenant").addEventListener("click", createTenant);
   $("rotate-tenant").addEventListener("click", rotateTenant);
+  $("rotate-role").addEventListener("click", rotateRole);
   $("load-control-audit").addEventListener("click", loadControlAudit);
   $("export-control-audit").addEventListener("click", exportControlAudit);
   $("tenant-select").addEventListener("change", (event) => {

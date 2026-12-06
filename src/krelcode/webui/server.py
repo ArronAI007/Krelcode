@@ -508,6 +508,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if (
             len(parts) == 6
+            and parts[:4] == ["api", "v1", "control", "roles"]
+            and parts[5] == "rotate"
+        ):
+            if not self._require_role(query, ROLE_ADMIN):
+                return
+            authenticator = getattr(self.dashboard, "authenticator", None)
+            rotate = getattr(authenticator, "rotate", None)
+            if not callable(rotate):
+                self._send_json(
+                    {"error": "role_rotation_unavailable"},
+                    HTTPStatus.NOT_FOUND)
+                return
+            try:
+                token = rotate(parts[4])
+            except (TypeError, ValueError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({
+                "role": parts[4],
+                "token": token,
+                "token_shown_once": True,
+            })
+            return
+        if (
+            len(parts) == 6
             and parts[:4] == ["api", "v1", "control", "tenants"]
             and parts[5] == "rotate"
         ):

@@ -108,3 +108,59 @@ def test_webui_options_load_role_tokens_path(tmp_path):
         interactive=True,
     )
     assert options.role_tokens_path.endswith("roles.json")
+
+
+def test_oidc_jwks_verifier_rs256_if_cryptography_available():
+    import base64
+    import json
+    import time
+
+    import pytest
+
+    cryptography = pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    from krelcode.webui.auth import OIDCAuthenticator
+    from krelcode.webui.oidc import OIDCJWKSVerifier
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = key.public_key().public_numbers()
+    def b64(value: int) -> str:
+        raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    jwks = {"keys": [{
+        "kty": "RSA", "kid": "k1", "alg": "RS256",
+        "n": b64(numbers.n), "e": b64(numbers.e),
+    }]}
+    def enc(value):
+        raw = json.dumps(value, separators=(",", ":")).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    header = enc({"alg": "RS256", "kid": "k1", "typ": "JWT"})
+    payload = enc({
+        "iss": "https://idp.example", "aud": "krelcode",
+        "exp": time.time() + 60, "roles": ["admin"],
+    })
+    signing = f"{header}.{payload}".encode()
+    signature = base64.urlsafe_b64encode(key.sign(
+        signing, padding.PKCS1v15(), hashes.SHA256())).rstrip(b"=").decode()
+    token = f"{header}.{payload}.{signature}"
+
+    verifier = OIDCJWKSVerifier(
+        issuer="https://idp.example", audience="krelcode", jwks=jwks)
+    auth = OIDCAuthenticator(
+        issuer="https://idp.example", audience="krelcode", verifier=verifier)
+    assert auth.role_for(token) == ROLE_ADMIN
+    assert auth.role_for(token + "x") is None
+
+
+def test_local_role_rotation_persists_new_token(tmp_path):
+    from krelcode.webui.auth import LocalRoleAuthenticator, RoleTokenStore
+
+    path = tmp_path / "roles.json"
+    auth = LocalRoleAuthenticator(
+        "admin", {ROLE_OPERATOR: "old-op"}, role_tokens_path=path)
+    new = auth.rotate(ROLE_OPERATOR)
+    assert auth.role_for(new) == ROLE_OPERATOR
+    assert auth.role_for("old-op") is None
+    assert RoleTokenStore(path).load()[ROLE_OPERATOR] == new

@@ -110,6 +110,7 @@ class WebUIService:
         self.tenant_control = tenant_control
         role_tokens_path = role_tokens_path or (
             options.role_tokens_path or None)
+        self.role_tokens_path = role_tokens_path
         if role_tokens is None and role_tokens_path is not None:
             from .auth import RoleTokenStore
 
@@ -151,7 +152,10 @@ class WebUIService:
                     from .auth import LocalRoleAuthenticator
 
                     control_kwargs["authenticator"] = LocalRoleAuthenticator(
-                        self.token, self.role_tokens)
+                        self.token,
+                        self.role_tokens,
+                        role_tokens_path=self.role_tokens_path,
+                    )
                 server = DashboardHTTPServer(
                     (host, port), self.store, self.token,
                     **control_kwargs)

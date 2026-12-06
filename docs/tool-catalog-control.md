@@ -197,3 +197,10 @@ Role tokens can be loaded from the 0600 `[webui].role_tokens_path` JSON file.
 The control audit is also appended to `.krelcode/daemon/control-audit.jsonl`
 (bounded to 10k entries), exposed through `control.tenant.audit`, and downloadable
 as JSONL at `GET /api/v1/control/audit/export` (admin only).
+
+Concrete OIDC/SAML helpers live in `webui/oidc.py` and `webui/saml.py`:
+`OIDCJWKSVerifier` fetches/caches JWKS and verifies RS256 via optional
+`cryptography`; `SignXmlSAMLVerifier` delegates XML signature verification to
+optional `signxml`/`lxml`. Both fail closed when the optional dependency is
+missing. Role tokens can be rotated by an admin from the Tools panel; the new
+token is shown once and persisted to `[webui].role_tokens_path`.

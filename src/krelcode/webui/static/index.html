@@ -171,7 +171,13 @@
             <button id="refresh-tenants" class="icon-button" title="刷新 tenant">↻</button>
             <input id="new-tenant-name" type="text" placeholder="新 tenant 名称">
             <button id="create-tenant" class="primary-button">创建 tenant</button>
-            <button id="rotate-tenant" class="icon-button">rotate</button>
+            <button id="rotate-tenant" class="icon-button">rotate tenant</button>
+            <select id="role-select">
+              <option value="admin">admin</option>
+              <option value="operator">operator</option>
+              <option value="viewer">viewer</option>
+            </select>
+            <button id="rotate-role" class="icon-button">rotate role</button>
             <button id="load-control-audit" class="icon-button">审计</button>
             <button id="export-control-audit" class="icon-button">导出审计</button>
             <span id="tenant-status" class="muted"></span>

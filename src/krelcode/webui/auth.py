@@ -24,7 +24,10 @@ class LocalRoleAuthenticator:
         self,
         admin_token: str,
         roles: Optional[Mapping[str, str]] = None,
+        *,
+        role_tokens_path: Optional[Path | str] = None,
     ) -> None:
+        self._role_tokens_path = Path(role_tokens_path) if role_tokens_path else None
         self._tokens: dict[str, str] = {
             str(admin_token): ROLE_ADMIN,
         }
@@ -38,6 +41,26 @@ class LocalRoleAuthenticator:
             if hmac.compare_digest(value, candidate):
                 return role
         return None
+
+    def rotate(self, role: str) -> str:
+        import secrets
+
+        selected = str(role or "")
+        if selected not in ROLES:
+            raise ValueError(f"未知 role: {selected}")
+        token = secrets.token_urlsafe(32)
+        self._tokens = {
+            value: current for value, current in self._tokens.items()
+            if current != selected
+        }
+        self._tokens[token] = selected
+        if self._role_tokens_path is not None:
+            RoleTokenStore(self._role_tokens_path).save({
+                current: value
+                for value, current in self._tokens.items()
+                if current != ROLE_ADMIN
+            })
+        return token
 
 
 def role_at_least(role: Optional[str], required: str) -> bool:
