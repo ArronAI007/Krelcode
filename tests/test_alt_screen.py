@@ -209,3 +209,29 @@ def test_renderer_slash_thinking_toggles_alt_screen_block(monkeypatch):
         assert "需要先分析文件" not in collapsed
     finally:
         surface.stop(print_final=False)
+
+
+def test_selection_copies_only_dragged_columns(monkeypatch):
+    import os
+
+    output: list[str] = []
+    copied: list[str] = []
+    monkeypatch.setattr(
+        "shutil.get_terminal_size",
+        lambda *_args, **_kwargs: os.terminal_size((20, 6)),
+    )
+    surface = AltScreenSurface(
+        write=output.append,
+        clipboard=lambda text: copied.append(text) or True,
+        color=False,
+    )
+    surface.start()
+    try:
+        surface.write_transcript("abcdefghij\n")
+        assert surface.handle_mouse(MouseEvent(0, 2, 1, True))
+        assert surface.handle_mouse(MouseEvent(32, 5, 1, True))
+        assert surface.handle_mouse(MouseEvent(0, 5, 1, False))
+        assert copied == ["bcde"]
+    finally:
+        surface.stop(print_final=False)
+    assert "\x1b[7mbcde\x1b[27m" in "".join(output)

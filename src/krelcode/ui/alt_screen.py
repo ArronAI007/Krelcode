@@ -37,10 +37,8 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
 _REWRITE_RE = re.compile(r"\r\x1b\[2K")
 
-
 def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
-
 
 def visible_width(text: str) -> int:
     return _display_width(text)
@@ -48,12 +46,10 @@ def visible_width(text: str) -> int:
 
 _HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯•·✻]?[ \t]?)")
 
-
 def hanging_indent(text: str) -> int:
     """以标记/缩进开头的内容，续行对齐到正文列（最多 4 列）。"""
     match = _HANGING_PREFIX.match(text)
     return min(4, _display_width(match.group(1)) if match else 0)
-
 
 def wrap_line(text: str, width: int) -> list[str]:
     """Wrap one logical line to ``width`` display columns (CJK-aware).
@@ -86,7 +82,6 @@ def wrap_line(text: str, width: int) -> list[str]:
     rows.append("".join(current))
     return rows
 
-
 def fit_line(text: str, width: int) -> str:
     """Fit an ANSI line to a terminal width without splitting escape codes."""
     if width <= 0:
@@ -103,6 +98,22 @@ def fit_line(text: str, width: int) -> str:
     if end == len(plain):
         return text + " " * max(0, width - current)
     return _truncate_ansi(text, width)
+
+def _slice_display(text: str, start: int, end: int) -> str:
+    """Slice plain text by terminal display columns, not Python indices."""
+    if end <= start:
+        return ""
+    out: list[str] = []
+    position = 0
+    for char in text:
+        width = 2 if _display_width(char) == 2 else 1
+        next_position = position + width
+        if position >= start and next_position <= end:
+            out.append(char)
+        position = next_position
+        if position >= end:
+            break
+    return "".join(out)
 
 
 def _truncate_ansi(text: str, width: int) -> str:
@@ -574,13 +585,17 @@ class AltScreenSurface:
         )
         if start.row == end.row and start.column == end.column:
             return
+        columns, _rows = shutil.get_terminal_size((80, 24))
+        content, _clicks = self._render_content(max(1, columns))
         selected: list[str] = []
         for row in range(start.row, end.row + 1):
-            content = self._content_lines()
             line = strip_ansi(content[row]) if row < len(content) else ""
             lo = start.column if row == start.row else 0
-            hi = end.column + 1 if row == end.row else len(line)
-            selected.append(line[lo:hi])
+            hi = (
+                end.column + 1
+                if row == end.row else _display_width(line)
+            )
+            selected.append(_slice_display(line, lo, hi))
         text = "\n".join(selected)
         if not text:
             return
@@ -648,7 +663,21 @@ class AltScreenSurface:
             key=lambda point: (point.row, point.column),
         )
         if start.row <= content_row <= end.row:
-            return f"\x1b[7m{fit_line(line, columns)}\x1b[27m"
+            plain = strip_ansi(line)
+            line_width = _display_width(plain)
+            lo = start.column if content_row == start.row else 0
+            hi = (
+                min(end.column + 1, line_width)
+                if content_row == end.row else line_width
+            )
+            prefix = _slice_display(plain, 0, lo)
+            selected = _slice_display(plain, lo, hi)
+            suffix = _slice_display(plain, hi, line_width)
+            if selected:
+                return fit_line(
+                    prefix + "\x1b[7m" + selected + "\x1b[27m" + suffix,
+                    columns,
+                )
         return fit_line(line, columns)
 
     def _prompt_prefix(self) -> str:
