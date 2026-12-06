@@ -675,6 +675,14 @@ script 或 release 时计算，并按签名缓存；同一 turn 内重复读取�
 Skill 会带 warning，但不会自动加载正文。主 loop 的 Skill catalog 只有一个所有者：
 `SKILL_CATALOG_DELTA` attachment；`PromptFragmentRegistry` 不再保存第二份索引。
 
+一次 `load_skill` 先复用 selection 已计算出的 package signature/digest，再读取正文；
+同一 turn 内重复加载同名、同参数、同 digest 的 Skill 只返回 `already_loaded="true"`
+标记，不重复注入正文。正文、资源和 package manifest 都按 revision + 文件签名缓存；
+加载后的正文与资源会再次按 manifest 逐文件 digest 校验，检测校验与读取之间的文件变化。
+`load_skill` 返回的正文和 arguments 有字符预算；Skill 的 `allowed-tools` 在模型加载
+成功后通过 ToolPool 即时收窄当前 turn，用户 `/skill` 路径继续由 CommandTemplate
+强制收窄。
+
 ## 14. Task Capability Lock
 
 每个 Agent turn 在第一轮模型调用前生成一个 `TaskCapabilityLock`，并原样复用于该 turn

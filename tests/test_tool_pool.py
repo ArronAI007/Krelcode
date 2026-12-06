@@ -526,3 +526,15 @@ def test_default_builtin_core_surface_stays_focused():
         "read_file", "run_command", "tool_search", "update_plan",
         "write_file",
     }
+
+
+def test_skill_allowed_tools_restrict_active_pool():
+    registry = ToolRegistry([
+        GetTimeTool(), ReadFileTool(), WriteFileTool(), ToolSearchTool()])
+    pool = TurnToolPool(registry)
+    assert pool.get("write_file") is not None
+    pool.restrict_to(["read_file", "Read"])
+    assert pool.get("read_file") is not None
+    assert pool.get("write_file") is None
+    assert pool.get("get_time") is None
+    assert pool.get("tool_search") is not None

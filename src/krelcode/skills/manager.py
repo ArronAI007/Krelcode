@@ -6,7 +6,6 @@ import asyncio
 import html
 import os
 import re
-import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
@@ -15,9 +14,15 @@ from ..core.secret_guard import classify_secret_path, redact_secret_text
 from .models import Skill, SkillError, SkillIssue, SkillReloadReport, SkillResource
 from .package import (
     SkillPackageManifest,
-    build_skill_package_manifest,
     package_stat_signature,
 )
+from .package_cache import (
+    SkillPackageCache,
+    assert_package_file_matches,
+)
+from .cache import BoundedCache, metadata_signature, selection_key
+from .resources import scan_skill_resources
+from .load_render import already_loaded_marker, render_skill_content
 from .parser import SkillParseError, parse_skill_document, split_allowed_tools
 from .selection import (
     SkillSelectionDecision,
@@ -38,7 +43,6 @@ MAX_SKILL_BYTES = 256_000
 MAX_PROMPT_SKILLS = 100
 MAX_PROMPT_CHARS = 12_000
 MAX_DESCRIPTION_CHARS = 320
-MAX_RESOURCES = 300
 MAX_RESOURCE_BYTES = 200_000
 MAX_RESOURCE_OUTPUT = 50_000
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -86,11 +90,11 @@ class SkillManager:
         self._runtime_dependencies: Optional[Tuple[str, ...]] = None
         self._runtime_model = ""
         self._runtime_identity: dict[str, str] = {}
-        self._package_cache: dict[
-            tuple[str, str],
-            tuple[tuple[tuple[object, ...], ...], SkillPackageManifest],
-        ] = {}
-        self._package_lock = threading.RLock()
+        self._packages = SkillPackageCache()
+        self._selection_cache: BoundedCache[SkillSelectionDecision] = BoundedCache(512)
+        self._loaded_cache: BoundedCache[str] = BoundedCache(256)
+        self._body_cache: BoundedCache[str] = BoundedCache(128)
+        self._resource_cache: BoundedCache[Tuple[SkillResource, ...]] = BoundedCache(128)
         self._revision = 0
         self._prompt_index_cache: Optional[tuple[int, str]] = None
         self._usage_cache: Optional[
@@ -136,7 +140,11 @@ class SkillManager:
         return self.reload() if reload else None
 
     def reload(self) -> SkillReloadReport:
-        self._package_cache.clear()
+        self._packages.clear()
+        self._selection_cache.clear()
+        self._loaded_cache.clear()
+        self._body_cache.clear()
+        self._resource_cache.clear()
         self._revision += 1
         self._prompt_index_cache = None
         if not self.enabled:
@@ -364,12 +372,35 @@ class SkillManager:
     ) -> SkillSelectionDecision:
         skill = self._require_skill(name)
         selected_request = request or self.selection_request()
+        key = selection_key(self._revision, name, selected_request)
+        cached = self._selection_cache.get(key)
+        if cached is not None:
+            return cached
+        manifest: SkillPackageManifest | None = None
+        signature: tuple[tuple[object, ...], ...] | None = None
         if SkillStage(selected_request.stage) is not SkillStage.DISCOVERY:
-            self.package_manifest(skill)
-        return evaluate_skill_selection(
-            skill,
-            selected_request,
-        )
+            signature = package_stat_signature(
+                skill.directory, skill.skill_file)
+            baseline = (
+                skill.asset.metadata.get("package_signature")
+                if skill.asset is not None else None)
+            if baseline is not None and baseline != signature:
+                raise SkillError(
+                    f"skill {skill.name!r} 的 package 内容已变化，"
+                    "请先 /skills reload")
+            manifest = self.package_manifest(skill, signature=signature)
+        decision = evaluate_skill_selection(skill, selected_request)
+        metadata = dict(decision.metadata)
+        metadata.update({
+            "session_id": selected_request.session_id,
+            "turn_id": selected_request.task_id,
+        })
+        if signature is not None and manifest is not None:
+            metadata["package_signature"] = signature
+            metadata["package_digest"] = manifest.digest
+        decision = replace(decision, metadata=metadata)
+        self._selection_cache.put(key, decision)
+        return decision
 
     def record_usage(
         self,
@@ -505,7 +536,6 @@ class SkillManager:
         selection: Optional[SkillSelectionDecision] = None,
     ) -> str:
         skill = self._require_skill(name)
-        self._verify_package(skill)
         decision = selection or self.select(
             name,
             request=self.selection_request(stage=SkillStage.EXECUTION),
@@ -517,34 +547,29 @@ class SkillManager:
             raise SkillError(f"skill {name!r} 禁止模型主动调用")
         if not for_model and not skill.user_invocable:
             raise SkillError(f"skill {name!r} 未开放用户调用")
-        body = self._read_skill_body(skill)
-        has_arguments_placeholder = (
-            "$ARGUMENTS" in body or "${ARGUMENTS}" in body)
-        variables = {
-            "${SKILL_DIR}": str(skill.directory),
-            "$SKILL_DIR": str(skill.directory),
-            "${ARGUMENTS}": arguments,
-            "$ARGUMENTS": arguments,
-        }
-        for key, value in variables.items():
-            body = body.replace(key, value)
-        if arguments and not has_arguments_placeholder:
-            body = body.rstrip() + "\n\n## User arguments\n\n" + arguments
-        lines = [
-            f'<skill name="{skill.name}" '
-            f'source="{html.escape(skill.source, quote=True)}" '
-            f'version="{html.escape(skill.version, quote=True)}" '
-            f'manifest_hash="{decision.manifest_hash}">',
-            f"Location: {html.escape(str(skill.directory), quote=False)}",
-        ]
-        if skill.allowed_tools:
-            lines.append("Allowed tools guidance: " + ", ".join(skill.allowed_tools))
-        resources = self.list_resources(skill.name)[:30]
-        if resources:
-            lines.append("Resources:")
-            lines.extend(f"- {r.kind}: {r.path}" for r in resources)
-        lines.extend([body.rstrip(), "</skill>"])
-        return "\n".join(lines)
+        manifest = self._verify_package(skill, selection=decision)
+        signature = metadata_signature(decision)
+        cache_key = (
+            self._revision,
+            str(decision.metadata.get("session_id") or ""),
+            str(decision.metadata.get("turn_id") or ""),
+            name,
+            manifest.digest,
+            arguments,
+        )
+        cached = self._loaded_cache.get(cache_key) if for_model else None
+        if cached is not None:
+            return cached
+        body = self._read_skill_body(
+            skill, signature=signature, manifest=manifest)
+        resources = self.list_resources(
+            skill.name, signature=signature, manifest=manifest)[:30]
+        content = render_skill_content(
+            skill, decision, body, arguments, resources)
+        if for_model and decision.metadata.get("turn_id"):
+            self._loaded_cache.put(
+                cache_key, already_loaded_marker(skill, decision))
+        return content
 
     def user_prompt(self, name: str, arguments: str = "") -> str:
         loaded = self.load(name, arguments, for_model=False)
@@ -552,36 +577,29 @@ class SkillManager:
         return f"{loaded}\n\nUser request:\n{request}"
 
     def list_resources(
-        self, name: str, subpath: str = "", max_depth: int = 3,
+        self,
+        name: str,
+        subpath: str = "",
+        max_depth: int = 3,
+        *,
+        signature: tuple[tuple[object, ...], ...] | None = None,
+        manifest: SkillPackageManifest | None = None,
     ) -> List[SkillResource]:
         skill = self._require_skill(name)
-        base = self._resolve_in_skill(skill, subpath or ".")
-        if not base.is_dir():
-            raise SkillError(f"资源目录不存在: {subpath}")
-        max_depth = max(1, min(int(max_depth or 3), 8))
-        root = skill.directory.resolve()
-        entries: List[SkillResource] = []
-        try:
-            walker = os.walk(base, followlinks=False)
-            for current, dirs, files in walker:
-                current_path = Path(current)
-                rel_depth = len(current_path.relative_to(base).parts)
-                dirs[:] = [
-                    d for d in sorted(dirs)
-                    if not d.startswith(".") and rel_depth < max_depth
-                ]
-                for filename in sorted(files):
-                    path = current_path / filename
-                    if filename.startswith(".") or path == skill.skill_file:
-                        continue
-                    if path.is_symlink() and not _inside(path.resolve(), root):
-                        continue
-                    rel = path.relative_to(root).as_posix()
-                    entries.append(SkillResource(rel, "file", path.stat().st_size))
-                    if len(entries) >= MAX_RESOURCES:
-                        return entries
-        except OSError as e:
-            raise SkillError(f"无法列出资源: {e}") from e
+        effective_signature = (
+            signature
+            if signature is not None
+            else skill.asset.metadata.get("package_signature")
+            if skill.asset is not None else None)
+        cache_key = (
+            self._revision, name, subpath, max_depth,
+            effective_signature,
+            manifest.digest if manifest is not None else "")
+        cached = self._resource_cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
+        entries = scan_skill_resources(skill, subpath, max_depth)
+        self._resource_cache.put(cache_key, tuple(entries))
         return entries
 
     def read_resource(
@@ -591,9 +609,10 @@ class SkillManager:
         *,
         offset: int = 1,
         limit: int = 2000,
+        selection: SkillSelectionDecision | None = None,
     ) -> str:
         skill = self._require_skill(name)
-        self._verify_package(skill)
+        manifest = self._verify_package(skill, selection=selection)
         path = self._resolve_in_skill(skill, resource_path)
         if not path.is_file():
             raise SkillError(f"资源文件不存在: {resource_path}")
@@ -608,31 +627,68 @@ class SkillManager:
             raise SkillError(f"资源不是 UTF-8 文本: {resource_path}") from e
         except OSError as e:
             raise SkillError(f"读取资源失败: {e}") from e
+        assert_package_file_matches(
+            manifest, skill.directory, path, text.encode("utf-8"))
         if category in ("redact_env", "redact_toml"):
             text = redact_secret_text(text, category)
         return _render_lines(text, int(offset or 1), int(limit or 2000))
 
-    def resolve_script(self, name: str, script_path: str) -> Tuple[Skill, Path]:
+    def resolve_script(
+        self,
+        name: str,
+        script_path: str,
+        *,
+        selection: SkillSelectionDecision | None = None,
+    ) -> Tuple[Skill, Path]:
         skill = self._require_skill(name)
-        self._verify_package(skill)
+        manifest = self._verify_package(skill, selection=selection)
         path = self._resolve_in_skill(skill, script_path)
         if not path.is_file():
             raise SkillError(f"脚本不存在: {script_path}")
+        if manifest is not None:
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                raise SkillError(f"读取脚本失败: {exc}") from exc
+            assert_package_file_matches(
+                manifest, skill.directory, path, data)
         category = classify_secret_path(path, skill.directory)
         if category:
             raise SkillError(f"拒绝执行敏感文件: {path.name}")
         return skill, path
 
-    def _read_skill_body(self, skill: Skill) -> str:
+    def _read_skill_body(
+        self,
+        skill: Skill,
+        *,
+        signature: tuple[tuple[object, ...], ...] | None = None,
+        manifest: SkillPackageManifest | None = None,
+    ) -> str:
+        try:
+            stat = skill.skill_file.stat()
+            file_stamp = (stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            file_stamp = (0, 0)
+        cache_key = (
+            self._revision, str(skill.skill_file), file_stamp,
+            signature, manifest.digest if manifest is not None else "")
+        cached = self._body_cache.get(cache_key)
+        if cached is not None:
+            return cached
         if skill.skill_file.stat().st_size > MAX_SKILL_BYTES:
             raise SkillError("SKILL.md 已超过大小限制")
         try:
             text = skill.skill_file.read_text(encoding="utf-8")
         except OSError as e:
             raise SkillError(f"读取 SKILL.md 失败: {e}") from e
+        if manifest is not None:
+            assert_package_file_matches(
+                manifest, skill.directory, skill.skill_file,
+                text.encode("utf-8"))
         metadata, body = parse_skill_document(text, fallback_name=skill.directory.name)
         if str(metadata.get("name") or skill.directory.name) != skill.name:
             raise SkillError("SKILL.md 的 name 已变化，请先 /skills reload")
+        self._body_cache.put(cache_key, body)
         return body
 
     def _require_skill(self, name: str) -> Skill:
@@ -641,74 +697,21 @@ class SkillManager:
             raise SkillError(f"未知 skill: {name}")
         return skill
 
-    def package_manifest(self, skill: Skill) -> SkillPackageManifest:
-        """Return a cached full package manifest, hashing only when changed."""
-        key = (str(skill.directory), str(skill.skill_file))
-        signature = package_stat_signature(skill.directory, skill.skill_file)
-        with self._package_lock:
-            cached = self._package_cache.get(key)
-            if cached is not None and cached[0] == signature:
-                manifest = cached[1]
-            else:
-                manifest = build_skill_package_manifest(
-                    skill.directory,
-                    skill.skill_file,
-                )
-                self._package_cache[key] = (signature, manifest)
-            self._attach_package_asset(skill, manifest, signature)
-        return manifest
-
-    @staticmethod
-    def _attach_package_asset(
+    def package_manifest(
+        self,
         skill: Skill,
-        manifest: SkillPackageManifest,
-        signature: tuple[tuple[object, ...], ...],
-    ) -> None:
-        asset = skill.asset
-        if asset is None:
-            return
-        if (
-            asset.content_digest == manifest.digest
-            and asset.metadata.get("package_file_count")
-            == len(manifest.files)
-        ):
-            return
-        metadata = {
-            **asset.metadata,
-            "package_files": [item.to_dict() for item in manifest.files],
-            "package_file_count": len(manifest.files),
-            "package_total_bytes": manifest.total_bytes,
-            "excluded_paths": list(manifest.excluded_paths),
-            "package_signature": signature,
-        }
-        object.__setattr__(
-            skill,
-            "asset",
-            replace(asset, content_digest=manifest.digest, metadata=metadata),
-        )
+        *,
+        signature: tuple[tuple[object, ...], ...] | None = None,
+    ) -> SkillPackageManifest:
+        return self._packages.manifest(skill, signature=signature)
 
-    def _verify_package(self, skill: Skill) -> None:
-        if skill.asset is None:
-            raise SkillError(f"skill {skill.name!r} 缺少完整包摘要")
-        try:
-            signature = package_stat_signature(
-                skill.directory, skill.skill_file)
-        except (OSError, ValueError) as exc:
-            raise SkillError(f"读取 Skill package 失败: {exc}") from exc
-        baseline = skill.asset.metadata.get("package_signature")
-        if baseline is not None and baseline != signature:
-            raise SkillError(
-                f"skill {skill.name!r} 的 package 内容已变化，"
-                "请先 /skills reload")
-        try:
-            current = self.package_manifest(skill)
-        except (OSError, ValueError) as exc:
-            raise SkillError(f"读取 Skill package 失败: {exc}") from exc
-        if skill.asset is None or current.digest != skill.asset.content_digest:
-            raise SkillError(
-                f"skill {skill.name!r} 的 package 内容已变化，"
-                "请先 /skills reload")
-
+    def _verify_package(
+        self,
+        skill: Skill,
+        *,
+        selection: SkillSelectionDecision | None = None,
+    ) -> SkillPackageManifest:
+        return self._packages.verify(skill, selection=selection)
     def _resolve_in_skill(self, skill: Skill, raw: str) -> Path:
         if not raw or not str(raw).strip():
             raise SkillError("资源路径不能为空")
@@ -757,7 +760,6 @@ def _metadata_tuple(value: object) -> Tuple[str, ...]:
         text for item in values
         if (text := str(item).strip())
     )
-
 
 def _render_lines(text: str, offset: int, limit: int) -> str:
     offset = max(1, offset)

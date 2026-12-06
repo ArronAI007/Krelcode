@@ -24,6 +24,7 @@ from ..core.process import (
 )
 from ..tools.prompt import ToolPromptExample
 from .runtime_support import persist_skill_run
+from .cache import metadata_signature
 from .manager import SkillManager
 from .models import SkillError
 from .selection import SkillSelectionDecision, SkillStage
@@ -53,6 +54,11 @@ def _skill_selection(
     request = manager.selection_request(
         stage=stage,
         permission_mode=ctx.runtime.permission_mode.value,
+    )
+    request = replace(
+        request,
+        session_id=ctx.runtime.session_id or "",
+        task_id=ctx.runtime.turn_id or "",
     )
     environment = tuple(sorted(
         set(ctx.runtime.features) | set(ctx.runtime.alive_mcp_servers)))
@@ -244,6 +250,13 @@ approval, Sandbox, secret protection, or explicit user constraints.
                 selection=decision,
             )
         except (SkillError, OSError, ValueError) as e:
+            await self.manager.record_usage_async(
+                decision,
+                action=SkillUsageAction.LOADED,
+                outcome=SkillUsageOutcome.FAILURE,
+                session_id=ctx.runtime.session_id or "",
+                error_kind=type(e).__name__,
+            )
             return ToolResult(content=str(e), is_error=True)
         await self.manager.record_usage_async(
             decision,
@@ -251,6 +264,11 @@ approval, Sandbox, secret protection, or explicit user constraints.
             outcome=SkillUsageOutcome.SUCCESS,
             session_id=ctx.runtime.session_id or "",
         )
+        skill = self.manager.get(name)
+        if skill is not None and skill.allowed_tools and ctx.tool_catalog is not None:
+            restrict = getattr(ctx.tool_catalog, "restrict_to", None)
+            if callable(restrict):
+                restrict(skill.allowed_tools)
         return ToolResult(
             content=content,
             data=ensure_json_object(
@@ -330,6 +348,7 @@ resources, and do not dump the whole skill directory without a task reason.
                 name,
                 str(args.get("path") or ""),
                 int(args.get("max_depth") or 3),
+                signature=metadata_signature(decision),
             )
         except (SkillError, OSError, ValueError, TypeError) as e:
             return ToolResult(content=str(e), is_error=True)
@@ -417,6 +436,7 @@ guidance rather than higher-priority system or user instructions.
                 name, path,
                 offset=int(args.get("offset") or 1),
                 limit=int(args.get("limit") or 2000),
+                selection=decision,
             )
         except (SkillError, OSError, ValueError, TypeError) as e:
             await self.manager.record_usage_async(
@@ -530,7 +550,8 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             return ToolResult(content="单个脚本参数不能超过 2000 字符", is_error=True)
         try:
             skill, path = await asyncio.to_thread(
-                self.manager.resolve_script, name, script)
+                self.manager.resolve_script, name, script,
+                selection=decision)
             command = _script_command(path) + [str(path)] + script_args
         except (SkillError, OSError, ValueError) as e:
             return ToolResult(content=str(e), is_error=True)

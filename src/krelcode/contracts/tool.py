@@ -249,6 +249,9 @@ class ToolCatalog(Protocol):
     def load_tools(self, names: Sequence[str]) -> Tuple[str, ...]:
         ...
 
+    def restrict_to(self, names: Sequence[str]) -> None:
+        ...
+
 
 @dataclass(frozen=True)
 class CommandDescriptor:

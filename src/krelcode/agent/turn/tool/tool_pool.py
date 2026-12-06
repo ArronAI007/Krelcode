@@ -121,6 +121,7 @@ class TurnToolPool:
             }
             self._loaded = frozenset((*self._loaded, *bundled))
         self._advertised: frozenset[str] = frozenset()
+        self._skill_allowlist: Optional[frozenset[str]] = None
 
     @staticmethod
     def _runtime_exclusion(
@@ -359,6 +360,24 @@ class TurnToolPool:
             self._loaded = frozenset((*self._loaded, *requested))
         return tuple(sorted(requested))
 
+    def restrict_to(self, names: Sequence[str]) -> None:
+        """Apply a Skill's allowed-tools boundary to the active turn."""
+        allowed = normalize_tool_allowlist(names)
+        if self._skill_allowlist is not None:
+            allowed &= self._skill_allowlist
+        allowed.add(_TOOL_SEARCH_NAME)
+        self._skill_allowlist = frozenset(allowed)
+        for name in tuple(self._entries):
+            if name in allowed or name == _TOOL_SEARCH_NAME:
+                continue
+            self._entries.pop(name, None)
+            self._excluded[name] = "当前 Skill 的 allowed-tools 不允许该工具"
+            self._excluded_codes[name] = "skill_allowlist"
+        self._loaded = frozenset(
+            name for name in self._loaded if name in self._entries)
+        self._advertised = frozenset(
+            name for name in self._advertised if name in self._entries)
+
     def load(self, names: Sequence[str]) -> Tuple[str, ...]:
         """Compatibility alias for ToolSearch and diagnostics callers."""
         return self.load_tools(names)
@@ -377,6 +396,8 @@ class TurnToolPool:
             initial_tools=self._loaded,
         )
         rebuilt.load_tools(self.loaded_names())
+        if self._skill_allowlist is not None:
+            rebuilt.restrict_to(tuple(self._skill_allowlist))
         return rebuilt
 
     def system_hint(self, *, description_limit: int = 180) -> str:
