@@ -295,13 +295,9 @@ class GatewayContext:
             workspace_id=workspace_id or self.workspace_id,
             tenant_id=attribution.tenant_id,
             project_id=attribution.project_id,
-            root_task_id=str(
-                self.metadata.get("team_root_task_id")
-                or self.metadata.get("root_task_id") or ""),
-            work_item_id=str(
-                self.metadata.get("team_work_item_id") or ""),
-            task_run_id=str(
-                self.metadata.get("team_work_item_run_id") or ""),
+            root_task_id=str(self.metadata.get("root_task_id") or ""),
+            work_item_id="",
+            task_run_id="",
             authority_digest=str(
                 self.metadata.get("authority_digest") or ""),
             authority_boundary_id="",

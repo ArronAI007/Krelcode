@@ -139,7 +139,7 @@ class ToolCatalogSnapshot:
 
 
 class ToolCatalogControlPlane:
-    """Team-facing catalog operations; never exposed through ToolRegistry."""
+    """Local catalog operations; never exposed through ToolRegistry."""
 
     def __init__(
         self,

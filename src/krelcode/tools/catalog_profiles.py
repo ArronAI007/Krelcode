@@ -1,4 +1,4 @@
-"""Team tool profiles and capability packs.
+"""Local tool profiles and capability packs.
 
 The registry may know many capabilities; a profile decides which ones are
 allowed to reach the model by default. Unknown/dynamic MCP and plugin tools are
