@@ -190,6 +190,7 @@ def test_run_skill_script_uses_argv_and_scrubs_secret_environment(
     assert not result.is_error
     payload = json.loads(result.content.split("\n", 1)[1])
     assert payload == {"args": ["a b", "$HOME"], "secret": None}
+    assert not list(directory.glob(".krelcode-script-*"))
 
 
 def test_skill_script_uses_task_environment_workspace_and_records_evidence(

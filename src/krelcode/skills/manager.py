@@ -24,6 +24,7 @@ from .package_cache import (
 )
 from .cache import BoundedCache, selection_key
 from .resources import scan_skill_resources
+from .text_support import as_bool, inside, metadata_tuple, one_line, render_lines
 from .load_render import already_loaded_marker, render_skill_content
 from .parser import SkillParseError, parse_skill_document, split_allowed_tools
 from .selection import (
@@ -46,7 +47,6 @@ MAX_PROMPT_SKILLS = 100
 MAX_PROMPT_CHARS = 12_000
 MAX_DESCRIPTION_CHARS = 320
 MAX_RESOURCE_BYTES = 200_000
-MAX_RESOURCE_OUTPUT = 50_000
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 PROJECT_SKILL_ROOTS = (
@@ -193,7 +193,7 @@ class SkillManager:
         if source.startswith("project:") and not metadata.get("project_id"):
             metadata["project_id"] = str(self.workspace_root)
         name = str(metadata.get("name") or directory.name).strip()
-        description = _one_line(str(metadata.get("description") or ""))
+        description = one_line(str(metadata.get("description") or ""))
         if not NAME_RE.match(name):
             raise ValueError(f"非法 skill 名称: {name!r}")
         if not description:
@@ -204,8 +204,8 @@ class SkillManager:
             directory=directory,
             skill_file=skill_file,
             source=source,
-            user_invocable=_as_bool(metadata.get("user-invocable"), True),
-            disable_model_invocation=_as_bool(
+            user_invocable=as_bool(metadata.get("user-invocable"), True),
+            disable_model_invocation=as_bool(
                 metadata.get("disable-model-invocation"), False),
             argument_hint=str(metadata.get("argument-hint") or ""),
             allowed_tools=split_allowed_tools(metadata.get("allowed-tools")),
@@ -214,13 +214,13 @@ class SkillManager:
             metadata=metadata,
             owner=str(metadata.get("owner") or ""),
             applicability=str(metadata.get("applicability") or ""),
-            required_tools=_metadata_tuple(
+            required_tools=metadata_tuple(
                 metadata.get("required-tools")
                 or metadata.get("required_tools")),
-            required_permissions=_metadata_tuple(
+            required_permissions=metadata_tuple(
                 metadata.get("required-permissions")
                 or metadata.get("required_permissions")),
-            required_environment=_metadata_tuple(
+            required_environment=metadata_tuple(
                 metadata.get("required-environment")
                 or metadata.get("required_environment")),
             input_contract=str(
@@ -229,15 +229,15 @@ class SkillManager:
             output_contract=str(
                 metadata.get("output-contract")
                 or metadata.get("output_contract") or ""),
-            acceptance_contract=_metadata_tuple(
+            acceptance_contract=metadata_tuple(
                 metadata.get("acceptance-contract")
                 or metadata.get("acceptance_contract")),
-            dependencies=_metadata_tuple(metadata.get("dependencies")),
-            tests=_metadata_tuple(metadata.get("tests")),
-            supported_models=_metadata_tuple(
+            dependencies=metadata_tuple(metadata.get("dependencies")),
+            tests=metadata_tuple(metadata.get("tests")),
+            supported_models=metadata_tuple(
                 metadata.get("supported-models")
                 or metadata.get("supported_models")),
-            deprecated=_as_bool(metadata.get("deprecated"), False),
+            deprecated=as_bool(metadata.get("deprecated"), False),
         )
 
     def list(
@@ -552,6 +552,8 @@ class SkillManager:
         *,
         for_model: bool = True,
         selection: Optional[SkillSelectionDecision] = None,
+        include_resources: bool = True,
+        append_arguments: bool = True,
     ) -> str:
         skill = self._require_skill(name)
         decision = selection or self.select(
@@ -578,19 +580,26 @@ class SkillManager:
         if cached is not None:
             return cached
         body = self._read_skill_body(skill, manifest=manifest)
-        resources = self.list_resources(
-            skill.name, manifest=manifest)[:30]
+        resources = (
+            self.list_resources(
+                skill.name, manifest=manifest, fresh=include_resources)[:30]
+            if include_resources else ())
+        resource_count = max(0, len(manifest.files) - 1)
         content = render_skill_content(
-            skill, decision, body, arguments, resources)
+            skill, decision, body, arguments, resources,
+            append_arguments=append_arguments,
+            resource_count=resource_count)
         if for_model and decision.metadata.get("turn_id"):
             self._loaded_cache.put(
                 cache_key, already_loaded_marker(skill, decision))
         return content
 
     def user_prompt(self, name: str, arguments: str = "") -> str:
-        loaded = self.load(name, arguments, for_model=False)
-        request = arguments.strip() or "请按照该 skill 的说明执行。"
-        return f"{loaded}\n\nUser request:\n{request}"
+        loaded = self.load(
+            name, arguments, for_model=False, append_arguments=True)
+        if arguments.strip():
+            return loaded
+        return f"{loaded}\n\nUser request:\n请按照该 skill 的说明执行。"
 
     def list_resources(
         self,
@@ -600,6 +609,7 @@ class SkillManager:
         *,
         signature: tuple[tuple[object, ...], ...] | None = None,
         manifest: SkillPackageManifest | None = None,
+        fresh: bool = False,
     ) -> List[SkillResource]:
         skill = self._require_skill(name)
         effective_signature = (
@@ -611,7 +621,7 @@ class SkillManager:
             self._revision, name, subpath, max_depth,
             effective_signature,
             manifest.digest if manifest is not None else "")
-        cached = self._resource_cache.get(cache_key)
+        cached = None if fresh else self._resource_cache.get(cache_key)
         if cached is not None:
             return list(cached)
         entries = scan_skill_resources(skill, subpath, max_depth)
@@ -647,7 +657,7 @@ class SkillManager:
             manifest, skill.directory, path, text.encode("utf-8"))
         if category in ("redact_env", "redact_toml"):
             text = redact_secret_text(text, category)
-        return _render_lines(text, int(offset or 1), int(limit or 2000))
+        return render_lines(text, int(offset or 1), int(limit or 2000))
 
     def resolve_script(
         self,
@@ -736,65 +746,6 @@ class SkillManager:
             raise SkillError("资源路径必须是 skill 目录内的相对路径")
         base = skill.directory.resolve()
         resolved = (base / candidate).resolve()
-        if not _inside(resolved, base):
+        if not inside(resolved, base):
             raise SkillError("资源路径越出 skill 目录")
         return resolved
-
-
-def _inside(path: Path, root: Path) -> bool:
-    return path == root or root in path.parents
-
-def _one_line(text: str) -> str:
-    return " ".join(text.split())
-
-def _as_bool(value: Any, default: bool) -> bool:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    lowered = str(value).strip().lower()
-    if lowered in {"true", "yes", "on", "1"}:
-        return True
-    if lowered in {"false", "no", "off", "0"}:
-        return False
-    return default
-
-
-def _metadata_tuple(value: object) -> Tuple[str, ...]:
-    if value is None:
-        return ()
-    values: Iterable[object]
-    if isinstance(value, str):
-        values = re.split(r"[,;\n]", value)
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        values = value
-    else:
-        values = (value,)
-    return tuple(
-        text for item in values
-        if (text := str(item).strip())
-    )
-
-def _render_lines(text: str, offset: int, limit: int) -> str:
-    offset = max(1, offset)
-    limit = max(1, min(limit, 2000))
-    lines = text.splitlines()
-    if not lines:
-        return "（空文件）"
-    if offset > len(lines):
-        return f"offset={offset} 超出文件总行数 {len(lines)}"
-    out: List[str] = []
-    chars = 0
-    last = offset - 1
-    for i in range(offset - 1, min(offset - 1 + limit, len(lines))):
-        line = lines[i]
-        rendered = f"{i + 1:6d}→{line}"
-        if chars + len(rendered) > MAX_RESOURCE_OUTPUT:
-            break
-        out.append(rendered)
-        chars += len(rendered) + 1
-        last = i + 1
-    note = ""
-    if last < len(lines):
-        note = f"\n[显示第 {offset}-{last} 行，共 {len(lines)} 行；继续读取 offset={last + 1}]"
-    return "\n".join(out) + note

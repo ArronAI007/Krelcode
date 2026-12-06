@@ -147,6 +147,8 @@ class SkillUsageStore:
         )
         self.limit = max(1, int(limit))
         self._lock = threading.RLock()
+        self._pending_since_sync = 0
+        self._last_sync = time.monotonic()
 
     def record(
         self,
@@ -191,10 +193,30 @@ class SkillUsageStore:
                     default=str,
                 ) + "\n")
                 handle.flush()
-                os.fsync(handle.fileno())
+            self._pending_since_sync += 1
+            if (
+                self._pending_since_sync >= 32
+                or time.monotonic() - self._last_sync >= 1.0
+            ):
+                self._sync()
         return record
 
+    def flush(self) -> None:
+        with self._lock:
+            self._sync()
+
+    def _sync(self) -> None:
+        if self._pending_since_sync == 0 or not self.path.is_file():
+            self._pending_since_sync = 0
+            self._last_sync = time.monotonic()
+            return
+        with self.path.open("ab") as handle:
+            os.fsync(handle.fileno())
+        self._pending_since_sync = 0
+        self._last_sync = time.monotonic()
+
     def list(self, skill_name: str = "") -> tuple[SkillUsageRecord, ...]:
+        self.flush()
         if not self.path.is_file():
             return ()
         records: list[SkillUsageRecord] = []

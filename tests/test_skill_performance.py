@@ -178,3 +178,59 @@ def test_load_failure_is_recorded_in_usage(
     assert result.is_error is True
     records = manager.usage_store.list("demo")
     assert any(record.outcome.value == "failure" for record in records)
+
+
+def test_load_tool_does_not_enumerate_resources(tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "demo")
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    result = asyncio.run(LoadSkillTool(manager).execute(
+        {"name": "demo"},
+        ToolContext(workspace_root=tmp_path),
+    ))
+    assert result.is_error is False
+    assert "reference.md" not in result.content
+    assert "call skill(action=\"resources\")" in result.content
+
+
+def test_load_content_and_arguments_have_token_budgets(tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    skill_dir = root / "large"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: large\ndescription: large workflow\n---\n"
+        + "\n$ARGUMENTS\n",
+        encoding="utf-8",
+    )
+    body_dir = root / "big-body"
+    body_dir.mkdir(parents=True)
+    (body_dir / "SKILL.md").write_text(
+        "---\nname: big-body\ndescription: big workflow\n---\n"
+        + ("body " * 30_000),
+        encoding="utf-8",
+    )
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    loaded = manager.load("large", "a" * 100_000)
+    assert "arguments truncated" in loaded
+    body_loaded = manager.load("big-body")
+    assert "skill body truncated" in body_loaded
+
+
+def test_load_fails_closed_when_allowed_tools_cannot_be_enforced(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "skills"
+    skill_dir = root / "restricted"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: restricted\ndescription: restricted workflow\n"
+        "allowed-tools: [read_file]\n---\nBODY\n",
+        encoding="utf-8",
+    )
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    result = asyncio.run(LoadSkillTool(manager).execute(
+        {"name": "restricted"},
+        ToolContext(workspace_root=tmp_path),
+    ))
+    assert result.is_error is True
+    assert result.data["allowed_tools_unenforceable"] is True

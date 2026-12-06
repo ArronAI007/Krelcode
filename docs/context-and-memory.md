@@ -679,9 +679,12 @@ Skill 会带 warning，但不会自动加载正文。主 loop 的 Skill catalog 
 同一 turn 内重复加载同名、同参数、同 digest 的 Skill 只返回 `already_loaded="true"`
 标记，不重复注入正文。正文、资源和 package manifest 都按 revision + 文件签名缓存；
 加载后的正文与资源会再次按 manifest 逐文件 digest 校验，检测校验与读取之间的文件变化。
-`load_skill` 返回的正文和 arguments 有字符预算；Skill 的 `allowed-tools` 在模型加载
-成功后通过 ToolPool 即时收窄当前 turn，用户 `/skill` 路径继续由 CommandTemplate
-强制收窄。
+模型侧 `load_skill` 不再枚举资源目录，只提示 `skill(action="resources")`；用户侧
+`/skill` 仍可直接查看资源。正文和 arguments 使用 token 预算而不是纯字符预算。
+脚本执行前会先复制并校验到 Skill 目录内的临时文件，再从该快照启动并清理。
+usage ledger 的 fsync 按批次合并。Skill 的 `allowed-tools` 在模型加载成功后通过
+ToolPool 即时收窄当前 turn；如果当前环境没有可收窄的工具池，加载 fail-closed。
+用户 `/skill` 路径继续由 CommandTemplate 强制收窄。
 
 ## 14. Task Capability Lock
 

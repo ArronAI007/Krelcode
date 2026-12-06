@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import sys
 import time
 from dataclasses import replace
@@ -18,19 +17,24 @@ from ..safety.sandbox import SandboxError
 from ..contracts.tool import ToolContext, ToolResult, ToolTier
 from ..tools.builtin.run_command import MAX_OUTPUT_CHARS
 from ..core.process import (
-    current_process_platform,
     process_isolation_kwargs,
     stop_process_tree,
 )
 from ..tools.prompt import ToolPromptExample
 from .runtime_support import persist_skill_run
 from .manager import SkillManager
+from .script_support import (
+    DEFAULT_SCRIPT_TIMEOUT,
+    MAX_SCRIPT_TIMEOUT,
+    clamp_timeout,
+    remove_temp,
+    script_command,
+    snapshot_script,
+)
 from .models import SkillError
 from .selection import SkillSelectionDecision, SkillStage
 from .usage import SkillUsageAction, SkillUsageOutcome
 
-DEFAULT_SCRIPT_TIMEOUT = 60.0
-MAX_SCRIPT_TIMEOUT = 300.0
 MAX_ARGS = 64
 
 
@@ -240,6 +244,26 @@ approval, Sandbox, secret protection, or explicit user constraints.
                     {"selection": decision.as_dict()},
                     path="load_skill.data"),
             )
+        skill = self.manager.get(name)
+        restrict = getattr(ctx.tool_catalog, "restrict_to", None)
+        if skill is not None and skill.allowed_tools and not callable(restrict):
+            await self.manager.record_usage_async(
+                decision,
+                action=SkillUsageAction.LOADED,
+                outcome=SkillUsageOutcome.BLOCKED,
+                session_id=ctx.runtime.session_id or "",
+                error_kind="allowed_tools_unenforceable",
+            )
+            return ToolResult(
+                content=(
+                    f"Skill {name!r} 声明了 allowed-tools，但当前执行环境"
+                    "没有可收窄的工具池；已拒绝加载（fail-closed）"),
+                is_error=True,
+                data=ensure_json_object({
+                    "selection": decision.as_dict(),
+                    "allowed_tools_unenforceable": True,
+                }, path="load_skill.data"),
+            )
         try:
             content = await asyncio.to_thread(
                 self.manager.load,
@@ -247,6 +271,7 @@ approval, Sandbox, secret protection, or explicit user constraints.
                 str(args.get("arguments") or ""),
                 for_model=True,
                 selection=decision,
+                include_resources=False,
             )
         except (SkillError, OSError, ValueError) as e:
             await self.manager.record_usage_async(
@@ -263,11 +288,14 @@ approval, Sandbox, secret protection, or explicit user constraints.
             outcome=SkillUsageOutcome.SUCCESS,
             session_id=ctx.runtime.session_id or "",
         )
-        skill = self.manager.get(name)
-        if skill is not None and skill.allowed_tools and ctx.tool_catalog is not None:
-            restrict = getattr(ctx.tool_catalog, "restrict_to", None)
-            if callable(restrict):
+        if skill is not None and skill.allowed_tools and callable(restrict):
+            try:
                 restrict(skill.allowed_tools)
+            except Exception as exc:
+                return ToolResult(
+                    content=f"无法应用 Skill allowed-tools: {exc}",
+                    is_error=True,
+                )
         return ToolResult(
             content=content,
             data=ensure_json_object(
@@ -347,6 +375,7 @@ resources, and do not dump the whole skill directory without a task reason.
                 name,
                 str(args.get("path") or ""),
                 int(args.get("max_depth") or 3),
+                fresh=True,
             )
         except (SkillError, OSError, ValueError, TypeError) as e:
             return ToolResult(content=str(e), is_error=True)
@@ -546,17 +575,25 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         script_args = [str(a) for a in raw_args]
         if any(len(a) > 2000 for a in script_args):
             return ToolResult(content="单个脚本参数不能超过 2000 字符", is_error=True)
+        temp_path: Optional[Path] = None
         try:
             skill, path = await asyncio.to_thread(
                 self.manager.resolve_script, name, script,
                 selection=decision)
-            command = _script_command(path) + [str(path)] + script_args
+            snapshot_path = await asyncio.to_thread(
+                snapshot_script, self.manager, skill, path)
+            temp_path = snapshot_path
+            command = (
+                script_command(snapshot_path)
+                + [str(snapshot_path)] + script_args)
         except (SkillError, OSError, ValueError) as e:
+            remove_temp(temp_path)
             return ToolResult(content=str(e), is_error=True)
         if (
             (skill.required_environment or skill.dependencies)
             and not ctx.environment_id
         ):
+            remove_temp(temp_path)
             return ToolResult(
                 content=(
                     f"Skill {skill.name!r} 声明了运行环境或依赖，"
@@ -570,7 +607,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 },
             )
 
-        timeout = _clamp_timeout(args.get("timeout"))
+        timeout = clamp_timeout(args.get("timeout"))
         started_at = time.monotonic()
         sandbox = getattr(ctx, "sandbox", None)
         extra_roots = [skill.directory]
@@ -582,6 +619,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 (workspace_root / directory).mkdir(
                     parents=True, exist_ok=True)
         except OSError as exc:
+            remove_temp(temp_path)
             return ToolResult(
                 content=f"无法准备 Skill Task Workspace: {exc}",
                 is_error=True,
@@ -599,6 +637,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                         (time.monotonic() - started_at) * 1000),
                     error_kind="sandbox_denied",
                 )
+                remove_temp(temp_path)
                 return ToolResult(
                     content=f"Sandbox 拒绝 Skill 脚本: {violation}", is_error=True,
                     data={"sandbox_denied": True},
@@ -616,6 +655,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                         (time.monotonic() - started_at) * 1000),
                     error_kind="sandbox_prepare",
                 )
+                remove_temp(temp_path)
                 return ToolResult(
                     content=f"Sandbox 准备失败: {e}", is_error=True,
                     data={"sandbox_denied": True},
@@ -648,6 +688,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 **process_kwargs,
             )
         except OSError as e:
+            remove_temp(temp_path)
             await self.manager.record_usage_async(
                 decision,
                 action=SkillUsageAction.SCRIPT_RUN,
@@ -680,6 +721,8 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         except BaseException:
             await stop_process_tree(proc, force=True, timeout=5)
             raise
+        finally:
+            remove_temp(temp_path)
         output = truncate_middle(
             raw.decode("utf-8", "replace"), MAX_OUTPUT_CHARS)
         code = proc.returncode if proc.returncode is not None else -1
@@ -727,55 +770,3 @@ def build_skill_tools(manager: SkillManager) -> List[Any]:
         ReadSkillResourceTool(manager),
         RunSkillScriptTool(manager),
     ]
-
-
-def _script_command(path: Path) -> List[str]:
-    suffix = path.suffix.lower()
-    if suffix == ".py":
-        return [sys.executable]
-    if suffix in {".sh", ".bash"}:
-        shell = shutil.which("bash") or shutil.which("sh")
-        if not shell:
-            raise ValueError("找不到 shell 解释器")
-        return [shell]
-    if suffix == ".zsh":
-        zsh = shutil.which("zsh")
-        if not zsh:
-            raise ValueError("找不到 zsh 解释器")
-        return [zsh]
-    if suffix in {".bat", ".cmd"}:
-        platform = current_process_platform()
-        shell = platform.shell if platform.windows else (
-            shutil.which("cmd.exe") or "cmd.exe")
-        return [shell, "/d", "/s", "/c"]
-    if suffix == ".ps1":
-        powershell = shutil.which("pwsh") or shutil.which("powershell")
-        if not powershell:
-            raise ValueError("找不到 PowerShell 解释器")
-        return [powershell, "-NoProfile", "-NonInteractive", "-File"]
-    if suffix in {".js", ".mjs"}:
-        node = shutil.which("node")
-        if not node:
-            raise ValueError("找不到 Node.js 解释器")
-        return [node]
-    if suffix == ".rb":
-        ruby = shutil.which("ruby")
-        if not ruby:
-            raise ValueError("找不到 Ruby 解释器")
-        return [ruby]
-    if suffix == ".pl":
-        perl = shutil.which("perl")
-        if not perl:
-            raise ValueError("找不到 Perl 解释器")
-        return [perl]
-    if os.access(path, os.X_OK):
-        return []
-    raise ValueError(f"无法判断脚本解释器（或文件不可执行）: {path.name}")
-
-
-def _clamp_timeout(value: Any) -> float:
-    try:
-        t = float(value)
-    except (TypeError, ValueError):
-        return DEFAULT_SCRIPT_TIMEOUT
-    return max(1.0, min(t, MAX_SCRIPT_TIMEOUT))
