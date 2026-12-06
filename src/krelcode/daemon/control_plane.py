@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from ..safety.tool_definition_trust import tool_definition_identity
 from .protocol import RPCError
 from .tenants import (
     ROLE_ADMIN,
@@ -13,7 +14,7 @@ from .tenants import (
 )
 
 
-def dispatch_control(
+async def dispatch_control(
     server: Any,
     operation: str,
     params: Dict[str, Any],
@@ -79,10 +80,88 @@ def dispatch_control(
             actor=tenant_id or "instance-admin",
         )
         return {"tenant_id": target, "policy": updated.policy.as_dict()}
+    if operation in {
+        "control.tools.snapshot",
+        "control.tools.trust",
+        "control.tools.revoke",
+    }:
+        target = str(params.get("tenant_id") or tenant_id)
+        if not target:
+            raise ValueError("tenant_id 不能为空")
+        _require_role(role, ROLE_MEMBER, target, tenant_id)
+        runtime, _agents = await server.agent_service._ensure_runtime(target)
+        registry = runtime.tool_registry
+        if registry is None:
+            raise RPCError(
+                "tenant runtime 未暴露 tool registry",
+                code="catalog_unavailable",
+            )
+        trust_store = runtime.tool_definition_trust
+        if operation == "control.tools.snapshot":
+            records = []
+            for name in registry.names():
+                descriptor = registry.descriptor(name)
+                prompt = registry.prompt_spec(name)
+                if descriptor is None or prompt is None:
+                    continue
+                identity = tool_definition_identity(descriptor, prompt)
+                status = _trust_status(trust_store, identity.key)
+                records.append({
+                    "name": name,
+                    "source": descriptor.source.value,
+                    "version": descriptor.version,
+                    "fingerprint": identity.fingerprint,
+                    "read_only": descriptor.read_only,
+                    "tier": (
+                        descriptor.tier.value
+                        if descriptor.tier is not None else "core"
+                    ),
+                    "trust_status": status,
+                    "trusted": status == "trusted",
+                })
+            digest = registry.catalog_digest()
+            return {
+                "tenant_id": target,
+                "catalog_version": str(digest)[:12],
+                "catalog_digest": str(digest),
+                "tools": records,
+                "policy": server.tenants.get(target).policy.as_dict(),
+            }
+        name = str(params.get("name") or "").strip()
+        descriptor = registry.descriptor(name)
+        prompt = registry.prompt_spec(name)
+        if descriptor is None or prompt is None or trust_store is None:
+            raise KeyError(f"未知工具: {name}")
+        identity = tool_definition_identity(descriptor, prompt)
+        if operation == "control.tools.trust":
+            trust_store.approve(
+                identity,
+                approved_by=tenant_id or "instance-admin",
+                metadata={"source": "daemon-control-plane"},
+            )
+            changed = True
+        else:
+            changed = trust_store.revoke(identity)
+        return {
+            "tenant_id": target,
+            "name": name,
+            "changed": bool(changed),
+            "trust_status": _trust_status(trust_store, identity.key),
+        }
     raise RPCError(
         f"未知 daemon control operation: {operation}",
         code="unknown_operation",
     )
+
+
+def _trust_status(store: Any, key: str) -> str:
+    if store is None:
+        return "trusted"
+    for record in store.records():
+        if record.identity.key != key:
+            continue
+        return "revoked" if record.revoked else "trusted"
+    return "new"
 
 
 def _require_instance_admin(tenant_id: str, role: str) -> None:

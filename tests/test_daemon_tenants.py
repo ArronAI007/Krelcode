@@ -168,3 +168,57 @@ def test_tenant_policy_is_injected_into_runtime_request(tmp_path: Path):
     assert request.config["tools"]["profile"] == "team-research"
     assert request.config["tools"]["packs"] == ["web-browser"]
     assert request.config["tools"]["allowlist"] == ["read_*", "web_*"]
+
+
+def test_daemon_tenant_catalog_snapshot_and_trust(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from krelcode.core.events import EventBus
+    from krelcode.daemon.server_runtime import DaemonAgentRuntime
+    from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
+    from krelcode.tools.builtin.read_file import ReadFileTool
+    from krelcode.tools.registry import ToolRegistry
+
+    trust = ToolDefinitionTrustStore(tmp_path / "trust.json")
+    registry = ToolRegistry([ReadFileTool()])
+
+    class Factory:
+        async def __call__(self, request):
+            return DaemonAgentRuntime(
+                task_runtime=SimpleNamespace(),
+                resources=SimpleNamespace(register=lambda _resource: None),
+                bus=EventBus(),
+                agents=SimpleNamespace(
+                    redactor=None,
+                    sidechains=SimpleNamespace(redactor=None),
+                    _handles={},
+                ),
+                loop=SimpleNamespace(),
+                tool_registry=registry,
+                tool_definition_trust=trust,
+            )
+
+    server = DaemonServer(
+        tmp_path, idle_timeout=0, no_sandbox=True,
+        log=lambda _line: None, agent_runtime_factory=Factory())
+    record, _token = server.tenants.create("catalog-tenant")
+
+    async def scenario():
+        snapshot = await server.dispatch(
+            RPCRequest.create("control.tools.snapshot", {}),
+            tenant_id=record.id, role="member",
+        )
+        assert snapshot["catalog_version"]
+        assert snapshot["tools"][0]["name"] == "read_file"
+        assert snapshot["tools"][0]["trust_status"] == "new"
+
+        trusted = await server.dispatch(
+            RPCRequest.create("control.tools.trust", {
+                "name": "read_file",
+            }),
+            tenant_id=record.id, role="member",
+        )
+        assert trusted["changed"] is True
+        assert trusted["trust_status"] == "trusted"
+
+    asyncio.run(scenario())

@@ -950,7 +950,6 @@ async def build_daemon_agent_runtime(
     )
     agent_runtime.workspace_retention_reaper = workspace_retention_reaper
     agent_runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
-
     async def close_environment_runtime() -> None:
         if http_gateway is not None:
             http_gateway.stop()
@@ -959,7 +958,6 @@ async def build_daemon_agent_runtime(
         await workspace_retention_reaper.stop()
         await environment_reaper.stop()
         await environment_pool.close()
-
     resources.register(RuntimeResourceAdapter(
         "environment_pool",
         close_environment_runtime,
@@ -984,4 +982,6 @@ async def build_daemon_agent_runtime(
         environment_pool=environment_pool,
         environment_reaper=environment_reaper,
         loop=loop,
+        tool_registry=loop.services.core.registry,
+        tool_definition_trust=loop.dependencies.tool_definition_trust,
     )

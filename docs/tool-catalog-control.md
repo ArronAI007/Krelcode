@@ -44,6 +44,9 @@ control.tenant.rotate   instance admin only; old token invalid immediately
 control.tenant.audit    instance admin only; content-light control audit
 control.tools.policy.get  viewer/member/admin for own tenant
 control.tools.policy.set  member/admin for own tenant
+control.tools.snapshot   tenant-scoped catalog + trust status
+control.tools.trust      member/admin; approve one definition
+control.tools.revoke     member/admin; revoke one definition
 ```
 
 The daemon instance token remains the instance-admin credential. Tenant tokens are

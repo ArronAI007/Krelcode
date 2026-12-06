@@ -106,6 +106,48 @@ async function loadRuns() {
   }
 }
 
+function splitList(value) {
+  return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+async function loadToolPolicy() {
+  const payload = await fetchJSON("/api/v1/control/tools/policy");
+  $("tool-profile").value = payload.profile || "team";
+  $("tool-packs").value = (payload.packs || []).join(",");
+  $("tool-allowlist").value = (payload.allowlist || []).join(",");
+  $("tool-denylist").value = (payload.denylist || []).join(",");
+}
+
+async function saveToolPolicy() {
+  const status = $("tool-policy-status");
+  try {
+    const payload = await fetchJSON("/api/v1/control/tools/policy", {
+      method: "PUT",
+      body: JSON.stringify({
+        profile: $("tool-profile").value.trim() || "team",
+        packs: splitList($("tool-packs").value),
+        allowlist: splitList($("tool-allowlist").value),
+        denylist: splitList($("tool-denylist").value),
+      }),
+    });
+    status.textContent = `已保存 · ${payload.profile} · 下次 Registry 构建生效`;
+    await loadToolCatalog();
+  } catch (error) {
+    status.textContent = `保存失败: ${error.message}`;
+  }
+}
+
+async function trustTool(name, action) {
+  try {
+    await fetchJSON(`/api/v1/control/tools/${encodeURIComponent(name)}/${action}`, {
+      method: "POST",
+    });
+    await loadToolCatalog();
+  } catch (error) {
+    showError(`${action} ${name} 失败: ${error.message}`);
+  }
+}
+
 async function loadToolCatalog() {
   const root = $("tool-catalog");
   try {
@@ -122,10 +164,15 @@ async function loadToolCatalog() {
     );
     const tools = make("div", "mini-events");
     for (const tool of (payload.tools || []).slice(0, 80)) {
-      tools.append(make(
+      const row = make(
         "div", "",
         `${tool.name} · ${tool.tier} · ${tool.trust_status} · ${tool.source}`,
-      ));
+      );
+      const action = tool.trusted ? "revoke" : "trust";
+      const button = make("button", "icon-button", action);
+      button.addEventListener("click", () => trustTool(tool.name, action));
+      row.append(" ", button);
+      tools.append(row);
     }
     root.append(tools);
   } catch (error) {
@@ -861,6 +908,7 @@ function renderWarnings(warnings) {
 function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
   $("save-profile").addEventListener("click", saveProfile);
+  $("save-tool-policy").addEventListener("click", saveToolPolicy);
   document.querySelectorAll(".tab").forEach((button) => {
     button.addEventListener("click", () => {
       document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
@@ -868,6 +916,7 @@ function bindUI() {
       button.classList.add("active");
       $(`panel-${button.dataset.tab}`).classList.add("active");
       if (button.dataset.tab === "tools") {
+        loadToolPolicy().catch((error) => showError(error.message));
         loadToolCatalog();
       }
     });

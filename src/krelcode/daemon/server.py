@@ -421,7 +421,7 @@ class DaemonServer:
         op = request.operation
         params = request.params
         if op.startswith("control."):
-            return self._dispatch_control(op, params, tenant_id, role)
+            return await self._dispatch_control(op, params, tenant_id, role)
         if op == "ping":
             return {"ok": True, "instance_id": self.instance_id}
         if op == "status":
@@ -439,14 +439,15 @@ class DaemonServer:
                 op, params, tenant_id=tenant_id)
         raise RPCError(f"未知 daemon operation: {op}", code="unknown_operation")
 
-    def _dispatch_control(
+    async def _dispatch_control(
         self,
         operation: str,
         params: Dict[str, Any],
         tenant_id: str,
         role: str,
     ) -> Any:
-        return dispatch_control(self, operation, params, tenant_id, role)
+        return await dispatch_control(
+            self, operation, params, tenant_id, role)
 
     async def _delayed_stop(self) -> None:
         await asyncio.sleep(0.1)

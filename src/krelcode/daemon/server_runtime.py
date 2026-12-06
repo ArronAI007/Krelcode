@@ -47,6 +47,8 @@ class DaemonAgentRuntime:
     environment_pool: Any = None
     environment_reaper: Any = None
     loop: Optional[object] = None
+    tool_registry: Any = None
+    tool_definition_trust: Any = None
 
 
 DaemonAgentRuntimeFactory = Callable[

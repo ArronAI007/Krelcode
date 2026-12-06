@@ -166,6 +166,14 @@
       <section id="panel-tools" class="panel">
         <article class="card">
           <div class="card-title">Tool Catalogue · Team Profile</div>
+          <div id="tool-policy-form" class="kv">
+            <label>profile <input id="tool-profile" type="text" placeholder="team"></label>
+            <label>packs <input id="tool-packs" type="text" placeholder="delegation,web-browser"></label>
+            <label>allowlist <input id="tool-allowlist" type="text" placeholder="read_*,grep"></label>
+            <label>denylist <input id="tool-denylist" type="text" placeholder="write_*"></label>
+            <button id="save-tool-policy" class="primary-button">保存策略</button>
+            <span id="tool-policy-status" class="muted">策略修改在下次 Registry 构建生效</span>
+          </div>
           <div id="tool-catalog" class="kv empty">打开 Tools 加载 catalog</div>
         </article>
       </section>
