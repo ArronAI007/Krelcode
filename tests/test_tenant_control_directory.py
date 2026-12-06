@@ -60,3 +60,15 @@ def test_directory_create_and_rotate_persist_tokens(tmp_path: Path):
     assert rotated["token"] == "token-new"
     assert TenantTokenStore(token_path).get("tenant-c") == "token-new"
     assert json.loads(token_path.read_text())["tokens"]["tenant-c"] == "token-new"
+
+
+def test_directory_audit_uses_admin_control_api(tmp_path: Path):
+    class Admin(FakeAdmin):
+        def control_request_sync(self, operation, params=None, *, timeout=30.0):
+            if operation == "tenant.audit":
+                return {"audit": [{"action": "tenant.create", "tenant_id": "a"}]}
+            return super().control_request_sync(operation, params, timeout=timeout)
+
+    directory = TenantControlDirectory(
+        tmp_path, admin_client=Admin(), token_path=tmp_path / "tokens.json")
+    assert directory.audit()[0]["action"] == "tenant.create"

@@ -133,6 +133,40 @@ async function loadTenantList() {
   }
 }
 
+async function rotateTenant() {
+  if (!state.tenantId) return;
+  try {
+    await fetchJSON(controlPath(`/api/v1/control/tenants/${encodeURIComponent(state.tenantId)}/rotate`), {
+      method: "POST",
+      body: JSON.stringify({tenant_id: state.tenantId}),
+    });
+    $("tenant-status").textContent = "tenant token 已轮换并保存到服务端";
+    await loadTenantList();
+  } catch (error) {
+    $("tenant-status").textContent = `rotate 失败: ${error.message}`;
+  }
+}
+
+async function loadControlAudit() {
+  const root = $("control-audit");
+  try {
+    const payload = await fetchJSON("/api/v1/control/audit?limit=100");
+    root.replaceChildren();
+    root.className = "mini-events";
+    for (const item of payload.audit || []) {
+      root.append(make("div", "",
+        `${item.action} · ${item.tenant_id || "-"} · ${item.actor || "-"}`));
+    }
+    if (!(payload.audit || []).length) {
+      root.textContent = "暂无控制面审计";
+      root.className = "mini-events empty";
+    }
+  } catch (error) {
+    root.textContent = `审计不可用: ${error.message}`;
+    root.className = "mini-events empty";
+  }
+}
+
 async function createTenant() {
   const name = $("new-tenant-name").value.trim();
   if (!name) return;
@@ -954,6 +988,8 @@ function bindUI() {
   $("save-tool-policy").addEventListener("click", saveToolPolicy);
   $("refresh-tenants").addEventListener("click", loadTenantList);
   $("create-tenant").addEventListener("click", createTenant);
+  $("rotate-tenant").addEventListener("click", rotateTenant);
+  $("load-control-audit").addEventListener("click", loadControlAudit);
   $("tenant-select").addEventListener("change", (event) => {
     state.tenantId = event.target.value;
     loadToolPolicy().catch((error) => showError(error.message));

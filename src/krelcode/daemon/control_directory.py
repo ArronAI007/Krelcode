@@ -113,6 +113,14 @@ class TenantControlDirectory:
         self._controls[key] = control
         return control
 
+    def audit(self, *, limit: int = 100) -> tuple[Mapping[str, object], ...]:
+        payload = self.admin.control_request_sync(
+            "tenant.audit", {"limit": max(1, min(int(limit), 1_000))})
+        values = payload.get("audit") if isinstance(payload, Mapping) else ()
+        return tuple(
+            dict(item) for item in values if isinstance(item, Mapping)
+        ) if isinstance(values, list) else ()
+
     def default_tenant(self) -> str:
         rows = self.list_tenants()
         return str(rows[0].get("id") or "") if rows else ""

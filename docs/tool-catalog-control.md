@@ -161,3 +161,23 @@ POST /api/v1/control/tenants/{id}/rotate
 
 Create/rotate responses may include the one-time tenant token for the local
 operator; tenant list responses never include tokens.
+
+## Web roles and control audit
+
+The local Web UI accepts role tokens through the same authenticated token
+mechanism used by the dashboard:
+
+```text
+viewer    read tenant catalog/policy
+operator  + policy edits, trust/revoke
+admin     + tenant create/rotate/list/audit
+```
+
+`LocalRoleAuthenticator` is the default provider; an SSO adapter can implement
+the same `role_for(token)` port. Admin-only Web endpoints are:
+`GET/POST /api/v1/control/tenants`, tenant rotate, and
+`GET /api/v1/control/audit`.
+
+The Tools panel includes tenant selection, tenant creation, token rotation and a
+bounded control-plane audit view. Tenant tokens remain in the server-side
+`TenantTokenStore`; list APIs never expose them.

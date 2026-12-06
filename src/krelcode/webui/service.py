@@ -90,6 +90,8 @@ class WebUIService:
         audit_reader: object | None = None,
         tool_control: object | None = None,
         tenant_control: object | None = None,
+        role_tokens: Mapping[str, str] | None = None,
+        authenticator: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.options = options
@@ -103,6 +105,8 @@ class WebUIService:
         )
         self.tool_control = tool_control
         self.tenant_control = tenant_control
+        self.role_tokens = dict(role_tokens or {})
+        self.authenticator = authenticator
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._url = ""
@@ -132,6 +136,13 @@ class WebUIService:
                     control_kwargs["control"] = self.tool_control
                 if self.tenant_control is not None:
                     control_kwargs["tenant_control"] = self.tenant_control
+                if self.authenticator is not None:
+                    control_kwargs["authenticator"] = self.authenticator
+                elif self.role_tokens:
+                    from .auth import LocalRoleAuthenticator
+
+                    control_kwargs["authenticator"] = LocalRoleAuthenticator(
+                        self.token, self.role_tokens)
                 server = DashboardHTTPServer(
                     (host, port), self.store, self.token,
                     **control_kwargs)

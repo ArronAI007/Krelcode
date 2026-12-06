@@ -14,7 +14,7 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Mapping, Optional, Sequence, cast
 from urllib.parse import parse_qs, urlsplit
 
 from krelcode.observability.experiments import (
@@ -27,6 +27,8 @@ from krelcode.observability.experiments import (
     save_profile,
 )
 from krelcode.observability.models import SCHEMA_VERSION
+
+from .auth import ROLE_ADMIN, ROLE_OPERATOR, ROLE_VIEWER
 
 from .store import DashboardStore, safe_run_id
 
@@ -47,11 +49,17 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         *,
         control: object | None = None,
         tenant_control: object | None = None,
+        authenticator: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
         self.control = control
         self.tenant_control = tenant_control
+        if authenticator is None:
+            from .auth import LocalRoleAuthenticator
+
+            authenticator = LocalRoleAuthenticator(token)
+        self.authenticator = authenticator
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -231,6 +239,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._stream_events(parts[3], after)
                 return
             if path == "/api/v1/control/tenants":
+                if not self._require_role(query, ROLE_ADMIN):
+                    return
                 directory = self.dashboard.tenant_control
                 if directory is None:
                     self._send_json({"tenants": []})
@@ -238,7 +248,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 list_tenants = getattr(directory, "list_tenants")
                 self._send_json({"tenants": list(list_tenants())})
                 return
+            if path == "/api/v1/control/audit":
+                if not self._require_role(query, ROLE_ADMIN):
+                    return
+                directory = self.dashboard.tenant_control
+                if directory is None:
+                    self._send_json({"audit": []})
+                    return
+                audit = getattr(directory, "audit")
+                self._send_json({"audit": list(audit(
+                    limit=_query_int(query, "limit", 100, 1, 1_000)))})
+                return
             if path == "/api/v1/control/tools":
+                if not self._require_role(query, ROLE_VIEWER):
+                    return
                 control = self._control_for(query)
                 if control is None:
                     self._send_json(
@@ -248,6 +271,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(getattr(control, "snapshot_dict")())
                 return
             if path == "/api/v1/control/tools/policy":
+                if not self._require_role(query, ROLE_VIEWER):
+                    return
                 control = self._control_for(query)
                 if control is None:
                     self._send_json(
@@ -342,6 +367,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 {"error": "body must be an object"}, HTTPStatus.BAD_REQUEST)
             return
         if parsed.path == "/api/v1/control/tools/policy":
+            if not self._require_role(query, ROLE_OPERATOR):
+                return
             control = self._control_for(query)
             if control is None:
                 self._send_json(
@@ -429,6 +456,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             len(parts) == 4
             and parts[:4] == ["api", "v1", "control", "tenants"]
         ):
+            if not self._require_role(query, ROLE_ADMIN):
+                return
             directory = self.dashboard.tenant_control
             if directory is None:
                 self._send_json(
@@ -455,6 +484,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             and parts[:4] == ["api", "v1", "control", "tenants"]
             and parts[5] == "rotate"
         ):
+            if not self._require_role(query, ROLE_ADMIN):
+                return
             directory = self.dashboard.tenant_control
             if directory is None:
                 self._send_json(
@@ -475,6 +506,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             and parts[:4] == ["api", "v1", "control", "tools"]
             and parts[5] in {"trust", "revoke"}
         ):
+            if not self._require_role(query, ROLE_OPERATOR):
+                return
             control = self._control_for(query)
             if control is None:
                 self._send_json(
@@ -554,30 +587,52 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
 
-    def _authorized(self, query: Mapping[str, Sequence[str]]) -> bool:
-        token = self.dashboard.token
+    def _supplied_token(self, query: Mapping[str, Sequence[str]]) -> str:
         authorization = self.headers.get("Authorization", "")
         if authorization.startswith("Bearer "):
             supplied = authorization.removeprefix("Bearer ").strip()
-            if hmac.compare_digest(supplied, token):
-                return True
+            if supplied:
+                return supplied
         cookie = SimpleCookie()
         try:
             cookie.load(self.headers.get("Cookie", ""))
         except Exception:
             cookie = SimpleCookie()
         morsel = cookie.get(COOKIE_NAME)
-        if morsel is not None and hmac.compare_digest(morsel.value, token):
-            return True
+        if morsel is not None and morsel.value:
+            return morsel.value
         values = query.get("token") or ()
-        return bool(values and hmac.compare_digest(str(values[0]), token))
+        return str(values[0]) if values else ""
+
+    def _role(self, query: Mapping[str, Sequence[str]]) -> Optional[str]:
+        authenticator = getattr(self.dashboard, "authenticator", None)
+        supplied = self._supplied_token(query)
+        if authenticator is None:
+            return (
+                ROLE_ADMIN
+                if hmac.compare_digest(supplied, self.dashboard.token)
+                else None
+            )
+        role_for = getattr(authenticator, "role_for")
+        return cast(Optional[str], role_for(supplied))
+
+    def _authorized(self, query: Mapping[str, Sequence[str]]) -> bool:
+        return self._role(query) is not None
+
+    def _require_role(
+        self,
+        query: Mapping[str, Sequence[str]],
+        minimum: str,
+    ) -> bool:
+        from .auth import role_at_least
+
+        if role_at_least(self._role(query), minimum):
+            return True
+        self._send_json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
+        return False
 
     def _query_token_valid(self, query: Mapping[str, Sequence[str]]) -> bool:
-        values = query.get("token") or ()
-        return bool(
-            values
-            and hmac.compare_digest(str(values[0]), self.dashboard.token)
-        )
+        return self._role(query) is not None
 
     def _same_origin(self) -> bool:
         origin = self.headers.get("Origin")
