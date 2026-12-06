@@ -15,6 +15,7 @@ import select
 import shutil
 import sys
 import threading
+import time
 import unicodedata
 from dataclasses import dataclass
 from enum import Enum
@@ -52,6 +53,7 @@ from .tui.mouse import (
     MouseEvent,
     parse_cursor_position,
     parse_sgr_mouse,
+    parse_x10_mouse,
 )
 from .prompt_writer import (
     IDLE_PROMPT,
@@ -90,6 +92,18 @@ class TerminalSubmission:
     queue_next: bool = False
     images: tuple[ImageRef, ...] = ()
 
+
+
+def _mouse_debug(message: str) -> None:
+    """Opt-in mouse diagnostics; never affects the editor state machine."""
+    path = os.environ.get("KRELCODE_UI_DEBUG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{time.time():.3f} mouse {message}\n")
+    except OSError:
+        return
 
 
 class TerminalLineEditor:
@@ -198,7 +212,10 @@ class TerminalLineEditor:
                 if pager is not None and pager.active:
                     if data == b"\x1b":
                         sequence = self._read_escape_sequence(fd)
-                        if parse_sgr_mouse(sequence) is not None:
+                        if (
+                            parse_sgr_mouse(sequence) is not None
+                            or parse_x10_mouse(sequence) is not None
+                        ):
                             self._refresh(prompt_text(), buffer, search=search)
                             continue
                         key = {
@@ -229,6 +246,11 @@ class TerminalLineEditor:
                     continue
                 if data == b"\x1b":
                     sequence = self._read_escape_sequence(fd)
+                    if sequence.startswith((b"[<", b"[M")):
+                        _mouse_debug(
+                            f"escape={sequence.hex()} "
+                            f"reporting={self._mouse_reporting} "
+                            f"panels={self._panels is not None}")
                     if sequence == b"[200~":
                         pasted = self._read_bracketed_paste(fd)
                         if search is not None:
@@ -246,10 +268,12 @@ class TerminalLineEditor:
                             self._refresh(prompt_text(), buffer, search=search)
                             continue
                         mouse_event = (
-                            parse_sgr_mouse(sequence)
+                            (parse_sgr_mouse(sequence)
+                             or parse_x10_mouse(sequence))
                             if self._mouse_reporting else None
                         )
                         if mouse_event is not None:
+                            _mouse_debug(f"event={mouse_event}")
                             terminal_size = shutil.get_terminal_size((80, 24))
                             self._panels.set_prompt_origin(
                                 terminal_size.lines,
@@ -455,6 +479,8 @@ class TerminalLineEditor:
             if parse_cursor_position(raw) is not None:
                 break
             if raw.startswith(b"[<") and raw[-1:] in (b"M", b"m"):
+                break
+            if raw.startswith(b"[M") and len(raw) >= 5:
                 break
         return bytes(sequence)
 

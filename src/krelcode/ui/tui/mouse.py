@@ -68,6 +68,48 @@ def parse_sgr_mouse(sequence: bytes | str) -> Optional[MouseEvent]:
     )
 
 
+def parse_x10_mouse(sequence: bytes | str) -> Optional[MouseEvent]:
+    """Decode the legacy ``ESC[M Cb Cx Cy`` mouse report.
+
+    Apple Terminal supports button tracking but does not honor SGR (1006) in
+    every macOS release; it falls back to the three-byte X10 encoding.  Without
+    this decoder a drag looks like ordinary keyboard escape input and fullscreen
+    selection silently does nothing.
+    """
+    if isinstance(sequence, bytes):
+        # X10 payload bytes are not UTF-8; latin-1 preserves them one-to-one.
+        text = sequence.decode("latin-1")
+    else:
+        text = sequence
+    if text.startswith("\x1b"):
+        text = text[1:]
+    if len(text) != 5 or not text.startswith("[M"):
+        return None
+    raw_button = ord(text[2]) - 32
+    x = ord(text[3]) - 32
+    y = ord(text[4]) - 32
+    if x <= 0 or y <= 0 or raw_button < 0:
+        return None
+    modifiers: set[str] = set()
+    if raw_button & 4:
+        modifiers.add("shift")
+    if raw_button & 8:
+        modifiers.add("alt")
+    if raw_button & 16:
+        modifiers.add("ctrl")
+    # X10 has no SGR "m" release marker: button 3 means release.  Keep the
+    # motion bit so a drag remains a drag, but clear the button bits.
+    pressed = (raw_button & 3) != 3
+    button = raw_button if pressed else raw_button & ~3
+    return MouseEvent(
+        button=button,
+        x=x,
+        y=y,
+        pressed=pressed,
+        modifiers=frozenset(modifiers),
+    )
+
+
 def parse_cursor_position(sequence: bytes | str) -> Optional[tuple[int, int]]:
     """Decode a CPR/DSR response ``ESC[row;columnR`` as 1-based values."""
     if isinstance(sequence, bytes):

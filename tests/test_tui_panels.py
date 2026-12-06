@@ -6,7 +6,11 @@ from krelcode.session.state import SessionViewState
 from krelcode.ui.tui.controller import PanelController
 from krelcode.ui.tui.layout import display_width, render_panel_dock
 from krelcode.ui.tui.model import Panel, PanelItem
-from krelcode.ui.tui.mouse import parse_cursor_position, parse_sgr_mouse
+from krelcode.ui.tui.mouse import (
+    parse_cursor_position,
+    parse_sgr_mouse,
+    parse_x10_mouse,
+)
 from krelcode.ui.tui.panels import build_panels
 
 
@@ -120,6 +124,20 @@ def test_sgr_mouse_and_cursor_position_parser_rejects_bad_values():
     assert (event.button, event.x, event.y, event.pressed) == (0, 12, 7, True)
     assert event.is_left_click
     assert not parse_sgr_mouse(b"\x1b[<0;0;7M")
+
+
+def test_parse_x10_mouse_press_drag_and_release():
+    press = parse_x10_mouse(b"\x1b[M\x20\x21\x22")
+    assert press is not None
+    assert (press.button, press.x, press.y, press.pressed) == (0, 1, 2, True)
+    drag = parse_x10_mouse(b"\x1b[M\x40\x24\x22")
+    assert drag is not None
+    assert (drag.button, drag.x, drag.y, drag.pressed) == (32, 4, 2, True)
+    release = parse_x10_mouse(b"\x1b[M\x23\x24\x22")
+    assert release is not None
+    assert (release.button, release.x, release.y, release.pressed) == (
+        0, 4, 2, False)
+    assert parse_x10_mouse(b"\x1b[M\x20\x21") is None
     assert parse_cursor_position("\x1b[24;81R") == (24, 81)
     assert parse_cursor_position("\x1b[0;1R") is None
 

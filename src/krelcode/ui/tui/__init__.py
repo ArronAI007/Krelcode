@@ -14,5 +14,6 @@ __all__ = [
     "PanelLayout",
     "parse_cursor_position",
     "parse_sgr_mouse",
+    "parse_x10_mouse",
     "render_panel_dock",
 ]

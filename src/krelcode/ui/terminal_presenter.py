@@ -56,6 +56,19 @@ from .tui.mouse import MouseEvent
 from .tui.panels import build_panels
 
 
+def _ui_debug(message: str) -> None:
+    """Optional diagnostics: ``KRELCODE_UI_DEBUG=/tmp/krelcode-ui.log``."""
+    path = os.environ.get("KRELCODE_UI_DEBUG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{time.time():.3f} {message}\n")
+    except OSError:
+        # Diagnostics must never affect an interactive session.
+        return
+
+
 def _compact_token_count(value: object) -> str:
     if not isinstance(value, (int, float, str)):
         return "?"
@@ -96,11 +109,15 @@ class TerminalPresenter:
         self.tui_mouse = tui_mouse
         self.workspace_root = loop.tool_context.workspace_root
         self.use_color = auto_color()
-        self.ui_mode = str(ui_mode or "fullscreen").lower()
+        requested_mode = str(ui_mode or "fullscreen").lower()
+        self.ui_mode = requested_mode
         if self.ui_mode not in {"native", "fullscreen"}:
             raise ValueError(f"未知 UI 模式: {ui_mode}")
         if self.ui_mode == "fullscreen" and not sys.stdout.isatty():
             self.ui_mode = "native"
+        _ui_debug(
+            f"presenter requested={requested_mode} resolved={self.ui_mode} "
+            f"stdin_tty={sys.stdin.isatty()} stdout_tty={sys.stdout.isatty()}")
         self.alt_screen: Optional[AltScreenSurface] = (
             AltScreenSurface(color=self.use_color)
             if self.ui_mode == "fullscreen" else None
@@ -287,10 +304,14 @@ class TerminalPresenter:
         return False
 
     def start_alt_screen(self) -> None:
+        _ui_debug(
+            f"start_alt_screen resolved={self.ui_mode} "
+            f"alt={self.alt_screen is not None}")
         if self.alt_screen is None:
             return
         self.alt_screen.set_click_handler(self._handle_alt_click)
         self.alt_screen.start()
+        _ui_debug(f"alt_active={self.alt_screen.active}")
 
     def stop_alt_screen(self) -> None:
         if self.alt_screen is not None:
