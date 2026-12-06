@@ -73,7 +73,7 @@ class DaemonClient:
         self.no_sandbox = bool(no_sandbox)
         self.auto_approve = bool(auto_approve)
         self.permission_mode = permission_mode
-        # Tenant clients pass their one-time token here; None keeps the
+        # Clients pass their one-time token here; None keeps the
         # historical instance-token behavior.
         self.auth_token = str(auth_token or "") or None
 

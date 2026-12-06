@@ -485,15 +485,15 @@ class DaemonServer:
     async def _dispatch_job(
         self, operation: str, params: Dict[str, Any],
     ) -> Any:
-        manager, store, tenant_workspace = self.jobs, self.job_store, self.workspace_root
+        manager, store, workspace_root = self.jobs, self.job_store, self.workspace_root
         if operation == "start":
             command = str(params.get("command") or "").strip()
             if not command:
                 raise ValueError("command 不能为空")
-            cwd_text = str(params.get("cwd") or tenant_workspace)
+            cwd_text = str(params.get("cwd") or workspace_root)
             cwd = Path(cwd_text)
             if not cwd.is_absolute():
-                cwd = tenant_workspace / cwd
+                cwd = workspace_root / cwd
             sandbox = self._build_sandbox()
             permission_profile = str(
                 params.get("sandbox_permission") or "").strip() or None

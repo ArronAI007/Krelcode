@@ -33,9 +33,6 @@ from .store import DashboardStore, safe_run_id
 COOKIE_NAME = "krelcode_observe"
 MAX_BODY_BYTES = 1024 * 1024
 STATIC_ROOT = Path(__file__).with_name("static")
-ROLE_ADMIN = "admin"
-ROLE_OPERATOR = "operator"
-ROLE_VIEWER = "viewer"
 
 
 class DashboardHTTPServer(ThreadingHTTPServer):
@@ -53,7 +50,6 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         self.store = store
         self.token = token
         self.control = control
-        self.tenant_control = None
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -79,24 +75,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def dashboard(self) -> DashboardHTTPServer:
         return cast(DashboardHTTPServer, self.server)
 
-    def _tenant_id(self, query: Mapping[str, list[str]]) -> str:
-        requested = _query_string(query, "tenant_id")
-        if requested:
-            return requested
-        if self.dashboard.tenant_control is not None:
-            default = getattr(self.dashboard.tenant_control, "default_tenant")
-            if callable(default):
-                return str(default() or "")
-        return ""
-
     def _control_for(self, query: Mapping[str, list[str]]) -> object | None:
-        tenant_id = self._tenant_id(query)
-        directory = self.dashboard.tenant_control
-        if directory is not None:
-            resolve = getattr(directory, "control")
-            if callable(resolve):
-                return cast(object | None, resolve(tenant_id))
-            return None
+        del query
         return self.dashboard.control
 
     def do_GET(self) -> None:
@@ -232,56 +212,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 after = _query_int(query, "after", 0, 0, 2_000_000_000)
                 self._stream_events(parts[3], after)
                 return
-            if path == "/api/v1/control/tenants":
-                if not self._require_role(query, ROLE_ADMIN):
-                    return
-                directory = self.dashboard.tenant_control
-                if directory is None:
-                    self._send_json({"tenants": []})
-                    return
-                list_tenants = getattr(directory, "list_tenants")
-                self._send_json({"tenants": list(list_tenants())})
-                return
-            if path == "/api/v1/control/audit":
-                if not self._require_role(query, ROLE_ADMIN):
-                    return
-                directory = self.dashboard.tenant_control
-                if directory is None:
-                    self._send_json({"audit": []})
-                    return
-                audit = getattr(directory, "audit")
-                self._send_json({"audit": list(audit(
-                    limit=_query_int(query, "limit", 100, 1, 1_000)))})
-                return
-            if path == "/api/v1/control/audit/export":
-                if not self._require_role(query, ROLE_ADMIN):
-                    return
-                directory = self.dashboard.tenant_control
-                if directory is None:
-                    self._send_json(
-                        {"error": "tenant_control_unavailable"},
-                        HTTPStatus.NOT_FOUND)
-                    return
-                audit = list(getattr(directory, "audit")(limit=10_000))
-                body = "".join(
-                    json.dumps(item, ensure_ascii=False,
-                               separators=(",", ":")) + "\n"
-                    for item in audit
-                ).encode("utf-8")
-                self.send_response(HTTPStatus.OK)
-                self.send_header(
-                    "Content-Type", "application/x-ndjson; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header(
-                    "Content-Disposition",
-                    'attachment; filename="krelcode-control-audit.jsonl"',
-                )
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
-                return
             if path == "/api/v1/control/tools":
-                if not self._require_role(query, ROLE_VIEWER):
+                if not self._authorized(query):
                     return
                 control = self._control_for(query)
                 if control is None:
@@ -292,7 +224,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(getattr(control, "snapshot_dict")())
                 return
             if path == "/api/v1/control/tools/policy":
-                if not self._require_role(query, ROLE_VIEWER):
+                if not self._authorized(query):
                     return
                 control = self._control_for(query)
                 if control is None:
@@ -388,7 +320,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 {"error": "body must be an object"}, HTTPStatus.BAD_REQUEST)
             return
         if parsed.path == "/api/v1/control/tools/policy":
-            if not self._require_role(query, ROLE_OPERATOR):
+            if not self._authorized(query):
                 return
             control = self._control_for(query)
             if control is None:
@@ -474,85 +406,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         parts = [part for part in parsed.path.split("/") if part]
         if (
-            len(parts) == 4
-            and parts[:4] == ["api", "v1", "control", "tenants"]
-        ):
-            if not self._require_role(query, ROLE_ADMIN):
-                return
-            directory = self.dashboard.tenant_control
-            if directory is None:
-                self._send_json(
-                    {"error": "tenant_control_unavailable"},
-                    HTTPStatus.NOT_FOUND)
-                return
-            try:
-                raw = self._read_json_body()
-            except (TypeError, ValueError) as exc:
-                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                return
-            try:
-                created = getattr(directory, "create")(
-                    str(raw.get("name") or ""),
-                    role=str(raw.get("role") or "member"),
-                )
-            except (TypeError, ValueError) as exc:
-                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                return
-            self._send_json(created)
-            return
-        if (
-            len(parts) == 6
-            and parts[:4] == ["api", "v1", "control", "roles"]
-            and parts[5] == "rotate"
-        ):
-            if not self._require_role(query, ROLE_ADMIN):
-                return
-            authenticator = getattr(self.dashboard, "authenticator", None)
-            rotate = getattr(authenticator, "rotate", None)
-            if not callable(rotate):
-                self._send_json(
-                    {"error": "role_rotation_unavailable"},
-                    HTTPStatus.NOT_FOUND)
-                return
-            try:
-                token = rotate(parts[4])
-            except (TypeError, ValueError) as exc:
-                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                return
-            self._send_json({
-                "role": parts[4],
-                "token": token,
-                "token_shown_once": True,
-            })
-            return
-        if (
-            len(parts) == 6
-            and parts[:4] == ["api", "v1", "control", "tenants"]
-            and parts[5] == "rotate"
-        ):
-            if not self._require_role(query, ROLE_ADMIN):
-                return
-            directory = self.dashboard.tenant_control
-            if directory is None:
-                self._send_json(
-                    {"error": "tenant_control_unavailable"},
-                    HTTPStatus.NOT_FOUND)
-                return
-            raw = self._read_json_body()
-            try:
-                rotated = getattr(directory, "rotate")(
-                    str(raw.get("tenant_id") or parts[4]))
-            except (TypeError, ValueError) as exc:
-                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                return
-            self._send_json(rotated)
-            return
-        if (
             len(parts) == 6
             and parts[:4] == ["api", "v1", "control", "tools"]
             and parts[5] in {"trust", "revoke"}
         ):
-            if not self._require_role(query, ROLE_OPERATOR):
+            if not self._authorized(query):
                 return
             control = self._control_for(query)
             if control is None:
@@ -650,30 +508,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         values = query.get("token") or ()
         return str(values[0]) if values else ""
 
-    def _role(self, query: Mapping[str, Sequence[str]]) -> Optional[str]:
-        supplied = self._supplied_token(query)
-        return (
-            ROLE_ADMIN
-            if hmac.compare_digest(supplied, self.dashboard.token)
-            else None
-        )
-
     def _authorized(self, query: Mapping[str, Sequence[str]]) -> bool:
-        return self._role(query) is not None
-
-    def _require_role(
-        self,
-        query: Mapping[str, Sequence[str]],
-        minimum: str,
-    ) -> bool:
-        del minimum
-        if self._authorized(query):
-            return True
-        self._send_json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
-        return False
+        supplied = self._supplied_token(query)
+        return hmac.compare_digest(supplied, self.dashboard.token)
 
     def _query_token_valid(self, query: Mapping[str, Sequence[str]]) -> bool:
-        return self._role(query) is not None
+        return self._authorized(query)
 
     def _same_origin(self) -> bool:
         origin = self.headers.get("Origin")

@@ -1,4 +1,4 @@
-"""Compose the local Web UI and its team tool-catalog control plane."""
+"""Compose the local Web UI and its tool-catalog control plane."""
 
 from __future__ import annotations
 
