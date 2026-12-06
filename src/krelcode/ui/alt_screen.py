@@ -41,7 +41,6 @@ def strip_ansi(text: str) -> str:
 def visible_width(text: str) -> int:
     return _display_width(text)
 
-
 _HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯•·✻]?[ \t]?)")
 def hanging_indent(text: str) -> int:
     """以标记/缩进开头的内容，续行对齐到正文列（最多 4 列）。"""
@@ -77,7 +76,6 @@ def wrap_line(text: str, width: int) -> list[str]:
         used += char_width
     rows.append("".join(current))
     return rows
-
 def fit_line(text: str, width: int) -> str:
     """Fit an ANSI line to a terminal width without splitting escape codes."""
     if width <= 0:
@@ -94,7 +92,6 @@ def fit_line(text: str, width: int) -> str:
     if end == len(plain):
         return text + " " * max(0, width - current)
     return _truncate_ansi(text, width)
-
 def _slice_display(text: str, start: int, end: int) -> str:
     """Slice plain text by terminal display columns, not Python indices."""
     if end <= start:
@@ -110,7 +107,6 @@ def _slice_display(text: str, start: int, end: int) -> str:
         if position >= end:
             break
     return "".join(out)
-
 
 def _truncate_ansi(text: str, width: int) -> str:
     out: list[str] = []
@@ -135,19 +131,16 @@ def _truncate_ansi(text: str, width: int) -> str:
     rendered = "".join(out)
     return rendered + " " * max(0, width - visible_width(rendered))
 
-
 @dataclass
 class SelectionPoint:
     row: int
     column: int
-
 
 @dataclass
 class ThinkingBlock:
     row: int
     content: str
     expanded: bool = False
-
 
 class _TranscriptWriter(io.TextIOBase):
     def __init__(self, surface: "AltScreenSurface") -> None:
@@ -165,7 +158,6 @@ class _TranscriptWriter(io.TextIOBase):
 
     def flush(self) -> None:
         return None
-
 
 class AltScreenSurface:
     """Fullscreen viewport with application-owned scrolling and selection."""
@@ -569,6 +561,16 @@ class AltScreenSurface:
                     if value == target:
                         self._clickables.pop(row, None)
 
+    def copy_selection(self) -> bool:
+        if (
+            self._selection_anchor is None
+            or self._selection_focus is None
+            or self._selection_anchor == self._selection_focus
+        ):
+            return False
+        self._copy_selection()
+        return True
+
     def _copy_selection(self) -> None:
         if (
             self._selection_anchor is None
@@ -710,7 +712,6 @@ class AltScreenSurface:
         result.extend(self.suggestions[:max(0, max_bottom - len(result))])
         return result[-max_bottom:]
 
-
 class AltScreenPrompt(PromptWriter):
     """PromptWriter-compatible facade backed by :class:`AltScreenSurface`."""
 
@@ -795,6 +796,5 @@ class AltScreenPrompt(PromptWriter):
 
     def finish(self) -> None:
         self.hide()
-
 
 __all__ = ["AltScreenPrompt", "AltScreenSurface", "strip_ansi", "visible_width"]

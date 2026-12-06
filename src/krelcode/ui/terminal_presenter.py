@@ -239,6 +239,10 @@ class TerminalPresenter:
                 self.alt_screen.handle_viewport_key
                 if self.alt_screen is not None else None
             ),
+            on_copy=(
+                self.alt_screen.copy_selection
+                if self.alt_screen is not None else None
+            ),
         )
 
     def _register_tool_click_anchor(self, index: int) -> None:

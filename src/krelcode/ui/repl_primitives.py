@@ -115,7 +115,8 @@ class TerminalLineEditor:
                  on_diff_pager_change: Optional[Callable[[], None]] = None,
                  mouse_reporting: bool = False,
                  on_mouse_click: Optional[Callable[[MouseEvent], bool]] = None,
-                 on_viewport_key: Optional[Callable[[str], bool]] = None) -> None:
+                 on_viewport_key: Optional[Callable[[str], bool]] = None,
+                 on_copy: Optional[Callable[[], bool]] = None) -> None:
         self._prompt = prompt
         self._suggest = suggest
         self._color = color
@@ -124,6 +125,7 @@ class TerminalLineEditor:
         self._mouse_reporting = mouse_reporting
         self._on_mouse_click = on_mouse_click
         self._on_viewport_key = on_viewport_key
+        self._on_copy = on_copy
         self._diff_pager: Optional[DiffPager] = None
         self._on_diff_pager_change = on_diff_pager_change
         self._pending_input = bytearray()
@@ -354,6 +356,9 @@ class TerminalLineEditor:
                         raise EOFError
                     buffer.delete()
                 elif char == "\x03":             # Ctrl-C（通常由 ISIG 先行处理）
+                    if self._on_copy is not None and self._on_copy():
+                        self._refresh(prompt_text(), buffer, search=search)
+                        continue
                     return ReplControl.INTERRUPT
                 elif char == "\x01":             # Ctrl-A
                     buffer.move_home()
