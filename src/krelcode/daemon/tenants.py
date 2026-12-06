@@ -70,6 +70,7 @@ class TenantRecord:
     role: str
     enabled: bool
     created_at: float
+    workspace_root: str = ""
     policy: TenantToolPolicy = field(default_factory=TenantToolPolicy)
 
     def as_dict(self) -> dict[str, object]:
@@ -79,6 +80,7 @@ class TenantRecord:
             "role": self.role,
             "enabled": self.enabled,
             "created_at": self.created_at,
+            "workspace_root": self.workspace_root,
             "policy": self.policy.as_dict(),
         }
 
@@ -91,6 +93,7 @@ class TenantRecord:
             role=str(raw.get("role") or ROLE_MEMBER),
             enabled=bool(raw.get("enabled", True)),
             created_at=_as_float(raw.get("created_at")),
+            workspace_root=str(raw.get("workspace_root") or ""),
             policy=TenantToolPolicy.from_mapping(raw.get("policy")),
         )
 
@@ -98,8 +101,12 @@ class TenantRecord:
 class TenantStore:
     """Thread-safe, atomic registry of tenants and their tool policies."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, workspace_root: Path | None = None) -> None:
         self.path = Path(path)
+        self.workspaces_root = (
+            Path(workspace_root) if workspace_root is not None
+            else self.path.parent / "tenant-workspaces"
+        )
         self._lock = threading.RLock()
         self._records: dict[str, TenantRecord] = {}
         self._audit: list[dict[str, object]] = []
@@ -165,13 +172,17 @@ class TenantStore:
         if selected_role not in ROLES:
             raise ValueError(f"未知 tenant role: {selected_role}")
         token = secrets.token_urlsafe(32)
+        tenant_id = f"tenant-{secrets.token_hex(8)}"
+        workspace = self.workspaces_root / tenant_id / "workspace"
+        workspace.mkdir(parents=True, exist_ok=True)
         record = TenantRecord(
-            id=f"tenant-{secrets.token_hex(8)}",
+            id=tenant_id,
             name=label,
             token_hash=_token_hash(token),
             role=selected_role,
             enabled=True,
             created_at=time.time(),
+            workspace_root=str(workspace),
             policy=policy or TenantToolPolicy(),
         )
         with self._lock:
@@ -213,6 +224,7 @@ class TenantStore:
                 role=record.role,
                 enabled=record.enabled,
                 created_at=record.created_at,
+                workspace_root=record.workspace_root,
                 policy=record.policy,
             )
             self._records[record.id] = updated
@@ -238,6 +250,7 @@ class TenantStore:
                 role=record.role,
                 enabled=record.enabled,
                 created_at=record.created_at,
+                workspace_root=record.workspace_root,
                 policy=policy,
             )
             self._records[record.id] = updated
@@ -260,6 +273,7 @@ class TenantStore:
                 role=record.role,
                 enabled=False,
                 created_at=record.created_at,
+                workspace_root=record.workspace_root,
                 policy=record.policy,
             )
             self._records[record.id] = updated

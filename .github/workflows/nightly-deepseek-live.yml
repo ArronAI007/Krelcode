@@ -76,6 +76,9 @@ jobs:
             tests/test_nightly_deepseek_regression.py
           python -m krelcode.benchmarks.coding_eval \
             --baseline benchmarks/baselines/coding_eval.json
+          python -m krelcode.benchmarks.tool_selection_eval \
+            --report .nightly/tool_profiles_scripted.json \
+            --json
 
       - name: Run live coding evaluation (opt-in)
         if: ${{ inputs.coding_eval_live == 'true' }}
@@ -85,6 +88,11 @@ jobs:
             --mode live \
             --config benchmarks/deepseek-live.toml \
             --report .nightly/coding_eval_live.json \
+            --json
+          python -m krelcode.benchmarks.tool_selection_eval \
+            --mode live \
+            --config benchmarks/deepseek-live.toml \
+            --report .nightly/tool_profiles_live.json \
             --json
 
       - name: Run DeepSeek live regression

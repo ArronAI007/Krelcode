@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Sequence, cast
 
 from ..agent.turn.tool.tool_pool import TurnToolPool
@@ -218,6 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--base-url", default=None)
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--report", default=None)
+    parser.add_argument("--require-profile", action="append", default=[])
     args = parser.parse_args(list(argv) if argv is not None else None)
     provider_factory: ProviderFactory | None = None
     if args.mode == "live":
@@ -243,6 +246,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "mode": args.mode,
         "profiles": [report.as_dict() for report in reports],
     }
+    if args.report:
+        Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.report).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
@@ -254,7 +263,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"selection_errors={report.tool_selection_errors} "
                 f"tool_errors={report.tool_errors}"
             )
-    return 0
+    required = set(args.require_profile or ("team", "full"))
+    failed = [
+        report.profile for report in reports
+        if report.profile in required
+        and (
+            report.passed < report.total
+            or report.tool_selection_errors
+            or report.tool_errors
+        )
+    ]
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

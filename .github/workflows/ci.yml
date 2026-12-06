@@ -301,3 +301,9 @@ jobs:
         run: |
           python -m krelcode.benchmarks.coding_eval \
             --baseline benchmarks/baselines/coding_eval.json
+
+      - name: Run tool-profile selection gate
+        run: |
+          python -m krelcode.benchmarks.tool_selection_eval \
+            --report .nightly/tool_profiles.json \
+            --json

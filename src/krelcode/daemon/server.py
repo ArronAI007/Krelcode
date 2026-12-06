@@ -117,6 +117,7 @@ class DaemonServer:
             runtime_factory=self.agent_runtime_factory,
             agent_store=self.agent_store,
             tenant_policy_provider=self._tenant_policy,
+            tenant_workspace_provider=self._tenant_workspace,
             job_manager=self.jobs,
             redactor=self.redactor,
             instance_id=self.instance_id,
@@ -458,6 +459,12 @@ class DaemonServer:
     def _tenant_policy(self, tenant_id: str) -> object | None:
         record = self.tenants.get(tenant_id)
         return record.policy if record is not None else None
+
+    def _tenant_workspace(self, tenant_id: str) -> Path:
+        record = self.tenants.get(tenant_id)
+        if record is None or not record.workspace_root:
+            return self.workspace_root
+        return Path(record.workspace_root)
 
     async def _ensure_agent_runtime(
         self, tenant_id: str = "",

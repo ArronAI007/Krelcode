@@ -168,6 +168,9 @@ def test_tenant_policy_is_injected_into_runtime_request(tmp_path: Path):
     assert request.config["tools"]["profile"] == "team-research"
     assert request.config["tools"]["packs"] == ["web-browser"]
     assert request.config["tools"]["allowlist"] == ["read_*", "web_*"]
+    assert Path(request.workspace_root).is_dir()
+    assert Path(request.workspace_root) != tmp_path
+    assert record.id in str(request.workspace_root)
 
 
 def test_daemon_tenant_catalog_snapshot_and_trust(tmp_path: Path):

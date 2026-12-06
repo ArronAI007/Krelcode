@@ -47,7 +47,6 @@ class _AsyncCloseResource(RuntimeResourcePort):
     @property
     def resource_name(self) -> str:
         return self._name
-
     async def close(self) -> None:
         if self._closed:
             return
@@ -56,7 +55,6 @@ class _AsyncCloseResource(RuntimeResourcePort):
 
 class DaemonAgentService:
     """Owns lazy runtime creation, event persistence and agent RPC dispatch."""
-
     def __init__(
         self,
         *,
@@ -75,6 +73,7 @@ class DaemonAgentService:
         instance_id: str,
         log: Callable[[str], None],
         tenant_policy_provider: Optional[Callable[[str], Any]] = None,
+        tenant_workspace_provider: Optional[Callable[[str], Path]] = None,
     ) -> None:
         self.workspace_root = workspace_root
         self.config_path = config_path
@@ -91,6 +90,7 @@ class DaemonAgentService:
         self.instance_id = instance_id
         self.log = log
         self.tenant_policy_provider = tenant_policy_provider
+        self.tenant_workspace_provider = tenant_workspace_provider
         self._runtimes: Dict[str, DaemonAgentRuntime] = {}
         self._agents_by_tenant: Dict[str, Any] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
@@ -99,13 +99,10 @@ class DaemonAgentService:
     @property
     def runtime_loaded(self) -> bool:
         return bool(self._agents_by_tenant)
-
     def _lock_for(self, tenant_id: str) -> asyncio.Lock:
         return self._locks.setdefault(tenant_id, asyncio.Lock())
-
     def _agents_for(self, tenant_id: str) -> Any:
         return self._agents_by_tenant.get(tenant_id)
-
     def has_active_work(self) -> bool:
         for runtime in self._runtimes.values():
             list_tasks = getattr(runtime.task_runtime, "list_tasks", None)
@@ -125,7 +122,6 @@ class DaemonAgentService:
             except Exception:
                 continue
         return False
-
     async def shutdown(self) -> None:
         for runtime in list(self._runtimes.values()):
             preserve = getattr(
@@ -157,6 +153,11 @@ class DaemonAgentService:
                     "daemon agent runtime 未配置；请由组合根注入 "
                     "agent_runtime_factory")
             config = dict(self.config)
+            workspace_root = (
+                self.tenant_workspace_provider(key)
+                if self.tenant_workspace_provider is not None and key
+                else self.workspace_root
+            )
             policy = (
                 self.tenant_policy_provider(key)
                 if self.tenant_policy_provider is not None and key else None
@@ -166,7 +167,7 @@ class DaemonAgentService:
                 tools.update(policy.as_dict())
                 config["tools"] = tools
             runtime = await self.runtime_factory(DaemonAgentRuntimeRequest(
-                workspace_root=self.workspace_root,
+                workspace_root=workspace_root,
                 config_path=self.config_path,
                 config=config,
                 no_sandbox=self.no_sandbox,
@@ -795,6 +796,5 @@ def _daemon_application_request(
         trigger=TriggerType.DAEMON,
         goal=goal,
     )
-
 
 __all__ = ["DaemonAgentService"]
