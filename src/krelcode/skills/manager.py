@@ -6,6 +6,7 @@ import asyncio
 import html
 import os
 import re
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
@@ -14,13 +15,14 @@ from ..core.secret_guard import classify_secret_path, redact_secret_text
 from .models import Skill, SkillError, SkillIssue, SkillReloadReport, SkillResource
 from .package import (
     SkillPackageManifest,
+    package_signature_fingerprint,
     package_stat_signature,
 )
 from .package_cache import (
     SkillPackageCache,
     assert_package_file_matches,
 )
-from .cache import BoundedCache, metadata_signature, selection_key
+from .cache import BoundedCache, selection_key
 from .resources import scan_skill_resources
 from .load_render import already_loaded_marker, render_skill_content
 from .parser import SkillParseError, parse_skill_document, split_allowed_tools
@@ -100,6 +102,7 @@ class SkillManager:
         self._usage_cache: Optional[
             tuple[tuple[int, int], tuple[SkillUsageRecord, ...]]
         ] = None
+        self._usage_lock = threading.RLock()
         self.usage_store = SkillUsageStore(self.workspace_root)
         self._roots = self._build_roots()
         if enabled:
@@ -384,7 +387,10 @@ class SkillManager:
             baseline = (
                 skill.asset.metadata.get("package_signature")
                 if skill.asset is not None else None)
-            if baseline is not None and baseline != signature:
+            if (
+                baseline is not None
+                and baseline != package_signature_fingerprint(signature)
+            ):
                 raise SkillError(
                     f"skill {skill.name!r} 的 package 内容已变化，"
                     "请先 /skills reload")
@@ -396,7 +402,6 @@ class SkillManager:
             "turn_id": selected_request.task_id,
         })
         if signature is not None and manifest is not None:
-            metadata["package_signature"] = signature
             metadata["package_digest"] = manifest.digest
         decision = replace(decision, metadata=metadata)
         self._selection_cache.put(key, decision)
@@ -413,7 +418,7 @@ class SkillManager:
         error_kind: str = "",
         metadata: Optional[dict[str, object]] = None,
     ) -> None:
-        self.usage_store.record(
+        record = self.usage_store.record(
             decision,
             action=action,
             outcome=outcome,
@@ -422,7 +427,19 @@ class SkillManager:
             error_kind=error_kind,
             metadata=metadata,
         )
-        self._usage_cache = None
+        with self._usage_lock:
+            cached = self._usage_cache
+            if cached is not None:
+                try:
+                    info = self.usage_store.path.stat()
+                    signature = (info.st_mtime_ns, info.st_size)
+                except OSError:
+                    self._usage_cache = None
+                else:
+                    self._usage_cache = (
+                        signature, cached[1] + (record,))
+            else:
+                self._usage_cache = None
 
     async def record_usage_async(
         self,
@@ -466,12 +483,13 @@ class SkillManager:
             signature = (info.st_mtime_ns, info.st_size)
         except OSError:
             return ()
-        cached = self._usage_cache
-        if cached is not None and cached[0] == signature:
-            return cached[1]
-        records = self.usage_store.list()
-        self._usage_cache = (signature, records)
-        return records
+        with self._usage_lock:
+            cached = self._usage_cache
+            if cached is not None and cached[0] == signature:
+                return cached[1]
+            records = self.usage_store.list()
+            self._usage_cache = (signature, records)
+            return records
 
     def shortlist(self, goal: str, limit: int = 5) -> str:
         """Rank a small, task-specific candidate list without loading bodies."""
@@ -548,7 +566,6 @@ class SkillManager:
         if not for_model and not skill.user_invocable:
             raise SkillError(f"skill {name!r} 未开放用户调用")
         manifest = self._verify_package(skill, selection=decision)
-        signature = metadata_signature(decision)
         cache_key = (
             self._revision,
             str(decision.metadata.get("session_id") or ""),
@@ -560,10 +577,9 @@ class SkillManager:
         cached = self._loaded_cache.get(cache_key) if for_model else None
         if cached is not None:
             return cached
-        body = self._read_skill_body(
-            skill, signature=signature, manifest=manifest)
+        body = self._read_skill_body(skill, manifest=manifest)
         resources = self.list_resources(
-            skill.name, signature=signature, manifest=manifest)[:30]
+            skill.name, manifest=manifest)[:30]
         content = render_skill_content(
             skill, decision, body, arguments, resources)
         if for_model and decision.metadata.get("turn_id"):
@@ -728,10 +744,8 @@ class SkillManager:
 def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
-
 def _one_line(text: str) -> str:
     return " ".join(text.split())
-
 
 def _as_bool(value: Any, default: bool) -> bool:
     if value is None:

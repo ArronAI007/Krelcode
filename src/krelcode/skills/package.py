@@ -215,9 +215,19 @@ def build_skill_package_manifest(
     )
 
 
+def package_signature_fingerprint(
+    signature: tuple[tuple[object, ...], ...],
+) -> str:
+    """Compact digest of a stat signature for asset metadata."""
+    payload = json.dumps(signature, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 __all__ = [
     "SkillPackageFile",
     "SkillPackageManifest",
     "build_skill_package_manifest",
+    "package_signature_fingerprint",
     "package_stat_signature",
 ]

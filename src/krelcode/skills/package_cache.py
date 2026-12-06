@@ -16,6 +16,7 @@ from .models import Skill, SkillError
 from .package import (
     SkillPackageManifest,
     build_skill_package_manifest,
+    package_signature_fingerprint,
     package_stat_signature,
 )
 from .selection import SkillSelectionDecision
@@ -85,33 +86,33 @@ class SkillPackageCache:
     ) -> SkillPackageManifest:
         if skill.asset is None:
             raise SkillError(f"skill {skill.name!r} 缺少完整包摘要")
-        selection_signature = (
-            selection.metadata.get("package_signature")
-            if selection is not None else None
-        )
         selection_digest = (
             selection.metadata.get("package_digest")
             if selection is not None else None
         )
         if (
-            isinstance(selection_signature, tuple)
-            and isinstance(selection_digest, str)
+            isinstance(selection_digest, str)
             and selection_digest
             and skill.asset.content_digest == selection_digest
         ):
             key = (str(skill.directory), str(skill.skill_file))
             with self._lock:
                 cached = self._cache.get(key)
-            if cached is not None and cached[0] == selection_signature:
+            if cached is not None and cached[1].digest == selection_digest:
                 return cached[1]
-            return self.manifest(skill, signature=selection_signature)
+            # A cache miss keeps the digest check rather than trusting stale
+            # discovery state; this path should be rare.
+            return self.manifest(skill)
         try:
             signature = package_stat_signature(
                 skill.directory, skill.skill_file)
         except (OSError, ValueError) as exc:
             raise SkillError(f"读取 Skill package 失败: {exc}") from exc
         baseline = skill.asset.metadata.get("package_signature")
-        if baseline is not None and baseline != signature:
+        if (
+            baseline is not None
+            and baseline != package_signature_fingerprint(signature)
+        ):
             raise SkillError(
                 f"skill {skill.name!r} 的 package 内容已变化，"
                 "请先 /skills reload")
@@ -146,7 +147,7 @@ class SkillPackageCache:
             "package_file_count": len(manifest.files),
             "package_total_bytes": manifest.total_bytes,
             "excluded_paths": list(manifest.excluded_paths),
-            "package_signature": signature,
+            "package_signature": package_signature_fingerprint(signature),
         }
         object.__setattr__(
             skill,

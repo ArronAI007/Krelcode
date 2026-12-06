@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+import threading
 from typing import Generic, Hashable, Optional, TypeVar
 
 from .selection import SkillSelectionDecision, SkillSelectionRequest, SkillStage
@@ -14,28 +15,25 @@ class BoundedCache(Generic[T]):
     def __init__(self, limit: int = 256) -> None:
         self.limit = max(1, int(limit))
         self._items: OrderedDict[Hashable, T] = OrderedDict()
+        self._lock = threading.RLock()
 
     def get(self, key: Hashable) -> Optional[T]:
-        value = self._items.get(key)
-        if value is not None:
-            self._items.move_to_end(key)
-        return value
+        with self._lock:
+            value = self._items.get(key)
+            if value is not None:
+                self._items.move_to_end(key)
+            return value
 
     def put(self, key: Hashable, value: T) -> None:
-        self._items[key] = value
-        self._items.move_to_end(key)
-        while len(self._items) > self.limit:
-            self._items.popitem(last=False)
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self.limit:
+                self._items.popitem(last=False)
 
     def clear(self) -> None:
-        self._items.clear()
-
-
-def metadata_signature(
-    decision: SkillSelectionDecision,
-) -> tuple[tuple[object, ...], ...] | None:
-    value = decision.metadata.get("package_signature")
-    return value if isinstance(value, tuple) else None
+        with self._lock:
+            self._items.clear()
 
 
 def selection_key(
@@ -63,4 +61,4 @@ def selection_key(
     )
 
 
-__all__ = ["BoundedCache", "metadata_signature", "selection_key"]
+__all__ = ["BoundedCache", "selection_key"]

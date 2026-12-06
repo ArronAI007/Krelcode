@@ -7,7 +7,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from ..contracts.asset import AssetEnvelope, AssetScope
-from .package import package_stat_signature
+from .package import (
+    package_signature_fingerprint,
+    package_stat_signature,
+)
 
 
 class SkillError(Exception):
@@ -74,7 +77,8 @@ class Skill:
             # drift can still be detected without reading every asset.
             content_digest = ""
             package_metadata: dict[str, object] = {
-                "package_signature": package_signature,
+                "package_signature": package_signature_fingerprint(
+                    package_signature),
             }
             object.__setattr__(self, "asset", AssetEnvelope(
                 asset_id=f"skill:{self.name}",

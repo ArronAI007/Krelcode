@@ -24,7 +24,6 @@ from ..core.process import (
 )
 from ..tools.prompt import ToolPromptExample
 from .runtime_support import persist_skill_run
-from .cache import metadata_signature
 from .manager import SkillManager
 from .models import SkillError
 from .selection import SkillSelectionDecision, SkillStage
@@ -348,7 +347,6 @@ resources, and do not dump the whole skill directory without a task reason.
                 name,
                 str(args.get("path") or ""),
                 int(args.get("max_depth") or 3),
-                signature=metadata_signature(decision),
             )
         except (SkillError, OSError, ValueError, TypeError) as e:
             return ToolResult(content=str(e), is_error=True)
