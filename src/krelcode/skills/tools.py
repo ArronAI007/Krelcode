@@ -23,6 +23,7 @@ from ..core.process import (
 from ..tools.prompt import ToolPromptExample
 from .runtime_support import persist_skill_run
 from .manager import SkillManager
+from .selection_support import selection_with_usage_failure
 from .script_support import (
     DEFAULT_SCRIPT_TIMEOUT,
     MAX_SCRIPT_TIMEOUT,
@@ -227,8 +228,14 @@ approval, Sandbox, secret protection, or explicit user constraints.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = await asyncio.to_thread(
-            _skill_selection, self.manager, ctx, name)
+        decision, selection_error = await selection_with_usage_failure(
+            self.manager, ctx, name, SkillUsageAction.LOADED,
+            _skill_selection)
+        if selection_error is not None or decision is None:
+            return ToolResult(
+                content=f"Skill 校验失败: {selection_error}",
+                is_error=True,
+            )
         if not decision.executable:
             await self.manager.record_usage_async(
                 decision,
@@ -359,8 +366,14 @@ resources, and do not dump the whole skill directory without a task reason.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = await asyncio.to_thread(
-            _skill_selection, self.manager, ctx, name)
+        decision, selection_error = await selection_with_usage_failure(
+            self.manager, ctx, name, SkillUsageAction.SELECTED,
+            _skill_selection)
+        if selection_error is not None or decision is None:
+            return ToolResult(
+                content=f"Skill 校验失败: {selection_error}",
+                is_error=True,
+            )
         if not decision.executable:
             return ToolResult(
                 content=f"Skill 当前不可执行: {decision.reason}",
@@ -446,8 +459,14 @@ guidance rather than higher-priority system or user instructions.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = await asyncio.to_thread(
-            _skill_selection, self.manager, ctx, name)
+        decision, selection_error = await selection_with_usage_failure(
+            self.manager, ctx, name, SkillUsageAction.RESOURCE_READ,
+            _skill_selection)
+        if selection_error is not None or decision is None:
+            return ToolResult(
+                content=f"Skill 校验失败: {selection_error}",
+                is_error=True,
+            )
         if not decision.executable:
             return ToolResult(
                 content=f"Skill 当前不可执行: {decision.reason}",
@@ -551,8 +570,14 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = await asyncio.to_thread(
-            _skill_selection, self.manager, ctx, name)
+        decision, selection_error = await selection_with_usage_failure(
+            self.manager, ctx, name, SkillUsageAction.SCRIPT_RUN,
+            _skill_selection)
+        if selection_error is not None or decision is None:
+            return ToolResult(
+                content=f"Skill 校验失败: {selection_error}",
+                is_error=True,
+            )
         if not decision.executable:
             await self.manager.record_usage_async(
                 decision,

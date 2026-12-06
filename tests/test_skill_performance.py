@@ -265,3 +265,61 @@ def test_package_signature_reuses_directory_listings(
         skill_dir, skill_dir / "SKILL.md", index=index)
     assert third != first
     assert calls >= 1
+
+
+def test_selection_failure_is_recorded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "demo")
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    tool = LoadSkillTool(manager)
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        runtime=RuntimeSnapshot(turn_id="turn-1", session_id="session-1"),
+    )
+
+    def fail(*args, **kwargs):
+        raise SkillError("package changed")
+
+    monkeypatch.setattr(manager, "select", fail)
+    result = asyncio.run(tool.execute({"name": "demo"}, ctx))
+    assert result.is_error is True
+    records = manager.usage_store.list("demo")
+    assert any(record.outcome.value == "failure" for record in records)
+
+
+def test_body_cache_detects_same_size_and_mtime_change(tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    directory = root / "demo"
+    directory.mkdir(parents=True)
+    skill_file = directory / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: demo\ndescription: demo\n---\nAAAA\n",
+        encoding="utf-8",
+    )
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    manager.load("demo")
+    info = skill_file.stat()
+    skill_file.write_text(
+        "---\nname: demo\ndescription: demo\n---\nBBBB\n",
+        encoding="utf-8",
+    )
+    import os
+    os.utime(skill_file, ns=(info.st_atime_ns, info.st_mtime_ns))
+    with pytest.raises(SkillError):
+        manager.load("demo")
+
+
+def test_resource_cache_invalidates_on_file_size_change(tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "demo")
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    first = manager.list_resources("demo")
+    reference = root / "demo" / "reference.md"
+    reference.write_text("a much longer reference\n", encoding="utf-8")
+    second = manager.list_resources("demo")
+    before = next(item.size for item in first if item.path == "reference.md")
+    after = next(item.size for item in second if item.path == "reference.md")
+    assert after > before

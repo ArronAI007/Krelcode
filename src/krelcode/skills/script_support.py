@@ -2,41 +2,49 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import stat
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any, List
 
 from ..core.process import current_process_platform
 from .manager import SkillManager
+from .models import Skill
 from .package_cache import assert_package_file_matches
 
 DEFAULT_SCRIPT_TIMEOUT = 60.0
 MAX_SCRIPT_TIMEOUT = 300.0
 
 
-def snapshot_script(manager: SkillManager, skill: Any, path: Path) -> Path:
+def snapshot_script(manager: SkillManager, skill: Skill, path: Path) -> Path:
     """Copy verified bytes so execution cannot re-open a changed file."""
     data = path.read_bytes()
     manifest = manager.package_manifest(skill)
     assert_package_file_matches(manifest, skill.directory, path, data)
-    run_dir = skill.directory / ".krelcode-run"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    root = skill.directory.resolve()
+    relative = path.resolve().relative_to(root)
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    run_dir = root / ".krelcode-run" / f"{digest}-{uuid.uuid4().hex[:8]}"
+    temp = run_dir / relative
+    temp.parent.mkdir(parents=True, exist_ok=True)
     fd, raw_temp = tempfile.mkstemp(
-        prefix=".krelcode-script-", suffix=path.suffix, dir=run_dir)
-    temp = Path(raw_temp)
+        prefix=".tmp-", suffix=path.suffix, dir=temp.parent)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
+        os.chmod(raw_temp, stat.S_IMODE(path.stat().st_mode))
+        os.replace(raw_temp, temp)
     except OSError:
-        try:
-            temp.unlink()
-        except OSError:
-            pass
+        for candidate in (raw_temp, str(temp)):
+            try:
+                Path(candidate).unlink()
+            except OSError:
+                pass
         raise
     return temp
 
@@ -48,6 +56,13 @@ def remove_temp(path: Path | None) -> None:
         path.unlink()
     except OSError:
         pass
+    parent = path.parent
+    while parent.name != ".krelcode-run" and parent.parent != parent:
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
 
 
 def script_command(path: Path) -> List[str]:

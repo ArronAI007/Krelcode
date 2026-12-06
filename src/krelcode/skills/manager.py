@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import os
 import re
@@ -23,7 +24,7 @@ from .package_cache import (
     assert_package_file_matches,
 )
 from .cache import BoundedCache, selection_key
-from .resources import scan_skill_resources
+from .resources import resource_tree_mtime, scan_skill_resources
 from .text_support import as_bool, inside, metadata_tuple, one_line, render_lines
 from .load_render import already_loaded_marker, render_skill_content
 from .parser import SkillParseError, parse_skill_document, split_allowed_tools
@@ -97,7 +98,8 @@ class SkillManager:
         self._loaded_cache: BoundedCache[str] = BoundedCache(256)
         self._body_cache: BoundedCache[str] = BoundedCache(128)
         self._resource_cache: BoundedCache[
-            tuple[int, Tuple[SkillResource, ...]]] = BoundedCache(128)
+            tuple[int, tuple[tuple[str, int], ...], Tuple[SkillResource, ...]]
+        ] = BoundedCache(128)
         self._revision = 0
         self._prompt_index_cache: Optional[tuple[int, str]] = None
         self._usage_cache: Optional[
@@ -638,12 +640,24 @@ class SkillManager:
             base_stamp = base.stat().st_mtime_ns
         except OSError:
             base_stamp = 0
+        tree_stamp = resource_tree_mtime(skill, subpath, max_depth)
         cached = None if fresh else self._resource_cache.get(cache_key)
-        if cached is not None and cached[0] == base_stamp:
-            return list(cached[1])
+        if cached is not None and cached[0] == base_stamp and cached[1] == tree_stamp:
+            valid = True
+            for entry in cached[2]:
+                try:
+                    info = (skill.directory / entry.path).stat()
+                except OSError:
+                    valid = False
+                    break
+                if info.st_size != entry.size:
+                    valid = False
+                    break
+            if valid:
+                return list(cached[2])
         entries = scan_skill_resources(skill, subpath, max_depth)
         self._resource_cache.put(
-            cache_key, (base_stamp, tuple(entries)))
+            cache_key, (base_stamp, tree_stamp, tuple(entries)))
         return entries
 
     def read_resource(
@@ -709,16 +723,9 @@ class SkillManager:
         manifest: SkillPackageManifest | None = None,
     ) -> str:
         try:
-            stat = skill.skill_file.stat()
-            file_stamp = (stat.st_size, stat.st_mtime_ns)
-        except OSError:
-            file_stamp = (0, 0)
-        cache_key = (
-            self._revision, str(skill.skill_file), file_stamp,
-            signature, manifest.digest if manifest is not None else "")
-        cached = self._body_cache.get(cache_key)
-        if cached is not None:
-            return cached
+            skill.skill_file.stat()
+        except OSError as e:
+            raise SkillError(f"读取 SKILL.md 失败: {e}") from e
         if skill.skill_file.stat().st_size > MAX_SKILL_BYTES:
             raise SkillError("SKILL.md 已超过大小限制")
         try:
@@ -729,6 +736,14 @@ class SkillManager:
             assert_package_file_matches(
                 manifest, skill.directory, skill.skill_file,
                 text.encode("utf-8"))
+        content_digest = hashlib.sha256(
+            text.encode("utf-8")).hexdigest()
+        cache_key = (
+            self._revision, str(skill.skill_file), content_digest,
+            signature, manifest.digest if manifest is not None else "")
+        cached = self._body_cache.get(cache_key)
+        if cached is not None:
+            return cached
         metadata, body = parse_skill_document(text, fallback_name=skill.directory.name)
         if str(metadata.get("name") or skill.directory.name) != skill.name:
             raise SkillError("SKILL.md 的 name 已变化，请先 /skills reload")
