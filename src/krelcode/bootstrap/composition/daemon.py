@@ -165,14 +165,12 @@ from .daemon_support import (
 )
 
 
-
 def build_parser() -> argparse.ArgumentParser:
     """Backward-compatible import for tests and embedders.
 
     CLI ownership now lives in :mod:`krelcode.entrypoints.main`.
     """
     return _build_parser()
-
 
 async def build_daemon_agent_runtime(
     request: "DaemonAgentRuntimeRequest",
@@ -424,9 +422,11 @@ async def build_daemon_agent_runtime(
     environment_runtime.storage_lifecycle_metrics_store = (
         storage_lifecycle_metrics_store)
     agent_runtime.environment_runtime = environment_runtime
+    credential_prefix = str(request.credential_prefix or "")
+
     credential_broker = LocalCredentialBroker(
         lambda reference, _request: os.environ.get(
-            reference.reference, ""))
+            f"{credential_prefix}{reference.reference}", ""))
     egress_proxy = (
         LocalEgressProxyBroker(
             str(environment_config["egress_proxy_url"]),

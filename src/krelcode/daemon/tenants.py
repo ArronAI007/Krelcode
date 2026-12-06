@@ -71,6 +71,10 @@ class TenantRecord:
     enabled: bool
     created_at: float
     workspace_root: str = ""
+    sandbox_backend: str = ""
+    sandbox_network: bool | None = None
+    no_sandbox: bool = False
+    credential_prefix: str = ""
     policy: TenantToolPolicy = field(default_factory=TenantToolPolicy)
 
     def as_dict(self) -> dict[str, object]:
@@ -81,6 +85,10 @@ class TenantRecord:
             "enabled": self.enabled,
             "created_at": self.created_at,
             "workspace_root": self.workspace_root,
+            "sandbox_backend": self.sandbox_backend,
+            "sandbox_network": self.sandbox_network,
+            "no_sandbox": self.no_sandbox,
+            "credential_prefix": self.credential_prefix,
             "policy": self.policy.as_dict(),
         }
 
@@ -94,6 +102,13 @@ class TenantRecord:
             enabled=bool(raw.get("enabled", True)),
             created_at=_as_float(raw.get("created_at")),
             workspace_root=str(raw.get("workspace_root") or ""),
+            sandbox_backend=str(raw.get("sandbox_backend") or ""),
+            sandbox_network=(
+                bool(raw["sandbox_network"])
+                if isinstance(raw.get("sandbox_network"), bool) else None
+            ),
+            no_sandbox=bool(raw.get("no_sandbox", False)),
+            credential_prefix=str(raw.get("credential_prefix") or ""),
             policy=TenantToolPolicy.from_mapping(raw.get("policy")),
         )
 
@@ -164,6 +179,9 @@ class TenantStore:
         *,
         role: str = ROLE_MEMBER,
         policy: TenantToolPolicy | None = None,
+        sandbox_backend: str = "",
+        sandbox_network: bool | None = None,
+        no_sandbox: bool = False,
     ) -> tuple[TenantRecord, str]:
         label = str(name or "").strip()
         if not label:
@@ -183,6 +201,10 @@ class TenantStore:
             enabled=True,
             created_at=time.time(),
             workspace_root=str(workspace),
+            sandbox_backend=str(sandbox_backend or ""),
+            sandbox_network=sandbox_network,
+            no_sandbox=bool(no_sandbox),
+            credential_prefix=f"KRELCODE_TENANT_{tenant_id.upper()}_",
             policy=policy or TenantToolPolicy(),
         )
         with self._lock:
@@ -225,6 +247,10 @@ class TenantStore:
                 enabled=record.enabled,
                 created_at=record.created_at,
                 workspace_root=record.workspace_root,
+                sandbox_backend=record.sandbox_backend,
+                sandbox_network=record.sandbox_network,
+                no_sandbox=record.no_sandbox,
+                credential_prefix=record.credential_prefix,
                 policy=record.policy,
             )
             self._records[record.id] = updated
@@ -251,6 +277,10 @@ class TenantStore:
                 enabled=record.enabled,
                 created_at=record.created_at,
                 workspace_root=record.workspace_root,
+                sandbox_backend=record.sandbox_backend,
+                sandbox_network=record.sandbox_network,
+                no_sandbox=record.no_sandbox,
+                credential_prefix=record.credential_prefix,
                 policy=policy,
             )
             self._records[record.id] = updated
@@ -274,6 +304,10 @@ class TenantStore:
                 enabled=False,
                 created_at=record.created_at,
                 workspace_root=record.workspace_root,
+                sandbox_backend=record.sandbox_backend,
+                sandbox_network=record.sandbox_network,
+                no_sandbox=record.no_sandbox,
+                credential_prefix=record.credential_prefix,
                 policy=record.policy,
             )
             self._records[record.id] = updated

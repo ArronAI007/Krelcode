@@ -23,10 +23,18 @@ async def dispatch_control(
 ) -> Any:
     if operation == "control.tenant.create":
         _require_instance_admin(tenant_id, role)
+        sandbox = params.get("sandbox")
+        sandbox = sandbox if isinstance(sandbox, dict) else {}
         record, token = server.tenants.create(
             str(params.get("name") or ""),
             role=str(params.get("role") or ROLE_MEMBER),
             policy=TenantToolPolicy.from_mapping(params.get("policy")),
+            sandbox_backend=str(sandbox.get("backend") or ""),
+            sandbox_network=(
+                bool(sandbox["network"])
+                if isinstance(sandbox.get("network"), bool) else None
+            ),
+            no_sandbox=bool(sandbox.get("no_sandbox", False)),
         )
         return {
             "tenant": record.as_dict(),

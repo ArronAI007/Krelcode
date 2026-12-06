@@ -151,7 +151,8 @@ def test_tenant_policy_is_injected_into_runtime_request(tmp_path: Path):
     server = DaemonServer(
         tmp_path, idle_timeout=0, no_sandbox=True,
         log=lambda _line: None, agent_runtime_factory=Factory())
-    record, _token = server.tenants.create("policy-tenant")
+    record, _token = server.tenants.create(
+        "policy-tenant", sandbox_backend="bubblewrap", sandbox_network=True)
     server.tenants.set_policy(record.id, TenantToolPolicy(
         profile="team-research",
         packs=("web-browser",),
@@ -171,6 +172,9 @@ def test_tenant_policy_is_injected_into_runtime_request(tmp_path: Path):
     assert Path(request.workspace_root).is_dir()
     assert Path(request.workspace_root) != tmp_path
     assert record.id in str(request.workspace_root)
+    assert request.credential_prefix.startswith("KRELCODE_TENANT_")
+    assert request.sandbox_backend == "bubblewrap"
+    assert request.sandbox_network is True
 
 
 def test_daemon_tenant_catalog_snapshot_and_trust(tmp_path: Path):
@@ -223,5 +227,32 @@ def test_daemon_tenant_catalog_snapshot_and_trust(tmp_path: Path):
         )
         assert trusted["changed"] is True
         assert trusted["trust_status"] == "trusted"
+
+    asyncio.run(scenario())
+
+
+def test_tenant_jobs_are_isolated_from_daemon_jobs(tmp_path: Path):
+    server = DaemonServer(
+        tmp_path, idle_timeout=0, no_sandbox=True, log=lambda _line: None)
+    record, _token = server.tenants.create("jobs-tenant")
+
+    async def scenario():
+        started = await server.dispatch(
+            RPCRequest.create("job.start", {
+                "command": "printf tenant-job",
+            }),
+            tenant_id=record.id, role="member",
+        )
+        assert started["job_id"]
+        listed = await server.dispatch(
+            RPCRequest.create("job.list", {}),
+            tenant_id=record.id, role="member",
+        )
+        assert [item["job_id"] for item in listed] == [started["job_id"]]
+        assert listed[0]["cwd"].startswith(record.workspace_root)
+        assert server.jobs.list_jobs() == []
+        _manager, store, bus = server._tenant_jobs[record.id]
+        assert store.list()
+        await _manager.shutdown()
 
     asyncio.run(scenario())

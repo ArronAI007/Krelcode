@@ -46,6 +46,7 @@ from .server_runtime import (
 )
 from .storage import AgentRecordStore, DurableJobRecord, JobRecordStore
 from .control_plane import dispatch_control
+from .tenant_jobs import tenant_job_resources
 from .tenants import ROLE_ADMIN, ROLE_MEMBER, TenantStore
 from .transport import (
     DaemonEndpoint,
@@ -95,6 +96,9 @@ class DaemonServer:
         self.tenants = TenantStore(self.paths.tenants)
         self.jobs = ShellJobManager(
             self.bus, workspace_root=self.workspace_root, redactor=self.redactor)
+        self._tenant_jobs: Dict[
+            str, Tuple[ShellJobManager, JobRecordStore, EventBus]
+        ] = {}
         self._server: Optional[asyncio.AbstractServer] = None
         self._endpoint: Optional[DaemonEndpoint] = None
         self._stop_event = asyncio.Event()
@@ -118,6 +122,9 @@ class DaemonServer:
             agent_store=self.agent_store,
             tenant_policy_provider=self._tenant_policy,
             tenant_workspace_provider=self._tenant_workspace,
+            job_manager_provider=self._tenant_job_manager,
+            tenant_sandbox_provider=self._tenant_sandbox,
+            tenant_credential_prefix_provider=self._tenant_credential_prefix,
             job_manager=self.jobs,
             redactor=self.redactor,
             instance_id=self.instance_id,
@@ -231,6 +238,9 @@ class DaemonServer:
             await asyncio.gather(*self._file_workers, return_exceptions=True)
             self._file_workers.clear()
         await self.agent_service.shutdown()
+        for manager, _store, _bus in self._tenant_jobs.values():
+            await manager.shutdown()
+        self._tenant_jobs.clear()
         try:
             await self.jobs.shutdown()
         finally:
@@ -352,6 +362,12 @@ class DaemonServer:
     def _has_active_work(self) -> bool:
         if any(job.running for job in self.jobs.list_jobs()):
             return True
+        if any(
+            job.running
+            for manager, _store, _bus in self._tenant_jobs.values()
+            for job in manager.list_jobs()
+        ):
+            return True
         return self.agent_service.has_active_work()
 
     def _touch(self) -> None:
@@ -431,7 +447,7 @@ class DaemonServer:
             asyncio.create_task(self._delayed_stop())
             return {"stopping": True, "instance_id": self.instance_id}
         if op.startswith("job."):
-            return await self._dispatch_job(op[4:], params)
+            return await self._dispatch_job(op[4:], params, tenant_id)
         if op.startswith("agent."):
             return await self.agent_service.dispatch(
                 op[6:], params, tenant_id=tenant_id)
@@ -465,6 +481,22 @@ class DaemonServer:
         if record is None or not record.workspace_root:
             return self.workspace_root
         return Path(record.workspace_root)
+
+    def _tenant_sandbox(
+        self, tenant_id: str,
+    ) -> tuple[Optional[str], Optional[bool], bool] | None:
+        record = self.tenants.get(tenant_id)
+        if record is None:
+            return None
+        return (
+            record.sandbox_backend or None,
+            record.sandbox_network,
+            self.no_sandbox or record.no_sandbox,
+        )
+
+    def _tenant_credential_prefix(self, tenant_id: str) -> str:
+        record = self.tenants.get(tenant_id)
+        return record.credential_prefix if record is not None else ""
 
     async def _ensure_agent_runtime(
         self, tenant_id: str = "",
@@ -500,62 +532,74 @@ class DaemonServer:
 
     # -- jobs ------------------------------------------------------------------
 
-    async def _on_job_event(self, event: AgentEvent) -> None:
+    async def _on_job_event(
+        self,
+        event: AgentEvent,
+        *,
+        store: Optional[JobRecordStore] = None,
+        manager: Optional[ShellJobManager] = None,
+    ) -> None:
+        store = store or self.job_store
+        manager = manager or self.jobs
         try:
             if isinstance(event, ShellJobStarted):
-                info = self.jobs.get(event.job_id)
+                info = manager.get(event.job_id)
                 await asyncio.to_thread(
-                    self.job_store.upsert_from_info,
+                    store.upsert_from_info,
                     info,
                     daemon_instance_id=self.instance_id,
                 )
             elif isinstance(event, ShellJobOutput):
                 await asyncio.to_thread(
-                    self.job_store.append_output,
+                    store.append_output,
                     event.job_id,
                     event.sequence,
                     event.text,
                 )
             elif isinstance(event, ShellJobFinished):
                 await asyncio.to_thread(
-                    self.job_store.mark_terminal,
+                    store.mark_terminal,
                     event.job_id,
                     status=event.status,
                     exit_code=event.exit_code,
                 )
         except Exception as exc:
-            self.job_store.issues.append(f"job event 持久化失败: {exc}")
+            store.issues.append(f"job event 持久化失败: {exc}")
 
-    async def _dispatch_job(self, operation: str, params: Dict[str, Any]) -> Any:
+    async def _dispatch_job(
+        self, operation: str, params: Dict[str, Any],
+        tenant_id: str = "",
+    ) -> Any:
+        manager, store, tenant_workspace = self._tenant_job_resources(tenant_id)
         if operation == "start":
             command = str(params.get("command") or "").strip()
             if not command:
                 raise ValueError("command 不能为空")
-            cwd_text = str(params.get("cwd") or self.workspace_root)
+            cwd_text = str(params.get("cwd") or tenant_workspace)
             cwd = Path(cwd_text)
             if not cwd.is_absolute():
-                cwd = self.workspace_root / cwd
-            sandbox = self._build_sandbox()
+                cwd = tenant_workspace / cwd
+            sandbox = self._build_sandbox(tenant_id)
             permission_profile = str(
                 params.get("sandbox_permission") or "").strip() or None
-            info = await self.jobs.start(
+            info = await manager.start(
                 command,
                 cwd=cwd,
                 sandbox=sandbox,
                 permission_profile=permission_profile,
             )
             await asyncio.to_thread(
-                self.job_store.upsert_from_info,
+                store.upsert_from_info,
                 info,
                 daemon_instance_id=self.instance_id,
             )
             return _job_info_dict(info)
         if operation == "list":
-            return self._merged_jobs()
+            return self._merged_jobs(manager, store)
         if operation == "output":
             job_id = _required(params, "job_id")
             try:
-                page = await self.jobs.output(
+                page = await manager.output(
                     job_id,
                     after_sequence=int(params.get("after_sequence") or 0),
                     max_chars=int(params.get("max_chars") or 30_000),
@@ -568,7 +612,7 @@ class DaemonServer:
                     "truncated": page.truncated,
                 }
             except ShellJobNotFound:
-                durable_page = self.job_store.output(
+                durable_page = store.output(
                     job_id,
                     after_sequence=int(params.get("after_sequence") or 0),
                     max_chars=int(params.get("max_chars") or 30_000),
@@ -584,9 +628,9 @@ class DaemonServer:
         if operation == "kill":
             job_id = _required(params, "job_id")
             try:
-                info = await self.jobs.kill(job_id)
+                info = await manager.kill(job_id)
             except ShellJobNotFound:
-                record = self.job_store.load(job_id)
+                record = store.load(job_id)
                 if record is not None and record.status == ShellJobStatus.LOST.value:
                     raise RPCError(
                         "该 job 属于已退出的 daemon，无法安全按 PID 终止；"
@@ -595,18 +639,33 @@ class DaemonServer:
                     )
                 raise
             await asyncio.to_thread(
-                self.job_store.upsert_from_info,
+                store.upsert_from_info,
                 info,
                 daemon_instance_id=self.instance_id,
             )
             return _job_info_dict(info)
         raise RPCError(f"未知 job operation: {operation}", code="unknown_operation")
 
-    def _merged_jobs(self) -> List[Dict[str, Any]]:
+    def _tenant_job_resources(
+        self,
+        tenant_id: str,
+    ) -> Tuple[ShellJobManager, JobRecordStore, Path]:
+        return tenant_job_resources(self, tenant_id)
+
+    def _tenant_job_manager(self, tenant_id: str) -> ShellJobManager:
+        return self._tenant_job_resources(tenant_id)[0]
+
+    def _merged_jobs(
+        self,
+        manager: Optional[ShellJobManager] = None,
+        store: Optional[JobRecordStore] = None,
+    ) -> List[Dict[str, Any]]:
+        manager = manager or self.jobs
+        store = store or self.job_store
         records: Dict[str, DurableJobRecord] = {
-            record.job_id: record for record in self.job_store.list()
+            record.job_id: record for record in store.list()
         }
-        for info in self.jobs.list_jobs():
+        for info in manager.list_jobs():
             records[info.job_id] = DurableJobRecord(
                 job_id=info.job_id,
                 command=info.command,
@@ -623,15 +682,24 @@ class DaemonServer:
         ordered = sorted(records.values(), key=lambda item: item.started_at, reverse=True)
         return [_job_info_dict(record.info()) for record in ordered]
 
-    def _build_sandbox(self) -> Optional[ExecutionSandbox]:
-        if self.no_sandbox:
+    def _build_sandbox(
+        self, tenant_id: str = "",
+    ) -> Optional[ExecutionSandbox]:
+        tenant = self.tenants.get(tenant_id) if tenant_id else None
+        if self.no_sandbox or (tenant is not None and tenant.no_sandbox):
             return None
         section = self.config.get("sandbox") or {}
         if not isinstance(section, dict):
             section = {}
-        backend = self.sandbox_backend or section.get("backend", "auto")
+        backend = (
+            (tenant.sandbox_backend if tenant is not None else "")
+            or self.sandbox_backend
+            or section.get("backend", "auto")
+        )
         network = (
-            bool(self.sandbox_network)
+            tenant.sandbox_network
+            if tenant is not None and tenant.sandbox_network is not None
+            else bool(self.sandbox_network)
             if self.sandbox_network is not None
             else bool(section.get("network", False))
         )

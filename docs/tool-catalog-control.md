@@ -80,3 +80,28 @@ and `apply_catalog_policy` path during composition.
 
 The runtime cache is keyed by tenant; event persistence is subscribed per tenant
 so one tenant's subagent events do not update another tenant's handles.
+
+## Tenant job, sandbox and credential isolation
+
+Each tenant has an independent workspace and daemon job plane:
+
+```text
+tenant workspace
+  .krelcode/daemon/jobs
+  tenant ShellJobManager
+  tenant JobRecordStore
+```
+
+Tenant `job.*` RPCs use that tenant's manager/store; the daemon-global job list is
+not visible to a tenant.
+
+Tenant sandbox overrides (`sandbox.backend`, `sandbox.network`, `no_sandbox`) are
+carried by the tenant runtime request and by tenant job starts. Credential
+references are resolved with the tenant prefix:
+
+```text
+KRELCODE_TENANT_<TENANT_ID>_<SECRET_REFERENCE>
+```
+
+This prevents an unprefixed host secret from being silently reused by a tenant.
+The runtime factory remains responsible for enforcing host/container isolation.

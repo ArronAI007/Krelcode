@@ -32,6 +32,7 @@ from .server_runtime import (
     DaemonAgentRuntimeFactory,
     DaemonAgentRuntimeRequest,
 )
+from .tenant_runtime import build_tenant_runtime_request
 from .storage import AgentRecordStore
 
 class _AsyncCloseResource(RuntimeResourcePort):
@@ -74,6 +75,16 @@ class DaemonAgentService:
         log: Callable[[str], None],
         tenant_policy_provider: Optional[Callable[[str], Any]] = None,
         tenant_workspace_provider: Optional[Callable[[str], Path]] = None,
+        job_manager_provider: Optional[Callable[[str], Any]] = None,
+        tenant_sandbox_provider: Optional[
+            Callable[
+                [str],
+                Optional[tuple[Optional[str], Optional[bool], bool]],
+            ]
+        ] = None,
+        tenant_credential_prefix_provider: Optional[
+            Callable[[str], str]
+        ] = None,
     ) -> None:
         self.workspace_root = workspace_root
         self.config_path = config_path
@@ -91,6 +102,9 @@ class DaemonAgentService:
         self.log = log
         self.tenant_policy_provider = tenant_policy_provider
         self.tenant_workspace_provider = tenant_workspace_provider
+        self.job_manager_provider = job_manager_provider
+        self.tenant_sandbox_provider = tenant_sandbox_provider
+        self.tenant_credential_prefix_provider = tenant_credential_prefix_provider
         self._runtimes: Dict[str, DaemonAgentRuntime] = {}
         self._agents_by_tenant: Dict[str, Any] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
@@ -152,43 +166,24 @@ class DaemonAgentService:
                 raise RuntimeError(
                     "daemon agent runtime 未配置；请由组合根注入 "
                     "agent_runtime_factory")
-            config = dict(self.config)
-            workspace_root = (
-                self.tenant_workspace_provider(key)
-                if self.tenant_workspace_provider is not None and key
-                else self.workspace_root
-            )
-            policy = (
-                self.tenant_policy_provider(key)
-                if self.tenant_policy_provider is not None and key else None
-            )
-            if policy is not None:
-                tools = dict(config.get("tools") or {})
-                tools.update(policy.as_dict())
-                config["tools"] = tools
-            runtime = await self.runtime_factory(DaemonAgentRuntimeRequest(
-                workspace_root=workspace_root,
-                config_path=self.config_path,
-                config=config,
-                no_sandbox=self.no_sandbox,
-                sandbox_backend=self.sandbox_backend,
-                sandbox_network=self.sandbox_network,
-                auto_approve=self.auto_approve,
-                permission_mode=self.permission_mode,
-                tenant_id=key,
-                log=lambda text: self.log(f"[daemon:agent] {text}"),
-            ))
+            request = build_tenant_runtime_request(self, key)
+            runtime = await self.runtime_factory(request)
             agents = runtime.agents
             redactor = runtime.redactor or self.redactor
             agents.redactor = redactor
             agents.sidechains.redactor = redactor
+            job_manager = (
+                self.job_manager_provider(key)
+                if self.job_manager_provider is not None and key
+                else self.job_manager
+            )
             if runtime.tool_context is not None:
                 runtime.tool_context.shell_jobs = cast(
-                    ShellJobManagerPort, self.job_manager)
+                    ShellJobManagerPort, job_manager)
             if getattr(agents, "tool_context", None) is not None:
-                agents.tool_context.shell_jobs = self.job_manager
+                agents.tool_context.shell_jobs = job_manager
             runtime.resources.register(_AsyncCloseResource(
-                "daemon_jobs", self.job_manager.shutdown))
+                "daemon_jobs", job_manager.shutdown))
             async def _on_runtime_event(event: AgentEvent) -> None:
                 await self.on_event(event, tenant_id=key)
 

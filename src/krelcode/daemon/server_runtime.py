@@ -25,6 +25,7 @@ class DaemonAgentRuntimeRequest:
     auto_approve: bool = False
     permission_mode: Optional[str] = None
     tenant_id: str = ""
+    credential_prefix: str = ""
     log: Callable[[str], None] = print
 
 
