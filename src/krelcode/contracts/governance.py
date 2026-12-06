@@ -55,7 +55,6 @@ class AuditCorrelation:
     turn_id: str = ""
     request_id: str = ""
     trace_id: str = ""
-    team_id: str = ""
     root_task_id: str = ""
     work_item_id: str = ""
     task_run_id: str = ""
@@ -63,7 +62,7 @@ class AuditCorrelation:
     def __post_init__(self) -> None:
         for name in (
             "correlation_id", "session_id", "turn_id", "request_id",
-            "trace_id", "team_id", "root_task_id", "work_item_id",
+            "trace_id", "root_task_id", "work_item_id",
             "task_run_id",
         ):
             object.__setattr__(
@@ -76,7 +75,6 @@ class AuditCorrelation:
             "turn_id": self.turn_id,
             "request_id": self.request_id,
             "trace_id": self.trace_id,
-            "team_id": self.team_id,
             "root_task_id": self.root_task_id,
             "work_item_id": self.work_item_id,
             "task_run_id": self.task_run_id,

@@ -103,39 +103,6 @@ _INFRASTRUCTURE_LABELS = (
 _OBSERVABILITY_LABELS = ("reason", "kind")
 _WORKFLOW_LABELS = ("policy", "outcome")
 _WORKFLOW_NODE_LABELS = ("role", "status")
-_TEAM_RUN_LABELS = (
-    "agent_id",
-    "agent_template",
-    "agent_version",
-    "topology",
-    "role",
-    "outcome",
-    "reason",
-    "usage_known",
-)
-_TEAM_ASSIGNMENT_LABELS = (
-    "agent_id",
-    "agent_template",
-    "agent_version",
-    "topology",
-    "role",
-    "outcome",
-)
-_TEAM_OPERATIONAL_LABELS = (
-    "kind",
-    "topology",
-    "outcome",
-)
-_TEAM_WORK_LABELS = ("topology", "role", "outcome")
-_TEAM_COST_LABELS = (
-    "team_id",
-    "agent_id",
-    "agent_template",
-    "agent_version",
-    "topology",
-    "usage_known",
-)
-
 METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
     "krelcode.gateway.attempts": MetricDefinition(
         "krelcode.gateway.attempts",
@@ -418,72 +385,6 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_WORKFLOW_NODE_LABELS,
-    ),
-    "krelcode.team.work_item.duration": MetricDefinition(
-        "krelcode.team.work_item.duration",
-        MetricKind.HISTOGRAM,
-        unit="ms",
-        allowed_labels=_TEAM_ASSIGNMENT_LABELS,
-    ),
-    "krelcode.team.work_item.queue.duration": MetricDefinition(
-        "krelcode.team.work_item.queue.duration",
-        MetricKind.HISTOGRAM,
-        unit="ms",
-        allowed_labels=_TEAM_WORK_LABELS,
-    ),
-    "krelcode.team.work_item.first_run_outcome": MetricDefinition(
-        "krelcode.team.work_item.first_run_outcome",
-        MetricKind.COUNTER,
-        unit="1",
-        allowed_labels=_TEAM_ASSIGNMENT_LABELS,
-    ),
-    "krelcode.team.work_item.reassignments": MetricDefinition(
-        "krelcode.team.work_item.reassignments",
-        MetricKind.COUNTER,
-        unit="1",
-        allowed_labels=_TEAM_RUN_LABELS,
-    ),
-    "krelcode.team.work_item.rework": MetricDefinition(
-        "krelcode.team.work_item.rework",
-        MetricKind.COUNTER,
-        unit="1",
-        allowed_labels=_TEAM_RUN_LABELS,
-    ),
-    "krelcode.team.blocker.duration": MetricDefinition(
-        "krelcode.team.blocker.duration",
-        MetricKind.HISTOGRAM,
-        unit="ms",
-        allowed_labels=_TEAM_OPERATIONAL_LABELS,
-    ),
-    "krelcode.team.handoff.duration": MetricDefinition(
-        "krelcode.team.handoff.duration",
-        MetricKind.HISTOGRAM,
-        unit="ms",
-        allowed_labels=_TEAM_OPERATIONAL_LABELS,
-    ),
-    "krelcode.team.review.wait": MetricDefinition(
-        "krelcode.team.review.wait",
-        MetricKind.HISTOGRAM,
-        unit="ms",
-        allowed_labels=_TEAM_ASSIGNMENT_LABELS,
-    ),
-    "krelcode.team.acceptance.wait": MetricDefinition(
-        "krelcode.team.acceptance.wait",
-        MetricKind.HISTOGRAM,
-        unit="ms",
-        allowed_labels=_TEAM_OPERATIONAL_LABELS,
-    ),
-    "krelcode.team.subteam.join_wait": MetricDefinition(
-        "krelcode.team.subteam.join_wait",
-        MetricKind.HISTOGRAM,
-        unit="ms",
-        allowed_labels=_TEAM_OPERATIONAL_LABELS,
-    ),
-    "krelcode.team.known_cost": MetricDefinition(
-        "krelcode.team.known_cost",
-        MetricKind.COUNTER,
-        unit="USD",
-        allowed_labels=_TEAM_COST_LABELS,
     ),
     "krelcode.observability.events_dropped": MetricDefinition(
         "krelcode.observability.events_dropped",

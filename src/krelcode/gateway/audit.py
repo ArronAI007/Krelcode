@@ -323,13 +323,9 @@ def _audit_context(
             metadata.get("approval_case_id") or ""),
         "policy_version": str(metadata.get("policy_version") or ""),
         "authority_digest": str(
-            context.metadata.get("team_authority_digest")
-            or context.metadata.get("authority_digest")
-            or metadata.get("team_authority_digest")
+            context.metadata.get("authority_digest")
             or metadata.get("authority_digest") or ""),
-        "authority_boundary_id": str(
-            context.metadata.get("team_authority_boundary_id")
-            or metadata.get("team_authority_boundary_id") or ""),
+        "authority_boundary_id": "",
         "budget_reservation_id": str(
             metadata.get("reservation_id")
             or metadata.get("request_reservation_id") or ""),
