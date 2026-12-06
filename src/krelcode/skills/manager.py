@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import os
 import re
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
 from ..core.secret_guard import classify_secret_path, redact_secret_text
 from .models import Skill, SkillError, SkillIssue, SkillReloadReport, SkillResource
-from .package import build_skill_package_manifest
+from .package import (
+    SkillPackageManifest,
+    build_skill_package_manifest,
+    package_stat_signature,
+)
 from .parser import SkillParseError, parse_skill_document, split_allowed_tools
 from .selection import (
     SkillSelectionDecision,
@@ -19,9 +25,11 @@ from .selection import (
     SkillStage,
     evaluate_skill_selection,
 )
+from .ranking import render_shortlist
 from .usage import (
     SkillUsageAction,
     SkillUsageOutcome,
+    SkillUsageRecord,
     SkillUsageStore,
     SkillUsageSummary,
 )
@@ -78,6 +86,16 @@ class SkillManager:
         self._runtime_dependencies: Optional[Tuple[str, ...]] = None
         self._runtime_model = ""
         self._runtime_identity: dict[str, str] = {}
+        self._package_cache: dict[
+            tuple[str, str],
+            tuple[tuple[tuple[object, ...], ...], SkillPackageManifest],
+        ] = {}
+        self._package_lock = threading.RLock()
+        self._revision = 0
+        self._prompt_index_cache: Optional[tuple[int, str]] = None
+        self._usage_cache: Optional[
+            tuple[tuple[int, int], tuple[SkillUsageRecord, ...]]
+        ] = None
         self.usage_store = SkillUsageStore(self.workspace_root)
         self._roots = self._build_roots()
         if enabled:
@@ -118,6 +136,9 @@ class SkillManager:
         return self.reload() if reload else None
 
     def reload(self) -> SkillReloadReport:
+        self._package_cache.clear()
+        self._revision += 1
+        self._prompt_index_cache = None
         if not self.enabled:
             self._skills = {}
             self._issues = ()
@@ -265,6 +286,8 @@ class SkillManager:
             "session_id": str(session_id or ""),
             "task_id": str(task_id or ""),
         }
+        self._revision += 1
+        self._prompt_index_cache = None
 
     def update_runtime_context(
         self,
@@ -340,9 +363,12 @@ class SkillManager:
         request: Optional[SkillSelectionRequest] = None,
     ) -> SkillSelectionDecision:
         skill = self._require_skill(name)
+        selected_request = request or self.selection_request()
+        if SkillStage(selected_request.stage) is not SkillStage.DISCOVERY:
+            self.package_manifest(skill)
         return evaluate_skill_selection(
             skill,
-            request or self.selection_request(),
+            selected_request,
         )
 
     def record_usage(
@@ -365,6 +391,30 @@ class SkillManager:
             error_kind=error_kind,
             metadata=metadata,
         )
+        self._usage_cache = None
+
+    async def record_usage_async(
+        self,
+        decision: SkillSelectionDecision,
+        *,
+        action: SkillUsageAction | str,
+        outcome: SkillUsageOutcome | str,
+        session_id: str = "",
+        duration_ms: int = 0,
+        error_kind: str = "",
+        metadata: Optional[dict[str, object]] = None,
+    ) -> None:
+        """Keep fsync-backed telemetry off the event loop."""
+        await asyncio.to_thread(
+            self.record_usage,
+            decision,
+            action=action,
+            outcome=outcome,
+            session_id=session_id,
+            duration_ms=duration_ms,
+            error_kind=error_kind,
+            metadata=metadata,
+        )
 
     def usage_summary(
         self,
@@ -378,9 +428,36 @@ class SkillManager:
     def issues(self) -> Tuple[SkillIssue, ...]:
         return self._issues
 
+    def usage_records(self) -> tuple[SkillUsageRecord, ...]:
+        """Read the usage ledger once per append; it is used every prompt."""
+        try:
+            info = self.usage_store.path.stat()
+            signature = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            return ()
+        cached = self._usage_cache
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        records = self.usage_store.list()
+        self._usage_cache = (signature, records)
+        return records
+
+    def shortlist(self, goal: str, limit: int = 5) -> str:
+        """Rank a small, task-specific candidate list without loading bodies."""
+        return render_shortlist(
+            self.list(model_invocable_only=True),
+            self.usage_records(),
+            goal,
+            limit=limit,
+        )
+
     def prompt_index(self) -> str:
+        cached = self._prompt_index_cache
+        if cached is not None and cached[0] == self._revision:
+            return cached[1]
         skills = self.list(model_invocable_only=True)[:MAX_PROMPT_SKILLS]
         if not skills:
+            self._prompt_index_cache = (self._revision, "")
             return ""
         lines = [
             "<available_skills>",
@@ -411,7 +488,9 @@ class SkillManager:
             lines.append(line)
             used += len(line) + 1
         lines.append("</available_skills>")
-        return "\n".join(lines)
+        result = "\n".join(lines)
+        self._prompt_index_cache = (self._revision, result)
+        return result
 
     def apply_to_prompt(self, base_prompt: str) -> str:
         index = self.prompt_index()
@@ -562,17 +641,70 @@ class SkillManager:
             raise SkillError(f"未知 skill: {name}")
         return skill
 
+    def package_manifest(self, skill: Skill) -> SkillPackageManifest:
+        """Return a cached full package manifest, hashing only when changed."""
+        key = (str(skill.directory), str(skill.skill_file))
+        signature = package_stat_signature(skill.directory, skill.skill_file)
+        with self._package_lock:
+            cached = self._package_cache.get(key)
+            if cached is not None and cached[0] == signature:
+                manifest = cached[1]
+            else:
+                manifest = build_skill_package_manifest(
+                    skill.directory,
+                    skill.skill_file,
+                )
+                self._package_cache[key] = (signature, manifest)
+            self._attach_package_asset(skill, manifest, signature)
+        return manifest
+
+    @staticmethod
+    def _attach_package_asset(
+        skill: Skill,
+        manifest: SkillPackageManifest,
+        signature: tuple[tuple[object, ...], ...],
+    ) -> None:
+        asset = skill.asset
+        if asset is None:
+            return
+        if (
+            asset.content_digest == manifest.digest
+            and asset.metadata.get("package_file_count")
+            == len(manifest.files)
+        ):
+            return
+        metadata = {
+            **asset.metadata,
+            "package_files": [item.to_dict() for item in manifest.files],
+            "package_file_count": len(manifest.files),
+            "package_total_bytes": manifest.total_bytes,
+            "excluded_paths": list(manifest.excluded_paths),
+            "package_signature": signature,
+        }
+        object.__setattr__(
+            skill,
+            "asset",
+            replace(asset, content_digest=manifest.digest, metadata=metadata),
+        )
+
     def _verify_package(self, skill: Skill) -> None:
-        if skill.asset is None or not skill.asset.content_digest:
+        if skill.asset is None:
             raise SkillError(f"skill {skill.name!r} 缺少完整包摘要")
         try:
-            current = build_skill_package_manifest(
-                skill.directory,
-                skill.skill_file,
-            )
-        except OSError as exc:
+            signature = package_stat_signature(
+                skill.directory, skill.skill_file)
+        except (OSError, ValueError) as exc:
             raise SkillError(f"读取 Skill package 失败: {exc}") from exc
-        if current.digest != skill.asset.content_digest:
+        baseline = skill.asset.metadata.get("package_signature")
+        if baseline is not None and baseline != signature:
+            raise SkillError(
+                f"skill {skill.name!r} 的 package 内容已变化，"
+                "请先 /skills reload")
+        try:
+            current = self.package_manifest(skill)
+        except (OSError, ValueError) as exc:
+            raise SkillError(f"读取 Skill package 失败: {exc}") from exc
+        if skill.asset is None or current.digest != skill.asset.content_digest:
             raise SkillError(
                 f"skill {skill.name!r} 的 package 内容已变化，"
                 "请先 /skills reload")

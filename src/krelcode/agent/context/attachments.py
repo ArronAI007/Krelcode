@@ -55,6 +55,7 @@ class _CatalogItem(Protocol):
 class _SkillCatalogManager(Protocol):
     def list(self, *, model_invocable_only: bool = False) -> Sequence[_CatalogItem]: ...
     def prompt_index(self) -> str: ...
+    def shortlist(self, goal: str, limit: int = 5) -> str: ...
 
 
 class _AgentCatalogItem(Protocol):
@@ -528,12 +529,18 @@ def environment_attachments(
 def skill_catalog_attachment(
     manager: _SkillCatalogManager,
     previous: Optional[ContextAttachment] = None,
+    *,
+    task_goal: str = "",
 ) -> Optional[ContextAttachment]:
     items = tuple(manager.list(model_invocable_only=True))
     names = tuple(sorted(str(item.name) for item in items))
     if not items:
         return None
     content = str(manager.prompt_index()).strip()
+    if task_goal:
+        shortlist = str(manager.shortlist(task_goal)).strip()
+        if shortlist:
+            content = f"{content}\n\n{shortlist}"
     if not content:
         return None
     return _catalog_attachment(

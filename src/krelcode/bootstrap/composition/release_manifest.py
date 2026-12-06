@@ -118,6 +118,10 @@ def build_runtime_release_manifest(
 
     skills = []
     for skill in skill_manager.list():
+        try:
+            skill_manager.package_manifest(skill)
+        except (OSError, ValueError):
+            pass
         package_digest = (
             skill.asset.content_digest
             if skill.asset is not None else ""

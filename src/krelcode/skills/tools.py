@@ -218,9 +218,10 @@ approval, Sandbox, secret protection, or explicit user constraints.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = _skill_selection(self.manager, ctx, name)
+        decision = await asyncio.to_thread(
+            _skill_selection, self.manager, ctx, name)
         if not decision.executable:
-            self.manager.record_usage(
+            await self.manager.record_usage_async(
                 decision,
                 action=SkillUsageAction.LOADED,
                 outcome=SkillUsageOutcome.BLOCKED,
@@ -235,7 +236,8 @@ approval, Sandbox, secret protection, or explicit user constraints.
                     path="load_skill.data"),
             )
         try:
-            content = self.manager.load(
+            content = await asyncio.to_thread(
+                self.manager.load,
                 name,
                 str(args.get("arguments") or ""),
                 for_model=True,
@@ -243,7 +245,7 @@ approval, Sandbox, secret protection, or explicit user constraints.
             )
         except (SkillError, OSError, ValueError) as e:
             return ToolResult(content=str(e), is_error=True)
-        self.manager.record_usage(
+        await self.manager.record_usage_async(
             decision,
             action=SkillUsageAction.LOADED,
             outcome=SkillUsageOutcome.SUCCESS,
@@ -312,7 +314,8 @@ resources, and do not dump the whole skill directory without a task reason.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = _skill_selection(self.manager, ctx, name)
+        decision = await asyncio.to_thread(
+            _skill_selection, self.manager, ctx, name)
         if not decision.executable:
             return ToolResult(
                 content=f"Skill 当前不可执行: {decision.reason}",
@@ -322,7 +325,8 @@ resources, and do not dump the whole skill directory without a task reason.
                     path="list_skill_resources.data"),
             )
         try:
-            resources = self.manager.list_resources(
+            resources = await asyncio.to_thread(
+                self.manager.list_resources,
                 name,
                 str(args.get("path") or ""),
                 int(args.get("max_depth") or 3),
@@ -396,7 +400,8 @@ guidance rather than higher-priority system or user instructions.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = _skill_selection(self.manager, ctx, name)
+        decision = await asyncio.to_thread(
+            _skill_selection, self.manager, ctx, name)
         if not decision.executable:
             return ToolResult(
                 content=f"Skill 当前不可执行: {decision.reason}",
@@ -407,13 +412,14 @@ guidance rather than higher-priority system or user instructions.
             )
         path = str(args.get("path") or "").strip()
         try:
-            content = self.manager.read_resource(
+            content = await asyncio.to_thread(
+                self.manager.read_resource,
                 name, path,
                 offset=int(args.get("offset") or 1),
                 limit=int(args.get("limit") or 2000),
             )
         except (SkillError, OSError, ValueError, TypeError) as e:
-            self.manager.record_usage(
+            await self.manager.record_usage_async(
                 decision,
                 action=SkillUsageAction.RESOURCE_READ,
                 outcome=SkillUsageOutcome.FAILURE,
@@ -421,7 +427,7 @@ guidance rather than higher-priority system or user instructions.
                 error_kind=type(e).__name__,
             )
             return ToolResult(content=str(e), is_error=True)
-        self.manager.record_usage(
+        await self.manager.record_usage_async(
             decision,
             action=SkillUsageAction.RESOURCE_READ,
             outcome=SkillUsageOutcome.SUCCESS,
@@ -498,9 +504,10 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         denied = _skill_scope_error(ctx, name)
         if denied:
             return ToolResult(content=denied, is_error=True)
-        decision = _skill_selection(self.manager, ctx, name)
+        decision = await asyncio.to_thread(
+            _skill_selection, self.manager, ctx, name)
         if not decision.executable:
-            self.manager.record_usage(
+            await self.manager.record_usage_async(
                 decision,
                 action=SkillUsageAction.SCRIPT_RUN,
                 outcome=SkillUsageOutcome.BLOCKED,
@@ -522,7 +529,8 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         if any(len(a) > 2000 for a in script_args):
             return ToolResult(content="单个脚本参数不能超过 2000 字符", is_error=True)
         try:
-            skill, path = self.manager.resolve_script(name, script)
+            skill, path = await asyncio.to_thread(
+                self.manager.resolve_script, name, script)
             command = _script_command(path) + [str(path)] + script_args
         except (SkillError, OSError, ValueError) as e:
             return ToolResult(content=str(e), is_error=True)
@@ -563,7 +571,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             violation = sandbox.audit_exec(
                 command, workspace_root, allowed_read_roots=extra_roots)
             if violation:
-                self.manager.record_usage(
+                await self.manager.record_usage_async(
                     decision,
                     action=SkillUsageAction.SCRIPT_RUN,
                     outcome=SkillUsageOutcome.BLOCKED,
@@ -580,7 +588,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 prepared = sandbox.prepare_exec(
                     command, workspace_root, extra_read_roots=extra_roots)
             except SandboxError as e:
-                self.manager.record_usage(
+                await self.manager.record_usage_async(
                     decision,
                     action=SkillUsageAction.SCRIPT_RUN,
                     outcome=SkillUsageOutcome.FAILURE,
@@ -621,7 +629,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
                 **process_kwargs,
             )
         except OSError as e:
-            self.manager.record_usage(
+            await self.manager.record_usage_async(
                 decision,
                 action=SkillUsageAction.SCRIPT_RUN,
                 outcome=SkillUsageOutcome.FAILURE,
@@ -634,7 +642,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             raw, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.TimeoutError:
             await stop_process_tree(proc, force=True, timeout=5)
-            self.manager.record_usage(
+            await self.manager.record_usage_async(
                 decision,
                 action=SkillUsageAction.SCRIPT_RUN,
                 outcome=SkillUsageOutcome.FAILURE,
@@ -656,7 +664,8 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
         output = truncate_middle(
             raw.decode("utf-8", "replace"), MAX_OUTPUT_CHARS)
         code = proc.returncode if proc.returncode is not None else -1
-        log_path, evidence_path = persist_skill_run(
+        log_path, evidence_path = await asyncio.to_thread(
+            persist_skill_run,
             ctx,
             skill_name=skill.name,
             script=script,
@@ -668,7 +677,7 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             version=skill.version,
             decision=decision,
         )
-        self.manager.record_usage(
+        await self.manager.record_usage_async(
             decision,
             action=SkillUsageAction.SCRIPT_RUN,
             outcome=(

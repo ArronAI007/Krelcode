@@ -87,6 +87,58 @@ class SkillPackageManifest:
         }
 
 
+def package_stat_signature(
+    directory: Path,
+    skill_file: Path,
+) -> tuple[tuple[object, ...], ...]:
+    """Cheap change signature for a package without reading file contents."""
+    root = Path(directory).resolve()
+    marker = Path(skill_file).resolve()
+    if marker != root and root not in marker.parents:
+        raise ValueError("SKILL.md 必须位于 Skill 包目录内")
+    if not root.is_dir() or not marker.is_file():
+        raise OSError("Skill 包目录或 SKILL.md 不存在")
+    entries: list[tuple[object, ...]] = []
+    for current, directories, filenames in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        retained_directories = []
+        for name in sorted(directories):
+            if name in _IGNORED_DIRECTORIES:
+                continue
+            child = current_path / name
+            if child.is_symlink():
+                entries.append((
+                    "excluded", child.relative_to(root).as_posix()))
+                continue
+            retained_directories.append(name)
+        directories[:] = retained_directories
+        for filename in sorted(filenames):
+            if filename in _IGNORED_FILES:
+                continue
+            path = current_path / filename
+            relative = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                resolved = path.resolve()
+                if resolved != root and root not in resolved.parents:
+                    entries.append(("excluded", relative))
+                    continue
+            if not path.is_file():
+                entries.append(("excluded", relative))
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                entries.append(("excluded", relative))
+                continue
+            entries.append((
+                relative,
+                info.st_size,
+                info.st_mtime_ns,
+                stat.S_IMODE(info.st_mode),
+            ))
+    return tuple(entries)
+
+
 def build_skill_package_manifest(
     directory: Path,
     skill_file: Path,
@@ -167,4 +219,5 @@ __all__ = [
     "SkillPackageFile",
     "SkillPackageManifest",
     "build_skill_package_manifest",
+    "package_stat_signature",
 ]

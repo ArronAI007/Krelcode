@@ -19,12 +19,12 @@ def _selection(**values):
     return ToolProfileSelection(**base)
 
 
-def test_team_profile_keeps_fifteen_default_tools():
+def test_team_profile_keeps_its_default_tools():
     names = _selection().selected_names()
     assert names is not None
-    assert len(names) == 15
+    assert len(names) == 16
     assert {"read_file", "write_file", "run_command", "find_refs",
-            "memory_search", "load_skill"} <= names
+            "memory_search", "load_skill", "skill"} <= names
     assert "browser_open" not in names
     assert "spawn_agent" not in names
 

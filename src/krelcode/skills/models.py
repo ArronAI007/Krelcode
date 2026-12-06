@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from ..contracts.asset import AssetEnvelope, AssetScope
-from .package import build_skill_package_manifest
+from .package import package_stat_signature
 
 
 class SkillError(Exception):
@@ -64,22 +64,18 @@ class Skill:
                 stat = self.skill_file.stat()
                 created_at = stat.st_mtime
                 updated_at = stat.st_mtime
-                package = build_skill_package_manifest(
-                    self.directory,
-                    self.skill_file,
-                )
-                content_digest = package.digest
-                package_metadata = {
-                    "package_files": [
-                        item.to_dict() for item in package.files],
-                    "package_file_count": len(package.files),
-                    "package_total_bytes": package.total_bytes,
-                    "excluded_paths": list(package.excluded_paths),
-                }
-            except OSError:
+                package_signature = package_stat_signature(
+                    self.directory, self.skill_file)
+            except (OSError, ValueError):
                 created_at = updated_at = 0.0
-                content_digest = ""
-                package_metadata = {}
+                package_signature = ()
+            # Package hashing is deliberately deferred until selection/load/
+            # release.  Discovery only records a cheap stat signature, so
+            # drift can still be detected without reading every asset.
+            content_digest = ""
+            package_metadata: dict[str, object] = {
+                "package_signature": package_signature,
+            }
             object.__setattr__(self, "asset", AssetEnvelope(
                 asset_id=f"skill:{self.name}",
                 asset_type="skill",

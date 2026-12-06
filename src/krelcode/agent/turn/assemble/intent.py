@@ -116,6 +116,7 @@ class TurnIntent:
     mode: str = MODE_GENERAL
     target_files: Tuple[Path, ...] = ()
     tool_bundles: Tuple[str, ...] = ()
+    task_goal: str = ""
 
     @property
     def is_file_explanation(self) -> bool:
@@ -167,7 +168,7 @@ def infer_turn_intent(workspace_root: Path, user_input: str) -> TurnIntent:
 
     has_read_intent = any(_has_term(intent_text, term) for term in _READ_INTENT_TERMS)
     if not has_read_intent or _action_dominates_read(intent_text):
-        return TurnIntent(tool_bundles=tool_bundles)
+        return TurnIntent(tool_bundles=tool_bundles, task_goal=prose)
 
     root = workspace_root.resolve()
     targets = []
@@ -185,9 +186,10 @@ def infer_turn_intent(workspace_root: Path, user_input: str) -> TurnIntent:
         if resolved not in targets:
             targets.append(resolved)
     if not targets:
-        return TurnIntent(tool_bundles=tool_bundles)
+        return TurnIntent(tool_bundles=tool_bundles, task_goal=prose)
     return TurnIntent(
         mode=MODE_EXPLAIN_FILES,
         target_files=tuple(targets),
         tool_bundles=tool_bundles,
+        task_goal=prose,
     )

@@ -668,6 +668,13 @@ Release manifest 记录完整包的逐文件摘要、aggregate digest、previous
 `.krelcode/skills/packages/<digest>/`。回滚会恢复整个目录，并删除目标版本中不存在的
 新增文件；旧版仅含 `SKILL.md` 的 release 仍可兼容回滚。
 
+Skill 发现阶段只记录 package 的 stat 签名，完整 package digest 延迟到 load、resource、
+script 或 release 时计算，并按签名缓存；同一 turn 内重复读取不会重复哈希全部资产。
+`prompt_index` 按运行时 revision 缓存。每个用户 turn 还会根据任务目标生成最多 5 个
+`<skill_candidates>`，按名称/描述/applicability 的词法匹配和 usage 成功率排序；低成功率
+Skill 会带 warning，但不会自动加载正文。主 loop 的 Skill catalog 只有一个所有者：
+`SKILL_CATALOG_DELTA` attachment；`PromptFragmentRegistry` 不再保存第二份索引。
+
 ## 14. Task Capability Lock
 
 每个 Agent turn 在第一轮模型调用前生成一个 `TaskCapabilityLock`，并原样复用于该 turn

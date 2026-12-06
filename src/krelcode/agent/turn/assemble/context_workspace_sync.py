@@ -81,10 +81,13 @@ class ContextWorkspaceSyncMixin:
                     pass
 
             if include_catalogs:
+                intent = getattr(host, "_turn_intent", None)
+                task_goal = str(getattr(intent, "task_goal", "") or "")
                 self._sync_catalog_attachment(
                     ContextAttachmentKind.SKILL_CATALOG_DELTA,
                     getattr(host, "skill_manager", None),
                     skill_catalog_attachment,
+                    task_goal=task_goal,
                 )
                 self._sync_catalog_attachment(
                     ContextAttachmentKind.AGENT_CATALOG_DELTA,
@@ -159,6 +162,7 @@ class ContextWorkspaceSyncMixin:
             kind: ContextAttachmentKind,
             manager: object | None,
             builder: Callable[..., Optional[ContextAttachment]],
+            **builder_kwargs: object,
         ) -> None:
             host = self.host
             item_id = attachment_id(kind)
@@ -166,7 +170,11 @@ class ContextWorkspaceSyncMixin:
                 host.context_attachments.remove(item_id)
                 return
             try:
-                item = builder(manager, host.context_attachments.get(item_id))
+                item = builder(
+                    manager,
+                    host.context_attachments.get(item_id),
+                    **builder_kwargs,
+                )
             except Exception:
                 return
             if item is None:
