@@ -181,3 +181,19 @@ the same `role_for(token)` port. Admin-only Web endpoints are:
 The Tools panel includes tenant selection, tenant creation, token rotation and a
 bounded control-plane audit view. Tenant tokens remain in the server-side
 `TenantTokenStore`; list APIs never expose them.
+
+### OIDC / SAML role adapters
+
+`OIDCAuthenticator` accepts issuer/audience and either an HS256 secret or an
+injected JWT verifier (production verifier should validate IdP JWKS signatures).
+It validates `exp`, `nbf`, `iss`, `aud` and maps `roles`/configured claims to
+`viewer/operator/admin`.
+
+`SAMLAuthenticator` requires an injected assertion verifier that performs XML
+signature validation; unverified assertions are rejected. Both adapters implement
+the same `role_for(token)` port as the local role tokens.
+
+Role tokens can be loaded from the 0600 `[webui].role_tokens_path` JSON file.
+The control audit is also appended to `.krelcode/daemon/control-audit.jsonl`
+(bounded to 10k entries), exposed through `control.tenant.audit`, and downloadable
+as JSONL at `GET /api/v1/control/audit/export` (admin only).

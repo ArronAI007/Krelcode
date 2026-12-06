@@ -293,3 +293,16 @@ def test_tenant_agent_records_do_not_leak_between_tenants(tmp_path: Path):
         assert [item["agent_id"] for item in beta_list] == ["agent-b"]
 
     asyncio.run(scenario())
+
+
+def test_control_audit_is_append_only_exportable(tmp_path: Path):
+    store = TenantStore(tmp_path / "tenants.json")
+    record, _ = store.create("audit-tenant")
+    store.set_policy(record.id, TenantToolPolicy(profile="team-research"))
+    assert store.audit_log_path.is_file()
+    assert store.audit(limit=10)[0]["action"] == "tenant.policy.set"
+
+    export = tmp_path / "audit-export.jsonl"
+    count = store.export_audit(export)
+    assert count >= 2
+    assert export.read_text(encoding="utf-8").count("\n") == count

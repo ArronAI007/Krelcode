@@ -8,6 +8,8 @@ owned by the runtime factory and is intentionally not guessed here.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import secrets
 import threading
 import time
@@ -130,6 +132,8 @@ class TenantStore:
             else self.path.parent / "tenant-workspaces"
         )
         self._lock = threading.RLock()
+        self.audit_log_path = self.path.parent / "control-audit.jsonl"
+        self.audit_max_entries = 10_000
         self._records: dict[str, TenantRecord] = {}
         self._audit: list[dict[str, object]] = []
         self._load()
@@ -168,17 +172,69 @@ class TenantStore:
         actor: str,
         detail: Mapping[str, object] | None = None,
     ) -> None:
-        self._audit.append({
+        record = {
             "action": action,
             "tenant_id": tenant_id,
             "actor": actor,
             "timestamp": time.time(),
             "detail": dict(detail or {}),
-        })
+        }
+        self._audit.append(record)
+        try:
+            self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.audit_log_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            if os.name == "posix":
+                os.chmod(self.audit_log_path, 0o600)
+            lines = self.audit_log_path.read_text(
+                encoding="utf-8").splitlines()
+            if len(lines) > self.audit_max_entries:
+                self.audit_log_path.write_text(
+                    "\n".join(lines[-self.audit_max_entries:]) + "\n",
+                    encoding="utf-8")
+        except OSError:
+            pass
 
     def audit(self, *, limit: int = 100) -> tuple[dict[str, object], ...]:
+        selected = max(1, min(int(limit), self.audit_max_entries))
         with self._lock:
-            return tuple(reversed(self._audit[-max(1, min(int(limit), 1_000)):]))
+            records: list[dict[str, object]] = []
+            try:
+                lines = self.audit_log_path.read_text(
+                    encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            for line in lines[-selected:]:
+                try:
+                    item = json.loads(line)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+                if isinstance(item, dict):
+                    records.append(item)
+            if not records:
+                records = list(self._audit[-selected:])
+            return tuple(reversed(records))
+
+    def export_audit(self, path: Path) -> int:
+        """Export the bounded long-term audit log to a caller-owned path."""
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            try:
+                lines = self.audit_log_path.read_text(
+                    encoding="utf-8").splitlines()
+            except OSError:
+                lines = [
+                    json.dumps(item, ensure_ascii=False)
+                    for item in self._audit
+                ]
+        target.write_text("\n".join(lines) + ("\n" if lines else ""),
+                          encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+        return len(lines)
 
     def create(
         self,

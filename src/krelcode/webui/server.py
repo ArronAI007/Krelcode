@@ -259,6 +259,33 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"audit": list(audit(
                     limit=_query_int(query, "limit", 100, 1, 1_000)))})
                 return
+            if path == "/api/v1/control/audit/export":
+                if not self._require_role(query, ROLE_ADMIN):
+                    return
+                directory = self.dashboard.tenant_control
+                if directory is None:
+                    self._send_json(
+                        {"error": "tenant_control_unavailable"},
+                        HTTPStatus.NOT_FOUND)
+                    return
+                audit = list(getattr(directory, "audit")(limit=10_000))
+                body = "".join(
+                    json.dumps(item, ensure_ascii=False,
+                               separators=(",", ":")) + "\n"
+                    for item in audit
+                ).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header(
+                    "Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="krelcode-control-audit.jsonl"',
+                )
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/api/v1/control/tools":
                 if not self._require_role(query, ROLE_VIEWER):
                     return

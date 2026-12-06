@@ -167,6 +167,25 @@ async function loadControlAudit() {
   }
 }
 
+async function exportControlAudit() {
+  try {
+    const response = await fetch("/api/v1/control/audit/export", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "krelcode-control-audit.jsonl";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    showError(`审计导出失败: ${error.message}`);
+  }
+}
+
 async function createTenant() {
   const name = $("new-tenant-name").value.trim();
   if (!name) return;
@@ -990,6 +1009,7 @@ function bindUI() {
   $("create-tenant").addEventListener("click", createTenant);
   $("rotate-tenant").addEventListener("click", rotateTenant);
   $("load-control-audit").addEventListener("click", loadControlAudit);
+  $("export-control-audit").addEventListener("click", exportControlAudit);
   $("tenant-select").addEventListener("change", (event) => {
     state.tenantId = event.target.value;
     loadToolPolicy().catch((error) => showError(error.message));
