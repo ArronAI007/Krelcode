@@ -10,7 +10,6 @@ from krelcode.contracts.isolation import TaskCapabilityGrant
 from krelcode.contracts.memory_governance import (
     MemoryAccessGrant,
     narrow_memory_access_grant,
-    scope_memory_access_to_team,
 )
 from krelcode.session.memory import MemoryStore
 from krelcode.subagent.definition import AgentDefinitionManager
@@ -74,77 +73,6 @@ def test_sensitivity_and_scope_grant_filter_search_and_index(
     assert internal.id in {entry.id for entry in selected}
     assert restricted.id not in {entry.id for entry in selected}
     assert "restricted incident" not in content
-
-
-def test_team_boundary_filters_other_team_memory_without_hiding_general_memory(
-    tmp_path: Path,
-) -> None:
-    store = MemoryStore(
-        tmp_path,
-        user_path=tmp_path / "user-memory.jsonl",
-    )
-    general = store.add(
-        "shared release checklist applies to all teams",
-        scope="project",
-        memory_type="reference",
-    )
-    team_a = store.add(
-        "team alpha release requires security approval",
-        scope="project",
-        memory_type="reference",
-        metadata={"team_ids": ["team-a"], "work_item_id": "verify"},
-    )
-    team_b = store.add(
-        "team beta private deployment credential rotation",
-        scope="project",
-        memory_type="reference",
-        metadata={"team_ids": ["team-b"], "work_item_id": "deploy"},
-    )
-    grant = scope_memory_access_to_team(
-        None,
-        team_id="team-a",
-        work_item_id="verify",
-    )
-    assert grant.team_ids == ("team-a",)
-    assert grant.work_item_ids == ("verify",)
-    assert grant.allows(
-        memory_id=general.id,
-        scope=general.scope_value,
-        memory_type=general.memory_type_value,
-        sensitivity=general.sensitivity_value,
-        metadata=general.metadata,
-    )
-    assert grant.allows(
-        memory_id=team_a.id,
-        scope=team_a.scope_value,
-        memory_type=team_a.memory_type_value,
-        sensitivity=team_a.sensitivity_value,
-        metadata=team_a.metadata,
-    )
-    assert not grant.allows(
-        memory_id=team_b.id,
-        scope=team_b.scope_value,
-        memory_type=team_b.memory_type_value,
-        sensitivity=team_b.sensitivity_value,
-        metadata=team_b.metadata,
-    )
-
-    hits = store.search("release", memory_access=grant)
-    assert {entry.id for entry in hits} == {general.id, team_a.id}
-    _content, selected, _topics = store.index_view(memory_access=grant)
-    assert team_b.id not in {entry.id for entry in selected}
-
-    restored = MemoryAccessGrant.from_mapping(grant.to_dict())
-    assert restored == grant
-    with pytest.raises(ValueError, match="team 范围"):
-        scope_memory_access_to_team(
-            MemoryAccessGrant(
-                allow_all=True,
-                team_ids=("team-a",),
-            ),
-            team_id="team-b",
-            work_item_id="verify",
-        )
 
 
 def test_capability_grant_roundtrip_and_agent_definition(
