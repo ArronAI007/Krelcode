@@ -152,9 +152,7 @@ from .gateways import (
 )
 from .gateways import install_enterprise_mcp_gateway
 from .runtime import build_loop
-
 from ...daemon.tenant_trust import apply_tenant_trust
-
 if TYPE_CHECKING:
     from ...daemon.server import DaemonAgentRuntime
     from ...daemon.server_runtime import DaemonAgentRuntimeRequest
@@ -177,7 +175,6 @@ async def build_daemon_agent_runtime(
     from ...daemon.server import DaemonAgentRuntime
     from ...mcp.supervisor import MCPSupervisor
     from ...mcp.task_runtime import TaskMCPRuntime
-
     argv = ["--workspace", str(request.workspace_root)]
     if request.config_path is not None:
         argv += ["--config", str(request.config_path)]
@@ -204,6 +201,8 @@ async def build_daemon_agent_runtime(
         approver=approval_broker.request,
         user_input_port=input_broker,
     )
+    if (skill_runtime := loop.skill_manager) is not None:
+        skill_runtime.update_runtime_context(tenant_id=request.tenant_id, project_id=str(request.workspace_root))
     apply_tenant_trust(loop, request)
     redactor = loop.services.core.redactor or SecretRedactor()
     from ...config import load_managed_config

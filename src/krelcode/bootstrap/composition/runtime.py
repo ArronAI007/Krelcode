@@ -668,4 +668,9 @@ async def build_loop(
     apply_catalog_policy(loop.registry, tooling)
     loop.tool_profile = configured_tool_names(
         tooling, all_names=loop.registry.names())
+    skill_manager.update_runtime_context(
+        available_tools=(
+            loop.tool_profile
+            if loop.tool_profile is not None else loop.registry.names()),
+    )
     return loop, manager

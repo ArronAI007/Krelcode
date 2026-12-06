@@ -288,6 +288,10 @@ def build_model_switcher(
                 f"（{admission.status.value}: {admission.reason}）"
             )
         loop.set_llm(provider)
+        skill_runtime = getattr(loop.services.extensions, "skills", None)
+        if skill_runtime is not None:
+            skill_runtime.update_runtime_context(
+                model=str(getattr(inner, "model", "") or ""))
         _apply_context_model_overrides(loop, config, provider)
         loop.mark_model_routing_cache_epoch("manual_switch")
         if subagents is not None:

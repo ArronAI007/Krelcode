@@ -266,6 +266,48 @@ class SkillManager:
             "task_id": str(task_id or ""),
         }
 
+    def update_runtime_context(
+        self,
+        *,
+        available_tools: Optional[Iterable[str]] = None,
+        model: Optional[str] = None,
+        principal_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        project_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        task_id: Optional[str] = None,
+    ) -> None:
+        """Merge live runtime changes without clearing unrelated fields."""
+        identity = self._runtime_identity
+        self.set_runtime_context(
+            available_tools=(
+                self._runtime_tools
+                if available_tools is None else available_tools),
+            available_permissions=self._runtime_permissions,
+            available_environment=self._runtime_environment,
+            available_dependencies=self._runtime_dependencies,
+            model=self._runtime_model if model is None else model,
+            principal_id=(
+                identity.get("principal_id", "")
+                if principal_id is None else principal_id),
+            tenant_id=(
+                identity.get("tenant_id", "")
+                if tenant_id is None else tenant_id),
+            organization_id=(
+                identity.get("organization_id", "")
+                if organization_id is None else organization_id),
+            project_id=(
+                identity.get("project_id", "")
+                if project_id is None else project_id),
+            session_id=(
+                identity.get("session_id", "")
+                if session_id is None else session_id),
+            task_id=(
+                identity.get("task_id", "")
+                if task_id is None else task_id),
+        )
+
     def selection_request(
         self,
         *,

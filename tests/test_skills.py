@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,7 +19,9 @@ from krelcode.core.messages import ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.skills import SkillError, SkillManager, build_skill_tools
+from krelcode.agent.prompt.fragments import PromptFragmentRegistry, skills_fragment
+from krelcode.session.restore import refresh_skill_system_prompt
+from krelcode.skills import SkillError, SkillManager, SkillStage, build_skill_tools
 from krelcode.skills.parser import parse_skill_document
 from krelcode.skills.tools import RunSkillScriptTool
 from krelcode.safety.tool_context import ToolContext
@@ -385,3 +388,57 @@ def test_build_loop_registers_skills_and_no_skills_disables_them(tmp_path):
             ContextAttachmentKind.SKILL_CATALOG_DELTA)) is None
     finally:
         asyncio.run(disabled_manager.shutdown())
+
+
+def test_skill_runtime_context_update_preserves_tools_and_identity(tmp_path):
+    root = tmp_path / "skills"
+    write_skill(
+        root, "deploy", "BODY\n",
+        "name: deploy\ndescription: Deploy\n"
+        "required-tools: run_command\n",
+    )
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    manager.set_runtime_context(
+        available_tools=("read_file",),
+        model="old-model",
+        tenant_id="tenant-a",
+        project_id="/project",
+    )
+    manager.update_runtime_context(model="new-model")
+    decision = manager.select(
+        "deploy",
+        request=manager.selection_request(stage=SkillStage.EXECUTION),
+    )
+    assert decision.missing_tools == ("run_command",)
+    assert decision.skill_name == "deploy"
+    assert manager.selection_request().tenant_id == "tenant-a"
+    assert manager.selection_request().project_id == "/project"
+
+
+def test_skill_catalog_attachment_is_the_single_owner_after_refresh(tmp_path):
+    root = tmp_path / "skills"
+    write_skill(root, "demo", "BODY\n", "name: demo\ndescription: demo\n")
+    manager = SkillManager(tmp_path, extra_paths=[root], home=tmp_path / "home")
+    registry = PromptFragmentRegistry()
+    fragment = skills_fragment(manager.prompt_index())
+    assert fragment is not None
+    registry.register(fragment)
+    synced = []
+
+    class FakeLoop:
+        context_attachments = object()
+        services = SimpleNamespace(
+            extensions=SimpleNamespace(skills=manager),
+            prompt=SimpleNamespace(registry=registry),
+        )
+        prompt_registry = registry
+        history: list[object] = []
+        prompt_snapshot = None
+        skill_base_prompt = ""
+
+        def sync_context_attachments(self, **kwargs):
+            synced.append(kwargs)
+
+    refresh_skill_system_prompt(FakeLoop())
+    assert synced
+    assert registry.get("skills:index") is None

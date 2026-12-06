@@ -973,8 +973,8 @@ async def build_core_services(
         workspace_id=workspace_manifest.workspace_id,
     )
     apply_catalog_policy(loop.registry, context.settings.tooling)
-    loop.tool_profile = configured_tool_names(
-        context.settings.tooling, all_names=loop.registry.names())
+    loop.tool_profile = configured_tool_names(context.settings.tooling, all_names=loop.registry.names())
+    skill_manager.update_runtime_context(available_tools=loop.tool_profile or loop.registry.names())
     state_pointer_store = LocalPartitionedStatePointerStore(
         runtime_state_path.with_suffix("")
     )

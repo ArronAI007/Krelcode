@@ -13,6 +13,7 @@ from typing import (
     Any,
     Awaitable,
     Callable,
+    Iterable,
     List,
     Mapping,
     Optional,
@@ -281,6 +282,20 @@ class SkillManagerPort(Protocol):
     def list_resources(self, name: str) -> Sequence[SkillResourcePort]: ...
     def prompt_index(self) -> str: ...
     def apply_to_prompt(self, prompt: str) -> str: ...
+
+    def update_runtime_context(
+        self,
+        *,
+        available_tools: Optional[Iterable[str]] = None,
+        model: Optional[str] = None,
+        principal_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        project_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        task_id: Optional[str] = None,
+    ) -> None: ...
+
 
 
 SkillReloadPort = Callable[[], SkillReloadReportPort]

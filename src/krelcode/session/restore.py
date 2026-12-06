@@ -26,12 +26,26 @@ def refresh_skill_system_prompt(loop: CheckpointLoopPort) -> None:
     """热重载/恢复会话后，只替换受影响的 catalog attachment。"""
     services = loop.services
     manager = services.extensions.skills
-    loop.sync_context_attachments(
-        include_environment=False,
-        include_catalogs=True,
-        include_mcp=False,
-        include_reminders=False,
-    )
+    try:
+        attachment_store = loop.context_attachments
+    except AttributeError:
+        attachment_store = None
+    if attachment_store is not None:
+        # The main loop has one owner for the Skill catalogue: the
+        # SKILL_CATALOG_DELTA attachment.  Keeping a second copy in the
+        # PromptFragmentRegistry would duplicate the index after every reload.
+        loop.sync_context_attachments(
+            include_environment=False,
+            include_catalogs=True,
+            include_mcp=False,
+            include_reminders=False,
+        )
+        registry = services.prompt.registry
+        if registry is not None and registry.remove("skills:index"):
+            # Clean up snapshots produced by older versions.
+            refresh_registry_snapshot(
+                cast(PromptSnapshotHostPort[PromptSnapshot, Any], loop))
+        return
     # Compatibility for third-party loops without an attachment store.
     registry = services.prompt.registry
     if registry is not None:

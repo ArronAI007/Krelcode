@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Protocol, Sequence
 
 from krelcode.agent.context.context_ports import (
     WorkingContextPort,
@@ -14,6 +14,7 @@ from krelcode.contracts.tool import ToolContext
 from krelcode.contracts.trace import TraceContext
 
 if TYPE_CHECKING:
+    from krelcode.agent.context.attachments import ContextAttachmentStore
     from krelcode.agent.context.compression import ContextManager
     from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
     from krelcode.agent.context.working_context import WorkingContextSnapshot
@@ -119,6 +120,20 @@ class SkillManagerPort(Protocol):
 
     def apply_to_prompt(self, prompt: str) -> str: ...
 
+    def update_runtime_context(
+        self,
+        *,
+        available_tools: Optional[Iterable[str]] = None,
+        model: Optional[str] = None,
+        principal_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        project_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        task_id: Optional[str] = None,
+    ) -> None: ...
+
+
 
 class CheckpointContextServicesPort(Protocol):
     @property
@@ -217,6 +232,8 @@ class CheckpointLoopPort(Protocol):
 
     history: list[Message]
     skill_base_prompt: str
+    @property
+    def context_attachments(self) -> "ContextAttachmentStore": ...
     tool_context: ToolContext
     context_manager: Optional["ContextManager"]
     @property
