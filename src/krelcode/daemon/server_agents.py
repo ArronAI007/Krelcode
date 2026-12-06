@@ -32,6 +32,7 @@ from .server_runtime import (
     DaemonAgentRuntimeFactory,
     DaemonAgentRuntimeRequest,
 )
+from .tenant_feed import durable_feed
 from .tenant_runtime import build_tenant_runtime_request
 from .storage import AgentRecordStore
 
@@ -69,6 +70,7 @@ class DaemonAgentService:
         permission_mode: Optional[str],
         runtime_factory: Optional[DaemonAgentRuntimeFactory],
         agent_store: AgentRecordStore,
+        agent_store_provider: Optional[Callable[[str], AgentRecordStore]] = None,
         job_manager: ShellJobManager,
         redactor: SecretRedactor,
         instance_id: str,
@@ -96,6 +98,7 @@ class DaemonAgentService:
         self.permission_mode = permission_mode
         self.runtime_factory = runtime_factory
         self.agent_store = agent_store
+        self.agent_store_provider = agent_store_provider
         self.job_manager = job_manager
         self.redactor = redactor
         self.instance_id = instance_id
@@ -117,6 +120,10 @@ class DaemonAgentService:
         return self._locks.setdefault(tenant_id, asyncio.Lock())
     def _agents_for(self, tenant_id: str) -> Any:
         return self._agents_by_tenant.get(tenant_id)
+    def _store_for(self, tenant_id: str) -> AgentRecordStore:
+        if self.agent_store_provider is not None and tenant_id:
+            return self.agent_store_provider(tenant_id)
+        return self.agent_store
     def has_active_work(self) -> bool:
         for runtime in self._runtimes.values():
             list_tasks = getattr(runtime.task_runtime, "list_tasks", None)
@@ -152,7 +159,15 @@ class DaemonAgentService:
                 pass
         self._runtimes.clear()
         self._agents_by_tenant.clear()
-
+    async def invalidate_runtime(self, tenant_id: str = "") -> None:
+        key = str(tenant_id or "")
+        runtime = self._runtimes.pop(key, None)
+        self._agents_by_tenant.pop(key, None)
+        if runtime is not None:
+            try:
+                await runtime.resources.close_all()
+            except Exception:
+                pass
     async def _ensure_runtime(
         self, tenant_id: str = "",
     ) -> Tuple[DaemonAgentRuntime, Any]:
@@ -191,17 +206,17 @@ class DaemonAgentService:
             self._runtimes[key] = runtime
             self._agents_by_tenant[key] = agents
             return runtime, agents
-
     async def on_event(
         self, event: AgentEvent, *, tenant_id: str = "",
     ) -> None:
         try:
             agents = self._agents_for(tenant_id)
+            store = self._store_for(tenant_id)
             if isinstance(event, SubagentSpawned):
                 handle = agents.get(event.agent_id) if agents else None
                 if handle is not None:
                     await asyncio.to_thread(
-                        self.agent_store.upsert,
+                        store.upsert,
                         handle.id,
                         _agent_record(handle, self.instance_id),
                     )
@@ -220,9 +235,10 @@ class DaemonAgentService:
             elif isinstance(event, SubagentFinished):
                 values["result"] = handle.result
                 values["error"] = handle.error
-            await asyncio.to_thread(self.agent_store.upsert, agent_id, values)
+            await asyncio.to_thread(store.upsert, agent_id, values)
         except Exception as exc:
-            self.agent_store.issues.append(f"agent event 持久化失败: {exc}")
+            self._store_for(tenant_id).issues.append(
+                f"agent event 持久化失败: {exc}")
 
     async def dispatch(
         self,
@@ -234,7 +250,7 @@ class DaemonAgentService:
         if operation.startswith("task."):
             return await self._dispatch_task(operation, params, tenant_id)
         if operation == "list":
-            return self.merged_agents()
+            return self.merged_agents(tenant_id)
         if operation == "definitions":
             _, manager = await self._ensure_runtime(tenant_id)
             return {"lines": manager.definition_lines()}
@@ -276,7 +292,7 @@ class DaemonAgentService:
                 origin_task_id=str(params.get("local_task_id") or ""),
             )
             await asyncio.to_thread(
-                self.agent_store.upsert,
+                self._store_for(tenant_id).upsert,
                 handle.id,
                 _agent_record(handle, self.instance_id),
             )
@@ -286,7 +302,7 @@ class DaemonAgentService:
             "retry", "record_result",
         }:
             agent_id = _required(params, "agent_id")
-            durable = self.agent_store.load(agent_id)
+            durable = self._store_for(tenant_id).load(agent_id)
             if operation == "feed" and (
                     durable is not None
                     and durable.get("status") not in {"running", "paused", "queued"}):
@@ -294,6 +310,7 @@ class DaemonAgentService:
                     agent_id,
                     after_sequence=int(params.get("after_sequence") or 0),
                     limit=int(params.get("limit") or 200),
+                    tenant_id=tenant_id,
                 )
             if operation == "wait" and (
                     durable is not None
@@ -304,7 +321,7 @@ class DaemonAgentService:
                 handle = await manager.wait(
                     agent_id, timeout=float(params.get("timeout") or 60.0))
                 await asyncio.to_thread(
-                    self.agent_store.upsert,
+                    self._store_for(tenant_id).upsert,
                     handle.id,
                     _agent_record(handle, self.instance_id),
                 )
@@ -370,7 +387,7 @@ class DaemonAgentService:
                 handle = await manager.kill(agent_id)
                 action = "killed"
             await asyncio.to_thread(
-                self.agent_store.upsert,
+                self._store_for(tenant_id).upsert,
                 handle.id,
                 _agent_record(handle, self.instance_id),
             )
@@ -547,43 +564,31 @@ class DaemonAgentService:
 
     def _durable_feed(
         self, agent_id: str, *, after_sequence: int, limit: int,
+        tenant_id: str = "",
     ) -> Dict[str, Any]:
-        from ..subagent.sidechain import SidechainStore, read_sidechain
+        try:
+            return durable_feed(
+                self,
+                agent_id,
+                after_sequence=after_sequence,
+                limit=limit,
+                tenant_id=tenant_id,
+            )
+        except KeyError as exc:
+            raise RPCError(str(exc), code="not_found") from exc
 
-        store = SidechainStore(self.workspace_root, redactor=self.redactor)
-        path = store.resolve(agent_id)
-        if path is None:
-            raise RPCError(f"未找到子代理 sidechain: {agent_id}", code="not_found")
-        records = read_sidechain(path)
-        entries = [
-            {
-                "agent_id": agent_id,
-                "sequence": int(item.get("sequence") or 0),
-                "kind": str(item.get("kind") or "event"),
-                "text": str(item.get("text") or ""),
-                "ts": float(item.get("ts") or 0.0),
-                "data": dict(item.get("data") or {}),
-            }
-            for item in records
-            if item.get("type") == "feed"
-            and int(item.get("sequence") or 0) > max(0, int(after_sequence))
-        ]
-        entries = entries[:max(1, min(int(limit), 1_000))]
-        latest = max(
-            [int(item.get("sequence") or 0) for item in records
-             if item.get("type") == "feed"] or [0])
-        return {
-            "agent_id": agent_id,
-            "after_sequence": max(0, int(after_sequence)),
-            "latest_sequence": latest,
-            "next_sequence": entries[-1]["sequence"] if entries else max(0, int(after_sequence)),
-            "dropped_through": 0,
-            "entries": entries,
+    def merged_agents(self, tenant_id: str = "") -> List[Dict[str, Any]]:
+        records = {
+            str(item.get("agent_id")): item
+            for item in self._store_for(tenant_id).list()
         }
-
-    def merged_agents(self) -> List[Dict[str, Any]]:
-        records = {str(item.get("agent_id")): item for item in self.agent_store.list()}
-        for agents in self._agents_by_tenant.values():
+        if tenant_id:
+            agent_groups = [self._agents_by_tenant.get(tenant_id)]
+        else:
+            agent_groups = list(self._agents_by_tenant.values())
+        for agents in agent_groups:
+            if agents is None:
+                continue
             for handle in agents._handles.values():
                 records[handle.id] = _agent_record(handle, self.instance_id)
         ordered = sorted(

@@ -105,3 +105,10 @@ KRELCODE_TENANT_<TENANT_ID>_<SECRET_REFERENCE>
 
 This prevents an unprefixed host secret from being silently reused by a tenant.
 The runtime factory remains responsible for enforcing host/container isolation.
+
+Tenant agent records and durable sidechains are also scoped by tenant workspace:
+`agent.list/feed/wait` cannot read another tenant's durable records. Policy
+changes invalidate the cached tenant runtime, so the next task/agent call rebuilds
+with the new profile. Legacy tenant records without a credential prefix are
+migrated to `KRELCODE_TENANT_<ID>_` at load time and never fall back to unprefixed
+host secrets.

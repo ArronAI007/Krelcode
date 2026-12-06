@@ -87,6 +87,7 @@ async def dispatch_control(
             TenantToolPolicy.from_mapping(params.get("policy")),
             actor=tenant_id or "instance-admin",
         )
+        await server.agent_service.invalidate_runtime(target)
         return {"tenant_id": target, "policy": updated.policy.as_dict()}
     if operation in {
         "control.tools.snapshot",

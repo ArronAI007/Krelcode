@@ -46,6 +46,7 @@ from .server_runtime import (
 )
 from .storage import AgentRecordStore, DurableJobRecord, JobRecordStore
 from .control_plane import dispatch_control
+from .sandbox_builder import build_sandbox
 from .tenant_jobs import tenant_job_resources
 from .tenants import ROLE_ADMIN, ROLE_MEMBER, TenantStore
 from .transport import (
@@ -93,6 +94,7 @@ class DaemonServer:
         self.redactor = SecretRedactor()
         self.job_store = JobRecordStore(self.paths, redactor=self.redactor)
         self.agent_store = AgentRecordStore(self.paths, redactor=self.redactor)
+        self._agent_stores: Dict[str, AgentRecordStore] = {}
         self.tenants = TenantStore(self.paths.tenants)
         self.jobs = ShellJobManager(
             self.bus, workspace_root=self.workspace_root, redactor=self.redactor)
@@ -120,6 +122,7 @@ class DaemonServer:
             permission_mode=self.permission_mode,
             runtime_factory=self.agent_runtime_factory,
             agent_store=self.agent_store,
+            agent_store_provider=self._tenant_agent_store,
             tenant_policy_provider=self._tenant_policy,
             tenant_workspace_provider=self._tenant_workspace,
             job_manager_provider=self._tenant_job_manager,
@@ -200,6 +203,8 @@ class DaemonServer:
             })
             lost_jobs = self.job_store.reconcile(self.instance_id)
             lost_agents = self.agent_store.reconcile(self.instance_id)
+            for tenant in self.tenants.list():
+                self._tenant_agent_store(tenant.id).reconcile(self.instance_id)
             if lost_jobs or lost_agents:
                 self.log(
                     "[daemon] 恢复 durable metadata: "
@@ -472,6 +477,19 @@ class DaemonServer:
 
     # Compatibility wrappers for callers that used the historical private
     # methods before agent runtime management became a composed service.
+    def _tenant_agent_store(self, tenant_id: str) -> AgentRecordStore:
+        key = str(tenant_id or "")
+        if not key:
+            return self.agent_store
+        existing = self._agent_stores.get(key)
+        if existing is not None:
+            return existing
+        workspace = self._tenant_workspace(key)
+        store = AgentRecordStore(
+            DaemonPaths(workspace).ensure(), redactor=self.redactor)
+        self._agent_stores[key] = store
+        return store
+
     def _tenant_policy(self, tenant_id: str) -> object | None:
         record = self.tenants.get(tenant_id)
         return record.policy if record is not None else None
@@ -685,40 +703,7 @@ class DaemonServer:
     def _build_sandbox(
         self, tenant_id: str = "",
     ) -> Optional[ExecutionSandbox]:
-        tenant = self.tenants.get(tenant_id) if tenant_id else None
-        if self.no_sandbox or (tenant is not None and tenant.no_sandbox):
-            return None
-        section = self.config.get("sandbox") or {}
-        if not isinstance(section, dict):
-            section = {}
-        backend = (
-            (tenant.sandbox_backend if tenant is not None else "")
-            or self.sandbox_backend
-            or section.get("backend", "auto")
-        )
-        network = (
-            tenant.sandbox_network
-            if tenant is not None and tenant.sandbox_network is not None
-            else bool(self.sandbox_network)
-            if self.sandbox_network is not None
-            else bool(section.get("network", False))
-        )
-        raw_install_paths = (
-            section.get("user_install_paths")
-            or section.get("install_paths")
-            or ()
-        )
-        if isinstance(raw_install_paths, str):
-            raw_install_paths = [raw_install_paths]
-        return ExecutionSandbox(
-            self.workspace_root,
-            backend=str(backend),
-            network=network,
-            allow_user_install=bool(section.get("user_install", True)),
-            install_network=bool(section.get("install_network", True)),
-            user_install_roots=tuple(
-                Path(path).expanduser() for path in raw_install_paths),
-        )
+        return build_sandbox(self, tenant_id)
 
 
 def _required(params: Dict[str, Any], key: str) -> str:

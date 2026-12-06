@@ -256,3 +256,38 @@ def test_tenant_jobs_are_isolated_from_daemon_jobs(tmp_path: Path):
         await _manager.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_legacy_tenant_records_get_credential_prefix(tmp_path: Path):
+    path = tmp_path / "tenants.json"
+    path.write_text(
+        '{"schema_version":1,"tenants":[{"id":"tenant-old","name":"old",'
+        '"token_hash":"x","role":"member","enabled":true,"created_at":1}]}',
+        encoding="utf-8",
+    )
+    store = TenantStore(path)
+    record = store.get("tenant-old")
+    assert record is not None
+    assert record.credential_prefix == "KRELCODE_TENANT_TENANT-OLD_"
+
+
+def test_tenant_agent_records_do_not_leak_between_tenants(tmp_path: Path):
+    server = DaemonServer(tmp_path, idle_timeout=0, log=lambda _line: None)
+    alpha, _ = server.tenants.create("alpha")
+    beta, _ = server.tenants.create("beta")
+    server._tenant_agent_store(alpha.id).upsert("agent-a", {"status": "completed"})
+    server._tenant_agent_store(beta.id).upsert("agent-b", {"status": "completed"})
+
+    async def scenario():
+        alpha_list = await server.dispatch(
+            RPCRequest.create("agent.list", {}),
+            tenant_id=alpha.id, role="member",
+        )
+        beta_list = await server.dispatch(
+            RPCRequest.create("agent.list", {}),
+            tenant_id=beta.id, role="member",
+        )
+        assert [item["agent_id"] for item in alpha_list] == ["agent-a"]
+        assert [item["agent_id"] for item in beta_list] == ["agent-b"]
+
+    asyncio.run(scenario())

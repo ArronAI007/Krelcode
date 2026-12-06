@@ -94,8 +94,12 @@ class TenantRecord:
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> "TenantRecord":
+        tenant_id = str(raw.get("id") or "")
+        prefix = str(raw.get("credential_prefix") or "")
+        if not prefix and tenant_id:
+            prefix = f"KRELCODE_TENANT_{tenant_id.upper()}_"
         return cls(
-            id=str(raw.get("id") or ""),
+            id=tenant_id,
             name=str(raw.get("name") or ""),
             token_hash=str(raw.get("token_hash") or ""),
             role=str(raw.get("role") or ROLE_MEMBER),
@@ -108,7 +112,7 @@ class TenantRecord:
                 if isinstance(raw.get("sandbox_network"), bool) else None
             ),
             no_sandbox=bool(raw.get("no_sandbox", False)),
-            credential_prefix=str(raw.get("credential_prefix") or ""),
+            credential_prefix=prefix,
             policy=TenantToolPolicy.from_mapping(raw.get("policy")),
         )
 
