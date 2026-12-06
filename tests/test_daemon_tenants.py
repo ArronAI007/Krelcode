@@ -91,3 +91,35 @@ def test_daemon_control_plane_creates_tenants_and_scopes_policy(tmp_path: Path):
             )
 
     run(scenario())
+
+
+def test_tenant_token_rotation_and_control_audit(tmp_path: Path):
+    server = DaemonServer(tmp_path)
+
+    async def scenario():
+        created = await server.dispatch(
+            RPCRequest.create("control.tenant.create", {"name": "rotate-me"}),
+            tenant_id="", role="admin",
+        )
+        tenant_id = created["tenant"]["id"]
+        old_token = created["token"]
+        assert server.tenants.authenticate(old_token) is not None
+
+        rotated = await server.dispatch(
+            RPCRequest.create("control.tenant.rotate", {
+                "tenant_id": tenant_id,
+            }),
+            tenant_id="", role="admin",
+        )
+        assert server.tenants.authenticate(old_token) is None
+        assert server.tenants.authenticate(rotated["token"]) is not None
+
+        audit = await server.dispatch(
+            RPCRequest.create("control.tenant.audit", {}),
+            tenant_id="", role="admin",
+        )
+        actions = [item["action"] for item in audit["audit"]]
+        assert "tenant.create" in actions
+        assert "tenant.rotate" in actions
+
+    run(scenario())

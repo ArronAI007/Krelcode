@@ -40,6 +40,8 @@ The daemon exposes tenant-scoped control RPCs over its existing JSON transport:
 control.tenant.create   instance admin only; returns a one-time tenant token
 control.tenant.list     instance admin only
 control.tenant.disable  instance admin only
+control.tenant.rotate   instance admin only; old token invalid immediately
+control.tenant.audit    instance admin only; content-light control audit
 control.tools.policy.get  viewer/member/admin for own tenant
 control.tools.policy.set  member/admin for own tenant
 ```
@@ -52,3 +54,7 @@ tenant's policy, and a tenant admin cannot create/disable tenants.
 This is a control-plane tenancy boundary. Workspace/task execution isolation is
 owned by the daemon runtime factory and must be configured separately; do not treat
 a tenant policy as a filesystem/process sandbox.
+
+Tenant creation, rotation, disable and policy changes are recorded in the
+tenant store audit list (bounded, content-light). Tokens are rotated explicitly;
+the old token stops authenticating immediately.

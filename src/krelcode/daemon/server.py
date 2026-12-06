@@ -467,6 +467,19 @@ class DaemonServer:
             self._require_instance_admin(tenant_id, role)
             record = self.tenants.disable(str(params.get("tenant_id") or ""))
             return {"tenant": record.as_dict()}
+        if operation == "control.tenant.rotate":
+            self._require_instance_admin(tenant_id, role)
+            record, token = self.tenants.rotate(
+                str(params.get("tenant_id") or ""))
+            return {
+                "tenant": record.as_dict(),
+                "token": token,
+                "token_shown_once": True,
+            }
+        if operation == "control.tenant.audit":
+            self._require_instance_admin(tenant_id, role)
+            return {"audit": list(self.tenants.audit(
+                limit=int(params.get("limit") or 100)))}
         if operation in {
             "control.tools.policy.get",
             "control.tools.policy.set",
@@ -491,6 +504,7 @@ class DaemonServer:
             updated = self.tenants.set_policy(
                 target,
                 TenantToolPolicy.from_mapping(params.get("policy")),
+                actor=tenant_id or "instance-admin",
             )
             return {"tenant_id": target, "policy": updated.policy.as_dict()}
         raise RPCError(

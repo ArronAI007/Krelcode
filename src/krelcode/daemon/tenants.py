@@ -102,6 +102,7 @@ class TenantStore:
         self.path = Path(path)
         self._lock = threading.RLock()
         self._records: dict[str, TenantRecord] = {}
+        self._audit: list[dict[str, object]] = []
         self._load()
 
     def _load(self) -> None:
@@ -117,12 +118,38 @@ class TenantStore:
             record = TenantRecord.from_dict(item)
             if record.id:
                 self._records[record.id] = record
+        audit = raw.get("audit")
+        if isinstance(audit, list):
+            self._audit = [
+                dict(item) for item in audit if isinstance(item, Mapping)
+            ][-1_000:]
 
     def _save(self) -> None:
         atomic_write_json(self.path, {
             "schema_version": 1,
             "tenants": [item.as_dict() for item in self._records.values()],
+            "audit": self._audit[-1_000:],
         })
+
+    def _append_audit(
+        self,
+        action: str,
+        *,
+        tenant_id: str,
+        actor: str,
+        detail: Mapping[str, object] | None = None,
+    ) -> None:
+        self._audit.append({
+            "action": action,
+            "tenant_id": tenant_id,
+            "actor": actor,
+            "timestamp": time.time(),
+            "detail": dict(detail or {}),
+        })
+
+    def audit(self, *, limit: int = 100) -> tuple[dict[str, object], ...]:
+        with self._lock:
+            return tuple(reversed(self._audit[-max(1, min(int(limit), 1_000)):]))
 
     def create(
         self,
@@ -149,6 +176,10 @@ class TenantStore:
         )
         with self._lock:
             self._records[record.id] = record
+            self._append_audit(
+                "tenant.create", tenant_id=record.id, actor="instance-admin",
+                detail={"name": record.name, "role": record.role},
+            )
             self._save()
         return record, token
 
@@ -169,7 +200,33 @@ class TenantStore:
         with self._lock:
             return tuple(sorted(self._records.values(), key=lambda item: item.id))
 
-    def set_policy(self, tenant_id: str, policy: TenantToolPolicy) -> TenantRecord:
+    def rotate(self, tenant_id: str) -> tuple[TenantRecord, str]:
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            record = self._records.get(str(tenant_id or ""))
+            if record is None:
+                raise KeyError(f"未知 tenant: {tenant_id}")
+            updated = TenantRecord(
+                id=record.id,
+                name=record.name,
+                token_hash=_token_hash(token),
+                role=record.role,
+                enabled=record.enabled,
+                created_at=record.created_at,
+                policy=record.policy,
+            )
+            self._records[record.id] = updated
+            self._append_audit("tenant.rotate", tenant_id=record.id, actor="instance-admin")
+            self._save()
+        return updated, token
+
+    def set_policy(
+        self,
+        tenant_id: str,
+        policy: TenantToolPolicy,
+        *,
+        actor: str = "instance-admin",
+    ) -> TenantRecord:
         with self._lock:
             record = self._records.get(str(tenant_id or ""))
             if record is None:
@@ -184,10 +241,14 @@ class TenantStore:
                 policy=policy,
             )
             self._records[record.id] = updated
+            self._append_audit(
+                "tenant.policy.set", tenant_id=record.id, actor=actor,
+                detail={"policy": policy.as_dict()},
+            )
             self._save()
             return updated
 
-    def disable(self, tenant_id: str) -> TenantRecord:
+    def disable(self, tenant_id: str, *, actor: str = "instance-admin") -> TenantRecord:
         with self._lock:
             record = self._records.get(str(tenant_id or ""))
             if record is None:
@@ -202,6 +263,7 @@ class TenantStore:
                 policy=record.policy,
             )
             self._records[record.id] = updated
+            self._append_audit("tenant.disable", tenant_id=record.id, actor=actor)
             self._save()
             return updated
 
