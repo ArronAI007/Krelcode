@@ -14,6 +14,7 @@ from dataclasses import replace
 
 from .models import Skill, SkillError
 from .package import (
+    PackageDirectoryIndex,
     SkillPackageManifest,
     build_skill_package_manifest,
     package_signature_fingerprint,
@@ -49,10 +50,12 @@ class SkillPackageCache:
             tuple[PackageSignature, SkillPackageManifest],
         ] = {}
         self._lock = threading.RLock()
+        self._index = PackageDirectoryIndex()
 
     def clear(self) -> None:
         with self._lock:
             self._cache.clear()
+            self._index.clear()
 
     def manifest(
         self,
@@ -62,7 +65,8 @@ class SkillPackageCache:
     ) -> SkillPackageManifest:
         key = (str(skill.directory), str(skill.skill_file))
         current = (
-            package_stat_signature(skill.directory, skill.skill_file)
+            package_stat_signature(
+                skill.directory, skill.skill_file, index=self._index)
             if signature is None else signature
         )
         with self._lock:
@@ -105,7 +109,7 @@ class SkillPackageCache:
             return self.manifest(skill)
         try:
             signature = package_stat_signature(
-                skill.directory, skill.skill_file)
+                skill.directory, skill.skill_file, index=self._index)
         except (OSError, ValueError) as exc:
             raise SkillError(f"读取 Skill package 失败: {exc}") from exc
         baseline = skill.asset.metadata.get("package_signature")

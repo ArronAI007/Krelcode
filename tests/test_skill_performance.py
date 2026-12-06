@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import krelcode.skills.package as package_module
 import krelcode.skills.package_cache as package_cache_module
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
 from krelcode.safety.tool_context import ToolContext
@@ -234,3 +235,33 @@ def test_load_fails_closed_when_allowed_tools_cannot_be_enforced(
     ))
     assert result.is_error is True
     assert result.data["allowed_tools_unenforceable"] is True
+
+
+def test_package_signature_reuses_directory_listings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "demo")
+    skill_dir = root / "demo"
+    index = package_module.PackageDirectoryIndex()
+    first = package_module.package_stat_signature(
+        skill_dir, skill_dir / "SKILL.md", index=index)
+    calls = 0
+    original = package_module.os.listdir
+
+    def counted(path):
+        nonlocal calls
+        calls += 1
+        return original(path)
+
+    monkeypatch.setattr(package_module.os, "listdir", counted)
+    second = package_module.package_stat_signature(
+        skill_dir, skill_dir / "SKILL.md", index=index)
+    assert second == first
+    assert calls == 0
+    (skill_dir / "new.txt").write_text("new", encoding="utf-8")
+    third = package_module.package_stat_signature(
+        skill_dir, skill_dir / "SKILL.md", index=index)
+    assert third != first
+    assert calls >= 1

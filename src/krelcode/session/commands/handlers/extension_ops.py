@@ -537,7 +537,8 @@ async def handle_skill(ctx: CommandContext) -> CommandResult:
     name = parts[0].strip()
     arguments = parts[1] if len(parts) > 1 else ""
     try:
-        prompt = ctx.skills.user_prompt(name, arguments)
+        prompt = ctx.skills.user_prompt(
+            name, arguments, include_resources=False)
         skill = ctx.skills.get(name)
         template = _template_for_command(ctx, name)
         if skill is not None and not template.reminder_ids:
@@ -565,7 +566,8 @@ async def handle_skill_command(ctx: CommandContext) -> CommandResult:
     assert ctx.skills is not None
     name = ctx.request.name
     try:
-        prompt = ctx.skills.user_prompt(name, ctx.request.arguments)
+        prompt = ctx.skills.user_prompt(
+            name, ctx.request.arguments, include_resources=False)
         skill = ctx.skills.get(name)
         template = _template_for_command(ctx, name)
         if skill is not None and not template.reminder_ids:

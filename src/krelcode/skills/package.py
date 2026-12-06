@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -18,6 +19,7 @@ _IGNORED_DIRECTORIES = frozenset({
     ".svn",
     ".pytest_cache",
     "__pycache__",
+    ".krelcode-run",
 })
 _IGNORED_FILES = frozenset({".DS_Store"})
 
@@ -87,9 +89,45 @@ class SkillPackageManifest:
         }
 
 
+class PackageDirectoryIndex:
+    """Cache directory listings while still stat-ing every file.
+
+    Directory mtime detects file additions/removals; file stat detects content
+    changes.  This avoids repeating os.scandir/sort on stable skill trees
+    without weakening drift detection.
+    """
+
+    def __init__(self) -> None:
+        self._cache: dict[Path, tuple[int, tuple[str, ...]]] = {}
+        self._lock = threading.RLock()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._cache.clear()
+
+    def names(self, path: Path) -> tuple[str, ...]:
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            return ()
+        with self._lock:
+            cached = self._cache.get(path)
+            if cached is not None and cached[0] == mtime:
+                return cached[1]
+        try:
+            names = tuple(sorted(os.listdir(path)))
+        except OSError:
+            return ()
+        with self._lock:
+            self._cache[path] = (mtime, names)
+        return names
+
+
 def package_stat_signature(
     directory: Path,
     skill_file: Path,
+    *,
+    index: PackageDirectoryIndex | None = None,
 ) -> tuple[tuple[object, ...], ...]:
     """Cheap change signature for a package without reading file contents."""
     root = Path(directory).resolve()
@@ -99,24 +137,25 @@ def package_stat_signature(
     if not root.is_dir() or not marker.is_file():
         raise OSError("Skill 包目录或 SKILL.md 不存在")
     entries: list[tuple[object, ...]] = []
-    for current, directories, filenames in os.walk(root, followlinks=False):
-        current_path = Path(current)
-        retained_directories = []
-        for name in sorted(directories):
+
+    def walk(current_path: Path) -> None:
+        names = (
+            index.names(current_path)
+            if index is not None else tuple(sorted(os.listdir(current_path)))
+        )
+        for name in names:
             if name in _IGNORED_DIRECTORIES:
                 continue
-            child = current_path / name
-            if child.is_symlink():
-                entries.append((
-                    "excluded", child.relative_to(root).as_posix()))
-                continue
-            retained_directories.append(name)
-        directories[:] = retained_directories
-        for filename in sorted(filenames):
-            if filename in _IGNORED_FILES:
-                continue
-            path = current_path / filename
+            path = current_path / name
             relative = path.relative_to(root).as_posix()
+            if path.is_dir() and not path.is_symlink():
+                walk(path)
+                continue
+            if path.is_symlink() and path.is_dir():
+                entries.append(("excluded", relative))
+                continue
+            if name in _IGNORED_FILES:
+                continue
             if path.is_symlink():
                 resolved = path.resolve()
                 if resolved != root and root not in resolved.parents:
@@ -136,6 +175,8 @@ def package_stat_signature(
                 info.st_mtime_ns,
                 stat.S_IMODE(info.st_mode),
             ))
+
+    walk(root)
     return tuple(entries)
 
 
@@ -228,6 +269,7 @@ __all__ = [
     "SkillPackageFile",
     "SkillPackageManifest",
     "build_skill_package_manifest",
+    "PackageDirectoryIndex",
     "package_signature_fingerprint",
     "package_stat_signature",
 ]

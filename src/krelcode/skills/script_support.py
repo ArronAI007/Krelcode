@@ -23,8 +23,10 @@ def snapshot_script(manager: SkillManager, skill: Any, path: Path) -> Path:
     data = path.read_bytes()
     manifest = manager.package_manifest(skill)
     assert_package_file_matches(manifest, skill.directory, path, data)
+    run_dir = skill.directory / ".krelcode-run"
+    run_dir.mkdir(parents=True, exist_ok=True)
     fd, raw_temp = tempfile.mkstemp(
-        prefix=".krelcode-script-", suffix=path.suffix, dir=skill.directory)
+        prefix=".krelcode-script-", suffix=path.suffix, dir=run_dir)
     temp = Path(raw_temp)
     try:
         with os.fdopen(fd, "wb") as handle:

@@ -599,9 +599,16 @@ class SkillManager:
                 cache_key, already_loaded_marker(skill, decision))
         return content
 
-    def user_prompt(self, name: str, arguments: str = "") -> str:
+    def user_prompt(
+        self,
+        name: str,
+        arguments: str = "",
+        *,
+        include_resources: bool = True,
+    ) -> str:
         loaded = self.load(
-            name, arguments, for_model=False, append_arguments=True)
+            name, arguments, for_model=False, append_arguments=True,
+            include_resources=include_resources)
         if arguments.strip():
             return loaded
         return f"{loaded}\n\nUser request:\n请按照该 skill 的说明执行。"
