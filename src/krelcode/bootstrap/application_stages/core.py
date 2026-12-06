@@ -114,7 +114,6 @@ from ...storage.runtime_catalog import (
     register_task_runtime_objects,
     register_workspace,
 )
-from ...tools.catalog_tool import AssetCatalogTool
 from ...tools.catalog_profiles import (
     apply_catalog_policy,
     configured_tool_names,
@@ -973,10 +972,6 @@ async def build_core_services(
         environment_lifecycle.artifact_transfer.evidence_store,
         workspace_id=workspace_manifest.workspace_id,
     )
-    loop.services.core.registry.register(AssetCatalogTool(
-        state_object_catalog,
-        lifecycle_planner=LocalCatalogLifecyclePlanner(state_object_catalog),
-    ))
     apply_catalog_policy(loop.registry, context.settings.tooling)
     loop.tool_profile = configured_tool_names(
         context.settings.tooling, all_names=loop.registry.names())

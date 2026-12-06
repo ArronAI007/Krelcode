@@ -72,7 +72,6 @@ from ...storage.runtime_catalog import (
     register_task_runtime_objects,
     register_workspace,
 )
-from ...tools.catalog_tool import AssetCatalogTool
 from ...storage.state_pointer_store import LocalPartitionedStatePointerStore
 from ...storage.derived_index_store import LocalDerivedIndexStore
 from ...storage.object_references import LocalObjectReferenceRegistry
@@ -718,10 +717,6 @@ async def build_daemon_agent_runtime(
         environment_lifecycle.artifact_transfer.evidence_store,
         workspace_id=workspace_manifest.workspace_id,
     )
-    loop.services.core.registry.register(AssetCatalogTool(
-        state_object_catalog,
-        lifecycle_planner=LocalCatalogLifecyclePlanner(state_object_catalog),
-    ))
     state_pointer_store = LocalPartitionedStatePointerStore(
         runtime_state_path.with_suffix("")
     )

@@ -16,7 +16,7 @@ def test_team_profile_beats_minimal_on_code_intelligence_tasks():
 
     assert (minimal.selected_tools, minimal.passed) == (10, 0)
     assert (team.selected_tools, team.passed) == (15, 3)
-    assert (full.selected_tools, full.passed) == (34, 3)
+    assert (full.selected_tools, full.passed) == (33, 3)
     assert minimal.tool_errors == 3
     assert team.tool_errors == 0
     assert team.tool_selection_errors == 0

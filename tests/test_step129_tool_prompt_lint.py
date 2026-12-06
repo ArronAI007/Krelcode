@@ -228,7 +228,7 @@ def test_all_known_model_visible_tools_have_schema_valid_examples():
 
     report = lint_tool_registry(registry)
 
-    assert len(tools) == 38
+    assert len(tools) == 37
     assert report.tool_count == len(tools)
     assert report.error_count == 0
     assert report.warning_count == 0

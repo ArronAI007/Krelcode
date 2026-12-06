@@ -10,10 +10,8 @@ from krelcode.lsp.manager import LSPManager
 from krelcode.lsp.tools import build_lsp_tools
 from krelcode.session.memory import MemoryStore
 from krelcode.session.media_memory import MediaMemoryService
-from krelcode.session.media_memory_tool import MediaMemoryIngestTool
 from krelcode.session.memory_tool import MemorySearchTool
 from krelcode.tools.builtin.check_syntax import CheckSyntaxTool
-from krelcode.tools.code_impact_tool import CodeImpactTool
 from krelcode.tools.builtin.database_migration import (
     MigrationOptions,
     build_migration_tools,
@@ -51,7 +49,7 @@ def default_tools(
     media_memory: Optional[MediaMemoryService] = None,
     derived_view_runtime: Optional[object] = None,
 ) -> List[Tool]:
-    """内置工具集（18 个；子代理工具在 build_loop 按需注册）。
+    """内置工具集（17 个；子代理工具在 build_loop 按需注册）。
     MCP 远程工具在运行时追加注册；Memory、Web、Browser、Notebook 与数据库
     迁移能力只在对应运行时/配置显式传入时装配，保持基础工具集向后兼容。"""
     tools: List[Tool] = [
@@ -63,10 +61,6 @@ def default_tools(
         GrepTool(),
         GlobTool(),
         RepoMapTool(),
-        CodeImpactTool(
-            lsp_manager,
-            view_runtime=derived_view_runtime,
-        ),
         FindRefsTool(),
         CheckSyntaxTool(),
         AskUserTool(),
@@ -78,12 +72,13 @@ def default_tools(
     ]
     if memory_store is not None:
         tools.append(MemorySearchTool(memory_store))
-    if media_memory is not None:
-        tools.append(MediaMemoryIngestTool(media_memory))
     if lsp_manager is not None and lsp_manager.enabled:
         tools.extend(build_lsp_tools(lsp_manager))
     if web_runtime is not None and web_runtime.options.enabled:
-        tools.extend(web_runtime.build_tools())
+        tools.extend(
+            tool for tool in web_runtime.build_tools()
+            if tool.name != "web_fetch"
+        )
     if browser_runtime is not None and browser_runtime.options.enabled:
         from ...browser.tools import build_browser_tools
 
