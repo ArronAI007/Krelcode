@@ -25,8 +25,14 @@ from .tui.mouse import MouseEvent
 
 ENTER_ALT_SCREEN = "\x1b[?1049h"
 LEAVE_ALT_SCREEN = "\x1b[?1049l"
-ENABLE_BUTTON_MOUSE = "\x1b[?1002h\x1b[?1006h"
-DISABLE_BUTTON_MOUSE = "\x1b[?1002l\x1b[?1006l"
+# Terminal.app and a few multiplexers differ in which tracking mode they honor.
+# Enable button tracking and any-motion SGR tracking together; disabling all
+# modes on stop is critical: a stale 1002/1003 mode makes the user's shell lose
+# native text selection after Krelcode exits.
+ENABLE_BUTTON_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h"
+DISABLE_BUTTON_MOUSE = (
+    "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l"
+)
 SYNC_BEGIN = "\x1b[?2026h"
 SYNC_END = "\x1b[?2026l"
 CLEAR_SCREEN = "\x1b[2J\x1b[H"
@@ -107,7 +113,6 @@ def _slice_display(text: str, start: int, end: int) -> str:
         if position >= end:
             break
     return "".join(out)
-
 def _truncate_ansi(text: str, width: int) -> str:
     out: list[str] = []
     used = 0
@@ -145,17 +150,13 @@ class ThinkingBlock:
 class _TranscriptWriter(io.TextIOBase):
     def __init__(self, surface: "AltScreenSurface") -> None:
         self.surface = surface
-
     def isatty(self) -> bool:
         return True
-
     def writable(self) -> bool:
         return True
-
     def write(self, text: str) -> int:
         self.surface.write_transcript(text)
         return len(text)
-
     def flush(self) -> None:
         return None
 
@@ -164,7 +165,6 @@ class AltScreenSurface:
 
     # 退出时回填到主屏幕的最大行数；更早的内容省略，避免刷屏整屏历史。
     FINAL_DUMP_MAX_LINES = 200
-
     def __init__(
         self,
         *,
