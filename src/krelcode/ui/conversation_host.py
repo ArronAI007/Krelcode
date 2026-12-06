@@ -106,7 +106,7 @@ class ConversationHost:
         history_path: Optional[Path] = None,
         persist_history: Optional[bool] = None,
         tui_mouse: bool = False,
-        ui_mode: str = "native",
+        ui_mode: str = "fullscreen",
     ) -> None:
         if (input_broker is not None
                 and loop.services.core.user_input_port is None):

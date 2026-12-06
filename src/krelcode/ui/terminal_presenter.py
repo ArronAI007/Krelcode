@@ -85,7 +85,7 @@ class TerminalPresenter:
         history_path: Optional[pathlib.Path] = None,
         persist_history: Optional[bool] = None,
         tui_mouse: bool = False,
-        ui_mode: str = "native",
+        ui_mode: str = "fullscreen",
     ) -> None:
         self.loop = loop
         self.tool_names = tool_names
@@ -96,7 +96,7 @@ class TerminalPresenter:
         self.tui_mouse = tui_mouse
         self.workspace_root = loop.tool_context.workspace_root
         self.use_color = auto_color()
-        self.ui_mode = str(ui_mode or "native").lower()
+        self.ui_mode = str(ui_mode or "fullscreen").lower()
         if self.ui_mode not in {"native", "fullscreen"}:
             raise ValueError(f"未知 UI 模式: {ui_mode}")
         if self.ui_mode == "fullscreen" and not sys.stdout.isatty():
