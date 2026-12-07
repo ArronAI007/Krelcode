@@ -60,6 +60,22 @@ class EditBuffer:
         self.text = self.before + text + self.after
         self.cursor += len(text)
 
+    def replace_range(self, start: int, end: int, text: str) -> None:
+        """Replace ``[start, end)`` and leave the cursor after ``text``."""
+        start = max(0, min(start, len(self.text)))
+        end = max(start, min(end, len(self.text)))
+        self.text = self.text[:start] + text + self.text[end:]
+        self.cursor = start + len(text)
+
+    def delete_range(self, start: int, end: int) -> str:
+        """Delete ``[start, end)`` and return the removed text."""
+        start = max(0, min(start, len(self.text)))
+        end = max(start, min(end, len(self.text)))
+        removed = self.text[start:end]
+        self.text = self.text[:start] + self.text[end:]
+        self.cursor = start
+        return removed
+
     def clear(self) -> None:
         self.text = ""
         self.cursor = 0

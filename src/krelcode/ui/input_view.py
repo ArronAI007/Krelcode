@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Optional, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Optional, Sequence
 
 from .render import DIM, RESET
 from .tui.editor_layout import display_width, layout_text
+from .tui.mouse import MouseEvent
 
 MIN_INPUT_ROWS = 5
 
@@ -35,6 +36,7 @@ class InputWindow:
     hidden_bottom: int
     cursor_offset: int
     cursor_column: int = 0
+    top_index: int = 0
 
 
 def build_input_window(
@@ -126,6 +128,7 @@ def build_bottom_lines(
         top_rule = f"{DIM}{top_rule}{RESET}"
         bottom_rule = f"{DIM}{bottom_rule}{RESET}"
     result = [*panels, top_rule, *window.lines, bottom_rule]
+    panel_drop = 0
     if status:
         rendered = f"  {status}"
         if color:
@@ -134,14 +137,44 @@ def build_bottom_lines(
     result.extend(suggestions[:max(0, max_bottom - len(result))])
     if len(result) > max_bottom:
         # 先丢弃底部 dock 上方最早的 panel，保住输入框上下边框。
-        drop = min(len(result) - max_bottom, len(panels))
-        result = result[drop:]
+        panel_drop = min(len(result) - max_bottom, len(panels))
+        result = result[panel_drop:]
         if len(result) > max_bottom:
             result = result[-max_bottom:]
+    window = replace(window, top_index=len(panels) - panel_drop)
     return result, window
 
 
+class InputClickMixin:
+    """Give AltScreenPrompt a visual input hit-test without growing alt_screen."""
+
+    surface: Any
+
+    def input_click(self, event: MouseEvent) -> Optional[tuple[int, int]]:
+        if not event.is_left_click:
+            return None
+        surface = self.surface
+        if not surface.input_visible:
+            return None
+        rows, columns = _terminal_size()
+        bottom = surface._bottom_lines(columns)
+        window = surface._input_window
+        top = rows - len(bottom) + window.top_index
+        row = event.y - 1 - top
+        if row < 0 or row >= len(window.lines):
+            return None
+        return row, max(0, event.x - 1)
+
+
+def _terminal_size() -> tuple[int, int]:
+    import shutil
+
+    size = shutil.get_terminal_size((80, 24))
+    return size.lines, size.columns
+
+
 __all__ = [
+    "InputClickMixin",
     "InputWindow",
     "build_bottom_lines",
     "build_input_window",

@@ -693,3 +693,92 @@ def test_answer_returns_directly_to_bounded_input_prompt():
     assert lines[1] and set(lines[1]) == {"─"}
     assert lines[2] == IDLE_PROMPT
     assert lines[3].startswith(lines[1])     # 下边界
+
+
+def test_line_editor_undo_redo_and_kill_yank(monkeypatch):
+    master_fd, slave_fd = pty.openpty()
+    stream = os.fdopen(slave_fd, "r", encoding="utf-8", buffering=1)
+    monkeypatch.setattr(repl.sys, "stdin", stream)
+    monkeypatch.setattr(
+        TerminalLineEditor, "available", property(lambda _self: True))
+
+    def drain_terminal_output():
+        try:
+            while os.read(master_fd, 4096):
+                pass
+        except OSError:
+            pass
+
+    drainer = threading.Thread(target=drain_terminal_output, daemon=True)
+    drainer.start()
+    writer = threading.Timer(
+        0.05,
+        os.write,
+        args=(master_fd, b"abc\x1f\x1bz\r"),
+    )
+    writer.start()
+    try:
+        editor = TerminalLineEditor(PromptWriter(enabled=False), match_slash_commands)
+        assert editor.readline(lambda: IDLE_PROMPT) == TerminalSubmission("abc")
+    finally:
+        writer.cancel()
+        stream.close()
+        os.close(master_fd)
+
+
+def test_line_editor_ctrl_g_opens_external_editor(monkeypatch):
+    master_fd, slave_fd = pty.openpty()
+    stream = os.fdopen(slave_fd, "r", encoding="utf-8", buffering=1)
+    monkeypatch.setattr(repl.sys, "stdin", stream)
+    monkeypatch.setattr(
+        TerminalLineEditor, "available", property(lambda _self: True))
+
+    def drain_terminal_output():
+        try:
+            while os.read(master_fd, 4096):
+                pass
+        except OSError:
+            pass
+
+    drainer = threading.Thread(target=drain_terminal_output, daemon=True)
+    drainer.start()
+    writer = threading.Timer(0.05, os.write, args=(master_fd, b"abc\x07\r"))
+    writer.start()
+    try:
+        editor = TerminalLineEditor(
+            PromptWriter(enabled=False),
+            match_slash_commands,
+            on_external_editor=lambda text: text + "!",
+        )
+        assert editor.readline(lambda: IDLE_PROMPT) == TerminalSubmission("abc!")
+    finally:
+        writer.cancel()
+        stream.close()
+        os.close(master_fd)
+
+
+def test_line_editor_kill_and_yank_keys(monkeypatch):
+    master_fd, slave_fd = pty.openpty()
+    stream = os.fdopen(slave_fd, "r", encoding="utf-8", buffering=1)
+    monkeypatch.setattr(repl.sys, "stdin", stream)
+    monkeypatch.setattr(
+        TerminalLineEditor, "available", property(lambda _self: True))
+
+    def drain_terminal_output():
+        try:
+            while os.read(master_fd, 4096):
+                pass
+        except OSError:
+            pass
+
+    drainer = threading.Thread(target=drain_terminal_output, daemon=True)
+    drainer.start()
+    writer = threading.Timer(0.05, os.write, args=(master_fd, b"abc\x15\x19\r"))
+    writer.start()
+    try:
+        editor = TerminalLineEditor(PromptWriter(enabled=False), match_slash_commands)
+        assert editor.readline(lambda: IDLE_PROMPT) == TerminalSubmission("abc")
+    finally:
+        writer.cancel()
+        stream.close()
+        os.close(master_fd)

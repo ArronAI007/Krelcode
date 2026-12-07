@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from krelcode.ui.tui.editor_session import EditSession
+
+
+def test_undo_redo_round_trips_text_and_cursor() -> None:
+    session = EditSession()
+    session.insert("abc")
+    assert (session.buffer.text, session.buffer.cursor) == ("abc", 3)
+
+    assert session.undo() is True
+    assert session.buffer.text == ""
+    assert session.undo() is False
+    assert session.redo() is True
+    assert session.buffer.text == "abc"
+
+
+def test_kill_and_yank_share_the_kill_ring() -> None:
+    session = EditSession()
+    session.buffer.set_text("hello world", 5)
+    assert session.kill_to_end() is True
+    assert session.buffer.text == "hello"
+    assert session.kill_ring.peek() == " world"
+
+    assert session.yank() is True
+    assert session.buffer.text == "hello world"
+    assert session.buffer.cursor == len("hello world")
+
+
+def test_kill_to_start_does_not_delete_previous_lines() -> None:
+    session = EditSession()
+    session.buffer.set_text("first\nsecond", len("first\nsec"))
+    assert session.kill_to_start() is True
+    assert session.buffer.text == "first\nond"
+
+
+def test_large_paste_uses_pi_marker_and_expands() -> None:
+    session = EditSession()
+    pasted = "\n".join(f"line {index}" for index in range(11))
+    session.paste(pasted)
+    assert session.buffer.text == "[paste #1 +11 lines]"
+    assert session.expanded_text() == pasted
+
+    assert session.backspace() is True
+    assert session.buffer.text == ""
+
+
+def test_small_multiline_paste_stays_editable() -> None:
+    session = EditSession()
+    session.paste("one\ntwo")
+    assert session.buffer.text == "one\ntwo"
+    assert session.expanded_text() == "one\ntwo"
+
+
+def test_visual_click_moves_cursor_to_wrapped_cell() -> None:
+    session = EditSession()
+    session.buffer.set_text("abcdefghij")
+    assert session.set_cursor_visual(1, 2, width=4) is True
+    assert session.buffer.cursor == 6
+
+
+def test_click_input_cursor_uses_prompt_hit_test() -> None:
+    from krelcode.ui.tui.editor_session import click_input_cursor
+    from krelcode.ui.tui.mouse import MouseEvent
+
+    class Prompt:
+        def input_click(self, event):
+            return 0, 3
+
+    session = EditSession()
+    session.buffer.set_text("abcdef")
+    event = MouseEvent(0, 4, 10, pressed=True)
+    assert click_input_cursor(session, Prompt(), event, columns=80) is True
+    assert session.buffer.cursor == 3

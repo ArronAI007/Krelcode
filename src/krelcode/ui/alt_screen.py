@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional, TextIO
 
 from .prompt_writer import PromptWriter, _display_width
-from .input_view import InputWindow, build_bottom_lines
+from .input_view import InputClickMixin, InputWindow, build_bottom_lines
 from .render import DIM, RESET, auto_color
 from .terminal_markdown import render_markdown
 from .tui.mouse import MouseEvent
@@ -709,8 +709,10 @@ class AltScreenSurface:
         self._input_window = window
         return bottom
 
-class AltScreenPrompt(PromptWriter):
+class AltScreenPrompt(InputClickMixin, PromptWriter):
     """PromptWriter-compatible facade backed by :class:`AltScreenSurface`."""
+
+    surface: AltScreenSurface
 
     def __init__(self, surface: AltScreenSurface, *, color: bool) -> None:
         super().__init__(enabled=False, color=color)

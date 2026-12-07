@@ -13,7 +13,9 @@ import os
 import pathlib
 import shlex
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Awaitable, Callable, Optional, cast
@@ -260,7 +262,44 @@ class TerminalPresenter:
                 self.alt_screen.copy_selection
                 if self.alt_screen is not None else None
             ),
+            on_external_editor=self._open_external_editor,
         )
+
+    def _open_external_editor(self, text: str) -> Optional[str]:
+        """Run $VISUAL/$EDITOR on the draft and return the edited text."""
+        command = (
+            os.environ.get("VISUAL")
+            or os.environ.get("EDITOR")
+            or ("notepad" if sys.platform == "win32" else "nano")
+        )
+        path = ""
+        self.prompt.suspend()
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".md", encoding="utf-8", delete=False
+            ) as handle:
+                handle.write(text)
+                path = handle.name
+            result = subprocess.run(
+                [*shlex.split(command), path],
+                text=True,
+                errors="replace",
+            )
+            if result.returncode != 0:
+                self._emit("  external editor exited with an error; draft unchanged\n")
+                return None
+            return pathlib.Path(path).read_text(
+                encoding="utf-8", errors="replace").removesuffix("\n")
+        except (OSError, ValueError) as exc:
+            self._emit(f"  external editor failed: {exc}\n")
+            return None
+        finally:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            self.prompt.resume_or_show(self.prompt_text)
 
     def _register_tool_click_anchor(self, index: int) -> None:
         self._tool_click_anchors[index] = self._output_row_sequence

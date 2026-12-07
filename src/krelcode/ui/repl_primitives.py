@@ -47,6 +47,11 @@ from .editor import (
 )
 from .render import CYAN, DIM, RESET, auto_color
 from .tui.controller import PanelController
+from .tui.editor_session import (
+    EditSession,
+    apply_session_escape,
+    click_input_cursor,
+)
 from .tui.mouse import (
     MOUSE_DISABLE,
     MOUSE_ENABLE,
@@ -118,7 +123,9 @@ class TerminalLineEditor:
         b"[H", b"OH", b"[1~", b"[7~", b"[F", b"OF", b"[4~", b"[8~",
         b"[3~", b"[3;5~", b"[5~", b"[6~", b"[200~", b"[Z", b"[13;2u", b"[13;3u",
         b"[27;2;13~", b"[27;3;13~",
-        b"b", b"B", b"f", b"F", b"\x7f", b"\r", b"\n",
+        b"b", b"B", b"f", b"F", b"d", b"D", b"y", b"Y", b"z", b"Z",
+        b"[1;5D", b"[1;5C", b"[1;3D", b"[1;3C", b"[45;6u",
+        b"\x7f", b"\r", b"\n",
     })
 
     def __init__(self, prompt: PromptWriter,
@@ -130,7 +137,10 @@ class TerminalLineEditor:
                  mouse_reporting: bool = False,
                  on_mouse_click: Optional[Callable[[MouseEvent], bool]] = None,
                  on_viewport_key: Optional[Callable[[str], bool]] = None,
-                 on_copy: Optional[Callable[[], bool]] = None) -> None:
+                 on_copy: Optional[Callable[[], bool]] = None,
+                 on_external_editor: Optional[
+                     Callable[[str], Optional[str]]] = None,
+                 ) -> None:
         self._prompt = prompt
         self._suggest = suggest
         self._color = color
@@ -140,6 +150,8 @@ class TerminalLineEditor:
         self._on_mouse_click = on_mouse_click
         self._on_viewport_key = on_viewport_key
         self._on_copy = on_copy
+        self._on_external_editor = on_external_editor
+        self._session: Optional[EditSession] = None
         self._diff_pager: Optional[DiffPager] = None
         self._on_diff_pager_change = on_diff_pager_change
         self._pending_input = bytearray()
@@ -198,7 +210,8 @@ class TerminalLineEditor:
             self._set_mouse_reporting(fd, False)
             if self._mouse_reporting:
                 self._set_mouse_reporting(fd, True)
-        buffer = EditBuffer()
+        self._session = EditSession()
+        buffer = self._session.buffer
         self._pending_images = []
         search: Optional[HistorySearch] = None
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -257,7 +270,7 @@ class TerminalLineEditor:
                             search.query += pasted.replace("\n", " ")
                             self._run_history_search(search, buffer)
                         else:
-                            buffer.insert(pasted)
+                            self._session.paste(pasted)
                         self._refresh(prompt_text(), buffer, search=search)
                         continue
                     if self._panels is not None:
@@ -275,6 +288,10 @@ class TerminalLineEditor:
                         if mouse_event is not None:
                             _mouse_debug(f"event={mouse_event}")
                             terminal_size = shutil.get_terminal_size((80, 24))
+                            if click_input_cursor(self._session, self._prompt, mouse_event,
+                                                  columns=terminal_size.columns):
+                                self._refresh(prompt_text(), buffer, search=search)
+                                continue
                             self._panels.set_prompt_origin(
                                 terminal_size.lines,
                                 self._prompt.rendered_rows,
@@ -313,14 +330,40 @@ class TerminalLineEditor:
                         elif sequence in (b"\r", b"\n"):
                             search = None
                         else:
+                            handled, queue_next = apply_session_escape(
+                                self._session, sequence)
+                            if handled:
+                                if queue_next:
+                                    return TerminalSubmission(
+                                        self._session.expanded_text(),
+                                        queue_next=True,
+                                        images=tuple(self._pending_images),
+                                    )
+                                self._refresh(prompt_text(), buffer)
+                                continue
                             escaped = self._apply_escape_sequence(
                                 sequence,
                                 buffer,
                                 images=tuple(self._pending_images),
                             )
                             if escaped is not None:
-                                return escaped
+                                return (
+                                    self._submission(escaped)
+                                    if isinstance(escaped, TerminalSubmission)
+                                    else escaped
+                                )
                             search = None
+                        self._refresh(prompt_text(), buffer)
+                        continue
+                    handled, queue_next = apply_session_escape(
+                        self._session, sequence)
+                    if handled:
+                        if queue_next:
+                            return TerminalSubmission(
+                                self._session.expanded_text(),
+                                queue_next=True,
+                                images=tuple(self._pending_images),
+                            )
                         self._refresh(prompt_text(), buffer)
                         continue
                     escaped = self._apply_escape_sequence(
@@ -329,7 +372,11 @@ class TerminalLineEditor:
                         images=tuple(self._pending_images),
                     )
                     if escaped is not None:
-                        return escaped
+                        return (
+                            self._submission(escaped)
+                            if isinstance(escaped, TerminalSubmission)
+                            else escaped
+                        )
                     self._navigate_history(sequence, buffer)
                     self._refresh(prompt_text(), buffer)
                     continue
@@ -368,17 +415,17 @@ class TerminalLineEditor:
                 if char == "\r":
                     self._swallow_crlf_tail(fd)
                     return TerminalSubmission(
-                        buffer.text,
+                        self._session.expanded_text(),
                         images=tuple(self._pending_images),
                     )
                 if char == "\n":               # Ctrl-J：插入换行
-                    buffer.insert("\n")
+                    self._session.insert("\n")
                 if char in ("\x7f", "\x08"):
-                    buffer.backspace()
+                    self._session.backspace()
                 elif char == "\x04":             # Ctrl-D
                     if not buffer.text:
                         raise EOFError
-                    buffer.delete()
+                    self._session.delete()
                 elif char == "\x03":             # Ctrl-C（通常由 ISIG 先行处理）
                     if self._on_copy is not None and self._on_copy():
                         self._refresh(prompt_text(), buffer, search=search)
@@ -389,15 +436,26 @@ class TerminalLineEditor:
                 elif char == "\x05":             # Ctrl-E
                     buffer.move_end()
                 elif char == "\x02":             # Ctrl-B
-                    buffer.move_left()
+                    self._session.move_left()
                 elif char == "\x06":             # Ctrl-F
-                    buffer.move_right()
+                    self._session.move_right()
                 elif char == "\x0b":             # Ctrl-K
-                    buffer.delete_to_end()
+                    self._session.kill_to_end()
                 elif char == "\x15":             # Ctrl-U
-                    buffer.delete_to_start()
+                    self._session.kill_to_start()
                 elif char == "\x17":             # Ctrl-W
-                    buffer.delete_word_before()
+                    self._session.kill_word_before()
+                elif char == "\x19":             # Ctrl-Y
+                    self._session.yank()
+                elif char == "\x1f":             # Ctrl-_
+                    self._session.undo()
+                elif char == "\x07":             # Ctrl-G
+                    edited = (
+                        self._on_external_editor(self._session.expanded_text())
+                        if self._on_external_editor is not None else None
+                    )
+                    if edited is not None:
+                        self._session.set_text(edited)
                 elif char == "\x10":             # Ctrl-P
                     self._navigate_history(b"[A", buffer)
                 elif char == "\x0e":             # Ctrl-N
@@ -412,7 +470,7 @@ class TerminalLineEditor:
                     image = read_clipboard_image()
                     if image is not None and len(self._pending_images) < MAX_IMAGES:
                         self._pending_images.append(image)
-                        buffer.insert(f"[图片 {len(self._pending_images)}]")
+                        self._session.insert(f"[图片 {len(self._pending_images)}]")
                 elif char == "\t":
                     if (self._panels is not None
                             and self._panels.handle_key("tab")):
@@ -420,7 +478,7 @@ class TerminalLineEditor:
                     else:
                         self._complete(buffer)
                 elif char >= " " and char != "\x7f":
-                    buffer.insert(char)
+                    self._session.insert(char)
                 self._refresh(prompt_text(), buffer, search=search)
         finally:
             if self._panels is not None:
@@ -555,6 +613,10 @@ class TerminalLineEditor:
             buffer.set_text(search.match_text)
         return matched
 
+    def _submission(self, result: TerminalSubmission) -> TerminalSubmission:
+        text = self._session.expanded_text() if self._session else result.text
+        return result if text == result.text else TerminalSubmission(
+            text, queue_next=result.queue_next, images=result.images)
     @staticmethod
     def _apply_escape_sequence(
         sequence: bytes,

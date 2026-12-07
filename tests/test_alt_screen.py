@@ -278,3 +278,24 @@ def test_editor_layout_wraps_by_display_width_and_tracks_cursor():
     cjk = layout_text("中文中文", 0, 4, width=4)
     assert [row.text for row in cjk.rows] == ["中文", "中文"]
     assert (cjk.cursor_row, cjk.cursor_column) == (1, 0)
+
+
+def test_input_click_maps_screen_cell_to_visual_row(monkeypatch):
+    import shutil
+    from krelcode.ui import input_view
+    from krelcode.ui.tui.mouse import MouseEvent
+
+    columns, rows = 80, 24
+    monkeypatch.setattr(input_view, "_terminal_size", lambda: (rows, columns))
+    surface = AltScreenSurface(color=False)
+    prompt = AltScreenPrompt(surface, color=False)
+    surface.set_input(
+        "abcdef",
+        cursor_row=0,
+        cursor_column=0,
+        visible=True,
+    )
+    bottom = surface._bottom_lines(columns)
+    top = rows - len(bottom) + surface._input_window.top_index
+    event = MouseEvent(0, 4, top + 1, pressed=True)
+    assert prompt.input_click(event) == (0, 3)
