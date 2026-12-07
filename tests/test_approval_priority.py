@@ -48,3 +48,18 @@ def test_broker_serves_higher_risk_first() -> None:
         assert await high == "no"
 
     asyncio.run(scenario())
+
+
+def test_cancelled_queued_request_is_removed_from_queue() -> None:
+    async def scenario() -> None:
+        broker = ApprovalBroker()
+        task = asyncio.create_task(
+            broker.request(ToolCall("queued", "run_command", {}), "queued"))
+        await asyncio.sleep(0)
+        assert broker.queued == 1
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert broker.queued == 0
+        assert broker.queued_requests == ()
+
+    asyncio.run(scenario())

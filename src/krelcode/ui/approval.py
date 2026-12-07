@@ -41,6 +41,7 @@ class ApprovalRequest:
     request_id: str = ""
     action_request: Optional[ActionApprovalRequest] = None
     priority: int = 1
+    sequence: int = 0
 
 
 def _approval_priority(action_request: Optional[ActionApprovalRequest]) -> int:
@@ -88,7 +89,10 @@ class ApprovalBroker:
 
     @property
     def queued_requests(self) -> tuple[ApprovalRequest, ...]:
-        return tuple(self._queued.values())
+        return tuple(sorted(
+            self._queued.values(),
+            key=lambda request: (-request.priority, request.sequence),
+        ))
 
     async def request(self, tool_call: ToolCall, reason: str) -> str:
         """SandboxPolicy approver 入口；返回归一化的 yes/no/always。"""
@@ -126,6 +130,7 @@ class ApprovalBroker:
         future: asyncio.Future[str] = (
             asyncio.get_running_loop().create_future())
         priority = _approval_priority(action_request)
+        sequence = next(self._sequence)
         approval = ApprovalRequest(
             tool_call,
             reason,
@@ -133,6 +138,7 @@ class ApprovalBroker:
             request_id,
             action_request=action_request,
             priority=priority,
+            sequence=sequence,
         )
         self._by_id[request_id] = approval
         early = self._early.pop(request_id, None)
@@ -140,11 +146,11 @@ class ApprovalBroker:
             future.set_result(early)
         else:
             self._queued[request_id] = approval
-            await self._requests.put(
-                (-priority, next(self._sequence), approval))
+            await self._requests.put((-priority, sequence, approval))
         try:
             return await future
         finally:
+            self._queued.pop(request_id, None)
             if self._pending is approval:
                 self._pending = None
             self._by_id.pop(request_id, None)
@@ -161,9 +167,13 @@ class ApprovalBroker:
 
     async def next_request(self) -> Optional[ApprovalRequest]:
         """等待下一个审批项；broker 关闭时返回 None。"""
-        _priority, _sequence, request = await self._requests.get()
-        if request is None:
-            return None
+        while True:
+            _priority, _sequence, request = await self._requests.get()
+            if request is None:
+                return None
+            if not request.future.done():
+                break
+            self._queued.pop(request.request_id, None)
         if self._closed:
             if not request.future.done():
                 request.future.set_result(NO)

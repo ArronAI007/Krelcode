@@ -291,6 +291,9 @@ class TerminalPresenter:
         if overlay is None:
             return False
         self.overlays.push(overlay)
+        on_open = getattr(overlay, "on_open", None)
+        if callable(on_open):
+            on_open()
         self._render_overlay()
         return True
 

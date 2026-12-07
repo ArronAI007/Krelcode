@@ -102,9 +102,13 @@ def build_command_overlay(
         overlay = ChoiceOverlay(
             "model", "Models · Enter 切换 · Esc 取消", models, index,
             searchable=True)
-        schedule_model_discovery(
-            catalog, overlay, current_model, render_overlay,
-            task_slot=task_slot, configured_only=True)
+
+        def start_discovery() -> None:
+            schedule_model_discovery(
+                catalog, overlay, current_model, render_overlay,
+                task_slot=task_slot, configured_only=True)
+
+        setattr(overlay, "on_open", start_discovery)
         return overlay
     return None
 
