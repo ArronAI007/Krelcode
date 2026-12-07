@@ -9,6 +9,7 @@ directory is stale and what to run.
 
 from __future__ import annotations
 
+from ...runtime.execution.task_event_commit import attach_event_committer
 from ...runtime.execution.task_runtime import LocalTaskRuntime
 from ...runtime.execution.task_state_store import RuntimeStateStoreCorrupted
 from .context import BuildStageError
@@ -19,7 +20,14 @@ __all__ = ["open_task_runtime"]
 def open_task_runtime(**kwargs: object) -> LocalTaskRuntime:
     state_directory = kwargs.get("state_directory")
     try:
-        return LocalTaskRuntime(**kwargs)  # type: ignore[arg-type]
+        runtime = LocalTaskRuntime(**kwargs)  # type: ignore[arg-type]
+        # 事件落盘走"有序单写者 + flush 栅栏"：非关键事件的 state 快照不再
+        # 阻塞 emit 热路径；终态/审批/副作用前由 flush_journal 保证落盘。
+        attach_event_committer(runtime)
+        # 启动期收口"取消收尾超预算"的任务：只在物理任务确实结束后才把
+        # CANCELLING 变成 CANCELLED，并留下可审计的迁移（T026）。
+        runtime.reconcile_pending_cancels()
+        return runtime
     except RuntimeStateStoreCorrupted as exc:
         raise BuildStageError(
             "持久化任务状态与当前版本不兼容，无法安全恢复：\n"

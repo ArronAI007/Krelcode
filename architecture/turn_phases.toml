@@ -89,6 +89,7 @@ modules = [
 
 [phases.replay]
 modules = [
+  "cancel_budget",
   "loop_control",
   "loop_runner",
   "loop_state",
@@ -102,6 +103,7 @@ modules = [
 
 [phases.entry]
 modules = [
+  "cancel_state",
   "inline_runtime",
   "loop",
   "query",

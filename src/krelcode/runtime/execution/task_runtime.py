@@ -89,6 +89,8 @@ from krelcode.contracts.task_lifecycle import (
 )
 from krelcode.contracts.task_lifecycle_derivation import classify_task_error
 from krelcode.contracts.task_lifecycle import TaskErrorClass, TaskErrorInfo
+from .task_cancel_budget import mark_pending_cancel, reap_with_budget
+from .task_event_commit import defer_or_persist
 from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
 from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
 from krelcode.contracts.task_notifications import (
@@ -603,7 +605,6 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
         return await self.recover(latest.task_id, executor)
 
 
-
     async def recover_latest_from_bundle(
         self,
         task_id: str,
@@ -792,10 +793,13 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
         for child_id in children:
             await self.cancel(child_id)
         self._transition(task_id, RuntimeTaskStatus.CANCELLING)
-        task = self._tasks.get(task_id)
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        if not await reap_with_budget(
+                self._tasks.get(task_id),
+                float(getattr(self, "cancel_finish_budget_seconds", 10.0) or 0.0)):
+            # 收尾超预算：停在 CANCELLING 并留下待对账证据，绝不假装已取消。
+            self._states[task_id] = mark_pending_cancel(self.inspect(task_id))
+            self._persist(force=True)
+            return True
         self._transition(
             task_id,
             RuntimeTaskStatus.CANCELLED,
@@ -2398,9 +2402,7 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
         )
         if cursor is None:
             raise RuntimeStateCommitError("event journal append failed")
-        if not self._persist():
-            return cursor
-        self._sync_state_pointer(task_id, cursor)
+        defer_or_persist(self, task_id, cursor=cursor)
         return cursor
 
     def _append_trace(
@@ -2910,7 +2912,6 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
             completion.cancel()
 
 
-
     def _apply_state_projection_patch(
         self,
         state: RuntimeTaskState,
@@ -3302,8 +3303,6 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
                     > self._persisted_sequences.get(task_id, 0)
                 ):
                     self._mark_waiting_storage(task_id, error)
-
-
 
 
 # re-exported from .task_runtime_support (public surface preserved)

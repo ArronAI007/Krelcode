@@ -334,6 +334,52 @@ class TaskRecoveryMixin(TaskRebuildMixin):
             return recovered_handle
 
 
+        def pending_reconcile_tasks(self) -> tuple[str, ...]:
+            """收尾超预算、停在 ``CANCELLING`` 等待对账的任务。
+
+            ``cancel()`` 超预算时写 ``pending_reconcile``（见
+            ``task_cancel_budget.mark_pending_cancel``）；这里是让它"看得见"
+            的唯一入口，启动期与 doctor 都消费它。
+            """
+            pending: list[str] = []
+            for candidate_id, candidate in self._states.items():
+                if candidate.status is not RuntimeTaskStatus.CANCELLING:
+                    continue
+                details = getattr(candidate.error_info, "details", None) or {}
+                if isinstance(details, Mapping) and details.get(
+                        "pending_reconcile"):
+                    pending.append(candidate_id)
+            return tuple(sorted(pending))
+
+        def reconcile_pending_cancels(self) -> tuple[str, ...]:
+            """把待对账的取消收口为 ``CANCELLED``，返回被收口的 task id。
+
+            只收口"物理任务确实已经结束"的记录；仍在跑的保持 pending——否则
+            就是把"以为停了其实还在跑"写进持久状态。
+            """
+            closed: list[str] = []
+            for pending_id in self.pending_reconcile_tasks():
+                physical = self._tasks.get(pending_id)
+                if physical is not None and not physical.done():
+                    continue
+                # 走正规状态迁移：它负责 journal 事件、序号与指针一致性；
+                # 直接 replace 会让重载时的完整性校验把记录隔离成
+                # WAITING_STORAGE（"修好了却读不出来"）。
+                self._transition(
+                    pending_id,
+                    RuntimeTaskStatus.CANCELLED,
+                    lease=None,
+                    reason="pending cancel reconciled",
+                )
+                current = self._states[pending_id]
+                self._states[pending_id] = replace(
+                    current, error_info=None, error="")
+                self._persist(force=True)
+                self._tasks.pop(pending_id, None)
+                closed.append(pending_id)
+            return tuple(closed)
+
+
         def _acquire_recovery_fence(
             self,
             task_id: str,

@@ -106,6 +106,7 @@ from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.turn.entry.query import QueryEngine, QuerySession
 from krelcode.agent.turn.entry.query_executor import LoopTurnExecutor
+from krelcode.agent.turn.entry.cancel_state import cancel_pending
 from krelcode.agent.turn.entry.runtime_adapter import (
     AsyncCloseResource,
     InlineRuntimeResourceRegistry,
@@ -467,7 +468,10 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
 
     @property
     def is_running(self) -> bool:
-        return self._task is not None and not self._task.done()
+        """当前是否有活动 turn（含仍在收尾取消的 turn，见 C-2.2）。"""
+        if self._task is not None and not self._task.done():
+            return True
+        return cancel_pending(self._query)
 
 
     def bind_session(self, session_id: Optional[str]) -> None:
@@ -552,8 +556,6 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             self.approval_case_store, "record_resume_failure", None)
         if callable(record_failure):
             record_failure(case_id)
-
-
 
 
     def set_continuation(
@@ -742,8 +744,6 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             self._query.task_id,
             routing_state,
         )
-
-
 
 
     async def _load_pending_tool_dispatch(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from typing import Mapping, cast
+from typing import Mapping, Optional, cast
 
 from krelcode.contracts.runtime_state import RuntimeTaskStatus
 from krelcode.contracts.runtime_task import DurabilityProfile
@@ -18,6 +18,10 @@ from ...contracts.loop import WaitCondition, WaitKind
 from ...contracts.gateway_routing_policy import RoutingTaskState
 from ...contracts.task_lifecycle import EventLogIntegrityResult, TaskContinuation, TaskEventCursor, TaskEventCompactionResult, TaskEventRetentionPolicy, TaskRecoveryCheck, TaskRecoveryDecision, TaskResultLocation
 from krelcode.contracts.task_lifecycle import TaskErrorClass
+from .task_event_commit import (
+    defer_or_persist,
+    flush_journal as flush_journal_helper,
+)
 from krelcode.contracts.task_attachment import TaskAttachment
 from krelcode.contracts.side_effects import (
     SideEffectCommitPhase,
@@ -50,6 +54,10 @@ class TaskStateControlMixin:
 
     def _persist(self, *, force: bool = False) -> bool:
         raise NotImplementedError
+
+    async def flush_journal(self, timeout: Optional[float] = None) -> int:
+        """终态/审批/副作用前的落盘栅栏；无提交者时为 0（同步写已完成）。"""
+        return await flush_journal_helper(self, timeout)
 
     def _persist_with_pointer(
         self,
@@ -110,13 +118,14 @@ class TaskStateControlMixin:
             ))
             force = event_type.startswith("checkpoint") or (
                 critical and profile != DurabilityProfile.EPHEMERAL.value)
-            if self._persist_with_pointer(
-                task_id,
-                force=force,
-            ):
-                sync = getattr(self, "_sync_state_pointer", None)
-                if callable(sync):
-                    sync(task_id, cursor)
+            if critical or force:
+                # 关键事件（检查点/副作用/终态/结果）必须当场落盘。
+                if self._persist_with_pointer(task_id, force=True):
+                    sync = getattr(self, "_sync_state_pointer", None)
+                    if callable(sync):
+                        sync(task_id, cursor)
+            else:
+                defer_or_persist(self, task_id, cursor=cursor)
             return self.inspect(task_id)
         self._persist_with_pointer(task_id)
         return self.inspect(task_id)
@@ -297,7 +306,9 @@ class TaskStateControlMixin:
                 if increment_state_sequence else state.sequence),
             updated_at=time.time(),
         )
-        self._persist_with_pointer(task_id)
+        # 事件本身已同步进 journal（游标是它的返回值），状态快照可以
+        # 交给单写者：终态/审批前由 flush 栅栏保证落盘。
+        defer_or_persist(self, task_id)
         return cursor
 
     def record_task_phase(

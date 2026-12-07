@@ -1,7 +1,9 @@
 """Explicit five-stage Agent Loop runner."""
 from __future__ import annotations
 import asyncio
+import time
 from dataclasses import replace
+from typing import Awaitable, Callable
 from typing import cast
 from krelcode.contracts.acceptance import AcceptanceResult, AcceptanceStatus
 from krelcode.contracts.agent import AgentContract
@@ -46,6 +48,11 @@ from ...context.recovery import recover_context
 from ..assemble.acceptance import AcceptanceGateError, AcceptanceReviewRequired
 from ....contracts.acceptance import HumanReviewSignature
 from ..assemble.contract_gate import contract_verification_gaps
+from .cancel_budget import (
+    cancel_finish_budget_seconds,
+    emit_cancel_timeout,
+    run_bounded,
+)
 from .loop_state import AgentLoopStateMachine
 from ..model.model_turn import finish_reason_failure
 from .progress import ProgressMonitor, record_recovery_decision
@@ -91,6 +98,8 @@ class TurnLoopRunner:
         self.state = AgentLoopStateMachine(turn_id, host._emit)
         self.progress = ProgressMonitor()
         self._overflow_retries = 0
+        # 收尾超预算时记录残留阶段（空串表示收尾完整）。
+        self.last_cancel_residual = ""
 
     async def run(self) -> str:
         """Drive the loop until a terminal state, returning the final text."""
@@ -386,19 +395,40 @@ class TurnLoopRunner:
     async def _cancel_turn(self) -> None:
         host = self.host
         host._turn_abort_signal.cancel()
+        # 修复是同步且无 IO 的，必须最先执行：即便后续收尾超预算，
+        # 历史也已经是协议合法的。
         host._repair_after_cancel()
-        await self.state.fail(
-            LoopTerminationReason.CANCELLED,
-            "turn cancelled",
+        budget = cancel_finish_budget_seconds(host)
+        deadline = time.monotonic() + budget if budget > 0 else 0.0
+        residual = ""
+        steps: tuple[tuple[str, "Callable[[], Awaitable[object]]"], ...] = (
+            ("state_write", lambda: self.state.fail(
+                LoopTerminationReason.CANCELLED,
+                "turn cancelled",
+            )),
+            ("event_emit", lambda: host._emit(TaskStateChanged(
+                task_id=self.task_id,
+                state="cancelled",
+                previous_state="running",
+                reason="turn cancelled",
+                turn_id=self.turn_id,
+            ))),
+            ("event_emit", lambda: host._emit(
+                RunCancelled(turn_id=self.turn_id))),
         )
-        await host._emit(TaskStateChanged(
-            task_id=self.task_id,
-            state="cancelled",
-            previous_state="running",
-            reason="turn cancelled",
-            turn_id=self.turn_id,
-        ))
-        await host._emit(RunCancelled(turn_id=self.turn_id))
+        for label, step in steps:
+            if deadline and time.monotonic() >= deadline:
+                residual = residual or label
+                continue
+            try:
+                await run_bounded(step(), deadline)
+            except asyncio.TimeoutError:
+                # 收尾超预算不是"静默忽略"：留下 residual 证据，由 reconciler
+                # 与 doctor 收口（见 contracts/cancel-budget.md）。
+                residual = residual or label
+        if residual:
+            self.last_cancel_residual = residual
+            await emit_cancel_timeout(host, self.turn_id, residual)
 
     async def _handle_recovery(self, decision: RecoveryDecision) -> None:
         await record_recovery_decision(self.host, decision)
