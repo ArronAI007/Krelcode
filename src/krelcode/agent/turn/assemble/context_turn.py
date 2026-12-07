@@ -23,6 +23,7 @@ from krelcode.core.context_events import (
     KnowledgeLoaded,
 )
 from krelcode.agent.turn.assemble.context_memory_events import emit_memory_loaded, runtime_memory_access
+from krelcode.agent.context.compact_summary import CompactSummary
 from krelcode.agent.context.compaction_attempt import (
     compaction_attempt_keys,
     compaction_summary_attempt,
@@ -204,9 +205,19 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             output_reserve_tokens=output_reserve_tokens,
             model_context_window=model_context_window,
         )
+        hook_result = None
         if needs_compression:
-            await host.run_lifecycle_hook(
+            hook_result = await host.run_lifecycle_hook(
                 "pre_compact", {"before_tokens": str(before)})
+        custom_summary = getattr(hook_result, "compact_proposal", "")
+        commit = build_compaction_commit_snapshot(host)
+        authoritative = commit.to_compact_summary(compacted_messages=0)
+        if isinstance(custom_summary, str) and custom_summary.strip():
+            try:
+                authoritative = CompactSummary.from_model_json_text(
+                    custom_summary)
+            except (Exception, ValueError):
+                pass
         pre_compact_history = deepcopy(host.history)
         manager.last_compact_result = None
         host.last_compact_checkpoint = None
@@ -221,7 +232,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             microcompact=not pre_microcompacted,
             current_turn_id=host._current_turn_id,
             focus=focus,
-            authoritative_summary=(commit := build_compaction_commit_snapshot(host)).to_compact_summary(compacted_messages=0),
+            authoritative_summary=authoritative,
         )
         summary_attempt = compaction_summary_attempt(
             self.dependencies.llm,

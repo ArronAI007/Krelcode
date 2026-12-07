@@ -1,11 +1,8 @@
 """Explicit five-stage Agent Loop runner."""
-
 from __future__ import annotations
-
 import asyncio
 from dataclasses import replace
 from typing import cast
-
 from krelcode.contracts.acceptance import AcceptanceResult, AcceptanceStatus
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.application import TaskBudget
@@ -44,6 +41,7 @@ from krelcode.core.events import (
     RecoveryDecided,
 )
 from ....llm.base import FINISH_LENGTH
+from ....llm.error_policy import classify_llm_error
 from ..assemble.acceptance import AcceptanceGateError, AcceptanceReviewRequired
 from ....contracts.acceptance import HumanReviewSignature
 from ..assemble.contract_gate import contract_verification_gaps
@@ -59,8 +57,6 @@ from ..assemble.budget_control import (
     partial_delivery_text,
     record_llm_budget,
 )
-
-
 class _ExtensionTerminated(Exception):
     """Carries the final text when an extension short-circuits the turn.
 
@@ -93,6 +89,7 @@ class TurnLoopRunner:
         self.budget_model = budget_model
         self.state = AgentLoopStateMachine(turn_id, host._emit)
         self.progress = ProgressMonitor()
+        self._overflow_retries = 0
 
     async def run(self) -> str:
         """Drive the loop until a terminal state, returning the final text."""
@@ -120,6 +117,7 @@ class TurnLoopRunner:
         await host._bind_loop_state_machine(self.state)
         host._failure_counts = {}
         host._token_total = 0
+        self._overflow_retries = 0
         budget_host = cast(BudgetControlHost, host)
         request_budget = (
             host.application_request.budget
@@ -232,7 +230,13 @@ class TurnLoopRunner:
             LoopPhase.MODEL,
             f"模型判断下一步（Step {step}）",
         )
-        llm_turn = await host._llm_turn(step)
+        try:
+            llm_turn = await host._llm_turn(step)
+        except Exception as exc:
+            if not classify_llm_error(exc).requires_context_compression:
+                raise
+            llm_turn = await self._recover_overflow(
+                step, budget_host, exc)
         if (
             llm_turn.finish_reason == FINISH_LENGTH
             and not llm_turn.message.tool_calls
@@ -269,6 +273,37 @@ class TurnLoopRunner:
                 source="provider",
             )
         return llm_turn
+
+    async def _recover_overflow(
+        self,
+        step: int,
+        budget_host: BudgetControlHost,
+        error: Exception,
+    ) -> LLMTurnResultPort:
+        """Compact and retry once when the provider reports context overflow."""
+        if self._overflow_retries >= 1:
+            raise error
+        self._overflow_retries += 1
+        host = self.host
+        snapshot = getattr(host, "last_context_snapshot", None)
+        microcompact = getattr(host, "microcompact_tools", None)
+        if callable(microcompact):
+            await microcompact(trigger="context_overflow")
+        compress = getattr(host, "compress_context", None)
+        if callable(compress):
+            await compress(
+                force=True,
+                request_tokens=(
+                    snapshot.estimated_input_tokens
+                    if snapshot is not None else None),
+                output_reserve_tokens=(
+                    snapshot.output_reserve_tokens
+                    if snapshot is not None else 0),
+                model_context_window=(
+                    snapshot.model_context_window
+                    if snapshot is not None else None),
+            )
+        return await host._llm_turn(step)
 
     async def _recover_length(
         self,

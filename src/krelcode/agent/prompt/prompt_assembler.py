@@ -22,6 +22,7 @@ from krelcode.llm.base import (
 )
 from krelcode.tools.prompt import ToolPromptSpec
 from krelcode.agent.context.attachments import ContextAttachment
+from krelcode.agent.context.compact_summary import is_compact_summary_message
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import (
     ContextAssembly,
@@ -346,7 +347,7 @@ class PromptAssembler:
         *,
         tools: Optional[Sequence[Mapping[str, object]]] = None,
     ) -> ProviderMessages:
-        messages = list(plan.history)
+        messages = _merge_compaction_user_messages(list(plan.history))
         evidence_blocks = plan.evidence_blocks
         if plan.system_text:
             provider_meta = dict(plan.provider_meta or {})
@@ -410,6 +411,35 @@ class PromptAssembler:
                 trust=TRUST_MANAGED,
             ),
         ), (), ""
+
+
+def _merge_compaction_user_messages(
+    messages: list[Message],
+) -> list[Message]:
+    """Keep provider role alternation valid after a compact summary message."""
+    merged: list[Message] = []
+    for message in messages:
+        if (
+            merged
+            and message.role == "user"
+            and merged[-1].role == "user"
+            and is_compact_summary_message(merged[-1].content or "")
+        ):
+            previous = merged.pop()
+            merged.append(Message(
+                role="user",
+                content=(
+                    f"{previous.content or ''}\n\n{message.content or ''}"
+                ).strip(),
+                images=message.images,
+                provider_meta={
+                    **dict(message.provider_meta or {}),
+                    "merged_compaction_summary": True,
+                },
+            ))
+            continue
+        merged.append(message)
+    return merged
 
 
 __all__ = [

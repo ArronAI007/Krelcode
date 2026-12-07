@@ -1,5 +1,4 @@
 """上下文压缩：确定性微压缩 + 可验证的结构化交接摘要。
-
 策略（对齐主流 compact 做法）：
 1. **Tool Microcompact**：由独立 ``ToolMicrocompactor`` 保护最近/当前轮/
    错误/写编辑/计划结果，把较旧大输出分级替换为结构化摘要或单行引用
@@ -7,26 +6,20 @@
    通常足以解决问题——工具输出是上下文膨胀主因）
 2. **Structured Compact v2**：仍超预算时，在 turn 边界把“已有摘要 +
    已完成 turns”合并为一条机器可校验的 CompactSummary；当前 turn 原样保留。
-
 边界安全：切点绝不落在 assistant(tool_calls) 与其 tool 结果之间——
 若保留区以 tool 消息开头，把切点前移到配对完整处，否则 provider 会拒绝请求。
-
 失败安全：摘要 LLM 调用或 Schema 校验失败时，从 Working Context 与结构化
 工具元数据生成降级摘要；已有摘要始终参与合并，避免信息逐轮衰减。
 """
-
 from __future__ import annotations
-
 import json
 import time
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
-
 from krelcode.core.messages import Message, ToolCall
 from krelcode.core.redact import SecretRedactor, redact_obvious_secrets
 from krelcode.llm.base import LLMProvider
-from krelcode.llm.cache_policy import collect_without_cache
 from krelcode.agent.value_utils import short_json
 from krelcode.agent.context.compact_summary import (
     CompactFile,
@@ -42,13 +35,16 @@ from krelcode.agent.context.compact_summary import (
 from krelcode.core.tokens import (
     estimate_history_tokens,
     estimate_message_tokens,
+    estimate_text_tokens,
 )
 from krelcode.agent.prompt.prompt_surface_contract import (
     COMPACT_SURFACE_CONTRACT,
     PromptSurfaceContract,
-    PromptSurfaceExecutor,
     PromptSurfaceResult,
-    observe_surface_result,
+)
+from krelcode.agent.context.summary_request import (
+    build_summary_prompt,
+    run_summary_request,
 )
 from krelcode.agent.context.compact_render import (
     render_messages,
@@ -60,7 +56,6 @@ from krelcode.agent.context.tool_microcompact import (
     ToolMicrocompactor,
 )
 from krelcode.agent.context.compaction_lifecycle import apply_compaction_coverage, merge_compaction_summaries
-
 SUMMARY_SYSTEM_PROMPT = """\
 You are the structured compact engine for a coding agent. Return exactly one
 JSON object, with no markdown prose, matching this schema:
@@ -80,26 +75,24 @@ unless the new evidence explicitly resolves or supersedes it. Keep paths and
 test status exact. Reply in the conversation's language. All fields are
 required; use empty arrays when unknown. Do not add version or any other field.
 """
-
 SUMMARY_PREFIX = "[上下文摘要] "
 DEFAULT_MAX_TOKENS = 100_000
 DEFAULT_KEEP_RECENT = 10
 DEFAULT_KEEP_RECENT_TOKENS = 0
 DEFAULT_LOW_WATERMARK_RATIO = 0.60
-
 MIN_MESSAGES_TO_COMPRESS = 6  # 太短的历史压缩无意义（防抖动/死循环）
 MAX_MESSAGE_RENDER_CHARS = 2_000
-
+MAX_SUMMARY_INPUT_TOKENS = 24_000
+SUMMARY_RETRY_ATTEMPTS = 2
+SUMMARY_RETRY_DELAY_SECONDS = 0.5
 # 工具结果驱逐（第一道防线）
 DEFAULT_KEEP_RECENT_TOOLS = MICROCOMPACT_KEEP_RECENT_TOOLS
 MIN_EVICT_CHARS = 200              # 兼容旧调用：短结果驱逐无收益
+MIN_SPLIT_TURN_TOKENS = 512        # 小 active turn 不值得单独拆 prefix 摘要
 EVICTION_MARKER = "[旧工具输出已驱逐：原 {n} 字符；如需细节请重新执行工具或 read_file]"
-
-
 @dataclass(frozen=True)
 class CompactBoundary:
     """一次 compact 的 history 零基索引边界。"""
-
     head_end: int
     middle_start: int
     middle_end: int
@@ -107,6 +100,7 @@ class CompactBoundary:
     tail_end: int
     safe_adjusted: bool = False
     turn_aligned: bool = False
+    split_turn: bool = False
 
     def summary_line(self) -> str:
         head = self.head_end
@@ -211,6 +205,7 @@ class ContextManager:
         low_watermark_ratio: float = DEFAULT_LOW_WATERMARK_RATIO,
         working_context_provider: Optional[Callable[[], object]] = None,
         redactor: Optional[SecretRedactor] = None,
+        summary_input_tokens: int = MAX_SUMMARY_INPUT_TOKENS,
         surface_contract: PromptSurfaceContract = COMPACT_SURFACE_CONTRACT,
         prompt_surface_registry: Optional[object] = None,
     ) -> None:
@@ -223,6 +218,8 @@ class ContextManager:
             0.95, max(0.1, float(low_watermark_ratio)))
         self.working_context_provider = working_context_provider
         self.redactor = redactor
+        self.summary_input_tokens = max(
+            1_000, int(summary_input_tokens or MAX_SUMMARY_INPUT_TOKENS))
         self.surface_contract = surface_contract
         self.prompt_surface_registry = prompt_surface_registry
         self.last_surface_result: Optional[PromptSurfaceResult] = None
@@ -379,7 +376,7 @@ class ContextManager:
             current_turn_id=current_turn_id,
             require_new_content=not force,
             keep_recent_tokens=self.keep_recent_tokens,
-            allow_split_turn=force,
+            allow_split_turn=not force,
         )
         middle = work[head_count:cut] if cut is not None else []
         has_new_content = any(
@@ -430,6 +427,7 @@ class ContextManager:
                 not turn_aligned
                 and cut != max(head_count, len(work) - self.keep_recent)),
             turn_aligned=turn_aligned,
+            split_turn=reason.startswith("split-turn"),
         )
         middle = work[head_count:cut]
         projected = (
@@ -592,7 +590,6 @@ class ContextManager:
         compacted_messages: int,
         focus: str = "", authoritative_summary: Optional[CompactSummary] = None,
     ) -> CompactSummary:
-        rendered = render_messages(middle)
         snapshot = None
         if self.working_context_provider is not None:
             try:
@@ -603,34 +600,28 @@ class ContextManager:
             previous.as_contract_dict(), ensure_ascii=False, sort_keys=True,
             separators=(",", ":")) if previous else "{}"
         working_text = str(getattr(snapshot, "text", "") or "")
-        prompt = (
-            "<previous_summary>" + previous_json + "</previous_summary>\n"
-            "<working_context>" + working_text + "</working_context>\n"
-            + (f"<focus>{str(focus).strip()}</focus>\n" if str(focus).strip() else "")
-            + "<conversation_to_compact>\n" + rendered
-            + "\n</conversation_to_compact>"
+        overhead_tokens = estimate_text_tokens(
+            previous_json + working_text + str(focus or ""))
+        conversation_budget = max(
+            1_000, self.summary_input_tokens - overhead_tokens)
+        rendered = render_messages(
+            middle, max_total_tokens=conversation_budget)
+        prompt = build_summary_prompt(
+            previous_json=previous_json,
+            working_text=working_text,
+            focus=focus,
+            rendered=rendered,
         )
-        async def run_surface(safe_prompt: object) -> str:
-            # 摘要请求是一次性的：不要为它写入 provider cache 前缀。
-            finished = await collect_without_cache(
-                self.llm,
-                [Message.system(SUMMARY_SYSTEM_PROMPT),
-                 Message.user(str(safe_prompt))],
-            )
-            return str(finished.message.content or "")
-
-        def observe(_surface_id: str, result: PromptSurfaceResult) -> None:
-            observe_surface_result(self.prompt_surface_registry, result)
-
-        surface_result = await PromptSurfaceExecutor().execute(
-            "aux:compact",
-            self.surface_contract,
+        surface_result = await run_summary_request(
+            self.llm,
             prompt,
-            run_surface,
+            system_prompt=SUMMARY_SYSTEM_PROMPT,
+            contract=self.surface_contract,
             redactor=self.redactor,
-            observer=observe,
+            prompt_surface_registry=self.prompt_surface_registry,
         )
         self.last_surface_result = surface_result
+
         model_summary: Optional[CompactSummary] = None
         raw_text = surface_result.text.strip()
         if surface_result.ok and raw_text:
@@ -763,7 +754,15 @@ def _choose_compact_cut(
                 not is_compact_summary_message(message.content)
                 for message in history[head_count:index])
         ]
-    if not boundaries and allow_split_turn:
+    if (
+        not boundaries
+        and allow_split_turn
+        and (
+            force
+            or estimate_history_tokens(history[active_start:])
+            > max(MIN_SPLIT_TURN_TOKENS, keep_recent_tokens)
+        )
+    ):
         split = split_turn_cut(history, active_start, requested)
         if split is not None:
             return _safe_cut(history, split, head_count), False, (

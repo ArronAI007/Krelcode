@@ -503,6 +503,14 @@ plan 与 ask_user 结果。compact 摘要使用机器可校验的八字段契约
 与保留历史生成降级摘要。compact checkpoint 同时保存精确 Working Context 和任务文件
 SHA-256；`/rewind` 恢复后若文件已变化或缺失，会移除陈旧文件事实并记录 open issue。
 
+自动压缩在单个 active turn 超过保留预算时，会切到该 turn 的 assistant 边界，
+把前缀纳入摘要而不是把整个 active turn 留到下一次请求。摘要请求本身有总 token 预算，
+按从旧到新的顺序丢弃已渲染消息；provider 返回 context-length/overflow 时，
+harness 会强制 microcompact + structured compact 并重试一次。摘要 request 的
+transient error/timeout 会退避重试，最终失败仍走结构化降级摘要。`pre_compact`
+Hook 可通过 `compact_proposal` 提供合法的 JSON 摘要，未通过 schema/解析时回退到
+内部权威摘要。
+
 ## 8. 存储、迁移与备份
 
 工作区相关文件：

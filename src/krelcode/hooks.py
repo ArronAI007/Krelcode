@@ -648,6 +648,7 @@ class HookRunner:
 
         contexts: List[str] = []
         system_message = ""
+        compact_proposal = ""
         blocked = False
         reason = ""
         if parsed is not None:
@@ -662,6 +663,9 @@ class HookRunner:
             system_message = str(
                 parsed.get("system_message", parsed.get("systemMessage", ""))
             ).strip()[:MAX_HOOK_SYSTEM_MESSAGE]
+            compact_proposal = str(
+                parsed.get("compact_proposal", parsed.get("compactSummary", ""))
+            ).strip()[:64_000]
             decision = str(
                 parsed.get("decision", parsed.get("permissionDecision", ""))).lower()
             if decision in {"block", "deny", "denied"}:
@@ -683,6 +687,7 @@ class HookRunner:
             reason=self._redact(reason),
             context=tuple(self._redact(context) for context in contexts),
             system_message=self._redact(system_message),
+            compact_proposal=self._redact(compact_proposal),
         )
 
 

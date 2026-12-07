@@ -7,6 +7,7 @@ from typing import Any, Dict
 import pytest
 
 from krelcode.agent.context.compression import EVICTION_MARKER, SUMMARY_PREFIX, ContextManager, MIN_EVICT_CHARS, MIN_MESSAGES_TO_COMPRESS, render_messages
+from krelcode.agent.prompt.prompt_assembler import _merge_compaction_user_messages
 from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.core.tokens import estimate_history_tokens, estimate_message_tokens, estimate_text_tokens
 from krelcode.core.events import EventBus
@@ -296,3 +297,35 @@ def test_split_turn_falls_back_to_assistant_boundary_when_forced():
         history, 1, 2, force=False, current_turn_id="",
         allow_split_turn=False)
     assert no_split is None
+
+
+def test_compaction_summary_is_merged_into_next_user_message():
+    merged = _merge_compaction_user_messages([
+        Message.user(SUMMARY_PREFIX + '{"goal":"summary"}'),
+        Message.user("next request"),
+    ])
+    assert len(merged) == 1
+    assert merged[0].role == "user"
+    assert "summary" in (merged[0].content or "")
+    assert "next request" in (merged[0].content or "")
+    assert (merged[0].provider_meta or {}).get("merged_compaction_summary")
+
+
+def test_auto_compaction_can_split_a_huge_active_turn():
+    h = [Message.system("SYS"), Message.user("do a huge task " + "x" * 400)]
+    h.extend(
+        Message.assistant(f"analysis {i} " + "y" * 400)
+        for i in range(12)
+    )
+    provider = MockProvider(scripted=[
+        '{"goal":"huge task","completed":[],"decisions":[],"files":[],'
+        '"tests":[],"open_issues":[],"next_steps":[],'
+        '"critical_constraints":[]}'
+    ])
+    cm = ContextManager(provider, max_tokens=100, keep_recent=2)
+    assert asyncio.run(cm.maybe_compress(h)) is True
+    result = cm.last_compact_result
+    assert result is not None
+    assert result.boundary.split_turn is True
+    assert h[1].role == "user"
+    assert h[1].content.startswith(SUMMARY_PREFIX)

@@ -21,6 +21,7 @@ class HookResult:
     reason: str = ""
     context: Tuple[str, ...] = ()
     system_message: str = ""
+    compact_proposal: str = ""
 
     @classmethod
     def merge(cls, results: "list[HookResult] | tuple[HookResult, ...]") -> "HookResult":
@@ -33,12 +34,16 @@ class HookResult:
             if context
         )
         messages = [result.system_message for result in results if result.system_message]
+        proposals = [
+            result.compact_proposal for result in results
+            if result.compact_proposal]
         return cls(
             matched=matched,
             blocked=blocked_result is not None,
             reason=blocked_result.reason if blocked_result is not None else "",
             context=contexts,
             system_message="\n".join(messages),
+            compact_proposal=proposals[-1] if proposals else "",
         )
 
 

@@ -5,35 +5,55 @@ from __future__ import annotations
 from typing import List, Optional, Sequence
 
 from krelcode.core.messages import Message
+from krelcode.core.tokens import estimate_text_tokens
 from krelcode.agent.value_utils import short_json
 from .compact_summary import is_compact_summary_message
 
 MAX_MESSAGE_RENDER_CHARS = 2_000
 
 
+def _render_one(message: Message, max_chars: int) -> str:
+    parts = [f"[{message.role}]"]
+    if message.content:
+        content = message.content
+        if len(content) > max_chars:
+            content = (
+                content[:max_chars]
+                + f"…[截断，原长 {len(message.content)}]"
+            )
+        parts.append(content)
+    if message.tool_calls:
+        calls = ", ".join(
+            f"{tc.name}({short_json(tc.arguments)})"
+            for tc in message.tool_calls)
+        parts.append(f"调用工具: {calls}")
+    return " ".join(parts)
+
+
 def render_messages(
     messages: Sequence[Message],
     max_chars: int = MAX_MESSAGE_RENDER_CHARS,
+    *,
+    max_total_tokens: int = 0,
 ) -> str:
-    """Render summarized history as compact text for the summary LLM."""
-    lines: List[str] = []
-    for message in messages:
-        parts = [f"[{message.role}]"]
-        if message.content:
-            content = message.content
-            if len(content) > max_chars:
-                content = (
-                    content[:max_chars]
-                    + f"…[截断，原长 {len(message.content)}]"
-                )
-            parts.append(content)
-        if message.tool_calls:
-            calls = ", ".join(
-                f"{tc.name}({short_json(tc.arguments)})"
-                for tc in message.tool_calls)
-            parts.append(f"调用工具: {calls}")
-        lines.append(" ".join(parts))
-    return "\n".join(lines)
+    """Render summarized history; optionally keep the newest within a budget."""
+    if max_total_tokens <= 0:
+        return "\n".join(_render_one(message, max_chars) for message in messages)
+    selected: List[str] = []
+    total = 0
+    omitted = 0
+    for message in reversed(messages):
+        rendered = _render_one(message, max_chars)
+        tokens = estimate_text_tokens(rendered)
+        if selected and total + tokens > max_total_tokens:
+            break
+        selected.append(rendered)
+        total += tokens
+    omitted = len(messages) - len(selected)
+    selected.reverse()
+    if omitted:
+        selected.insert(0, f"[更早的 {omitted} 条消息已省略]")
+    return "\n".join(selected)
 
 
 def split_turn_cut(
