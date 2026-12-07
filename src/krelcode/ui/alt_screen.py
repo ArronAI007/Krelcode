@@ -22,7 +22,16 @@ from .prompt_writer import PromptWriter, _display_width
 from .input_view import InputClickMixin, InputWindow, build_bottom_lines
 from .render import DIM, RESET, auto_color
 from .terminal_markdown import render_markdown
+from .tui.components import Thinking, Transcript
 from .tui.mouse import MouseEvent
+from .tui.text import (
+    _slice_display,
+    fit_line,
+    strip_ansi,
+    visible_width,
+    wrap_line,
+)
+from .tui.viewport import Viewport, ViewportFieldsMixin
 
 ENTER_ALT_SCREEN = "\x1b[?1049h"
 LEAVE_ALT_SCREEN = "\x1b[?1049l"
@@ -39,103 +48,7 @@ SYNC_END = "\x1b[?2026l"
 CLEAR_SCREEN = "\x1b[2J\x1b[H"
 HIDE_CURSOR = "\x1b[?25l"
 SHOW_CURSOR = "\x1b[?25h"
-
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
 _REWRITE_RE = re.compile(r"\r\x1b\[2K")
-def strip_ansi(text: str) -> str:
-    return _ANSI_RE.sub("", text)
-def visible_width(text: str) -> int:
-    return _display_width(text)
-
-_HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯•·✻]?[ \t]?)")
-def hanging_indent(text: str) -> int:
-    """以标记/缩进开头的内容，续行对齐到正文列（最多 4 列）。"""
-    match = _HANGING_PREFIX.match(text)
-    return min(4, _display_width(match.group(1)) if match else 0)
-def wrap_line(text: str, width: int) -> list[str]:
-    """Wrap one logical line to ``width`` display columns (CJK-aware).
-
-    The viewport used to *truncate* over-wide lines, so a long answer ended in
-    "…" and the rest was unreachable. Content must wrap; only the fixed dock
-    (input/status) may be clipped.
-    """
-    if width <= 0:
-        return [""]
-    if _display_width(text) <= width:
-        return [text]
-    # 折行后跨行的 SGR 状态不可靠，长行以纯文本折行（颜色让位于可读性）
-    plain = strip_ansi(text)
-    # 用去色后的文本判断缩进：标记前常带 ANSI，直接匹配原文会得到 0
-    indent = hanging_indent(plain)
-    pad = " " * indent
-    rows: list[str] = []
-    current: list[str] = []
-    used = 0
-    for char in plain:
-        char_width = 2 if _display_width(char) == 2 else 1
-        limit = width if not rows else width - indent
-        if used + char_width > limit:
-            rows.append("".join(current))
-            current = [pad] if pad else []
-            used = len(pad)
-        current.append(char)
-        used += char_width
-    rows.append("".join(current))
-    return rows
-def fit_line(text: str, width: int) -> str:
-    """Fit an ANSI line to a terminal width without splitting escape codes."""
-    if width <= 0:
-        return ""
-    plain = strip_ansi(text)
-    current = 0
-    end = 0
-    for index, char in enumerate(plain):
-        char_width = 2 if _display_width(char) == 2 else 1
-        if current + char_width > width:
-            break
-        current += char_width
-        end = index + 1
-    if end == len(plain):
-        return text + " " * max(0, width - current)
-    return _truncate_ansi(text, width)
-def _slice_display(text: str, start: int, end: int) -> str:
-    """Slice plain text by terminal display columns, not Python indices."""
-    if end <= start:
-        return ""
-    out: list[str] = []
-    position = 0
-    for char in text:
-        width = 2 if _display_width(char) == 2 else 1
-        next_position = position + width
-        if position >= start and next_position <= end:
-            out.append(char)
-        position = next_position
-        if position >= end:
-            break
-    return "".join(out)
-def _truncate_ansi(text: str, width: int) -> str:
-    out: list[str] = []
-    used = 0
-    index = 0
-    while index < len(text):
-        if text[index] == "\x1b":
-            match = _ANSI_RE.match(text, index)
-            if match:
-                out.append(match.group(0))
-                index = match.end()
-                continue
-        char = text[index]
-        char_width = 2 if _display_width(char) == 2 else 1
-        if used + char_width > max(0, width - 1):
-            out.append("…")
-            break
-        out.append(char)
-        used += char_width
-        index += 1
-    out.append(RESET if "\x1b[" in text else "")
-    rendered = "".join(out)
-    return rendered + " " * max(0, width - visible_width(rendered))
 
 @dataclass
 class SelectionPoint:
@@ -161,7 +74,7 @@ class _TranscriptWriter(io.TextIOBase):
     def flush(self) -> None:
         return None
 
-class AltScreenSurface:
+class AltScreenSurface(ViewportFieldsMixin):
     """Fullscreen viewport with application-owned scrolling and selection."""
 
     # 退出时回填到主屏幕的最大行数；更早的内容省略，避免刷屏整屏历史。
@@ -184,9 +97,7 @@ class AltScreenSurface:
         # 启动横幅所在的行号：退出回填时跳过（见 write_transcript/stop）
         self._header_rows: set[int] = set()
         self._pending = ""
-        self.scroll_top = 0
-        self.follow_end = True
-        self._viewport_height = 1
+        self.viewport = Viewport()
         self._viewport_width = 1
         self._clickables: dict[int, tuple[str, str]] = {}
         self._thinking_blocks: dict[int, ThinkingBlock] = {}
@@ -297,31 +208,11 @@ class AltScreenSurface:
             [*self.transcript, self._pending]
             if self._pending else list(self.transcript)
         )
-        lines: list[str] = []
-        clicks: dict[int, tuple[str, str]] = {}
-        for row, line in enumerate(source):
-            block = self._thinking_blocks.get(row)
-            if block is not None:
-                marker = "▼" if block.expanded else "▶"
-                action = "点击折叠" if block.expanded else "点击展开"
-                label = f"{marker} ✻ Thinking · {action}"
-                if self._color:
-                    label = f"{DIM}{label}{RESET}"
-                lines.append(label)
-                clicks[len(lines) - 1] = ("thinking", str(row))
-                if block.expanded:
-                    rendered = render_markdown(block.content, self._color)
-                    lines.extend(f"  {item}" for item in rendered.splitlines())
-                continue
-            start = len(lines)
-            if columns > 0:
-                lines.extend(wrap_line(line, columns))
-            else:
-                lines.append(line)
-            target = self._clickables.get(row)
-            if target is not None:
-                clicks[start] = target
-        return lines, clicks
+        thinking = {
+            row: Thinking(row, block.content, block.expanded, self._color)
+            for row, block in self._thinking_blocks.items()
+        }
+        return Transcript(source, thinking, self._clickables).render(columns)
 
     def mark_tool(self, index: int) -> None:
         self._mark_current("tool", str(index))
@@ -476,18 +367,13 @@ class AltScreenSurface:
         self.render()
 
     def scroll_by(self, lines: int) -> None:
-        content = self._content_lines()
-        if not content:
-            return
-        max_top = max(0, len(content) - self._viewport_height)
-        self.scroll_top = max(0, min(max_top, self.scroll_top + lines))
-        self.follow_end = self.scroll_top >= max_top
+        self.viewport.set_content(self._content_lines())
+        self.viewport.scroll_by(lines)
         self.render()
 
     def scroll_to_end(self, *, render: bool = True) -> None:
-        self.scroll_top = max(
-            0, len(self._content_lines()) - self._viewport_height)
-        self.follow_end = True
+        self.viewport.set_content(self._content_lines())
+        self.viewport.scroll_to_end()
         if render:
             self.render()
 
@@ -500,8 +386,7 @@ class AltScreenSurface:
             self.scroll_by(page)
             return True
         if key == "home":
-            self.scroll_top = 0
-            self.follow_end = False
+            self.viewport.scroll_to_start()
             self.render()
             return True
         if key == "end":
@@ -617,22 +502,18 @@ class AltScreenSurface:
         bottom = self._bottom_lines(columns)
         self._viewport_height = max(1, rows - len(bottom))
         content, clickables = self._render_content(columns)
-        max_top = max(0, len(content) - self._viewport_height)
-        if self.follow_end:
-            self.scroll_top = max_top
-        else:
-            self.scroll_top = max(0, min(self.scroll_top, max_top))
-        viewport = content[
-            self.scroll_top:self.scroll_top + self._viewport_height]
+        self.viewport.set_content(content)
+        self.viewport.sync()
+        viewport = self.viewport.visible()
         self._visible_clickables = {
-            row - self.scroll_top: target
+            row - self.viewport.top: target
             for row, target in clickables.items()
-            if self.scroll_top <= row < self.scroll_top + self._viewport_height
+            if self.viewport.top <= row < self.viewport.top + self._viewport_height
         }
         while len(viewport) < self._viewport_height:
             viewport.append("")
         screen = [
-            self._selection_line(line, self.scroll_top + index, columns)
+            self._selection_line(line, self.viewport.top + index, columns)
             for index, line in enumerate(viewport)
         ]
         screen.extend(fit_line(line, columns) for line in bottom)
