@@ -263,6 +263,7 @@ def test_multiline_input_hides_counts_in_borders():
     )
     joined = "\n".join(bottom)
     assert "↑" in joined and "↓" in joined
+    assert "more" in joined
     assert "…" not in joined
     assert len(window.lines) <= 7
     assert len(bottom) <= 11

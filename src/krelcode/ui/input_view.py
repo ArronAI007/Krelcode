@@ -8,8 +8,7 @@ from unicodedata import east_asian_width
 
 from .render import DIM, RESET
 
-MAX_INPUT_ROWS = 8
-MIN_INPUT_ROWS = 3
+MIN_INPUT_ROWS = 5
 
 
 def _display_width(text: str) -> int:
@@ -21,12 +20,12 @@ def _scroll_rule(direction: str, hidden: int, columns: int) -> str:
     width = max(1, columns - 1)
     if hidden <= 0:
         return "─" * width
-    label = f" {direction} {hidden} 行 "
+    label = f" {direction} {hidden} more "
     label_width = _display_width(label)
     if label_width + 2 <= width:
         left = (width - label_width) // 2
         return "─" * left + label + "─" * (width - left - label_width)
-    indicator = f"─── {direction} {hidden} 行 "
+    indicator = f"─── {direction} {hidden} more "
     if _display_width(indicator) <= width:
         return indicator + "─" * (width - _display_width(indicator))
     return indicator[:width]
@@ -94,12 +93,11 @@ def build_bottom_lines(
     empty = InputWindow((), 0, 0, 0, 0)
     if not visible:
         return [], empty
-    max_bottom = min(14, max(6, rows // 2))
-    # 与 pi 一致：输入区最多占终端高度约 30%，并给上下边框/状态行留位置。
+    # pi Editor: max(5, floor(rows * 30%)), 不设额外硬上限。
+    max_bottom = min(max(7, rows // 2), max(7, rows - 1))
     row_budget = max(MIN_INPUT_ROWS, rows * 3 // 10)
     reserved = 2 + (1 if status else 0)
-    max_input_rows = max(
-        1, min(MAX_INPUT_ROWS, row_budget, max_bottom - reserved))
+    max_input_rows = max(1, min(row_budget, max_bottom - reserved))
     window = build_input_window(
         text, cursor_row, max_rows=max_input_rows)
     top_rule = _scroll_rule("↑", window.hidden_top, columns)
@@ -125,7 +123,6 @@ def build_bottom_lines(
 
 __all__ = [
     "InputWindow",
-    "MAX_INPUT_ROWS",
     "build_bottom_lines",
     "build_input_window",
 ]
