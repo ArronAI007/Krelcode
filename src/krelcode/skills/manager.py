@@ -106,6 +106,7 @@ class SkillManager:
             tuple[tuple[int, int], tuple[SkillUsageRecord, ...]]
         ] = None
         self._usage_lock = threading.RLock()
+        self._usage_loading = False
         self.usage_store = SkillUsageStore(self.workspace_root)
         self._roots = self._build_roots()
         if enabled:
@@ -483,7 +484,9 @@ class SkillManager:
     def issues(self) -> Tuple[SkillIssue, ...]:
         return self._issues
 
-    def usage_records(self) -> tuple[SkillUsageRecord, ...]:
+    def usage_records(
+        self, *, block: bool = True,
+    ) -> tuple[SkillUsageRecord, ...]:
         """Read the usage ledger once per append; it is used every prompt."""
         try:
             info = self.usage_store.path.stat()
@@ -494,15 +497,28 @@ class SkillManager:
             cached = self._usage_cache
             if cached is not None and cached[0] == signature:
                 return cached[1]
+        if not block:
+            if not self._usage_loading:
+                self._usage_loading = True
+                threading.Thread(
+                    target=self._load_usage_records, daemon=True).start()
+            return ()
+        with self._usage_lock:
             records = self.usage_store.list()
             self._usage_cache = (signature, records)
             return records
+
+    def _load_usage_records(self) -> None:
+        try:
+            self.usage_records()
+        finally:
+            self._usage_loading = False
 
     def shortlist(self, goal: str, limit: int = 5) -> str:
         """Rank a small, task-specific candidate list without loading bodies."""
         return render_shortlist(
             self.list(model_invocable_only=True),
-            self.usage_records(),
+            self.usage_records(block=False),
             goal,
             limit=limit,
         )

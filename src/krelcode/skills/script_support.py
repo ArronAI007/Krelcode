@@ -14,7 +14,8 @@ from typing import Any, List
 
 from ..core.process import current_process_platform
 from .manager import SkillManager
-from .models import Skill
+from .models import Skill, SkillError
+from .selection import SkillSelectionDecision
 from .package_cache import assert_package_file_matches
 
 DEFAULT_SCRIPT_TIMEOUT = 60.0
@@ -26,6 +27,38 @@ def snapshot_script(manager: SkillManager, skill: Skill, path: Path) -> Path:
     data = path.read_bytes()
     manifest = manager.package_manifest(skill)
     assert_package_file_matches(manifest, skill.directory, path, data)
+    return _write_snapshot(skill, path, data)
+
+
+def load_script_snapshot(
+    manager: SkillManager,
+    name: str,
+    script_path: str,
+    *,
+    selection: SkillSelectionDecision | None = None,
+) -> tuple[Skill, Path, Path]:
+    """Verify, read once, and materialize a stable script snapshot."""
+    from ..core.secret_guard import classify_secret_path
+
+    skill = manager.get(name)
+    if skill is None:
+        raise SkillError(f"未知 skill: {name}")
+    manifest = manager._verify_package(skill, selection=selection)
+    path = manager._resolve_in_skill(skill, script_path)
+    if not path.is_file():
+        raise SkillError(f"脚本不存在: {script_path}")
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise SkillError(f"读取脚本失败: {exc}") from exc
+    assert_package_file_matches(manifest, skill.directory, path, data)
+    category = classify_secret_path(path, skill.directory)
+    if category:
+        raise SkillError(f"拒绝执行敏感文件: {path.name}")
+    return skill, _write_snapshot(skill, path, data), path
+
+
+def _write_snapshot(skill: Skill, path: Path, data: bytes) -> Path:
     root = skill.directory.resolve()
     relative = path.resolve().relative_to(root)
     digest = hashlib.sha256(data).hexdigest()[:16]
@@ -119,6 +152,7 @@ def clamp_timeout(value: Any) -> float:
 
 __all__ = [
     "DEFAULT_SCRIPT_TIMEOUT",
+    "load_script_snapshot",
     "MAX_SCRIPT_TIMEOUT",
     "clamp_timeout",
     "remove_temp",

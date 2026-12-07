@@ -31,6 +31,7 @@ from krelcode.safety.contract import (
 from krelcode.agent.turn.assemble.intent import TurnIntent
 
 _TOOL_SEARCH_NAME = "tool_search"
+_SKILL_META_TOOLS = frozenset({_TOOL_SEARCH_NAME, "load_skill", "skill"})
 
 # Explicit intent bundles preload a family without advertising every family.
 _TOOL_BUNDLES: dict[str, frozenset[str]] = {
@@ -365,10 +366,10 @@ class TurnToolPool:
         allowed = normalize_tool_allowlist(names)
         if self._skill_allowlist is not None:
             allowed &= self._skill_allowlist
-        allowed.add(_TOOL_SEARCH_NAME)
+        allowed.update(_SKILL_META_TOOLS)
         self._skill_allowlist = frozenset(allowed)
         for name in tuple(self._entries):
-            if name in allowed or name == _TOOL_SEARCH_NAME:
+            if name in allowed:
                 continue
             self._entries.pop(name, None)
             self._excluded[name] = "当前 Skill 的 allowed-tools 不允许该工具"

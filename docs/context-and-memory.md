@@ -673,10 +673,14 @@ Skill 会带 warning，但不会自动加载正文。主 loop 的 Skill catalog 
 `/skill` 也按需查看资源。正文和 arguments 使用 token 预算而不是纯字符预算。
 正文缓存会先读取内容并按 manifest digest/内容 digest 校验，因此同 mtime/size
 的内容变化也不会复用旧正文。资源缓存会校验递归目录 mtime 和已缓存文件的 stat。
-脚本执行前会复制并校验到 `.krelcode-run` 下保留相对路径的快照，再从快照启动并清理。
-usage ledger 的 fsync 按批次合并，并在 runtime 构建时异步预热。selection 阶段异常
-也会写入 usage failure。Skill 的 `allowed-tools` 在模型加载成功后通过 ToolPool
-即时收窄当前 turn；如果当前环境没有可收窄的工具池，加载 fail-closed。
+脚本执行前只读取一次原始字节：校验 manifest 后直接写入 `.krelcode-run` 下保留相对
+路径的快照，再从快照启动并清理。usage ledger 的 fsync 按批次合并；runtime 构建时
+异步预热，手工/嵌入路径的 shortlist 使用非阻塞读取，首次可能暂时没有 usage 加权。
+selection 阶段异常也会写入 usage failure。Skill 的 `allowed-tools` 在模型加载成功后
+通过 ToolPool 即时收窄当前 turn；`tool_search`、`load_skill`、`skill` 作为元工具保留，
+避免加载结果提示资源但模型无法发现。如果当前环境没有可收窄的工具池，加载 fail-closed。
+package signature 继续逐文件 stat；没有默认启用 TTL/watcher，因为这会降低文件变化
+检测的确定性。
 
 ## 14. Task Capability Lock
 

@@ -28,9 +28,9 @@ from .script_support import (
     DEFAULT_SCRIPT_TIMEOUT,
     MAX_SCRIPT_TIMEOUT,
     clamp_timeout,
+    load_script_snapshot,
     remove_temp,
     script_command,
-    snapshot_script,
 )
 from .models import SkillError
 from .selection import SkillSelectionDecision, SkillStage
@@ -602,11 +602,9 @@ unreviewed skill scripts or use this tool to bypass command restrictions.
             return ToolResult(content="单个脚本参数不能超过 2000 字符", is_error=True)
         temp_path: Optional[Path] = None
         try:
-            skill, path = await asyncio.to_thread(
-                self.manager.resolve_script, name, script,
-                selection=decision)
-            snapshot_path = await asyncio.to_thread(
-                snapshot_script, self.manager, skill, path)
+            skill, snapshot_path, path = await asyncio.to_thread(
+                load_script_snapshot,
+                self.manager, name, script, selection=decision)
             temp_path = snapshot_path
             command = (
                 script_command(snapshot_path)

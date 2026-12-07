@@ -59,7 +59,7 @@ def render_skill_content(
     ]
     if skill.allowed_tools:
         lines.append(
-            "Allowed tools (enforced for this turn): "
+            "Allowed tools (enforced; discovery tools remain available): "
             + ", ".join(skill.allowed_tools))
     if resources:
         lines.append("Resources:")

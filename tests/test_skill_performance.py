@@ -88,6 +88,7 @@ def test_shortlist_ranks_task_specific_names_and_injects_candidates(tmp_path: Pa
     decision = manager.select("prompt-authoring")
     manager.record_usage(decision, action="loaded", outcome="failure")
     manager.record_usage(decision, action="loaded", outcome="failure")
+    manager.usage_records()
     shortlist = manager.shortlist("help with prompt authoring")
     assert "prompt-authoring" in shortlist
     assert "deploy" not in shortlist
