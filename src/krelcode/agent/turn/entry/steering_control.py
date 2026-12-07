@@ -58,6 +58,22 @@ def submit_task_directive(
     return text if len(text) <= 40 else text[:40] + "…"
 
 
+def _resolve_action_target(runtime: Any, explicit: str) -> str:
+    """确定被中断的 action：显式优先；多个在飞时拒绝（不猜）。"""
+    if explicit:
+        return explicit
+    candidates = tuple(
+        str(item) for item in (getattr(runtime, "active_action_ids", ()) or ()))
+    if len(candidates) > 1:
+        raise ValueError(
+            "当前有多个动作在飞，中断目标不唯一: "
+            + ", ".join(candidates[:5])
+            + "；请显式指定 action_id")
+    if candidates:
+        return candidates[0]
+    return str(getattr(runtime, "current_action_id", "") or "")
+
+
 async def interrupt_action(
     runtime: Any,
     reason: str = "用户中断当前 Action",
@@ -65,18 +81,24 @@ async def interrupt_action(
     operator: str = "",
     task_id: str = "",
     force: bool = False,
+    action_id: str = "",
 ) -> InterruptRequest:
-    """Stop one Action while preserving the owning Task."""
+    """Stop one Action while preserving the owning Task.
+
+    并行只读调用同时在飞时，"当前 action"是有歧义的（共享投影只记得最后
+    开始的那一个）。此时必须显式给 ``action_id``，否则拒绝而不是猜错目标。
+    """
     resolved_task_id = task_id or (
         runtime._query.task_id if runtime._query is not None else "")
     if not resolved_task_id:
         raise RuntimeError("没有可中断的活动 Task")
+    resolved_action_id = _resolve_action_target(runtime, action_id)
     request = InterruptRequest(
         request_id=f"interrupt-{uuid.uuid4().hex[:16]}",
         task_id=resolved_task_id,
         reason=reason,
         scope=InterruptScope.ACTION,
-        action_id=runtime.current_action_id,
+        action_id=resolved_action_id,
         operator=operator,
         force=force,
     )

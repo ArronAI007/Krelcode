@@ -18,16 +18,28 @@ import asyncio
 from typing import Awaitable, Callable, Dict, List, Optional
 
 from krelcode.core.messages import ToolCall
-from krelcode.contracts.tool_execution import ToolExecutionResult
+from krelcode.contracts.tool_execution import (
+    ActionResultStatus,
+    ToolExecutionResult,
+)
 from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 
 ToolRunner = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
 
 
 class StreamingToolExecutor:
-    def __init__(self, pool: TurnToolPool, runner: ToolRunner) -> None:
+    def __init__(
+        self,
+        pool: TurnToolPool,
+        runner: ToolRunner,
+        *,
+        host: Optional[object] = None,
+        turn_aborted: Optional[Callable[[], bool]] = None,
+    ) -> None:
         self._pool = pool
         self._runner = runner
+        # 区分"单工具被取消"与"整轮被用户中止"：后者必须继续向上传播。
+        self._turn_aborted = turn_aborted or _turn_aborted_probe(host)
         self._ready: Dict[int, ToolCall] = {}
         self._tasks: Dict[int, asyncio.Task[ToolExecutionResult]] = {}
         self._next_index = 0
@@ -123,7 +135,9 @@ class StreamingToolExecutor:
         tool_call: ToolCall,
     ) -> ToolExecutionResult:
         if waits:
-            await asyncio.gather(*waits)
+            # 依赖只是"顺序屏障"，不是"成败条件"：前面的只读调用失败或被取消，
+            # 不能顺手把独立的写调用一起判死（US4 / C-4.x）。
+            await asyncio.gather(*waits, return_exceptions=True)
         if self._closed:
             raise asyncio.CancelledError
         return await self._runner(tool_call)
@@ -154,11 +168,17 @@ class StreamingToolExecutor:
             if isinstance(item, ToolExecutionResult):
                 results.append(item)
             elif isinstance(item, asyncio.CancelledError):
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                raise item
+                if self._turn_aborted():
+                    # 整轮被用户中止：取消必须传播，不能被当成"某个工具没跑"。
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    raise item
+                # 单个工具被取消 ≠ 整批取消：其余结果必须保留，被取消的那个
+                # 记为"未执行"，让模型知道它还能重试（US4 / C-4.1）。
+                results.append(_scheduler_error(
+                    index, item, not_executed=True))
             elif isinstance(item, Exception):
                 results.append(_scheduler_error(index, item))
             elif isinstance(item, BaseException):
@@ -185,8 +205,30 @@ class StreamingToolExecutor:
 def _scheduler_error(
     index: int,
     error: BaseException,
+    *,
+    not_executed: bool = False,
 ) -> ToolExecutionResult:
-    """Represent a scheduler/dependency failure as a normal tool result."""
+    """Represent a scheduler/dependency failure as a normal tool result.
+
+    ``not_executed`` 区分"没跑"与"跑失败了"：前者可以安全重试，后者需要先看
+    副作用状态（``unknown`` 要对账，不能盲目重放）。
+    """
+    if not_executed:
+        return ToolExecutionResult(
+            content=(
+                "工具未执行（批次被中断）: "
+                f"index={index}, reason={type(error).__name__}"
+            ),
+            is_error=True,
+            status=ActionResultStatus.UNKNOWN,
+            diagnostics={
+                "source": "scheduler",
+                "error_kind": "not_executed",
+                "index": index,
+                "retryable": True,
+                "exception_type": type(error).__name__,
+            },
+        )
     return ToolExecutionResult(
         content=(
             "工具执行失败（调度阶段）: "
@@ -200,3 +242,15 @@ def _scheduler_error(
             "exception_type": type(error).__name__,
         },
     )
+
+
+def _turn_aborted_probe(host: Optional[object]) -> Callable[[], bool]:
+    """整轮是否已被用户中止（协作式信号）。"""
+    if host is None:
+        return lambda: False
+    signal = getattr(host, "_turn_abort_signal", None)
+
+    def _check() -> bool:
+        return bool(getattr(signal, "is_cancelled", False))
+
+    return _check

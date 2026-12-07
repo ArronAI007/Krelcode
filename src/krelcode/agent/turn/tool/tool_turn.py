@@ -117,7 +117,7 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
                 tool_call, result)
             return result
 
-        return StreamingToolExecutor(pool, run_and_record)
+        return StreamingToolExecutor(pool, run_and_record, host=self.host)
 
 
 
