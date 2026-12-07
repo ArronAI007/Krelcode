@@ -65,6 +65,7 @@ class ApprovalBroker:
         self._requests: asyncio.PriorityQueue[
             tuple[int, int, Optional[ApprovalRequest]]] = asyncio.PriorityQueue()
         self._by_id: Dict[str, ApprovalRequest] = {}
+        self._queued: Dict[str, ApprovalRequest] = {}
         self._early: Dict[str, str] = {}
         self._expected: Set[str] = set()
         self._cancelled: Set[str] = set()
@@ -83,7 +84,11 @@ class ApprovalBroker:
 
     @property
     def queued(self) -> int:
-        return max(0, self._requests.qsize())
+        return len(self._queued)
+
+    @property
+    def queued_requests(self) -> tuple[ApprovalRequest, ...]:
+        return tuple(self._queued.values())
 
     async def request(self, tool_call: ToolCall, reason: str) -> str:
         """SandboxPolicy approver 入口；返回归一化的 yes/no/always。"""
@@ -134,6 +139,7 @@ class ApprovalBroker:
         if early is not None:
             future.set_result(early)
         else:
+            self._queued[request_id] = approval
             await self._requests.put(
                 (-priority, next(self._sequence), approval))
         try:
@@ -164,6 +170,7 @@ class ApprovalBroker:
             return None
         if self._pending is not None and not self._pending.future.done():
             raise RuntimeError("已有待处理的审批请求")
+        self._queued.pop(request.request_id, None)
         self._pending = request
         return request
 
@@ -203,6 +210,7 @@ class ApprovalBroker:
     ) -> Optional[str]:
         answer = raw if normalized else parse_approval_input(raw)
         request.future.set_result(answer)
+        self._queued.pop(request.request_id, None)
         self._pending = None
         return answer
 
@@ -222,6 +230,7 @@ class ApprovalBroker:
         pending = list(self._by_id.values())
         late_ids = self._expected.union(self._early).difference(self._by_id)
         self._by_id.clear()
+        self._queued.clear()
         self._early.clear()
         # Keep the IDs that were already announced but whose approver has not
         # registered yet; a late request gets fail-closed NO exactly once.

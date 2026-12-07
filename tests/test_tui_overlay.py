@@ -56,3 +56,12 @@ def test_overlay_stack_keeps_focus_depth_in_sync() -> None:
     assert stack.focus.current == "overlay"
     stack.remove("a")
     assert stack.focus.current == "editor"
+
+
+def test_overlay_stack_active_uses_top_and_pop_restores_focus() -> None:
+    stack = OverlayStack()
+    stack.push(TextOverlay("help", ("help",)))
+    assert stack.active is True
+    assert stack.pop() is not None
+    assert stack.active is False
+    assert stack.focus.current == "editor"

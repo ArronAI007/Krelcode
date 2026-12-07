@@ -27,8 +27,14 @@ class ChoiceOverlay:
         return tuple(
             option for option in self.options if needle in option.lower())
 
+    def clamp_selected(self) -> None:
+        options = self.filtered
+        self.selected = (
+            max(0, min(self.selected, len(options) - 1)) if options else 0)
+
     @property
     def current(self) -> str:
+        self.clamp_selected()
         options = self.filtered
         return options[self.selected] if options else ""
 
@@ -36,6 +42,7 @@ class ChoiceOverlay:
         self.active = False
 
     def move(self, delta: int) -> None:
+        self.clamp_selected()
         options = self.filtered
         if options:
             self.selected = max(0, min(len(options) - 1, self.selected + delta))
@@ -74,6 +81,7 @@ class ChoiceOverlay:
         return ""
 
     def _selection_result(self) -> str:
+        self.clamp_selected()
         option = self.current
         return f"select:{self.options.index(option)}" if option in self.options else ""
 
@@ -82,6 +90,7 @@ class ChoiceOverlay:
         if self.searchable:
             lines.append(
                 f" 搜索: {self.query}" if self.searching else " / 搜索")
+        self.clamp_selected()
         options = self.filtered
         footer = 1 + (1 if self.searchable else 0)
         visible = max(1, height - footer)
@@ -104,15 +113,22 @@ class ApprovalOverlay(ChoiceOverlay):
     title: str = "审批"
     options: tuple[str, ...] = ("拒绝", "允许", "始终允许")
     detail: str = ""
+    detail_scroll: int = 0
+    queue: tuple[str, ...] = ()
     selected: int = 0
 
     def render(self, width: int, height: int, *, color: bool = False) -> Sequence[str]:
         lines = [self.title]
-        detail_budget = max(1, height - 6)
+        detail_budget = max(1, height - 6 - len(self.queue))
         detail = self.detail.splitlines()
+        self.detail_scroll = max(
+            0, min(self.detail_scroll, max(0, len(detail) - detail_budget)))
+        shown = detail[self.detail_scroll:self.detail_scroll + detail_budget]
         if len(detail) > detail_budget:
-            detail = detail[:detail_budget - 1] + ["…"]
-        lines.extend(detail)
+            shown = shown[:-1] + ["…"]
+        if self.queue:
+            shown.append("队列: " + " · ".join(self.queue))
+        lines.extend(shown)
         lines.extend(super().render(
             width, max(4, height - len(lines)), color=color)[1:])
         return lines[:max(1, height)]
@@ -123,6 +139,13 @@ class ApprovalOverlay(ChoiceOverlay):
             return decisions[key]
         if key in {"q", "escape"}:
             return "reject"
+        if key in {"j", "pagedown"}:
+            self.detail_scroll += 1 if key == "j" else 10
+            return ""
+        if key in {"k", "pageup"}:
+            self.detail_scroll = max(
+                0, self.detail_scroll - (1 if key == "k" else 10))
+            return ""
         if key in {"enter", "\r", "\n"}:
             return ("reject", "approve", "always")[min(2, self.selected)]
         return super().handle_key(key)
@@ -202,6 +225,20 @@ class SessionTreeOverlay:
     searching: bool = False
     active: bool = True
     on_select: Optional[Callable[[int], None]] = None
+    current: str = ""
+
+    def __post_init__(self) -> None:
+        if self.current:
+            for index, row in enumerate(self.rows):
+                if row.id == self.current:
+                    self.selected = index
+                    break
+        self.clamp_selected()
+
+    def clamp_selected(self) -> None:
+        rows = self._visible()
+        self.selected = (
+            max(0, min(self.selected, len(rows) - 1)) if rows else 0)
 
     def close(self) -> None:
         self.active = False
@@ -229,6 +266,9 @@ class SessionTreeOverlay:
             elif key in {"\x7f", "backspace"}:
                 self.query = self.query[:-1]
                 self.selected = 0
+            elif key in {"enter", "\r", "\n"}:
+                self.searching = False
+                return self._select_current()
             elif len(key) == 1 and key >= " ":
                 self.query += key
                 self.selected = 0
@@ -237,6 +277,7 @@ class SessionTreeOverlay:
             self.searching = True
             return ""
         rows = self._visible()
+        self.clamp_selected()
         if key in {"escape", "q"}:
             self.close()
             return "close"
@@ -251,18 +292,29 @@ class SessionTreeOverlay:
             if rows and 0 <= self.selected < len(rows):
                 self.folded.discard(rows[self.selected].id)
         elif key in {"enter", "\r", "\n"} and rows:
-            if self.on_select is not None:
-                index = self.rows.index(rows[self.selected]) + 1
-                self.on_select(index)
-                self.close()
-                return "select"
-            return f"select:{rows[self.selected].id}"
+            return self._select_current()
         elif key == "tab":
             self.show_all = not self.show_all
         return ""
 
+    def _select_current(self) -> str:
+        rows = self._visible()
+        if not rows:
+            return ""
+        row = rows[max(0, min(self.selected, len(rows) - 1))]
+        if self.on_select is not None:
+            index = next(
+                (i for i, item in enumerate(self.rows) if item.id == row.id),
+                0,
+            ) + 1
+            self.on_select(index)
+            self.close()
+            return "select"
+        return f"select:{row.id}"
+
     def render(self, width: int, height: int, *, color: bool = False) -> Sequence[str]:
         rows = self._visible()
+        self.clamp_selected()
         page = max(1, height - (3 if self.searching else 2))
         start = max(0, min(self.selected - page // 2, len(rows) - page))
         lines = []

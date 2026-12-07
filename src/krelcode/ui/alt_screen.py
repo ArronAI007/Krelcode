@@ -25,6 +25,7 @@ from .render import DIM, RESET, auto_color
 from .terminal_markdown import render_markdown
 from .tui.components import Thinking, Transcript
 from .tui.mouse import MouseEvent
+from .tui.selection import MouseController, SelectionController, SelectionPoint
 from .tui.text import (
     _slice_display,
     fit_line,
@@ -50,11 +51,6 @@ CLEAR_SCREEN = "\x1b[2J\x1b[H"
 HIDE_CURSOR = "\x1b[?25l"
 SHOW_CURSOR = "\x1b[?25h"
 _REWRITE_RE = re.compile(r"\r\x1b\[2K")
-
-@dataclass
-class SelectionPoint:
-    row: int
-    column: int
 
 @dataclass
 class ThinkingBlock:
@@ -107,9 +103,8 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._thinking_segment_active = False
         self._visible_clickables: dict[int, tuple[str, str]] = {}
         self._on_click: Optional[Callable[[str, str], bool]] = None
-        self._selection_anchor: Optional[SelectionPoint] = None
-        self._selection_focus: Optional[SelectionPoint] = None
-        self._selection_dragged = False
+        self.selection = SelectionController()
+        self.mouse = MouseController(self.selection)
         self._last_render = ""
 
         self.input_text = ""
@@ -396,37 +391,15 @@ class AltScreenSurface(ViewportFieldsMixin):
         return False
 
     def handle_mouse(self, event: MouseEvent) -> bool:
-        if event.button & 64:
-            self.scroll_by(-3 if event.button & 1 == 0 else 3)
-            return True
-        if event.y - 1 >= self._viewport_height:
-            return True
-        if event.button & 32:
-            if self._selection_anchor is not None:
-                self._selection_focus = self._point_for_event(event)
-                self._selection_dragged = True
-                self.render()
-            return True
-        if event.is_left_click:
-            point = self._point_for_event(event)
-            self._selection_anchor = point
-            self._selection_focus = point
-            self._selection_dragged = False
-            return True
-        if not event.pressed and event.button & 3 == 0:
-            if self._selection_anchor is None:
-                return True
-            self._selection_focus = self._point_for_event(event)
-            if self._selection_dragged:
-                self._copy_selection()
-            else:
-                self._activate_click(event)
-            self._selection_anchor = None
-            self._selection_focus = None
-            self._selection_dragged = False
-            self.render()
-            return True
-        return True
+        return self.mouse.handle(
+            event,
+            viewport_height=self._viewport_height,
+            point=self._point_for_event,
+            scroll=self.scroll_by,
+            activate=self._activate_click,
+            copy=self._copy_selection,
+            refresh=self.render,
+        )
 
     def _point_for_event(self, event: MouseEvent) -> SelectionPoint:
         row = max(0, min(
@@ -450,25 +423,17 @@ class AltScreenSurface(ViewportFieldsMixin):
                         self._clickables.pop(row, None)
 
     def copy_selection(self) -> bool:
-        if (
-            self._selection_anchor is None
-            or self._selection_focus is None
-            or self._selection_anchor == self._selection_focus
-        ):
+        points = self.selection.ordered()
+        if points is None or points[0] == points[1]:
             return False
         self._copy_selection()
         return True
 
     def _copy_selection(self) -> None:
-        if (
-            self._selection_anchor is None
-            or self._selection_focus is None
-        ):
+        points = self.selection.ordered()
+        if points is None:
             return
-        start, end = sorted(
-            (self._selection_anchor, self._selection_focus),
-            key=lambda point: (point.row, point.column),
-        )
+        start, end = points
         if start.row == end.row and start.column == end.column:
             return
         columns, _rows = shutil.get_terminal_size((80, 24))
@@ -541,15 +506,10 @@ class AltScreenSurface(ViewportFieldsMixin):
         content_row: int,
         columns: int,
     ) -> str:
-        if (
-            self._selection_anchor is None
-            or self._selection_focus is None
-        ):
+        points = self.selection.ordered()
+        if points is None:
             return fit_line(line, columns)
-        start, end = sorted(
-            (self._selection_anchor, self._selection_focus),
-            key=lambda point: (point.row, point.column),
-        )
+        start, end = points
         if start.row <= content_row <= end.row:
             plain = strip_ansi(line)
             line_width = _display_width(plain)

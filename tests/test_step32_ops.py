@@ -146,6 +146,16 @@ def test_model_switch_caches_remote_discovery(tmp_path, monkeypatch):
     assert calls.count("openai") == 1
 
 
+def test_model_switch_configured_only_hides_unkeyed_providers(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    switch, loop, _ = make_switcher(tmp_path)
+    models = switch.models(configured_only=True)
+    assert f"{loop.llm.name}/{loop.llm.model}" in models
+    assert not any(item.startswith("openai/") for item in models)
+
+
 def test_model_switch_current_info(tmp_path):
     switch, loop, _ = make_switcher(tmp_path)
     msg = switch(None)

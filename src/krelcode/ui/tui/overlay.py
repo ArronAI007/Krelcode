@@ -75,7 +75,7 @@ class OverlayStack:
 
     @property
     def active(self) -> bool:
-        return bool(self.items and self.items[-1].active)
+        return self.top is not None
 
     @property
     def top(self) -> Overlay | None:
@@ -101,6 +101,16 @@ class OverlayStack:
         if changed:
             self._sync_focus()
         return changed
+
+    def pop(self) -> Overlay | None:
+        top = self.top
+        if top is None:
+            return None
+        top.close()
+        if self.items and self.items[-1] is top:
+            self.items.pop()
+        self._sync_focus()
+        return top
 
     def clear(self) -> None:
         for item in self.items:

@@ -39,12 +39,13 @@ def tree_overlay(
     controller: object | None,
     emit: Callable[[str], None],
     refresh: Callable[[], None] = lambda: None,
+    current: str = "",
 ) -> SessionTreeOverlay:
     def select(index: int) -> None:
         schedule_tree_switch(
             controller, index, emit=emit, refresh=refresh)
 
-    return SessionTreeOverlay(rows=tuple(rows), on_select=select)
+    return SessionTreeOverlay(rows=tuple(rows), on_select=select, current=current)
 
 
 __all__ = ["schedule_tree_switch", "tree_overlay"]

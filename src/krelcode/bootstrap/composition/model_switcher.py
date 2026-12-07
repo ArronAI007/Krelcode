@@ -104,7 +104,7 @@ class ModelSwitcher:
     def __init__(
         self,
         switch: Callable[[Optional[str]], str],
-        catalog: Callable[[], Tuple[str, ...]],
+        catalog: Callable[..., Tuple[str, ...]],
         remote: Optional[Callable[[], Tuple[str, ...]]] = None,
     ) -> None:
         self._switch = switch
@@ -114,8 +114,10 @@ class ModelSwitcher:
     def __call__(self, spec: Optional[str] = None) -> str:
         return self._switch(spec)
 
-    def models(self, *, discover: bool = False) -> Tuple[str, ...]:
-        models = set(self._catalog())
+    def models(
+        self, *, discover: bool = False, configured_only: bool = False,
+    ) -> Tuple[str, ...]:
+        models = set(self._catalog(configured_only=configured_only))
         if discover and self._remote is not None:
             models.update(self._remote())
         return tuple(sorted(models))
@@ -368,7 +370,7 @@ def build_model_switcher(
             f"{budget_note}{prompt_note} · admission {admission.release_id}"
         )
 
-    def catalog() -> Tuple[str, ...]:
+    def catalog(*, configured_only: bool = False) -> Tuple[str, ...]:
         specs = {
             f"{current_base()}/{getattr(loop.llm, 'model', '?')}",
         }
@@ -377,7 +379,14 @@ def build_model_switcher(
             if provider_name == "mock":
                 continue
             section = sections.get(provider_name) or {}
-            model = section.get("model") if isinstance(section, dict) else None
+            if not isinstance(section, dict):
+                section = {}
+            if configured_only and provider_name != current_base():
+                key = section.get("api_key") or os.environ.get(
+                    API_KEY_ENV.get(provider_name, ""), "")
+                if not key:
+                    continue
+            model = section.get("model")
             model = model or getattr(factory, "DEFAULT_MODEL", None)
             if model:
                 specs.add(f"{provider_name}/{model}")

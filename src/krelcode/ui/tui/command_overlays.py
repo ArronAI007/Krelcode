@@ -20,13 +20,22 @@ def schedule_model_discovery(
     overlay: ChoiceOverlay,
     current: str,
     render: Callable[[], None],
+    *,
+    task_slot: object | None = None,
+    configured_only: bool = False,
 ) -> None:
     if not callable(catalog):
         return
 
+    if task_slot is not None:
+        existing = getattr(task_slot, "model_discovery_task", None)
+        if existing is not None and not existing.done():
+            return
+
     async def discover() -> None:
         try:
-            models = await asyncio.to_thread(catalog, discover=True)
+            models = await asyncio.to_thread(
+                catalog, discover=True, configured_only=configured_only)
         except (OSError, TypeError, ValueError):
             return
         if not overlay.active or not models:
@@ -34,12 +43,17 @@ def schedule_model_discovery(
         overlay.options = tuple(models)
         overlay.selected = (
             overlay.options.index(current) if current in overlay.options else 0)
+        overlay.clamp_selected()
         render()
 
     try:
-        asyncio.get_running_loop().create_task(discover())
+        task = asyncio.get_running_loop().create_task(discover())
     except RuntimeError:
         return
+    if task_slot is not None:
+        setattr(task_slot, "model_discovery_task", task)
+        task.add_done_callback(
+            lambda _task: setattr(task_slot, "model_discovery_task", None))
 
 
 def build_command_overlay(
@@ -52,6 +66,7 @@ def build_command_overlay(
     emit: Callable[[str], None],
     refresh: Callable[[], None],
     render_overlay: Callable[[], None],
+    task_slot: object | None = None,
 ) -> Optional[Overlay]:
     output = tuple(getattr(result, "output", ()))
     if not output:
@@ -72,19 +87,24 @@ def build_command_overlay(
                 )
                 for item in raw if isinstance(item, dict)
             )
+        current = str(getattr(result, "data", {}).get("current", ""))
         return tree_overlay(
             rows or tree_rows_from_lines(output),
-            controller, emit, refresh=refresh)
+            controller, emit, refresh=refresh, current=current)
     if name == "/model":
         catalog = getattr(model_switch, "models", None)
-        models = tuple(catalog()) if callable(catalog) else ()
+        models = (
+            tuple(catalog(configured_only=True))
+            if callable(catalog) else ())
         if not models:
             return HelpOverlay(id="model", lines=output)
         index = models.index(current_model) if current_model in models else 0
         overlay = ChoiceOverlay(
             "model", "Models · Enter 切换 · Esc 取消", models, index,
             searchable=True)
-        schedule_model_discovery(catalog, overlay, current_model, render_overlay)
+        schedule_model_discovery(
+            catalog, overlay, current_model, render_overlay,
+            task_slot=task_slot, configured_only=True)
         return overlay
     return None
 

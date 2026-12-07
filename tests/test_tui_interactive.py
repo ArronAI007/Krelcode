@@ -124,3 +124,26 @@ def test_tree_switch_reports_error_and_refreshes() -> None:
         assert refreshed == [True]
 
     asyncio.run(scenario())
+
+
+def test_choice_overlay_clamps_selected_after_filter_change() -> None:
+    picker = ChoiceOverlay(
+        "model", "Models", ("alpha", "beta", "gamma"), selected=2,
+        searchable=True)
+    picker.handle_key("/")
+    picker.handle_key("a")
+    picker.clamp_selected()
+    assert picker.current in picker.filtered
+    assert picker.selected < len(picker.filtered)
+
+
+def test_session_tree_selects_current_branch_and_enter_search() -> None:
+    tree = SessionTreeOverlay(
+        rows=(TreeRow("a", "alpha"), TreeRow("b", "beta")),
+        current="b",
+    )
+    assert tree.selected == 1
+    tree.handle_key("/")
+    for char in "alp":
+        tree.handle_key(char)
+    assert tree.handle_key("enter") == "select:a"

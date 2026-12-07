@@ -26,3 +26,16 @@ def test_viewport_follows_end_and_scrolls() -> None:
     assert view.visible() == ["5", "6", "7"]
     view.scroll_to_end()
     assert view.visible() == ["7", "8", "9"]
+
+
+def test_selection_controller_drag_and_order() -> None:
+    from krelcode.ui.tui.selection import SelectionController, SelectionPoint
+
+    selection = SelectionController()
+    selection.begin(SelectionPoint(2, 3))
+    selection.drag(SelectionPoint(1, 1))
+    assert selection.ordered() == (
+        SelectionPoint(1, 1), SelectionPoint(2, 3))
+    assert selection.finish(SelectionPoint(1, 1)) is True
+    selection.clear()
+    assert selection.ordered() is None

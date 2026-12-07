@@ -190,6 +190,7 @@ class TerminalPresenter:
         self.quick_status = ""
         self.review_pager: Optional[DiffPager] = None
         self.model_switch: Optional[Callable[[Optional[str]], str]] = None
+        self.model_discovery_task: Optional[asyncio.Task[None]] = None
         self.overlays = OverlayStack()
         self.approval_review: Optional[DiffReview] = None
         self.git_review: Optional[DiffReview] = None
@@ -285,6 +286,7 @@ class TerminalPresenter:
             refresh=lambda: self.refresh_panels(
                 queue_size=len(self.runner.queue) if self.runner else 0),
             render_overlay=self._render_overlay,
+            task_slot=self,
         )
         if overlay is None:
             return False
@@ -677,13 +679,16 @@ class TerminalPresenter:
             "  允许执行? [y]是 / [n]否 / [a]始终允许此命令（直接 Enter=否）\n")
         if self.alt_screen is not None and self.runner is not None:
             broker = getattr(self.runner, "approval_broker", None)
-            queued = getattr(broker, "queued", 0)
+            queued = tuple(getattr(broker, "queued_requests", ()))
             title = f"审批 · {tool_call.name}"
             if queued:
-                title += f" · 队列 {queued}"
+                title += f" · 队列 {len(queued)}"
             self.overlays.push(ApprovalOverlay(
                 title=title,
                 detail=f"{self.redact(detail)}",
+                queue=tuple(
+                    f"{item.priority} {item.tool_call.name}"
+                    for item in queued),
             ))
             self._render_overlay()
 

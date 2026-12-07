@@ -131,7 +131,10 @@ async def handle_tree(ctx: CommandContext) -> CommandResult:
         return CommandResult(
             handled=True,
             output=tuple(render_tree(roots, current_id=current_id)),
-            data={"tree_rows": _tree_rows(roots)},
+            data={
+                "tree_rows": _tree_rows(roots),
+                "current": current_id,
+            },
         )
     try:
         selected = int(arguments)
