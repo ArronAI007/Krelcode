@@ -160,9 +160,12 @@ class EditSession:
     def insert(self, text: str) -> None:
         if not text:
             return
-        self._record()
+        # pi coalesces a typed word into one undo entry; whitespace (or a
+        # different action) starts a new entry.
+        if text.isspace() or self._last_action != "type-word":
+            self._record()
         self.buffer.insert(text)
-        self._last_action = "insert"
+        self._last_action = "type-word"
 
     def paste(self, text: str) -> None:
         if not text:
@@ -207,6 +210,7 @@ class EditSession:
         return True
 
     def move_left(self) -> bool:
+        self._last_action = ""
         before = self.pastes.marker_before(self.buffer.text, self.buffer.cursor)
         if before is not None:
             self.buffer.cursor = before[1]
@@ -214,6 +218,7 @@ class EditSession:
         return self.buffer.move_left()
 
     def move_right(self) -> bool:
+        self._last_action = ""
         marker = self.pastes.marker_at(self.buffer.text, self.buffer.cursor)
         if marker is not None:
             self.buffer.cursor = marker[2]
@@ -311,7 +316,52 @@ class EditSession:
         self.buffer.set_text(text, cursor)
         self._last_action = ""
 
+    def page_scroll(self, direction: int, width: int, rows: int) -> bool:
+        """Move the cursor by one editor page, keeping its visual column."""
+        self._last_action = ""
+        layout = layout_text(
+            self.buffer.text,
+            self.buffer.cursor_line_column()[0],
+            display_width(
+                self.buffer.text[
+                    self.buffer.text.rfind("\n", 0, self.buffer.cursor) + 1:
+                    self.buffer.cursor
+                ]
+            ),
+            width=max(1, width),
+        )
+        page = max(5, rows * 3 // 10)
+        target = max(
+            0, min(len(layout.rows) - 1, layout.cursor_row + direction * page))
+        return self.set_cursor_visual(target, layout.cursor_column, width)
+
+    def jump_to(self, char: str, direction: str) -> bool:
+        """Move to the next/previous occurrence of ``char`` (pi Ctrl-]/Ctrl-Alt-])."""
+        self._last_action = ""
+        lines = self.buffer.text.split("\n")
+        line, column = self.buffer.cursor_line_column()
+        absolute = self.buffer.cursor - column
+        if direction == "forward":
+            for index in range(line, len(lines)):
+                start = column + 1 if index == line else 0
+                found = lines[index].find(char, start)
+                if found >= 0:
+                    self.buffer.cursor = absolute + found
+                    return True
+                absolute += len(lines[index]) + 1
+        else:
+            for index in range(line, -1, -1):
+                start = column - 1 if index == line else len(lines[index])
+                found = lines[index].rfind(char, 0, start + 1)
+                if found >= 0:
+                    self.buffer.cursor = (
+                        sum(len(part) + 1 for part in lines[:index]) + found
+                    )
+                    return True
+        return False
+
     def set_cursor_visual(self, row: int, column: int, width: int) -> bool:
+        self._last_action = ""
         layout = layout_text(
             self.buffer.text,
             self.buffer.cursor,

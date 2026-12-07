@@ -254,10 +254,6 @@ class TerminalPresenter:
             mouse_reporting=(
                 self.alt_screen is not None or self.tui_mouse),
             on_mouse_click=self.handle_transcript_mouse,
-            on_viewport_key=(
-                self.alt_screen.handle_viewport_key
-                if self.alt_screen is not None else None
-            ),
             on_copy=(
                 self.alt_screen.copy_selection
                 if self.alt_screen is not None else None

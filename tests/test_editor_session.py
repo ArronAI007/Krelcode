@@ -72,3 +72,32 @@ def test_click_input_cursor_uses_prompt_hit_test() -> None:
     event = MouseEvent(0, 4, 10, pressed=True)
     assert click_input_cursor(session, Prompt(), event, columns=80) is True
     assert session.buffer.cursor == 3
+
+
+def test_jump_to_character_forward_and_backward() -> None:
+    session = EditSession()
+    session.buffer.set_text("abcXdefXghi", 2)
+    assert session.jump_to("X", "forward") is True
+    assert session.buffer.cursor == 3
+
+    session.buffer.set_text("abcXdefXghi", 8)
+    assert session.jump_to("X", "backward") is True
+    assert session.buffer.cursor == 7
+
+
+def test_page_scroll_moves_by_visible_page() -> None:
+    session = EditSession()
+    session.buffer.set_text("\n".join(f"line {index}" for index in range(30)))
+    session.buffer.cursor = 0
+    assert session.page_scroll(1, 80, 24) is True
+    assert session.buffer.cursor > 0
+
+
+def test_typing_undo_coalesces_per_word() -> None:
+    session = EditSession()
+    for char in "abc def":
+        session.insert(char)
+    assert session.undo() is True
+    assert session.buffer.text == "abc"
+    assert session.undo() is True
+    assert session.buffer.text == ""

@@ -125,7 +125,7 @@ class TerminalLineEditor:
         b"[27;2;13~", b"[27;3;13~",
         b"b", b"B", b"f", b"F", b"d", b"D", b"y", b"Y", b"z", b"Z",
         b"[1;5D", b"[1;5C", b"[1;3D", b"[1;3C", b"[45;6u",
-        b"\x7f", b"\r", b"\n",
+        b"\x1d", b"\x7f", b"\r", b"\n",
     })
 
     def __init__(self, prompt: PromptWriter,
@@ -136,7 +136,6 @@ class TerminalLineEditor:
                  on_diff_pager_change: Optional[Callable[[], None]] = None,
                  mouse_reporting: bool = False,
                  on_mouse_click: Optional[Callable[[MouseEvent], bool]] = None,
-                 on_viewport_key: Optional[Callable[[str], bool]] = None,
                  on_copy: Optional[Callable[[], bool]] = None,
                  on_external_editor: Optional[
                      Callable[[str], Optional[str]]] = None,
@@ -148,10 +147,10 @@ class TerminalLineEditor:
         self._panels = panels
         self._mouse_reporting = mouse_reporting
         self._on_mouse_click = on_mouse_click
-        self._on_viewport_key = on_viewport_key
         self._on_copy = on_copy
         self._on_external_editor = on_external_editor
         self._session: Optional[EditSession] = None
+        self._jump_mode: Optional[str] = None
         self._diff_pager: Optional[DiffPager] = None
         self._on_diff_pager_change = on_diff_pager_change
         self._pending_input = bytearray()
@@ -212,6 +211,7 @@ class TerminalLineEditor:
                 self._set_mouse_reporting(fd, True)
         self._session = EditSession()
         buffer = self._session.buffer
+        self._jump_mode = None
         self._pending_images = []
         search: Optional[HistorySearch] = None
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -273,6 +273,16 @@ class TerminalLineEditor:
                             self._session.paste(pasted)
                         self._refresh(prompt_text(), buffer, search=search)
                         continue
+                    if sequence == b"\x1d":
+                        self._jump_mode = "backward"
+                        self._refresh(prompt_text(), buffer)
+                        continue
+                    if sequence in (b"[5~", b"[6~"):
+                        size = shutil.get_terminal_size((80, 24))
+                        self._session.page_scroll(
+                            -1 if sequence == b"[5~" else 1, size.columns - 1, size.lines)
+                        self._refresh(prompt_text(), buffer)
+                        continue
                     if self._panels is not None:
                         cursor = parse_cursor_position(sequence)
                         if cursor is not None:
@@ -302,21 +312,6 @@ class TerminalLineEditor:
                             )
                             if not handled:
                                 self._panels.handle_mouse(sequence)
-                            self._refresh(prompt_text(), buffer, search=search)
-                            continue
-                        viewport_key = {
-                            b"[5~": "pageup",
-                            b"[6~": "pagedown",
-                            b"[H": "home",
-                            b"OH": "home",
-                            b"[F": "end",
-                            b"OF": "end",
-                        }.get(sequence)
-                        if (
-                            viewport_key is not None
-                            and self._on_viewport_key is not None
-                            and self._on_viewport_key(viewport_key)
-                        ):
                             self._refresh(prompt_text(), buffer, search=search)
                             continue
                         panel_key = self._panels.key_from_escape(sequence)
@@ -382,6 +377,17 @@ class TerminalLineEditor:
                     continue
                 char = decoder.decode(data)
                 if not char:
+                    continue
+                if self._jump_mode is not None:
+                    direction = self._jump_mode
+                    self._jump_mode = None
+                    if char >= " ":
+                        self._session.jump_to(char, direction)
+                        self._refresh(prompt_text(), buffer)
+                        continue
+                if char == "\x1d":
+                    self._jump_mode = "forward"
+                    self._refresh(prompt_text(), buffer)
                     continue
                 if search is not None:
                     if char == "\x12":            # Ctrl-R：继续向更旧匹配
@@ -592,7 +598,6 @@ class TerminalLineEditor:
             os.write(fd, (MOUSE_ENABLE if enabled else MOUSE_DISABLE).encode("ascii"))
         except OSError:
             pass
-
     @staticmethod
     def _set_bracketed_paste(fd: int, enabled: bool) -> None:
         sequence = (TerminalLineEditor.BRACKETED_PASTE_ON if enabled
@@ -612,7 +617,6 @@ class TerminalLineEditor:
         if matched:
             buffer.set_text(search.match_text)
         return matched
-
     def _submission(self, result: TerminalSubmission) -> TerminalSubmission:
         text = self._session.expanded_text() if self._session else result.text
         return result if text == result.text else TerminalSubmission(

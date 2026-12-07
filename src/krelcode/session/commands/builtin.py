@@ -277,7 +277,8 @@ def render_help(registry: CommandRegistry) -> str:
         "输入 / 会实时显示匹配命令，Tab 可补全唯一匹配；↑/↓ 调取历史，Ctrl-R 增量搜索。",
         "Alt+Enter 排队下一条消息；/queue 可查看、删除、移动或清空队列。",
         "编辑：Ctrl-_ 撤销，Alt-Z 重做，Ctrl-Y/Alt-Y 粘贴/循环 kill，"
-        "Ctrl-G 外部编辑器。",
+        "Ctrl-G 外部编辑器；PageUp/PageDown 编辑区翻页，"
+        "Ctrl+] 跳到字符（Ctrl+Alt+] 反向）。",
         "其他任何输入都会作为消息发给 agent；Ctrl+V 可直接附加剪贴板图片，"
         "@路径 可引用文件。",
     ))
