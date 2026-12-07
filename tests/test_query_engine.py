@@ -100,7 +100,7 @@ def test_query_engine_cancel_emits_run_cancelled(tmp_path):
 def test_query_engine_degrades_instead_of_stalling_on_slow_consumer(tmp_path):
     """消费者停读时：可重建事件被丢弃+计数，不可重建事件一条不丢。
 
-    契约变更（specs/003-harness-flow-audit, contracts/event-delivery.md C-3.2/C-3.3）：
+    契约变更（见 docs/request-lifecycle.md §4 与 CONFIG.md §7.0.1）：
     过去是"有界队列对 provider 施加背压"（会把 turn 卡住），现在改为按分类降级：
     流式增量可丢，终态/动作事件永不丢。旧断言 `provider.emitted < 80` 编码的是
     被替换掉的策略，因此这里改为断言新契约。

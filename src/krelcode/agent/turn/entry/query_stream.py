@@ -7,7 +7,7 @@
     attached --(队列满且事件可重建)--> degraded --(补齐)--> attached
     attached --(不可重建事件等不到消费者)--> detached --(重新 attach)--> degraded
 
-不变量（``specs/003-harness-flow-audit/data-model.md`` §3/§4/§7）：
+不变量（与 ``core/messages.py``/``contracts/loop.py`` 同一套语义）：
 
 1. ``REBUILDABLE`` 只丢不阻塞；``DURABLE`` 永不丢，靠游标补齐；
 2. 进入 ``degraded``/``detached`` 前必须先投递一条 ``EventStreamDegraded``；

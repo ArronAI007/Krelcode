@@ -111,7 +111,14 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 11  收尾               最终状态提交；recorder / 观测 / 审计 / telemetry / auto-commit 各自落盘
 ```
 
-运行时约束：同一 `AgentRuntime` 不允许并发两轮（`is_running` 时直接 `RuntimeError`）；事件流有界，慢消费者不会拖住 turn。
+运行时约束：同一 `AgentRuntime` 不允许并发两轮（`is_running` 时直接 `RuntimeError`，
+**含收尾超预算停在 `CANCELLING` 的窗口**）；事件流有界，慢消费者不会拖住 turn——
+可重建事件（流式增量/进度）丢弃并计数，不可重建事件转入待补发队列或靠
+`read_events(after_sequence)` 补齐。
+
+收尾与恢复：取消收尾有 `cancel_finish_budget_seconds` 预算，超预算时任务停在
+`CANCELLING` 并写 `pending_reconcile` 证据由 reconciler 收口；载入会话时先做历史协议修复
+（缺配对 tool 结果 → 只截尾部并报告丢弃条数），再发首个请求。
 
 终止原因（`LoopTerminationReason`）：`completed`、`budget_exhausted`、`max_steps`、`loop_detected`、`no_progress`、`acceptance_failed`、`policy_denied`、`cancelled`、`timed_out`、`failed`。
 

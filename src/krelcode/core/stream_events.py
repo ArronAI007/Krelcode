@@ -4,7 +4,7 @@
 只在"消费者跟不上"这一条边界路径上出现，单独成模块可以同时避免体积棘轮与
 "事件定义里混入投递策略"。
 
-不变量（见 ``specs/003-harness-flow-audit/data-model.md`` §4/§7）：
+不变量（与 ``agent/turn/entry/query_stream.py`` 的降级状态机一致）：
 
 1. 该事件自身属于 DURABLE，不得因再次降级而被丢弃；
 2. 同一个 turn 内 ``cursor`` 单调不减；

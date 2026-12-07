@@ -38,7 +38,7 @@ krelcode [子命令] [选项]
 
 | 子命令 | 说明 | 专属旗标 |
 |--------|------|----------|
-| `doctor` | 环境自检（Python/key/配置/git/工作区/任务状态/Sandbox/MCP 命令），✓⚠✗ 报告；有 ✗ 退出码 1 | `--migrate-task-state`（旧版本写入的任务状态重算 `AgentContract` 身份并落盘，只重算 hash/id，不改语义）、`--quarantine-stale-state`（把当前版本无法读取的持久化任务状态移入 `tasks.stale-<时间戳>`，不动会话历史与记忆） |
+| `doctor` | 环境自检（Python/key/配置/git/工作区/任务状态/Sandbox/MCP 命令），✓⚠✗ 报告；有 ✗ 退出码 1 | `--migrate-task-state`（旧版本写入的任务状态重算 `AgentContract` 身份并落盘，只重算 hash/id，不改语义）、`--quarantine-stale-state`（把当前版本无法读取的持久化任务状态移入 `tasks.stale-<时间戳>`，不动会话历史与记忆）、`--check-session <path>`（检查会话历史协议：每个 tool call 是否有配对结果）、`--repair-session <path> [--apply]`（默认 dry-run；`--apply` 写回前自动备份 `.bak-<时间戳>`） |
 | `init` | 生成 `krelcode.toml` + `AGENTS.md` 模板（不覆盖已有文件） | `--force` |
 | `review` | 评审当前 git 变更（只读工具集，天然安全） | `--staged`（只评审暂存区）、`--focus "重点"` |
 | `security-review` | 防御性安全审查：security-review Workflow、本地只读工具池、JSON Schema 报告与 CI 风险门禁 | `--staged`、`--focus "重点"`、`--fail-on <严重度>`、`--output-format json` |
@@ -1548,7 +1548,7 @@ MCP stdio 子进程默认同样剥离宿主密钥，但 `[mcp_servers.*].env` �
 `CompactCheckpointCreated`(checkpoint/generation/before/after/summary digest/source savings) ·
 `HookTriggered` · `SubagentSpawned` · `SubagentFeedUpdated` · `SubagentStateChanged` · `SubagentFinished` ·
 `ShellJobStarted` · `ShellJobOutput` · `ShellJobFinished` · `UserSteered` ·
-`RunFinished` · `ErrorOccurred`
+`RunFinished` · `ErrorOccurred` · `EventStreamDegraded`(reason/dropped_count/cursor/mode)
 
 JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_denied`
 `hook_triggered` `context_assembled` `context_dropped` `memory_loaded` `memory_candidate`
@@ -1556,6 +1556,27 @@ JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_de
 `subagent_finished`
 `shell_job_started` `shell_job_finished` `user_steered`
 `run_finished` `history`(快照)。
+
+### 7.0.1 事件投递与收尾预算（`[event_delivery]`）
+
+`EventBus` 对每个订阅者的**单次投递**都有上界；超时/异常被隔离成
+`SubscriberFailure` 并补发 `ErrorClassified`（`subscriber_timeout` /
+`subscriber_failed` / `subscriber_slow` / `subscriber_isolated`）。
+查询事件流按分类投递：流式增量可丢并计数（`EventStreamDegraded`），
+终态/审批/动作事件永不丢，靠 `read_events(after_sequence)` 补齐。
+
+```toml
+[event_delivery]
+subscriber_timeout_seconds = 5.0        # 单订阅者投递上界；critical 订阅者必须 >0
+subscriber_isolation_threshold = 3      # 连续失败多少次后退订并告警
+stream_degrade_after_seconds = 2.0      # 不可重建事件等不到消费者多久后切 detached
+event_queue_size = 256                  # 单会话 QueryEvent 队列容量
+journal_flush_timeout_seconds = 5.0     # 落盘 flush 栅栏上界
+cancel_finish_budget_seconds = 10.0     # 取消收尾总预算；超预算停在 CANCELLING 待对账
+```
+
+契约要点：可重建事件只丢不阻塞、不可重建事件永不丢（游标或待补发补齐）、
+`contracts/cancel-budget.md`。
 
 ## 7.1 后台 Shell Job 安全边界
 

@@ -593,7 +593,7 @@ def maybe_maintain_task_state(
 def check_session_history(path: Path) -> CheckResult:
     """报告一个会话文件的协议合法性与修复需求（只读，不改文件）。
 
-    对应 ``specs/003-harness-flow-audit/contracts/history-repair.md`` C-4.1：
+    对应 ``docs/request-lifecycle.md`` §7 的"载入即修复"：
     用户需要知道"能不能直接 resume"，而不是在首个请求里收到 provider 的 400。
     """
     from .core.messages import repair_history, unpaired_tool_calls
