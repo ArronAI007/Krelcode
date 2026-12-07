@@ -8,7 +8,7 @@ from pathlib import Path
 from krelcode.core.layout import WorkspaceLayout
 import asyncio
 from dataclasses import replace
-from typing import Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, cast
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, cast
 from krelcode.core.hooks import HookPort
 from krelcode.core.interactions import UserInputPort
 from krelcode.core.redact import SecretRedactor
@@ -195,6 +195,7 @@ class AgentLoop(
             artifact_store=artifact_store,
         )
         self.services.session.media_memory = media_memory
+        self.session_recorder_policy: Any = None
 
         # Non-service executor dependencies remain explicit attributes.
         self.max_steps = max_steps
@@ -780,7 +781,6 @@ class AgentLoop(
     def set_llm(self, llm: LLMProvider) -> None:
         """Replace the provider through an explicit runtime-owned mutation."""
         self.llm = llm
-
 
 def _layout(root: Path) -> WorkspaceLayout:
     return WorkspaceLayout.for_workspace(root)

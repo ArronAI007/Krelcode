@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional, cast
 
 from ..agent.turn.entry.loop import AgentLoop
+from ..core.event_dispatch import SubscriberPolicy
 from ..core.redact import SecretRedactor
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from .continuation import SessionContinuationAdapter
@@ -21,6 +22,7 @@ def setup_session(
     loop: AgentLoop,
     log: Callable[[str], None] = print,
     redactor: Optional[SecretRedactor] = None,
+    recorder_policy: Optional[SubscriberPolicy] = None,
 ) -> Optional[Path]:
     """恢复历史（--resume）并挂载 JSONL 录制器；返回会话文件路径或 None。"""
     sessions_dir = _layout(loop.tool_context.workspace_root).sessions
@@ -63,7 +65,7 @@ def setup_session(
         redactor=redactor,
         metadata=metadata,
     )
-    recorder.attach(loop.services.core.bus)
+    recorder.attach(loop.services.core.bus, policy=recorder_policy)
     loop.services.session.recorder = recorder
     if memory_store is not None:
         memory_store.bind_session(session_path.stem)

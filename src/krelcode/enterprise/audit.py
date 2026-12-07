@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping, Optional
 
+from ..core.event_dispatch import SubscriberPolicy
 from ..core.events import ActionInterrupted, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, DirectiveApplied, ErrorClassified, ErrorOccurred, EnvironmentLifecycleChanged, InterruptAcknowledged, InterruptRequested, PermissionDenied, RunCancelled, RunFinished, RunStarted, SideEffectConfirmationRequired, SecurityDecisionRecorded, ToolCallCompleted, ToolCallStarted
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryGovernanceChanged
@@ -304,9 +305,15 @@ class ComplianceAuditor:
                 raise AuditError(f"审计日志无法初始化: {self.path}: {exc}") from exc
             self.enabled = False
 
-    def attach(self, bus: EventBus) -> None:
+    def attach(
+        self,
+        bus: EventBus,
+        *,
+        policy: Optional[SubscriberPolicy] = None,
+    ) -> None:
+        """挂到总线上；``policy`` 由装配根注入（critical=True, thread）。"""
         self.initialize()
-        self._unsub = bus.subscribe(self.on_event)
+        self._unsub = bus.subscribe(self.on_event, policy=policy)
         if self.enabled:
             self.record("audit_started", {
                 "organization": self.organization,

@@ -14,6 +14,11 @@ from ...session.commands.ports import ModelSwitchPort
 from ...agent.turn.assemble.runtime_services import TelemetryServicePort
 from ...telemetry import TelemetryRuntime, build_telemetry_runtime
 from ..composition import build_model_switcher
+from ..composition.event_delivery import (
+    bind_subscriber,
+    policies_for,
+    require_ready,
+)
 from .context import ApplicationBuildContext
 from .core import CoreServices
 
@@ -34,6 +39,10 @@ async def build_session_services(
 ) -> SessionServices:
     """Attach session resources after all runtime and extension ports exist."""
     loop = core.loop
+    policies = policies_for(context.settings)
+    # recorder 在会话启动时才挂载（session.setup_session），策略由装配根下发，
+    # 避免 session 层自己去读配置（唯一所有者是 core.settings）。
+    loop.session_recorder_policy = policies.critical("recorder")
     checkpoints: Optional[CheckpointManager] = None
     if not context.args.no_checkpoint:
         checkpoints = CheckpointManager(loop.tool_context.workspace_root)
@@ -62,7 +71,12 @@ async def build_session_services(
         committer = AutoCommitter(loop.tool_context.workspace_root)
         if await committer.is_git_repo():
             await committer.ensure_local_exclude()
-            loop.bus.subscribe(committer.on_event)
+            bind_subscriber(
+                loop.bus,
+                committer.on_event,
+                policies.advisory("auto_commit"),
+                source="auto_commit",
+            )
             context.note(
                 "[git] 自动提交已开启（每轮有变更时 commit；"
                 ".krelcode/ 已本地排除）")
@@ -78,6 +92,16 @@ async def build_session_services(
     )
     loop.telemetry = cast(TelemetryServicePort, telemetry_runtime)
     telemetry_runtime.attach(loop.bus)
+    # assembly 自检：本阶段应已挂上的关键订阅者（audit 由企业策略决定）。
+    require_ready(
+        loop.bus,
+        required=(
+            ("audit",) if bool(
+                context.enterprise_policy.audit
+                and context.enterprise_policy.audit.get("enabled", False)
+            ) else ()
+        ),
+    )
 
     return SessionServices(
         checkpoints=checkpoints,

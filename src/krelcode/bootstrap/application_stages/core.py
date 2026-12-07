@@ -198,7 +198,7 @@ from ...daemon.environment_gateway import EnvironmentHttpGateway
 from ...session.elicitation_bridge import MCPElicitationBridge
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from ..composition import (
-    RuntimeServiceBinder,
+    RuntimeServiceBinder, event_delivery,
     build_loop,
     build_mcp_roots,
     build_mcp_sampler,
@@ -287,7 +287,7 @@ async def build_core_services(
                 policy_version=context.enterprise_policy.policy_version,
                 redactor=redactor,
             )
-            auditor.attach(loop.bus)
+            auditor.attach(loop.bus, policy=event_delivery.policies_for(context.settings).critical("audit"))
             loop.auditor = auditor
         except AuditError as exc:
             raise BuildStageError(f"企业审计错误: {exc}") from exc

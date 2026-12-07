@@ -73,7 +73,13 @@ async def run_session(
     approval_broker = ports.approval
     user_input_broker = ports.user_input
     hooks = ports.hooks
-    session_path = setup_session(args, loop, log=log, redactor=redactor)
+    session_path = setup_session(
+        args,
+        loop,
+        log=log,
+        redactor=redactor,
+        recorder_policy=loop.session_recorder_policy,
+    )
     runtime.bind_session(Path(session_path).stem if session_path else None)
     sessions_dir = _layout(runtime.workspace_root).sessions
 
