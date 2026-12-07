@@ -54,8 +54,24 @@ class TextOverlay:
 
 
 @dataclass
+class FocusStack:
+    layers: list[str] = field(default_factory=lambda: ["editor"])
+
+    @property
+    def current(self) -> str:
+        return self.layers[-1]
+
+    def push(self, layer: str) -> None:
+        self.layers.append(layer)
+
+    def pop(self) -> str:
+        return self.layers.pop() if len(self.layers) > 1 else self.current
+
+
+@dataclass
 class OverlayStack:
     items: list[Overlay] = field(default_factory=list)
+    focus: FocusStack = field(default_factory=FocusStack)
 
     @property
     def active(self) -> bool:
@@ -69,16 +85,21 @@ class OverlayStack:
 
     def push(self, overlay: Overlay) -> None:
         self.items.append(overlay)
+        self.focus.push("overlay")
 
     def remove(self, overlay_id: str) -> bool:
         before = len(self.items)
         self.items = [item for item in self.items if item.id != overlay_id]
-        return len(self.items) != before
+        changed = len(self.items) != before
+        if changed and not self.items:
+            self.focus.pop()
+        return changed
 
     def clear(self) -> None:
         for item in self.items:
             item.close()
         self.items.clear()
+        self.focus.layers = ["editor"]
 
     def handle_key(self, key: str) -> str:
         top = self.top
@@ -87,6 +108,8 @@ class OverlayStack:
         result = top.handle_key(key)
         if not top.active:
             self.items.pop()
+            if not self.items:
+                self.focus.pop()
         return result
 
     def render(self, width: int, height: int, *, color: bool = False) -> tuple[str, ...]:
@@ -96,4 +119,4 @@ class OverlayStack:
         return tuple(top.render(width, height, color=color))
 
 
-__all__ = ["DiffOverlay", "Overlay", "OverlayStack", "TextOverlay"]
+__all__ = ["DiffOverlay", "FocusStack", "Overlay", "OverlayStack", "TextOverlay"]

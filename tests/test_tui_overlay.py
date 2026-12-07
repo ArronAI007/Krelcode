@@ -28,3 +28,12 @@ def test_bottom_dock_renders_panels_status_and_input() -> None:
     assert any("status" in line for line in lines)
     assert any("hello" in line for line in lines)
     assert dock.input.window.lines
+
+
+def test_overlay_stack_restores_editor_focus() -> None:
+    stack = OverlayStack()
+    overlay = TextOverlay("help", ("help",))
+    stack.push(overlay)
+    assert stack.focus.current == "overlay"
+    stack.remove("help")
+    assert stack.focus.current == "editor"
