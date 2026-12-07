@@ -33,12 +33,15 @@ def _as_int(value: object, default: int = 0) -> int:
 
 
 
+from ..core.event_dispatch import SubscriberPolicy
+
 # re-exported from .session_files (public surface preserved)
 from .session_files import (
     _now as _now,
     latest_session as latest_session,
     load_branch_summaries as load_branch_summaries,
     load_history as load_history,
+    load_history_report as load_history_report,
     load_latest_context_checkpoint_id as load_latest_context_checkpoint_id,
     new_session_path as new_session_path,
 )
@@ -76,8 +79,14 @@ class SessionRecorder:
             lambda: self._current_session_id or self.path.stem,
         )
 
-    def attach(self, bus: EventBus) -> None:
-        self._unsub = bus.subscribe(self.on_event)
+    def attach(
+        self,
+        bus: EventBus,
+        *,
+        policy: Optional[SubscriberPolicy] = None,
+    ) -> None:
+        """挂到总线上；``policy`` 由装配根注入（critical=True, thread）。"""
+        self._unsub = bus.subscribe(self.on_event, policy=policy)
         if self.metadata and not self._session_start_written:
             self._write({
                 "type": "session_start",

@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from krelcode.enterprise.auth import SSOConfig
     from krelcode.enterprise.policy import EnterprisePolicy
 
-
 def _run_doctor(args: argparse.Namespace) -> int:
     from krelcode.config import (
         ConfigBundle,
@@ -54,12 +53,15 @@ def _run_doctor(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     for line in doctor_mod.maybe_maintain_task_state(workspace, args):
         print(line)
+    session_lines, session_results = doctor_mod.session_maintenance(args)
+    for line in session_lines:
+        print(line)
     results = doctor_mod.run_all_checks(
         workspace,
         bundle.data,
         config_path,
         config_bundle=bundle,
-    )
+    ) + list(session_results)
     print(doctor_mod.format_report(results))
     return doctor_mod.exit_code(results)
 

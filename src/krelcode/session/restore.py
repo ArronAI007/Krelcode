@@ -17,7 +17,7 @@ from ..core.messages import Message
 from ..agent.context.context_checkpoint import restore_context_checkpoint
 from .recorder import (
     load_branch_summaries,
-    load_history,
+    load_history_report,
     load_latest_context_checkpoint_id,
 )
 
@@ -95,7 +95,12 @@ def restore_session(
         if checkpoint is None:
             checkpoint = store.latest_for_session(path.stem)
 
-    history = load_history(path)
+    history, repair = load_history_report(path)
+    if repair.repaired:
+        log(
+            "（已修复被中断的上一轮："
+            + "；".join(repair.detail)
+            + "）")
     memory_store = services.session.memory
     if checkpoint is not None:
         if memory_store is not None:

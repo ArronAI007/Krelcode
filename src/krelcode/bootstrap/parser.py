@@ -37,6 +37,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quarantine-stale-state", action="store_true",
                    help="doctor 子命令：把当前版本无法读取的持久化任务状态"
                         "移入 tasks.stale-<时间戳>（不动会话历史与记忆）")
+    p.add_argument("--check-session", default=None, metavar="PATH",
+                   help="doctor 子命令：检查一个会话文件的协议合法性"
+                        "（每个 tool call 是否都有配对结果）")
+    p.add_argument("--repair-session", default=None, metavar="PATH",
+                   help="doctor 子命令：按尾部截断修复会话历史"
+                        "（默认 dry-run，需配合 --apply 写回）")
+    p.add_argument("--apply", action="store_true",
+                   help="doctor 子命令：--repair-session 时真正写回（写回前自动备份）")
     p.add_argument("--migrate-task-state", action="store_true",
                    help="doctor 子命令：把旧版本写入的任务状态重算契约身份并落盘"
                         "（只重算 hash/id，不改语义）")

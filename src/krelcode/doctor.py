@@ -42,6 +42,8 @@ SYMBOLS = {STATUS_OK: "✓", STATUS_WARN: "⚠", STATUS_FAIL: "✗"}
 
 
 @dataclass(frozen=True)
+
+
 class CheckResult:
     name: str
     status: str
@@ -55,6 +57,7 @@ def mask_key(key: str) -> str:
 
 
 # -- 各检查项（纯函数，全部可单测） -----------------------------------------------------------
+
 
 def check_python() -> CheckResult:
     v = sys.version_info
@@ -392,7 +395,6 @@ def check_workspace_writable(workspace: Path) -> CheckResult:
         return CheckResult("工作区可写", STATUS_FAIL, f"{workspace}: {e}")
 
 
-
 def check_task_state(workspace: Path) -> CheckResult:
     """Report whether persisted task state can be resumed by this build."""
     from .runtime.execution.task_state_maintenance import inspect_task_state
@@ -434,6 +436,7 @@ def quarantine_stale_task_state(workspace: Path) -> tuple[str, ...]:
 
     directory = WorkspaceLayout.for_workspace(workspace).runtime_task_state_dir
     return quarantine_task_state(directory)
+
 
 def check_sandbox(config: Optional[Dict[str, Any]] = None) -> CheckResult:
     config = config or {}
@@ -516,6 +519,7 @@ def check_mcp_servers(config: Dict[str, Any]) -> List[CheckResult]:
 
 # -- 汇总 -------------------------------------------------------------------------------------------
 
+
 def run_all_checks(
     workspace: Path,
     config: Dict[str, Any],
@@ -556,6 +560,7 @@ def format_report(results: List[CheckResult]) -> str:
 def exit_code(results: List[CheckResult]) -> int:
     return 1 if any(r.status == STATUS_FAIL for r in results) else 0
 
+
 def _summarize(action: str, names: tuple[str, ...], *, none: str) -> str:
     if not names:
         return none
@@ -583,3 +588,127 @@ def maybe_maintain_task_state(
             "已隔离", quarantine_stale_task_state(workspace),
             none="没有需要隔离的任务状态。"))
     return tuple(lines)
+
+
+def check_session_history(path: Path) -> CheckResult:
+    """报告一个会话文件的协议合法性与修复需求（只读，不改文件）。
+
+    对应 ``specs/003-harness-flow-audit/contracts/history-repair.md`` C-4.1：
+    用户需要知道"能不能直接 resume"，而不是在首个请求里收到 provider 的 400。
+    """
+    from .core.messages import repair_history, unpaired_tool_calls
+    from .session.session_files import load_history_report
+
+    target = Path(path).expanduser()
+    if not target.is_file():
+        return CheckResult("会话历史", STATUS_FAIL, f"文件不存在: {target}")
+    try:
+        messages, report = load_history_report(target, repair=False)
+    except (OSError, ValueError) as exc:
+        return CheckResult("会话历史", STATUS_FAIL, f"无法读取 {target}: {exc}")
+    unpaired = unpaired_tool_calls(messages)
+    if unpaired:
+        return CheckResult(
+            "会话历史", STATUS_FAIL,
+            f"{target.name}: {unpaired} 个 tool call 缺少配对结果（resume 会被 "
+            f"provider 拒绝）；运行 `krelcode doctor --repair-session {target} "
+            "--apply` 修复")
+    if report.dropped_records:
+        return CheckResult(
+            "会话历史", STATUS_WARN,
+            f"{target.name}: 已跳过 {report.dropped_records} 条损坏记录；"
+            "载入时会提示，可继续使用")
+    return CheckResult("会话历史", STATUS_OK, f"{target.name}: 协议合法")
+
+
+def repair_session_file(path: Path, *, apply: bool) -> tuple[str, ...]:
+    """按尾部截断修复会话历史；默认 dry-run，``apply`` 才写回并留备份。"""
+    import json
+    import time as _time
+
+    from .core.codec import history_to_dicts
+    from .core.messages import repair_history
+    from .session.session_files import load_history_report
+
+    target = Path(path).expanduser()
+    if not target.is_file():
+        return (f"会话文件不存在: {target}",)
+    if target.suffix.lower() == ".json":
+        return ("原生 .json 会话不支持就地修复；请用 --resume 载入后再落盘",)
+    messages, report = load_history_report(target)
+    if not report.repaired:
+        return ("会话历史已合法，无需修复。",)
+    plan = "、".join(report.detail) or "无"
+    if not apply:
+        return (
+            f"[dry-run] {target}: 将{plan}",
+            "  加 --apply 才会写回（写回前自动备份 .bak-<时间戳>）",
+        )
+
+    raw_lines = target.read_text(encoding="utf-8").splitlines()
+    last_history = -1
+    damaged = 0
+    for index, line in enumerate(raw_lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            record = json.loads(stripped)
+        except json.JSONDecodeError:
+            damaged += 1
+            continue
+        if record.get("type") == "history":
+            last_history = index
+    if last_history < 0:
+        return (f"{target}: 没有可修复的 history 快照",)
+
+    record = json.loads(raw_lines[last_history].strip())
+    record["messages"] = history_to_dicts(messages)
+    raw_lines[last_history] = json.dumps(record, ensure_ascii=False)
+    # 快照之后的残行（多半是被中断写坏的尾巴）不可达，一并丢掉；
+    # 快照之前的残行保持原样（那是别人的证据，不允许静默改写）。
+    tail_dropped = 0
+    keep = raw_lines[:last_history + 1]
+    for line in raw_lines[last_history + 1:]:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            json.loads(stripped)
+        except json.JSONDecodeError:
+            tail_dropped += 1
+            continue
+        keep.append(line)
+    if tail_dropped:
+        damaged = max(0, damaged - tail_dropped)
+    raw_lines = keep
+
+    backup = target.with_suffix(
+        target.suffix + f".bak-{_time.strftime('%Y%m%d-%H%M%S')}")
+    backup.write_text("\n".join(raw_lines) + "\n", encoding="utf-8")
+    target.write_text("\n".join(raw_lines) + "\n", encoding="utf-8")
+    lines = [f"已修复 {target}: {plan}", f"  备份: {backup.name}"]
+    if tail_dropped:
+        lines.append(f"  丢弃 {tail_dropped} 条快照之后的残行")
+    if damaged:
+        lines.append(f"  仍跳过 {damaged} 条无法解析的记录（未改写）")
+    return tuple(lines)
+
+
+def session_maintenance(args: Any) -> tuple[tuple[str, ...], tuple[CheckResult, ...]]:
+    """处理 ``--check-session`` / ``--repair-session``，返回待打印行与检查结果。
+
+    放在这里而不是 CLI：``entrypoints/main.py`` 已到 800 行上限，且"会话协议
+    检查"本来就是 doctor 的职责。
+    """
+    lines: list[str] = []
+    results: list[CheckResult] = []
+    check_path = getattr(args, "check_session", None)
+    repair_path = getattr(args, "repair_session", None)
+    if check_path:
+        results.append(check_session_history(Path(check_path)))
+    if repair_path:
+        lines.extend(repair_session_file(
+            Path(repair_path), apply=bool(getattr(args, "apply", False))))
+        results.append(check_session_history(Path(repair_path)))
+    return tuple(lines), tuple(results)

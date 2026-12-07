@@ -7,7 +7,7 @@ core 只定义与任何 provider 无关的规范格式；
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 ROLE_SYSTEM = "system"
 ROLE_USER = "user"
@@ -153,20 +153,85 @@ class Message:
         )
 
 
-def sanitize_history(history: List[Message]) -> None:
-    """打断/取消后的历史消毒（原地）。
+@dataclass(frozen=True)
+class HistoryRepairReport:
+    """一次历史修复的结果（纯数据，不含时钟与 IO）。
+
+    不变量：``repaired`` 为真时调用方必须把 ``detail`` 暴露给用户——
+    静默修复等于隐瞒"上一轮被打断、部分结果被丢弃"。
+    """
+
+    dropped_tool_calls: int = 0
+    dropped_tool_results: int = 0
+    dropped_records: int = 0
+    repaired: bool = False
+    detail: Tuple[str, ...] = ()
+
+    def as_dict(self) -> Dict[str, object]:
+        return {
+            "dropped_tool_calls": self.dropped_tool_calls,
+            "dropped_tool_results": self.dropped_tool_results,
+            "dropped_records": self.dropped_records,
+            "repaired": self.repaired,
+            "detail": list(self.detail),
+        }
+
+
+def unpaired_tool_calls(history: List[Message]) -> int:
+    """返回缺少配对结果的 tool call 数（全量扫描，不只看尾部）。"""
+    pending: Dict[str, bool] = {}
+    missing = 0
+    for message in history:
+        if message.role == ROLE_ASSISTANT and message.tool_calls:
+            for call in message.tool_calls:
+                pending[str(getattr(call, "id", "") or "")] = False
+        elif message.role == ROLE_TOOL:
+            key = str(message.tool_call_id or "")
+            if key in pending:
+                pending[key] = True
+    for resolved in pending.values():
+        if not resolved:
+            missing += 1
+    return missing
+
+
+def repair_history(history: List[Message]) -> HistoryRepairReport:
+    """打断/取消/崩溃后的历史修复（原地），并报告丢弃了什么。
 
     取消可能发生在任意点，历史尾部可能残留：
-    - assistant(tool_calls) 而对应 tool 结果缺失 → provider 会拒绝请求
+
+    - ``assistant(tool_calls)`` 而对应 tool 结果缺失 → provider 会拒绝请求
     - 部分 tool 结果 → 与 assistant.tool_calls 不配对
+
     规则：从尾部级联弹出 tool 消息与带 tool_calls 的 assistant 消息，
-    直到最后一条是「纯文本 assistant」或「user」为止。
+    直到最后一条是「纯文本 assistant」或「user」为止。只动尾部，
+    不改写中间消息正文。
     """
+    dropped_results = 0
+    dropped_calls = 0
     while history:
         last = history[-1]
         if last.role == ROLE_TOOL:
             history.pop()
+            dropped_results += 1
         elif last.role == ROLE_ASSISTANT and last.tool_calls:
+            dropped_calls += 1
             history.pop()
         else:
             break
+    detail: List[str] = []
+    if dropped_calls:
+        detail.append(f"丢弃 {dropped_calls} 条未完成的工具调用")
+    if dropped_results:
+        detail.append(f"丢弃 {dropped_results} 条工具结果")
+    return HistoryRepairReport(
+        dropped_tool_calls=dropped_calls,
+        dropped_tool_results=dropped_results,
+        repaired=bool(dropped_calls or dropped_results),
+        detail=tuple(detail),
+    )
+
+
+def sanitize_history(history: List[Message]) -> None:
+    """向后兼容包装：只消毒不报告（新代码请用 :func:`repair_history`）。"""
+    repair_history(history)

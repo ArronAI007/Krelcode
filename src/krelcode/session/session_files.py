@@ -7,7 +7,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import List, Optional
-from ..core.messages import Message
+from ..core.messages import HistoryRepairReport, Message, repair_history
 from ..core.codec import history_from_dicts
 
 
@@ -23,11 +23,34 @@ def latest_session(sessions_dir: Path) -> Optional[Path]:
 
 
 def load_history(path: Path) -> List[Message]:
-    """从会话文件恢复历史：取最后一条 history 快照。"""
-    if Path(path).suffix.lower() == ".json":
-        return _load_native_history(Path(path))
+    """从会话文件恢复历史：取最后一条 history 快照。
+
+    兼容包装：新代码请用 :func:`load_history_report`，它会报告被跳过的
+    损坏记录（静默跳过等于隐瞒"历史少了什么"）。
+    """
+    messages, _report = load_history_report(path)
+    return messages
+
+
+def load_history_report(
+    path: Path,
+    *,
+    repair: bool = True,
+) -> tuple[List[Message], HistoryRepairReport]:
+    """恢复历史并修复协议尾部，返回 ``(messages, report)``。
+
+    报告里同时包含两类事实：会话文件里无法解析的损坏记录数
+    （``dropped_records``），以及尾部悬空的 tool call / tool 结果数。
+
+    ``repair=False`` 时只**报告**要修什么，不改动返回的历史——doctor 需要
+    看到"修复前"的协议状态，否则永远看不到需要修的场景。
+    """
+    target = Path(path)
+    if target.suffix.lower() == ".json":
+        return _load_native_history(target), HistoryRepairReport()
     last: Optional[List[Message]] = None
-    with open(path, "r", encoding="utf-8") as f:
+    skipped = 0
+    with open(target, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -35,10 +58,25 @@ def load_history(path: Path) -> List[Message]:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
+                skipped += 1
                 continue
             if record.get("type") == "history":
-                last = history_from_dicts(record.get("messages", []))
-    return last or []
+                try:
+                    last = history_from_dicts(record.get("messages", []))
+                except (TypeError, ValueError, KeyError):
+                    skipped += 1
+    messages = last or []
+    repair_result = repair_history(messages if repair else list(messages))
+    detail = list(repair_result.detail)
+    if skipped:
+        detail.append(f"跳过 {skipped} 条损坏记录")
+    return messages, HistoryRepairReport(
+        dropped_tool_calls=repair_result.dropped_tool_calls,
+        dropped_tool_results=repair_result.dropped_tool_results,
+        dropped_records=skipped,
+        repaired=bool(repair_result.repaired or skipped),
+        detail=tuple(detail),
+    )
 
 
 def load_branch_summaries(path: Path, *, limit: int = 3) -> List[str]:
