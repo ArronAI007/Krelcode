@@ -115,20 +115,31 @@ class ApprovalOverlay(ChoiceOverlay):
     detail: str = ""
     detail_scroll: int = 0
     queue: tuple[str, ...] = ()
+    queue_scroll: int = 0
+    queue_visible: int = 3
     selected: int = 0
 
     def render(self, width: int, height: int, *, color: bool = False) -> Sequence[str]:
         lines = [self.title]
-        detail_budget = max(1, height - 6 - len(self.queue))
+        queue_count = min(self.queue_visible, len(self.queue))
+        detail_budget = max(1, height - 6 - queue_count)
         detail = self.detail.splitlines()
         self.detail_scroll = max(
             0, min(self.detail_scroll, max(0, len(detail) - detail_budget)))
         shown = detail[self.detail_scroll:self.detail_scroll + detail_budget]
         if len(detail) > detail_budget:
             shown = shown[:-1] + ["…"]
-        if self.queue:
-            shown.append("队列: " + " · ".join(self.queue))
         lines.extend(shown)
+        if self.queue:
+            self.queue_scroll = max(
+                0, min(self.queue_scroll, max(0, len(self.queue) - queue_count)))
+            end = self.queue_scroll + queue_count
+            lines.append(
+                f"队列 {self.queue_scroll + 1}-{end}/{len(self.queue)} "
+                f"· [ ] 滚动"[:max(1, width)])
+            lines.extend(
+                f"  {item}"[:max(1, width)]
+                for item in self.queue[self.queue_scroll:end])
         lines.extend(super().render(
             width, max(4, height - len(lines)), color=color)[1:])
         return lines[:max(1, height)]
@@ -145,6 +156,12 @@ class ApprovalOverlay(ChoiceOverlay):
         if key in {"k", "pageup"}:
             self.detail_scroll = max(
                 0, self.detail_scroll - (1 if key == "k" else 10))
+            return ""
+        if key == "]":
+            self.queue_scroll += 1
+            return ""
+        if key == "[":
+            self.queue_scroll = max(0, self.queue_scroll - 1)
             return ""
         if key in {"enter", "\r", "\n"}:
             return ("reject", "approve", "always")[min(2, self.selected)]

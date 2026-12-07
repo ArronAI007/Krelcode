@@ -382,8 +382,10 @@ def build_model_switcher(
             if not isinstance(section, dict):
                 section = {}
             if configured_only and provider_name != current_base():
-                key = section.get("api_key") or os.environ.get(
-                    API_KEY_ENV.get(provider_name, ""), "")
+                key_env = (
+                    section.get("api_key_env")
+                    or API_KEY_ENV.get(provider_name, ""))
+                key = section.get("api_key") or os.environ.get(key_env, "")
                 if not key:
                     continue
             model = section.get("model")
@@ -407,8 +409,10 @@ def build_model_switcher(
         section = sections.get(provider_name) or {}
         if not isinstance(section, dict):
             section = {}
-        key = section.get("api_key") or os.environ.get(
-            API_KEY_ENV.get(provider_name, ""), "")
+        key_env = (
+            section.get("api_key_env")
+            or API_KEY_ENV.get(provider_name, ""))
+        key = section.get("api_key") or os.environ.get(key_env, "")
         base = section.get("base_url") or getattr(
             factory, "DEFAULT_BASE_URL", "")
         fetched = (

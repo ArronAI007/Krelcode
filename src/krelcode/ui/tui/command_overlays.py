@@ -40,9 +40,14 @@ def schedule_model_discovery(
             return
         if not overlay.active or not models:
             return
+        previous = overlay.current
         overlay.options = tuple(models)
-        overlay.selected = (
-            overlay.options.index(current) if current in overlay.options else 0)
+        if previous and previous in overlay.options:
+            overlay.selected = overlay.options.index(previous)
+        else:
+            overlay.selected = (
+                overlay.options.index(current)
+                if current in overlay.options else 0)
         overlay.clamp_selected()
         render()
 

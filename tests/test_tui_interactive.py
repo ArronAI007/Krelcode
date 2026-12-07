@@ -147,3 +147,37 @@ def test_session_tree_selects_current_branch_and_enter_search() -> None:
     for char in "alp":
         tree.handle_key(char)
     assert tree.handle_key("enter") == "select:a"
+
+
+def test_approval_queue_has_independent_scroll() -> None:
+    approval = ApprovalOverlay(
+        detail="detail",
+        queue=tuple(f"item {index}" for index in range(6)),
+    )
+    first = "\n".join(approval.render(80, 14))
+    assert "item 0" in first
+    assert "item 5" not in first
+    approval.handle_key("]")
+    second = "\n".join(approval.render(80, 14))
+    assert "item 1" in second
+    assert "item 0" not in second
+
+
+def test_model_discovery_preserves_current_selection() -> None:
+    import asyncio
+    from krelcode.ui.tui.command_overlays import schedule_model_discovery
+
+    class Catalog:
+        def __call__(self, **kwargs):
+            return ("a", "b", "c", "d")
+
+    async def scenario():
+        overlay = ChoiceOverlay(
+            "model", "Models", ("a", "b", "c"), selected=2, searchable=True)
+        schedule_model_discovery(
+            Catalog(), overlay, "a", lambda: None)
+        await asyncio.sleep(0.05)
+        assert overlay.current == "c"
+        assert overlay.selected == 2
+
+    asyncio.run(scenario())

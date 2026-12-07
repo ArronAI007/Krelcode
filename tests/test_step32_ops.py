@@ -156,6 +156,25 @@ def test_model_switch_configured_only_hides_unkeyed_providers(tmp_path, monkeypa
     assert not any(item.startswith("openai/") for item in models)
 
 
+def test_model_switch_configured_only_uses_api_key_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("CUSTOM_OPENAI_KEY", "sk-test")
+    parser = build_parser()
+    args = parser.parse_args(["--mock", "--workspace", str(tmp_path)])
+    loop = make_loop(tmp_path)
+    config = {
+        "providers": {
+            "openai": {
+                "api_key_env": "CUSTOM_OPENAI_KEY",
+                "model": "custom-model",
+            },
+        },
+    }
+    switch = build_model_switcher(
+        args, config, loop, UsageTracker(model="mock-model"))
+    models = switch.models(configured_only=True)
+    assert "openai/custom-model" in models
+
+
 def test_model_switch_current_info(tmp_path):
     switch, loop, _ = make_switcher(tmp_path)
     msg = switch(None)

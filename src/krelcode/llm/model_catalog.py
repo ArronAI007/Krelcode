@@ -3,9 +3,25 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 import urllib.parse
 import urllib.request
 from typing import Tuple
+
+
+def _debug_failure(provider: str, error: BaseException) -> None:
+    path = os.environ.get("KRELCODE_UI_DEBUG")
+    if not path:
+        return
+    status = getattr(error, "code", "")
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(
+                f"{time.time():.3f} model_catalog provider={provider} "
+                f"error={type(error).__name__} status={status}\n")
+    except OSError:
+        return
 
 
 def _get_json(url: str, headers: dict[str, str], timeout: float) -> object:
@@ -53,7 +69,8 @@ def fetch_provider_models(
             key = "name"
         else:
             return ()
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        _debug_failure(provider, exc)
         return ()
     if not isinstance(rows, list):
         return ()
