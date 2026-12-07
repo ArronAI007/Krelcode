@@ -37,9 +37,9 @@ TOOL_PACKS: dict[str, frozenset[str]] = {
     "jobs": frozenset({"job_start", "job_output", "job_kill"}),
 }
 
-_TEAM_EXTRAS = frozenset({
+_STANDARD_EXTRAS = frozenset({
     "find_refs", "repo_map", "check_syntax", "memory_search",
-    # The read-only `skill` surface is part of the normal team workflow:
+    # The read-only `skill` surface is part of the normal workflow:
     # resource lookup must work without an extra tool_search hop.  Bundled
     # run_skill_script remains discoverable because it is mutating/high-risk.
     "load_skill", "skill",
@@ -47,11 +47,11 @@ _TEAM_EXTRAS = frozenset({
 
 PROFILE_PACKS: dict[str, tuple[str, ...]] = {
     "minimal": (),
-    "team": (),
-    "team-delegation": ("delegation", "skills"),
-    "team-research": ("web-browser",),
-    "team-data": ("notebook", "database"),
-    "team-ops": ("jobs", "memory-assets"),
+    "standard": (),
+    "delegation": ("delegation", "skills"),
+    "research": ("web-browser",),
+    "data": ("notebook", "database"),
+    "ops": ("jobs", "memory-assets"),
     "full": tuple(TOOL_PACKS),
 }
 
@@ -71,7 +71,7 @@ class ToolProfileSelection:
             return None
         selected = set(CORE_TOOLS)
         if self.profile != "minimal":
-            selected.update(_TEAM_EXTRAS)
+            selected.update(_STANDARD_EXTRAS)
         for pack in (*PROFILE_PACKS.get(self.profile, ()), *self.packs):
             selected.update(TOOL_PACKS.get(pack, ()))
         selected.update(self.include)
@@ -90,7 +90,7 @@ class ToolProfileSelection:
 
 def profile_selection(settings: object) -> ToolProfileSelection:
     return ToolProfileSelection(
-        profile=str(getattr(settings, "profile", "team") or "team"),
+        profile=str(getattr(settings, "profile", "standard") or "standard"),
         packs=tuple(getattr(settings, "packs", ()) or ()),
         include=tuple(getattr(settings, "include", ()) or ()),
         exclude=tuple(getattr(settings, "exclude", ()) or ()),
@@ -121,7 +121,7 @@ def configured_tool_names(
 
 
 def apply_catalog_policy(registry: object, settings: object) -> None:
-    """Hard team allow/deny policy; unlike a profile this removes the tool."""
+    """Hard local allow/deny policy; unlike a profile this removes the tool."""
     allowlist = tuple(getattr(settings, "allowlist", ()) or ())
     denylist = tuple(getattr(settings, "denylist", ()) or ())
     if not allowlist and not denylist:

@@ -623,7 +623,7 @@ python -m krelcode.benchmarks.tool_selection_eval --mode live --config benchmark
 `--mode live` 使用真实 provider，其余参数与 coding eval 一致；scripted 模式用于
 稳定回归，live 模式用于比较真实模型在不同 profile 下的工具选择。
 
-评测对比 `minimal` / `team` / `full` 三个 profile 的：
+评测对比 `minimal` / `standard` / `full` 三个 profile 的：
 
 - 模型可见工具数
 - tool schema token

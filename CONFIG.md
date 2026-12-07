@@ -675,7 +675,7 @@ open_browser = false                 # true 时启动 CLI 后自动打开浏览�
 enabled = []                         # 启用的功能开关名；工具池可按开关过滤
 
 [tools]
-profile = "team"                     # full / team / team-delegation / team-research / team-data / team-ops / minimal
+profile = "standard"                  # full / standard / delegation / research / data / ops / minimal
 packs = []                           # 额外能力包：code-intelligence / memory-assets / delegation /
                                      # skills / web-browser / notebook / database / jobs
 include = []                         # 显式加入不在 profile/pack 中的工具名
@@ -686,11 +686,11 @@ disabled = []                        # 本轮工具池永久排除的工具名
 
 [skills]
 enabled = true                       # false 等价 --no-skills
-paths = ["./team-skills", "/opt/shared-skills"]  # 额外目录，可相对工作区
+paths = ["./shared-skills", "/opt/shared-skills"]  # 额外目录，可相对工作区
 
 [plugins]                            # 轻量目录插件（本地可信代码）
 enabled = true                       # false 等价 --no-plugins
-paths = ["./team-plugins", "/opt/shared-plugins"] # 额外目录，可相对工作区
+paths = ["./shared-plugins", "/opt/shared-plugins"] # 额外目录，可相对工作区
 trust_store = "~/.krelcode/plugin-trust.json"
 
 [plugins.trust]
@@ -700,7 +700,7 @@ require_signature_for_install = false
 enforce_dependencies = true
 
 [commands]                           # 自定义 Markdown slash command
-paths = ["./team-commands", "/opt/shared-commands"]
+paths = ["./shared-commands", "/opt/shared-commands"]
 
 [context]                            # Context v3（legacy 仅保留一个版本用于回退）
 engine = "v3"                        # v3（默认）| legacy（兼容 v2）
@@ -1330,7 +1330,7 @@ conflicts = ["legacy@<1.0"]
   "version": "1.0.0",
   "algorithm": "ed25519",
   "key_id": "release-2026",
-  "registry": "team",
+  "registry": "shared",
   "manifest_sha256": "...",
   "files_sha256": "...",
   "files_count": 7,
@@ -1348,12 +1348,12 @@ Krelcode 客户端只保存 Ed25519 公钥，不读取私钥。manifest、组件
 
 ```text
 /plugins registry list
-/plugins registry add team /srv/krelcode-registry
-/plugins registry remove team
-/plugins registry install team app@^1 [--scope user|project]
+/plugins registry add shared /srv/krelcode-registry
+/plugins registry remove shared
+/plugins registry install shared app@^1 [--scope user|project]
 /plugins trust list
-/plugins trust add team release-2026 <base64-public-key> --label "Release 2026"
-/plugins trust revoke team release-2026
+/plugins trust add shared release-2026 <base64-public-key> --label "Release 2026"
+/plugins trust revoke shared release-2026
 /plugins verify app
 /plugins deps [app]
 ```

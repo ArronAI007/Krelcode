@@ -1,4 +1,4 @@
-"""Team tool catalogue control plane and hard allow/deny policy."""
+"""Local tool catalogue control plane and hard allow/deny policy."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def test_catalog_snapshot_exposes_version_fingerprints_and_trust(tmp_path: Path)
     control = ToolCatalogControlPlane(
         registry,
         trust_store=trust,
-        profile="team",
+        profile="standard",
         packs=("code-intelligence",),
         allowlist=(),
         denylist=(),
@@ -39,7 +39,7 @@ def test_catalog_snapshot_exposes_version_fingerprints_and_trust(tmp_path: Path)
     )
 
     snapshot = control.snapshot()
-    assert snapshot.profile == "team"
+    assert snapshot.profile == "standard"
     assert snapshot.catalog_version
     assert snapshot.catalog_digest == registry.catalog_digest()
     assert any(item.name == "read_file" for item in snapshot.tools)
@@ -58,7 +58,7 @@ def test_catalog_snapshot_exposes_version_fingerprints_and_trust(tmp_path: Path)
     assert revoked["read_file"].trust_status == "revoked"
 
 
-def test_team_allowlist_is_a_hard_catalog_policy():
+def test_local_allowlist_is_a_hard_catalog_policy():
     registry = _registry()
     settings = SimpleNamespace(
         allowlist=("read_file", "grep", "glob"),
@@ -69,7 +69,7 @@ def test_team_allowlist_is_a_hard_catalog_policy():
     assert set(registry.names()) == {"read_file", "grep"}
 
 
-def test_tools_settings_parse_team_allow_and_deny_lists():
+def test_tools_settings_parse_local_allow_and_deny_lists():
     settings = Settings.from_config({
         "tools": {
             "allowlist": ["read_*", "grep"],
@@ -86,17 +86,17 @@ def test_catalog_policy_persists_across_control_plane_instances(tmp_path: Path):
     control = ToolCatalogControlPlane(
         registry,
         policy_path=path,
-        profile="team",
+        profile="standard",
     )
-    control.set_profile("team-delegation", packs=("web-browser",))
+    control.set_profile("delegation", packs=("web-browser",))
     control.set_allowlist(("read_*", "grep", "spawn_agent"))
     control.set_denylist(("grep",))
 
     restored = ToolCatalogControlPlane(registry, policy_path=path)
-    assert restored.profile == "team-delegation"
+    assert restored.profile == "delegation"
     assert restored.packs == ("web-browser",)
     assert restored.allowlist == ("read_*", "grep", "spawn_agent")
     assert restored.denylist == ("grep",)
     snapshot = restored.snapshot()
-    assert snapshot.profile == "team-delegation"
+    assert snapshot.profile == "delegation"
     assert snapshot.packs == ("web-browser",)

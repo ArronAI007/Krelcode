@@ -122,11 +122,11 @@ api_key_env = "GEMINI_API_KEY"
 # ---- Agent Skills（SKILL.md 指令包）----
 # [skills]
 # enabled = true                    # false 等价 --no-skills
-# paths = ["./team-skills"]        # 额外目录；相对路径基于工作区
+# paths = ["./shared-skills"]        # 额外目录；相对路径基于工作区
 
 # ---- 版本化 Knowledge 检索 ----
 # [knowledge]
-# organization_path = "./team-knowledge"  # 可选组织知识目录
+# organization_path = "./shared-knowledge"  # 可选组织知识目录
 # embedding_model = "text-embedding-3-small"  # 可选；配置后启用 semantic recall
 # embedding_base_url = "https://api.openai.com/v1"
 # embedding_api_key_env = "OPENAI_API_KEY"
@@ -137,7 +137,7 @@ api_key_env = "GEMINI_API_KEY"
 # ---- 本地目录插件（plugin.toml；仅可信代码）----
 # [plugins]
 # enabled = true                    # false 等价 --no-plugins
-# paths = ["./team-plugins"]       # 额外目录；相对路径基于工作区
+# paths = ["./shared-plugins"]       # 额外目录；相对路径基于工作区
 # trust_store = "~/.krelcode/plugin-trust.json"
 
 # [plugins.trust]
@@ -148,7 +148,7 @@ api_key_env = "GEMINI_API_KEY"
 
 # ---- 用户/项目 Markdown slash commands ----
 # [commands]
-# paths = ["./team-commands"]      # 额外目录；相对路径基于工作区
+# paths = ["./shared-commands"]      # 额外目录；相对路径基于工作区
 # 还会自动发现 ~/.krelcode/commands、.krelcode/commands、.commands
 
 # ---- 工作区上下文预算（Context v3；legacy 仅保留一个版本用于回退）----

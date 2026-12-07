@@ -1,8 +1,8 @@
-"""Content-light team control plane for the tool catalogue.
+"""Content-light local control plane for the tool catalogue.
 
 This module is deliberately not registered as a model tool. It exposes the
-operations a team host needs: inspect catalog version/fingerprints, read trust
-status, manage the team allowlist, and approve or revoke a tool definition.
+operations a local host needs: inspect catalog version/fingerprints, read trust
+status, manage the local allowlist, and approve or revoke a tool definition.
 """
 
 from __future__ import annotations
@@ -26,9 +26,9 @@ from .registry import ToolRegistry
 
 @dataclass(frozen=True)
 class ToolCatalogPolicy:
-    """Persisted team policy; intentionally separate from model tools."""
+    """Persisted local policy; intentionally separate from model tools."""
 
-    profile: str = "team"
+    profile: str = "standard"
     packs: tuple[str, ...] = ()
     allowlist: tuple[str, ...] = ()
     denylist: tuple[str, ...] = ()
@@ -49,7 +49,7 @@ class ToolCatalogPolicy:
         if not isinstance(raw, dict):
             return cls()
         return cls(
-            profile=str(raw.get("profile") or "team"),
+            profile=str(raw.get("profile") or "standard"),
             packs=tuple(str(item) for item in raw.get("packs") or ()),
             allowlist=tuple(str(item) for item in raw.get("allowlist") or ()),
             denylist=tuple(str(item) for item in raw.get("denylist") or ()),
@@ -58,7 +58,7 @@ class ToolCatalogPolicy:
 
 
 class ToolCatalogPolicyStore:
-    """Atomic, tolerant JSON persistence for a team's catalog policy."""
+    """Atomic, tolerant JSON persistence for a local catalog policy."""
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
@@ -146,7 +146,7 @@ class ToolCatalogControlPlane:
         registry: ToolRegistry,
         *,
         trust_store: Optional[ToolDefinitionTrustStore] = None,
-        profile: str = "team",
+        profile: str = "standard",
         packs: Iterable[str] = (),
         allowlist: Iterable[str] = (),
         denylist: Iterable[str] = (),
@@ -168,7 +168,7 @@ class ToolCatalogControlPlane:
             packs = persisted.packs
             allowlist = persisted.allowlist
             denylist = persisted.denylist
-        self.profile = str(profile or "team")
+        self.profile = str(profile or "standard")
         self.packs = tuple(str(item) for item in packs if str(item))
         self.allowlist = tuple(str(item) for item in allowlist if str(item))
         self.denylist = tuple(str(item) for item in denylist if str(item))
@@ -229,7 +229,7 @@ class ToolCatalogControlPlane:
         )
 
     def set_profile(self, profile: str, packs: Iterable[str] = ()) -> None:
-        self.profile = str(profile or "team")
+        self.profile = str(profile or "standard")
         self.packs = tuple(str(item) for item in packs if str(item))
         self._persist()
 
@@ -252,7 +252,7 @@ class ToolCatalogControlPlane:
             updated_at=time.time(),
         ))
 
-    def trust(self, name: str, *, approved_by: str = "team-control-plane") -> bool:
+    def trust(self, name: str, *, approved_by: str = "local-control-plane") -> bool:
         descriptor, prompt = self._identity_parts(name)
         if descriptor is None or prompt is None or self.trust_store is None:
             return False

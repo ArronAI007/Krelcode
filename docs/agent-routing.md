@@ -5,9 +5,9 @@ business Outcome.
 
 ## Dynamic candidate discovery
 
-`TeamDynamicRouter` merges candidates from TeamMember declarations, A2A Agent
+The agent router merges candidates from subagent definitions, A2A Agent
 Cards and gateway AgentRoutes. Model output may provide
-`TeamRoutingProposal.candidate_member_ids` as an untrusted ranking hint.
+candidate member ids as an untrusted ranking hint.
 Deterministic eligibility runs first, so a proposal cannot admit a candidate
 that fails capability, health, Workspace, trust or release checks.
 Invalid proposed members remain visible as rejection reasons. The selected

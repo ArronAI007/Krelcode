@@ -9,12 +9,12 @@ from krelcode.tools.catalog_control import ToolCatalogControlPlane
 control = ToolCatalogControlPlane(
     loop.registry,
     trust_store=loop.dependencies.tool_definition_trust,
-    profile="team",
+    profile="standard",
     loaded_tools=loop.tool_profile or (),
     policy_path=".krelcode/tool-policy.json",
 )
 snapshot = control.snapshot()
-control.trust("read_file", approved_by="security-team")
+control.trust("read_file", approved_by="local-review")
 control.revoke("plugin__demo__exec")
 ```
 

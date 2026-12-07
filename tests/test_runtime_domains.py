@@ -5,7 +5,7 @@
 
 1. **完整性**：`runtime/` 下每个模块恰好归属一个域（清单是权威，新增文件不登记就失败）；
 2. **子包即域**：域在清单里以子包形式存在时，模块必须真的躺在那个子包里
-   （`orchestration/team/...` 不能散落到 `execution/`）；
+   （各子域模块不能散落到 `execution/`）；
 3. **依赖方向**：域之间的 import 只允许 `[edges]` 声明的方向；新增反向边直接失败。
 """
 
@@ -77,18 +77,6 @@ def test_subpackage_domains_live_in_their_own_subpackage() -> None:
         f"{mismatched}")
 
 
-def test_team_modules_do_not_leak_back_into_execution() -> None:
-    """编排语义不许散落回任务运行时目录。
-
-    前缀式的域归属无法发现"把 team_*.py 挪回 execution/"——它会自动变成 execution 域。
-    这里用命名规则兜住：execution/ 下不允许出现 team_ 前缀的文件。
-    """
-    leaked = sorted(path.name for path in (RUNTIME / "execution").glob("team_*.py"))
-    assert not leaked, (
-        "编排（team）模块不应放在 runtime/execution/，请移到 "
-        f"runtime/orchestration/team/：{leaked}")
-
-
 def _imports(path: pathlib.Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     found: set[str] = set()
@@ -144,7 +132,7 @@ def test_manifest_domains_are_not_empty() -> None:
 # -- 编排单元的恢复语义必须显式 ----------------------------------------------------------------
 #
 # 子代理不注册 RuntimeTask（没有排队槽、租约、检查点、事件游标），因此**不参与任务恢复**；
-# team/workflow 走 runtime.submit，是持久的。这个差异以前只存在于实现细节里，读者会默认
+# workflow 走 runtime.submit，是持久的。这个差异以前只存在于实现细节里，读者会默认
 # "都是编排单元，应该都能 resume"。
 
 def test_subagent_durability_is_declared() -> None:

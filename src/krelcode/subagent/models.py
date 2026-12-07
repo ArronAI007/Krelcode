@@ -56,7 +56,7 @@ INTERRUPT_MARKER = "\n[被打断，用户新指示] "
 # 子代理是"尽力而为"的执行单元：它不注册 RuntimeTask（没有排队槽位、租约、检查点、
 # 事件游标），因此**不参与任务恢复**——进程崩溃后只能从 sidechain
 # （`.krelcode/sidechain/<run>/<agent>.jsonl`）人工回看，不能 resume。
-# 需要可恢复的多单元编排请用 team / workflow（它们通过 runtime.submit 走持久化任务）。
+# 需要可恢复的多单元编排请用 workflow（它们通过 runtime.submit 走持久化任务）。
 SUBAGENT_DURABILITY = "best_effort"
 
 

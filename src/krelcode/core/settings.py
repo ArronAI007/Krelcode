@@ -451,7 +451,7 @@ class ToolingSettings:
     database_enabled: bool = False
     lsp_enabled: bool = False
     web_search_enabled: bool = False
-    profile: str = "team"
+    profile: str = "standard"
     packs: Tuple[str, ...] = ()
     include: Tuple[str, ...] = ()
     exclude: Tuple[str, ...] = ()
@@ -475,7 +475,7 @@ class ToolingSettings:
             database_enabled=readers["database"].flag("enabled", False),
             lsp_enabled=readers["lsp"].flag("enabled", False),
             web_search_enabled=readers["web_search"].flag("enabled", False),
-            profile=tools.text("profile", "team") or "team",
+            profile=tools.text("profile", "standard") or "standard",
             packs=tools.texts("packs"),
             include=tools.texts("include"),
             exclude=tools.texts("exclude"),

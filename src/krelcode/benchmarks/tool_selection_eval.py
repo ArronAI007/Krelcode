@@ -43,7 +43,7 @@ from .coding_eval import (
     run_suite,
 )
 
-DEFAULT_PROFILES = ("minimal", "team", "full")
+DEFAULT_PROFILES = ("minimal", "standard", "full")
 
 
 @dataclass(frozen=True)
@@ -263,7 +263,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"selection_errors={report.tool_selection_errors} "
                 f"tool_errors={report.tool_errors}"
             )
-    required = set(args.require_profile or ("team", "full"))
+    required = set(args.require_profile or ("standard", "full"))
     failed = [
         report.profile for report in reports
         if report.profile in required

@@ -1,4 +1,4 @@
-"""Transport-neutral team tool-catalogue control plane port."""
+"""Transport-neutral local tool-catalogue control plane port."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Mapping, Protocol
 
 
 class ToolCatalogControlPort(Protocol):
-    """Operations exposed by the team control plane to adapters/UI."""
+    """Operations exposed by the local control plane to adapters/UI."""
 
     def snapshot_dict(self) -> Mapping[str, object]: ...
 

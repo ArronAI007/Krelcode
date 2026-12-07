@@ -1,4 +1,4 @@
-"""Team tool profiles and capability pack selection."""
+"""Local tool profiles and capability pack selection."""
 
 from __future__ import annotations
 
@@ -14,12 +14,12 @@ from krelcode.tools.catalog_profiles import (
 
 
 def _selection(**values):
-    base = {"profile": "team", "packs": (), "include": (), "exclude": ()}
+    base = {"profile": "standard", "packs": (), "include": (), "exclude": ()}
     base.update(values)
     return ToolProfileSelection(**base)
 
 
-def test_team_profile_keeps_its_default_tools():
+def test_standard_profile_keeps_its_default_tools():
     names = _selection().selected_names()
     assert names is not None
     assert len(names) == 16
@@ -50,15 +50,15 @@ def test_full_profile_returns_all_registered_names():
 def test_tools_settings_parse_profile_and_packs():
     settings = Settings.from_config({
         "tools": {
-            "profile": "team-delegation",
+            "profile": "delegation",
             "packs": ["web-browser"],
             "include": ["code_impact"],
             "exclude": ["load_skill"],
         }
     })
-    assert settings.tooling.profile == "team-delegation"
+    assert settings.tooling.profile == "delegation"
     assert settings.tooling.packs == ("web-browser",)
     assert settings.tooling.include == ("code_impact",)
     assert settings.tooling.exclude == ("load_skill",)
-    assert "delegation" in PROFILE_PACKS["team-delegation"]
+    assert "delegation" in PROFILE_PACKS["delegation"]
     assert "spawn_agent" in TOOL_PACKS["delegation"]

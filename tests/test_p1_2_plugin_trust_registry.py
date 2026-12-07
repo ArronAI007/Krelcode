@@ -83,7 +83,7 @@ paths = ["commands"]
 def sign_plugin(
     plugin: Path,
     *,
-    registry: str = "team",
+    registry: str = "shared",
     key_id: str = "release-1",
     seed: bytes = SEED,
 ) -> None:
@@ -112,15 +112,15 @@ def trust_store(tmp_path: Path) -> PluginTrustStore:
     store = PluginTrustStore(tmp_path / "home" / ".krelcode" / "plugin-trust.json")
     registry_root = tmp_path / "registry"
     registry_root.mkdir(parents=True, exist_ok=True)
-    store.add_registry("team", registry_root)
+    store.add_registry("shared", registry_root)
     store.add_key(
-        "team",
+        "shared",
         "release-1",
         encode_public_key(public_key_from_seed(SEED)),
         label="Release One",
     )
     store.add_key(
-        "team",
+        "shared",
         "release-2",
         encode_public_key(public_key_from_seed(SEED2)),
         label="Release Two",
@@ -211,7 +211,7 @@ def test_signed_plugin_load_tamper_and_revocation(tmp_path):
     store = trust_store(tmp_path)
     with pytest.raises(PluginTrustError, match="已存在"):
         store.add_key(
-            "team",
+            "shared",
             "release-1",
             encode_public_key(public_key_from_seed(SEED2)),
         )
@@ -231,7 +231,7 @@ def test_signed_plugin_load_tamper_and_revocation(tmp_path):
     records = asyncio.run(manager.load())
     assert records[0].status == "loaded"
     assert records[0].trust_status == "valid"
-    assert records[0].registry == "team"
+    assert records[0].registry == "shared"
     assert records[0].key_id == "release-1"
     assert not (plugin / "__pycache__").exists()
 
@@ -248,7 +248,7 @@ def test_signed_plugin_load_tamper_and_revocation(tmp_path):
     )
     sign_plugin(plugin)
     assert asyncio.run(manager.reload())[0].status == "loaded"
-    store.set_revoked("team", "release-1")
+    store.set_revoked("shared", "release-1")
     records = asyncio.run(manager.reload())
     assert records[0].status == "untrusted"
     assert records[0].trust_status == "revoked"
@@ -312,7 +312,7 @@ def test_integrity_rejects_symlink_and_tampering(tmp_path):
     assert before.manifest_sha256 == after.manifest_sha256
 
     registry = PluginRegistry(
-        "team", tmp_path, (RegistryEntry("demo", "1.0.0", "../outside"),), "0" * 64)
+        "shared", tmp_path, (RegistryEntry("demo", "1.0.0", "../outside"),), "0" * 64)
     with pytest.raises(PluginRegistryError, match="越界"):
         registry.package_path(registry.entries[0])
 
@@ -362,7 +362,7 @@ def test_trusted_registry_installs_signed_dependency_bundle(tmp_path):
     sign_plugin(app)
     index = {
         "schema": 1,
-        "name": "team",
+        "name": "shared",
         "plugins": [
             {"name": "app", "version": "1.0.0", "path": "packages/app"},
             {"name": "util", "version": "2.1.0", "path": "packages/util"},
@@ -372,7 +372,7 @@ def test_trusted_registry_installs_signed_dependency_bundle(tmp_path):
     (registry_root / "registry.json").write_bytes(index_bytes)
     (registry_root / "registry.sig.json").write_text(
         json.dumps(create_registry_signature(
-            registry="team",
+            registry="shared",
             index_bytes=index_bytes,
             key_id="release-1",
             seed=SEED,
@@ -383,7 +383,7 @@ def test_trusted_registry_installs_signed_dependency_bundle(tmp_path):
     manager = PluginManager(
         tmp_path / "workspace", home=tmp_path / "home", trust_store=store)
     results = asyncio.run(manager.install_from_registry(
-        "team", "app", constraint="^1", scope="user"))
+        "shared", "app", constraint="^1", scope="user"))
     assert [item.name for item in results] == ["util", "app"]
     assert {item.action for item in results} == {"install"}
     records = asyncio.run(manager.load())
@@ -398,7 +398,7 @@ def test_trusted_registry_installs_signed_dependency_bundle(tmp_path):
     (registry_root / "registry.json").write_text("{}", encoding="utf-8")
     with pytest.raises(PluginRegistryError, match="签名|Hash"):
         from krelcode.plugins.registry import load_registry
-        load_registry("team", trust_store=store, require_signature=True)
+        load_registry("shared", trust_store=store, require_signature=True)
 
 
 def test_registry_solver_intersects_transitive_version_constraints(tmp_path):
@@ -419,7 +419,7 @@ def test_registry_solver_intersects_transitive_version_constraints(tmp_path):
         sign_plugin(package)
     index = {
         "schema": 1,
-        "name": "team",
+        "name": "shared",
         "plugins": [
             {"name": "app", "version": "1.0.0", "path": "packages/app"},
             {"name": "bridge", "version": "1.0.0", "path": "packages/bridge"},
@@ -431,7 +431,7 @@ def test_registry_solver_intersects_transitive_version_constraints(tmp_path):
     (registry_root / "registry.json").write_bytes(index_bytes)
     (registry_root / "registry.sig.json").write_text(
         json.dumps(create_registry_signature(
-            registry="team",
+            registry="shared",
             index_bytes=index_bytes,
             key_id="release-1",
             seed=SEED,
@@ -441,7 +441,7 @@ def test_registry_solver_intersects_transitive_version_constraints(tmp_path):
     manager = PluginManager(
         tmp_path / "workspace", home=tmp_path / "home", trust_store=store)
     asyncio.run(manager.install_from_registry(
-        "team", "app", constraint="*", scope="user"))
+        "shared", "app", constraint="*", scope="user"))
     records = asyncio.run(manager.load())
     versions = {record.name: record.version for record in records}
     assert versions == {"app": "1.0.0", "bridge": "1.0.0", "util": "1.8.0"}

@@ -203,7 +203,7 @@ async def handle_agents(ctx: CommandContext) -> CommandResult:
         return _ok(
             "\n".join(f"  {line}" for line in lines),
             "  注：子代理是尽力而为的执行单元，不参与任务恢复——进程崩溃后可从 "
-            "sidechain 回看，不能 resume；需要可恢复请用 team/workflow",
+            "sidechain 回看，不能 resume；需要可恢复请用 workflow",
         )
 
     if operation == "definitions":

@@ -42,7 +42,7 @@ def test_config_from_spec_stdio_and_url_and_invalid():
         "_plugin": "demo",
         "_plugin_version": "1.2",
         "_source": "plugin:demo@1.2",
-        "owner": "team-a",
+        "owner": "owner-a",
         "health_probe": {
             "tool": "ping",
             "read_only": True,
@@ -51,7 +51,7 @@ def test_config_from_spec_stdio_and_url_and_invalid():
     })
     assert cfg3 is not None
     assert cfg3.source == "plugin:demo@1.2"
-    assert cfg3.owner == "team-a"
+    assert cfg3.owner == "owner-a"
     assert cfg3.declared_version == "1.2"
     assert cfg3.health_probe_tool == "ping"
     assert cfg3.health_probe_read_only is True

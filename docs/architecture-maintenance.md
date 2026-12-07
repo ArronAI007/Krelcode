@@ -314,7 +314,7 @@ def from_dict(cls, raw: Mapping[str, object]) -> "TraceLink":   # 子类会丢�
 ```
 
 改成 `_T = TypeVar("_T", bound="TraceLink")` +
-`def from_dict(cls: type[_T], ...) -> _T`，否则 `TeamSpanLink.from_dict()`
+`def from_dict(cls: type[_T], ...) -> _T`，否则 嵌套 DTO 的 `from_dict()`
 被当作 `TraceLink`，集合/生成器处必然报错。
 
 ### 6.4 mixin 的 mypy 策略
@@ -327,7 +327,7 @@ def from_dict(cls, raw: Mapping[str, object]) -> "TraceLink":   # 子类会丢�
 ```
 
 只对"宿主由具体类提供的 mixin"使用，并在 docstring 里写明宿主是谁。
-跨 mixin 的逻辑依赖（`TeamCoordinator._helper` 之类）要建 `*Host` Protocol
+跨 mixin 的逻辑依赖（`RuntimeCoordinator._helper` 之类）要建 `*Host` Protocol
 或在 mixin 里声明属性，不要用 `Any`。
 
 ---

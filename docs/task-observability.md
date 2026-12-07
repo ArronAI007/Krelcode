@@ -116,7 +116,7 @@ Imported or delayed events can therefore be distinguished from native
 EventBus observations without treating projection time as execution time.
 
 Resumed checkpoints persist the previous `trace_id/span_id` and restore it as
-a `resumed_from` Trace Link. This follows the existing Team Span Link model:
+a `resumed_from` Trace Link. This follows the existing Trace Link model:
 the new active execution is a new Trace rather than an unbounded continuation
 of the prior process.
 
