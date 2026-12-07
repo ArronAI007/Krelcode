@@ -127,6 +127,25 @@ def test_model_switch_discovers_remote_models(tmp_path, monkeypatch):
     assert "openai/remote-a" in switch.models(discover=True)
 
 
+def test_model_switch_caches_remote_discovery(tmp_path, monkeypatch):
+    import krelcode.bootstrap.composition.model_switcher as switcher_module
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    calls = []
+
+    def fetch(provider, base, key):
+        calls.append(provider)
+        return ("remote-a",) if provider == "openai" else ()
+
+    monkeypatch.setattr(switcher_module, "fetch_provider_models", fetch)
+    switch, _, _ = make_switcher(tmp_path)
+    first = switch.models(discover=True)
+    second = switch.models(discover=True)
+    assert "openai/remote-a" in first
+    assert first == second
+    assert calls.count("openai") == 1
+
+
 def test_model_switch_current_info(tmp_path):
     switch, loop, _ = make_switcher(tmp_path)
     msg = switch(None)

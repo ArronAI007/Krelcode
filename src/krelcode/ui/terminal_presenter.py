@@ -54,15 +54,9 @@ from .repl_primitives import (
 from .repl_surface import match_slash_commands, print_banner
 from .status_line import StatusLineRenderer, format_cwd, read_git_branch
 from .tui.mouse import MouseEvent
-from .tui.interactive import (
-    ApprovalOverlay,
-    ChoiceOverlay,
-    HelpOverlay,
-    SessionTreeOverlay,
-    TreeRow,
-    tree_rows_from_lines,
-)
-from .tui.overlay import DiffOverlay, Overlay, OverlayStack
+from .tui.command_overlays import build_command_overlay
+from .tui.interactive import ApprovalOverlay, ChoiceOverlay
+from .tui.overlay import DiffOverlay, OverlayStack
 from .tui.overlay_actions import tree_overlay
 from .tui.panels import build_panels
 
@@ -279,44 +273,25 @@ class TerminalPresenter:
         """Render command output as a modal overlay in fullscreen mode."""
         if self.alt_screen is None:
             return False
-        output = tuple(getattr(result, "output", ()))
-        if not output:
-            return False
-        name = command.strip().split(maxsplit=1)[0]
-        overlay: Overlay
-        if name == "/help":
-            overlay = HelpOverlay(lines=output)
-        elif name == "/tree":
-            raw = getattr(result, "data", {}).get("tree_rows")
-            rows: tuple[TreeRow, ...] = ()
-            if isinstance(raw, (tuple, list)):
-                rows = tuple(
-                    TreeRow(
-                        str(item.get("id", "")),
-                        str(item.get("label", "")),
-                        int(item.get("depth", 0)),
-                        str(item.get("parent", "")),
-                    )
-                    for item in raw if isinstance(item, dict)
-                )
-            overlay = tree_overlay(
-                rows or tree_rows_from_lines(output),
-                self.controller, self._emit)
-        elif name == "/model":
-            catalog = getattr(self.model_switch, "models", None)
-            models = tuple(catalog(discover=True)) if callable(catalog) else ()
-            if models:
-                current = f"{getattr(self.loop.llm, 'name', '')}/{getattr(self.loop.llm, 'model', '')}"
-                index = models.index(current) if current in models else 0
-                overlay = ChoiceOverlay(
-                    "model", "Models · Enter 切换 · Esc 取消", models, index)
-            else:
-                overlay = HelpOverlay(id="model", lines=output)
-        else:
+        current = (
+            f"{getattr(self.loop.llm, 'name', '')}/"
+            f"{getattr(self.loop.llm, 'model', '')}")
+        overlay = build_command_overlay(
+            command, result,
+            model_switch=self.model_switch,
+            current_model=current,
+            controller=self.controller,
+            emit=self._emit,
+            refresh=lambda: self.refresh_panels(
+                queue_size=len(self.runner.queue) if self.runner else 0),
+            render_overlay=self._render_overlay,
+        )
+        if overlay is None:
             return False
         self.overlays.push(overlay)
         self._render_overlay()
         return True
+
     def _render_overlay(self) -> None:
         if not self.overlays.active:
             return
@@ -701,8 +676,13 @@ class TerminalPresenter:
         self._emit(
             "  允许执行? [y]是 / [n]否 / [a]始终允许此命令（直接 Enter=否）\n")
         if self.alt_screen is not None and self.runner is not None:
+            broker = getattr(self.runner, "approval_broker", None)
+            queued = getattr(broker, "queued", 0)
+            title = f"审批 · {tool_call.name}"
+            if queued:
+                title += f" · 队列 {queued}"
             self.overlays.push(ApprovalOverlay(
-                title=f"审批 · {tool_call.name}",
+                title=title,
                 detail=f"{self.redact(detail)}",
             ))
             self._render_overlay()

@@ -81,6 +81,10 @@ class ApprovalBroker:
     def pending(self) -> Optional[ApprovalRequest]:
         return self._pending
 
+    @property
+    def queued(self) -> int:
+        return max(0, self._requests.qsize())
+
     async def request(self, tool_call: ToolCall, reason: str) -> str:
         """SandboxPolicy approver 入口；返回归一化的 yes/no/always。"""
         return await self._request(tool_call, reason, action_request=None)

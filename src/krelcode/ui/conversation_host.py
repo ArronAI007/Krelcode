@@ -54,7 +54,7 @@ from ..session.runtime_ports import CheckpointPort
 from ..session.state import SessionViewState
 from .approval import ApprovalBroker
 from .channel_bootstrap import build_repl_channel_bootstrap
-from .command_dispatch import _handle_command
+from .command_runner import run_command
 from .repl_primitives import (
     RUNNING_HINT, ReplControl, TerminalSubmission, quick_task_status,
 )
@@ -389,31 +389,16 @@ class ConversationHost:
                     refresh_status(state, force=True)
 
         async def handle_command(action: InputAction) -> CommandResult | bool:
-            if action.command == "/plan":
-                prompt.hide()
-                plan_result = handle_plan_command(
-                    action.arguments,
-                    controller.plan_manager,
-                    state,
-                    allow_actions=not state.is_running,
-                )
-                for line in plan_result.output:
-                    print(line)
-                return plan_result if plan_result.run_prompt is not None else False
-            result = await _handle_command(
-                action.text, loop, renderer,
-                session_path=session_path, sessions_dir=sessions_dir,
-                mcp_supervisor=mcp_supervisor, mcp_reload=mcp_reload,
-                subagents=subagents, checkpoints=checkpoints, usage=usage,
-                restore_session=None, workspace_root=workspace_root,
-                model_switch=model_switch, skills=skills,
-                skills_reload=skills_reload, controller=controller,
-                command_registry=processor.command_registry,
-                diff_handler=self.presenter.handle_diff_command,
-                overlay_output=self.presenter.show_command_overlay)
-            if action.command == "/memory":
-                self.presenter.refresh_memory_cache()
-            return result if result is not None else False
+            return await run_command(
+                action,
+                loop=loop, renderer=renderer, prompt=prompt, state=state,
+                presenter=self.presenter, controller=controller,
+                processor=processor, session_path=session_path,
+                sessions_dir=sessions_dir, mcp_supervisor=mcp_supervisor,
+                mcp_reload=mcp_reload, subagents=subagents,
+                checkpoints=checkpoints, usage=usage,
+                workspace_root=workspace_root, model_switch=model_switch,
+                skills=skills, skills_reload=skills_reload)
 
         restore_prompt()
         reader_task = asyncio.create_task(reader()) if self.input_fn is not None else None

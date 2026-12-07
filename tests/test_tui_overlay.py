@@ -37,3 +37,22 @@ def test_overlay_stack_restores_editor_focus() -> None:
     assert stack.focus.current == "overlay"
     stack.remove("help")
     assert stack.focus.current == "editor"
+
+
+def test_overlay_stack_cleans_focus_when_top_self_closes() -> None:
+    stack = OverlayStack()
+    overlay = TextOverlay("help", ("help",))
+    stack.push(overlay)
+    overlay.close()
+    assert stack.top is None
+    assert stack.focus.current == "editor"
+
+
+def test_overlay_stack_keeps_focus_depth_in_sync() -> None:
+    stack = OverlayStack()
+    stack.push(TextOverlay("a"))
+    stack.push(TextOverlay("b"))
+    stack.remove("b")
+    assert stack.focus.current == "overlay"
+    stack.remove("a")
+    assert stack.focus.current == "editor"

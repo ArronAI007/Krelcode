@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
@@ -382,28 +383,46 @@ def build_model_switcher(
                 specs.add(f"{provider_name}/{model}")
         return tuple(sorted(specs))
 
-    remote_cache: Dict[str, Tuple[str, ...]] = {}
+    # Provider model lists are best-effort and can be large/slow. Cache
+    # successes for five minutes and transient failures for 30 seconds.
+    remote_cache: Dict[str, tuple[float, Tuple[str, ...], float]] = {}
+    success_ttl = 300.0
+    failure_ttl = 30.0
+
+    def provider_remote(provider_name: str, factory: object) -> Tuple[str, ...]:
+        now = time.monotonic()
+        cached = remote_cache.get(provider_name)
+        if cached is not None and now < cached[0] + cached[2]:
+            return cached[1]
+        sections = config.get("providers") or {}
+        section = sections.get(provider_name) or {}
+        if not isinstance(section, dict):
+            section = {}
+        key = section.get("api_key") or os.environ.get(
+            API_KEY_ENV.get(provider_name, ""), "")
+        base = section.get("base_url") or getattr(
+            factory, "DEFAULT_BASE_URL", "")
+        fetched = (
+            fetch_provider_models(provider_name, base, key)
+            if key and base else ())
+        if fetched:
+            remote_cache[provider_name] = (now, fetched, success_ttl)
+            return fetched
+        if cached is not None and cached[1]:
+            # Keep stale data on a transient failure; retry after the short TTL.
+            remote_cache[provider_name] = (now, cached[1], failure_ttl)
+            return cached[1]
+        remote_cache[provider_name] = (now, (), failure_ttl)
+        return ()
 
     def remote_catalog() -> Tuple[str, ...]:
         found: set[str] = set()
-        sections = config.get("providers") or {}
         for provider_name, factory in PROVIDERS.items():
             if provider_name == "mock":
                 continue
-            if provider_name not in remote_cache:
-                section = sections.get(provider_name) or {}
-                if not isinstance(section, dict):
-                    section = {}
-                key = section.get("api_key") or os.environ.get(
-                    API_KEY_ENV.get(provider_name, ""), "")
-                base = section.get("base_url") or getattr(
-                    factory, "DEFAULT_BASE_URL", "")
-                remote_cache[provider_name] = (
-                    fetch_provider_models(provider_name, base, key)
-                    if key and base else ())
             found.update(
                 f"{provider_name}/{model}"
-                for model in remote_cache[provider_name]
+                for model in provider_remote(provider_name, factory)
             )
         return tuple(sorted(found))
 

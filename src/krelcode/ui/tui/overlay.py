@@ -79,9 +79,16 @@ class OverlayStack:
 
     @property
     def top(self) -> Overlay | None:
+        changed = False
         while self.items and not self.items[-1].active:
             self.items.pop()
+            changed = True
+        if changed:
+            self._sync_focus()
         return self.items[-1] if self.items else None
+
+    def _sync_focus(self) -> None:
+        self.focus.layers = ["editor"] + ["overlay"] * len(self.items)
 
     def push(self, overlay: Overlay) -> None:
         self.items.append(overlay)
@@ -91,15 +98,15 @@ class OverlayStack:
         before = len(self.items)
         self.items = [item for item in self.items if item.id != overlay_id]
         changed = len(self.items) != before
-        if changed and not self.items:
-            self.focus.pop()
+        if changed:
+            self._sync_focus()
         return changed
 
     def clear(self) -> None:
         for item in self.items:
             item.close()
         self.items.clear()
-        self.focus.layers = ["editor"]
+        self._sync_focus()
 
     def handle_key(self, key: str) -> str:
         top = self.top
@@ -108,8 +115,7 @@ class OverlayStack:
         result = top.handle_key(key)
         if not top.active:
             self.items.pop()
-            if not self.items:
-                self.focus.pop()
+            self._sync_focus()
         return result
 
     def render(self, width: int, height: int, *, color: bool = False) -> tuple[str, ...]:

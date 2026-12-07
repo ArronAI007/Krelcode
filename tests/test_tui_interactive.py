@@ -26,7 +26,10 @@ def test_approval_keys_have_deny_first_focus() -> None:
     assert approval.handle_key("n") == "reject"
     assert approval.handle_key("enter") == "reject"
     assert approval.handle_key("q") == "reject"
-    assert "审批" in "\n".join(approval.render(80, 10))
+    approval.detail = "\n".join(f"line {index}" for index in range(20))
+    rendered = "\n".join(approval.render(80, 10))
+    assert "审批" in rendered
+    assert "拒绝" in rendered
 
 
 def test_help_overlay_search_and_scroll() -> None:
@@ -50,7 +53,7 @@ def test_session_tree_folds_and_filters() -> None:
     tree.handle_key("right")
     assert "child" in "\\n".join(tree.render(80, 10))
     tree.handle_key("tab")
-    assert tree.show_all
+    assert tree.show_all is False
 
 
 def test_tree_overlay_select_schedules_tree_switch() -> None:
@@ -75,5 +78,49 @@ def test_tree_overlay_select_schedules_tree_switch() -> None:
         await asyncio.sleep(0)
         assert controller.calls == ["/tree 1"]
         assert emitted == ["switched\n"]
+
+    asyncio.run(scenario())
+
+
+def test_model_picker_search_filters_and_selects_global_index() -> None:
+    picker = ChoiceOverlay(
+        "model", "Models", ("openai/gpt-4o", "anthropic/claude"), searchable=True)
+    picker.handle_key("/")
+    for char in "claude":
+        picker.handle_key(char)
+    assert picker.filtered == ("anthropic/claude",)
+    assert picker.handle_key("enter") == "select:1"
+
+
+def test_session_tree_search_filters_rows() -> None:
+    tree = SessionTreeOverlay(rows=(
+        TreeRow("a", "alpha"),
+        TreeRow("b", "beta"),
+    ))
+    tree.handle_key("/")
+    for char in "alp":
+        tree.handle_key(char)
+    rendered = "\n".join(tree.render(80, 10))
+    assert "alpha" in rendered
+    assert "beta" not in rendered
+
+
+def test_tree_switch_reports_error_and_refreshes() -> None:
+    import asyncio
+    from krelcode.ui.tui.overlay_actions import schedule_tree_switch
+
+    class Controller:
+        async def execute_command(self, command):
+            raise RuntimeError("boom")
+
+    async def scenario():
+        emitted = []
+        refreshed = []
+        assert schedule_tree_switch(
+            Controller(), 2, emit=emitted.append,
+            refresh=lambda: refreshed.append(True)) is True
+        await asyncio.sleep(0)
+        assert "切换失败" in emitted[0]
+        assert refreshed == [True]
 
     asyncio.run(scenario())

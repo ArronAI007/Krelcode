@@ -15,19 +15,49 @@ class ChoiceOverlay:
     options: tuple[str, ...] = ()
     selected: int = 0
     active: bool = True
+    searchable: bool = False
+    query: str = ""
+    searching: bool = False
+
+    @property
+    def filtered(self) -> tuple[str, ...]:
+        if not self.query:
+            return self.options
+        needle = self.query.lower()
+        return tuple(
+            option for option in self.options if needle in option.lower())
 
     @property
     def current(self) -> str:
-        return self.options[self.selected] if self.options else ""
+        options = self.filtered
+        return options[self.selected] if options else ""
 
     def close(self) -> None:
         self.active = False
 
     def move(self, delta: int) -> None:
-        if self.options:
-            self.selected = max(0, min(len(self.options) - 1, self.selected + delta))
+        options = self.filtered
+        if options:
+            self.selected = max(0, min(len(options) - 1, self.selected + delta))
 
     def handle_key(self, key: str) -> str:
+        if self.searchable and self.searching:
+            if key == "escape":
+                self.searching = False
+                self.query = ""
+                self.selected = 0
+            elif key in {"\x7f", "backspace"}:
+                self.query = self.query[:-1]
+                self.selected = 0
+            elif key in {"enter", "\r", "\n"}:
+                return self._selection_result()
+            elif len(key) == 1 and key >= " ":
+                self.query += key
+                self.selected = 0
+            return ""
+        if self.searchable and key in {"/", "ctrl+f"}:
+            self.searching = True
+            return ""
         if key in {"escape", "q"}:
             self.close()
             return "close"
@@ -38,19 +68,31 @@ class ChoiceOverlay:
         elif key in {"home", "g"}:
             self.selected = 0
         elif key in {"end", "G"}:
-            self.selected = max(0, len(self.options) - 1)
+            self.selected = max(0, len(self.filtered) - 1)
         elif key in {"enter", "\r", "\n"}:
-            return f"select:{self.selected}"
+            return self._selection_result()
         return ""
+
+    def _selection_result(self) -> str:
+        option = self.current
+        return f"select:{self.options.index(option)}" if option in self.options else ""
 
     def render(self, width: int, height: int, *, color: bool = False) -> Sequence[str]:
         lines = [self.title]
-        visible = max(1, height - 2)
-        start = max(0, min(self.selected - visible // 2, len(self.options) - visible))
-        for index in range(start, min(len(self.options), start + visible)):
+        if self.searchable:
+            lines.append(
+                f" 搜索: {self.query}" if self.searching else " / 搜索")
+        options = self.filtered
+        footer = 1 + (1 if self.searchable else 0)
+        visible = max(1, height - footer)
+        start = max(0, min(self.selected - visible // 2, len(options) - visible))
+        for index in range(start, min(len(options), start + visible)):
             marker = "›" if index == self.selected else " "
-            lines.append(f" {marker} {self.options[index]}"[:max(1, width)])
-        lines.append(" ↑/↓ 选择 · Enter 确认 · Esc 取消"[:max(1, width)])
+            lines.append(f" {marker} {options[index]}"[:max(1, width)])
+        hint = " ↑/↓ 选择 · Enter 确认 · Esc 取消"
+        if self.searchable:
+            hint = " ↑/↓ · / 搜索 · Enter 确认 · Esc 取消"
+        lines.append(hint[:max(1, width)])
         return lines
 
 
@@ -66,9 +108,13 @@ class ApprovalOverlay(ChoiceOverlay):
 
     def render(self, width: int, height: int, *, color: bool = False) -> Sequence[str]:
         lines = [self.title]
-        if self.detail:
-            lines.extend(self.detail.splitlines())
-        lines.extend(super().render(width, height - len(lines), color=color)[1:])
+        detail_budget = max(1, height - 6)
+        detail = self.detail.splitlines()
+        if len(detail) > detail_budget:
+            detail = detail[:detail_budget - 1] + ["…"]
+        lines.extend(detail)
+        lines.extend(super().render(
+            width, max(4, height - len(lines)), color=color)[1:])
         return lines[:max(1, height)]
 
     def handle_key(self, key: str) -> str:
@@ -152,7 +198,8 @@ class SessionTreeOverlay:
     selected: int = 0
     folded: set[str] = field(default_factory=set)
     query: str = ""
-    show_all: bool = False
+    show_all: bool = True
+    searching: bool = False
     active: bool = True
     on_select: Optional[Callable[[int], None]] = None
 
@@ -168,10 +215,27 @@ class SessionTreeOverlay:
                 continue
             if self.query and self.query.lower() not in row.label.lower():
                 continue
+            if not self.show_all and row.label.strip() in {"", "(未命名)"}:
+                continue
             visible.append(row)
         return visible
 
     def handle_key(self, key: str) -> str:
+        if self.searching:
+            if key == "escape":
+                self.searching = False
+                self.query = ""
+                self.selected = 0
+            elif key in {"\x7f", "backspace"}:
+                self.query = self.query[:-1]
+                self.selected = 0
+            elif len(key) == 1 and key >= " ":
+                self.query += key
+                self.selected = 0
+            return ""
+        if key in {"/", "ctrl+f"}:
+            self.searching = True
+            return ""
         rows = self._visible()
         if key in {"escape", "q"}:
             self.close()
@@ -199,7 +263,7 @@ class SessionTreeOverlay:
 
     def render(self, width: int, height: int, *, color: bool = False) -> Sequence[str]:
         rows = self._visible()
-        page = max(1, height - 2)
+        page = max(1, height - (3 if self.searching else 2))
         start = max(0, min(self.selected - page // 2, len(rows) - page))
         lines = []
         for index in range(start, min(len(rows), start + page)):
@@ -208,7 +272,9 @@ class SessionTreeOverlay:
             fold = "▾" if row.id not in self.folded else "▸"
             lines.append(
                 f"{marker} {'  ' * row.depth}{fold} {row.label}"[:max(1, width)])
-        lines.append(" ↑/↓ 移动 · ←/→ 折叠 · Tab 过滤 · Enter 切换 · q 返回")
+        lines.append(
+            f" 搜索: {self.query}" if self.searching
+            else " ↑/↓ 移动 · ←/→ 折叠 · / 搜索 · Tab 过滤 · Enter 切换 · q 返回")
         return lines
 
 

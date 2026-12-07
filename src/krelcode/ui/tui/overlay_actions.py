@@ -13,7 +13,7 @@ def schedule_tree_switch(
     index: int,
     *,
     emit: Callable[[str], None],
-    refresh: Callable[[], None],
+    refresh: Callable[[], None] = lambda: None,
 ) -> bool:
     """Run the existing /tree <n> command from a synchronous overlay key."""
     execute = getattr(controller, "execute_command", None)
@@ -21,10 +21,14 @@ def schedule_tree_switch(
         return False
 
     async def run() -> None:
-        result = await execute(f"/tree {index}")
-        for line in getattr(result, "output", ()):
-            emit(f"{line}\n")
-        refresh()
+        try:
+            result = await execute(f"/tree {index}")
+            for line in getattr(result, "output", ()):
+                emit(f"{line}\n")
+        except Exception as exc:
+            emit(f"  [tree] 切换失败: {type(exc).__name__}: {exc}\n")
+        finally:
+            refresh()
 
     asyncio.get_running_loop().create_task(run())
     return True
@@ -34,10 +38,11 @@ def tree_overlay(
     rows: Sequence[TreeRow],
     controller: object | None,
     emit: Callable[[str], None],
+    refresh: Callable[[], None] = lambda: None,
 ) -> SessionTreeOverlay:
     def select(index: int) -> None:
         schedule_tree_switch(
-            controller, index, emit=emit, refresh=lambda: None)
+            controller, index, emit=emit, refresh=refresh)
 
     return SessionTreeOverlay(rows=tuple(rows), on_select=select)
 

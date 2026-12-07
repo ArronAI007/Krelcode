@@ -38,6 +38,7 @@ def test_broker_serves_higher_risk_first() -> None:
         first = await broker.next_request()
         assert first is not None and first.tool_call.id == "high"
         assert first.priority == 3
+        assert broker.queued == 1
         broker.resolve("n")
         second = await broker.next_request()
         assert second is not None and second.tool_call.id == "low"
