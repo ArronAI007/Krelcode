@@ -15,6 +15,7 @@ from typing import Mapping, TypeAlias, cast
 
 from .events import ActionInterrupted, ActionStateChanged, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, AcceptanceEvaluated, BudgetThresholdReached, BudgetUpdated, DirectiveApplied, EnvironmentLifecycleChanged, SandboxDegraded, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, LoopPhaseChanged, MiddlewareEvaluated, ModelRouteSelected, ObservationRecorded, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, TaskStateChanged, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
 from krelcode.core.events import AgentEvent
+from krelcode.core.stream_events import EventStreamDegraded
 from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, ContextWarning, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
 
 
@@ -43,6 +44,7 @@ class SessionEventKind(str, Enum):
     PLAN = "plan"
     INPUT = "input"
     ERROR = "error"
+    STREAM = "stream"
     UNKNOWN = "unknown"
 
 
@@ -112,6 +114,7 @@ SessionEventPayload: TypeAlias = (
     | RunFailed
     | ErrorClassified
     | ErrorOccurred
+    | EventStreamDegraded
 )
 
 
@@ -151,6 +154,7 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     ArtifactLifecycleChanged: SessionEventKind.ARTIFACT,
     EnvironmentLifecycleChanged: SessionEventKind.ENVIRONMENT,
     SandboxDegraded: SessionEventKind.ENVIRONMENT,
+    EventStreamDegraded: SessionEventKind.STREAM,
     ContextMicrocompacted: SessionEventKind.CONTEXT,
     ContextCompressed: SessionEventKind.CONTEXT,
     ContextCheckpointCreated: SessionEventKind.CONTEXT,

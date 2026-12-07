@@ -4,7 +4,7 @@ UI / 会话持久化 / 审计都是事件总线的旁路订阅者，agent 内核
 handler 可以是同步或异步函数；subscribe 返回退订函数。
 """
 
-import inspect
+import asyncio
 import time
 from collections import deque
 from dataclasses import dataclass, field, replace
@@ -12,7 +12,14 @@ from typing import (
     Awaitable, Callable, Deque, Dict, List, Mapping, Optional, Tuple, Union,
 )
 
+from .event_dispatch import (
+    BoundedDispatcher,
+    DeliveryFailure,
+    DeliveryHealth,
+    SubscriberPolicy,
+)
 from .messages import Message, ToolCall, ToolResultBlock
+from .settings import EventDeliverySettings
 
 # ---------------------------------------------------------------------------
 # 事件家族
@@ -585,44 +592,75 @@ class SubscriberFailure:
     message: str
 
 
-def _handler_name(handler: object) -> str:
-    return str(
-        getattr(handler, "__qualname__", "")
-        or getattr(handler, "__name__", "")
-        or type(handler).__name__
-    )
-
-
 class EventBus:
     """按订阅顺序分发不可变事件。
 
-    订阅者异常默认**隔离**：主链继续，失败被记录为 ``SubscriberFailure``，
-    并向其余订阅者补发一条 ``ErrorClassified(subscriber_failed)``——
-    "隔离"不等于"吞掉"。需要尽早暴露 bug 的宿主（例如单元测试）可显式
-    ``EventBus(strict=True)`` 让异常继续向上传播。
+    每个订阅者的**单次投递**都有上界（来自 ``EventDeliverySettings``）：超时或异常
+    被隔离成 ``SubscriberFailure``，并向其余订阅者补发一条 ``ErrorClassified``；
+    连续失败达阈值后退订该订阅者并补发 ``subscriber_isolated``——"隔离"不等于
+    "吞掉"。需要尽早暴露 bug 的宿主（例如单元测试）可显式
+    ``EventBus(strict=True)`` 让失败继续向上传播。
     """
 
-    def __init__(self, *, strict: bool = False, max_failures: int = 64) -> None:
+    def __init__(
+        self,
+        *,
+        strict: bool = False,
+        max_failures: int = 64,
+        delivery: Optional[EventDeliverySettings] = None,
+    ) -> None:
         self._handlers: List[EventHandler] = []
+        self._policies: Dict[int, SubscriberPolicy] = {}
         self._strict = bool(strict)
         self._max_failures = max(1, int(max_failures))
-        self._failures: Deque[SubscriberFailure] = deque(maxlen=self._max_failures)
+        self._failures: Deque[SubscriberFailure] = deque(
+            maxlen=self._max_failures)
         self._failure_count = 0
+        self._dispatcher = BoundedDispatcher(delivery)
 
-    def subscribe(self, handler: EventHandler) -> Callable[[], None]:
-        """注册 handler，返回退订函数。"""
+    def subscribe(
+        self,
+        handler: EventHandler,
+        *,
+        policy: Optional[SubscriberPolicy] = None,
+    ) -> Callable[[], None]:
+        """注册 handler，返回退订函数。
+
+        策略可省略（按 ``EventDeliverySettings`` 的默认值），但 ``critical``
+        订阅者必须显式声明可超时/可抢占，否则注册期就报错。
+        """
+        existing = self._policies.get(id(handler))
+        if existing is not None:
+            return self._unsubscriber(handler)
+        resolved = policy or self._dispatcher.policy_for(handler)
+        self._dispatcher.validate(resolved, handler)
         self._handlers.append(handler)
+        self._policies[id(handler)] = resolved
+        self._dispatcher.register(resolved)
+        return self._unsubscriber(handler)
 
+    def _unsubscriber(self, handler: EventHandler) -> Callable[[], None]:
         def unsubscribe() -> None:
             try:
                 self._handlers.remove(handler)
             except ValueError:
                 pass
+            policy = self._policies.pop(id(handler), None)
+            if policy is not None:
+                # 退订后释放名字，允许同一 handler/名称重新注册。
+                self._dispatcher.unregister(policy.name)
 
         return unsubscribe
 
+    @property
+    def delivery(self) -> BoundedDispatcher:
+        return self._dispatcher
+
+    def delivery_health(self) -> Tuple[DeliveryHealth, ...]:
+        return self._dispatcher.healths()
+
     async def emit(self, event: AgentEvent) -> None:
-        """按订阅顺序分发事件；订阅者失败被隔离并记录。"""
+        """按订阅顺序分发事件；每个订阅者的等待都有上界。"""
         if not event.observed_at:
             event = replace(event, observed_at=time.time())
         if not event.source_timestamp:
@@ -633,25 +671,24 @@ class EventBus:
         failed: Dict[int, EventHandler] = {}
         notices: List[ErrorClassified] = []
         for handler in list(self._handlers):
-            error = await self._deliver(handler, event)
-            if error is None:
+            failure = await self._deliver(handler, event)
+            if failure is None:
                 continue
+            if failure.is_warning:
+                notices.append(self._slow_notice(failure))
+                continue
+            if failure.critical:
+                # critical 订阅者（recorder/audit）失败必须让本轮 fail-closed：
+                # 记录不全的 turn 不能当作成功继续。
+                raise failure.error or asyncio.TimeoutError(
+                    f"critical 订阅者 {failure.subscriber} 投递失败")
             if self._strict:
-                raise error
+                raise failure.error or asyncio.TimeoutError(
+                    f"订阅者 {failure.subscriber} 超过投递上界")
             failed[id(handler)] = handler
-            notices.append(ErrorClassified(
-                category="internal",
-                code="subscriber_failed",
-                message=(
-                    f"{_handler_name(handler)} 处理 {type(event).__name__} 失败: "
-                    f"{type(error).__name__}: {error}"
-                )[:500],
-                source="event_bus",
-                details={
-                    "event_type": type(event).__name__,
-                    "error_type": type(error).__name__,
-                },
-            ))
+            notices.append(self._failure_notice(failure, event))
+            if failure.isolated:
+                notices.append(self._isolation_notice(failure))
         if not notices:
             return
         # 只通知本轮未失败的订阅者；通知过程中失败的订阅者也一并隔离，
@@ -660,30 +697,85 @@ class EventBus:
             for handler in list(self._handlers):
                 if id(handler) in failed:
                     continue
-                error = await self._deliver(handler, notice)
-                if error is not None:
-                    failed[id(handler)] = handler
-                    if self._strict:
-                        raise error
+                failure = await self._deliver(handler, notice)
+                if failure is None or failure.is_warning:
+                    continue
+                failed[id(handler)] = handler
+                if self._strict:
+                    raise failure.error or asyncio.TimeoutError(
+                        f"订阅者 {failure.subscriber} 超过投递上界")
 
     async def _deliver(
         self,
         handler: EventHandler,
         event: AgentEvent,
-    ) -> Optional[Exception]:
-        try:
-            result = handler(event)
-            if inspect.isawaitable(result):
-                await result
-        except Exception as exc:  # noqa: BLE001 - 隔离后必须记录，不能静默
-            self._failure_count += 1
-            self._failures.append(SubscriberFailure(
-                handler=_handler_name(handler),
-                error_type=type(exc).__name__,
-                message=str(exc)[:500],
-            ))
-            return exc
-        return None
+    ) -> Optional[DeliveryFailure]:
+        policy = self._policies.get(id(handler))
+        if policy is None:
+            policy = self._dispatcher.policy_for(handler)
+        failure = await self._dispatcher.deliver(handler, policy, event)
+        if failure is None or failure.is_warning:
+            return failure
+        self._failure_count += 1
+        self._failures.append(SubscriberFailure(
+            handler=failure.subscriber,
+            error_type=(
+                type(failure.error).__name__
+                if failure.error is not None else "TimeoutError"),
+            message=failure.detail,
+        ))
+        return failure
+
+    def _failure_notice(
+        self,
+        failure: DeliveryFailure,
+        event: AgentEvent,
+    ) -> ErrorClassified:
+        return ErrorClassified(
+            category="internal",
+            code=(
+                "subscriber_timeout" if failure.kind == "timeout"
+                else "subscriber_failed"),
+            message=(
+                f"{failure.subscriber} 处理 {type(event).__name__} 失败: "
+                f"{failure.detail}"
+            )[:500],
+            source="event_bus",
+            details={
+                "event_type": type(event).__name__,
+                "failure_kind": failure.kind,
+                "consecutive_failures": self._dispatcher.health(
+                    failure.subscriber).consecutive_failures,
+            },
+        )
+
+    def _isolation_notice(self, failure: DeliveryFailure) -> ErrorClassified:
+        return ErrorClassified(
+            category="internal",
+            code="subscriber_isolated",
+            message=(
+                f"订阅者 {failure.subscriber} 连续投递失败已被隔离；"
+                "恢复需显式 reset"
+            )[:500],
+            source="event_bus",
+            requires_user=True,
+            details={
+                "subscriber": failure.subscriber,
+                "last_failure_kind": failure.kind,
+            },
+        )
+
+    def _slow_notice(self, failure: DeliveryFailure) -> ErrorClassified:
+        return ErrorClassified(
+            category="performance",
+            code="subscriber_slow",
+            message=(
+                f"同步订阅者 {failure.subscriber} 投递耗时 {failure.detail}；"
+                "同步 handler 无法被抢占，请改为 async 或 executor='thread'"
+            )[:500],
+            source="event_bus",
+            details={"subscriber": failure.subscriber},
+        )
 
     @property
     def handler_count(self) -> int:

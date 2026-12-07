@@ -7,6 +7,7 @@ import pytest
 from krelcode.agent.turn.entry.query import QueryEvent
 from krelcode.core import context_events as event_context_module
 from krelcode.core import events as event_module
+from krelcode.core import stream_events as event_stream_module
 from krelcode.core.events import (
     AgentEvent,
     LLMStreamDelta,
@@ -49,7 +50,7 @@ def test_every_concrete_agent_event_has_a_stable_session_family():
     # inventory spans every module that owns concrete AgentEvent subclasses.
     concrete = {
         value
-        for module in (event_module, event_context_module)
+        for module in (event_module, event_context_module, event_stream_module)
         for _name, value in inspect.getmembers(module, inspect.isclass)
         if value is not AgentEvent
         and issubclass(value, AgentEvent)

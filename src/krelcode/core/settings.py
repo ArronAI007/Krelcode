@@ -26,6 +26,7 @@ __all__ = [
     "CommandsSettings",
     "ContextSettings",
     "EnvironmentSettings",
+    "EventDeliverySettings",
     "FeaturesSettings",
     "GatewaySettings",
     "KnowledgeSettings",
@@ -647,6 +648,42 @@ class FeaturesSettings:
 # root
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
+class EventDeliverySettings:
+    """事件投递与收尾的时间预算（唯一所有者：本类）。
+
+    为什么需要：``EventBus`` 过去按订阅顺序无上界 ``await``，一个挂死的订阅者
+    会冻结整个 turn；取消收尾同样没有上界。这些阈值必须来自同一处配置，
+    不允许在调用点各写魔法数。
+    """
+
+    subscriber_timeout_seconds: float = 5.0
+    subscriber_isolation_threshold: int = 3
+    stream_degrade_after_seconds: float = 2.0
+    event_queue_size: int = 256
+    journal_flush_timeout_seconds: float = 5.0
+    cancel_finish_budget_seconds: float = 10.0
+
+    @classmethod
+    def from_config(
+        cls, data: object, issues: list[SettingsIssue]
+    ) -> "EventDeliverySettings":
+        r = _Reader("event_delivery", data, issues)
+        return cls(
+            subscriber_timeout_seconds=max(
+                0.0, r.real("subscriber_timeout_seconds", 5.0)),
+            subscriber_isolation_threshold=max(
+                1, r.number("subscriber_isolation_threshold", 3)),
+            stream_degrade_after_seconds=max(
+                0.0, r.real("stream_degrade_after_seconds", 2.0)),
+            event_queue_size=max(1, r.number("event_queue_size", 256)),
+            journal_flush_timeout_seconds=max(
+                0.0, r.real("journal_flush_timeout_seconds", 5.0)),
+            cancel_finish_budget_seconds=max(
+                0.0, r.real("cancel_finish_budget_seconds", 10.0)),
+        )
+
+
+@dataclass(frozen=True)
 class Settings:
     """Typed view over the merged configuration.
 
@@ -676,6 +713,8 @@ class Settings:
     telemetry: TelemetrySettings = field(default_factory=TelemetrySettings)
     ui: UiSettings = field(default_factory=UiSettings)
     features: FeaturesSettings = field(default_factory=FeaturesSettings)
+    event_delivery: EventDeliverySettings = field(
+        default_factory=EventDeliverySettings)
     issues: Tuple[SettingsIssue, ...] = ()
 
     # -- construction ------------------------------------------------------
@@ -709,6 +748,8 @@ class Settings:
                 root.get("telemetry"), issues),
             ui=UiSettings.from_config(root.get("ui"), issues),
             features=FeaturesSettings.from_config(root.get("features"), issues),
+            event_delivery=EventDeliverySettings.from_config(
+                root.get("event_delivery"), issues),
             issues=tuple(issues),
         )
         return settings
