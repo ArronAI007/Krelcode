@@ -39,6 +39,7 @@ from ..contracts.json import (
     ensure_json_object,
     ensure_json_value,
 )
+from .background import BackgroundTaskRunner
 from .elicitation import (
     ElicitationValidationError,
     Elicitor,
@@ -100,6 +101,15 @@ class MCPClient:
         self._surface_executor = prompt_surface_executor
         self._call_observer = call_observer
         self._next_id = 0
+        # 后台任务（server 请求/通知）必须被观察：裸 create_task 的异常
+        # 会被丢弃，server 侧请求于是永远等不到应答（US5）。
+        self.server_request_timeout_seconds = float(
+            getattr(config, "timeout", 0.0) or 0.0) or 30.0
+        self._background = BackgroundTaskRunner(
+            owner=self.name,
+            log=self._log,
+            timeout_seconds=self.server_request_timeout_seconds,
+        )
         self._pending: Dict[int, asyncio.Future[JsonValue]] = {}
         self._started = False
         self._closed = False
@@ -402,12 +412,11 @@ class MCPClient:
         rid = msg.get("id")
         if method is not None and rid is not None:
             self._observe_inbound(str(method), "server_request")
-            # 服务器主动请求（sampling/roots/ping…）：调度异步处理并应答
-            try:
-                asyncio.get_running_loop().create_task(
-                    self._handle_server_request(msg))
-            except RuntimeError:
-                pass  # 无运行循环（已关闭）
+            # 服务器主动请求（sampling/roots/ping…）：调度异步处理并应答。
+            self._spawn_background(
+                self._handle_server_request(msg),
+                label=f"server_request:{method}",
+            )
             return
         if rid is None:
             if method is not None:
@@ -415,11 +424,10 @@ class MCPClient:
                 raw_params = msg.get("params")
                 params = (
                     raw_params if isinstance(raw_params, dict) else {})
-                try:
-                    asyncio.get_running_loop().create_task(
-                        self._handle_notification(str(method), params))
-                except RuntimeError:
-                    pass
+                self._spawn_background(
+                    self._handle_notification(str(method), params),
+                    label=f"notification:{method}",
+                )
             return
         if not isinstance(rid, int) or isinstance(rid, bool):
             return
@@ -433,6 +441,13 @@ class MCPClient:
                 MCPError(f"MCP {self.name!r} 错误 {err.get('code')}: {err.get('message')}"))
         else:
             future.set_result(msg.get("result"))
+
+    def _spawn_background(self, coro: "Any", *, label: str) -> None:
+        self._background.spawn(coro, label=label)
+
+    @property
+    def background_failures(self) -> list[str]:
+        return list(self._background.failures)
 
     def _observe_inbound(self, method: str, direction: str) -> None:
         observer = self._call_observer

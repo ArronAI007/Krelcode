@@ -21,6 +21,53 @@ async def _await_record(result: Awaitable[object]) -> None:
     await result
 
 
+class _BackgroundDelivery:
+    """异步投递的观察者：失败必须可见（US5）。
+
+    裸 ``create_task`` 的异常会被 GC 丢弃，环境生命周期事件于是静默消失。
+    """
+
+    _background: set["asyncio.Task[None]"]
+    on_failure: Optional[Callable[[str, BaseException], None]]
+
+    def _spawn(
+        self,
+        result: Awaitable[object],
+        *,
+        label: str,
+    ) -> None:
+        async def _run() -> None:
+            await result
+
+        try:
+            task = asyncio.get_running_loop().create_task(_run())
+        except RuntimeError:
+            closer = getattr(result, "close", None)
+            if callable(closer):
+                closer()
+            return
+        self._background.add(task)
+        task.add_done_callback(lambda finished: self._delivered(label, finished))
+
+    def _delivered(
+        self,
+        label: str,
+        finished: "asyncio.Task[None]",
+    ) -> None:
+        self._background.discard(finished)
+        if finished.cancelled():
+            return
+        error = finished.exception()
+        if error is None:
+            return
+        handler = self.on_failure
+        if callable(handler):
+            handler(label, error)
+
+    def pending_deliveries(self) -> int:
+        return len(self._background)
+
+
 class EnvironmentEventSink:
     def record(self, event: EnvironmentLifecycleRecord) -> object:
         raise NotImplementedError
@@ -68,19 +115,31 @@ class CallbackEnvironmentEventSink(EnvironmentEventSink):
         self.callback(event)
 
 
-class CompositeEnvironmentEventSink(EnvironmentEventSink):
-    def __init__(self, sinks: tuple[EnvironmentEventSink, ...]) -> None:
+class CompositeEnvironmentEventSink(_BackgroundDelivery, EnvironmentEventSink):
+    def __init__(
+        self,
+        sinks: tuple[EnvironmentEventSink, ...],
+        *,
+        on_failure: Optional[Callable[[str, BaseException], None]] = None,
+    ) -> None:
         self.sinks = sinks
+        # 不静默：装配根传入的回调负责把它变成 ErrorClassified / 审计事实。
+        self.on_failure = on_failure
+        self._background: set["asyncio.Task[None]"] = set()
 
     def record(self, event: EnvironmentLifecycleRecord) -> None:
         for sink in self.sinks:
             try:
                 result = sink.record(event)
                 if inspect.isawaitable(result):
-                    asyncio.get_running_loop().create_task(
-                        _await_record(result))
-            except Exception:
-                continue
+                    self._spawn(
+                        result,
+                        label=f"environment_sink:{type(sink).__name__}",
+                    )
+            except Exception as exc:  # noqa: BLE001 - 转成可见失败，不静默
+                handler = self.on_failure
+                if callable(handler):
+                    handler(f"environment_sink:{type(sink).__name__}", exc)
 
     async def record_async(self, event: EnvironmentLifecycleRecord) -> None:
         for sink in self.sinks:
@@ -90,7 +149,7 @@ class CompositeEnvironmentEventSink(EnvironmentEventSink):
                 continue
 
 
-class EnvironmentBusEventSink(EnvironmentEventSink):
+class EnvironmentBusEventSink(_BackgroundDelivery, EnvironmentEventSink):
     """Publish lifecycle records as typed Agent events."""
 
     def __init__(self, bus: EventBus) -> None:
@@ -120,9 +179,16 @@ class EnvironmentBusEventSink(EnvironmentEventSink):
         ))
 
 
-class EnvironmentEventRecorder:
-    def __init__(self, sink: Optional[EnvironmentEventSink]) -> None:
+class EnvironmentEventRecorder(_BackgroundDelivery):
+    def __init__(
+        self,
+        sink: Optional[EnvironmentEventSink],
+        *,
+        on_failure: Optional[Callable[[str, BaseException], None]] = None,
+    ) -> None:
         self.sink = sink
+        self.on_failure = on_failure
+        self._background: set["asyncio.Task[None]"] = set()
 
     def emit(
         self,
@@ -154,13 +220,7 @@ class EnvironmentEventRecorder:
             detail=detail or {},
         ))
         if inspect.isawaitable(result):
-            try:
-                asyncio.get_running_loop().create_task(
-                    _await_record(result))
-            except RuntimeError:
-                close = getattr(result, "close", None)
-                if callable(close):
-                    close()
+            self._spawn(result, label="environment_bus_sink")
 
     async def emit_async(
         self,
