@@ -114,6 +114,19 @@ def test_model_switch_exposes_configured_catalog(tmp_path):
     assert sum(item.startswith("mock/") for item in models) <= 1
 
 
+def test_model_switch_discovers_remote_models(tmp_path, monkeypatch):
+    import krelcode.bootstrap.composition.model_switcher as switcher_module
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(
+        switcher_module,
+        "fetch_provider_models",
+        lambda provider, base, key: ("remote-a",) if provider == "openai" else (),
+    )
+    switch, _, _ = make_switcher(tmp_path)
+    assert "openai/remote-a" in switch.models(discover=True)
+
+
 def test_model_switch_current_info(tmp_path):
     switch, loop, _ = make_switcher(tmp_path)
     msg = switch(None)

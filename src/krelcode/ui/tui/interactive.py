@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Callable, Optional, Sequence
 
 
 @dataclass
@@ -154,6 +154,7 @@ class SessionTreeOverlay:
     query: str = ""
     show_all: bool = False
     active: bool = True
+    on_select: Optional[Callable[[int], None]] = None
 
     def close(self) -> None:
         self.active = False
@@ -186,6 +187,11 @@ class SessionTreeOverlay:
             if rows and 0 <= self.selected < len(rows):
                 self.folded.discard(rows[self.selected].id)
         elif key in {"enter", "\r", "\n"} and rows:
+            if self.on_select is not None:
+                index = self.rows.index(rows[self.selected]) + 1
+                self.on_select(index)
+                self.close()
+                return "select"
             return f"select:{rows[self.selected].id}"
         elif key == "tab":
             self.show_all = not self.show_all

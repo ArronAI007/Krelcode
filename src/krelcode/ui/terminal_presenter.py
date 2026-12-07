@@ -63,6 +63,7 @@ from .tui.interactive import (
     tree_rows_from_lines,
 )
 from .tui.overlay import DiffOverlay, Overlay, OverlayStack
+from .tui.overlay_actions import tree_overlay
 from .tui.panels import build_panels
 
 
@@ -298,11 +299,12 @@ class TerminalPresenter:
                     )
                     for item in raw if isinstance(item, dict)
                 )
-            overlay = SessionTreeOverlay(
-                rows=rows or tree_rows_from_lines(output))
+            overlay = tree_overlay(
+                rows or tree_rows_from_lines(output),
+                self.controller, self._emit)
         elif name == "/model":
             catalog = getattr(self.model_switch, "models", None)
-            models = tuple(catalog()) if callable(catalog) else ()
+            models = tuple(catalog(discover=True)) if callable(catalog) else ()
             if models:
                 current = f"{getattr(self.loop.llm, 'name', '')}/{getattr(self.loop.llm, 'model', '')}"
                 index = models.index(current) if current in models else 0
@@ -356,10 +358,8 @@ class TerminalPresenter:
         return True
     def _register_tool_click_anchor(self, index: int) -> None:
         self._tool_click_anchors[index] = self._output_row_sequence
-
     def _register_thinking_click_anchor(self) -> None:
         self._thinking_click_anchor = self._output_row_sequence
-
     def handle_transcript_mouse(self, event: MouseEvent) -> bool:
         alt_screen = cast(
             Optional[AltScreenSurface],

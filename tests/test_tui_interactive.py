@@ -51,3 +51,29 @@ def test_session_tree_folds_and_filters() -> None:
     assert "child" in "\\n".join(tree.render(80, 10))
     tree.handle_key("tab")
     assert tree.show_all
+
+
+def test_tree_overlay_select_schedules_tree_switch() -> None:
+    import asyncio
+    from krelcode.ui.tui.overlay_actions import tree_overlay
+
+    class Controller:
+        calls = []
+
+        async def execute_command(self, command):
+            self.calls.append(command)
+            class Result:
+                output = ("switched",)
+            return Result()
+
+    async def scenario():
+        controller = Controller()
+        emitted = []
+        overlay = tree_overlay(
+            (TreeRow("s1", "session one"),), controller, emitted.append)
+        overlay.handle_key("enter")
+        await asyncio.sleep(0)
+        assert controller.calls == ["/tree 1"]
+        assert emitted == ["switched\n"]
+
+    asyncio.run(scenario())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
@@ -43,7 +44,13 @@ from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.policy import EnterprisePolicy
 from krelcode.llm.base import LLMProvider
-from krelcode.llm.registry import PROVIDERS, create_provider, resolve_settings
+from krelcode.llm.model_catalog import fetch_provider_models
+from krelcode.llm.registry import (
+    API_KEY_ENV,
+    PROVIDERS,
+    create_provider,
+    resolve_settings,
+)
 from krelcode.llm.retry import RetryingProvider, RetryPolicy
 from krelcode.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.governance.control_plane.helpers import governance_for_change
@@ -97,15 +104,20 @@ class ModelSwitcher:
         self,
         switch: Callable[[Optional[str]], str],
         catalog: Callable[[], Tuple[str, ...]],
+        remote: Optional[Callable[[], Tuple[str, ...]]] = None,
     ) -> None:
         self._switch = switch
         self._catalog = catalog
+        self._remote = remote
 
     def __call__(self, spec: Optional[str] = None) -> str:
         return self._switch(spec)
 
-    def models(self) -> Tuple[str, ...]:
-        return self._catalog()
+    def models(self, *, discover: bool = False) -> Tuple[str, ...]:
+        models = set(self._catalog())
+        if discover and self._remote is not None:
+            models.update(self._remote())
+        return tuple(sorted(models))
 
 
 def build_model_switcher(
@@ -370,7 +382,32 @@ def build_model_switcher(
                 specs.add(f"{provider_name}/{model}")
         return tuple(sorted(specs))
 
-    return ModelSwitcher(switch, catalog)
+    remote_cache: Dict[str, Tuple[str, ...]] = {}
+
+    def remote_catalog() -> Tuple[str, ...]:
+        found: set[str] = set()
+        sections = config.get("providers") or {}
+        for provider_name, factory in PROVIDERS.items():
+            if provider_name == "mock":
+                continue
+            if provider_name not in remote_cache:
+                section = sections.get(provider_name) or {}
+                if not isinstance(section, dict):
+                    section = {}
+                key = section.get("api_key") or os.environ.get(
+                    API_KEY_ENV.get(provider_name, ""), "")
+                base = section.get("base_url") or getattr(
+                    factory, "DEFAULT_BASE_URL", "")
+                remote_cache[provider_name] = (
+                    fetch_provider_models(provider_name, base, key)
+                    if key and base else ())
+            found.update(
+                f"{provider_name}/{model}"
+                for model in remote_cache[provider_name]
+            )
+        return tuple(sorted(found))
+
+    return ModelSwitcher(switch, catalog, remote_catalog)
 
 
 def load_prompt_calibrations(
