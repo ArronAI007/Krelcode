@@ -96,8 +96,8 @@ class TurnLoopRunner:
 
     async def run(self) -> str:
         """Drive the loop until a terminal state, returning the final text."""
-        budget_host = await self._initialize()
         try:
+            budget_host = await self._initialize()
             return await self._steps(budget_host)
         except _ExtensionTerminated as terminal:
             return terminal.text
@@ -509,22 +509,27 @@ class TurnLoopRunner:
             and all(gap.retryable for gap in gaps)
         )
 
-    async def _complete(self, text: str) -> str:
+    async def _finish_completed(self, text: str, *, reason: str) -> str:
+        """Emit the one canonical success terminal sequence."""
         host = self.host
-        await self._extension(
-            ExtensionLifecyclePoint.TASK_COMPLETE,
-            metadata={"candidate_text": text[:2_000]},
-        )
         await host._emit(TaskStateChanged(
             task_id=host.current_task_id,
             state="completed",
             previous_state="running",
-            reason="task verification passed",
+            reason=reason,
             turn_id=self.turn_id,
         ))
         await self.state.complete(text)
         await host._emit(RunFinished(text, turn_id=self.turn_id))
         return text
+
+    async def _complete(self, text: str) -> str:
+        await self._extension(
+            ExtensionLifecyclePoint.TASK_COMPLETE,
+            metadata={"candidate_text": text[:2_000]},
+        )
+        return await self._finish_completed(
+            text, reason="task verification passed")
 
     async def _apply_human_review(
         self,
@@ -569,9 +574,8 @@ class TurnLoopRunner:
                 "human_review": "approved",
             },
         )
-        await self.state.complete(text)
-        await host._emit(RunFinished(text, turn_id=self.turn_id))
-        return text
+        return await self._finish_completed(
+            text, reason="human review approved")
 
     async def _phase(self, phase: LoopPhase, reason: str) -> None:
         transition = await self.state.transition(
@@ -660,8 +664,8 @@ class TurnLoopRunner:
                     LoopPhase.VERIFY,
                     f"middleware short-circuit at {point.value}",
                 )
-            await self.state.complete(text)
-            await host._emit(RunFinished(text, turn_id=self.turn_id))
+            await self._finish_completed(
+                text, reason=f"middleware short-circuit at {point.value}")
             raise _ExtensionTerminated(text)
 
     async def _fail(

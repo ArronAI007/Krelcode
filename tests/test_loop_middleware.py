@@ -40,6 +40,7 @@ from krelcode.contracts.tool import (
     ToolDescriptor,
     ToolSideEffectContract,
 )
+from krelcode.core.events import TaskStateChanged
 from krelcode.core.messages import Message, ToolCall
 
 
@@ -232,8 +233,14 @@ def test_loop_short_circuit_and_fail_closed_are_deterministic(
         system_prompt="SYS",
         middleware_pipeline=LoopMiddlewarePipeline([short]),
     )
+    events: list[object] = []
+    loop.bus.subscribe(events.append)
     assert asyncio.run(loop.run("task")) == "middleware result"
     assert loop.loop_state.phase is LoopPhase.COMPLETED
+    assert any(
+        isinstance(event, TaskStateChanged) and event.state == "completed"
+        for event in events
+    )
 
     denied = AbilityProbe(
         "denied",
