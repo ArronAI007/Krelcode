@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from typing import Callable, Optional, TextIO
 
 from .prompt_writer import PromptWriter, _display_width
-from .input_view import InputClickMixin, InputWindow, build_bottom_lines
+from .input_view import InputClickMixin, InputWindow
+from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
 from .terminal_markdown import render_markdown
 from .tui.components import Thinking, Transcript
@@ -575,19 +576,20 @@ class AltScreenSurface(ViewportFieldsMixin):
 
     def _bottom_lines(self, columns: int) -> list[str]:
         rows = shutil.get_terminal_size((80, 24)).lines
-        bottom, window = build_bottom_lines(
-            text=self.input_text,
-            cursor_row=self.input_cursor_row,
-            panels=self.panels,
-            status=self.status,
-            suggestions=self.suggestions,
-            cursor_column=self.input_cursor_column,
-            columns=columns,
-            rows=rows,
-            color=self._color,
-            visible=self.input_visible,
+        dock = BottomDock(
+            panels=PanelDock(self.panels),
+            input=InputDock(
+                text=self.input_text,
+                cursor_row=self.input_cursor_row,
+                cursor_column=self.input_cursor_column,
+                status=Status(self.status),
+                suggestions=self.suggestions,
+                color=self._color,
+                visible=self.input_visible,
+            ),
         )
-        self._input_window = window
+        bottom = dock.render(columns, rows)
+        self._input_window = dock.input.window
         return bottom
 
 class AltScreenPrompt(InputClickMixin, PromptWriter):

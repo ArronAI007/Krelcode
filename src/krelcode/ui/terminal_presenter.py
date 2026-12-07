@@ -55,6 +55,7 @@ from .repl_primitives import (
 from .repl_surface import match_slash_commands, print_banner
 from .status_line import StatusLineRenderer, format_cwd, read_git_branch
 from .tui.mouse import MouseEvent
+from .tui.overlay import DiffOverlay, OverlayStack
 from .tui.panels import build_panels
 
 
@@ -186,6 +187,7 @@ class TerminalPresenter:
         self.panel_controller = PanelController()
         self.quick_status = ""
         self.review_pager: Optional[DiffPager] = None
+        self.overlays = OverlayStack()
         self.approval_review: Optional[DiffReview] = None
         self.git_review: Optional[DiffReview] = None
         self.memory_cache: Optional[MemoryStoreSnapshot] = None
@@ -411,8 +413,8 @@ class TerminalPresenter:
         context_manager = self.loop.services.context.manager
         terminal = shutil.get_terminal_size((80, 24))
         columns = max(1, terminal.columns - 1)
-        if self.review_pager is not None and self.review_pager.active:
-            overlay = self.review_pager.render(
+        if self.overlays.active:
+            overlay = self.overlays.render(
                 columns, max(8, terminal.lines - 8), color=self.use_color)
             self.panel_controller.set_dock_visible(True)
             self.prompt.set_panels(overlay)
@@ -581,6 +583,7 @@ class TerminalPresenter:
         if self.review_pager is not None:
             self.review_pager.active = False
         self.review_pager = None
+        self.overlays.remove("diff")
         self.approval_review = None
         if self.editor is not None:
             self.editor.set_diff_pager(None)
@@ -588,6 +591,8 @@ class TerminalPresenter:
     def activate_review(self, review: DiffReview, *, can_decide: bool) -> DiffPager:
         pager = DiffPager(review, can_decide=can_decide, active=True)
         self.review_pager = pager
+        self.overlays.remove("diff")
+        self.overlays.push(DiffOverlay(pager))
         if self.editor is not None:
             self.editor.set_diff_pager(pager)
         if self.runner is None:
