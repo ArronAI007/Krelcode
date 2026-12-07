@@ -13,9 +13,7 @@ import os
 import pathlib
 import shlex
 import shutil
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 from typing import Awaitable, Callable, Optional, cast
@@ -43,6 +41,7 @@ from .diff_review import (
     collect_git_review,
 )
 from .editor import InputHistory
+from .external_editor import open_external_editor
 from .render import CYAN, RESET, StreamRenderer, auto_color
 from .repl_primitives import (
     IDLE_PROMPT,
@@ -57,8 +56,10 @@ from .status_line import StatusLineRenderer, format_cwd, read_git_branch
 from .tui.mouse import MouseEvent
 from .tui.interactive import (
     ApprovalOverlay,
+    ChoiceOverlay,
     HelpOverlay,
     SessionTreeOverlay,
+    TreeRow,
     tree_rows_from_lines,
 )
 from .tui.overlay import DiffOverlay, Overlay, OverlayStack
@@ -193,6 +194,7 @@ class TerminalPresenter:
         self.panel_controller = PanelController()
         self.quick_status = ""
         self.review_pager: Optional[DiffPager] = None
+        self.model_switch: Optional[Callable[[Optional[str]], str]] = None
         self.overlays = OverlayStack()
         self.approval_review: Optional[DiffReview] = None
         self.git_review: Optional[DiffReview] = None
@@ -270,54 +272,44 @@ class TerminalPresenter:
             on_external_editor=self._open_external_editor,
         )
     def _open_external_editor(self, text: str) -> Optional[str]:
-        """Run $VISUAL/$EDITOR on the draft and return the edited text."""
-        command = (
-            os.environ.get("VISUAL")
-            or os.environ.get("EDITOR")
-            or ("notepad" if sys.platform == "win32" else "nano")
-        )
-        path = ""
-        self.prompt.suspend()
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".md", encoding="utf-8", delete=False
-            ) as handle:
-                handle.write(text)
-                path = handle.name
-            result = subprocess.run(
-                [*shlex.split(command), path],
-                text=True,
-                errors="replace",
-            )
-            if result.returncode != 0:
-                self._emit("  external editor exited with an error; draft unchanged\n")
-                return None
-            return pathlib.Path(path).read_text(
-                encoding="utf-8", errors="replace").removesuffix("\n")
-        except (OSError, ValueError) as exc:
-            self._emit(f"  external editor failed: {exc}\n")
-            return None
-        finally:
-            if path:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-            self.prompt.resume_or_show(self.prompt_text)
-    def show_command_overlay(
-        self, command: str, output: tuple[str, ...],
-    ) -> bool:
+        return open_external_editor(
+            text, prompt=self.prompt, emit=self._emit)
+    def show_command_overlay(self, command: str, result: object) -> bool:
         """Render command output as a modal overlay in fullscreen mode."""
-        if self.alt_screen is None or not output:
+        if self.alt_screen is None:
+            return False
+        output = tuple(getattr(result, "output", ()))
+        if not output:
             return False
         name = command.strip().split(maxsplit=1)[0]
         overlay: Overlay
         if name == "/help":
             overlay = HelpOverlay(lines=output)
         elif name == "/tree":
-            overlay = SessionTreeOverlay(rows=tree_rows_from_lines(output))
+            raw = getattr(result, "data", {}).get("tree_rows")
+            rows: tuple[TreeRow, ...] = ()
+            if isinstance(raw, (tuple, list)):
+                rows = tuple(
+                    TreeRow(
+                        str(item.get("id", "")),
+                        str(item.get("label", "")),
+                        int(item.get("depth", 0)),
+                        str(item.get("parent", "")),
+                    )
+                    for item in raw if isinstance(item, dict)
+                )
+            overlay = SessionTreeOverlay(
+                rows=rows or tree_rows_from_lines(output))
         elif name == "/model":
-            overlay = HelpOverlay(id="model", lines=output)
+            catalog = getattr(self.model_switch, "models", None)
+            models = tuple(catalog()) if callable(catalog) else ()
+            if models:
+                current = f"{getattr(self.loop.llm, 'name', '')}/{getattr(self.loop.llm, 'model', '')}"
+                index = models.index(current) if current in models else 0
+                overlay = ChoiceOverlay(
+                    "model", "Models · Enter 切换 · Esc 取消", models, index)
+            else:
+                overlay = HelpOverlay(id="model", lines=output)
         else:
             return False
         self.overlays.push(overlay)
@@ -334,13 +326,21 @@ class TerminalPresenter:
         )
         self.prompt.set_panels(lines)
         self.prompt.resume_or_show(self.prompt_text)
-
     def _handle_overlay_key(self, key: str) -> bool:
         if not self.overlays.active:
             return False
         if isinstance(self.overlays.top, DiffOverlay):
             return False
+        top = self.overlays.top
         result = self.overlays.handle_key(key)
+        if (
+            result.startswith("select:")
+            and isinstance(top, ChoiceOverlay) and top.id == "model"
+            and self.model_switch is not None
+        ):
+            choice = top.options[int(result.split(":", 1)[1])]
+            self._emit(f"  [model] {self.model_switch(choice)}\n")
+            self.overlays.remove("model")
         if result in {"approve", "reject", "always"}:
             self.overlays.remove("approval")
             if self.runner is not None:

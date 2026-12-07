@@ -105,6 +105,15 @@ def make_switcher(tmp_path, monkeypatch=None, retries=0):
     return build_model_switcher(args, {}, loop, usage), loop, usage
 
 
+def test_model_switch_exposes_configured_catalog(tmp_path):
+    switch, loop, _ = make_switcher(tmp_path)
+    models = switch.models()
+    assert f"{loop.llm.name}/{loop.llm.model}" in models
+    assert "openai/gpt-4o-mini" in models
+    assert "anthropic/claude-sonnet-4-5" in models
+    assert sum(item.startswith("mock/") for item in models) <= 1
+
+
 def test_model_switch_current_info(tmp_path):
     switch, loop, _ = make_switcher(tmp_path)
     msg = switch(None)

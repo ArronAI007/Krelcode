@@ -177,8 +177,8 @@ class ConversationHost:
             tui_mouse=tui_mouse,
             ui_mode=ui_mode,
         )
-        channel = build_repl_channel_bootstrap(
-            self.runtime,
+        self.presenter.model_switch = model_switch
+        channel = build_repl_channel_bootstrap(            self.runtime,
             self.loop,
             session_path=(
                 Path(session_path) if session_path is not None else None),

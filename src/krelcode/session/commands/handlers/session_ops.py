@@ -30,7 +30,12 @@ from ...entry_tree import (
 )
 from ...restore import restore_session
 from ...rewind import RewindError
-from ...session_tree import build_session_tree, flatten_tree, render_tree
+from ...session_tree import (
+    SessionNode,
+    build_session_tree,
+    flatten_tree,
+    render_tree,
+)
 from ..builtin import render_help
 from ..context import CommandContext
 from ..types import CommandResult
@@ -92,6 +97,25 @@ async def handle_sessions(ctx: CommandContext) -> CommandResult:
     return _ok(format_sessions(list_sessions(ctx.sessions_dir)))
 
 
+def _tree_rows(roots: list[SessionNode]) -> tuple[dict[str, object], ...]:
+    rows: list[dict[str, object]] = []
+
+    def visit(node: SessionNode, depth: int, parent: str) -> None:
+        session_id = node.session_id
+        rows.append({
+            "id": session_id,
+            "label": node.info.title or node.info.preview or "(未命名)",
+            "depth": depth,
+            "parent": parent,
+        })
+        for child in node.children:
+            visit(child, depth + 1, session_id)
+
+    for root in roots:
+        visit(root, 0, "")
+    return tuple(rows)
+
+
 async def handle_tree(ctx: CommandContext) -> CommandResult:
     if ctx.sessions_dir is None:
         return _ok("  （会话目录未知）")
@@ -104,7 +128,11 @@ async def handle_tree(ctx: CommandContext) -> CommandResult:
     if arguments == "entries" or arguments.startswith("entries "):
         return await _handle_entry_tree(ctx, arguments[len("entries"):].strip())
     if not arguments:
-        return _ok(*render_tree(roots, current_id=current_id))
+        return CommandResult(
+            handled=True,
+            output=tuple(render_tree(roots, current_id=current_id)),
+            data={"tree_rows": _tree_rows(roots)},
+        )
     try:
         selected = int(arguments)
     except ValueError:

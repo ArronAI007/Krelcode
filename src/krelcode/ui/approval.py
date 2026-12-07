@@ -40,6 +40,18 @@ class ApprovalRequest:
     future: asyncio.Future[str]
     request_id: str = ""
     action_request: Optional[ActionApprovalRequest] = None
+    priority: int = 1
+
+
+def _approval_priority(action_request: Optional[ActionApprovalRequest]) -> int:
+    if action_request is None:
+        return 1
+    risk = (
+        action_request.risk
+        or action_request.preview.risk
+        or "low"
+    ).lower()
+    return {"critical": 4, "high": 3, "medium": 2, "low": 1}.get(risk, 1)
 
 
 class ApprovalBroker:
@@ -50,12 +62,14 @@ class ApprovalBroker:
     """
 
     def __init__(self) -> None:
-        self._requests: asyncio.Queue[Optional[ApprovalRequest]] = asyncio.Queue()
+        self._requests: asyncio.PriorityQueue[
+            tuple[int, int, Optional[ApprovalRequest]]] = asyncio.PriorityQueue()
         self._by_id: Dict[str, ApprovalRequest] = {}
         self._early: Dict[str, str] = {}
         self._expected: Set[str] = set()
         self._cancelled: Set[str] = set()
         self._counter = count(1)
+        self._sequence = count(1)
         self._pending: Optional[ApprovalRequest] = None
         self._closed = False
 
@@ -102,19 +116,22 @@ class ApprovalBroker:
         self.expect(request_id)
         future: asyncio.Future[str] = (
             asyncio.get_running_loop().create_future())
+        priority = _approval_priority(action_request)
         approval = ApprovalRequest(
             tool_call,
             reason,
             future,
             request_id,
             action_request=action_request,
+            priority=priority,
         )
         self._by_id[request_id] = approval
         early = self._early.pop(request_id, None)
         if early is not None:
             future.set_result(early)
         else:
-            await self._requests.put(approval)
+            await self._requests.put(
+                (-priority, next(self._sequence), approval))
         try:
             return await future
         finally:
@@ -134,7 +151,7 @@ class ApprovalBroker:
 
     async def next_request(self) -> Optional[ApprovalRequest]:
         """等待下一个审批项；broker 关闭时返回 None。"""
-        request = await self._requests.get()
+        _priority, _sequence, request = await self._requests.get()
         if request is None:
             return None
         if self._closed:
@@ -213,7 +230,8 @@ class ApprovalBroker:
                 request.future.set_result(NO)
         while True:
             try:
-                queued_request = self._requests.get_nowait()
+                _priority, _sequence, queued_request = (
+                    self._requests.get_nowait())
             except asyncio.QueueEmpty:
                 break
             if queued_request is not None and not queued_request.future.done():
@@ -225,7 +243,7 @@ class ApprovalBroker:
             return
         self._closed = True
         self.cancel_all()
-        self._requests.put_nowait(None)
+        self._requests.put_nowait((-10**9, next(self._sequence), None))
 
 
 def make_console_approver() -> Callable[[ToolCall, str], Awaitable[str]]:

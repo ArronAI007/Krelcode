@@ -43,7 +43,7 @@ from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.policy import EnterprisePolicy
 from krelcode.llm.base import LLMProvider
-from krelcode.llm.registry import create_provider, resolve_settings
+from krelcode.llm.registry import PROVIDERS, create_provider, resolve_settings
 from krelcode.llm.retry import RetryingProvider, RetryPolicy
 from krelcode.governance.change_pipeline import DefaultAdmissionGate
 from krelcode.governance.control_plane.helpers import governance_for_change
@@ -88,6 +88,24 @@ def _apply_context_model_overrides(
         manager.keep_recent_tokens = max(0, override.recent_window_tokens)
     if override.max_tokens:
         manager.max_tokens = max(1, override.max_tokens)
+
+
+class ModelSwitcher:
+    """Callable /model switch plus a small configured model catalog."""
+
+    def __init__(
+        self,
+        switch: Callable[[Optional[str]], str],
+        catalog: Callable[[], Tuple[str, ...]],
+    ) -> None:
+        self._switch = switch
+        self._catalog = catalog
+
+    def __call__(self, spec: Optional[str] = None) -> str:
+        return self._switch(spec)
+
+    def models(self) -> Tuple[str, ...]:
+        return self._catalog()
 
 
 def build_model_switcher(
@@ -337,7 +355,22 @@ def build_model_switcher(
             f"{budget_note}{prompt_note} · admission {admission.release_id}"
         )
 
-    return switch
+    def catalog() -> Tuple[str, ...]:
+        specs = {
+            f"{current_base()}/{getattr(loop.llm, 'model', '?')}",
+        }
+        sections = config.get("providers") or {}
+        for provider_name, factory in PROVIDERS.items():
+            if provider_name == "mock":
+                continue
+            section = sections.get(provider_name) or {}
+            model = section.get("model") if isinstance(section, dict) else None
+            model = model or getattr(factory, "DEFAULT_MODEL", None)
+            if model:
+                specs.add(f"{provider_name}/{model}")
+        return tuple(sorted(specs))
+
+    return ModelSwitcher(switch, catalog)
 
 
 def load_prompt_calibrations(
@@ -358,6 +391,7 @@ def load_prompt_calibrations(
 
 
 __all__ = [
+    "ModelSwitcher",
     "SubagentManagerPort",
     "build_model_switcher",
     "load_prompt_calibrations",

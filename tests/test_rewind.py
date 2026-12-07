@@ -414,6 +414,10 @@ def test_tree_lists_current_session_and_forks(tmp_path):
 
     assert "[1]" in text and "[2]" in text
     assert "*" in text
+    rows = result.data["tree_rows"]
+    assert isinstance(rows, tuple) and len(rows) >= 2
+    assert rows[0]["id"]
+    assert rows[1]["parent"] == rows[0]["id"]
 
 
 def test_tree_switch_resumes_branch_and_records_summary(tmp_path):

@@ -51,6 +51,7 @@ class CommandResult:
     command_trust: str = ""
     reminder_ids: tuple[str, ...] = ()
     template_hash: str = ""
+    data: Mapping[str, object] = field(default_factory=dict)
 
     @classmethod
     def unhandled(cls) -> "CommandResult":
