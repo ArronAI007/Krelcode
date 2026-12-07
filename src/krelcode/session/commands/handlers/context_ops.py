@@ -13,6 +13,7 @@ from ....agent.prompt.fragments import (
     skills_fragment,
 )
 from ....agent.prompt.prompt_authoring import PROMPT_AUTHORING_FRAGMENT_ID
+from ....core.context_usage import ContextUsageSnapshot
 from ....core.tokens import estimate_history_tokens
 from ....mcp.security import render_mcp_prompt_evidence
 from ....safety.runtime import parse_permission_mode
@@ -42,6 +43,7 @@ async def handle_context(ctx: CommandContext) -> CommandResult:
     except ValueError as exc:
         return _ok(f"  [context] 参数解析失败: {exc}")
     operation = parts[0].lower() if parts else "stats"
+    detail = operation == "detail"
     state = ctx.loop.runtime_state
     services = ctx.loop.services
     registry = services.prompt.registry
@@ -295,9 +297,9 @@ async def handle_context(ctx: CommandContext) -> CommandResult:
     if operation == "conflicts" and len(parts) == 1:
         return _ok(*ContextInspectionService(ctx.loop).conflict_lines())
 
-    if operation != "stats" or parts:
+    if operation not in {"stats", "detail"} or len(parts) > 1:
         return _ok(
-            "  用法: /context | /context fragments [source] | "
+            "  用法: /context | /context detail | /context fragments [source] | "
             "/context attachments | "
             "/context sources | /context rules | /context conflicts | "
             "/context plan | /context why <id> | /context ledger | "
@@ -306,6 +308,9 @@ async def handle_context(ctx: CommandContext) -> CommandResult:
             "/context reset | /context cache | /context refresh")
 
     context_snapshot = state.context.last_context_snapshot
+    if context_snapshot is not None and not detail:
+        return _ok(*_context_summary_lines(
+            ctx, state, context_snapshot))
     if context_snapshot is not None:
         budget = (
             f"{context_snapshot.budget_tokens} tokens"
@@ -456,6 +461,66 @@ async def handle_context(ctx: CommandContext) -> CommandResult:
     if registry is not None:
         lines.extend(f"  {line}" for line in registry.snapshot().summary_lines())
     return _ok(*lines)
+
+
+def _context_summary_lines(
+    ctx: CommandContext,
+    state: object,
+    snapshot: ContextUsageSnapshot,
+) -> list[str]:
+    """Small default view; detailed token/cache diagnostics live in detail."""
+    context = ctx.loop.runtime_state.context
+    budget = (
+        f"{snapshot.budget_tokens} tokens"
+        if getattr(snapshot, "budget_tokens", 0) else "未启用"
+    )
+    ratio = (
+        f"{snapshot.usage_ratio:.1%}"
+        if getattr(snapshot, "usage_ratio", None) is not None else "未知"
+    )
+    top_sources = sorted(
+        getattr(snapshot, "source_tokens", {}).items(),
+        key=lambda item: (-item[1], item[0]),
+    )[:3]
+    source_text = " · ".join(
+        f"{name} {tokens}" for name, tokens in top_sources) or "空"
+    lines = [
+        f"  [context] {snapshot.turn_id or '(unknown turn)'}"
+        f" · Step {snapshot.step}"
+        f" · {snapshot.estimated_input_tokens}/{budget} tokens"
+        f" ({ratio})",
+        f"  模型窗口 {snapshot.model_context_window or '未知'}"
+        f" · provider {snapshot.provider or 'unknown'}"
+        f" · cache {snapshot.cache_mode}"
+        f" · stable {snapshot.stable_tokens}"
+        f" · volatile {snapshot.volatile_tokens}",
+        f"  工具 {snapshot.tool_count} · fragment {snapshot.fragment_count}"
+        f" · source {snapshot.source_count} · top {source_text}",
+    ]
+    working_store = ctx.loop.services.context.working_context
+    if working_store is not None:
+        working = working_store.snapshot()
+        lines.append(
+            f"  Working Context {working.count} 条"
+            f" · {working.token_count} tokens")
+    micro = getattr(context, "last_microcompact_report", None)
+    if micro is not None:
+        lines.append(
+            f"  Microcompact {micro.compacted_count} 条"
+            f" · saved {micro.saved_tokens} tokens")
+    summary = getattr(ctx.loop.context_manager, "last_summary", None)
+    if summary is not None:
+        lines.append(
+            f"  Compact v{summary.version} · generation {summary.generation}"
+            f" · source {summary.source}"
+            f" · {len(summary.files)} files · {len(summary.tests)} tests")
+    checkpoint = getattr(context, "last_compact_checkpoint", None)
+    if checkpoint is not None:
+        lines.append(
+            f"  Checkpoint {checkpoint.id}"
+            f" · {checkpoint.before_tokens} → {checkpoint.after_tokens}")
+    lines.append("  详细: /context detail")
+    return lines
 
 
 async def handle_compact(ctx: CommandContext) -> CommandResult:

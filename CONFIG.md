@@ -183,7 +183,8 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/tools` | 当前动态工具池：core/discoverable/deferred、ToolSearch 已加载状态、来源与排除原因 |
 | `/model [provider/]model` | 查看/热切换模型（预算联动，失败不破坏现状） |
 | `/cost` | token 用量（本轮+累计）与估算成本 $ |
-| `/context` | 最近真实请求的 token 分项、预算、stable/volatile、memory 命中、dropped 来源、cache hash 变化、compact 水位与 checkpoint |
+| `/context` | 最近真实请求的摘要：输入/预算、模型窗口、stable/volatile、工具/source 数量、Working Context 与 compact 状态 |
+| `/context detail` | 完整 token/cache/breakpoint/ledger 诊断；默认摘要之外才需要 |
 | `/context plan` | 查看最近请求的逐 Fragment source/scope/token、stable/volatile 分布、cache boundary、stable/dynamic/full hash、工具目录 hash、裁剪原因、Memory 命中与上一请求 diff |
 | `/context conflicts` | 查看最近 Prompt 的跨层指令冲突、严重度/状态、双方 Fragment、winner、权威裁决、置信度与内容无关 hash |
 | `/context why <id>` | 解释 Fragment/source/Memory entry/layer/token-source/omitted item 的归因、位置、哈希、cache/compact 属性与裁剪原因；不输出正文 |

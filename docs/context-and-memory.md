@@ -180,6 +180,7 @@ auto_threshold = 0.80
 
 ```text
 /context
+/context detail
 /context plan
 /context why <fragment-id|source|memory-id|layer-id|token-source|omitted-id>
 /context sources
@@ -189,9 +190,13 @@ auto_threshold = 0.80
 /context refresh
 ```
 
-### `/context`
+### `/context` 与 `/context detail`
 
-展示最近一次真实 provider 请求：
+默认 `/context` 只显示最近一次真实 provider 请求的摘要：输入/预算、模型窗口、
+cache stable/volatile、工具/source 数量、Working Context 和 compact 状态。
+完整 token/cache/breakpoint/ledger 诊断使用 `/context detail`。
+
+`detail` 展示：
 
 - 输入 token、预算、使用率、模型窗口与输出预留；
 - `system/workspace/memory/history/runtime/tools/overhead` 分项；

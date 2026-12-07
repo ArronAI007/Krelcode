@@ -285,7 +285,7 @@ def test_context_command_reports_last_real_request_snapshot(tmp_path):
     )
     ctx = CommandContext(
         request=CommandRequest(
-            name="context", arguments="", raw_text="/context"),
+            name="context", arguments="detail", raw_text="/context detail"),
         loop=loop,
         command_registry=builtin_command_registry(),
         workspace_root=tmp_path,
@@ -302,6 +302,20 @@ def test_context_command_reports_last_real_request_snapshot(tmp_path):
     assert "dynamic hash: dynamic-hash" in output
     assert "cache_control boundary: 123 chars" in output
     assert "工具 4 个 · fragment 6 个 · source 3 个" in output
+
+    summary_ctx = CommandContext(
+        request=CommandRequest(
+            name="context", arguments="", raw_text="/context"),
+        loop=loop,
+        command_registry=builtin_command_registry(),
+        workspace_root=tmp_path,
+    )
+    summary_output = "\n".join(
+        asyncio.run(handle_context(summary_ctx)).output)
+    assert "456/1000 tokens" in summary_output
+    assert "stable 50" in summary_output
+    assert "详细: /context detail" in summary_output
+    assert "cache_control boundary" not in summary_output
 
 
 def test_tui_context_panel_prefers_request_snapshot():
