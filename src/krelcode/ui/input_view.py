@@ -4,11 +4,32 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Sequence
+from unicodedata import east_asian_width
 
 from .render import DIM, RESET
 
 MAX_INPUT_ROWS = 8
-MAX_INPUT_MARKERS = 2
+MIN_INPUT_ROWS = 3
+
+
+def _display_width(text: str) -> int:
+    return sum(2 if east_asian_width(ch) in "WF" else 1 for ch in text)
+
+
+def _scroll_rule(direction: str, hidden: int, columns: int) -> str:
+    """把隐藏行数画进边框，避免再吃掉一行输入空间。"""
+    width = max(1, columns - 1)
+    if hidden <= 0:
+        return "─" * width
+    label = f" {direction} {hidden} 行 "
+    label_width = _display_width(label)
+    if label_width + 2 <= width:
+        left = (width - label_width) // 2
+        return "─" * left + label + "─" * (width - left - label_width)
+    indicator = f"─── {direction} {hidden} 行 "
+    if _display_width(indicator) <= width:
+        return indicator + "─" * (width - _display_width(indicator))
+    return indicator[:width]
 
 
 @dataclass(frozen=True)
@@ -45,14 +66,10 @@ def build_input_window(
     hidden_top = start
     hidden_bottom = total - end
     lines: list[str] = []
-    if hidden_top:
-        lines.append(f"  … ↑ {hidden_top} 行")
     for index in range(start, end):
         prefix = "" if index == 0 else "  "
         lines.append(prefix + source[index])
-    if hidden_bottom:
-        lines.append(f"  … ↓ {hidden_bottom} 行")
-    cursor_offset = (1 if hidden_top else 0) + (cursor - start)
+    cursor_offset = cursor - start
     return InputWindow(
         lines=tuple(lines),
         start=start,
@@ -78,20 +95,32 @@ def build_bottom_lines(
     if not visible:
         return [], empty
     max_bottom = min(14, max(6, rows // 2))
-    max_input_rows = max(1, min(MAX_INPUT_ROWS, max_bottom - 4))
+    # 与 pi 一致：输入区最多占终端高度约 30%，并给上下边框/状态行留位置。
+    row_budget = max(MIN_INPUT_ROWS, rows * 3 // 10)
+    reserved = 2 + (1 if status else 0)
+    max_input_rows = max(
+        1, min(MAX_INPUT_ROWS, row_budget, max_bottom - reserved))
     window = build_input_window(
         text, cursor_row, max_rows=max_input_rows)
-    rule = "─" * max(1, columns - 1)
+    top_rule = _scroll_rule("↑", window.hidden_top, columns)
+    bottom_rule = _scroll_rule("↓", window.hidden_bottom, columns)
     if color:
-        rule = f"{DIM}{rule}{RESET}"
-    result = [*panels, rule, *window.lines, rule]
+        top_rule = f"{DIM}{top_rule}{RESET}"
+        bottom_rule = f"{DIM}{bottom_rule}{RESET}"
+    result = [*panels, top_rule, *window.lines, bottom_rule]
     if status:
         rendered = f"  {status}"
         if color:
             rendered = f"{DIM}{rendered}{RESET}"
         result.append(rendered)
     result.extend(suggestions[:max(0, max_bottom - len(result))])
-    return result[-max_bottom:], window
+    if len(result) > max_bottom:
+        # 先丢弃底部 dock 上方最早的 panel，保住输入框上下边框。
+        drop = min(len(result) - max_bottom, len(panels))
+        result = result[drop:]
+        if len(result) > max_bottom:
+            result = result[-max_bottom:]
+    return result, window
 
 
 __all__ = [

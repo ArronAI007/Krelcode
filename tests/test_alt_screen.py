@@ -7,7 +7,7 @@ import io
 import sys
 
 from krelcode.ui.alt_screen import AltScreenPrompt, AltScreenSurface
-from krelcode.ui.input_view import build_input_window
+from krelcode.ui.input_view import build_bottom_lines, build_input_window
 from krelcode.core.events import (
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -242,8 +242,27 @@ def test_multiline_input_collapses_around_cursor():
     text = "\n".join(f"line{i}" for i in range(20))
     window = build_input_window(text, 15, max_rows=8)
     assert window.hidden_top > 0
-    assert any("↑" in line for line in window.lines)
-    assert any("↓" in line for line in window.lines)
+    assert window.hidden_bottom > 0
     assert window.cursor_offset < len(window.lines)
     assert "line15" in "\n".join(window.lines)
     assert "line0" not in "\n".join(window.lines)
+
+
+def test_multiline_input_hides_counts_in_borders():
+    text = "\n".join(f"line{i}" for i in range(20))
+    bottom, window = build_bottom_lines(
+        text=text,
+        cursor_row=15,
+        panels=(),
+        status="status",
+        suggestions=(),
+        columns=80,
+        rows=24,
+        color=False,
+        visible=True,
+    )
+    joined = "\n".join(bottom)
+    assert "↑" in joined and "↓" in joined
+    assert "…" not in joined
+    assert len(window.lines) <= 7
+    assert len(bottom) <= 11
