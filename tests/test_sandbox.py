@@ -813,3 +813,15 @@ def test_bubblewrap_binds_symlinked_system_roots_literally(tmp_path, monkeypatch
     argv = sandbox._bubblewrap_argv(["sh", "-c", "true"], tmp_path, ())
 
     assert f"--ro-bind {bin_link} {bin_link}" in " ".join(argv)
+
+
+def test_build_execution_sandbox_secure_defaults(tmp_path):
+    from krelcode.bootstrap.composition import build_parser, build_execution_sandbox
+
+    args = build_parser().parse_args([
+        "--mock", "--workspace", str(tmp_path), "--sandbox-backend", "static",
+    ])
+    sandbox = build_execution_sandbox(args, {}, tmp_path)
+    assert sandbox is not None
+    assert sandbox.allow_user_install is False
+    assert sandbox.install_network is False

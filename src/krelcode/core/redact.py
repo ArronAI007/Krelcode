@@ -22,6 +22,7 @@ _COOKIE_HEADER_RE = re.compile(
 )
 _KEY_VALUE_SECRET_RE = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|"
+    r"token|"
     r"client[_-]?secret|secret|password|passwd|cookie|set-cookie|authorization|"
     r"proxy-authorization|private[_-]?key)"
     r"(\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?([^\s,;]+)"

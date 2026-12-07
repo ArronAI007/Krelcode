@@ -91,7 +91,7 @@ def test_repl_allow_commands(tmp_path, capsys):
 def test_repl_allow_without_sandbox(tmp_path, capsys):
     loop = make_loop(tmp_path)                          # AllowAllPolicy
     drive(loop, ["/allow", "/exit"])
-    assert "无审批白名单" in capsys.readouterr().out
+    assert "当前策略不提供可编辑的 allow 规则" in capsys.readouterr().out
 
 
 # -- /model 热切换 -----------------------------------------------------------------------------------

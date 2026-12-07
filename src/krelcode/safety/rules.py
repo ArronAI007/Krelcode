@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 import shlex
 from dataclasses import dataclass
@@ -384,6 +385,8 @@ class AllowRules:
     def _save(self) -> None:
         if self.path is None:
             return
+        temporary = self.path.with_name(
+            f".{self.path.name}.{os.getpid()}.tmp")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             payload: dict[str, object] = {
@@ -401,10 +404,26 @@ class AllowRules:
                     }
                     for rule in self.workspace_rules
                 ]
-            self.path.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
+            fd = os.open(
+                temporary,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(
+                    os, "O_NOFOLLOW", 0),
+                0o600,
             )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(
+                        json.dumps(
+                            payload, ensure_ascii=False, indent=2) + "\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, self.path)
+                os.chmod(self.path, 0o600)
+            finally:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
         except OSError:
             pass  # 持久化失败不阻断审批（仅本次会话有效）
 

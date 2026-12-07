@@ -54,11 +54,11 @@ def test_read_only_pool_keeps_inspection_and_excludes_feature_mutations():
     )
     names = set(pool.names())
 
-    assert {
+    assert {"notebook_inspect", "migration_inspect"} <= names
+    assert not {
         "browser_open", "browser_close",
-        "notebook_inspect", "migration_inspect",
-    } <= names
-    assert not {"notebook_edit", "migration_create"} & names
+        "notebook_edit", "migration_create",
+    } & names
 
 
 def test_disabled_or_missing_feature_surfaces_fail_closed():

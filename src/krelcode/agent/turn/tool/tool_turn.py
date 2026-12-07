@@ -4,9 +4,7 @@
 stream scheduling, schema validation, approval, hooks, output redaction,
 large-output persistence, result events and history/working-context writes.
 """
-
 from __future__ import annotations
-
 import time
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, cast
@@ -94,12 +92,11 @@ from krelcode.agent.turn.tool.approval_runtime import (
     action_final_status,
     apply_action_approval,
     emit_authorized_action,
+    reject_untrusted_definition,
     reserve_approval_consumption,
     settle_approval_consumption,
 )
 from .tool_result_application import ToolResultApplicationMixin
-
-
 class ToolBatchExecutor(ToolResultApplicationMixin):
     """Execute and persist model-requested tools without owning the turn loop."""
 
@@ -656,6 +653,13 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
                         "tool_call_id": tool_call.id,
                     },
                 )
+        definition_error = await reject_untrusted_definition(
+            host, definition_decision, governance_decision,
+            tool_call, descriptor, runtime,
+        )
+        if definition_error is not None:
+            return definition_error
+
         if (
             not high_risk_action
             and governance_decision.security_decision.decision

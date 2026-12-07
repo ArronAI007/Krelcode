@@ -448,13 +448,13 @@ def test_grant_consumption_is_atomic_and_single_use(
         action_id="action-1",
         idempotency_key="idem-1",
     )
-    duplicate = store.reserve(
-        grant_id="grant-1",
-        case_id="case-1",
-        action_id="action-1",
-        idempotency_key="idem-1",
-    )
-    assert duplicate == first
+    with pytest.raises(ApprovalConsumptionConflict):
+        store.reserve(
+            grant_id="grant-1",
+            case_id="case-1",
+            action_id="action-1",
+            idempotency_key="idem-1",
+        )
     with pytest.raises(ApprovalConsumptionConflict):
         store.reserve(
             grant_id="grant-1",

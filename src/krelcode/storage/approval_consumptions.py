@@ -55,6 +55,9 @@ class LocalApprovalGrantConsumptionStore:
                         self._records[existing.grant_id] = rebound
                         self._save()
                         return rebound
+                    if status is ApprovalGrantConsumptionStatus.RESERVED:
+                        raise ApprovalConsumptionConflict(
+                            "approval grant 已被另一个执行占用")
                     if status in {
                         ApprovalGrantConsumptionStatus.CONSUMED,
                         ApprovalGrantConsumptionStatus.UNKNOWN_HOLD,

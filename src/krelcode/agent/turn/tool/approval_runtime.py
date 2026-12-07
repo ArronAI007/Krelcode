@@ -13,7 +13,16 @@ from ....contracts.approval_consumption import (
     ApprovalGrantConsumptionStatus,
 )
 from ....contracts.governance import GovernanceDecision, SecurityDecision, SecurityDecisionValue
-from ....contracts.tool import ToolContext, ToolDescriptor, ToolExecutionRuntime
+from ....contracts.tool import (
+    ToolContext,
+    ToolDescriptor,
+    ToolExecutionRuntime,
+    ToolSource,
+)
+from ....contracts.tool_definition_trust import (
+    ToolDefinitionTrustDecision,
+    ToolDefinitionTrustStatus,
+)
 from ....contracts.tool_execution import ActionRequest, ToolExecutionResult
 from ....contracts.tool_execution import ActionResultStatus, ActionStatus
 from ....core.messages import ToolCall
@@ -23,6 +32,52 @@ from ....safety.approval_context import validate_approval_grant
 from .tool_governance import _emit_security_decision, _security_decision
 from .action_plane import emit_action_state
 from ..assemble.runtime_ports import ToolTurnHostPort
+
+
+async def reject_untrusted_definition(
+    host: ToolTurnHostPort,
+    definition_decision: Optional[ToolDefinitionTrustDecision],
+    governance_decision: GovernanceDecision,
+    tool_call: ToolCall,
+    descriptor: ToolDescriptor,
+    runtime: ToolExecutionRuntime,
+) -> Optional[ToolExecutionResult]:
+    if (
+        definition_decision is None
+        or not definition_decision.requires_reauthorization
+        or descriptor.source not in {
+            ToolSource.PLUGIN,
+            ToolSource.MCP,
+            ToolSource.SUBAGENT,
+        }
+    ):
+        return None
+    status = ToolDefinitionTrustStatus(definition_decision.status)
+    reason = (
+        "工具定义未通过信任校验（"
+        f"{status.value}）："
+        f"{definition_decision.reason}；请先审批该工具定义"
+    )
+    security_decision = _security_decision(
+        governance_decision,
+        tool_call,
+        decision=SecurityDecisionValue.DENY,
+        policy_id="tool-definition-trust",
+        reason=reason,
+    )
+    await _emit_security_decision(host, tool_call, security_decision)
+    return ToolExecutionResult(
+        content=f"操作被安全策略拒绝: {reason}",
+        is_error=True,
+        runtime=runtime,
+        diagnostics={
+            "source": descriptor.source.value,
+            "runtime": runtime.value,
+            "error_kind": "tool_definition_untrusted",
+            "tool_definition_status": status.value,
+            "security_decision": security_decision.decision_hash,
+        },
+    )
 
 
 async def apply_action_approval(
@@ -305,6 +360,7 @@ __all__ = [
     "apply_action_approval",
     "emit_authorized_action",
     "approval_consumption_store_for",
+    "reject_untrusted_definition",
     "reserve_approval_consumption",
     "settle_approval_consumption",
 ]

@@ -102,7 +102,7 @@ krelcode [子命令] [选项]
 | `--permission-mode default\|read-only\|auto-approve\|plan` | 配置/`default` | 工具权限模式；`read-only`/`plan` 只暴露只读工具 |
 | `--sandbox-backend auto\|static\|seatbelt\|bubblewrap` | auto | 运行时隔离后端；显式后端不可用则启动失败 |
 | `--sandbox-network` | — | 允许 Sandbox 子进程访问网络（默认关闭） |
-| `--no-sandbox` | — | 同时关闭审批策略与运行时 Sandbox（AllowAll，自担风险） |
+| `--no-sandbox` | — | 关闭运行时 Sandbox；权限模式、审批规则与 managed policy 仍生效 |
 | `--ui fullscreen\|native` | fullscreen | 终端 UI 后端；fullscreen 使用 Alt Screen 和应用内滚动/选择/复制 |
 | `--daemon` | — | 启用持久化 daemon；后台 Job/子代理在 REPL 退出后继续运行 |
 | `--no-daemon` | — | 禁用 daemon，使用兼容的进程内 Job/SubagentManager |
@@ -478,8 +478,8 @@ reuse_require_cleanup_evidence_for_medium = true
 [sandbox]
 backend = "auto"                     # auto/static/seatbelt/bubblewrap/container
 network = false                      # 默认禁止子进程联网；CLI --sandbox-network 可开启
-user_install = true                  # 允许用户级全局安装（~/.local/bin 等）
-install_network = true               # 仅安装类命令可绕过 network=false
+user_install = false                 # 允许用户级全局安装（~/.local/bin 等）
+install_network = false              # 仅安装类命令可绕过 network=false
 user_install_paths = [".hermes"]     # 可选的额外用户安装目录，必须位于 HOME 下
 # allowed_domains = ["docs.example.com"]  # network=true 时的显式域名 allowlist
 # container_image = "python:3.12-slim"
@@ -1497,6 +1497,7 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 | 操作 | 处置 |
 |------|------|
 | 只读工具（get_time/read_file/grep/glob/find_refs/repo_map/check_syntax/memory_search/ask_user/update_plan，以及 list/load/read Skill） | 放行；显式 `deny/ask` 路径或工具规则优先；`ask_user` 无交互前台时工具结果 fail-closed |
+| read-only/plan 的网络工具（web_fetch/web_search/browser_*） | **拒绝**；只读模式只允许本地只读工具，需要网络请切回 default |
 | write_file/edit_file（普通路径） | REPL 默认 ASK 并显示 unified diff；显式 allow、headless、`--auto-approve` 或 `[ui].diff_review=false` 时按策略放行（受保护路径仍 ASK） |
 | write/edit 受保护路径：`.git/`、`.krelcode/`、`krelcode.toml`、`.env*`、`*.pem/*.key/*.p12/*.pfx`、`id_rsa*`、`secrets.*`、`credentials*`、`.npmrc/.netrc/.pgpass/.htpasswd` | ASK（非交互拒绝） |
 | run_command 只读命令（ls/cat/grep/git status·log·diff…） | 放行 |

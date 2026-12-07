@@ -16,6 +16,7 @@ from itertools import count
 from typing import Awaitable, Callable, Dict, Optional, Set
 
 from ..core.messages import ToolCall
+from ..core.redact import redact_obvious_secrets
 from ..contracts.approvals import ActionApprovalRequest
 
 YES, NO, ALWAYS = "yes", "no", "always"
@@ -274,8 +275,11 @@ def make_console_approver() -> Callable[[ToolCall, str], Awaitable[str]]:
 
     async def approve(tool_call: ToolCall, reason: str) -> str:
         command = tool_call.arguments.get("command")
-        print(f"  [审批] {tool_call.name}: {command if command is not None else tool_call.arguments}")
-        print(f"  原因: {reason}")
+        detail = command if command is not None else tool_call.arguments
+        print(
+            f"  [审批] {tool_call.name}: "
+            f"{redact_obvious_secrets(str(detail))}")
+        print(f"  原因: {redact_obvious_secrets(reason)}")
         try:
             raw = await asyncio.to_thread(input, "  允许执行? [y]是 / [n]否 / [a]始终允许此命令: ")
         except (EOFError, KeyboardInterrupt):

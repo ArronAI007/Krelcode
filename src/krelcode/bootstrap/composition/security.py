@@ -17,7 +17,6 @@ from krelcode.enterprise.policy import (
     load_enterprise_policy,
 )
 from krelcode.safety.policy import (
-    AllowAllPolicy,
     ApprovalPolicy,
     Approver,
     EnterpriseGuardPolicy,
@@ -72,12 +71,9 @@ def build_policy(
     else:
         managed = enterprise_policy
     managed.validate_cli(args)
-    base: ApprovalPolicy
-    if args.no_sandbox:
-        base = AllowAllPolicy()
-        if managed.enabled:
-            return cast(ApprovalPolicy, EnterpriseGuardPolicy(base, managed))
-        return base
+    # --no-sandbox only disables execution isolation.  Permission modes,
+    # approval rules and enterprise restrictions must remain authoritative;
+    # otherwise a shell launched with --no-sandbox silently becomes AllowAll.
     ui_section = (config or {}).get("ui") or {}
     configured_review = (
         bool(ui_section.get("diff_review", True))
@@ -206,8 +202,8 @@ def build_execution_sandbox(
         workspace_root,
         backend=str(backend),
         network=network,
-        allow_user_install=bool(section.get("user_install", True)),
-        install_network=bool(section.get("install_network", True)),
+        allow_user_install=bool(section.get("user_install", False)),
+        install_network=bool(section.get("install_network", False)),
         user_install_roots=tuple(Path(path).expanduser() for path in raw_install_paths),
         resource_limits=SandboxResourceLimits(
             cpu_seconds=_optional_positive_int(

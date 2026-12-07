@@ -35,8 +35,12 @@ from ..contracts.governance import SecurityDecisionValue
 from ..contracts.loop import WaitCondition, WaitKind
 from ..contracts.tool import ToolContext
 from .commands import RISK_ALLOW, RISK_DENY, classify_command
-from .contract import local_read_only_tool, restricts_to_local_read_only
-from .rules import AllowRules, RuleDecision, RuleMatch
+from .contract import (
+    NETWORK_TOOLS,
+    local_read_only_tool,
+    restricts_to_local_read_only,
+)
+from .rules import AllowRules, RuleDecision, RuleKind, RuleMatch
 from .approval_context import (
     build_action_approval_request,
     file_target_versions,
@@ -180,10 +184,13 @@ class ToolPermissionPolicy:
             )
 
         restricted = restricts_to_local_read_only(ctx.runtime)
-        if restricted and not (local_read_only or name in READONLY_TOOLS):
+        if restricted and (
+            name in NETWORK_TOOLS
+            or not (local_read_only or name in READONLY_TOOLS)
+        ):
             return deny(
-                "当前 read-only/plan/review 权限模式禁止有副作用的工具: "
-                f"{name}"
+                "当前 read-only/plan/review 权限模式禁止有副作用的工具"
+                f"（含网络）: {name}"
             )
 
         if local_read_only or name in READONLY_TOOLS:
@@ -302,6 +309,23 @@ class ToolPermissionPolicy:
                     matched_rule_ids=matched_rule_ids,
                 )
             if command_match.decision is RuleDecision.ALLOW:
+                # A legacy /allow <program> rule is deliberately broad.  It
+                # must not bypass risk classification for interpreters,
+                # package managers or other non-read-only commands.
+                broad_program_allow = (
+                    command_match.legacy
+                    and command_match.rule.kind is RuleKind.COMMAND_PROGRAM
+                )
+                if broad_program_allow and risk != RISK_ALLOW:
+                    return await self._ask(
+                        tool_call,
+                        f"程序级 allow 规则不能免审批高风险命令；风险：{reason}",
+                        command=command,
+                        ctx=ctx,
+                        ignore_rules=True,
+                        force_approval=True,
+                        matched_rule_ids=matched_rule_ids,
+                    )
                 return Decision(
                     True, command_match.reason,
                     matched_rule_ids=matched_rule_ids)

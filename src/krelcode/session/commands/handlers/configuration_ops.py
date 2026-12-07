@@ -178,7 +178,7 @@ async def handle_model(ctx: CommandContext) -> CommandResult:
 async def handle_allow(ctx: CommandContext) -> CommandResult:
     rules = getattr(ctx.loop.policy, "rules", None)
     if rules is None:
-        return _ok("  （安全策略未启用（--no-sandbox），无审批白名单）")
+        return _ok("  （当前策略不提供可编辑的 allow 规则）")
     parts = ctx.request.arguments.split()
     if not parts:
         programs = rules.as_list()
@@ -216,7 +216,7 @@ async def handle_permissions(ctx: CommandContext) -> CommandResult:
         if manager is not None:
             lines.extend(manager.mode_lines())
         if rules is None:
-            lines.append("  规则仓库: 不可用（--no-sandbox）")
+            lines.append("  规则仓库: 不可用")
         else:
             lines.append(f"  规则文件: {rules.path or '（仅内存）'}")
             rule_lines = [rules.format_rule(rule) for rule in rules.as_rules()]

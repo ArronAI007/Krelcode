@@ -301,3 +301,84 @@ def test_runtime_auto_approve_handles_ask_but_still_respects_deny(tmp_path):
     denied = run(policy.check(
         ToolCall("d", "run_command", {"command": "dd if=/dev/zero of=x"}), ctx))
     assert not denied.allowed
+
+
+def test_program_allow_does_not_bypass_command_risk_for_interpreters(tmp_path):
+    policy = SandboxPolicy(approver=ScriptedApprover("no"))
+    policy.rules.add_program("python")
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        tool_descriptor=ToolDescriptor(read_only=False),
+    )
+    decision = run(policy.check(
+        ToolCall("p", "run_command", {"command": "python script.py"}), ctx))
+    assert decision.allowed is False
+    assert policy.approver.calls
+
+
+def test_plugin_read_only_hint_does_not_pass_local_read_only_mode(tmp_path):
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        runtime=RuntimeSnapshot(permission_mode=PermissionMode.READ_ONLY),
+        tool_descriptor=ToolDescriptor(
+            source=ToolSource.PLUGIN, plugin_name="demo", read_only=True),
+    )
+    decision = run(SandboxPolicy().check(
+        ToolCall("p", "plugin__demo__echo", {}), ctx))
+    assert decision.allowed is False
+    assert "禁止有副作用" in decision.reason
+
+
+def test_read_only_mode_denies_network_tools(tmp_path):
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        runtime=RuntimeSnapshot(permission_mode=PermissionMode.READ_ONLY),
+        tool_descriptor=ToolDescriptor(read_only=True),
+    )
+    decision = run(SandboxPolicy().check(
+        ToolCall("w", "web_fetch", {"url": "https://example.test"}), ctx))
+    assert decision.allowed is False
+    assert "含网络" in decision.reason
+
+
+def test_no_sandbox_still_enforces_read_only_policy(tmp_path):
+    from krelcode.bootstrap.composition import build_parser, build_policy
+    from krelcode.core.events import EventBus
+
+    args = build_parser().parse_args([
+        "--mock", "--workspace", str(tmp_path), "--no-sandbox",
+    ])
+    policy = build_policy(
+        args, tmp_path, EventBus(), approver=ScriptedApprover("yes"))
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        runtime=RuntimeSnapshot(permission_mode=PermissionMode.READ_ONLY),
+        tool_descriptor=ToolDescriptor(read_only=False),
+    )
+    decision = run(policy.check(
+        ToolCall("w", "write_file", {"path": "x.txt", "content": "x"}), ctx))
+    assert decision.allowed is False
+    assert "禁止有副作用" in decision.reason
+
+
+def test_console_approver_redacts_command_secrets(tmp_path, monkeypatch, capsys):
+    from krelcode.ui.approval import make_console_approver
+
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    approver = make_console_approver()
+    answer = run(approver(
+        ToolCall("c", "run_command", {"command": "curl -H 'x: sk-abcdefgh12345678'"}),
+        "token=supersecret",
+    ))
+    output = capsys.readouterr().out
+    assert answer == "no"
+    assert "sk-abcdefgh12345678" not in output
+    assert "supersecret" not in output
+
+
+def test_allow_rules_are_saved_private(tmp_path):
+    path = tmp_path / ".krelcode" / "allow_rules.json"
+    rules = AllowRules(path, workspace_root=tmp_path)
+    assert rules.add_program("pytest")
+    assert path.is_file()
+    assert path.stat().st_mode & 0o777 == 0o600

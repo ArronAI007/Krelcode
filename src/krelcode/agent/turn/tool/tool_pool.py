@@ -24,6 +24,7 @@ from krelcode.contracts.tool import (
 from krelcode.tools.registry import ToolRegistry
 from krelcode.tools.prompt import ToolPromptSpec
 from krelcode.safety.contract import (
+    NETWORK_TOOLS,
     ToolExposureSnapshot,
     local_read_only_tool,
     restricts_to_local_read_only,
@@ -186,8 +187,10 @@ class TurnToolPool:
                 f"MCP 服务器 {descriptor.mcp_server or '?'} 不在线",
             )
         # 远程 readOnlyHint 只用于调度展示，不能作为本地只读权限的凭证。
-        security_read_only = local_read_only_tool(
-            descriptor.source, descriptor.read_only)
+        security_read_only = (
+            local_read_only_tool(descriptor.source, descriptor.read_only)
+            and name not in NETWORK_TOOLS
+        )
         if restricts_to_local_read_only(runtime) and not security_read_only:
             return ToolExclusion(
                 "permission",

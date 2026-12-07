@@ -22,6 +22,11 @@ from ..contracts.safety import SandboxPort
 
 
 CONTRACT_VERSION = "1"
+NETWORK_TOOLS = frozenset({
+    "web_fetch", "web_search",
+    "browser_open", "browser_click", "browser_snapshot",
+    "browser_download", "browser_close",
+})
 
 
 @dataclass(frozen=True)
@@ -403,8 +408,20 @@ def build_mode_permission_contract(
 
 
 def local_read_only_tool(source: object, read_only: bool) -> bool:
-    """Remote read-only hints never satisfy a local read-only permission mode."""
-    return bool(read_only and source is not ToolSource.MCP)
+    """Only built-in/local read-only tools satisfy read-only permission modes.
+
+    MCP is remote by definition, plugin code executes in-process without the
+    tool sandbox, and subagent tools are remote.  Their readOnly hints are
+    display metadata, not local security evidence.
+    """
+    return bool(
+        read_only
+        and source not in {
+            ToolSource.MCP,
+            ToolSource.PLUGIN,
+            ToolSource.SUBAGENT,
+        }
+    )
 
 
 def restricts_to_local_read_only(runtime: RuntimeSnapshot) -> bool:
@@ -569,6 +586,7 @@ __all__ = [
     "SandboxContractSnapshot",
     "ToolExposureSnapshot",
     "build_mode_permission_contract",
+    "NETWORK_TOOLS",
     "local_read_only_tool",
     "narrow_permission_mode",
     "restricts_to_local_read_only",
