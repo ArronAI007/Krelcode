@@ -27,12 +27,21 @@ def schedule_model_discovery(
     if not callable(catalog):
         return
 
-    if task_slot is not None:
-        existing = getattr(task_slot, "model_discovery_task", None)
-        if existing is not None and not existing.done():
-            return
+    existing = (
+        getattr(task_slot, "model_discovery_task", None)
+        if task_slot is not None else None)
 
     async def discover() -> None:
+        # A second /model can open while the first remote refresh is running.
+        # Wait for it, then read the now-cached catalog instead of dropping
+        # the new overlay's refresh entirely.
+        if existing is not None and not existing.done():
+            try:
+                await asyncio.shield(existing)
+            except (asyncio.CancelledError, OSError, TypeError, ValueError):
+                pass
+            if not overlay.active:
+                return
         try:
             models = await asyncio.to_thread(
                 catalog, discover=True, configured_only=configured_only)
@@ -57,8 +66,12 @@ def schedule_model_discovery(
         return
     if task_slot is not None:
         setattr(task_slot, "model_discovery_task", task)
-        task.add_done_callback(
-            lambda _task: setattr(task_slot, "model_discovery_task", None))
+
+        def clear(current: asyncio.Task[None]) -> None:
+            if getattr(task_slot, "model_discovery_task", None) is current:
+                setattr(task_slot, "model_discovery_task", None)
+
+        task.add_done_callback(clear)
 
 
 def build_command_overlay(

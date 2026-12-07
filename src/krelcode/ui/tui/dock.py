@@ -11,7 +11,7 @@ class Status:
     text: str = ""
 
     def render(self, width: int) -> list[str]:
-        return [f"  {self.text}"] if self.text else []
+        return [self.text] if self.text else []
 
     def invalidate(self) -> None:
         return None
@@ -42,12 +42,14 @@ class InputDock:
         default_factory=lambda: InputWindow((), 0, 0, 0, 0))
 
     def render(self, width: int, rows: int) -> list[str]:
+        status_lines = self.status.render(width)
+        status = status_lines[0] if status_lines else ""
         lines, self.window = build_bottom_lines(
             text=self.text,
             cursor_row=self.cursor_row,
             cursor_column=self.cursor_column,
             panels=self.panels,
-            status=self.status.text,
+            status=status,
             suggestions=self.suggestions,
             columns=width,
             rows=rows,

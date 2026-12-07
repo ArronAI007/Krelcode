@@ -62,4 +62,13 @@ def test_cancelled_queued_request_is_removed_from_queue() -> None:
         assert broker.queued == 0
         assert broker.queued_requests == ()
 
+        next_task = asyncio.create_task(
+            broker.request(ToolCall("after-cancel", "run_command", {}), "next"))
+        await asyncio.sleep(0)
+        next_request = await broker.next_request()
+        assert next_request is not None
+        assert next_request.tool_call.id == "after-cancel"
+        broker.resolve("n")
+        assert await next_task == "no"
+
     asyncio.run(scenario())

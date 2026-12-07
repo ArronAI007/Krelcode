@@ -160,6 +160,7 @@ class AltScreenSurface(ViewportFieldsMixin):
         if self._active:
             return
         self._active = True
+        self.selection.clear()
         self._old_stdout = sys.stdout
         sys.stdout = self._proxy
         self._terminal_write(ENTER_ALT_SCREEN + ENABLE_BUTTON_MOUSE + SHOW_CURSOR)
@@ -182,6 +183,7 @@ class AltScreenSurface(ViewportFieldsMixin):
         if self._old_stdout is not None:
             sys.stdout = self._old_stdout
             self._old_stdout = None
+        self.selection.clear()
         self._active = False
         if print_final and final:
             self._terminal_write(final + "\n")

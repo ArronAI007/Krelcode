@@ -181,3 +181,26 @@ def test_model_discovery_preserves_current_selection() -> None:
         assert overlay.selected == 2
 
     asyncio.run(scenario())
+
+
+def test_model_discovery_waits_for_existing_task() -> None:
+    import asyncio
+    from krelcode.ui.tui.command_overlays import schedule_model_discovery
+
+    class Catalog:
+        def __call__(self, **_kwargs):
+            return ("a", "b")
+
+    class Slot:
+        model_discovery_task = None
+
+    async def scenario():
+        slot = Slot()
+        slot.model_discovery_task = asyncio.create_task(asyncio.sleep(0.01))
+        overlay = ChoiceOverlay("model", "Models", ("a",), searchable=True)
+        schedule_model_discovery(
+            Catalog(), overlay, "a", lambda: None, task_slot=slot)
+        await asyncio.sleep(0.05)
+        assert overlay.options == ("a", "b")
+
+    asyncio.run(scenario())

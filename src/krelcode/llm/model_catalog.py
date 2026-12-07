@@ -10,6 +10,17 @@ import urllib.request
 from typing import Tuple
 
 
+_NON_CHAT_MARKERS = (
+    "embedding", "whisper", "tts", "dall-e", "moderation",
+    "image", "audio", "transcribe", "speech",
+)
+
+
+def _is_chat_model(name: str) -> bool:
+    lower = name.lower()
+    return not any(marker in lower for marker in _NON_CHAT_MARKERS)
+
+
 def _debug_failure(provider: str, error: BaseException) -> None:
     path = os.environ.get("KRELCODE_UI_DEBUG")
     if not path:
@@ -83,7 +94,8 @@ def fetch_provider_models(
             continue
         if value.startswith("models/"):
             value = value[len("models/"):]
-        result.append(value)
+        if _is_chat_model(value):
+            result.append(value)
     return tuple(sorted(set(result)))
 
 

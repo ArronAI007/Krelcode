@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
+from typing import Optional
 
 from ..agent.turn.entry.loop import AgentLoop
 from ..session.commands import CommandResult
+from ..session.commands.ports import (
+    MCPReloadPort,
+    MCPSupervisorPort,
+    ModelSwitchPort,
+    SkillManagerPort,
+    SkillReloadPort,
+    SubagentManagerCommandPort,
+    UsageTrackerPort,
+)
 from ..session.controller import SessionController
 from ..session.input import InputAction, InputProcessor
+from ..session.runtime_ports import CheckpointPort
 from ..session.state import SessionViewState
 from .command_dispatch import _handle_command
 from .render import StreamRenderer
 from .repl_surface import handle_plan_command
+from .repl_primitives import PromptWriter
 from .terminal_presenter import TerminalPresenter
 
 
@@ -20,27 +32,25 @@ async def run_command(
     *,
     loop: AgentLoop,
     renderer: StreamRenderer,
-    prompt: object,
+    prompt: PromptWriter,
     state: SessionViewState,
     presenter: TerminalPresenter,
     controller: SessionController,
     processor: InputProcessor,
     session_path: str | None,
-    sessions_dir: Any,
-    mcp_supervisor: Any,
-    mcp_reload: Any,
-    subagents: Any,
-    checkpoints: Any,
-    usage: Any,
-    workspace_root: Any,
-    model_switch: Any,
-    skills: Any,
-    skills_reload: Any,
+    sessions_dir: Optional[Path],
+    mcp_supervisor: Optional[MCPSupervisorPort],
+    mcp_reload: Optional[MCPReloadPort],
+    subagents: Optional[SubagentManagerCommandPort],
+    checkpoints: Optional[CheckpointPort],
+    usage: Optional[UsageTrackerPort],
+    workspace_root: Path,
+    model_switch: Optional[ModelSwitchPort],
+    skills: Optional[SkillManagerPort],
+    skills_reload: Optional[SkillReloadPort],
 ) -> CommandResult | bool:
     if action.command == "/plan":
-        hide = getattr(prompt, "hide", None)
-        if callable(hide):
-            hide()
+        prompt.hide()
         plan_result = handle_plan_command(
             action.arguments,
             controller.plan_manager,

@@ -7,6 +7,7 @@ import io
 import sys
 
 from krelcode.ui.alt_screen import AltScreenPrompt, AltScreenSurface
+from krelcode.ui.tui.selection import SelectionPoint
 from krelcode.ui.input_view import build_bottom_lines, build_input_window
 from krelcode.ui.tui.editor_layout import layout_text
 from krelcode.core.events import (
@@ -299,3 +300,13 @@ def test_input_click_maps_screen_cell_to_visual_row(monkeypatch):
     top = rows - len(bottom) + surface._input_window.top_index
     event = MouseEvent(0, 4, top + 1, pressed=True)
     assert prompt.input_click(event) == (0, 3)
+
+
+def test_alt_screen_start_resets_selection():
+    surface = AltScreenSurface(write=lambda _text: None, color=False)
+    surface.selection.begin(SelectionPoint(1, 2))
+    surface.start()
+    try:
+        assert surface.selection.anchor is None
+    finally:
+        surface.stop(print_final=False)
