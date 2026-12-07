@@ -97,7 +97,14 @@ def test_query_engine_cancel_emits_run_cancelled(tmp_path):
     assert any(isinstance(event, RunCancelled) for event in events)
 
 
-def test_query_engine_applies_backpressure_to_fast_providers(tmp_path):
+def test_query_engine_degrades_instead_of_stalling_on_slow_consumer(tmp_path):
+    """消费者停读时：可重建事件被丢弃+计数，不可重建事件一条不丢。
+
+    契约变更（specs/003-harness-flow-audit, contracts/event-delivery.md C-3.2/C-3.3）：
+    过去是"有界队列对 provider 施加背压"（会把 turn 卡住），现在改为按分类降级：
+    流式增量可丢，终态/动作事件永不丢。旧断言 `provider.emitted < 80` 编码的是
+    被替换掉的策略，因此这里改为断言新契约。
+    """
     class BurstProvider(MockProvider):
         def __init__(self):
             super().__init__()
@@ -119,21 +126,31 @@ def test_query_engine_applies_backpressure_to_fast_providers(tmp_path):
     provider = BurstProvider()
     loop = make_loop(provider, tmp_path)
 
+    engine = QueryEngine(loop, queue_size=2)
+
     async def go():
-        session = QueryEngine(loop, queue_size=2).start("突发输出")
+        session = engine.start("突发输出")
         stream = session.events
         first = await anext(stream)
-        await asyncio.sleep(0.02)
-        # renderer 停顿时，有界 QueryEvent 队列应阻止 provider 一次性跑完。
-        assert provider.emitted < 80
+        # renderer 停顿时 provider 不被卡死：可重建的增量被丢弃而不是背压穿透。
+        for _ in range(200):
+            if provider.emitted >= 80:
+                break
+            await asyncio.sleep(0.01)
+        assert provider.emitted == 80
+        assert (
+            engine.degradation.dropped_count > 0
+            or engine.degradation.mode == "detached"
+        ), "消费者停读时必须降级（丢弃可重建事件或切 detached）"
         rest = [item async for item in stream]
         return first, [first, *rest], await session.wait()
 
     first, events, result = asyncio.run(go())
     assert isinstance(first.event, RunStarted)
     assert result == "0123456789" * 8
-    assert [item.sequence for item in events] == list(range(len(events)))
-    assert isinstance(events[-1].event, RunFinished)
+    assert [item.sequence for item in events] == sorted(
+        item.sequence for item in events), "序号必须单调"
+    assert isinstance(events[-1].event, RunFinished), "终态事件不可丢"
 
 
 def test_query_engine_drains_events_before_propagating_error(tmp_path):

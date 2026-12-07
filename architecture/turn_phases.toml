@@ -107,6 +107,7 @@ modules = [
   "query",
   "query_executor",
   "query_session",
+  "query_stream",
   "runtime",
   "runtime_adapter",
   "runtime_session_validation",

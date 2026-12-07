@@ -34,6 +34,12 @@ from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.turn.entry.query_executor import LoopTurnExecutor
 from krelcode.agent.turn.entry.runtime_adapter import as_turn_control
 from krelcode.agent.turn.entry.query_session import DetachControl, QuerySession
+from krelcode.agent.turn.entry.query_stream import (
+    StreamDegradation,
+    is_rebuildable,
+)
+from krelcode.core.settings import EventDeliverySettings
+from krelcode.core.stream_events import EventStreamDegraded
 
 
 QueryEvent = SessionEvent
@@ -71,6 +77,7 @@ class QueryEngine:
         sandbox_binding: Optional[RuntimeSandboxBinding] = None,
         continuation: Optional[RuntimeContinuationPort] = None,
         recover_validator: Optional[Callable[..., None]] = None,
+        delivery: Optional[EventDeliverySettings] = None,
     ) -> None:
         self.turn = as_turn_control(loop)
         if queue_size < 1:
@@ -85,6 +92,8 @@ class QueryEngine:
         self.sandbox_binding = sandbox_binding or RuntimeSandboxBinding()
         self.continuation = continuation
         self.recover_validator = recover_validator
+        self.delivery = delivery or EventDeliverySettings()
+        self.degradation = StreamDegradation()
 
     def start(
         self,
@@ -216,6 +225,9 @@ class QueryEngine:
         sequence = count()
         marker_tasks: list[asyncio.Task[None]] = []
         detach_control = DetachControl()
+        # 不可重建事件在"消费者停读"时先落到这里：既堵塞不了 turn，
+        # 也不会从流里消失（顺序由 append 保证，消费者 drain 后按序补齐）。
+        pending_durable: list[QueryEvent] = []
         task_id_ref: list[str] = [resolved_runtime_execution_id]
         business_task_id_ref: list[str] = [resolved_business_task_id]
         runtime_execution_id_ref: list[str] = [
@@ -248,8 +260,9 @@ class QueryEngine:
                 task_id, payload, event_type=item.event_type)
 
         async def on_event(event: AgentEvent) -> None:
-            # 有界队列形成对 AgentLoop 的真实背压：renderer/消费者跟不上时，
-            # 查询推进层不会继续无限产生事件并吞掉内存。
+            # 有界队列 + 分类投递：可重建事件（流式增量/进度）跟不上就丢弃并
+            # 合并，不可重建事件（终态/审批/动作/工具结果）永不丢——等不到
+            # 消费者时切 detached，用游标补齐，而不是把 turn 卡死。
             item = QueryEvent(
                 turn_id=turn_id,
                 sequence=next(sequence),
@@ -274,8 +287,49 @@ class QueryEngine:
                 journal_event(task_id_ref[0], item)
             else:
                 pending_journal.append((item.sequence, item))
-            if not detach_control.detached:
-                await queue.put(item)
+            if detach_control.detached:
+                # 已脱离：可重建事件直接丢，不可重建事件仍进 pending（不丢证据）。
+                if not is_rebuildable(event):
+                    pending_durable.append(item)
+                return
+            degradation = self.degradation
+            if is_rebuildable(event):
+                try:
+                    queue.put_nowait(item)
+                    return
+                except asyncio.QueueFull:
+                    degradation.note_drop()
+                    # 最多补一条降级事实；补不进去也继续（下一次 durable 补）。
+                    notice = degradation.take_notice(turn_id=turn_id)
+                    if notice is not None:
+                        try:
+                            queue.put_nowait(_degradation_event(
+                                notice, item, next(sequence)))
+                        except asyncio.QueueFull:
+                            pass
+                    return
+            # 不可重建：先让消费者看到缺口，再用有限等待投递本体。
+            notice = degradation.take_notice(turn_id=turn_id)
+            if notice is not None:
+                try:
+                    queue.put_nowait(_degradation_event(
+                        notice, item, next(sequence)))
+                except asyncio.QueueFull:
+                    pass
+            budget = self.delivery.stream_degrade_after_seconds
+            degradation.note_durable_pending(item.sequence)
+            try:
+                if budget > 0:
+                    await asyncio.wait_for(queue.put(item), timeout=budget)
+                else:
+                    await queue.put(item)
+                degradation.settled()
+            except asyncio.TimeoutError:
+                # 消费者停读：切 detached，解除对 turn 的背压。事件不丢：
+                # 进入 pending_durable，消费者 drain 后按序补齐。
+                degradation.mark_timeout()
+                detach_control.detached = True
+                pending_durable.append(item)
 
         # 先订阅再启动 task，确保 RunStarted 不会丢失。
         unsubscribe: Callable[[], None] = self.turn.bus.subscribe(on_event)
@@ -295,7 +349,8 @@ class QueryEngine:
         for _sequence, pending in pending_journal:
             journal_event(handle.task_id, pending)
         pending_journal.clear()
-        task = asyncio.create_task(handle.wait())
+        task = asyncio.create_task(
+            _wait_and_flush(self._task_runtime, handle))
 
         def on_done(finished: asyncio.Task[str]) -> None:
             try:
@@ -315,7 +370,7 @@ class QueryEngine:
 
         task.add_done_callback(on_done)
         events = self._iter_events(
-            queue, handle, task, marker_tasks, detach_control)
+            queue, handle, task, marker_tasks, detach_control, pending_durable)
         session = QuerySession(
             handle=handle,
             task=task,
@@ -410,7 +465,8 @@ class QueryEngine:
                 await queue.put(item)
 
         unsubscribe = self.turn.bus.subscribe(on_event)
-        task = asyncio.create_task(handle.wait())
+        task = asyncio.create_task(
+            _wait_and_flush(self._task_runtime, handle))
 
         def on_done(finished: asyncio.Task[str]) -> None:
             try:
@@ -450,11 +506,20 @@ class QueryEngine:
         task: asyncio.Task[str],
         marker_tasks: list[asyncio.Task[None]],
         detach_control: DetachControl,
+        pending_durable: Optional[list[QueryEvent]] = None,
     ) -> AsyncIterator[QueryEvent]:
         try:
             while True:
+                # 只有队列真的空了才补发 pending：否则会跳到更晚的序号，
+                # 破坏"流内序号单调"（contracts/event-delivery.md C-3.1）。
+                if pending_durable and queue.empty():
+                    yield pending_durable.pop(0)
+                    continue
                 item = await queue.get()
                 if isinstance(item, _QueryEnd):
+                    # 先把"没塞进队列但绝不丢"的不可重建事件补完，再传播结束。
+                    while pending_durable:
+                        yield pending_durable.pop(0)
                     if item.error is not None:
                         raise item.error
                     return
@@ -468,6 +533,45 @@ class QueryEngine:
                     marker.cancel()
             if marker_tasks:
                 await asyncio.gather(*marker_tasks, return_exceptions=True)
+
+
+async def _wait_and_flush(
+    task_runtime: object,
+    handle: RuntimeTaskHandle,
+) -> str:
+    """等一轮结束，并在交给消费者之前把落盘队列排空（终态栅栏）。
+
+    没有提交者（SDK/测试/未启用批量落盘）时是一次 no-op；有提交者时若
+    flush 失败，异常会一路传到 ``_QueryEnd``，让本轮以可见错误结束
+    （fail-closed，见 contracts/event-delivery.md C-5）。
+    """
+    try:
+        result = await handle.wait()
+    except asyncio.CancelledError:
+        raise
+    flush = getattr(task_runtime, "flush_journal", None)
+    if callable(flush):
+        await flush()
+    return result
+
+
+def _degradation_event(
+    notice: EventStreamDegraded,
+    item: QueryEvent,
+    sequence: int,
+) -> QueryEvent:
+    """把降级事实包成同一条流里的事件（不经过 EventBus，避免递归投递）。"""
+    return QueryEvent(
+        turn_id=item.turn_id,
+        sequence=sequence,
+        event=as_session_event_payload(notice),
+        task_id=item.task_id,
+        business_task_id=item.business_task_id,
+        runtime_execution_id=item.runtime_execution_id,
+        parent_task_id=item.parent_task_id,
+        session_id=item.session_id,
+        call_id=item.call_id,
+    )
 
 
 def _jsonable(value: object) -> object:
