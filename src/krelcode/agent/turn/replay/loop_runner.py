@@ -390,7 +390,7 @@ class TurnLoopRunner:
             "turn cancelled",
         )
         await host._emit(TaskStateChanged(
-            task_id=host.current_task_id,
+            task_id=self.task_id,
             state="cancelled",
             previous_state="running",
             reason="turn cancelled",
@@ -509,17 +509,21 @@ class TurnLoopRunner:
             and all(gap.retryable for gap in gaps)
         )
 
+    @property
+    def task_id(self) -> str:
+        return self.host.current_task_id or self.turn_id
+
     async def _finish_completed(self, text: str, *, reason: str) -> str:
         """Emit the one canonical success terminal sequence."""
         host = self.host
+        await self.state.complete(text)
         await host._emit(TaskStateChanged(
-            task_id=host.current_task_id,
+            task_id=self.task_id,
             state="completed",
             previous_state="running",
             reason=reason,
             turn_id=self.turn_id,
         ))
-        await self.state.complete(text)
         await host._emit(RunFinished(text, turn_id=self.turn_id))
         return text
 
@@ -705,7 +709,7 @@ class TurnLoopRunner:
             else "internal"
         )
         await self.host._emit(TaskStateChanged(
-            task_id=self.host.current_task_id,
+            task_id=self.task_id,
             state="failed",
             previous_state="running",
             reason=error,

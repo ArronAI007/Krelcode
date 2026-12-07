@@ -113,6 +113,7 @@ modules = [
   "steering_control",
   "steering_queue",
   "steering_runtime",
+  "turn_start",
 ]
 
 

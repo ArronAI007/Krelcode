@@ -36,7 +36,7 @@ from krelcode.agent.context.context_source import ContextAssembly
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
 from krelcode.agent.turn.assemble.context_turn import ContextTurnCoordinator
-from krelcode.agent.turn.assemble.contract_gate import preflight_agent_contract, validate_agent_contract_inputs
+from krelcode.agent.turn.assemble.contract_gate import validate_agent_contract_inputs
 from krelcode.agent.turn.tool.direct_tool import execute_direct_tool
 from krelcode.agent.turn.assemble.intent import TurnIntent, infer_turn_intent
 from krelcode.agent.turn.model.model_turn import LLMTurnResult, ModelTurnExecutor
@@ -75,7 +75,6 @@ from krelcode.agent.turn.assemble.loop_context_actions import LoopContextActions
 from krelcode.agent.turn.assemble.loop_hooks import LoopHooksMixin
 from krelcode.agent.turn.model.gateway_route_turn import GatewayRouteTurnMixin
 from krelcode.agent.turn.model.runtime_sinks import RuntimeSinkMixin
-from krelcode.agent.turn.assemble.media_turn import ingest_user_images_for_turn
 from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.agent.turn.assemble.workflows import TaskWorkflowSelection, select_task_workflow
 from krelcode.agent.turn.tool.approval_runtime import approval_consumption_store_for
@@ -515,39 +514,24 @@ class AgentLoop(
         ))
         self.pending_trace_links = ()
         await self._emit(TaskStateChanged(
-            task_id=self.current_task_id,
+            task_id=self.current_task_id or self._current_turn_id,
             state="running",
             reason="harness turn started",
             turn_id=self._current_turn_id,
         ))
-        if self.agent_contract is not None:
-            await preflight_agent_contract(
-                self.tool_context,
-                self.agent_contract,
-                self.dependencies.control_plane,
-                self._emit,
-            )
-        await self._emit(QueryPhaseChanged(
-            "awaiting_model", "等待模型响应"))
-        await self.run_lifecycle_hook(
-            "user_prompt_submit",
-            {"prompt": user_input[:12_000]},
-        )
-        # Multimodal preparation is part of the normal turn lifecycle.  Emit
-        # the same running/waiting states before it so images do not appear
-        # idle while media indexing runs ahead of the first model request.
-        await ingest_user_images_for_turn(
-            self, user_input, images or ())
-
         from krelcode.agent.turn.replay.loop_runner import TurnLoopRunner
-        return await TurnLoopRunner(
+        loop_runner = TurnLoopRunner(
             cast(LoopRunnerHostPort, self),
             turn_id=self._current_turn_id,
             max_steps=max_steps,
             token_budget=token_budget,
             budget_model=str(
                 getattr(self.services.core.llm, "model", "") or ""),
-        ).run()
+        )
+        from .turn_start import prepare_started_turn
+        await prepare_started_turn(
+            self, loop_runner, user_input, images or ())
+        return await loop_runner.run()
 
     def _begin_turn(
         self,

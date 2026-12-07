@@ -14,7 +14,8 @@ from krelcode.agent.turn.entry.loop import AgentLoop, max_steps_reached_text
 from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
 from krelcode.core.events import (
     ActionStateChanged, AgentEvent, LLMResponseReceived, PermissionDenied, RunFinished,
-    RunStarted, StepStarted, ToolCallCompleted, ToolCallStarted,
+    RunFailed, RunStarted, StepStarted, TaskStateChanged,
+    ToolCallCompleted, ToolCallStarted,
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
@@ -92,7 +93,7 @@ def test_plain_chat_no_tools():
         "ContextManifestCreated", "ContextAssembled",
         "LLMStreamDelta", "LLMResponseReceived",
         "BudgetUpdated", "UsageUpdated",
-        "LoopPhaseChanged", "TaskStateChanged", "LoopPhaseChanged", "RunFinished",
+        "LoopPhaseChanged", "LoopPhaseChanged", "TaskStateChanged", "RunFinished",
     ]
     assert provider.tools_seen == [None]
 
@@ -141,7 +142,7 @@ def test_full_tool_call_cycle():
                 "ContextManifestCreated", "ContextAssembled",
                 "LLMStreamDelta", "LLMResponseReceived",
                 "BudgetUpdated", "UsageUpdated",
-            "LoopPhaseChanged", "TaskStateChanged", "LoopPhaseChanged", "RunFinished",
+            "LoopPhaseChanged", "LoopPhaseChanged", "TaskStateChanged", "RunFinished",
         ]
     assert [
         event.status for event in rec.events
@@ -265,3 +266,21 @@ def test_turn_runtime_is_composed_from_explicit_dependencies_and_executors():
     loop.llm = replacement
     assert loop.dependencies.llm is replacement
     assert loop.model_executor.dependencies.llm is replacement
+
+
+def test_startup_hook_failure_emits_terminal_task_events(tmp_path: Path) -> None:
+    loop, _provider, _rec = make_loop([])
+    events: list[AgentEvent] = []
+    loop.bus.subscribe(events.append)
+
+    async def fail_hook(name: str, payload: dict[str, object]) -> None:
+        raise RuntimeError("hook failed")
+
+    loop.run_lifecycle_hook = fail_hook
+    with pytest.raises(RuntimeError, match="hook failed"):
+        asyncio.run(loop.run("task"))
+    assert any(
+        isinstance(event, TaskStateChanged) and event.state == "failed"
+        for event in events
+    )
+    assert any(isinstance(event, RunFailed) for event in events)
