@@ -8,6 +8,7 @@ import sys
 
 from krelcode.ui.alt_screen import AltScreenPrompt, AltScreenSurface
 from krelcode.ui.input_view import build_bottom_lines, build_input_window
+from krelcode.ui.tui.editor_layout import layout_text
 from krelcode.core.events import (
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -267,3 +268,13 @@ def test_multiline_input_hides_counts_in_borders():
     assert "…" not in joined
     assert len(window.lines) <= 7
     assert len(bottom) <= 11
+
+
+def test_editor_layout_wraps_by_display_width_and_tracks_cursor():
+    layout = layout_text("abcdefghij", 0, 9, width=4)
+    assert [row.text for row in layout.rows] == ["abcd", "efgh", "ij"]
+    assert (layout.cursor_row, layout.cursor_column) == (2, 1)
+
+    cjk = layout_text("中文中文", 0, 4, width=4)
+    assert [row.text for row in cjk.rows] == ["中文", "中文"]
+    assert (cjk.cursor_row, cjk.cursor_column) == (1, 0)

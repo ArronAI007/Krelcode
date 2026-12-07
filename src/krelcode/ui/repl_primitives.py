@@ -678,9 +678,9 @@ class TerminalLineEditor:
         cursor_line, _ = state.cursor_line_column()
         line_start = state.text.rfind("\n", 0, state.cursor) + 1
         cursor_text = state.text[line_start:state.cursor]
-        cursor_column = _display_width(cursor_text)
-        if cursor_line == 0:
-            cursor_column += _display_width(prompt_text)
+        # 多行输入的第二行起也带 prompt 宽度的缩进；光标列必须算上它，
+        # 否则原生化重绘和 alt-screen 的视觉行都会错位。
+        cursor_column = _display_width(prompt_text) + _display_width(cursor_text)
         if self._panels is not None:
             layout = self._panels.render(max(1, columns - 1))
             self._prompt.set_panels(

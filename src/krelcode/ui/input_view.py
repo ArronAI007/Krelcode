@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
-from unicodedata import east_asian_width
+from typing import Optional, Sequence
 
 from .render import DIM, RESET
+from .tui.editor_layout import display_width, layout_text
 
 MIN_INPUT_ROWS = 5
-
-
-def _display_width(text: str) -> int:
-    return sum(2 if east_asian_width(ch) in "WF" else 1 for ch in text)
 
 
 def _scroll_rule(direction: str, hidden: int, columns: int) -> str:
@@ -21,13 +17,13 @@ def _scroll_rule(direction: str, hidden: int, columns: int) -> str:
     if hidden <= 0:
         return "─" * width
     label = f" {direction} {hidden} more "
-    label_width = _display_width(label)
+    label_width = display_width(label)
     if label_width + 2 <= width:
         left = (width - label_width) // 2
         return "─" * left + label + "─" * (width - left - label_width)
     indicator = f"─── {direction} {hidden} more "
-    if _display_width(indicator) <= width:
-        return indicator + "─" * (width - _display_width(indicator))
+    if display_width(indicator) <= width:
+        return indicator + "─" * (width - display_width(indicator))
     return indicator[:width]
 
 
@@ -38,6 +34,7 @@ class InputWindow:
     hidden_top: int
     hidden_bottom: int
     cursor_offset: int
+    cursor_column: int = 0
 
 
 def build_input_window(
@@ -45,11 +42,24 @@ def build_input_window(
     cursor_row: int,
     *,
     max_rows: int,
+    cursor_column: int = 0,
+    columns: Optional[int] = None,
 ) -> InputWindow:
-    source = text.split("\n")
-    total = len(source)
     max_rows = max(1, int(max_rows))
-    cursor = max(0, min(int(cursor_row), total - 1))
+    if columns is not None:
+        layout = layout_text(
+            text,
+            cursor_row,
+            cursor_column,
+            width=max(1, columns - 1),
+        )
+        source = [row.text for row in layout.rows]
+        cursor = layout.cursor_row
+        cursor_column = layout.cursor_column
+    else:
+        source = text.split("\n")
+        cursor = max(0, min(int(cursor_row), len(source) - 1))
+    total = len(source)
     if total <= max_rows:
         start = 0
         end = total
@@ -66,8 +76,11 @@ def build_input_window(
     hidden_bottom = total - end
     lines: list[str] = []
     for index in range(start, end):
-        prefix = "" if index == 0 else "  "
-        lines.append(prefix + source[index])
+        if columns is not None:
+            lines.append(source[index])
+        else:
+            prefix = "" if index == 0 else "  "
+            lines.append(prefix + source[index])
     cursor_offset = cursor - start
     return InputWindow(
         lines=tuple(lines),
@@ -75,6 +88,7 @@ def build_input_window(
         hidden_top=hidden_top,
         hidden_bottom=hidden_bottom,
         cursor_offset=cursor_offset,
+        cursor_column=cursor_column,
     )
 
 
@@ -89,6 +103,7 @@ def build_bottom_lines(
     rows: int,
     color: bool,
     visible: bool,
+    cursor_column: int = 0,
 ) -> tuple[list[str], InputWindow]:
     empty = InputWindow((), 0, 0, 0, 0)
     if not visible:
@@ -99,7 +114,12 @@ def build_bottom_lines(
     reserved = 2 + (1 if status else 0)
     max_input_rows = max(1, min(row_budget, max_bottom - reserved))
     window = build_input_window(
-        text, cursor_row, max_rows=max_input_rows)
+        text,
+        cursor_row,
+        max_rows=max_input_rows,
+        cursor_column=cursor_column,
+        columns=columns,
+    )
     top_rule = _scroll_rule("↑", window.hidden_top, columns)
     bottom_rule = _scroll_rule("↓", window.hidden_bottom, columns)
     if color:

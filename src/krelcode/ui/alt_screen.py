@@ -640,7 +640,9 @@ class AltScreenSurface:
         cursor_row = self._viewport_height + self._input_cursor_screen_row()
         cursor_column = min(
             columns,
-            self.input_cursor_column + _display_width(self._prompt_prefix()),
+            self._input_window.cursor_column
+            if self.input_visible
+            else self.input_cursor_column + _display_width(self._prompt_prefix()),
         )
         output += (
             f"\x1b[{max(1, cursor_row + 1)};{max(1, cursor_column + 1)}H"
@@ -698,6 +700,7 @@ class AltScreenSurface:
             panels=self.panels,
             status=self.status,
             suggestions=self.suggestions,
+            cursor_column=self.input_cursor_column,
             columns=columns,
             rows=rows,
             color=self._color,

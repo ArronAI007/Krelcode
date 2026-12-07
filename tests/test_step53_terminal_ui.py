@@ -429,7 +429,7 @@ def test_multiline_refresh_tracks_cursor_row_and_cjk_column():
     buffer = EditBuffer("first\n中文x", cursor=len("first\n中"))
     editor._refresh(IDLE_PROMPT, buffer)
     assert "❯ first\n  中文x" in buf.text
-    assert p._last[-2:] == (1, 2)
+    assert p._last[-2:] == (1, 4)
     assert p._suggestions == ()
 
 
