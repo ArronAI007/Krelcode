@@ -42,6 +42,7 @@ from krelcode.core.events import (
 )
 from ....llm.base import FINISH_LENGTH
 from ....llm.error_policy import classify_llm_error
+from ...context.recovery import recover_context
 from ..assemble.acceptance import AcceptanceGateError, AcceptanceReviewRequired
 from ....contracts.acceptance import HumanReviewSignature
 from ..assemble.contract_gate import contract_verification_gaps
@@ -285,24 +286,7 @@ class TurnLoopRunner:
             raise error
         self._overflow_retries += 1
         host = self.host
-        snapshot = getattr(host, "last_context_snapshot", None)
-        microcompact = getattr(host, "microcompact_tools", None)
-        if callable(microcompact):
-            await microcompact(trigger="context_overflow")
-        compress = getattr(host, "compress_context", None)
-        if callable(compress):
-            await compress(
-                force=True,
-                request_tokens=(
-                    snapshot.estimated_input_tokens
-                    if snapshot is not None else None),
-                output_reserve_tokens=(
-                    snapshot.output_reserve_tokens
-                    if snapshot is not None else 0),
-                model_context_window=(
-                    snapshot.model_context_window
-                    if snapshot is not None else None),
-            )
+        await recover_context(host, trigger="context_overflow")
         return await host._llm_turn(step)
 
     async def _recover_length(
@@ -323,24 +307,7 @@ class TurnLoopRunner:
             dict(llm_turn.usage),
             total_tokens=host._token_total,
         )
-        microcompact = getattr(host, "microcompact_tools", None)
-        if callable(microcompact):
-            await microcompact(trigger="length_recovery")
-        snapshot = getattr(host, "last_context_snapshot", None)
-        compress = getattr(host, "compress_context", None)
-        if callable(compress):
-            await compress(
-                force=True,
-                request_tokens=(
-                    snapshot.estimated_input_tokens
-                    if snapshot is not None else None),
-                output_reserve_tokens=(
-                    snapshot.output_reserve_tokens
-                    if snapshot is not None else 0),
-                model_context_window=(
-                    snapshot.model_context_window
-                    if snapshot is not None else None),
-            )
+        await recover_context(host, trigger="length_recovery")
         return await host._llm_turn(step)
 
     async def _step_act(
