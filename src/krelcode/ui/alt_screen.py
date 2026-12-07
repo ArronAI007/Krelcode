@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional, TextIO
 
 from .prompt_writer import PromptWriter, _display_width
+from .input_view import InputWindow, build_bottom_lines
 from .render import DIM, RESET, auto_color
 from .terminal_markdown import render_markdown
 from .tui.mouse import MouseEvent
@@ -202,6 +203,7 @@ class AltScreenSurface:
         self.input_text = ""
         self.input_visible = False
         self.input_rows = 1
+        self._input_window = InputWindow((), 0, 0, 0, 0)
         self.input_cursor_row = 0
         self.input_cursor_column = 0
         self.status = ""
@@ -686,31 +688,23 @@ class AltScreenSurface:
         return ""
 
     def _input_cursor_screen_row(self) -> int:
-        return (
-            len(self.panels)
-            + 1
-            + self.input_cursor_row
-        )
+        return len(self.panels) + 1 + self._input_window.cursor_offset
 
     def _bottom_lines(self, columns: int) -> list[str]:
-        if not self.input_visible:
-            return []
-        rule = "─" * max(1, columns - 1)
-        if self._color:
-            rule = f"{DIM}{rule}{RESET}"
-        source = self.input_text.split("\n")
-        lines = [source[0]]
-        lines.extend("  " + line for line in source[1:])
-        result = [*self.panels, rule, *lines, rule]
-        if self.status:
-            status = f"  {self.status}"
-            if self._color:
-                status = f"{DIM}{status}{RESET}"
-            result.append(status)
         rows = shutil.get_terminal_size((80, 24)).lines
-        max_bottom = min(14, max(6, rows // 2))
-        result.extend(self.suggestions[:max(0, max_bottom - len(result))])
-        return result[-max_bottom:]
+        bottom, window = build_bottom_lines(
+            text=self.input_text,
+            cursor_row=self.input_cursor_row,
+            panels=self.panels,
+            status=self.status,
+            suggestions=self.suggestions,
+            columns=columns,
+            rows=rows,
+            color=self._color,
+            visible=self.input_visible,
+        )
+        self._input_window = window
+        return bottom
 
 class AltScreenPrompt(PromptWriter):
     """PromptWriter-compatible facade backed by :class:`AltScreenSurface`."""
@@ -723,7 +717,7 @@ class AltScreenPrompt(PromptWriter):
 
     @property
     def cursor_row_relative(self) -> int:
-        return self.surface.input_cursor_row + len(self.surface.panels) + 1
+        return self.surface._input_cursor_screen_row()
 
     @property
     def rendered_rows(self) -> int:

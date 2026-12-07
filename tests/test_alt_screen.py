@@ -7,6 +7,7 @@ import io
 import sys
 
 from krelcode.ui.alt_screen import AltScreenPrompt, AltScreenSurface
+from krelcode.ui.input_view import build_input_window
 from krelcode.core.events import (
     LLMStreamDelta,
     LLMThinkingDelta,
@@ -235,3 +236,14 @@ def test_selection_copies_only_dragged_columns(monkeypatch):
     finally:
         surface.stop(print_final=False)
     assert "\x1b[7mbcde\x1b[27m" in "".join(output)
+
+
+def test_multiline_input_collapses_around_cursor():
+    text = "\n".join(f"line{i}" for i in range(20))
+    window = build_input_window(text, 15, max_rows=8)
+    assert window.hidden_top > 0
+    assert any("↑" in line for line in window.lines)
+    assert any("↓" in line for line in window.lines)
+    assert window.cursor_offset < len(window.lines)
+    assert "line15" in "\n".join(window.lines)
+    assert "line0" not in "\n".join(window.lines)
