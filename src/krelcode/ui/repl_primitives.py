@@ -144,6 +144,10 @@ class TerminalLineEditor:
         self._on_diff_pager_change = on_diff_pager_change
         self._pending_input = bytearray()
         self._pending_images: list[ImageRef] = []
+        # 多行粘贴在缓冲里只放一个私有区字符，真正内容留在 sidecar；
+        # 这样光标/退格把它当成一个整体，提交时再展开。
+        self._pastes: dict[str, tuple[int, str]] = {}
+        self._paste_counter = 0
 
     def set_diff_pager(self, pager: Optional[DiffPager]) -> None:
         self._diff_pager = pager
@@ -200,6 +204,8 @@ class TerminalLineEditor:
                 self._set_mouse_reporting(fd, True)
         buffer = EditBuffer()
         self._pending_images = []
+        self._pastes.clear()
+        self._paste_counter = 0
         search: Optional[HistorySearch] = None
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._history.reset_navigation()
@@ -257,7 +263,7 @@ class TerminalLineEditor:
                             search.query += pasted.replace("\n", " ")
                             self._run_history_search(search, buffer)
                         else:
-                            buffer.insert(pasted)
+                            self._insert_paste(buffer, pasted)
                         self._refresh(prompt_text(), buffer, search=search)
                         continue
                     if self._panels is not None:
@@ -319,7 +325,7 @@ class TerminalLineEditor:
                                 images=tuple(self._pending_images),
                             )
                             if escaped is not None:
-                                return escaped
+                                return self._expand_submission(escaped)
                             search = None
                         self._refresh(prompt_text(), buffer)
                         continue
@@ -329,7 +335,7 @@ class TerminalLineEditor:
                         images=tuple(self._pending_images),
                     )
                     if escaped is not None:
-                        return escaped
+                        return self._expand_submission(escaped)
                     self._navigate_history(sequence, buffer)
                     self._refresh(prompt_text(), buffer)
                     continue
@@ -368,7 +374,7 @@ class TerminalLineEditor:
                 if char == "\r":
                     self._swallow_crlf_tail(fd)
                     return TerminalSubmission(
-                        buffer.text,
+                        self._expand_pastes(buffer.text),
                         images=tuple(self._pending_images),
                     )
                 if char == "\n":               # Ctrl-J：插入换行
@@ -645,6 +651,66 @@ class TerminalLineEditor:
         if isinstance(buffer, list):
             buffer[:] = list(state.text)
 
+    @staticmethod
+    def _paste_marker(index: int) -> str:
+        return chr(0xE000 + index)
+
+    def _insert_paste(self, buffer: EditBuffer, text: str) -> None:
+        if "\n" not in text:
+            buffer.insert(text)
+            return
+        self._paste_counter += 1
+        marker = self._paste_marker(self._paste_counter)
+        self._pastes[marker] = (self._paste_counter, text)
+        buffer.insert(marker)
+
+    def _paste_label(self, marker: str) -> str:
+        index, text = self._pastes[marker]
+        hidden = max(0, text.count("\n"))
+        return f"[paste #{index} +{hidden} lines]"
+
+    def _expand_pastes(self, text: str) -> str:
+        if not self._pastes:
+            return text
+        for marker, (_index, pasted) in self._pastes.items():
+            if marker in text:
+                text = text.replace(marker, pasted)
+        return text
+
+    def _expand_submission(
+        self, submission: TerminalSubmission | ReplControl,
+    ) -> TerminalSubmission | ReplControl:
+        if not isinstance(submission, TerminalSubmission):
+            return submission
+        expanded = self._expand_pastes(submission.text)
+        if expanded == submission.text:
+            return submission
+        return TerminalSubmission(
+            expanded,
+            queue_next=submission.queue_next,
+            images=submission.images,
+        )
+
+    def _display_state(self, state: EditBuffer) -> tuple[str, int]:
+        """把多行/粘贴块压成一个显示行，并返回显示光标列。"""
+        parts: list[str] = []
+        column = 0
+        cursor_column = 0
+        for index, char in enumerate(state.text):
+            if index == state.cursor:
+                cursor_column = column
+            if char in self._pastes:
+                rendered = self._paste_label(char)
+            elif char == "\n":
+                rendered = " ↵ "
+            else:
+                rendered = char
+            parts.append(rendered)
+            column += _display_width(rendered)
+        if state.cursor >= len(state.text):
+            cursor_column = column
+        return "".join(parts), cursor_column
+
     def _refresh(
         self,
         prompt_text: str,
@@ -653,13 +719,16 @@ class TerminalLineEditor:
         search: Optional[HistorySearch] = None,
     ) -> None:
         state = EditBuffer("".join(buffer)) if isinstance(buffer, list) else buffer
-        source_lines = state.text.split("\n")
-        indent = " " * _display_width(prompt_text)
-        rendered_lines = [prompt_text + source_lines[0]]
-        rendered_lines.extend(indent + line for line in source_lines[1:])
+        display_text, cursor_offset = self._display_state(state)
+        rendered_lines = [prompt_text + display_text]
 
-        matches = [] if "\n" in state.text else self._suggest(state.text)
+        matches = (
+            [] if ("\n" in state.text or any(
+                marker in state.text for marker in self._pastes))
+            else self._suggest(state.text)
+        )
         columns = shutil.get_terminal_size((80, 24)).columns
+        indent = " " * _display_width(prompt_text)
         lines: list[str] = []
         if search is not None:
             match = search.match_text if search.matched else "无匹配"
@@ -675,12 +744,8 @@ class TerminalLineEditor:
                 prefix = f"{indent}{CYAN}{name:<11}{RESET}"
                 line = prefix + line[len(f"{indent}{label}"):]
             lines.append(line)
-        cursor_line, _ = state.cursor_line_column()
-        line_start = state.text.rfind("\n", 0, state.cursor) + 1
-        cursor_text = state.text[line_start:state.cursor]
-        cursor_column = _display_width(cursor_text)
-        if cursor_line == 0:
-            cursor_column += _display_width(prompt_text)
+        cursor_line = 0
+        cursor_column = _display_width(prompt_text) + cursor_offset
         if self._panels is not None:
             layout = self._panels.render(max(1, columns - 1))
             self._prompt.set_panels(

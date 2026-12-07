@@ -372,7 +372,8 @@ def test_line_editor_readline_handles_keys_and_bracketed_paste(monkeypatch):
     try:
         prompt = PromptWriter(enabled=False)
         editor = TerminalLineEditor(prompt, match_slash_commands, color=False)
-        assert editor.readline(lambda: IDLE_PROMPT) == TerminalSubmission("aZx\nXyb")
+        # 多行粘贴是原子占位符；左右键只能跨过整个块，不能编辑块内文本。
+        assert editor.readline(lambda: IDLE_PROMPT) == TerminalSubmission("aZXx\nyb")
     finally:
         writer.cancel()
         stream.close()
@@ -428,8 +429,8 @@ def test_multiline_refresh_tracks_cursor_row_and_cjk_column():
     editor = TerminalLineEditor(p, match_slash_commands, color=False)
     buffer = EditBuffer("first\n中文x", cursor=len("first\n中"))
     editor._refresh(IDLE_PROMPT, buffer)
-    assert "❯ first\n  中文x" in buf.text
-    assert p._last[-2:] == (1, 2)
+    assert "❯ first ↵ 中文x" in buf.text
+    assert p._last[-2:] == (0, 12)
     assert p._suggestions == ()
 
 
@@ -693,3 +694,24 @@ def test_answer_returns_directly_to_bounded_input_prompt():
     assert lines[1] and set(lines[1]) == {"─"}
     assert lines[2] == IDLE_PROMPT
     assert lines[3].startswith(lines[1])     # 下边界
+
+
+def test_multiline_paste_renders_as_one_line_and_expands_on_submit():
+    buf = Buf()
+    p = PromptWriter(write=buf.write, enabled=True, color=False)
+    p.show(IDLE_PROMPT)
+    editor = TerminalLineEditor(p, match_slash_commands, color=False)
+    buffer = EditBuffer()
+    pasted = "line 1\nline 2\nline 3\nline 4"
+    editor._insert_paste(buffer, pasted)
+    assert len(buffer.text) == 1
+    editor._refresh(IDLE_PROMPT, buffer)
+    assert "[paste #1 +3 lines]" in buf.text
+    assert "line 1" not in buf.text
+    assert editor._expand_pastes(buffer.text) == pasted
+
+    editor._insert_paste(buffer, "next\nblock")
+    editor._refresh(IDLE_PROMPT, buffer)
+    assert "[paste #1 +3 lines]" in buf.text
+    assert "[paste #2 +1 lines]" in buf.text
+    assert editor._expand_pastes(buffer.text) == pasted + "next\nblock"
