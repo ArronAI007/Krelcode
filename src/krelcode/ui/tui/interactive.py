@@ -59,13 +59,26 @@ class ApprovalOverlay(ChoiceOverlay):
     """Approval choices with explicit deny-first focus priority."""
 
     id: str = "approval"
+    title: str = "审批"
     options: tuple[str, ...] = ("拒绝", "允许", "始终允许")
+    detail: str = ""
     selected: int = 0
+
+    def render(self, width: int, height: int, *, color: bool = False) -> Sequence[str]:
+        lines = [self.title]
+        if self.detail:
+            lines.extend(self.detail.splitlines())
+        lines.extend(super().render(width, height - len(lines), color=color)[1:])
+        return lines[:max(1, height)]
 
     def handle_key(self, key: str) -> str:
         decisions = {"n": "reject", "y": "approve", "a": "always"}
         if key in decisions:
             return decisions[key]
+        if key in {"q", "escape"}:
+            return "reject"
+        if key in {"enter", "\r", "\n"}:
+            return ("reject", "approve", "always")[min(2, self.selected)]
         return super().handle_key(key)
 
 
@@ -199,4 +212,23 @@ __all__ = [
     "HelpOverlay",
     "SessionTreeOverlay",
     "TreeRow",
+    "tree_rows_from_lines",
 ]
+
+
+def tree_rows_from_lines(lines: Sequence[str]) -> tuple[TreeRow, ...]:
+    """Turn rendered tree text into foldable rows using indentation depth."""
+    rows: list[TreeRow] = []
+    stack: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        plain = line.strip()
+        if not plain:
+            continue
+        indent = (len(line) - len(line.lstrip(" │├└─"))).__floordiv__(2)
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        parent = stack[-1][1] if stack else ""
+        row_id = f"row-{index}"
+        rows.append(TreeRow(row_id, plain, indent, parent))
+        stack.append((indent, row_id))
+    return tuple(rows)

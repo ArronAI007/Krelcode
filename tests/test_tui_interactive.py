@@ -24,6 +24,9 @@ def test_approval_keys_have_deny_first_focus() -> None:
     assert approval.handle_key("a") == "always"
     assert approval.handle_key("y") == "approve"
     assert approval.handle_key("n") == "reject"
+    assert approval.handle_key("enter") == "reject"
+    assert approval.handle_key("q") == "reject"
+    assert "审批" in "\n".join(approval.render(80, 10))
 
 
 def test_help_overlay_search_and_scroll() -> None:

@@ -17,8 +17,6 @@ import sys
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 from types import ModuleType
 from typing import Callable, Optional
@@ -47,6 +45,8 @@ from .editor import (
 )
 from .render import CYAN, DIM, RESET, auto_color
 from .tui.controller import PanelController
+from .tui.editor_keys import apply_escape_sequence
+from .tui.editor_types import ReplControl, TerminalSubmission
 from .tui.editor_session import (
     EditSession,
     apply_session_escape,
@@ -79,26 +79,6 @@ RUNNING_HINT = (
     "/jobs 管理后台任务，/queue 管理队列，/stop 中止，/exit 退出）"
 )
 
-class ReplControl(str, Enum):
-    """终端控制键产生的非文本动作。"""
-
-    INTERRUPT = "interrupt"
-    CYCLE_PERMISSION = "cycle-permission"
-    APPROVE_DIFF = "approve-diff"
-    REJECT_DIFF = "reject-diff"
-
-
-
-@dataclass(frozen=True)
-class TerminalSubmission:
-    """带投递语义的一次文本提交。"""
-
-    text: str
-    queue_next: bool = False
-    images: tuple[ImageRef, ...] = ()
-
-
-
 def _mouse_debug(message: str) -> None:
     """Opt-in mouse diagnostics; never affects the editor state machine."""
     path = os.environ.get("KRELCODE_UI_DEBUG")
@@ -113,6 +93,8 @@ def _mouse_debug(message: str) -> None:
 
 class TerminalLineEditor:
     """零依赖字符级编辑器：多行编辑、历史搜索、粘贴和 slash 候选。"""
+
+    _apply_escape_sequence = staticmethod(apply_escape_sequence)
 
     BRACKETED_PASTE_ON = "\x1b[?2004h"
     BRACKETED_PASTE_OFF = "\x1b[?2004l"
@@ -137,6 +119,7 @@ class TerminalLineEditor:
                  mouse_reporting: bool = False,
                  on_mouse_click: Optional[Callable[[MouseEvent], bool]] = None,
                  on_copy: Optional[Callable[[], bool]] = None,
+                 on_overlay_key: Optional[Callable[[str], bool]] = None,
                  on_external_editor: Optional[
                      Callable[[str], Optional[str]]] = None,
                  ) -> None:
@@ -148,6 +131,7 @@ class TerminalLineEditor:
         self._mouse_reporting = mouse_reporting
         self._on_mouse_click = on_mouse_click
         self._on_copy = on_copy
+        self._on_overlay_key = on_overlay_key
         self._on_external_editor = on_external_editor
         self._session: Optional[EditSession] = None
         self._jump_mode: Optional[str] = None
@@ -264,6 +248,16 @@ class TerminalLineEditor:
                             f"escape={sequence.hex()} "
                             f"reporting={self._mouse_reporting} "
                             f"panels={self._panels is not None}")
+                    if self._on_overlay_key is not None:
+                        overlay_key = (
+                            self._panels.key_from_escape(sequence)
+                            if self._panels is not None else "")
+                        overlay_key = {
+                            b"[5~": "pageup", b"[6~": "pagedown",
+                        }.get(sequence, overlay_key)
+                        if overlay_key and self._on_overlay_key(overlay_key):
+                            self._refresh(prompt_text(), buffer, search=search)
+                            continue
                     if sequence == b"[200~":
                         pasted = self._read_bracketed_paste(fd)
                         if search is not None:
@@ -342,11 +336,13 @@ class TerminalLineEditor:
                                 images=tuple(self._pending_images),
                             )
                             if escaped is not None:
-                                return (
-                                    self._submission(escaped)
-                                    if isinstance(escaped, TerminalSubmission)
-                                    else escaped
-                                )
+                                if isinstance(escaped, TerminalSubmission):
+                                    return TerminalSubmission(
+                                        self._session.expanded_text(),
+                                        queue_next=escaped.queue_next,
+                                        images=escaped.images,
+                                    )
+                                return escaped
                             search = None
                         self._refresh(prompt_text(), buffer)
                         continue
@@ -367,16 +363,21 @@ class TerminalLineEditor:
                         images=tuple(self._pending_images),
                     )
                     if escaped is not None:
-                        return (
-                            self._submission(escaped)
-                            if isinstance(escaped, TerminalSubmission)
-                            else escaped
-                        )
+                        if isinstance(escaped, TerminalSubmission):
+                            return TerminalSubmission(
+                                self._session.expanded_text(),
+                                queue_next=escaped.queue_next,
+                                images=escaped.images,
+                            )
+                        return escaped
                     self._navigate_history(sequence, buffer)
                     self._refresh(prompt_text(), buffer)
                     continue
                 char = decoder.decode(data)
                 if not char:
+                    continue
+                if self._on_overlay_key is not None and self._on_overlay_key(char):
+                    self._refresh(prompt_text(), buffer, search=search)
                     continue
                 if self._jump_mode is not None:
                     direction = self._jump_mode
@@ -617,54 +618,6 @@ class TerminalLineEditor:
         if matched:
             buffer.set_text(search.match_text)
         return matched
-    def _submission(self, result: TerminalSubmission) -> TerminalSubmission:
-        text = self._session.expanded_text() if self._session else result.text
-        return result if text == result.text else TerminalSubmission(
-            text, queue_next=result.queue_next, images=result.images)
-    @staticmethod
-    def _apply_escape_sequence(
-        sequence: bytes,
-        buffer: EditBuffer | list[str],
-        *,
-        images: tuple[ImageRef, ...] = (),
-    ) -> Optional[TerminalSubmission | ReplControl]:
-        """应用光标/删除类转义键；特殊提交动作直接返回。"""
-        if isinstance(buffer, list):
-            state = EditBuffer("".join(buffer))
-        else:
-            state = buffer
-
-        if not sequence:
-            return ReplControl.INTERRUPT       # 单独 ESC
-        if sequence == b"[Z":                  # Shift-Tab
-            return ReplControl.CYCLE_PERMISSION
-        if sequence in (b"\r", b"\n", b"[13;3u", b"[27;3;13~"):
-            return TerminalSubmission(
-                state.text, queue_next=True, images=images)  # Alt+Enter
-        if sequence in (b"[13;2u", b"[27;2;13~"):  # Shift+Enter
-            state.insert("\n")
-        elif sequence in (b"[D", b"OD"):       # Left
-            state.move_left()
-        elif sequence in (b"[C", b"OC"):       # Right
-            state.move_right()
-        elif sequence in (b"[H", b"OH", b"[1~", b"[7~"):  # Home
-            state.move_home()
-        elif sequence in (b"[F", b"OF", b"[4~", b"[8~"):  # End
-            state.move_end()
-        elif sequence == b"[3~":               # Delete
-            state.delete()
-        elif sequence == b"[3;5~":             # Ctrl-Delete
-            state.delete_word_after()
-        elif sequence in (b"b", b"B"):         # Alt-B
-            state.move_word_left()
-        elif sequence in (b"f", b"F"):         # Alt-F
-            state.move_word_right()
-        elif sequence == b"\x7f":              # Alt-Backspace
-            state.delete_word_before()
-        if isinstance(buffer, list):
-            buffer[:] = list(state.text)
-        return None
-
     def _navigate_history(
         self, sequence: bytes, buffer: EditBuffer | list[str]
     ) -> bool:

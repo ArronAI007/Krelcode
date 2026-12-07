@@ -410,7 +410,7 @@ class ConversationHost:
                 skills_reload=skills_reload, controller=controller,
                 command_registry=processor.command_registry,
                 diff_handler=self.presenter.handle_diff_command,
-            )
+                overlay_output=self.presenter.show_command_overlay)
             if action.command == "/memory":
                 self.presenter.refresh_memory_cache()
             return result if result is not None else False

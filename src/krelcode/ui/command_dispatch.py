@@ -50,6 +50,7 @@ async def _handle_command(
     controller: Optional[SessionController] = None,
     command_registry: Optional[CommandRegistry] = None,
     diff_handler: Optional[Callable[[str], Awaitable[bool]]] = None,
+    overlay_output: Optional[Callable[[str, tuple[str, ...]], bool]] = None,
 ) -> CommandResult | bool | None:
     """兼容入口：终端展示命令留在 UI，业务命令委托 SessionController。"""
     if not user_input.startswith("/"):
@@ -100,8 +101,13 @@ async def _handle_command(
             command_registry=command_registry,
         )
     result = await controller.execute_command(user_input)
-    for line in result.output:
-        print(line)
+    shown = (
+        overlay_output(user_input, result.output)
+        if overlay_output is not None and result.output else False
+    )
+    if not shown:
+        for line in result.output:
+            print(line)
     if result.clear_tool_outputs:
         renderer.clear_tool_outputs()
     if result.run_prompt is not None:

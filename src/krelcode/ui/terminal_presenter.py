@@ -55,7 +55,13 @@ from .repl_primitives import (
 from .repl_surface import match_slash_commands, print_banner
 from .status_line import StatusLineRenderer, format_cwd, read_git_branch
 from .tui.mouse import MouseEvent
-from .tui.overlay import DiffOverlay, OverlayStack
+from .tui.interactive import (
+    ApprovalOverlay,
+    HelpOverlay,
+    SessionTreeOverlay,
+    tree_rows_from_lines,
+)
+from .tui.overlay import DiffOverlay, Overlay, OverlayStack
 from .tui.panels import build_panels
 
 
@@ -256,13 +262,13 @@ class TerminalPresenter:
             mouse_reporting=(
                 self.alt_screen is not None or self.tui_mouse),
             on_mouse_click=self.handle_transcript_mouse,
+            on_overlay_key=self._handle_overlay_key,
             on_copy=(
                 self.alt_screen.copy_selection
                 if self.alt_screen is not None else None
             ),
             on_external_editor=self._open_external_editor,
         )
-
     def _open_external_editor(self, text: str) -> Optional[str]:
         """Run $VISUAL/$EDITOR on the draft and return the edited text."""
         command = (
@@ -298,7 +304,56 @@ class TerminalPresenter:
                 except OSError:
                     pass
             self.prompt.resume_or_show(self.prompt_text)
+    def show_command_overlay(
+        self, command: str, output: tuple[str, ...],
+    ) -> bool:
+        """Render command output as a modal overlay in fullscreen mode."""
+        if self.alt_screen is None or not output:
+            return False
+        name = command.strip().split(maxsplit=1)[0]
+        overlay: Overlay
+        if name == "/help":
+            overlay = HelpOverlay(lines=output)
+        elif name == "/tree":
+            overlay = SessionTreeOverlay(rows=tree_rows_from_lines(output))
+        elif name == "/model":
+            overlay = HelpOverlay(id="model", lines=output)
+        else:
+            return False
+        self.overlays.push(overlay)
+        self._render_overlay()
+        return True
+    def _render_overlay(self) -> None:
+        if not self.overlays.active:
+            return
+        terminal = shutil.get_terminal_size((80, 24))
+        lines = self.overlays.render(
+            max(1, terminal.columns - 1),
+            max(8, terminal.lines - 8),
+            color=self.use_color,
+        )
+        self.prompt.set_panels(lines)
+        self.prompt.resume_or_show(self.prompt_text)
 
+    def _handle_overlay_key(self, key: str) -> bool:
+        if not self.overlays.active:
+            return False
+        if isinstance(self.overlays.top, DiffOverlay):
+            return False
+        result = self.overlays.handle_key(key)
+        if result in {"approve", "reject", "always"}:
+            self.overlays.remove("approval")
+            if self.runner is not None:
+                self.runner.resolve_approval(
+                    {"approve": "y", "reject": "n", "always": "a"}[result])
+        if not self.overlays.active:
+            self.prompt.set_panels(())
+            self.refresh_panels(
+                queue_size=len(self.runner.queue) if self.runner else 0)
+            self.prompt.resume_or_show(self.prompt_text)
+        else:
+            self._render_overlay()
+        return True
     def _register_tool_click_anchor(self, index: int) -> None:
         self._tool_click_anchors[index] = self._output_row_sequence
 
@@ -563,7 +618,6 @@ class TerminalPresenter:
     def finish(self) -> None:
         self.prompt.finish()
         self.prompt.clear_current_line()
-
     def on_session_event(self, event: AgentEvent) -> None:
         self.renderer(event)
         if isinstance(event, RunStarted):
@@ -646,6 +700,12 @@ class TerminalPresenter:
             self._emit(f"  {self.redact(review.notice)}\n")
         self._emit(
             "  允许执行? [y]是 / [n]否 / [a]始终允许此命令（直接 Enter=否）\n")
+        if self.alt_screen is not None and self.runner is not None:
+            self.overlays.push(ApprovalOverlay(
+                title=f"审批 · {tool_call.name}",
+                detail=f"{self.redact(detail)}",
+            ))
+            self._render_overlay()
 
     async def handle_diff_command(self, arguments: str) -> bool:
         """Open or navigate the current approval/Git diff review."""
