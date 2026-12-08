@@ -17,6 +17,15 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
             "version", "显示当前 Krelcode 版本", kind=ui,
             help="显示当前 Krelcode CLI 版本；本地执行，不调用模型"),
         CommandSpec(
+            # 业务命令（不是 UI 命令）：必须走 controller 分发，否则前台会静默吞掉
+            # ——/status 的数据来自 loop.services，headless/SDK 也需要同一份。
+            "status", "查看运行时快照（队列/租约/待对账/投递健康）",
+            available_during_run=True,
+            argument_hint="[--json]",
+            help=("显示运行时只读快照：任务与排队、租约、公平性、子代理槽、"
+                  "事件投递失败、事件流降级、容量压力、待对账；"
+                  "`/status --json` 输出同一份机器可读结构")),
+        CommandSpec(
             "history", "查看当前对话历史",
             help="查看当前对话历史"),
         CommandSpec(

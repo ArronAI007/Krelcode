@@ -544,8 +544,9 @@ ROOT_MODULE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
         # Doctor diagnoses the *installed* runtime state, so it decodes the
         # persisted task records with the same codec the runtime loads them
         # with (read-only; it never drives agent execution).
-        "agent", "config", "core", "enterprise", "llm", "runtime", "safety",
-        "telemetry",
+        "agent", "config", "core", "contracts", "enterprise", "llm", "runtime",
+        "safety", "telemetry",
+        # contracts 是最底层（只依赖 core），doctor 需要它读取运行时快照 DTO。
         # doctor 需要只读检查会话历史协议（tool call 与 tool 结果配对），
         # 修复时必须复用 session 层的编码器；session 不 import doctor，
         # 该边单向、不构成环。

@@ -14,6 +14,8 @@ the remaining call sites migrate incrementally.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+
+from ....core.input_inbox import InputInbox
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -377,6 +379,9 @@ class CoreRuntimeServices:
     runtime_snapshot_provider: Optional[
         Callable[["RuntimeSnapshot"], "RuntimeSnapshot"]
     ] = None
+    # 只读运行时快照端口（/status、daemon status、doctor 共用同一份投影）。
+    # session/daemon/entrypoints 不能 import runtime，因此由 bootstrap 注入。
+    runtime_snapshot_port: Optional[object] = None
     artifact_store: Optional["ArtifactStorePort"] = None
     workspace_store: Optional["WorkspaceStorePort"] = None
 
@@ -447,6 +452,9 @@ class SessionRuntimeServices:
     recorder: Optional[SessionRecorderPort] = None
     principal: Optional["PrincipalPort"] = None
     enterprise_policy: Optional["EnterprisePolicyPort"] = None
+    # 排队输入的单一收件箱（steering / follow_up 的意图与去向）。
+    # 放在 core，agent 与 session 都能看见；由 bootstrap 装配一次。
+    input_inbox: Optional["InputInbox"] = None
 
 
 @dataclass(slots=True)

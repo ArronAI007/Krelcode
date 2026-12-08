@@ -90,6 +90,13 @@ async def build_session_services(
         run_mode=context.run_mode.value,
         policy_allowed=context.enterprise_policy.allow_telemetry,
     )
+    # 只读运行时快照：/status、daemon status、doctor 共用同一份投影。
+    # session/daemon 不能 import runtime，因此端口在这里（唯一装配点）注入。
+    from ...core.input_inbox import InputInbox  # noqa: PLC0415
+
+    loop.services.session.input_inbox = InputInbox()
+    loop.services.core.runtime_snapshot_port = _build_runtime_snapshot(
+        context, core, loop, telemetry_runtime)
     loop.telemetry = cast(TelemetryServicePort, telemetry_runtime)
     telemetry_runtime.attach(loop.bus)
     # assembly 自检：本阶段应已挂上的关键订阅者（audit 由企业策略决定）。
@@ -109,6 +116,91 @@ async def build_session_services(
         model_switch=model_switch,
         telemetry_runtime=telemetry_runtime,
     )
+
+
+def _build_runtime_snapshot(
+    context: ApplicationBuildContext,
+    core: CoreServices,
+    loop: object,
+    telemetry_runtime: TelemetryRuntime,
+) -> object | None:
+    """构造快照端口；缺 provider 的段会显式报 unavailable，而不是填 0。"""
+    from ...runtime.execution.runtime_snapshot import (  # noqa: PLC0415
+        TaskRuntimeSnapshot,
+    )
+
+    task_runtime = core.runtime.task_runtime
+    if task_runtime is None:
+        return None
+    event_bus = core.loop.services.core.bus
+    return TaskRuntimeSnapshot(
+        task_runtime,
+        durable=str(context.settings.runtime.durability_profile) != "ephemeral",
+        delivery_health_provider=_delivery_health_provider(event_bus),
+        stream_state_provider=_stream_state_provider(core.runtime),
+        subagent_utilization_provider=_subagent_provider(core),
+    )
+
+
+def _stream_state_provider(
+    runtime: AgentRuntime,
+) -> Callable[[], Mapping[str, object]]:
+    """当前查询事件流的降级状态（F2 诊断用）；没有查询时保持 unattached。"""
+
+    def _state() -> Mapping[str, object]:
+        engine = runtime.query_engine
+        degradation = engine.degradation
+        return {
+            "mode": str(degradation.mode),
+            "dropped_count": int(degradation.dropped_count),
+            "cursor": int(degradation.cursor),
+        }
+
+    return _state
+
+
+def _subagent_provider(
+    core: "CoreServices",
+) -> Callable[[], Tuple[int, int | None]] | None:
+    """子代理占用：优先 limiter 快照，其次按活动 id 计数。"""
+    subagents = getattr(core, "subagents", None)
+    if subagents is None:
+        return None
+
+    def _usage() -> tuple[int, int | None]:
+        limiter = subagents.orchestration_limiter
+        if limiter is not None:
+            snapshot = limiter.snapshot()
+            return int(snapshot.active_subagents), int(snapshot.total)
+        return len(subagents.active_ids()), None
+
+    return _usage
+
+
+from typing import Callable, Mapping, Sequence, Tuple  # noqa: E402
+
+from ...agent.turn.entry.runtime import AgentRuntime  # noqa: E402
+from ...core.events import EventBus  # noqa: E402
+
+
+def _delivery_health_provider(
+    event_bus: "EventBus",
+) -> Callable[[], Sequence[Tuple[str, int, str, int | None]]]:
+    """把 EventBus 的 DeliveryHealth 投影成快照需要的最小行。"""
+
+    def _rows() -> Tuple[Tuple[str, int, str, int | None], ...]:
+        health = event_bus.delivery_health
+        rows = []
+        for item in health():
+            rows.append((
+                str(getattr(item, "subscriber", "")),
+                int(getattr(item, "failure_count", 0) or 0),
+                str(getattr(item, "last_failure_kind", "") or ""),
+                None,
+            ))
+        return tuple(rows)
+
+    return _rows
 
 
 __all__ = ["SessionServices", "build_session_services"]

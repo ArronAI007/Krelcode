@@ -53,3 +53,4 @@ class CommandContext:
     plan_manager: Optional[PlanManagerPort] = None
     rewind: Optional[RewindPort] = None
     jobs: Optional[ShellJobCommandPort] = None
+    runtime_snapshot: Optional[object] = None

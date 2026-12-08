@@ -444,4 +444,6 @@ class SessionController:
             plan_manager=self.plan_manager,
             rewind=self.rewind,
             jobs=cast(Optional[ShellJobCommandPort], self.jobs),
+            runtime_snapshot=getattr(
+                self.loop.services.core, "runtime_snapshot_port", None),
         )

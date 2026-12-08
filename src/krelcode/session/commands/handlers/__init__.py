@@ -54,6 +54,7 @@ from .session_ops import (
     handle_sessions,
     handle_tree,
 )
+from .runtime_ops import handle_status
 from .state_ops import handle_state
 
 CommandHandler = Callable[[CommandContext], Awaitable[CommandResult]]
@@ -65,6 +66,7 @@ BUILTIN_HANDLERS: dict[str, CommandHandler] = {
     "commands": handle_commands,
     "session": handle_session,
     "state": handle_state,
+    "status": handle_status,
     "sessions": handle_sessions,
     "tree": handle_tree,
     "resume": handle_resume,

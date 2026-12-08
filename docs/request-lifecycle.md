@@ -116,6 +116,11 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 可重建事件（流式增量/进度）丢弃并计数，不可重建事件转入待补发队列或靠
 `read_events(after_sequence)` 补齐。
 
+可观测：`/status`（REPL）、`daemon status` 的 `runtime` 键、`krelcode doctor --runtime`
+输出**同一份**运行时快照（字段与单位一致）：任务/排队、租约、公平性、子代理槽、
+事件投递失败、事件流降级、容量压力、待对账。没有 live 运行时（doctor）时报
+`source=persisted`，内存段显式 `unavailable`，不伪造 0。
+
 收尾与恢复：取消收尾有 `cancel_finish_budget_seconds` 预算，超预算时任务停在
 `CANCELLING` 并写 `pending_reconcile` 证据由 reconciler 收口；载入会话时先做历史协议修复
 （缺配对 tool 结果 → 只截尾部并报告丢弃条数），再发首个请求。

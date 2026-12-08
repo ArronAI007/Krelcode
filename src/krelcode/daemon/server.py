@@ -68,6 +68,7 @@ class DaemonServer:
         auto_approve: bool = False,
         permission_mode: Optional[str] = None,
         agent_runtime_factory: Optional[DaemonAgentRuntimeFactory] = None,
+        runtime_snapshot_port: Optional[object] = None,
         log: Callable[[str], None] = print,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
@@ -81,6 +82,8 @@ class DaemonServer:
         self.auto_approve = bool(auto_approve)
         self.permission_mode = permission_mode
         self.agent_runtime_factory = agent_runtime_factory
+        # 只读运行时快照端口（bootstrap 注入）；缺省时 status 里报 unavailable。
+        self.runtime_snapshot_port = runtime_snapshot_port
         self.log = log
         self.instance_id = new_instance_id()
         self.started_at = time.time()
@@ -444,7 +447,28 @@ class DaemonServer:
             "agents": len(self.agent_store.list()),
             "agent_runtime_loaded": self.agent_service.runtime_loaded,
             "issues": [*self.job_store.issues[-10:], *self.agent_store.issues[-10:]],
+            "runtime": self._runtime_snapshot(),
         }
+
+    def _runtime_snapshot(self) -> Dict[str, object]:
+        """同一份快照契约（三入口一致）；没有端口时显式 unavailable。"""
+        from ..contracts.runtime_snapshot import (
+            RuntimeSnapshot,
+            SnapshotSource,
+        )
+
+        port = self.runtime_snapshot_port
+        take = getattr(port, "snapshot", None)
+        if callable(take):
+            snapshot = take()
+            if isinstance(snapshot, RuntimeSnapshot):
+                return snapshot.as_dict()
+        return RuntimeSnapshot(
+            source=SnapshotSource.UNAVAILABLE,
+            unavailable_reason=(
+                "daemon 尚未注入运行时快照端口" if port is None
+                else "运行时快照端口未返回有效快照"),
+        ).as_dict()
 
     # -- jobs ------------------------------------------------------------------
 

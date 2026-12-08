@@ -38,7 +38,7 @@ krelcode [子命令] [选项]
 
 | 子命令 | 说明 | 专属旗标 |
 |--------|------|----------|
-| `doctor` | 环境自检（Python/key/配置/git/工作区/任务状态/Sandbox/MCP 命令），✓⚠✗ 报告；有 ✗ 退出码 1 | `--migrate-task-state`（旧版本写入的任务状态重算 `AgentContract` 身份并落盘，只重算 hash/id，不改语义）、`--quarantine-stale-state`（把当前版本无法读取的持久化任务状态移入 `tasks.stale-<时间戳>`，不动会话历史与记忆）、`--check-session <path>`（检查会话历史协议：每个 tool call 是否有配对结果）、`--repair-session <path> [--apply]`（默认 dry-run；`--apply` 写回前自动备份 `.bak-<时间戳>`） |
+| `doctor` | 环境自检（Python/key/配置/git/工作区/任务状态/Sandbox/MCP 命令），✓⚠✗ 报告；有 ✗ 退出码 1 | `--migrate-task-state`（旧版本写入的任务状态重算 `AgentContract` 身份并落盘，只重算 hash/id，不改语义）、`--quarantine-stale-state`（把当前版本无法读取的持久化任务状态移入 `tasks.stale-<时间戳>`，不动会话历史与记忆）、`--runtime`（输出运行时只读快照；`source=persisted`，内存段需 live 运行时）、`--check-session <path>`（检查会话历史协议：每个 tool call 是否有配对结果）、`--repair-session <path> [--apply]`（默认 dry-run；`--apply` 写回前自动备份 `.bak-<时间戳>`） |
 | `init` | 生成 `krelcode.toml` + `AGENTS.md` 模板（不覆盖已有文件） | `--force` |
 | `review` | 评审当前 git 变更（只读工具集，天然安全） | `--staged`（只评审暂存区）、`--focus "重点"` |
 | `security-review` | 防御性安全审查：security-review Workflow、本地只读工具池、JSON Schema 报告与 CI 风险门禁 | `--staged`、`--focus "重点"`、`--fail-on <严重度>`、`--output-format json` |
@@ -1556,6 +1556,24 @@ JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_de
 `subagent_finished`
 `shell_job_started` `shell_job_finished` `user_steered`
 `run_finished` `history`(快照)。
+
+### 7.0.0 运行时快照（`/status` · daemon `status` · `doctor --runtime`）
+
+三处输出**同一份** `RuntimeSnapshot`（`contracts/runtime_snapshot.py`），字段与单位一致：
+
+| 段 | 内容 |
+|---|---|
+| `tasks` | `active` / `queued` / `oldest_queue_wait_ms` / `by_status` |
+| `leases` | 活动租约、最长持有 `oldest_lease_age_ms`、`fencing_tokens` |
+| `fairness` | 每租户 `queued`/`active`、优先级老化、background 预留槽 |
+| `subagents` | 活动数与槽位（**不计入** `tasks.active`） |
+| `delivery` | 每订阅者 `failure_count` / `last_failure_kind`（订阅者永不退订） |
+| `stream` | `mode` / `dropped_count` / `cursor` |
+| `capacity` | `storage_pressure` / `draining` / `admission_limit` |
+| `reconcile` | 待对账任务 id、残留阶段、已等待 `since_ms` |
+
+`source` 三态：`live`（有运行时）/ `persisted`（doctor 读落盘）/ `unavailable`（拿不到，
+数值为 `null` 而不是 0，并给 `unavailable_reason`）。`schema_version` 不一致时直接报错。
 
 ### 7.0.1 事件投递与收尾预算（`[event_delivery]`）
 

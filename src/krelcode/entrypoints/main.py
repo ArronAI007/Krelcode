@@ -53,18 +53,18 @@ def _run_doctor(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     for line in doctor_mod.maybe_maintain_task_state(workspace, args):
         print(line)
+    runtime_lines, runtime_results = doctor_mod.runtime_maintenance(args)
     session_lines, session_results = doctor_mod.session_maintenance(args)
-    for line in session_lines:
+    for line in (*runtime_lines, *session_lines):
         print(line)
     results = doctor_mod.run_all_checks(
         workspace,
         bundle.data,
         config_path,
         config_bundle=bundle,
-    ) + list(session_results)
+    ) + list(runtime_results) + list(session_results)
     print(doctor_mod.format_report(results))
     return doctor_mod.exit_code(results)
-
 
 def _run_init(args: argparse.Namespace) -> int:
     from krelcode.scaffold import scaffold_workspace

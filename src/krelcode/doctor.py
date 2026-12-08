@@ -712,3 +712,44 @@ def session_maintenance(args: Any) -> tuple[tuple[str, ...], tuple[CheckResult, 
             Path(repair_path), apply=bool(getattr(args, "apply", False))))
         results.append(check_session_history(Path(repair_path)))
     return tuple(lines), tuple(results)
+
+
+def check_runtime(workspace: Path) -> CheckResult:
+    """只读持久化视图的运行时快照（``source=persisted``）。
+
+    doctor 是独立进程，没有 live runtime：能报持久化任务分布与待对账清单，
+    内存段（租约/公平性/投递健康/降级/子代理）显式报"不可用"而不是 0。
+    """
+    from .core.layout import WorkspaceLayout as _Layout
+    from .contracts.runtime_snapshot import SnapshotSource
+    from .runtime.execution.runtime_snapshot import persisted_snapshot
+
+    directory = _Layout.for_workspace(workspace).runtime_task_state_dir
+    snapshot = persisted_snapshot(directory)
+    tasks = snapshot.tasks
+    reconcile = snapshot.reconcile
+    assert snapshot.source is SnapshotSource.PERSISTED
+    by_status = dict(tasks.by_status) if tasks is not None else {}
+    pending = reconcile.pending_count if reconcile is not None else 0
+    if not by_status and not pending:
+        return CheckResult("运行时快照", STATUS_OK, "无持久化任务状态（source=persisted）")
+    broken = by_status.get("failed", 0) + by_status.get("cancelling", 0)
+    detail = (
+        f"source=persisted · 任务 {sum(by_status.values())} 个"
+        f"（{', '.join(f'{k}={v}' for k, v in sorted(by_status.items()))}）"
+        f" · 待对账 {pending} 个"
+    )
+    if pending:
+        ids = ", ".join(item.task_id for item in (reconcile.pending if reconcile else ())[:5])
+        detail += f"（{ids}；运行中的 daemon 启动时会收口，或用 /status 看 live 视图）"
+    return CheckResult(
+        "运行时快照", STATUS_WARN if (broken or pending) else STATUS_OK, detail)
+
+
+def runtime_maintenance(args: Any) -> tuple[tuple[str, ...], tuple[CheckResult, ...]]:
+    """处理 ``doctor --runtime``（把分派留在 doctor，CLI 维持 ≤800 行）。"""
+    if not bool(getattr(args, "runtime", False)):
+        return (), ()
+    workspace = Path(getattr(args, "workspace", ".")).expanduser().resolve()
+    # 只回结果：报告由 format_report 统一输出，避免同一行打印两次。
+    return (), (check_runtime(workspace),)
