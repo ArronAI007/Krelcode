@@ -13,7 +13,7 @@ from krelcode.contracts.capacity import CapacityClass, capacity_class_for
 from krelcode.contracts.runtime_state import RuntimeTaskState, RuntimeTaskStatus
 from krelcode.contracts.runtime_task import RuntimeTask
 
-__all__ = ["CapacityCounts", "count_states"]
+__all__ = ["CapacityCounts", "count_states", "subagent_slots"]
 
 _ACTIVE_STATUSES = frozenset({
     RuntimeTaskStatus.RUNNING,
@@ -41,6 +41,20 @@ class CapacityCounts:
         if resolved is CapacityClass.SUBAGENT:
             return self.active_subagents
         return self.active_user_tasks
+
+
+def subagent_slots(class_limits: object) -> int:
+    """从 ClassLimits 读出子代理槽（供 CapacityLimits 与准入同源）。
+
+    没有类上限时返回 0，由调用方决定回落值（当前是容量默认 8）。
+    """
+    per_class = getattr(class_limits, "per_class", None)
+    if not isinstance(per_class, Mapping):
+        return 0
+    for key, value in per_class.items():
+        if CapacityClass(key) is CapacityClass.SUBAGENT:
+            return max(0, int(value))
+    return 0
 
 
 def count_states(

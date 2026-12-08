@@ -100,7 +100,13 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
         )
     limit = _limit_view()
     if limit is not None:
-        total = "不设上限" if limit["total"] is None else str(limit["total"])
+        if limit["total"] is None:
+            effective = limit.get("effective_total")
+            total = (
+                f"不设总上限（按类合计 {effective}）"
+                if effective is not None else "不设总上限")
+        else:
+            total = str(limit["total"])
         lines.append(
             f"  编排上限: {total}（{limit['source']}"
             + (f"，{limit['default_basis']}" if limit.get("default_basis") else "")

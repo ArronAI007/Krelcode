@@ -218,6 +218,52 @@ def test_required_sections_constant_guards_drift() -> None:
             f"REQUIRED_SECTIONS 与 as_dict 漂移: {key}")
 
 
+def test_status_shows_effective_ceiling_when_total_disabled() -> None:
+    """T025：disabled 时文本不能只说"不设总上限"，要报按类合计。"""
+    from krelcode.contracts.orchestration_limit import (
+        LimitSource,
+        OrchestrationLimitView,
+    )
+    from krelcode.session.commands.handlers.runtime_ops import (
+        render_runtime_snapshot,
+    )
+
+    class _Snapshot:
+        def as_dict(self) -> dict[str, object]:
+            return {}
+
+        source = SnapshotSource.LIVE
+        durable = True
+        unavailable_reason = ""
+        tasks = None
+        leases = None
+        fairness = None
+        subagents = None
+        delivery = None
+        stream = None
+        capacity = None
+        reconcile = None
+
+    class _Port:
+        def snapshot(self) -> _Snapshot:
+            return _Snapshot()
+
+        def limit_view(self) -> OrchestrationLimitView:
+            return OrchestrationLimitView(
+                total=None, source=LimitSource.DISABLED,
+                active_tasks=1, active_subagents=2, queued=0,
+                effective_total=10,
+            )
+
+    from krelcode.session.commands.handlers.runtime_ops import _ACTIVE_PORT
+    token = _ACTIVE_PORT.set(_Port())
+    try:
+        text = "\n".join(render_runtime_snapshot(_Snapshot()))  # type: ignore[arg-type]
+    finally:
+        _ACTIVE_PORT.reset(token)
+    assert "按类合计 10" in text
+
+
 def test_doctor_runtime_flag_reads_persisted_view(tmp_path: Path) -> None:
     state_dir = tmp_path / ".krelcode" / "runtime" / "tasks"
     task_dir = state_dir / "task-9"

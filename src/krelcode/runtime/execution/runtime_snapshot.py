@@ -199,15 +199,21 @@ class TaskRuntimeSnapshot:
         tasks = counts.active_user_tasks
         provider = self._limit
         if provider is None:
+            scheduler = getattr(self.runtime, "_fair_scheduler", None)
             return OrchestrationLimitView(
                 total=None, active_tasks=tasks, active_subagents=subagents,
                 queued=queued, source=LimitSource.DISABLED,
                 default_basis="未注入上限投影",
+                effective_total=getattr(
+                    scheduler, "effective_max_active", None),
             )
         total, source, basis = provider()
+        scheduler = getattr(self.runtime, "_fair_scheduler", None)
+        effective = getattr(scheduler, "effective_max_active", None)
         return OrchestrationLimitView(
             total=total, active_tasks=tasks, active_subagents=subagents,
             queued=queued, source=source, default_basis=basis,
+            effective_total=effective,
         )
 
     def _subagent_section(self) -> SubagentSection:

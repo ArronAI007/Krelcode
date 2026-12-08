@@ -218,6 +218,43 @@ def test_disabled_total_falls_back_to_class_limits() -> None:
     assert started == 6
 
 
+def test_disabled_total_is_surfaced_as_effective_ceiling() -> None:
+    """SC-004（T025）：disabled 时快照必须报出实际封顶，而不是只有 None。"""
+    from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+
+    async def scenario() -> tuple[int | None, int | None, int | None]:
+        runtime = LocalTaskRuntime(
+            max_concurrency=2, class_limits=_limits(2, 8, None))
+        release = asyncio.Event()
+        executor = _Gate(release)
+        items = [
+            runtime.submit(_task("u0"), executor),
+            runtime.submit(_task("u1"), executor),
+            *(runtime.submit(_task(f"s{i}", subagent=True), executor)
+              for i in range(3)),
+        ]
+        await asyncio.sleep(0.05)
+        view = TaskRuntimeSnapshot(runtime).limit_view()
+        scheduler_ceiling = runtime._fair_scheduler.effective_max_active
+        payload = view.as_dict()
+        release.set()
+        for item in items:
+            await asyncio.gather(item.wait(), return_exceptions=True)
+        return view.total, payload["effective_total"], scheduler_ceiling  # type: ignore[return-value]
+
+    total, effective, scheduler_ceiling = asyncio.run(scenario())
+    assert total is None, "disabled 时 total 仍应为 None（显式不设）"
+    assert effective == 10, "必须报出按类合计的实际封顶"
+    assert effective == scheduler_ceiling, "快照封顶必须等于准入封顶"
+
+
+def test_capacity_report_uses_settings_subagent_slots() -> None:
+    """FR-002（T026）：容量报告与准入同源，不能各自默认 8。"""
+    runtime = LocalTaskRuntime(
+        max_concurrency=2, class_limits=_limits(2, 3, None))
+    assert runtime.capacity.limits.max_subagents == 3
+
+
 def test_scheduler_rejects_when_class_full() -> None:
     async def scenario() -> bool:
         scheduler = LocalFairTaskScheduler(

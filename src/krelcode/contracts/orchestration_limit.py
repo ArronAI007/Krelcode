@@ -32,6 +32,8 @@ class OrchestrationLimitView:
     queued: int = 0
     source: LimitSource | str = LimitSource.DERIVED
     default_basis: str = ""
+    #: 实际生效的活动上限：``total`` 为空（不设总上限）时等于各类上限之和。
+    effective_total: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source", LimitSource(self.source))
@@ -42,6 +44,9 @@ class OrchestrationLimitView:
         if (self.total is None) != (self.source is LimitSource.DISABLED):
             raise ValueError(
                 "OrchestrationLimitView.total=None 必须且只能与 source=disabled 搭配")
+        if self.effective_total is not None:
+            object.__setattr__(
+                self, "effective_total", max(0, int(self.effective_total)))
         object.__setattr__(self, "default_basis", str(self.default_basis or ""))
 
     @property
@@ -49,10 +54,16 @@ class OrchestrationLimitView:
         return self.active_tasks + self.active_subagents
 
     @property
+    def ceiling(self) -> int | None:
+        """实际封顶：有总上限用它，否则用有效总上限（各类之和）。"""
+        return self.total if self.total is not None else self.effective_total
+
+    @property
     def saturated(self) -> bool:
-        if self.total is None:
+        ceiling = self.ceiling
+        if ceiling is None:
             return False
-        return self.active_total >= self.total
+        return self.active_total >= ceiling
 
     def as_dict(self) -> Mapping[str, object]:
         return {
@@ -62,4 +73,5 @@ class OrchestrationLimitView:
             "queued": self.queued,
             "source": LimitSource(self.source).value,
             "default_basis": self.default_basis,
+            "effective_total": self.effective_total,
         }

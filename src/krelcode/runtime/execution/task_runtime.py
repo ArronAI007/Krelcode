@@ -115,7 +115,7 @@ from .task_commit_queue import (
     TaskCommitOperation,
     TaskCommitQueueFull,
 )
-from .capacity_counts import count_states
+from .capacity_counts import count_states, subagent_slots
 from krelcode.contracts.capacity import capacity_class_for
 from .fair_scheduler import LocalFairTaskScheduler
 from .state_tiering import LocalStateTierManager
@@ -244,8 +244,8 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
         self.approval_case_store = approval_case_store
         self.capacity = capacity_controller or LocalCapacityController(
             CapacityLimits(
-                max_active_tasks=self.max_concurrency,
-                max_queued_tasks=self.max_queue_size,
+                max_active_tasks=self.max_concurrency, max_queued_tasks=self.max_queue_size,
+                max_subagents=subagent_slots(class_limits) or 8,
             ))
         self._fair_scheduler = LocalFairTaskScheduler(
             max_active=self.max_concurrency,
