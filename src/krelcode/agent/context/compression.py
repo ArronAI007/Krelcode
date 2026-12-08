@@ -43,8 +43,14 @@ from krelcode.agent.prompt.prompt_surface_contract import (
     PromptSurfaceResult,
 )
 from krelcode.agent.context.summary_request import (
+    SUMMARY_SYSTEM_PROMPT,
     build_summary_prompt,
     run_summary_request,
+)
+from krelcode.agent.context.summary_chunking import (
+    SummaryCoverage,
+    SummarySurface,
+    render_compact_input,
 )
 from krelcode.agent.context.compact_render import (
     render_messages,
@@ -56,35 +62,13 @@ from krelcode.agent.context.tool_microcompact import (
     ToolMicrocompactor,
 )
 from krelcode.agent.context.compaction_lifecycle import apply_compaction_coverage, merge_compaction_summaries
-SUMMARY_SYSTEM_PROMPT = """\
-You are the structured compact engine for a coding agent. Return exactly one
-JSON object, with no markdown prose, matching this schema:
-{
-  "goal": "current user goal",
-  "completed": ["work that is already finished and should not be repeated"],
-  "decisions": ["durable decisions"],
-  "files": [{"path": "relative/path", "status": "created|modified|read|touched", "note": "why it matters"}],
-  "tests": [{"name": "test command or check", "status": "passed|failed|skipped|unknown", "detail": "exit/result detail"}],
-  "open_issues": ["unfinished work or blockers"],
-  "next_steps": ["concrete next actions"],
-  "critical_constraints": ["requirements, boundaries, or risks that must not be violated"]
-}
-Merge the previous summary with the new completed turns. Never drop an old
-completed item, constraint, decision, file, test status, goal, or open issue
-unless the new evidence explicitly resolves or supersedes it. Keep paths and
-test status exact. Reply in the conversation's language. All fields are
-required; use empty arrays when unknown. Do not add version or any other field.
-"""
 SUMMARY_PREFIX = "[上下文摘要] "
 DEFAULT_MAX_TOKENS = 100_000
 DEFAULT_KEEP_RECENT = 10
 DEFAULT_KEEP_RECENT_TOKENS = 0
 DEFAULT_LOW_WATERMARK_RATIO = 0.60
 MIN_MESSAGES_TO_COMPRESS = 6  # 太短的历史压缩无意义（防抖动/死循环）
-MAX_MESSAGE_RENDER_CHARS = 2_000
 MAX_SUMMARY_INPUT_TOKENS = 24_000
-SUMMARY_RETRY_ATTEMPTS = 2
-SUMMARY_RETRY_DELAY_SECONDS = 0.5
 # 工具结果驱逐（第一道防线）
 DEFAULT_KEEP_RECENT_TOOLS = MICROCOMPACT_KEEP_RECENT_TOOLS
 MIN_EVICT_CHARS = 200              # 兼容旧调用：短结果驱逐无收益
@@ -176,6 +160,7 @@ class CompactResult:
     before_tokens: int
     after_tokens: int
     source_savings: Tuple[Tuple[str, int], ...]
+    coverage: Optional[SummaryCoverage] = None
     previous_generation: int = 0
     high_watermark_tokens: int = 0
     low_watermark_tokens: int = 0
@@ -233,6 +218,13 @@ class ContextManager:
         self.last_summary: Optional[CompactSummary] = None
         self.last_summary_source = ""
         self.last_generation = 0
+        self.last_summary_coverage: Optional[SummaryCoverage] = None
+        self.summary_surface = SummarySurface(
+            llm=llm,
+            contract=surface_contract,
+            redactor=redactor,
+            prompt_surface_registry=prompt_surface_registry,
+        )
 
     @property
     def high_watermark_tokens(self) -> int:
@@ -249,6 +241,7 @@ class ContextManager:
         self.last_summary_source = summary.source if summary else ""
         self.last_generation = summary.generation if summary else 0
         self.last_compact_result = None
+        self.last_summary_coverage = None
         return summary
 
     def restore_summary(self, summary: object) -> None:
@@ -568,6 +561,7 @@ class ContextManager:
             before_tokens=before_tokens,
             after_tokens=after_tokens,
             source_savings=savings,
+            coverage=self.last_summary_coverage,
             previous_generation=previous.generation if previous else 0,
             high_watermark_tokens=self.high_watermark_tokens,
             low_watermark_tokens=self.low_watermark_tokens,
@@ -604,8 +598,10 @@ class ContextManager:
             previous_json + working_text + str(focus or ""))
         conversation_budget = max(
             1_000, self.summary_input_tokens - overhead_tokens)
-        rendered = render_messages(
-            middle, max_total_tokens=conversation_budget)
+        # 分块摘要：覆盖待压缩区间的每一条消息（超出单次上限时 map→reduce）
+        rendered, self.last_summary_coverage = await render_compact_input(
+            middle, budget_tokens=conversation_budget,
+            surface=self.summary_surface)
         prompt = build_summary_prompt(
             previous_json=previous_json,
             working_text=working_text,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from krelcode.core.messages import Message
 from krelcode.core.tokens import estimate_text_tokens
@@ -28,6 +28,16 @@ def _render_one(message: Message, max_chars: int) -> str:
             for tc in message.tool_calls)
         parts.append(f"调用工具: {calls}")
     return " ".join(parts)
+
+
+def render_message(
+    message: Message,
+    max_chars: int = MAX_MESSAGE_RENDER_CHARS,
+) -> Tuple[str, bool]:
+    """渲染单条消息，并报告是否发生截断（截断必须可计数，不能静默）。"""
+    content = message.content or ""
+    truncated = bool(content) and len(content) > max_chars
+    return _render_one(message, max_chars), truncated
 
 
 def render_messages(
@@ -74,4 +84,9 @@ def split_turn_cut(
     return min(candidates, key=lambda index: (abs(index - requested), -index))
 
 
-__all__ = ["MAX_MESSAGE_RENDER_CHARS", "render_messages", "split_turn_cut"]
+__all__ = [
+    "MAX_MESSAGE_RENDER_CHARS",
+    "render_message",
+    "render_messages",
+    "split_turn_cut",
+]

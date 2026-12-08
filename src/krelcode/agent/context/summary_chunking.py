@@ -1,0 +1,286 @@
+"""待压缩区间的分块摘要（map → reduce）。
+
+问题：``compact_render.render_messages(max_total_tokens=...)`` 从尾部往前挑选，
+超限即 ``break``，并在头部插一行"[更早的 N 条消息已省略]"。也就是说，被压缩区间里
+最老的那一段（常常是任务起因、用户最初的约束）在**进入摘要之前**就被丢掉。
+
+本模块的保证：
+
+* **覆盖 100%**：待压缩区间每条消息都落进某个块；省略数恒为 0。
+* **块数有上限**（``MAX_CHUNKS``）：超限先做二级合并（reduce），不丢消息、不无限加调用。
+* **降级可见**：某块摘要失败 → 该块降级为它的渲染文本（``status="degraded"``），
+  整段仍然进入最终摘要，不会整块消失。
+* **截断计数**：单条消息因 ``MAX_MESSAGE_RENDER_CHARS`` 被截断时按条计数。
+
+最终产物仍是**一段渲染文本**，交给既有的结构化摘要路径（``build_summary_prompt`` →
+``CompactSummary.from_model_json_text``）：provider 与前端无感。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Optional, Sequence, Tuple
+
+from krelcode.core.messages import Message
+from krelcode.core.redact import SecretRedactor
+from krelcode.core.tokens import estimate_text_tokens
+from krelcode.llm.base import LLMProvider
+
+from .compact_render import render_message
+from krelcode.agent.prompt.prompt_surface_contract import (
+    PromptSurfaceContract,
+)
+from .summary_request import run_summary_request
+
+__all__ = [
+    "CHUNK_SYSTEM_PROMPT",
+    "MAX_CHUNKS",
+    "ChunkPlan",
+    "SummaryChunk",
+    "SummaryCoverage",
+    "SummarySurface",
+    "plan_chunks",
+    "render_compact_input",
+]
+
+#: 一次压缩最多发起多少个块摘要调用（超过则先二级合并）。
+MAX_CHUNKS = 8
+#: 单块摘要的最小预算，避免把块切得过碎（每次切块都多一次模型调用）。
+MIN_CHUNK_TOKENS = 1_000
+DEGRADED = "degraded"
+OK = "ok"
+DEGRADED_PREFIX = "[块摘要失败，以下为该块原始内容（未省略）] "
+
+CHUNK_SYSTEM_PROMPT = """\
+You compress ONE slice of a longer coding-agent conversation for a later merge step.
+Return plain prose bullet points, no JSON, no markdown fences.
+
+Rules:
+- Preserve the user's original goal, explicit constraints and prohibitions verbatim
+  when they appear in this slice.
+- Keep file paths, commands, error messages and test statuses exact.
+- Never invent facts that are not in this slice.
+- Reply in the conversation's language. Be dense; no preamble.
+"""
+
+ChunkSummarizer = Callable[[str], Awaitable[str]]
+
+
+@dataclass(frozen=True)
+class SummarySurface:
+    """块摘要所需的模型侧依赖（由 ``ContextManager`` 注入）。"""
+
+    llm: LLMProvider
+    contract: PromptSurfaceContract
+    redactor: Optional[SecretRedactor] = None
+    prompt_surface_registry: object | None = None
+
+
+@dataclass(frozen=True)
+class SummaryChunk:
+    """分块摘要的一段。``start``/``end`` 是待压缩消息的零基半开区间。"""
+
+    index: int
+    start: int
+    end: int
+    tokens: int
+    status: str = OK
+    text: str = ""
+
+    @property
+    def messages(self) -> int:
+        return max(0, self.end - self.start)
+
+
+@dataclass(frozen=True)
+class SummaryCoverage:
+    """覆盖事实（进报告与事件）。"""
+
+    compactable: int
+    covered: int
+    omitted: int
+    truncated: int
+    chunks: int
+    degraded: int = 0
+
+    @property
+    def complete(self) -> bool:
+        return self.omitted == 0 and self.covered == self.compactable
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "compactable": self.compactable,
+            "covered": self.covered,
+            "omitted": self.omitted,
+            "truncated": self.truncated,
+            "chunks": self.chunks,
+            "degraded": self.degraded,
+        }
+
+
+@dataclass(frozen=True)
+class ChunkPlan:
+    """切块结果；``render`` 逐块摘要后再按块序合并。"""
+
+    chunks: Tuple[SummaryChunk, ...]
+    truncated: int
+    budget_tokens: int
+
+    @property
+    def compactable(self) -> int:
+        return self.chunks[-1].end if self.chunks else 0
+
+    def coverage(self, chunks: Sequence[SummaryChunk] = ()) -> SummaryCoverage:
+        rendered = tuple(chunks) or self.chunks
+        covered = sum(chunk.messages for chunk in rendered)
+        return SummaryCoverage(
+            compactable=self.compactable,
+            covered=covered,
+            # 切块不丢消息：块数上限靠二级合并解决，而不是省略
+            omitted=max(0, self.compactable - covered),
+            truncated=self.truncated,
+            chunks=len(rendered),
+            degraded=sum(1 for chunk in rendered if chunk.status == DEGRADED),
+        )
+
+    @property
+    def fits(self) -> bool:
+        """整段是否一次装得下（装得下就走零额外调用的直通路径）。"""
+        return len(self.chunks) == 1 and self.chunks[0].tokens <= self.budget_tokens
+
+    async def render(
+        self,
+        summarize: ChunkSummarizer,
+        *,
+        max_chunks: int = MAX_CHUNKS,
+    ) -> Tuple[str, Tuple[SummaryChunk, ...]]:
+        if self.fits:
+            # 不超限：原样渲染（与历史行为一致，不多付模型调用）
+            chunk = self.chunks[0]
+            return chunk.text, (chunk,)
+        mapped: Tuple[SummaryChunk, ...] = tuple([
+            await _map_chunk(chunk, summarize) for chunk in self.chunks
+        ])
+        if len(mapped) <= max_chunks:
+            return "\n\n".join(chunk.text for chunk in mapped), mapped
+        reduced = await _reduce_chunks(mapped, summarize, max_chunks)
+        return "\n\n".join(chunk.text for chunk in reduced), reduced
+
+
+def plan_chunks(
+    messages: Sequence[Message],
+    *,
+    budget_tokens: int,
+    min_chunk_tokens: int = MIN_CHUNK_TOKENS,
+) -> ChunkPlan:
+    """把待压缩消息切成连续的块；每块至少 1 条消息（绝不丢消息）。"""
+    budget = max(min_chunk_tokens, int(budget_tokens or 0))
+    chunks: list[SummaryChunk] = []
+    lines: list[str] = []
+    truncated = 0
+    start = 0
+    tokens = 0
+    index = 0
+    for position, message in enumerate(messages):
+        rendered, was_truncated = render_message(message)
+        truncated += 1 if was_truncated else 0
+        cost = estimate_text_tokens(rendered)
+        if position > start and tokens + cost > budget:
+            chunks.append(SummaryChunk(
+                index=index, start=start, end=position, tokens=tokens,
+                text="\n".join(lines)))
+            index += 1
+            start = position
+            tokens = 0
+            lines = []
+        tokens += cost
+        lines.append(rendered)
+    if start < len(messages):
+        chunks.append(SummaryChunk(
+            index=index, start=start, end=len(messages), tokens=tokens,
+            text="\n".join(lines)))
+    return ChunkPlan(
+        chunks=tuple(chunks), truncated=truncated, budget_tokens=budget)
+
+
+async def render_compact_input(
+    messages: Sequence[Message],
+    *,
+    budget_tokens: int,
+    surface: SummarySurface,
+) -> Tuple[str, SummaryCoverage]:
+    """切块 → 逐块摘要 → 合并，返回（渲染文本，覆盖事实）。"""
+    plan = plan_chunks(messages, budget_tokens=budget_tokens)
+    if not plan.chunks:
+        return "", plan.coverage()
+    text, chunks = await plan.render(_surface_summarizer(surface))
+    return text, plan.coverage(chunks)
+
+
+def _surface_summarizer(surface: SummarySurface) -> ChunkSummarizer:
+    async def summarize(rendered: str) -> str:
+        result = await run_summary_request(
+            surface.llm,
+            rendered,
+            system_prompt=CHUNK_SYSTEM_PROMPT,
+            contract=surface.contract,
+            redactor=surface.redactor,
+            prompt_surface_registry=surface.prompt_surface_registry,
+        )
+        text = str(result.text or "").strip()
+        if not result.ok or not text:
+            raise RuntimeError(
+                f"chunk summary failed: {result.status or 'empty'}")
+        return text
+
+    return summarize
+
+
+async def _map_chunk(
+    chunk: SummaryChunk,
+    summarize: ChunkSummarizer,
+) -> SummaryChunk:
+    try:
+        text = await summarize(chunk.text)
+    except Exception:
+        # 降级：保留该块原始渲染内容（不丢消息，且可见）
+        text = f"{DEGRADED_PREFIX}{chunk.text}"
+        return SummaryChunk(
+            index=chunk.index, start=chunk.start, end=chunk.end,
+            tokens=chunk.tokens, status=DEGRADED, text=text)
+    return SummaryChunk(
+        index=chunk.index, start=chunk.start, end=chunk.end,
+        tokens=chunk.tokens, status=OK, text=text)
+
+
+async def _reduce_chunks(
+    chunks: Tuple[SummaryChunk, ...],
+    summarize: ChunkSummarizer,
+    max_chunks: int,
+) -> Tuple[SummaryChunk, ...]:
+    """块数超限时的二级合并：按序分成 ≤max_chunks 组，各组再摘要一次。"""
+    group_size = _ceil_div(len(chunks), max(1, max_chunks))
+    reduced: list[SummaryChunk] = []
+    for index, offset in enumerate(range(0, len(chunks), group_size)):
+        group = chunks[offset:offset + group_size]
+        joined = "\n\n".join(chunk.text for chunk in group)
+        degraded = any(chunk.status == DEGRADED for chunk in group)
+        try:
+            text = await summarize(joined)
+            status = DEGRADED if degraded else OK
+        except Exception:
+            text = f"{DEGRADED_PREFIX}{joined}"
+            status = DEGRADED
+        reduced.append(SummaryChunk(
+            index=index,
+            start=group[0].start,
+            end=group[-1].end,
+            tokens=sum(chunk.tokens for chunk in group),
+            status=status,
+            text=text,
+        ))
+    return tuple(reduced)
+
+
+def _ceil_div(value: int, divisor: int) -> int:
+    return -(-value // divisor)

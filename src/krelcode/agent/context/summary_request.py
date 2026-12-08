@@ -16,6 +16,26 @@ from krelcode.agent.prompt.prompt_surface_contract import (
 )
 from krelcode.contracts.prompt_surface import PromptSurfaceContract, SurfaceObserver
 
+SUMMARY_SYSTEM_PROMPT = """\
+You are the structured compact engine for a coding agent. Return exactly one
+JSON object, with no markdown prose, matching this schema:
+{
+  "goal": "current user goal",
+  "completed": ["work that is already finished and should not be repeated"],
+  "decisions": ["durable decisions"],
+  "files": [{"path": "relative/path", "status": "created|modified|read|touched", "note": "why it matters"}],
+  "tests": [{"name": "test command or check", "status": "passed|failed|skipped|unknown", "detail": "exit/result detail"}],
+  "open_issues": ["unfinished work or blockers"],
+  "next_steps": ["concrete next actions"],
+  "critical_constraints": ["requirements, boundaries, or risks that must not be violated"]
+}
+Merge the previous summary with the new completed turns. Never drop an old
+completed item, constraint, decision, file, test status, goal, or open issue
+unless the new evidence explicitly resolves or supersedes it. Keep paths and
+test status exact. Reply in the conversation's language. All fields are
+required; use empty arrays when unknown. Do not add version or any other field.
+"""
+
 SUMMARY_RETRY_ATTEMPTS = 2
 SUMMARY_RETRY_DELAY_SECONDS = 0.5
 
@@ -83,6 +103,7 @@ async def run_summary_request(
 
 __all__ = [
     "SUMMARY_RETRY_ATTEMPTS",
+    "SUMMARY_SYSTEM_PROMPT",
     "SUMMARY_RETRY_DELAY_SECONDS",
     "build_summary_prompt",
     "run_summary_request",

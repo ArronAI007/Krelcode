@@ -63,6 +63,7 @@ from krelcode.agent.context.rehydration import apply_compaction_rehydration, emi
 from krelcode.agent.context.context_manifest import emit_context_manifest
 from krelcode.agent.context.compaction_lifecycle import build_compaction_commit_snapshot, complete_compaction_lifecycle
 from krelcode.agent.context.compression import CompactResult
+from krelcode.agent.context.summary_chunking import SummaryCoverage
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.prompt.fragments import (
     is_rule_fragment,
@@ -299,6 +300,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             "post_compact",
             {"before_tokens": str(before), "after_tokens": str(after)},
         )
+        coverage = _coverage_of(result)
         await host._emit(ContextCompressed(
             before,
             after,
@@ -313,6 +315,9 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
                 else manager.low_watermark_tokens),
             source_savings=(
                 result.source_savings if result is not None else ()),
+            omitted_messages=coverage.omitted,
+            truncated_messages=coverage.truncated,
+            chunk_count=coverage.chunks,
             checkpoint_id=checkpoint.id if checkpoint is not None else "",
             summary=(
                 result.summary.render() if result is not None else ""),
@@ -730,3 +735,10 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
 
 
 __all__ = ["ContextTurnCoordinator", "ContextTurnRequest", "INTERRUPTED_NOTE"]
+
+
+def _coverage_of(result: Optional[CompactResult]) -> SummaryCoverage:
+    """压缩结果的覆盖事实；无结果时用零值（不隐藏，只是确实没有压缩）。"""
+    if result is None:
+        return SummaryCoverage(0, 0, 0, 0, 0)
+    return result.coverage or SummaryCoverage(0, 0, 0, 0, 0)

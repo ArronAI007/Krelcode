@@ -40,6 +40,10 @@ class ContextCompressed(AgentEvent):
     checkpoint_id: str = ""
     summary: str = ""
     summary_attempt: Mapping[str, object] = field(default_factory=dict)
+    # 覆盖事实：省略/截断必须可见（不得只写日志）
+    omitted_messages: int = 0
+    truncated_messages: int = 0
+    chunk_count: int = 0
 
 
 @dataclass(frozen=True)

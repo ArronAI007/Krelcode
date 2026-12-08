@@ -339,7 +339,7 @@ def output_style_prompt_surfaces(
 def auxiliary_prompt_surfaces(
     extra: Sequence[PromptSurfaceDescriptor] = (),
 ) -> tuple[PromptSurfaceDescriptor, ...]:
-    from krelcode.agent.context.compression import SUMMARY_SYSTEM_PROMPT
+    from krelcode.agent.context.summary_request import SUMMARY_SYSTEM_PROMPT
 
     return (
         PromptSurfaceDescriptor(

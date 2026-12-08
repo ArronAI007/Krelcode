@@ -17,6 +17,7 @@ from .compaction_attempt import (
     compaction_summary_attempt,
 )
 from .context_plan import history_digest
+from .summary_chunking import SummaryCoverage
 
 
 class CompactManagerPort(Protocol):
@@ -168,6 +169,8 @@ class BackgroundCompactScheduler:
         after_tokens = estimate_history_tokens(current_history)
         if self.bus is not None and result is not None:
             summary = getattr(result, "summary", None)
+            coverage = getattr(result, "coverage", None) or SummaryCoverage(
+                0, 0, 0, 0, 0)
             await self.bus.emit(ContextCompressed(
                 before_tokens=int(getattr(result, "before_tokens", before_tokens)),
                 after_tokens=int(getattr(result, "after_tokens", after_tokens)),
@@ -181,6 +184,9 @@ class BackgroundCompactScheduler:
                     result, "low_watermark_tokens", 0)),
                 source_savings=tuple(getattr(result, "source_savings", ())),
                 summary_attempt=summary_attempt,
+                omitted_messages=coverage.omitted,
+                truncated_messages=coverage.truncated,
+                chunk_count=coverage.chunks,
             ))
         if self.on_committed is not None and result is not None:
             await self.on_committed(
