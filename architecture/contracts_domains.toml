@@ -112,6 +112,7 @@ modules = [
 
 [domains]
 orchestration = [
+  "orchestration_limit",
   "orchestration_limiter",
 ]
 agent = [
