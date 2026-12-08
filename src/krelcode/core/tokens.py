@@ -13,6 +13,10 @@ from typing import Iterable
 from .image_tokens import estimate_image_tokens
 from .messages import ImageBlock, Message, TextBlock
 
+#: 估算口径版本。口径（换算法、计价范围）变化时 +1。
+#: 缓存层（HistoryMetricsCache）据此失效，避免长驻进程把旧口径数字带过来。
+ESTIMATE_VERSION = 2
+
 CHARS_PER_TOKEN = 4
 
 
@@ -145,6 +149,7 @@ class MessageTokenCache:
 
 
 __all__ = [
+    "ESTIMATE_VERSION",
     "CHARS_PER_TOKEN",
     "MessageTokenCache",
     "estimate_history_tokens",

@@ -242,6 +242,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             extra_tokens=extra_tokens,
             output_reserve_tokens=output_reserve_tokens,
             model_context_window=model_context_window,
+            history_tokens=history_tokens,  # 上一行刚测过，不要重算整段历史
         )
         hook_result = None
         if needs_compression:

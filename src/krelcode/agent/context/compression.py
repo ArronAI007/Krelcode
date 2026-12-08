@@ -62,6 +62,11 @@ from krelcode.agent.context.tool_microcompact import (
     ToolMicrocompactor,
 )
 from krelcode.agent.context.compaction_lifecycle import apply_compaction_coverage, merge_compaction_summaries
+from krelcode.agent.context.compact_savings import (
+    source_savings,
+    source_savings_from_counts,
+    tool_result_tokens,
+)
 SUMMARY_PREFIX = "[上下文摘要] "
 DEFAULT_MAX_TOKENS = 100_000
 DEFAULT_KEEP_RECENT = 10
@@ -260,14 +265,18 @@ class ContextManager:
         extra_tokens: int = 0,
         output_reserve_tokens: int = 0,
         model_context_window: Optional[int] = None,
+        history_tokens: Optional[int] = None,
     ) -> bool:
         """Check the full request budget, not just serialized history.
 
         ``extra_tokens`` covers assembled system context, tool schemas and
         provider wire overhead. The model-window constraint additionally
-        reserves the provider's real output limit.
+        reserves the provider's real output limit.  ``history_tokens`` reuses
+        an already measured total; omitting it recomputes as before.
         """
-        request_tokens = estimate_history_tokens(history) + max(0, extra_tokens)
+        measured = estimate_history_tokens(history) if history_tokens is None \
+            else int(history_tokens)
+        request_tokens = measured + max(0, extra_tokens)
         return self._exceeds_constraints(
             request_tokens,
             output_reserve_tokens=output_reserve_tokens,
@@ -339,7 +348,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=_source_savings(history, work),
+                source_savings=source_savings(history, work),
             )
             self.last_compact_preview = preview
             return preview
@@ -353,7 +362,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=_source_savings(history, work),
+                source_savings=source_savings(history, work),
             )
             self.last_compact_preview = preview
             return preview
@@ -386,7 +395,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=_source_savings(history, work),
+                source_savings=source_savings(history, work),
             )
             self.last_compact_preview = preview
             return preview
@@ -405,7 +414,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=_source_savings(history, work),
+                source_savings=source_savings(history, work),
             )
             self.last_compact_preview = preview
             return preview
@@ -441,7 +450,7 @@ class ContextManager:
             preview_text=render_messages(middle),
             high_watermark_tokens=self.high_watermark_tokens,
             low_watermark_tokens=self.low_watermark_tokens,
-            source_savings=_source_savings(history, projected),
+            source_savings=source_savings(history, projected),
         )
         self.last_compact_preview = preview
         return preview
@@ -476,21 +485,22 @@ class ContextManager:
             history, extra_tokens=extra_tokens,
             output_reserve_tokens=output_reserve_tokens,
             model_context_window=model_context_window,
+            history_tokens=preview.before_tokens,
         ):
             return False
 
         before_eviction_tokens = estimate_history_tokens(history)
-        before_eviction_tool_tokens = _tool_result_tokens(history)
+        before_eviction_tool_tokens = tool_result_tokens(history)
         evicted = (
             self.evict_old_tool_results(
                 history, current_turn_id=current_turn_id)
             if microcompact else 0
         )
-        eviction_savings = _source_savings_from_counts(
+        eviction_savings = source_savings_from_counts(
             before_tokens=before_eviction_tokens,
             after_tokens=estimate_history_tokens(history),
             before_tool_tokens=before_eviction_tool_tokens,
-            after_tool_tokens=_tool_result_tokens(history),
+            after_tool_tokens=tool_result_tokens(history),
         )
         if not force and not self.over_budget(
             history, extra_tokens=extra_tokens,
@@ -526,7 +536,7 @@ class ContextManager:
                 if not is_compact_summary_message(message.content))
         )
         before_tokens = estimate_history_tokens(history)
-        before_tool_tokens = _tool_result_tokens(history)
+        before_tool_tokens = tool_result_tokens(history)
         summary = await self._summarize(
             middle,
             previous=previous,
@@ -544,11 +554,11 @@ class ContextManager:
             },
         )]
         after_tokens = estimate_history_tokens(history)
-        savings = _source_savings_from_counts(
+        savings = source_savings_from_counts(
             before_tokens=before_tokens,
             after_tokens=after_tokens,
             before_tool_tokens=before_tool_tokens,
-            after_tool_tokens=_tool_result_tokens(history),
+            after_tool_tokens=tool_result_tokens(history),
         )
         boundary = preview.boundary
         self.last_summary = summary
@@ -828,41 +838,6 @@ def _projected_compact_tokens(
         + list(history[cut:])
     )
     return estimate_history_tokens(projected)
-
-
-def _tool_result_tokens(messages: Sequence[Message]) -> int:
-    return sum(estimate_message_tokens(message) for message in messages if message.role == "tool")
-
-
-def _source_savings(
-    before: Sequence[Message], after: Sequence[Message],
-) -> Tuple[Tuple[str, int], ...]:
-    before_tokens = estimate_history_tokens(list(before))
-    after_tokens = estimate_history_tokens(list(after))
-    return _source_savings_from_counts(
-        before_tokens=before_tokens,
-        after_tokens=after_tokens,
-        before_tool_tokens=_tool_result_tokens(before),
-        after_tool_tokens=_tool_result_tokens(after),
-    )
-
-
-def _source_savings_from_counts(
-    *,
-    before_tokens: int,
-    after_tokens: int,
-    before_tool_tokens: int,
-    after_tool_tokens: int,
-) -> Tuple[Tuple[str, int], ...]:
-    tool_saved = max(0, before_tool_tokens - after_tool_tokens)
-    conversation_before = max(0, before_tokens - before_tool_tokens)
-    conversation_after = max(0, after_tokens - after_tool_tokens)
-    conversation_saved = max(0, conversation_before - conversation_after)
-    return (
-        ("tool_results", tool_saved),
-        ("conversation", conversation_saved),
-        ("total", max(0, before_tokens - after_tokens)),
-    )
 
 
 def _safe_cut(history: List[Message], cut: int, head_count: int) -> int:

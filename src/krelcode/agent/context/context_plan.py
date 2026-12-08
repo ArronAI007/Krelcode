@@ -14,7 +14,10 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Iterable, Mapping, Sequence, cast
 
 from krelcode.core.messages import Message
-from krelcode.core.tokens import estimate_message_tokens
+from krelcode.core.tokens import (
+    ESTIMATE_VERSION,
+    estimate_message_tokens,
+)
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
 from krelcode.agent.prompt.prompt_plan import PromptPlanSnapshot
 
@@ -98,10 +101,12 @@ class HistoryMetricsCache:
     The digest algorithm is byte-for-byte identical to ``history_digest``:
     a JSON array of ``history_message_payload`` objects.  Appends update a
     running SHA-256 and token total; rewinds, replacements or in-place content
-    changes rebuild from scratch.
+    changes rebuild from scratch.  The estimate version is recorded so a
+   口径 change in this process cannot serve stale token totals.
     """
 
     def __init__(self) -> None:
+        self.estimate_version = ESTIMATE_VERSION
         self._messages: list[Message] = []
         self._signatures: list[tuple[object, ...]] = []
         self._token_counts: list[int] = []
@@ -110,6 +115,7 @@ class HistoryMetricsCache:
         self._count = 0
 
     def clear(self) -> None:
+        self.estimate_version = ESTIMATE_VERSION
         self._messages.clear()
         self._signatures.clear()
         self._token_counts.clear()
@@ -119,6 +125,11 @@ class HistoryMetricsCache:
 
     def measure(self, history: Iterable[Message]) -> HistoryMetrics:
         items = list(history)
+        if self.estimate_version != ESTIMATE_VERSION:
+            # 口径变了：旧数字不可信，整段重建
+            self._rebuild(items)
+            return HistoryMetrics(
+                tokens=self._total_tokens, digest=self._digest())
         if self._is_prefix(items):
             for message in items[len(self._messages):]:
                 self._append(message)

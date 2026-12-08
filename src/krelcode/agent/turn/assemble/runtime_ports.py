@@ -105,6 +105,7 @@ class ContextManagerPort(Protocol):
         extra_tokens: int = 0,
         output_reserve_tokens: int = 0,
         model_context_window: Optional[int] = None,
+        history_tokens: Optional[int] = None,
     ) -> bool: ...
 
     async def maybe_compress(
