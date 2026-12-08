@@ -115,6 +115,10 @@ def restore_session(
             f"（会话链条断裂 {projection_stats['broken']} 处：父条目缺失，"
             "历史按可达祖先链重建）")
     if repair.repaired:
+        dropped = repair.dropped_tool_calls + repair.dropped_tool_results
+        # 记在服务上：restore 发生在 recorder 建立之前，而源会话必须只读，
+        # 所以 repair 条目由 setup_session 在新分支文件里补写（T034）。
+        services.session.pending_repair_dropped = dropped
         log(
             "（已修复被中断的上一轮："
             + "；".join(repair.detail)

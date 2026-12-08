@@ -66,6 +66,13 @@ def setup_session(
         metadata=metadata,
     )
     recorder.attach(loop.services.core.bus, policy=recorder_policy)
+    pending_repair = int(
+        getattr(loop.services.session, "pending_repair_dropped", 0) or 0)
+    if pending_repair:
+        # 载入时修复掉的条目：在**新分支**文件里留一条 repair 事实（源会话只读）。
+        recorder.record_repair(
+            dropped_count=pending_repair, reason="repaired while loading")
+        loop.services.session.pending_repair_dropped = 0
     loop.services.session.recorder = recorder
     if memory_store is not None:
         memory_store.bind_session(session_path.stem)

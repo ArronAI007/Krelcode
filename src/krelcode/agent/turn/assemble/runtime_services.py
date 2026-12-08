@@ -456,6 +456,8 @@ class SessionRuntimeServices:
     # 排队输入的单一收件箱（steering / follow_up 的意图与去向）。
     # 放在 core，agent 与 session 都能看见；由 bootstrap 装配一次。
     input_inbox: Optional["InputInbox"] = None
+    #: 载入会话时修复掉的条数（restore 写、setup_session 读并落 repair 条目）
+    pending_repair_dropped: int = 0
 
 
 @dataclass(slots=True)

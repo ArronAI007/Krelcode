@@ -112,3 +112,30 @@ def test_projected_history_is_repaired_before_provider(tmp_path: Path) -> None:
     assert unpaired_tool_calls(history) == 0, "修复后协议必须合法"
     assert report.repaired is True
     assert report.detail, "修复必须给出可见说明"
+
+
+def test_load_time_repair_is_recorded_in_branch(tmp_path: Path) -> None:
+    """T034/FR-003：载入期修复要在**新分支**文件里留 repair 条目（源文件只读）。"""
+    from krelcode.session.recorder import SessionRecorder
+
+    source = tmp_path / "source.jsonl"
+    _write_snapshot(source, [Message.user("一")])
+    append_entry(source, _entry("s:1", "", "一"))
+    before = source.read_bytes()
+
+    # 新分支：recorder 补写 repair 条目
+    branch = tmp_path / "branch.jsonl"
+    from krelcode.core.events import EventBus
+
+    recorder = SessionRecorder(branch, lambda: [Message.user("一")])
+    recorder.attach(EventBus())
+    recorder.record_repair(dropped_count=2, reason="repaired while loading")
+    recorder.flush_history()
+
+    kinds = [
+        json.loads(line)["kind"]
+        for line in branch.read_text(encoding="utf-8").splitlines()
+        if line.strip() and json.loads(line).get("type") == "entry"
+    ]
+    assert "repair" in kinds, "新分支必须留下 repair 事实"
+    assert source.read_bytes() == before, "源会话不得被修改"

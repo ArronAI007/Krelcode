@@ -161,6 +161,12 @@ class CheckpointSessionServicesPort(Protocol):
     @property
     def memory(self) -> Optional[MemoryStorePort]: ...
 
+    @property
+    def pending_repair_dropped(self) -> int: ...
+
+    @pending_repair_dropped.setter
+    def pending_repair_dropped(self, value: int) -> None: ...
+
 
 class CheckpointExtensionServicesPort(Protocol):
     @property
