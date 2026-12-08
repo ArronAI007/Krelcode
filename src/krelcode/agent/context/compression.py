@@ -14,7 +14,6 @@
 from __future__ import annotations
 import json
 import time
-from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 from krelcode.core.messages import Message, ToolCall
@@ -58,15 +57,15 @@ from krelcode.agent.context.compact_render import (
     split_turn_cut,
 )
 from krelcode.agent.context.tool_microcompact import (
+    EvictionPlan,
     DEFAULT_KEEP_RECENT_TOOLS as MICROCOMPACT_KEEP_RECENT_TOOLS,
     MicrocompactReport,
     ToolMicrocompactor,
 )
 from krelcode.agent.context.compaction_lifecycle import apply_compaction_coverage, merge_compaction_summaries
 from krelcode.agent.context.compact_savings import (
-    source_savings,
+    TokenMeter,
     source_savings_from_counts,
-    tool_result_tokens,
 )
 SUMMARY_PREFIX = "[上下文摘要] "
 DEFAULT_MAX_TOKENS = 100_000
@@ -225,6 +224,8 @@ class ContextManager:
         self.last_summary_source = ""
         self.last_generation = 0
         self.last_summary_coverage: Optional[SummaryCoverage] = None
+        self.meter = TokenMeter()          # 一次压缩内共享的逐消息 token 缓存
+        self._pending_eviction: Optional[EvictionPlan] = None
         self.summary_surface = SummarySurface(
             llm=llm,
             contract=surface_contract,
@@ -275,8 +276,8 @@ class ContextManager:
         reserves the provider's real output limit.  ``history_tokens`` reuses
         an already measured total; omitting it recomputes as before.
         """
-        measured = estimate_history_tokens(history) if history_tokens is None \
-            else int(history_tokens)
+        measured = (self.meter.tokens(history) if history_tokens is None
+                    else int(history_tokens))
         request_tokens = measured + max(0, extra_tokens)
         return self._exceeds_constraints(
             request_tokens,
@@ -302,12 +303,10 @@ class ContextManager:
     def evict_old_tool_results(
         self, history: List[Message], *, current_turn_id: str = "",
     ) -> int:
-        """Deterministic tool microcompaction used by the legacy API.
+        """Legacy API: deterministic tool microcompaction in place.
 
-        The actual policy lives in ``ToolMicrocompactor``: recent, error,
-        write/edit and plan/user-input results are protected, while older
-        large outputs become bounded structured summaries or references.
-        Messages are never removed, so tool-call/result pairing is preserved.
+        Policy lives in ``ToolMicrocompactor`` (recent/error/write results are
+        protected; messages are never removed, so pairing is preserved).
         """
         report = self.microcompactor.compact(
             history, trigger="compact", current_turn_id=current_turn_id)
@@ -325,16 +324,16 @@ class ContextManager:
         current_turn_id: str = "",
         microcompact: bool = True,
     ) -> CompactPreview:
-        """Preview source-level savings without mutating authoritative history."""
-        before = estimate_history_tokens(history)
-        work = deepcopy(history)
-        evicted = 0
-        if microcompact:
-            evicted = self.microcompactor.compact(
-                work, trigger="preview",
-                current_turn_id=current_turn_id,
-            ).compacted_count
-        after_eviction = estimate_history_tokens(work)
+        """Preview without mutating history: eviction is planned, not copied."""
+        before = self.meter.tokens(history)
+        plan = self._pending_eviction = (
+            self.microcompactor.plan(
+                history, trigger="preview", current_turn_id=current_turn_id,
+                tokens=self.meter.message) if microcompact else None)
+        after_eviction = plan.after_tokens if plan is not None else before
+        evicted = len(plan.entries) if plan is not None else 0
+        work = plan.projected(history) if plan is not None else list(history)
+        savings = plan.savings() if plan is not None else ()
         head_count = 1 if work and work[0].role == "system" else 0
         if not force and not self._exceeds_constraints(
             after_eviction + max(0, extra_tokens),
@@ -349,7 +348,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=source_savings(history, work),
+                source_savings=savings,
             )
             self.last_compact_preview = preview
             return preview
@@ -363,7 +362,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=source_savings(history, work),
+                source_savings=savings,
             )
             self.last_compact_preview = preview
             return preview
@@ -396,7 +395,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=source_savings(history, work),
+                source_savings=savings,
             )
             self.last_compact_preview = preview
             return preview
@@ -415,7 +414,7 @@ class ContextManager:
                 strategy="evict_tools" if evicted else "none",
                 high_watermark_tokens=self.high_watermark_tokens,
                 low_watermark_tokens=self.low_watermark_tokens,
-                source_savings=source_savings(history, work),
+                source_savings=savings,
             )
             self.last_compact_preview = preview
             return preview
@@ -444,14 +443,14 @@ class ContextManager:
             reason="",
             before_tokens=before,
             after_eviction_tokens=after_eviction,
-            after_tokens=estimate_history_tokens(projected),
+            after_tokens=self.meter.tokens(projected),
             evicted_tools=evicted,
             strategy="summarize",
             boundary=boundary,
             preview_text=render_messages(middle),
             high_watermark_tokens=self.high_watermark_tokens,
             low_watermark_tokens=self.low_watermark_tokens,
-            source_savings=source_savings(history, projected),
+            source_savings=self.meter.savings(history, projected),
         )
         self.last_compact_preview = preview
         return preview
@@ -476,32 +475,33 @@ class ContextManager:
         for a new completed turn instead of repeatedly summarizing the same
         tool results.
         """
+        # 先判预算：预算内直接返回，不规划驱逐（每步路径的常态）
+        if not force and not self.over_budget(
+            history, extra_tokens=extra_tokens,
+            output_reserve_tokens=output_reserve_tokens,
+            model_context_window=model_context_window,
+            history_tokens=self.meter.tokens(history),
+        ):
+            return False
         preview = self.preview_compact(
             history, force=force, extra_tokens=extra_tokens,
             output_reserve_tokens=output_reserve_tokens,
             model_context_window=model_context_window,
             current_turn_id=current_turn_id,
             microcompact=microcompact)
-        if not force and not self.over_budget(
-            history, extra_tokens=extra_tokens,
-            output_reserve_tokens=output_reserve_tokens,
-            model_context_window=model_context_window,
-            history_tokens=preview.before_tokens,
-        ):
-            return False
 
-        before_eviction_tokens = estimate_history_tokens(history)
-        before_eviction_tool_tokens = tool_result_tokens(history)
-        evicted = (
-            self.evict_old_tool_results(
-                history, current_turn_id=current_turn_id)
-            if microcompact else 0
-        )
+        before_eviction_tokens = self.meter.tokens(history)
+        before_eviction_tool_tokens = self.meter.tool_tokens(history)
+        # 复用 preview 的驱逐计划：同一批替换只应用一次
+        plan, self._pending_eviction = self._pending_eviction, None
+        report = plan.apply(history) if plan is not None else None
+        evicted = report.compacted_count if report is not None else 0
+        self.last_microcompact_report = report or self.last_microcompact_report
         eviction_savings = source_savings_from_counts(
             before_tokens=before_eviction_tokens,
-            after_tokens=estimate_history_tokens(history),
+            after_tokens=self.meter.tokens(history),
             before_tool_tokens=before_eviction_tool_tokens,
-            after_tool_tokens=tool_result_tokens(history),
+            after_tool_tokens=self.meter.tool_tokens(history),
         )
         if not force and not self.over_budget(
             history, extra_tokens=extra_tokens,
@@ -509,7 +509,7 @@ class ContextManager:
             model_context_window=model_context_window,
         ):
             self.last_compact_preview = replace(
-                preview, after_tokens=estimate_history_tokens(history),
+                preview, after_tokens=self.meter.tokens(history),
                 strategy="evict_tools" if evicted else preview.strategy,
                 boundary=None, preview_text="",
                 source_savings=eviction_savings,
@@ -519,7 +519,7 @@ class ContextManager:
         if not preview.eligible or preview.boundary is None:
             self.last_compact_preview = replace(
                 preview,
-                after_tokens=estimate_history_tokens(history),
+                after_tokens=self.meter.tokens(history),
                 evicted_tools=evicted,
                 strategy="evict_tools" if evicted else preview.strategy,
                 source_savings=eviction_savings,
@@ -536,8 +536,8 @@ class ContextManager:
                 1 for message in middle
                 if not is_compact_summary_message(message.content))
         )
-        before_tokens = estimate_history_tokens(history)
-        before_tool_tokens = tool_result_tokens(history)
+        before_tokens = self.meter.tokens(history)
+        before_tool_tokens = self.meter.tool_tokens(history)
         summary = await self._summarize(
             middle,
             previous=previous,
@@ -554,12 +554,12 @@ class ContextManager:
                 "compact_coverage": summary.coverage.as_dict(),
             },
         )]
-        after_tokens = estimate_history_tokens(history)
+        after_tokens = self.meter.tokens(history)
         savings = source_savings_from_counts(
             before_tokens=before_tokens,
             after_tokens=after_tokens,
             before_tool_tokens=before_tool_tokens,
-            after_tool_tokens=tool_result_tokens(history),
+            after_tool_tokens=self.meter.tool_tokens(history),
         )
         boundary = preview.boundary
         self.last_summary = summary

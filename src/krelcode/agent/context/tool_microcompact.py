@@ -20,8 +20,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from krelcode.core.messages import (
     ImageBlock,
@@ -31,7 +31,12 @@ from krelcode.core.messages import (
     TextBlock,
     ToolCall,
 )
-from krelcode.core.tokens import estimate_history_tokens
+from .compact_savings import source_savings_from_counts
+from krelcode.core.tokens import (
+    estimate_history_tokens,
+    estimate_message_tokens,
+    estimate_text_tokens,
+)
 
 DEFAULT_KEEP_RECENT_TOOLS = 6
 DEFAULT_MIN_COMPACT_CHARS = 200
@@ -96,6 +101,87 @@ class DedupedToolResult:
 
 
 @dataclass(frozen=True)
+class EvictionPlan:
+    """A computed-but-not-applied microcompaction (preview without a deepcopy).
+
+    ``texts`` maps message index → replacement content; ``cleared_blocks`` are
+    indices whose rich blocks must be dropped.  ``after_tokens`` is derived
+    from per-message deltas, so producing a plan never re-scans the history.
+    """
+
+    trigger: str = "manual"
+    before_tokens: int = 0
+    after_tokens: int = 0
+    before_tool_tokens: int = 0
+    after_tool_tokens: int = 0
+    texts: Mapping[int, str] = field(default_factory=dict)
+    cleared_blocks: Tuple[int, ...] = ()
+    entries: Tuple[ToolMicrocompactEntry, ...] = ()
+    duplicates: Tuple[DedupedToolResult, ...] = ()
+    preserved_count: int = 0
+    protected_count: int = 0
+    small_result_count: int = 0
+    recent_count: int = 0
+
+    @property
+    def saved_tokens(self) -> int:
+        return max(0, self.before_tokens - self.after_tokens)
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.texts)
+
+    def savings(self) -> Tuple[Tuple[str, int], ...]:
+        """压缩前后归因（tool_results / conversation / total）。"""
+        return source_savings_from_counts(
+            before_tokens=self.before_tokens,
+            after_tokens=self.after_tokens,
+            before_tool_tokens=self.before_tool_tokens,
+            after_tool_tokens=self.after_tool_tokens,
+        )
+
+    def apply(self, history: List[Message]) -> MicrocompactReport:
+        """Write the plan into ``history`` in place and return the report."""
+        for index in self.cleared_blocks:
+            message = history[index]
+            message.content = self.texts[index]
+            # Rich blocks duplicate or exceed textual output; the marker wins.
+            message.tool_blocks = None
+        return self.report(self.trigger)
+
+    def projected(self, history: List[Message]) -> List[Message]:
+        """A copy of ``history`` with the plan applied (no deepcopy)."""
+        if not self.texts:
+            return list(history)
+        return [
+            replace(message, content=self.texts[index], tool_blocks=None)
+            if index in self.texts else message
+            for index, message in enumerate(history)
+        ]
+
+    def report(self, trigger: str = "manual") -> MicrocompactReport:
+        return MicrocompactReport(
+            trigger=str(trigger or "manual"),
+            before_tokens=self.before_tokens,
+            after_tokens=self.after_tokens,
+            compacted_count=len(self.entries),
+            preserved_count=self.preserved_count,
+            protected_count=self.protected_count,
+            small_result_count=self.small_result_count,
+            recent_count=self.recent_count,
+            summarized_count=sum(
+                item.tier == "summary" for item in self.entries),
+            referenced_count=sum(
+                item.tier == "reference" for item in self.entries),
+            deduped_count=len(self.duplicates),
+            deduped_saved_tokens=sum(
+                item.saved_tokens for item in self.duplicates),
+            entries=self.entries,
+            duplicates=self.duplicates,
+        )
+
+
+@dataclass(frozen=True)
 class MicrocompactReport:
     """Result of one microcompaction pass.
 
@@ -152,6 +238,12 @@ ToolMicrocompactResult = MicrocompactReport
 ToolCompactReport = MicrocompactReport
 
 
+def _text_only_tokens(message: Message, text: str) -> int:
+    """替换后的单条 token：4 + 正文（blocks 被清空）。"""
+    del message
+    return 4 + estimate_text_tokens(text)
+
+
 class ToolMicrocompactor:
     """Replace old large tool results with bounded summaries/references."""
 
@@ -176,14 +268,33 @@ class ToolMicrocompactor:
         trigger: str = "manual",
         current_turn_id: str = "",
     ) -> MicrocompactReport:
-        """Microcompact ``history`` in place and return a safe report.
+        """Microcompact ``history`` in place and return a safe report."""
+        return self.plan(
+            history, trigger=trigger, current_turn_id=current_turn_id
+        ).apply(history)
+
+    def plan(
+        self,
+        history: List[Message],
+        *,
+        trigger: str = "manual",
+        current_turn_id: str = "",
+        tokens: Optional[Callable[[Message], int]] = None,
+    ) -> EvictionPlan:
+        """Compute replacements without touching ``history`` (preview path).
 
         Order matters: duplicate merging (lossless) runs **before** eviction
-        (lossy), so merged markers are never counted twice.
+        (lossy), so merged markers are never counted twice.  Token accounting
+        uses per-message deltas: the history is scanned exactly once.
         """
-        before = estimate_history_tokens(history)
+        count = tokens or estimate_message_tokens
+        before = sum(count(m) for m in history)
+        before_tool = sum(count(m) for m in history if m.role == "tool")
         call_map = _tool_call_map(history)
-        duplicates = self._dedupe_duplicates(history, call_map)
+        duplicates, dedupe_texts = self._plan_duplicates(history, call_map)
+        texts: Dict[int, str] = dict(dedupe_texts)
+        entries: List[ToolMicrocompactEntry] = []
+        preserved = protected = small = 0
         tool_indices = [
             index for index, message in enumerate(history)
             if message.role == "tool"
@@ -193,10 +304,7 @@ class ToolMicrocompactor:
         # The oldest half of eligible results become one-line references; the
         # newer half keeps a small structured preview.  With a tiny eligible
         # set, prefer the more informative summary tier.
-        reference_cut = max(0, len(eligible) // 2)
-        reference_indices = set(eligible[:reference_cut])
-        entries: List[ToolMicrocompactEntry] = []
-        preserved = protected = small = 0
+        reference_indices = set(eligible[:max(0, len(eligible) // 2)])
 
         for index in eligible:
             message = history[index]
@@ -206,13 +314,11 @@ class ToolMicrocompactor:
                 or (call.name if call is not None else "unknown")
             )
             meta = _message_tool_meta(message, call)
-            content = str(message.content or "")
+            content = texts.get(index, str(message.content or ""))
             rich_chars = _rich_content_chars(message.tool_blocks)
             effective_chars = max(len(content), rich_chars)
 
-            if content.startswith(COMPACTED_PREFIX) or content.startswith(
-                DEDUPE_PREFIX
-            ):
+            if content.startswith((COMPACTED_PREFIX, DEDUPE_PREFIX)):
                 preserved += 1
                 continue
             if self._is_protected(
@@ -239,14 +345,10 @@ class ToolMicrocompactor:
                     f"{details}]\n摘要: {preview}\n"
                     f"[{RECOVERY_HINT}]"
                 )
-
             if len(compacted) >= effective_chars:
                 preserved += 1
                 continue
-            message.content = compacted
-            # Rich blocks duplicate or exceed textual output.  Old compacted
-            # results are represented by their recovery reference instead.
-            message.tool_blocks = None
+            texts[index] = compacted
             entries.append(ToolMicrocompactEntry(
                 message_index=index,
                 tool_call_id=str(message.tool_call_id or ""),
@@ -255,36 +357,40 @@ class ToolMicrocompactor:
                 original_chars=effective_chars,
                 compacted_chars=len(compacted),
                 digest=hashlib.sha256(
-                    (str(message.tool_call_id or "") + tool_name + str(effective_chars))
-                    .encode("utf-8")
+                    (str(message.tool_call_id or "") + tool_name
+                     + str(effective_chars)).encode("utf-8")
                 ).hexdigest()[:16],
             ))
 
-        after = estimate_history_tokens(history)
-        report = MicrocompactReport(
+        after = before
+        after_tool = before_tool
+        for index, text in texts.items():
+            message = history[index]
+            delta = _text_only_tokens(message, text) - count(message)
+            after += delta
+            if message.role == "tool":
+                after_tool += delta
+        return EvictionPlan(
             trigger=str(trigger or "manual"),
             before_tokens=before,
-            after_tokens=after,
-            compacted_count=len(entries),
+            after_tokens=max(0, after),
+            before_tool_tokens=before_tool,
+            after_tool_tokens=max(0, after_tool),
+            texts=texts,
+            cleared_blocks=tuple(sorted(texts)),
+            entries=tuple(entries),
+            duplicates=tuple(duplicates),
             preserved_count=preserved,
             protected_count=protected,
             small_result_count=small,
             recent_count=len(recent),
-            summarized_count=sum(item.tier == "summary" for item in entries),
-            referenced_count=sum(item.tier == "reference" for item in entries),
-            deduped_count=len(duplicates),
-            deduped_saved_tokens=sum(item.saved_tokens for item in duplicates),
-            entries=tuple(entries),
-            duplicates=tuple(duplicates),
         )
-        self.last_report = report
-        return report
 
-    def _dedupe_duplicates(
+    def _plan_duplicates(
         self,
         history: List[Message],
         call_map: Mapping[str, ToolCall],
-    ) -> List[DedupedToolResult]:
+    ) -> Tuple[List[DedupedToolResult], Dict[int, str]]:
         """Merge identical tool results: keep the newest, mark the older ones.
 
         Identity is ``(tool_name, sha256(content))``: different tools or a
@@ -312,6 +418,7 @@ class ToolMicrocompactor:
                 (index, tool_name, content))
 
         merged: List[DedupedToolResult] = []
+        texts: Dict[int, str] = {}
         for (_, digest), items in groups.items():
             if len(items) < 2:
                 continue
@@ -321,14 +428,7 @@ class ToolMicrocompactor:
                 marker = f"{DEDUPE_PREFIX}：{DEDUPE_HINT}；原 {len(content)} 字符]"
                 if len(marker) >= len(content):
                     continue
-                history[index] = Message(
-                    role="tool",
-                    content=marker,
-                    tool_call_id=message.tool_call_id,
-                    tool_name=message.tool_name,
-                    tool_is_error=message.tool_is_error,
-                    tool_meta=message.tool_meta,
-                )
+                texts[index] = marker
                 merged.append(DedupedToolResult(
                     tool_name=tool_name,
                     digest=digest,
@@ -336,12 +436,12 @@ class ToolMicrocompactor:
                     superseded_index=index,
                     saved_tokens=max(
                         0,
-                        estimate_history_tokens([message])
-                        - estimate_history_tokens([history[index]]),
+                        estimate_message_tokens(message)
+                        - _text_only_tokens(message, marker),
                     ),
                 ))
         merged.sort(key=lambda item: item.superseded_index)
-        return merged
+        return merged, texts
 
     # Compatibility names used by early integrations and ContextManager.
     microcompact = compact
@@ -481,6 +581,7 @@ def _bounded_preview(content: str, limit: int) -> str:
 
 
 __all__ = [
+    "EvictionPlan",
     "COMPACTED_PREFIX",
     "DEFAULT_KEEP_RECENT_TOOLS",
     "DEFAULT_MIN_COMPACT_CHARS",

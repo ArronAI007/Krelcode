@@ -115,24 +115,34 @@ def test_estimate_version_change_invalidates() -> None:
     assert cache.estimate_version == ESTIMATE_VERSION
 
 
-def test_default_path_still_recomputes(
+def test_default_path_still_estimates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """不传已测量值时保持原行为（回退路径必须仍能独立工作）。"""
-    history = [Message.user("hello")]
+    """不传已测量值时仍按消息现算（经 meter 的逐消息缓存），结论不变。
+
+    P0-2 之后 ``over_budget`` 的现算走 ``TokenMeter``（``MessageTokenCache``），
+    所以断言落在"调用了估算器"而不是"调用了整段历史估算函数"。
+    """
+    history = [Message.user("hello"), Message.assistant("hi")]
     manager = _manager(max_tokens=200_000)
-    import krelcode.agent.context.compression as compression
+    import krelcode.core.tokens as tokens_module
 
     calls = {"count": 0}
-    original = compression.estimate_history_tokens
+    original = tokens_module.estimate_message_tokens
 
-    def counting(hist):
+    def counting(message):
         calls["count"] += 1
-        return original(hist)
+        return original(message)
 
-    monkeypatch.setattr(compression, "estimate_history_tokens", counting)
+    monkeypatch.setattr(tokens_module, "estimate_message_tokens", counting)
+    monkeypatch.setattr(
+        "krelcode.agent.context.compact_savings.estimate_message_tokens",
+        counting, raising=False)
     assert manager.over_budget(history) is False
-    assert calls["count"] == 1
+    assert calls["count"] >= len(history), "没有已测量值时必须真的估算"
+    cached = calls["count"]
+    assert manager.over_budget(history) is False
+    assert calls["count"] == cached, "同一历史第二次应命中逐消息缓存"
 
 
 def test_appending_one_message_estimates_exactly_once(

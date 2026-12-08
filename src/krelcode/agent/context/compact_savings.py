@@ -6,10 +6,50 @@
 
 from __future__ import annotations
 
-from typing import Sequence, Tuple
+from typing import Iterable, Sequence, Tuple
 
 from krelcode.core.messages import Message
-from krelcode.core.tokens import estimate_history_tokens
+from krelcode.core.tokens import (
+    MessageTokenCache,
+    estimate_history_tokens,
+)
+
+
+class TokenMeter:
+    """One compaction's token accounting, with the per-message cache attached.
+
+    A compaction used to re-estimate the same history ~6 times (preview before,
+    preview copy before/after, savings ×2, commit before/after).  The cache
+    makes the repeats O(1) per message; the estimator itself is
+    signature-keyed, so in-place content replacement still invalidates.
+    """
+
+    def __init__(self, cache: MessageTokenCache | None = None) -> None:
+        self._cache = cache if cache is not None else MessageTokenCache()
+
+    def message(self, message: Message) -> int:
+        return self._cache.tokens(message)
+
+    def tokens(self, messages: Iterable[Message]) -> int:
+        return sum(self.message(message) for message in messages)
+
+    def tool_tokens(self, messages: Iterable[Message]) -> int:
+        return sum(
+            self.message(message) for message in messages
+            if message.role == "tool")
+
+    def savings(
+        self, before: Sequence[Message], after: Sequence[Message],
+    ) -> Tuple[Tuple[str, int], ...]:
+        return source_savings_from_counts(
+            before_tokens=self.tokens(before),
+            after_tokens=self.tokens(after),
+            before_tool_tokens=self.tool_tokens(before),
+            after_tool_tokens=self.tool_tokens(after),
+        )
+
+    def clear(self) -> None:
+        self._cache.clear()
 
 
 def tool_result_tokens(messages: Sequence[Message]) -> int:
@@ -52,4 +92,9 @@ def source_savings_from_counts(
     )
 
 
-__all__ = ["source_savings", "source_savings_from_counts", "tool_result_tokens"]
+__all__ = [
+    "TokenMeter",
+    "source_savings",
+    "source_savings_from_counts",
+    "tool_result_tokens",
+]
