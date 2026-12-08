@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Iterable
 
 from .image_tokens import estimate_image_tokens
@@ -20,22 +21,37 @@ ESTIMATE_VERSION = 2
 CHARS_PER_TOKEN = 4
 
 
+#: 与 ``is_cjk`` 的码点范围严格一致的字符类：
+#: 汉字 / 扩展 A / 日文假名 / 韩文 / 全角。保持两处同步（测试锁定等价性）。
+_CJK_CLASS = (
+    "[\u3400-\u4dbf"    # 扩展 A
+    "\u4e00-\u9fff"     # 汉字
+    "\u3040-\u30ff"     # 日文假名
+    "\uac00-\ud7af"     # 韩文
+    "\uff00-\uffef]"    # 全角
+)
+_CJK_RE = re.compile(_CJK_CLASS)
+
+
 def is_cjk(ch: str) -> bool:
-    cp = ord(ch)
-    return (
-        0x4E00 <= cp <= 0x9FFF      # 汉字
-        or 0x3400 <= cp <= 0x4DBF   # 扩展 A
-        or 0x3040 <= cp <= 0x30FF   # 日文假名
-        or 0xAC00 <= cp <= 0xD7AF   # 韩文
-        or 0xFF00 <= cp <= 0xFFEF   # 全角
-    )
+    return bool(_CJK_RE.fullmatch(ch))
 
 
 def estimate_text_tokens(text: str) -> int:
+    """估算文本 token：CJK 按 1 字 1 token，其余按字符数/4 向上取整。
+
+    实现要点（性能）：逐字符调用 ``is_cjk`` 在 0.88 MB 文本上要 ~0.5 s，而它出现在
+    每一步的上下文判断里。这里改成字符类在 C 层扫描，并先用 ``isascii()``
+    走 O(1) 快路径（代码/JSON/日志这类纯 ASCII 内容是绝大多数）。
+    结果与逐字符实现**逐值相等**，由 ``tests/test_token_estimate_parity.py`` 锁定。
+    """
     if not text:
         return 0
-    cjk = sum(1 for ch in text if is_cjk(ch))
-    other = len(text) - cjk
+    size = len(text)
+    if text.isascii():
+        return (size + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN
+    cjk = len(_CJK_RE.findall(text))
+    other = size - cjk
     return cjk + (other + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN
 
 
