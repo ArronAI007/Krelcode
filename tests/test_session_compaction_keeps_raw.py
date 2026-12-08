@@ -156,3 +156,24 @@ def test_repair_marker_truncates_model_view_only() -> None:
     ]
     assert [m.content for m in project_entries(entries, "model").messages] == ["m0"]
     assert [m.content for m in project_entries(entries, "raw").messages] == ["m0", "m1"]
+
+
+def test_rewind_does_not_duplicate_messages() -> None:
+    """SC-003/FR-011：回退后继续写入不得重复记录同一消息。"""
+    recorder, collector = _recorder()
+    recorder.record_new([Message.user("一"), Message.assistant("二"), Message.user("三")])
+
+    # 回退到"保留 2 条"（模拟 rewind）：先追加 marker，再把历史写回
+    recorder.record_rewind_entry(keep_count=2)
+    recorder.record_new([Message.user("一"), Message.assistant("二")])
+
+    texts = [m.content for m in collector.messages("raw").messages]
+    assert texts == ["一", "二", "三"], f"回退不得重复记录: {texts}"
+
+
+def test_repeat_message_within_history_is_kept() -> None:
+    """按 digest 消费计数：用户连说两次同样的话仍要记录两次。"""
+    recorder, collector = _recorder()
+    recorder.record_new([Message.user("继续"), Message.user("继续")])
+    texts = [m.content for m in collector.messages("raw").messages]
+    assert texts == ["继续", "继续"]

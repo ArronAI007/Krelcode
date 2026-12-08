@@ -42,6 +42,9 @@ class EntryRecorder:
         self._session_id = session_id
         self.links: dict[int, str] = {}
         self.digests: dict[int, str] = {}
+        #: 当前分支上的消息条目（按模型视图顺序）与其 digest
+        self.branch_ids: list[str] = []
+        self.branch_digests: list[str] = []
         self.seq = 0
         self.current_id = ""
         self.pending_parent = ""
@@ -70,9 +73,16 @@ class EntryRecorder:
             self.seq = max(self.seq, seq)
             if seq >= self.seq:
                 self.current_id = entry_id
+            raw = record.get("message")
+            kind = str(record.get("kind", "") or "")
+            if isinstance(raw, dict) and kind in ("", "message"):
+                parsed = history_from_dicts([raw])
+                if parsed:
+                    digest = message_digest(parsed[0])
+                    self.branch_ids.append(entry_id)
+                    self.branch_digests.append(digest)
             if index >= 0:
                 self.links[index] = entry_id
-                raw = record.get("message")
                 if isinstance(raw, dict):
                     parsed = history_from_dicts([raw])
                     if parsed:
@@ -123,46 +133,45 @@ class EntryRecorder:
             })
 
     def record_new(self, history: Sequence[Message]) -> None:
-        start = min(self.inherited_count, len(history))
-        for index in range(start, len(history)):
-            if (
-                self.links.get(index) is None
-                or self.digests.get(index) != message_digest(history[index])
-            ):
-                break
-            start = index + 1
-        for index in list(self.links):
-            if index >= start:
-                self.links.pop(index, None)
-                self.digests.pop(index, None)
-        # start 回退到 0 说明"历史被重排"（压缩/回退把旧消息挪了位置）。
-        # 此时按 digest 全局去重，避免同一消息被重复记录（T022 的根因）。
-        recorded = set(self.digests.values()) if start == 0 else set()
-        # 历史被压缩后 start 可能回退到 0：此时必须续接当前链头，
-        # 否则新条目会从根重开（压缩把 entry 树切成两个根的真实 bug）。
-        parent = (
-            self.pending_parent
-            or (self.links.get(start - 1, "") if start > 0 else "")
-            or self.current_id
-        )
-        for index in range(start, len(history)):
-            digest = message_digest(history[index])
-            if digest in recorded:
-                self.links[index] = self.links.get(index, self.current_id)
-                self.digests[index] = digest
-                continue
-            entry_id = self._append(
-                kind="message",
-                parent_id=parent,
-                preview=str(history[index].content or ""),
-                role=history[index].role,
-                message=history_to_dicts([history[index]])[0],
-                history_index=index,
-                digest=digest,
-            )
+        """把新消息追加到事实流：按**当前分支**的 digest 序列判重。
+
+        为什么不用 ``history_index``：历史被压缩/回退后会重排，索引与条目的对应
+        关系就失效了（早先的实现因此把 entry 树切成两个根、并重复记录同一消息）。
+        这里改为"按 digest 消费计数"：已在当前分支上的消息复用其条目（不重复写），
+        超出已记录次数的同文消息仍然追加（用户确实可能连说两次同样的话）。
+        """
+        reusable: dict[str, list[str]] = {}
+        for digest, entry_id in zip(self.branch_digests, self.branch_ids):
+            reusable.setdefault(digest, []).append(entry_id)
+        parent = self.pending_parent or self.current_id
+        branch_ids: list[str] = []
+        branch_digests: list[str] = []
+        for index, message in enumerate(history):
+            digest = message_digest(message)
+            pool = reusable.get(digest)
+            if pool:
+                entry_id = pool.pop(0)
+            else:
+                entry_id = self._append(
+                    kind="message",
+                    parent_id=parent,
+                    preview=str(message.content or ""),
+                    role=message.role,
+                    message=history_to_dicts([message])[0],
+                    history_index=index,
+                    digest=digest,
+                )
+            branch_ids.append(entry_id)
+            branch_digests.append(digest)
             self.links[index] = entry_id
             self.digests[index] = digest
             parent = entry_id
+        for index in list(self.links):
+            if index >= len(history):
+                self.links.pop(index, None)
+                self.digests.pop(index, None)
+        self.branch_ids = branch_ids
+        self.branch_digests = branch_digests
         self.pending_parent = ""
 
     def record_rewind_entry(

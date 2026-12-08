@@ -274,18 +274,6 @@ class TurnForkResult:
     context_checkpoint_id: str = ""
 
 
-def _same_messages(
-    left: "tuple[Message, ...]",
-    right: "tuple[Message, ...]",
-) -> bool:
-    if len(left) != len(right):
-        return False
-    return all(
-        a.role == b.role and (a.content or "") == (b.content or "")
-        for a, b in zip(left, right)
-    )
-
-
 def _project_recorded_history(recorder: object) -> "tuple[Message, ...]":
     """从当前会话文件投影出模型视图（无 entry 时返回空，调用方保留旧行为）。"""
     from .entry_store import load_history_projection
@@ -435,13 +423,10 @@ class RewindCoordinator:
                 keep_messages=len(history_before),
             )
             projected = _project_recorded_history(recorder)
-            expected = tuple(
-                message for message in history_before
-                if message.role != "system")
-            if projected and _same_messages(projected, expected):
-                # 投影与快照逐条一致时才采用。回退后的链头与 links 索引仍可能
-                # 不同步（record_new 会把被弹出的索引重新追加），不一致时保留快照，
-                # 避免把重复消息带进下一轮。
+            if projected:
+                # entry 是真相：回退后的历史由"回退点祖先链"投影得到（SC-003）。
+                # record_new 现在按当前分支的 digest 序列判重，回退不会重复记录，
+                # 因此不再需要"投影与快照一致才采用"的保守分支。
                 self.loop.history = list(
                     self._history_with_current_system(projected))
         return RewindResult(
