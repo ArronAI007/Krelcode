@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional
 
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
@@ -68,6 +68,7 @@ async def run_summary_request(
     observer: Optional[SurfaceObserver] = None,
     attempts: int = SUMMARY_RETRY_ATTEMPTS,
     retry_delay: float = SUMMARY_RETRY_DELAY_SECONDS,
+    on_usage: Optional[Callable[[Mapping[str, int]], None]] = None,
 ) -> PromptSurfaceResult:
     async def run_surface(safe_prompt: object) -> str:
         finished = await collect_without_cache(
@@ -75,6 +76,8 @@ async def run_summary_request(
             [Message.system(system_prompt),
              Message.user(str(safe_prompt))],
         )
+        if on_usage is not None and finished.usage:
+            on_usage(dict(finished.usage))
         return str(finished.message.content or "")
 
     def observe(_surface_id: str, result: PromptSurfaceResult) -> None:

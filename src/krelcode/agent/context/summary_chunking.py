@@ -18,8 +18,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Awaitable, Callable, Optional, Sequence, Tuple
+from dataclasses import dataclass, field
+from typing import (
+    Awaitable, Callable, Mapping, Optional, Sequence, Tuple,
+)
 
 from krelcode.core.messages import Message
 from krelcode.core.redact import SecretRedactor
@@ -39,8 +41,11 @@ __all__ = [
     "SummaryChunk",
     "SummaryCoverage",
     "SummarySurface",
+    "UsageSink",
+    "bind_usage_sink",
     "plan_chunks",
     "render_compact_input",
+    "summary_usage_tokens",
 ]
 
 #: 一次压缩最多发起多少个块摘要调用（超过则先二级合并）。
@@ -66,6 +71,24 @@ Rules:
 ChunkSummarizer = Callable[[str], Awaitable[str]]
 
 
+class UsageSink:
+    """块摘要的使用量出口。
+
+    ``ContextManager`` 构造时就持有它（因此不必改构造签名），运行时由有账本的
+    宿主绑定回调（``bind_usage_sink``）。没绑定时静默不记 —— 但绝不假装记过。
+    """
+
+    def __init__(self) -> None:
+        self.callback: Optional[Callable[[dict[str, int]], None]] = None
+        self.tokens = 0
+
+    def __call__(self, usage: Mapping[str, int]) -> None:
+        self.tokens += int(usage.get("input_tokens") or 0) + int(
+            usage.get("output_tokens") or 0)
+        if self.callback is not None:
+            self.callback(dict(usage))
+
+
 @dataclass(frozen=True)
 class SummarySurface:
     """块摘要所需的模型侧依赖（由 ``ContextManager`` 注入）。"""
@@ -74,6 +97,7 @@ class SummarySurface:
     contract: PromptSurfaceContract
     redactor: Optional[SecretRedactor] = None
     prompt_surface_registry: object | None = None
+    on_usage: UsageSink = field(default_factory=UsageSink)
 
 
 @dataclass(frozen=True)
@@ -226,6 +250,7 @@ def _surface_summarizer(surface: SummarySurface) -> ChunkSummarizer:
             contract=surface.contract,
             redactor=surface.redactor,
             prompt_surface_registry=surface.prompt_surface_registry,
+            on_usage=surface.on_usage,
         )
         text = str(result.text or "").strip()
         if not result.ok or not text:
@@ -280,6 +305,28 @@ async def _reduce_chunks(
             text=text,
         ))
     return tuple(reduced)
+
+
+def bind_usage_sink(
+    surface: object,
+    ledger: object,
+) -> None:
+    """把块摘要的使用量接到宿主预算账本（FR-009：分块不得绕过预算门）。"""
+    sink = getattr(surface, "on_usage", None)
+    record = getattr(ledger, "record_llm_usage", None)
+    if not isinstance(sink, UsageSink) or not callable(record):
+        return
+
+    def callback(usage: dict[str, int]) -> None:
+        record(usage)
+
+    sink.callback = callback
+
+
+def summary_usage_tokens(surface: object) -> int:
+    """本次进程内块摘要累计消耗的 token（可观测）。"""
+    sink = getattr(surface, "on_usage", None)
+    return int(getattr(sink, "tokens", 0) or 0)
 
 
 def _ceil_div(value: int, divisor: int) -> int:

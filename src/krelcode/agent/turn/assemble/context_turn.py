@@ -63,7 +63,16 @@ from krelcode.agent.context.rehydration import apply_compaction_rehydration, emi
 from krelcode.agent.context.context_manifest import emit_context_manifest
 from krelcode.agent.context.compaction_lifecycle import build_compaction_commit_snapshot, complete_compaction_lifecycle
 from krelcode.agent.context.compression import CompactResult
-from krelcode.agent.context.summary_chunking import SummaryCoverage
+from krelcode.agent.context.context_usage import (
+    SEVERE_UNDERESTIMATE,
+    UNDERESTIMATE_STREAK,
+    EstimateDeviation,
+    derive_deviation,
+)
+from krelcode.agent.context.summary_chunking import (
+    SummaryCoverage,
+    bind_usage_sink,
+)
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.prompt.fragments import (
     is_rule_fragment,
@@ -99,6 +108,9 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         self.host = host
         self.dependencies = dependencies
         self.usage_ratio = 1.0
+        self.underestimate_streak = 0
+        self.last_estimate_deviation: Optional[EstimateDeviation] = None
+        self._estimate_warning: Optional[str] = None
         self.history_metrics = HistoryMetricsCache()
         self.message_tokens = MessageTokenCache()
         self._initialize_observability_state()
@@ -129,14 +141,39 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         host.last_compact_checkpoint = None
 
     def record_usage(self, usage: Mapping[str, int]) -> None:
-        """Use the provider's input usage as a calibration anchor."""
+        """Use the provider's input usage as a calibration anchor.
+
+        估算与实测**同时**留痕（``last_estimate_deviation``）；连续低估会收紧校准下限，
+        并留下一次待发告警（``take_estimate_warning``，由调用方在异步上下文里发出）。
+        """
         snapshot = getattr(self.host, "last_context_snapshot", None)
         estimated = int(getattr(snapshot, "estimated_input_tokens", 0) or 0)
         actual = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
-        if estimated > 0 and actual > 0:
-            self.usage_ratio = min(2.0, max(0.5, actual / estimated))
+        deviation, streak, floor = derive_deviation(
+            estimated, actual, streak=self.underestimate_streak)
+        if deviation is None:
+            return
+        self.underestimate_streak = streak
+        self.last_estimate_deviation = deviation
+        self.usage_ratio = min(2.0, max(floor, deviation.ratio))
+        if deviation.underestimated and (
+            streak >= UNDERESTIMATE_STREAK or deviation.ratio < SEVERE_UNDERESTIMATE
+        ):
+            self._estimate_warning = (
+                f"token 估算偏低：估算 {deviation.estimated}"
+                f" / 实测 {deviation.actual}"
+                f"（ratio {deviation.ratio:.2f}，连续 {streak} 次）")
+
+    def take_estimate_warning(self) -> Optional[str]:
+        """取走一次待发告警（发过就不再重复）。"""
+        warning = self._estimate_warning
+        self._estimate_warning = None
+        return warning
     def reset(self) -> None:
         self.usage_ratio = 1.0
+        self.underestimate_streak = 0
+        self.last_estimate_deviation = None
+        self._estimate_warning = None
         self.history_metrics.clear()
         self.message_tokens.clear()
         host = self.host
@@ -224,6 +261,9 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         host.last_compact_checkpoint = None
         summary_attempt_before = compaction_attempt_keys(
             self.dependencies.llm)
+        bind_usage_sink(
+            getattr(manager, "summary_surface", None),
+            getattr(host, "budget_ledger", None))
         changed = await manager.maybe_compress(
             host.history,
             force=force,

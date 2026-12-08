@@ -710,6 +710,10 @@ background_compact = true            # 空闲 turn 边界后台预压缩
 background_compact_ratio = 0.72      # 达到 high watermark 的 72% 后调度
 recent_window_messages = 10          # compact 始终保护的最近消息数
 recent_window_tokens = 4000          # compact 始终保护的最近 token 预算
+# token 估算口径（不可配置，仅说明）：
+#   文本 4 字符/token（CJK 1 字/token）；图片按保守上界计价（1k~1.6k/图，
+#   未知格式固定 1.6k，长边按 1568 缩放置价）；tool_blocks 按文本等价计价。
+#   摘要输入超限时走分块 map→reduce（最多 8 块），不再丢最旧消息。
 include_rules = true                 # ~/.krelcode/AGENTS.md + 项目根规则
 include_git = true                   # 分支与 porcelain 状态
 include_tree = true                  # 剪枝后的目录树

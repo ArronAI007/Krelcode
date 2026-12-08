@@ -166,6 +166,14 @@ class ContextInspectionCoreMixin:
                 f"  prompt conflicts: {self.prompt_plan.conflict_count}"
                 f" · unresolved {self.prompt_plan.unresolved_conflict_count}"
                 f" · analyzer hash {_short_hash(self.prompt_plan.conflict_hash)}")
+        deviation = getattr(
+            getattr(self._host, "context_coordinator", None),
+            "last_estimate_deviation", None)
+        if deviation is not None:
+            lines.append(
+                f"  估算 {deviation.estimated} / provider 实测 "
+                f"{deviation.actual} tokens · ratio {deviation.ratio:.2f}"
+                f"（{deviation.state}）")
         manager = self._host.services.context.manager
         high = getattr(manager, "high_watermark_tokens", 0) if manager else 0
         low = getattr(manager, "low_watermark_tokens", 0) if manager else 0

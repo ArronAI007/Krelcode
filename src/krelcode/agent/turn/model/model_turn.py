@@ -18,6 +18,7 @@ from krelcode.core.events import (
 )
 from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.gateway_diagnostics import attempt_failure_origin
+from krelcode.core.context_events import ContextWarning
 from krelcode.core.messages import Message, ToolCall
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.contracts.model_phase import (
@@ -218,6 +219,12 @@ class ModelTurnExecutor:
             record_usage = getattr(coordinator, "record_usage", None)
             if callable(record_usage):
                 record_usage(usage)
+            take_warning = getattr(coordinator, "take_estimate_warning", None)
+            warning = take_warning() if callable(take_warning) else None
+            if warning:
+                # 估算持续偏低是可见事实：不阻断本轮，但必须出现在事件流里
+                await host._emit(ContextWarning(
+                    source="token_estimate", error=str(warning)))
             host._token_total += usage.get("total_tokens") or (
                 usage.get("input_tokens", 0) + usage.get("output_tokens", 0))
             runtime_execution_id = str(

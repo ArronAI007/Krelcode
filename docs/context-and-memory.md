@@ -715,7 +715,40 @@ Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。�
 - 可用 `CapabilitySearchContext.visible_capability_ids` 接收上层 Policy Engine 的可见集合；
 - `snapshot()` 仍保留管理侧完整目录，过滤只作用于面向选择的搜索。
 
-## 15. 排障
+## 15. 估算口径与偏差校准
+
+上下文管理依赖启发式估算（不引入 provider tokenizer）。口径必须**保守**：低估会让压缩
+触发偏晚，provider 直接返回 `context_length_exceeded`，而用户看到的使用率还是错的。
+
+| 输入 | 计价 | 说明 |
+|------|------|------|
+| 正文 | 4 字符/token，CJK 1 字/token | `core/tokens.py::estimate_text_tokens` |
+| `tool_calls` | 按 JSON 文本 | 同上 |
+| `images` | `max(pixels/750, 1000)`，未知格式 1600（上界） | `core/image_tokens.py`，只解析已持有字节（PNG/JPEG/GIF/WebP 头） |
+| `tool_blocks` | 文本按文本、图片按图片 | 有 `tool_blocks` 时它**替代** `content`（与 wire 转换一致，不双计） |
+
+### 摘要覆盖
+
+`render_messages(max_total_tokens=...)` 的历史行为是"从尾部挑到预算即停、头部标已省略"，
+会把被压缩区间里最老的消息（常是任务起因与初始约束）丢在摘要之外。现在改为
+`agent/context/summary_chunking.py`：
+
+- 装得下 → 原样直通（零额外模型调用）；
+- 装不下 → 按预算切连续块（每块至少 1 条，覆盖 100%、省略恒为 0），逐块摘要后按序合并；
+- 块数上限 8，超限二级合并（不丢消息）；
+- 某块摘要失败 → 该块降级为原始渲染文本并标 `degraded`（可见，不消失）；
+- 覆盖事实（`omitted / truncated / chunks / degraded`）随 `ContextCompacted` 事件暴露。
+
+### 偏差可观测
+
+每次模型响应带回 usage 后，`ContextTurnCoordinator.record_usage` 记录
+`EstimateDeviation{estimated, actual, ratio, state}`（`/context` 面板可读）：
+
+- 单次 ratio < 0.75 或连续 3 次 < 0.9 → 发 `ContextWarning(source="token_estimate")`，
+  并把校准下限从 0.5 提到 0.75（更不容易再次低估）；
+- 分块摘要的每次调用都记入 `budget_ledger.record_llm_usage`（不绕过预算门）。
+
+## 16. 排障
 
 | 现象 | 检查 |
 |------|------|
@@ -727,4 +760,6 @@ Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。�
 | Memory 未注入 | `/memory list` 确认作用域，`/memory search` 检查检索，`/context` 看命中数；注入还受条数/字符预算限制 |
 | Auto Memory 不写入 | `auto` 模式仍要求达到阈值且无冲突；用 `/memory review` 检查 pending 原因 |
 | compact 后信息丢失 | `/rewind <n>` 恢复 compact 前现场；检查 `/compact preview` 的 pending message 边界 |
+| 使用率明显低于实际 | 看 `/context` 的"估算 / provider 实测"行；图片与 tool_blocks 现已计价，若仍偏低看 `token_estimate` 告警 |
+| 压缩报告显示有省略 | 分块后省略应恒为 0；非 0 说明单条消息超预算且未被降级，报 bug |
 | TUI 卡顿 | panel redraw 不应触发磁盘扫描；用 `/context` 手动刷新诊断视图 |

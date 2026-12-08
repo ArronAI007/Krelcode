@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from krelcode.core.context_usage import ContextUsageSnapshot
@@ -18,6 +19,63 @@ from krelcode.core.tokens import (
     estimate_history_tokens,
     estimate_text_tokens,
 )
+
+UNDERESTIMATE_RATIO = 0.90     # 实测低于估算的 90% 视为低估
+SEVERE_UNDERESTIMATE = 0.75    # 单次就低于 75%：立刻提高安全边际
+OVERESTIMATE_RATIO = 1.50
+UNDERESTIMATE_STREAK = 3       # 连续低估达到 3 次就告警
+RATIO_FLOOR_DEFAULT = 0.50     # 平时允许的最高校准下限
+RATIO_FLOOR_TIGHT = 0.75       # 低估后的安全边际（更不容易再低估）
+
+
+@dataclass(frozen=True)
+class EstimateDeviation:
+    """估算与 provider 实测的偏差事实（可读、可告警）。"""
+
+    estimated: int
+    actual: int
+    ratio: float
+    state: str  # ok | underestimated | overestimated
+
+    @property
+    def underestimated(self) -> bool:
+        return self.state == "underestimated"
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "estimated": self.estimated,
+            "actual": self.actual,
+            "ratio": round(self.ratio, 4),
+            "state": self.state,
+        }
+
+
+def derive_deviation(
+    estimated: int,
+    actual: int,
+    *,
+    streak: int = 0,
+) -> Tuple[Optional[EstimateDeviation], int, float]:
+    """由估算/实测推出偏差事实、新的连续低估计数、以及校准下限。"""
+    if estimated <= 0 or actual <= 0:
+        return None, streak, RATIO_FLOOR_DEFAULT
+    ratio = actual / estimated
+    if ratio < UNDERESTIMATE_RATIO:
+        state = "underestimated"
+        streak += 1
+    elif ratio > OVERESTIMATE_RATIO:
+        state = "overestimated"
+        streak = 0
+    else:
+        state = "ok"
+        streak = 0
+    floor = (
+        RATIO_FLOOR_TIGHT
+        if streak >= UNDERESTIMATE_STREAK or ratio < SEVERE_UNDERESTIMATE
+        else RATIO_FLOOR_DEFAULT
+    )
+    return EstimateDeviation(estimated, actual, ratio, state), streak, floor
+
 
 _CATEGORIES = (
     "system",

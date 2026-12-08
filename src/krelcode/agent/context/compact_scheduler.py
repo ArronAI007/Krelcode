@@ -17,7 +17,7 @@ from .compaction_attempt import (
     compaction_summary_attempt,
 )
 from .context_plan import history_digest
-from .summary_chunking import SummaryCoverage
+from .summary_chunking import SummaryCoverage, bind_usage_sink
 
 
 class CompactManagerPort(Protocol):
@@ -26,6 +26,9 @@ class CompactManagerPort(Protocol):
 
     @property
     def last_compact_result(self) -> object: ...
+
+    @property
+    def summary_surface(self) -> object: ...
 
     async def maybe_compress(
         self,
@@ -60,6 +63,7 @@ class BackgroundCompactScheduler:
         on_committed: Optional[
             Callable[[object, tuple[Message, ...], tuple[Message, ...]], Awaitable[None]]
         ] = None,
+        budget_ledger: object = None,
     ) -> None:
         self.history = history
         self._history_provider = history_provider
@@ -67,6 +71,7 @@ class BackgroundCompactScheduler:
         self.bus = bus
         self.trigger_ratio = min(0.99, max(0.1, float(trigger_ratio)))
         self.on_committed = on_committed
+        self.budget_ledger = budget_ledger
         self._running_turn = False
         self._task: Optional[asyncio.Task[CompactScheduleReport]] = None
         self._last_attempt_digest = ""
@@ -131,6 +136,9 @@ class BackgroundCompactScheduler:
         before_tokens = estimate_history_tokens(snapshot)
         self._last_attempt_digest = base_digest
         worker = list(deepcopy(snapshot))
+        bind_usage_sink(
+            getattr(self.manager, "summary_surface", None),
+            self.budget_ledger)
         llm = getattr(self.manager, "llm", None)
         summary_attempt_before = compaction_attempt_keys(llm)
         try:
