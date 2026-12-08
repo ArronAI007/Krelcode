@@ -90,3 +90,25 @@ def test_migration_is_idempotent(tmp_path: Path) -> None:
     assert migrate_history_to_entries(path, [Message.user("一")]) == 1
     assert migrate_history_to_entries(path, [Message.user("一")]) == 0
     assert len(list(iter_entries(path))) == 1
+
+
+def test_projected_history_is_repaired_before_provider(tmp_path: Path) -> None:
+    """T033/FR-009：投影里的悬挂 tool_calls 必须在交给 provider 前修掉。"""
+    from krelcode.core.messages import ToolCall, repair_history, unpaired_tool_calls
+
+    path = tmp_path / "session.jsonl"
+    append_entry(path, _entry("s:1", "", "看图"))
+    append_entry(path, SessionEntry(
+        entry_id="s:2", parent_id="s:1", kind=EntryKind.MESSAGE, role="assistant",
+        message={"role": "assistant", "content": "",
+                 "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {}}]},
+    ))
+
+    projected, _stats = load_history_projection(path)
+    assert unpaired_tool_calls(list(projected)) == 1, "投影本身保留原始事实"
+
+    history = list(projected)
+    report = repair_history(history)
+    assert unpaired_tool_calls(history) == 0, "修复后协议必须合法"
+    assert report.repaired is True
+    assert report.detail, "修复必须给出可见说明"

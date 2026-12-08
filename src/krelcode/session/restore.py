@@ -13,7 +13,7 @@ from ..agent.context.context_checkpoint_ports import (
 from ..agent.prompt.prompt_snapshot_ports import PromptSnapshotHostPort
 from ..agent.prompts import build_system_prompt
 from ..agent.prompt.cyber_risk import prepend_cyber_risk_prompt
-from ..core.messages import Message
+from ..core.messages import Message, repair_history
 from ..agent.context.context_checkpoint import restore_context_checkpoint
 from .entry_store import load_history_projection
 from .recorder import (
@@ -98,9 +98,13 @@ def restore_session(
 
     # 真相优先：entry 事实流投影 > history 快照（C-3.2）。
     projected, projection_stats = load_history_projection(path)
-    history, repair = load_history_report(path)
     if projected:
         history = list(projected)
+        # 投影同样要过协议修复：崩溃可能留下 assistant(tool_calls) 而无配对结果，
+        # 直接把投影交给 provider 会让"崩溃后首个请求 400"回归（003 FR-058）。
+        repair = repair_history(history)
+    else:
+        history, repair = load_history_report(path)
     # 旧格式（只有快照）：**不改源文件**（resume 必须保持源会话只读）。
     # 迁移发生在写入侧：新分支首次 flush 时由 recorder 追加 entry。
     if projection_stats.get("skipped"):
