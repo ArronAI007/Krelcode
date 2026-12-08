@@ -750,10 +750,10 @@ exit_criteria = "改走 task_event_commit 单写者，flush 之后结果才对�
 [[flow_gap]]
 id = "FLOW-002"
 requirement = "FR-063"
-status = "partial"
+status = "closed"
 scope = "崩溃点可能让任务可续跑但会话快照落后一轮"
-detail = "取消/终态路径已有 flush 栅栏与启动期收口；非终态崩溃仍可能不同步。"
-exit_criteria = "载入时用 journal 重建快照，或由 doctor 报告该不一致。"
+detail = "已由 specs/007 的 entry 投影关闭：会话历史以 entry 事实流为准，载入优先投影（entry > 快照），旧会话增量补 entry。"
+exit_criteria = "已满足：载入用 entry 重建历史；快照仅作兼容。"
 
 # ---------------------------------------------------------------------------
 # 安全差异登记

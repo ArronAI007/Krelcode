@@ -15,6 +15,7 @@ from ..agent.prompts import build_system_prompt
 from ..agent.prompt.cyber_risk import prepend_cyber_risk_prompt
 from ..core.messages import Message
 from ..agent.context.context_checkpoint import restore_context_checkpoint
+from .entry_store import load_history_projection
 from .recorder import (
     load_branch_summaries,
     load_history_report,
@@ -95,7 +96,16 @@ def restore_session(
         if checkpoint is None:
             checkpoint = store.latest_for_session(path.stem)
 
+    # 真相优先：entry 事实流投影 > history 快照（C-3.2）。
+    projected, projection_stats = load_history_projection(path)
     history, repair = load_history_report(path)
+    if projected:
+        history = list(projected)
+    # 旧格式（只有快照）：**不改源文件**（resume 必须保持源会话只读）。
+    # 迁移发生在写入侧：新分支首次 flush 时由 recorder 追加 entry。
+    if projection_stats.get("skipped"):
+        log(
+            f"（会话文件有 {projection_stats['skipped']} 行无法解析，已跳过）")
     if repair.repaired:
         log(
             "（已修复被中断的上一轮："
