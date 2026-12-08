@@ -24,6 +24,8 @@ class ContextMicrocompacted(AgentEvent):
     protected_count: int = 0
     summarized_count: int = 0
     referenced_count: int = 0
+    deduped_count: int = 0
+    deduped_saved_tokens: int = 0
 
 
 @dataclass(frozen=True)

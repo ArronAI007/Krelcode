@@ -218,7 +218,9 @@ def make_tool_history(n_tools=8, size=500):
     for i in range(n_tools):
         h.append(Message.user(f"q{i}"))
         h.append(Message.assistant(tool_calls=[ToolCall(f"c{i}", "t", {})]))
-        h.append(Message.tool_result(f"c{i}", "x" * size))
+        # 每条内容都不同（相同内容会被 009 的重复合并吃掉），长度仍精确等于 size
+        body = (f"out-{i}-" + "x" * size)[:size]
+        h.append(Message.tool_result(f"c{i}", body))
     h.append(Message.assistant("done"))
     return h
 
@@ -233,8 +235,8 @@ def test_evict_keeps_recent_marks_old_and_preserves_structure():
     tools = [m for m in h if m.role == "tool"]
     for m in tools[:5]:
         assert m.content.startswith("[旧工具输出已驱逐") and "500" in m.content
-    for m in tools[5:]:
-        assert m.content == "x" * 500                 # 最近 3 条原样保留
+    for index, m in enumerate(tools[5:], start=5):
+        assert m.content == (f"out-{index}-" + "x" * 500)[:500]  # 最近 3 条原样保留
     assert [m.role for m in h] == roles_before        # 配对结构未动
     assert cm.evict_old_tool_results(h) == 0          # 幂等：已驱逐的不再处理
 

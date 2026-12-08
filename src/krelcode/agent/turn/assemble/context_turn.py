@@ -220,6 +220,8 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
                 protected_count=report.protected_count,
                 summarized_count=report.summarized_count,
                 referenced_count=report.referenced_count,
+                deduped_count=report.deduped_count,
+                deduped_saved_tokens=report.deduped_saved_tokens,
             ))
         return report
 
@@ -296,6 +298,8 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
                 protected_count=report.protected_count,
                 summarized_count=report.summarized_count,
                 referenced_count=report.referenced_count,
+                deduped_count=report.deduped_count,
+                deduped_saved_tokens=report.deduped_saved_tokens,
             ))
         if not changed:
             return False

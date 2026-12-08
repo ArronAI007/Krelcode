@@ -748,7 +748,26 @@ Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。�
   并把校准下限从 0.5 提到 0.75（更不容易再次低估）；
 - 分块摘要的每次调用都记入 `budget_ledger.record_llm_usage`（不绕过预算门）。
 
-## 16. 排障
+## 16. 重复工具结果合并
+
+同一轮里连续两次 `read_file` 同一文件、或重复执行同一只读命令，会产生内容**完全相同**的
+多条 tool 结果。它们全部留在窗口内并逐条进入请求，既浪费 token 也让模型收到冗余证据。
+
+`ToolMicrocompactor` 现在先做一趟**无损合并**，再做有损驱逐：
+
+| 规则 | 说明 |
+|------|------|
+| 身份 | `(tool_name, sha256(content))`；不同工具或不同版本（内容不同）绝不合并 |
+| 保留 | 内容相同的多条里保留**最新**一条原文，其余替换为一行标记 |
+| 不删消息 | 只换内容，assistant/tool 配对不变（003 起的硬约束） |
+| 最新一条永不合并 | 模型必须看到刚拿到的结果 |
+| 顺序 | 合并（无损）→ 驱逐（有损）；合并标记会被驱逐逻辑视为"已紧凑" |
+| 幂等 | 已是标记的结果不再参与计数 |
+| 可见 | 报告 `deduped_count` / `deduped_saved_tokens` + `duplicates[]`（含 digest，不含正文），`/context` 与事件都能读到 |
+
+标记文本比原文还长时不做合并（合并反而更贵）。
+
+## 17. 排障
 
 | 现象 | 检查 |
 |------|------|
@@ -761,5 +780,6 @@ Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。�
 | Auto Memory 不写入 | `auto` 模式仍要求达到阈值且无冲突；用 `/memory review` 检查 pending 原因 |
 | compact 后信息丢失 | `/rewind <n>` 恢复 compact 前现场；检查 `/compact preview` 的 pending message 边界 |
 | 使用率明显低于实际 | 看 `/context` 的"估算 / provider 实测"行；图片与 tool_blocks 现已计价，若仍偏低看 `token_estimate` 告警 |
+| 重复工具结果没有被合并 | 只有"同工具 + 内容逐字节相同"才合并；不同版本（内容变了）必须都保留 |
 | 压缩报告显示有省略 | 分块后省略应恒为 0；非 0 说明单条消息超预算且未被降级，报 bug |
 | TUI 卡顿 | panel redraw 不应触发磁盘扫描；用 `/context` 手动刷新诊断视图 |

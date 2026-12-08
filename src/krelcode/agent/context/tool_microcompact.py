@@ -37,6 +37,8 @@ DEFAULT_KEEP_RECENT_TOOLS = 6
 DEFAULT_MIN_COMPACT_CHARS = 200
 DEFAULT_SUMMARY_CHARS = 240
 COMPACTED_PREFIX = "[旧工具输出已驱逐"
+DEDUPE_PREFIX = "[重复工具结果已合并"
+DEDUPE_HINT = "与后一条内容相同，如需细节请看那条或重新执行工具"
 RECOVERY_HINT = "如需细节请重新执行工具或 read_file"
 PROTECTED_TOOLS = frozenset({
     "write_file", "edit_file", "ask_user", "request_user_input",
@@ -74,6 +76,26 @@ class ToolMicrocompactEntry:
 
 
 @dataclass(frozen=True)
+class DedupedToolResult:
+    """One merged duplicate tool result (content-free audit record)."""
+
+    tool_name: str
+    digest: str
+    kept_index: int
+    superseded_index: int
+    saved_tokens: int
+
+    def as_record(self) -> Dict[str, Any]:
+        return {
+            "tool_name": self.tool_name,
+            "digest": self.digest,
+            "kept_index": self.kept_index,
+            "superseded_index": self.superseded_index,
+            "saved_tokens": self.saved_tokens,
+        }
+
+
+@dataclass(frozen=True)
 class MicrocompactReport:
     """Result of one microcompaction pass.
 
@@ -92,11 +114,14 @@ class MicrocompactReport:
     recent_count: int = 0
     summarized_count: int = 0
     referenced_count: int = 0
+    deduped_count: int = 0
+    deduped_saved_tokens: int = 0
     entries: Tuple[ToolMicrocompactEntry, ...] = ()
+    duplicates: Tuple[DedupedToolResult, ...] = ()
 
     @property
     def changed(self) -> bool:
-        return self.compacted_count > 0
+        return self.compacted_count > 0 or self.deduped_count > 0
 
     @property
     def saved_tokens(self) -> int:
@@ -115,7 +140,10 @@ class MicrocompactReport:
             "recent_count": self.recent_count,
             "summarized_count": self.summarized_count,
             "referenced_count": self.referenced_count,
+            "deduped_count": self.deduped_count,
+            "deduped_saved_tokens": self.deduped_saved_tokens,
             "entries": [entry.as_record() for entry in self.entries],
+            "duplicates": [item.as_record() for item in self.duplicates],
         }
 
 
@@ -148,9 +176,14 @@ class ToolMicrocompactor:
         trigger: str = "manual",
         current_turn_id: str = "",
     ) -> MicrocompactReport:
-        """Microcompact ``history`` in place and return a safe report."""
+        """Microcompact ``history`` in place and return a safe report.
+
+        Order matters: duplicate merging (lossless) runs **before** eviction
+        (lossy), so merged markers are never counted twice.
+        """
         before = estimate_history_tokens(history)
         call_map = _tool_call_map(history)
+        duplicates = self._dedupe_duplicates(history, call_map)
         tool_indices = [
             index for index, message in enumerate(history)
             if message.role == "tool"
@@ -177,7 +210,9 @@ class ToolMicrocompactor:
             rich_chars = _rich_content_chars(message.tool_blocks)
             effective_chars = max(len(content), rich_chars)
 
-            if content.startswith(COMPACTED_PREFIX):
+            if content.startswith(COMPACTED_PREFIX) or content.startswith(
+                DEDUPE_PREFIX
+            ):
                 preserved += 1
                 continue
             if self._is_protected(
@@ -237,10 +272,76 @@ class ToolMicrocompactor:
             recent_count=len(recent),
             summarized_count=sum(item.tier == "summary" for item in entries),
             referenced_count=sum(item.tier == "reference" for item in entries),
+            deduped_count=len(duplicates),
+            deduped_saved_tokens=sum(item.saved_tokens for item in duplicates),
             entries=tuple(entries),
+            duplicates=tuple(duplicates),
         )
         self.last_report = report
         return report
+
+    def _dedupe_duplicates(
+        self,
+        history: List[Message],
+        call_map: Mapping[str, ToolCall],
+    ) -> List[DedupedToolResult]:
+        """Merge identical tool results: keep the newest, mark the older ones.
+
+        Identity is ``(tool_name, sha256(content))``: different tools or a
+        different updated file version are never merged.  Because the kept
+        entry is always the highest index, the newest tool result can never be
+        marked, and messages are never removed (tool-call pairing stays
+        intact).
+        """
+        groups: Dict[Tuple[str, str], List[Tuple[int, str, str]]] = {}
+        for index, message in enumerate(history):
+            if message.role != "tool":
+                continue
+            content = str(message.content or "")
+            if not content or content.startswith(
+                (DEDUPE_PREFIX, COMPACTED_PREFIX)
+            ):
+                continue
+            call = call_map.get(str(message.tool_call_id or ""))
+            tool_name = str(
+                getattr(message, "tool_name", None)
+                or (call.name if call is not None else "unknown")
+            )
+            digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            groups.setdefault((tool_name, digest), []).append(
+                (index, tool_name, content))
+
+        merged: List[DedupedToolResult] = []
+        for (_, digest), items in groups.items():
+            if len(items) < 2:
+                continue
+            kept_index, _, _ = items[-1]
+            for index, tool_name, content in items[:-1]:
+                message = history[index]
+                marker = f"{DEDUPE_PREFIX}：{DEDUPE_HINT}；原 {len(content)} 字符]"
+                if len(marker) >= len(content):
+                    continue
+                history[index] = Message(
+                    role="tool",
+                    content=marker,
+                    tool_call_id=message.tool_call_id,
+                    tool_name=message.tool_name,
+                    tool_is_error=message.tool_is_error,
+                    tool_meta=message.tool_meta,
+                )
+                merged.append(DedupedToolResult(
+                    tool_name=tool_name,
+                    digest=digest,
+                    kept_index=kept_index,
+                    superseded_index=index,
+                    saved_tokens=max(
+                        0,
+                        estimate_history_tokens([message])
+                        - estimate_history_tokens([history[index]]),
+                    ),
+                ))
+        merged.sort(key=lambda item: item.superseded_index)
+        return merged
 
     # Compatibility names used by early integrations and ContextManager.
     microcompact = compact

@@ -396,7 +396,9 @@ async def handle_context(ctx: CommandContext) -> CommandResult:
                 f"  Tool Microcompact: {micro.compacted_count} 条"
                 f" · {micro.before_tokens} → {micro.after_tokens} tokens"
                 f" · summary {micro.summarized_count}"
-                f" · reference {micro.referenced_count}")
+                f" · reference {micro.referenced_count}"
+                f" · 重复合并 {micro.deduped_count} 条"
+                f"（省 {micro.deduped_saved_tokens} tokens）")
         if context_snapshot.dropped_items:
             lines.append("  已裁剪: " + ", ".join(context_snapshot.dropped_items))
         workspace_bundle = state.context.workspace_context
@@ -441,7 +443,8 @@ async def handle_context(ctx: CommandContext) -> CommandResult:
     if micro is not None:
         lines.append(
             f"  Tool Microcompact: {micro.compacted_count} 条"
-            f" · saved {micro.saved_tokens} tokens")
+            f" · saved {micro.saved_tokens} tokens"
+            f" · 重复合并 {micro.deduped_count} 条")
     context_manager = services.context.manager
     summary = getattr(context_manager, "last_summary", None)
     if summary is not None:
@@ -507,7 +510,8 @@ def _context_summary_lines(
     if micro is not None:
         lines.append(
             f"  Microcompact {micro.compacted_count} 条"
-            f" · saved {micro.saved_tokens} tokens")
+            f" · saved {micro.saved_tokens} tokens"
+            f" · 重复合并 {micro.deduped_count} 条")
     summary = getattr(ctx.loop.context_manager, "last_summary", None)
     if summary is not None:
         lines.append(
