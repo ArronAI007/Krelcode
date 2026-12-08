@@ -117,8 +117,10 @@ def test_slash_commands_filter_by_prefix():
     assert match_slash_commands("/nope") == []
 
 
-def test_running_suggests_thinking_stop_and_exit():
+def test_running_suggests_status_thinking_stop():
+    """运行中也能看运行时快照（/status），因此它排在前 9 位。"""
     assert match_slash_commands("/", running=True) == [
+        ("/status", "查看运行时快照（队列/租约/待对账/投递健康）"),
         ("/thinking", "展开最近一次思考"),
         ("/plan", "查看当前执行计划"),
         ("/tool-output", "查看或展开工具输出"),
@@ -127,7 +129,6 @@ def test_running_suggests_thinking_stop_and_exit():
         ("/jobs", "查看或控制后台 Shell 任务"),
         ("/permissions", "切换权限模式并管理会话/工作区规则"),
         ("/stop", "中止正在运行的任务"),
-        ("/exit", "退出 Krelcode"),
     ]
 
 

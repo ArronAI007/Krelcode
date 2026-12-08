@@ -14,10 +14,10 @@ from krelcode.session.commands import (
 
 def test_builtin_catalog_has_expected_commands_and_run_subset():
     registry = builtin_command_registry()
-    assert len(registry.specs) == 47
+    assert len(registry.specs) == 49
     assert [spec.name for spec in registry.list(running=True)] == [
-        "thinking", "plan", "tool-output", "queue", "agents", "jobs", "permissions",
-        "stop", "exit",
+        "status", "thinking", "plan", "tool-output", "queue", "agents", "jobs",
+        "permissions", "stop", "exit",
     ]
     assert registry.resolve("/version").kind is CommandKind.UI_COMMAND
     assert registry.resolve("/thinking").kind is CommandKind.UI_COMMAND
@@ -29,6 +29,9 @@ def test_builtin_catalog_has_expected_commands_and_run_subset():
     assert registry.resolve("/output-style").kind is CommandKind.COMMAND
     assert registry.resolve("/statusline").kind is CommandKind.COMMAND
     assert registry.resolve("/prompts").kind is CommandKind.COMMAND
+    # /status 必须是业务命令：UI 命令会被 controller 直接 unhandled（静默无输出）
+    assert registry.resolve("/status").kind is CommandKind.COMMAND
+    assert registry.resolve("/send-pending").kind is CommandKind.UI_COMMAND
 
 
 def test_resolution_accepts_slash_alias_and_case_insensitive_name():

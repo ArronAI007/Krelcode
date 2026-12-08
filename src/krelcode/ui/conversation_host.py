@@ -518,6 +518,20 @@ class ConversationHost:
                     prompt.submitted(raw=state.raw_input)
 
                 # 队列属于当前终端前台状态，必须在审批和会话命令之前截获。
+                if (
+                    action.kind is InputKind.UI_COMMAND
+                    and action.command == "/send-pending"
+                ):
+                    prompt.hide()
+                    if not runner.queue:
+                        print("  （没有等待确认的后续输入）")
+                    elif runner.is_running:
+                        print("  （当前仍在运行；结束后再发送）")
+                    else:
+                        await runner.start_queued_async()
+                    restore_prompt()
+                    continue
+
                 if action.kind is InputKind.UI_COMMAND and action.command == "/queue":
                     prompt.hide()
                     manage_prompt_queue(action.arguments, runner.queue, write=print)

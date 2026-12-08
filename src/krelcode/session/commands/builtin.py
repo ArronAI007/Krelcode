@@ -17,6 +17,11 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
             "version", "显示当前 Krelcode 版本", kind=ui,
             help="显示当前 Krelcode CLI 版本；本地执行，不调用模型"),
         CommandSpec(
+            "send-pending", "发送等待确认的后续输入",
+            kind=ui, available_during_run=False,
+            help=("上一轮 failed/cancelled 时保留的后续输入不会自动发送；"
+                  "用本命令确认发送（等价于自动发送的那一步）")),
+        CommandSpec(
             # 业务命令（不是 UI 命令）：必须走 controller 分发，否则前台会静默吞掉
             # ——/status 的数据来自 loop.services，headless/SDK 也需要同一份。
             "status", "查看运行时快照（队列/租约/待对账/投递健康）",

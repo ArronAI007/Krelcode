@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import asyncio
 import uuid
 from typing import Any, Optional
@@ -48,6 +50,7 @@ def submit_task_directive(
     }:
         runtime._turn.submit_steering(
             SteeringInput(text, tuple(images or ()), directive=directive))
+        _register_steering(runtime, text, images, directive)
     _record_directive(runtime, directive, task_id)
     if resolved_kind in {
         DirectiveKind.STOP_ACTION,
@@ -157,6 +160,29 @@ def _next_sequence(runtime: Any, task_id: str) -> int:
     sequence = max(int(runtime._directive_sequence), int(cursor)) + 1
     runtime._directive_sequence = sequence
     return sequence
+
+
+def _register_steering(
+    runtime: Any,
+    text: str,
+    images: Any,
+    directive: Any,
+) -> None:
+    """登记这一条 steering 的意图与入队时间（inbox 是唯一去向记录处）。"""
+    turn = getattr(runtime, "_turn", None)
+    services = getattr(turn, "services", None)
+    session = getattr(services, "session", None)
+    inbox = getattr(session, "input_inbox", None)
+    enqueue = getattr(inbox, "enqueue", None)
+    if not callable(enqueue):
+        return
+    enqueue(
+        "steering",
+        text=text,
+        images=tuple(images or ()),
+        directive=directive,
+        enqueued_at=time.time(),
+    )
 
 
 def _record_directive(

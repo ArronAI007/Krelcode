@@ -34,6 +34,11 @@ class PromptQueue(Generic[T]):
         self._items.append(item)
         return len(self._items)
 
+    def appendleft(self, item: T) -> int:
+        """插回队首：归还未送达输入时用来保持原顺序。"""
+        self._items.appendleft(item)
+        return len(self._items)
+
     def popleft(self) -> T:
         return self._items.popleft()
 

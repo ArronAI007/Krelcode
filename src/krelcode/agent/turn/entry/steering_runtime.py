@@ -161,11 +161,25 @@ async def consume_steering_queue(host: Any) -> None:
         else:
             host.history.append(
                 Message.user(STEERING_PREFIX + text, images=images or None))
+        _mark_merged(host)
         await host._emit(UserSteered(text))
         await host._record_observation(steering_observation(
             turn_id=host._current_turn_id,
             text=text,
         ))
+
+
+def _mark_merged(host: Any) -> None:
+    """合并成功那一刻写 ``MERGED_IN_TURN``（唯一真相，R6）。
+
+    inbox 不在（单测/嵌入方直接构造 AgentLoop）时是 no-op，不影响既有行为。
+    """
+    services = getattr(host, "services", None)
+    session = getattr(services, "session", None)
+    inbox = getattr(session, "input_inbox", None)
+    mark = getattr(inbox, "mark_next_merged", None)
+    if callable(mark):
+        mark()
 
 
 def _revise_plan(

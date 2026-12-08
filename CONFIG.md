@@ -1575,6 +1575,19 @@ JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_de
 `source` 三态：`live`（有运行时）/ `persisted`（doctor 读落盘）/ `unavailable`（拿不到，
 数值为 `null` 而不是 0，并给 `unavailable_reason`）。`schema_version` 不一致时直接报错。
 
+### 7.0.0b 排队输入的两种意图
+
+| 意图 | 插入点 | 何时生效 |
+|---|---|---|
+| `steering` | 当前 assistant 之后（本轮内） | 下一个安全点合并；不打断工具批次 |
+| `follow_up` | 本轮结束之后（下一轮首条） | **仅上一轮 `completed` 后自动发送** |
+
+`failed` / `cancelled` 结束时：未送达输入**不会被丢弃**——steering 会插回输入队列，
+`follow_up` 留在队列并提示"待确认"，用 `/send-pending` 手动发送（自动重放用户意图
+比多按一次回车更糟）。已并入历史的输入不会归还（防重复发送）。
+
+快照里的 `/status` 会显示待恢复（`interrupted`）与待对账数量，便于判断"该不该继续"。
+
 ### 7.0.1 事件投递与收尾预算（`[event_delivery]`）
 
 `EventBus` 对每个订阅者的**单次投递**都有上界；超时/异常记为

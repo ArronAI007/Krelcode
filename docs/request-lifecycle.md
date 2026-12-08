@@ -116,6 +116,10 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 可重建事件（流式增量/进度）丢弃并计数，不可重建事件转入待补发队列或靠
 `read_events(after_sequence)` 补齐。
 
+输入队列：`steering`（本轮内、安全点合并）与 `follow_up`（本轮后、仅 `completed` 自动发送）
+是两个显式意图，`failed`/`cancelled` 时都不自动重放；未送达的会在收尾时**归还**到输入队列
+（插回队首保持顺序），`follow_up` 等 `/send-pending` 确认。
+
 可观测：`/status`（REPL）、`daemon status` 的 `runtime` 键、`krelcode doctor --runtime`
 输出**同一份**运行时快照（字段与单位一致）：任务/排队、租约、公平性、子代理槽、
 事件投递失败、事件流降级、容量压力、待对账。没有 live 运行时（doctor）时报

@@ -123,6 +123,15 @@ class SessionPrompt:
         )
 
 
+def should_auto_send_queued(*, completed: bool, has_queue: bool) -> bool:
+    """排队输入是否自动发送：只在上一轮 ``completed`` 时（FR-010a）。
+
+    ``failed`` / ``cancelled`` 时保留队列并提示，等用户用 ``/send-pending`` 确认——
+    自动重放用户意图比"多按一次回车"更糟。
+    """
+    return bool(completed and has_queue)
+
+
 class ReplSessionRunner:
     """拥有当前 query、事件 consumer、审批 watcher 和 queued prompts。"""
 
@@ -176,6 +185,8 @@ class ReplSessionRunner:
         self.last_envelope: Optional[SessionEnvelope] = None
 
         self.queue: PromptQueue[SessionPrompt] = PromptQueue()
+        # failed/cancelled 后队列里的输入等用户确认（不自动发送）。
+        self._pending_confirmation = False
         self.active_query: Optional[QuerySession] = None
         self.active_prompt: Optional[SessionPrompt] = None
         self.consumer_task: Optional[asyncio.Task[None]] = None
@@ -568,17 +579,63 @@ class ReplSessionRunner:
         self.pending_approval = None
         self.pending_input = None
         self._on_status(self.state)
-        self.drain_steering_notices()
-        if run_queued:
+        self.return_unsent_inputs()
+        completed = not cancelled and error is None
+        self._pending_confirmation = False
+        if run_queued and should_auto_send_queued(
+                completed=completed, has_queue=bool(self.queue)):
+            self.mark_follow_ups_scheduled()
             await self.start_queued_async()
+        elif run_queued and self.queue:
+            # failed / cancelled：不自动重放用户意图，留在队列等确认（FR-010a）。
+            self._pending_confirmation = True
+            self._on_notice(
+                f"⎿ 上一轮{'已中止' if cancelled else '失败'}："
+                f"保留 {len(self.queue)} 条后续输入，未自动发送；"
+                "确认后发送请用 /send-pending")
         self.arm_approval_watcher()
         self.arm_input_watcher()
 
-    def drain_steering_notices(self) -> None:
-        """任务结束后丢弃未送达插话（可见地），避免污染下一轮。"""
-        for leftover in self.controller.drain_steering():
-            text = getattr(leftover, "text", leftover)
-            self._on_notice(f"⎿ 任务已结束，未送达的插话已丢弃: {str(text)[:60]}")
+    def return_unsent_inputs(self) -> None:
+        """把未送达输入**归还**给用户（插回队首、保持顺序），而不是丢弃。
+
+        历史里没有它们（未被合并），所以归还不会重复发送；已合并的插话在
+        合并那一刻就写了终态，不会出现在这里。
+        """
+        leftover = list(self.controller.drain_steering())
+        if not leftover:
+            return
+        prompts = [
+            SessionPrompt.create(
+                str(getattr(item, "text", item) or ""),
+                images=tuple(getattr(item, "images", ()) or ()),
+                label="未送达插话（已保留）",
+            )
+            for item in leftover
+        ]
+        for prompt in reversed(prompts):
+            self.queue.appendleft(prompt)
+        self._mark_inbox_returned(len(prompts))
+        preview = "、".join(
+            (item.text.strip() or "[image attachment]")[:40]
+            for item in prompts[:3])
+        more = "" if len(prompts) <= 3 else f" 等 {len(prompts)} 条"
+        self._on_notice(f"⎿ 已保留 {len(prompts)} 条未送达输入：{preview}{more}")
+
+    def mark_follow_ups_scheduled(self) -> None:
+        """本轮 completed：队列里的 follow_up 即将作为下一轮发送。"""
+        inbox = self.controller.loop.services.session.input_inbox
+        if inbox is not None:
+            inbox.mark_follow_up_scheduled()
+
+    def _mark_inbox_returned(self, expected: int) -> None:
+        inbox = self.controller.loop.services.session.input_inbox
+        if inbox is None:
+            return
+        _returned, failed = inbox.return_unsent().counts
+        if failed:
+            self._on_notice(
+                f"⎿ 有 {failed} 条输入无法归还（队列已满），已标记为可见失败")
 
     async def close(self) -> None:
         """释放 query 与审批 watcher；可重复调用。"""
