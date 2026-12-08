@@ -149,8 +149,15 @@ class SessionRecorder:
         removed_turns: int,
         restored: int = 0,
         deleted: int = 0,
+        keep_messages: Optional[int] = None,
     ) -> None:
-        """记录一次联合回退，并立即写入回退后的权威 history 快照。"""
+        """记录一次联合回退：追加 rewind 条目 + 兼容快照。"""
+        self.entries.record_rewind_entry(
+            # 回退点用"保留的消息条数"表达（turn 索引与 history 索引不是一回事）
+            keep_count=(keep_messages if keep_messages is not None else target_index),
+            target_turn_id=target_turn_id,
+            reason=f"removed_turns={removed_turns}",
+        )
         self._write({
             "type": "rewind",
             "ts": _now(),

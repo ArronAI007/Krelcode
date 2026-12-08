@@ -1557,7 +1557,13 @@ JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_de
 `shell_job_started` `shell_job_finished` `user_steered`
 `run_finished` `history`(快照)。
 
-### 7.0.0 运行时快照（`/status` · daemon `status` · `doctor --runtime`）
+### 7.0.0 会话历史视图（`/history`）
+
+会话事实流是 `.jsonl` 里的 `entry` 记录（append-only）。`/history` 默认展示 **model 视图**
+（发给模型的历史，已应用压缩/修复/回退），`/history --raw` 展示 **entry 原文**
+（被压缩、被回退的内容仍可回看）。导出（`/export`）默认用 raw 视图。
+
+### 7.0.1 运行时快照（`/status` · daemon `status` · `doctor --runtime`）
 
 三处输出**同一份** `RuntimeSnapshot`（`contracts/runtime_snapshot.py`），字段与单位一致：
 
@@ -1611,7 +1617,7 @@ max_concurrency = 2                    # 用户任务并发（同时是容量的
 
 快照里的 `/status` 会显示待恢复（`interrupted`）与待对账数量，便于判断"该不该继续"。
 
-### 7.0.1 事件投递与收尾预算（`[event_delivery]`）
+### 7.0.2 事件投递与收尾预算（`[event_delivery]`）
 
 `EventBus` 对每个订阅者的**单次投递**都有上界；超时/异常记为
 `SubscriberFailure` 并补发 `ErrorClassified`（`subscriber_timeout` /

@@ -155,6 +155,7 @@ class SessionRecorderPort(Protocol):
         removed_turns: int,
         restored: int = 0,
         deleted: int = 0,
+        keep_messages: Optional[int] = None,
     ) -> None: ...
 
     def record_branch_summary(

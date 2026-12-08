@@ -274,6 +274,32 @@ class TurnForkResult:
     context_checkpoint_id: str = ""
 
 
+def _same_messages(
+    left: "tuple[Message, ...]",
+    right: "tuple[Message, ...]",
+) -> bool:
+    if len(left) != len(right):
+        return False
+    return all(
+        a.role == b.role and (a.content or "") == (b.content or "")
+        for a, b in zip(left, right)
+    )
+
+
+def _project_recorded_history(recorder: object) -> "tuple[Message, ...]":
+    """从当前会话文件投影出模型视图（无 entry 时返回空，调用方保留旧行为）。"""
+    from .entry_store import load_history_projection
+
+    path = getattr(recorder, "path", None)
+    if path is None:
+        return ()
+    try:
+        messages, _stats = load_history_projection(path)
+    except OSError:
+        return ()
+    return tuple(messages)
+
+
 class RewindCoordinator:
     """把 history、checkpoint 与 plan 的状态切换集中到一个事务边界。"""
 
@@ -406,7 +432,19 @@ class RewindCoordinator:
                 removed_turns=len(removed),
                 restored=len(files.restored),
                 deleted=len(files.deleted),
+                keep_messages=len(history_before),
             )
+            projected = tuple(
+                message for message in _project_recorded_history(recorder)
+                if message.role != "system")
+            expected = tuple(
+                message for message in history_before
+                if message.role != "system")
+            if projected and _same_messages(projected, expected):
+                # 投影与快照一致时才用它：entry 是真相，但历史里若存在
+                # 未去重的旧条目，宁可保留快照也不要把重复消息带进下一轮。
+                self.loop.history = list(
+                    self._history_with_current_system(projected))
         return RewindResult(
             target_index=turn_index,
             target_turn_id=entry.turn_id,

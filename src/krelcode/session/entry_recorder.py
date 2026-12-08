@@ -158,6 +158,30 @@ class EntryRecorder:
             parent = entry_id
         self.pending_parent = ""
 
+    def record_rewind_entry(
+        self,
+        *,
+        keep_count: int,
+        target_turn_id: str = "",
+        reason: str = "",
+    ) -> str:
+        """追加一条 ``rewind`` 条目：后续消息挂在回退点之下（原条目保留）。"""
+        keep = max(0, int(keep_count))
+        target = self.links.get(keep - 1, "") if keep > 0 else ""
+        entry_id = self._append(
+            kind="rewind",
+            parent_id=self.current_id,
+            preview="rewind",
+            payload={
+                "target_entry_id": target or self.current_id,
+                "keep_count": keep,
+                "target_turn_id": str(target_turn_id or ""),
+                "reason": str(reason or ""),
+            },
+        )
+        self.pending_parent = entry_id
+        return entry_id
+
     def record_compaction(self, event: object, history: Sequence[Message]) -> None:
         """追加一条压缩条目；``covered_entry_ids`` 精确列出被摘要替代的条目。
 

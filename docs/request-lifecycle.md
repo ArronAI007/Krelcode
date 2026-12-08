@@ -130,6 +130,12 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 是两个显式意图，`failed`/`cancelled` 时都不自动重放；未送达的会在收尾时**归还**到输入队列
 （插回队首保持顺序），`follow_up` 等 `/send-pending` 确认。
 
+会话历史 = entry 投影：会话 `.jsonl` 里 `type:"entry"` 记录是**唯一事实来源**，
+追加后不可修改。压缩、打断修复、回退都是"再追加一条"（`compaction` / `repair` / `rewind`），
+不再就地改写历史。两种视图：`model`（发给 provider，应用压缩/修复/回退）与
+`raw`（全部原文，`/history --raw` 可看，导出默认用它）。载入优先用 entry 投影，
+`history` 快照只作兼容；`loop.history` 是模型视图缓存，不是真相。
+
 可观测：`/status`（REPL）、`daemon status` 的 `runtime` 键、`krelcode doctor --runtime`
 输出**同一份**运行时快照（字段与单位一致）：任务/排队、租约、公平性、子代理槽、
 事件投递失败、事件流降级、容量压力、待对账。没有 live 运行时（doctor）时报

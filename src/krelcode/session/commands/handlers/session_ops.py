@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from ....core.layout import WorkspaceLayout
+from ....core.messages import Message
 from pathlib import Path
-from typing import cast
+from typing import List, Optional, cast
 
 from ....agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...export import export_native_session, export_session
@@ -54,13 +55,32 @@ async def handle_help(ctx: CommandContext) -> CommandResult:
 
 
 async def handle_history(ctx: CommandContext) -> CommandResult:
-    output: list[str] = []
-    for message in ctx.loop.history:
+    """``/history [--raw]``：默认模型视图；``--raw`` 展示 entry 原文（含被压缩内容）。"""
+    raw = "--raw" in ctx.request.arguments
+    messages = _raw_history(ctx) if raw else list(ctx.loop.history)
+    if messages is None:
+        return _ok("  （当前会话没有 entry 记录，无法展示原文）")
+    output: list[str] = [
+        f"  （视图：{'raw（entry 原文）' if raw else 'model（发给模型的历史）'}）"]
+    for message in messages:
         content = message.content or ""
         extra = (f" tool_calls={[tc.name for tc in message.tool_calls]}"
                  if message.tool_calls else "")
         output.append(f"  [{message.role}]{extra} {content}")
     return _ok(*output)
+
+
+def _raw_history(ctx: CommandContext) -> Optional[List[Message]]:
+    """从会话文件的 entry 事实流读出原文；无 entry 时返回 None。"""
+    path = ctx.session_path or (
+        ctx.session_lifecycle.session_path
+        if ctx.session_lifecycle is not None else None)
+    if not path:
+        return None
+    from ....session.entry_store import load_history_projection
+
+    history, _stats = load_history_projection(Path(path), view="raw")
+    return list(history) if history else None
 
 
 async def handle_session(ctx: CommandContext) -> CommandResult:
@@ -365,17 +385,19 @@ async def handle_delete(ctx: CommandContext) -> CommandResult:
 
 async def handle_export(ctx: CommandContext) -> CommandResult:
     redactor = ctx.loop.services.core.redactor
+    # 导出是"取回我的数据"：优先用 entry 原文（raw），不被压缩摘要替代。
+    history = _raw_history(ctx) or list(ctx.loop.history)
     try:
         if ctx.request.arguments:
             path = Path(ctx.request.arguments)
             if path.suffix.lower() == ".json":
                 out = export_native_session(
-                    ctx.loop.history, path,
+                    history, path,
                     metadata=(ctx.session_lifecycle.metadata
                               if ctx.session_lifecycle is not None else None),
                     redactor=redactor)
             else:
-                out = export_session(ctx.loop.history, path, redactor=redactor)
+                out = export_session(history, path, redactor=redactor)
         else:
             out = export_session(
                 ctx.loop.history,
