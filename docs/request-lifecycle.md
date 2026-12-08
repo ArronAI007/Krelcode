@@ -116,6 +116,14 @@ _evaluate_acceptance() → AcceptanceEvaluatorPort
 可重建事件（流式增量/进度）丢弃并计数，不可重建事件转入待补发队列或靠
 `read_events(after_sequence)` 补齐。
 
+子代理执行路径（与主任务同一条闸门）：`spawn` 构造 `RuntimeTask`（`task_id = agent_id`、
+`parent_task_id` 指向父任务）→ `LocalTaskRuntime.submit` 排队/准入 → 运行 → 终态。
+因此级联取消（`cancel()` 按 `parent_task_id` 收集未终态子任务）与持久任务状态**自动复用**；
+`children_pending` 由 `parent_task_id` **派生**（不落盘），父任务终态后仍可读，子代理全部
+终态后归零。没有注入运行时端口时（SDK/单测）回落旧路径，并标注 `orchestrated=false`。
+编排总上限默认 `max_concurrency + 2`（`0` 表示显式不设上限，启动提示会说明）。
+子代理**不得再派生**（最多一层）：定义里声明 `spawn_agent` 会在派生期报错且不占槽。
+
 输入队列：`steering`（本轮内、安全点合并）与 `follow_up`（本轮后、仅 `completed` 自动发送）
 是两个显式意图，`failed`/`cancelled` 时都不自动重放；未送达的会在收尾时**归还**到输入队列
 （插回队首保持顺序），`follow_up` 等 `/send-pending` 确认。

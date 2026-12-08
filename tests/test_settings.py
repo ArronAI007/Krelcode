@@ -168,13 +168,13 @@ def test_unknown_durability_profile_is_tolerated() -> None:
     assert any(issue.key == "durability_profile" for issue in issues)
 
 
-def test_orchestration_concurrency_defaults_to_unlimited() -> None:
-    """0 = 不限制，保持既有行为（子代理只受 max_subagents 约束）。"""
+def test_orchestration_concurrency_defaults_to_derived() -> None:
+    """契约变更：键缺失 = 让调用方推导（max_concurrency+2），0 才是"显式不设上限"。"""
     from krelcode.core.settings import RuntimeSettings
 
     settings = RuntimeSettings.from_config({}, [])
 
-    assert settings.max_orchestration_concurrency == 0
+    assert settings.max_orchestration_concurrency is None
 
 
 def test_orchestration_concurrency_is_read_and_floored() -> None:
@@ -183,9 +183,15 @@ def test_orchestration_concurrency_is_read_and_floored() -> None:
     assert RuntimeSettings.from_config(
         {"max_orchestration_concurrency": 6}, []
     ).max_orchestration_concurrency == 6
+    issues: list = []
+    negative = RuntimeSettings.from_config(
+        {"max_orchestration_concurrency": -3}, issues)
+    assert negative.max_orchestration_concurrency is None, (
+        "负值属于配置问题：回落到推导并记录 issue")
+    assert any(issue.key == "max_orchestration_concurrency" for issue in issues)
     assert RuntimeSettings.from_config(
-        {"max_orchestration_concurrency": -3}, []
-    ).max_orchestration_concurrency == 0
+        {"max_orchestration_concurrency": 0}, []
+    ).max_orchestration_concurrency == 0, "显式 0 = 不设上限"
 
 
 def test_context_model_overrides_resolve_by_specificity() -> None:

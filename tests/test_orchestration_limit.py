@@ -48,6 +48,15 @@ def test_positive_value_is_configured() -> None:
     assert resolution.source is LimitSource.CONFIGURED
 
 
+def test_settings_distinguishes_absent_from_explicit_zero() -> None:
+    absent = Settings.from_config({}).runtime.max_orchestration_concurrency
+    explicit_zero = Settings.from_config(
+        {"runtime": {"max_orchestration_concurrency": 0}}
+    ).runtime.max_orchestration_concurrency
+    assert absent is None, "键缺失必须是 None（推导），不能与显式 0 混为一谈"
+    assert explicit_zero == 0
+
+
 def test_disabled_must_be_marked_in_view() -> None:
     with pytest.raises(ValueError, match="disabled"):
         OrchestrationLimitView(total=None, source=LimitSource.DERIVED)

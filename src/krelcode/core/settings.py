@@ -20,7 +20,7 @@ Layering, precedence, managed policy and raw pass-through stay in
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence, Tuple
+from typing import Any, Mapping, Optional, Sequence, Tuple
 
 __all__ = [
     "CommandsSettings",
@@ -181,6 +181,22 @@ class MemorySettings:
         )
 
 
+def _orchestration_limit(r: "_Reader") -> Optional[int]:
+    """编排总上限：缺失 = None（推导）；0 = 显式不设上限；负值 = 配置问题（按推导）。"""
+    if not r.has("max_orchestration_concurrency"):
+        return None
+    value = r.number("max_orchestration_concurrency", 0)
+    if value < 0:
+        r.issues.append(SettingsIssue(
+            section=r.section_name,
+            key="max_orchestration_concurrency",
+            expected=">= 0（0 表示不设上限）",
+            actual_type=str(value),
+        ))
+        return None
+    return value
+
+
 @dataclass(frozen=True)
 class RuntimeSettings:
     max_concurrency: int = 2
@@ -188,7 +204,8 @@ class RuntimeSettings:
     # （仅内存，进程崩溃丢任务——交互会话可用，生产 daemon 不要用）。
     durability_profile: str = "balanced"
     # 全局编排并发上限（任务 + 子代理）；0 表示不限制（与历史行为一致）
-    max_orchestration_concurrency: int = 0
+    #: None = 未配置（按 max_concurrency+2 推导）；0 = 显式不设上限；<0 = 配置问题
+    max_orchestration_concurrency: Optional[int] = None
     max_queue_size: int = 100
     max_instances: int = 0
     default_timeout_seconds: float = 0.0
@@ -223,8 +240,7 @@ class RuntimeSettings:
         return cls(
             max_concurrency=max(1, r.number("max_concurrency", 2)),
             durability_profile=raw_profile,
-            max_orchestration_concurrency=max(
-                0, r.number("max_orchestration_concurrency", 0)),
+            max_orchestration_concurrency=_orchestration_limit(r),
             max_queue_size=max(0, r.number("max_queue_size", 100)),
             max_instances=max(0, r.number("max_instances", 0)),
             default_timeout_seconds=r.real("default_timeout_seconds", 0.0),

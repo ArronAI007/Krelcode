@@ -1575,6 +1575,22 @@ JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_de
 `source` 三态：`live`（有运行时）/ `persisted`（doctor 读落盘）/ `unavailable`（拿不到，
 数值为 `null` 而不是 0，并给 `unavailable_reason`）。`schema_version` 不一致时直接报错。
 
+### 7.0.0a 编排总上限（任务 + 子代理）
+
+```toml
+[runtime]
+max_concurrency = 2                    # 用户任务并发（同时是容量的活动上限）
+# max_orchestration_concurrency 未设置 → 推导为 max_concurrency + 2（当前 4）
+# 显式 0 → 显式不设上限（启动提示里会说明）；负值 → 配置问题，按推导处理
+```
+
+子代理经运行时编排后与用户任务共用一条闸门；启动日志会打印
+`[orchestration] 总上限 4 (derived)`。`/status` 的"编排上限"一行显示
+`total / 任务 / 子代理 / 排队`。
+
+> 已知差额（后续 Wave）：`+2` 余量目前无法突破运行时容量（`capacity` 仍按
+> `max_concurrency` 计总数），需要 per-class 容量才能让子代理真正用满余量。
+
 ### 7.0.0b 排队输入的两种意图
 
 | 意图 | 插入点 | 何时生效 |
