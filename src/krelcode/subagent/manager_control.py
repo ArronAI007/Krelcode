@@ -333,13 +333,26 @@ class SubagentControlMixin:
         handle.kill_requested = True
         handle.control.resume()
         await self._set_state(handle, STATUS_KILLED, "用户终止")
-        assert handle.task_obj is not None
-        handle.task_obj.cancel()
-        await asyncio.gather(handle.task_obj, return_exceptions=True)
+        await self._cancel_orchestrated(handle)
         if handle.worktree is not None:
             await self.worktrees.finalize(handle)
             await self.worktrees.remove(handle)
         return handle
+
+    async def _cancel_orchestrated(self, handle: "AgentHandle") -> None:
+        """编排模式下由运行时负责取消；否则取消本地任务（唯一收尾路径）。"""
+        port = getattr(self, "runtime_task_port", None)
+        if port is not None and handle.runtime_task_id:
+            # 运行时取消会级联/落终态；这里只等它把生命周期收口。
+            await port.cancel(handle.runtime_task_id)
+            task = handle.task_obj
+            if task is not None and not task.done():
+                await asyncio.gather(task, return_exceptions=True)
+            return
+        task = handle.task_obj
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def wait(
         self,

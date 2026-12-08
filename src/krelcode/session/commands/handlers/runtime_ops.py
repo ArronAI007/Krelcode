@@ -1,12 +1,13 @@
 """``/status`` 与运行时诊断命令的处理器。
 
-只消费 ``contracts.runtime_snapshot.RuntimeSnapshotPort``：本模块不 import ``runtime``
-（依赖白名单不允许），具体聚合器由 ``bootstrap`` 注入。序列化一律走契约的
-``as_dict()``，避免三个入口各写一份字段映射。
+只消费 ``contracts`` 契约：本模块不 import ``runtime``（依赖白名单不允许），
+具体聚合器由 ``bootstrap`` 注入。序列化一律走 ``as_dict()``，避免三个入口各写一份
+字段映射。
 """
 
 from __future__ import annotations
 
+import contextvars
 import json
 from typing import Mapping
 
@@ -16,21 +17,32 @@ from ....contracts.runtime_snapshot import RuntimeSnapshot, SnapshotSource
 
 __all__ = ["handle_status", "render_runtime_snapshot"]
 
+#: 渲染函数保持纯函数签名；端口经 contextvar 传入（同一次命令调用内有效）。
+_ACTIVE_PORT: "contextvars.ContextVar[object | None]" = contextvars.ContextVar(
+    "krelcode_status_port", default=None)
+
 
 async def handle_status(ctx: CommandContext) -> CommandResult:
     """``/status [--json]``：一条命令看清运行时。"""
+    token = _ACTIVE_PORT.set(ctx.runtime_snapshot)
+    try:
+        return _render_snapshot(ctx)
+    finally:
+        _ACTIVE_PORT.reset(token)
+
+
+def _render_snapshot(ctx: CommandContext) -> CommandResult:
     snapshot = _take_snapshot(ctx.runtime_snapshot)
     if snapshot is None:
-        return _unavailable("  （运行时快照不可用）")
+        return CommandResult(
+            handled=True, output=("  （运行时快照不可用）",))
     if "--json" in ctx.request.arguments:
         return CommandResult(
             handled=True,
             output=(json.dumps(snapshot.as_dict(), ensure_ascii=False),),
         )
     return CommandResult(
-        handled=True,
-        output=render_runtime_snapshot(snapshot),
-    )
+        handled=True, output=render_runtime_snapshot(snapshot))
 
 
 def _take_snapshot(port: object) -> RuntimeSnapshot | None:
@@ -65,6 +77,10 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
         if recoverable:
             lines.append(
                 f"  待恢复: {recoverable} 个（interrupted；启动时 recover 或 /resume）")
+        if tasks.children_pending:
+            ids = "、".join(tasks.children_pending_ids[:5])
+            lines.append(
+                f"  未回收子代理: {tasks.children_pending} 个（{ids}）")
     leases = snapshot.leases
     if leases is not None:
         lines.append(
@@ -81,6 +97,15 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
             f"  公平性: {len(fairness.tenants)} 个租户"
             f" · 老化 {fairness.priority_aging_seconds:g}s"
             f" · background 预留 {fairness.background_reserved_slots}"
+        )
+    limit = _limit_view()
+    if limit is not None:
+        total = "不设上限" if limit["total"] is None else str(limit["total"])
+        lines.append(
+            f"  编排上限: {total}（{limit['source']}"
+            + (f"，{limit['default_basis']}" if limit.get("default_basis") else "")
+            + f"）· 任务 {limit['active_tasks']} · 子代理 {limit['active_subagents']}"
+            f" · 排队 {limit['queued']}"
         )
     subagents = snapshot.subagents
     if subagents is not None:
@@ -127,6 +152,17 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
                 f"    - {item.task_id}: 残留 {item.residual_state or '-'}"
                 f" · 已等待 {since}")
     return tuple(lines)
+
+
+def _limit_view() -> Mapping[str, object] | None:
+    """当前命令上下文里若有编排上限投影就取出来（没有就跳过这一行）。"""
+    port = _ACTIVE_PORT.get()
+    take = getattr(port, "limit_view", None)
+    if not callable(take):
+        return None
+    view = take()
+    as_dict = getattr(view, "as_dict", None)
+    return as_dict() if callable(as_dict) else None
 
 
 def _by_status(by_status: Mapping[str, int]) -> str:

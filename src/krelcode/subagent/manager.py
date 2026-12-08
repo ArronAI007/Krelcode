@@ -793,7 +793,7 @@ class SubagentManager(
             task.cancel()
             active_tasks.append(task)
         if active_tasks:
-            await asyncio.gather(*active_tasks, return_exceptions=True)
+            await self._bounded_shutdown(active, active_tasks)
         for handle in self._handles.values():
             if handle.worktree is not None:
                 await self.worktrees.finalize(handle)

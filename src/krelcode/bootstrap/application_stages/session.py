@@ -139,7 +139,20 @@ def _build_runtime_snapshot(
         delivery_health_provider=_delivery_health_provider(event_bus),
         stream_state_provider=_stream_state_provider(core.runtime),
         subagent_utilization_provider=_subagent_provider(core),
+        limit_provider=_limit_provider(context),
     )
+
+
+def _limit_provider(context: ApplicationBuildContext) -> Callable[[], Tuple[Optional[int], str, str]]:
+    """编排上限投影（total|None, source, basis）——与启动提示同一份解析。"""
+    from ...subagent.limits import resolve_total
+
+    resolution = resolve_total(
+        context.settings.runtime.max_orchestration_concurrency,
+        context.settings.runtime.max_concurrency,
+    )
+    resolved = (resolution.total, resolution.source.value, resolution.basis)
+    return lambda: resolved
 
 
 def _stream_state_provider(
@@ -177,7 +190,7 @@ def _subagent_provider(
     return _usage
 
 
-from typing import Callable, Mapping, Sequence, Tuple  # noqa: E402
+from typing import Callable, Mapping, Optional, Sequence, Tuple  # noqa: E402
 
 from ...agent.turn.entry.runtime import AgentRuntime  # noqa: E402
 from ...core.events import EventBus  # noqa: E402

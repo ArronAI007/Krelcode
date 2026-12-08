@@ -61,6 +61,29 @@ class SubagentOrchestrationMixin:
         handle.task_obj = asyncio.create_task(
             self._await_runtime_handle(runtime_handle, handle))
 
+    async def _bounded_shutdown(
+        self,
+        active: Any,
+        active_tasks: Any,
+    ) -> None:
+        """关停时对子代理收尾设上限；超预算留可见终态（不假装收完）。"""
+        from .contracts import STATUS_KILLED
+
+        budget = float(getattr(self, "cancel_finish_budget_seconds", 10.0) or 0.0)
+        try:
+            if budget > 0:
+                await asyncio.wait_for(
+                    asyncio.gather(*active_tasks, return_exceptions=True),
+                    timeout=budget)
+            else:
+                await asyncio.gather(*active_tasks, return_exceptions=True)
+        except asyncio.TimeoutError:
+            for handle in active:
+                if self.is_running(handle):
+                    await self._set_state(
+                        handle, STATUS_KILLED,
+                        "shutdown timeout; pending reconcile")
+
     async def _await_runtime_handle(
         self,
         runtime_handle: Any,

@@ -13,9 +13,10 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence, Tuple
+from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 
 from krelcode.contracts.concurrency import FairnessMetrics
+from krelcode.contracts.orchestration_limit import LimitSource, OrchestrationLimitView
 from krelcode.contracts.runtime_snapshot import (
     SCHEMA_VERSION,
     CapacitySection,
@@ -38,6 +39,8 @@ __all__ = ["TaskRuntimeSnapshot", "persisted_snapshot"]
 #: 订阅者健康投影：``(name, failure_count, last_failure_kind, last_failure_age_ms)``。
 DeliveryHealthRow = Tuple[str, int, str, int | None]
 DeliveryHealthProvider = Callable[[], Sequence[DeliveryHealthRow]]
+#: 编排上限投影：``(total|None, source, basis)``。由装配根提供（subagent 包持有配置）。
+LimitProvider = Callable[[], Tuple[Optional[int], str, str]]
 StreamStateProvider = Callable[[], Mapping[str, object] | None]
 SubagentUtilizationProvider = Callable[[], Tuple[int, int | None]]
 
@@ -54,6 +57,7 @@ class TaskRuntimeSnapshot:
         delivery_health_provider: DeliveryHealthProvider | None = None,
         stream_state_provider: StreamStateProvider | None = None,
         subagent_utilization_provider: SubagentUtilizationProvider | None = None,
+        limit_provider: "LimitProvider | None" = None,
     ) -> None:
         self.runtime = runtime
         self._clock = clock
@@ -61,6 +65,7 @@ class TaskRuntimeSnapshot:
         self._delivery = delivery_health_provider
         self._stream = stream_state_provider
         self._subagents = subagent_utilization_provider
+        self._limit = limit_provider
 
     # -- 端口 --------------------------------------------------------------
     def snapshot(self) -> RuntimeSnapshot:
@@ -138,12 +143,19 @@ class TaskRuntimeSnapshot:
             oldest_lease_age_ms=oldest_lease,
             fencing_tokens=fencing,
         )
+        pending_ids = tuple(
+            str(getattr(state, "task_id", "")) for state in states
+            if str(getattr(state, "parent_task_id", "") or "")
+            and not bool(getattr(state.status, "terminal", False))
+        )
         tasks = TaskSection(
             active=active,
             queued=queued,
             oldest_queue_wait_ms=(
                 None if oldest_wait is None else int(oldest_wait)),
             by_status=by_status,
+            children_pending=len(pending_ids),
+            children_pending_ids=pending_ids,
         )
         fairness = FairnessSection(
             tenants=self._tenant_queues(
@@ -175,6 +187,36 @@ class TaskRuntimeSnapshot:
     def _background_slots(self) -> int:
         scheduler = getattr(self.runtime, "_fair_scheduler", None)
         return int(getattr(scheduler, "background_reserved_slots", 0))
+
+    def limit_view(self) -> OrchestrationLimitView:
+        """编排上限的可读投影（任务 + 子代理共享一条上限）。"""
+        states = tuple(self.runtime.list_tasks())
+        by_status = [
+            str(getattr(state.status, "value", state.status)) for state in states]
+        queued = sum(1 for item in by_status if item in {"queued", "retrying"})
+        active = sum(1 for item in by_status if item in {"running"})
+        subagents = 0
+        tasks = 0
+        for state in states:
+            terminal = bool(getattr(state.status, "terminal", False))
+            if terminal:
+                continue
+            if str(getattr(state, "parent_task_id", "") or ""):
+                subagents += 1
+            else:
+                tasks += 1
+        provider = self._limit
+        if provider is None:
+            return OrchestrationLimitView(
+                total=None, active_tasks=tasks, active_subagents=subagents,
+                queued=queued, source=LimitSource.DISABLED,
+                default_basis="未注入上限投影",
+            )
+        total, source, basis = provider()
+        return OrchestrationLimitView(
+            total=total, active_tasks=tasks, active_subagents=subagents,
+            queued=queued, source=source, default_basis=basis,
+        )
 
     def _subagent_section(self) -> SubagentSection:
         provider = self._subagents

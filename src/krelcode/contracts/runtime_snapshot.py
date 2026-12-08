@@ -91,6 +91,9 @@ class TaskSection:
     queued: int = 0
     oldest_queue_wait_ms: int | None = None
     by_status: Mapping[str, int] = field(default_factory=dict)
+    #: 未回收的子代理（派生值：按 parent_task_id 聚合未终态子任务）
+    children_pending: int = 0
+    children_pending_ids: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
@@ -227,6 +230,8 @@ def _tasks_dict(section: TaskSection | None) -> dict[str, object] | None:
         "oldest_queue_wait_ms": _opt_int(section.oldest_queue_wait_ms),
         "by_status": {
             str(key): int(value) for key, value in section.by_status.items()},
+        "children_pending": int(section.children_pending),
+        "children_pending_ids": [str(item) for item in section.children_pending_ids],
     }
 
 
