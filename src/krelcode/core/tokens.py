@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 from typing import Iterable
 
-from .messages import Message
+from .image_tokens import estimate_image_tokens
+from .messages import ImageBlock, Message, TextBlock
 
 CHARS_PER_TOKEN = 4
 
@@ -35,8 +36,18 @@ def estimate_text_tokens(text: str) -> int:
 
 
 def estimate_message_tokens(message: Message) -> int:
+    """一条消息的估算（正文 + tool_calls + 图片 + 结构化块）。
+
+    纯文本消息的返回值与引入图片/块计价之前**完全一致**（只在有图片/块时新增分量）。
+
+    ``tool_blocks`` 在 wire 转换里**替代** ``content``（见各 provider adapter），
+    因此有块时只算块，否则会双计。
+    """
     total = 4  # 每条消息的结构性开销（role/分隔符）
-    total += estimate_text_tokens(message.content or "")
+    if message.tool_blocks:
+        total += estimate_tool_blocks_tokens(message.tool_blocks)
+    else:
+        total += estimate_text_tokens(message.content or "")
     if message.tool_calls:
         try:
             raw = json.dumps(
@@ -46,6 +57,31 @@ def estimate_message_tokens(message: Message) -> int:
         except (TypeError, ValueError):
             raw = repr(message.tool_calls)
         total += estimate_text_tokens(raw)
+    total += estimate_images_tokens(message.images or ())
+    return total
+
+
+def estimate_images_tokens(images: Iterable[object]) -> int:
+    """图片合计：保守侧（未知格式取上界，绝不计 0）。"""
+    total = 0
+    for image in images:
+        media_type = str(getattr(image, "media_type", "") or "")
+        data = str(getattr(image, "data_b64", "") or "")
+        total += estimate_image_tokens(media_type, data).tokens
+    return total
+
+
+def estimate_tool_blocks_tokens(blocks: Iterable[object]) -> int:
+    """结构化工具块合计：文本按文本计价，图片按图片计价。"""
+    total = 0
+    for block in blocks:
+        if isinstance(block, TextBlock):
+            total += estimate_text_tokens(block.text or "")
+        elif isinstance(block, ImageBlock):
+            total += estimate_image_tokens(
+                block.media_type, block.data_b64).tokens
+        else:
+            total += 4 + estimate_text_tokens(repr(block))
     return total
 
 
