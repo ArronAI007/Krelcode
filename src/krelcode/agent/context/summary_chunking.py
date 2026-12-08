@@ -32,6 +32,10 @@ from .compact_render import render_message
 from krelcode.agent.prompt.prompt_surface_contract import (
     PromptSurfaceContract,
 )
+from krelcode.agent.prompt.prompt_surface_contract import (
+    PromptSurfaceResult,
+)
+
 from .summary_request import run_summary_request
 
 __all__ = [
@@ -40,11 +44,13 @@ __all__ = [
     "ChunkPlan",
     "SummaryChunk",
     "SummaryCoverage",
+    "SummaryModelState",
     "SummarySurface",
     "UsageSink",
     "bind_usage_sink",
     "plan_chunks",
     "render_compact_input",
+    "run_surface_request",
     "summary_usage_tokens",
 ]
 
@@ -89,6 +95,29 @@ class UsageSink:
             self.callback(dict(usage))
 
 
+class SummaryModelState:
+    """本次进程内摘要实际用的模型（回退时原地更新，便于事件如实报告）。"""
+
+    def __init__(
+        self,
+        provider: str = "",
+        model: str = "",
+        source: str = "main",
+    ) -> None:
+        self.provider = provider
+        self.model = model
+        self.source = source
+        self.reason = ""
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "source": self.source,
+            "reason": self.reason,
+        }
+
+
 @dataclass(frozen=True)
 class SummarySurface:
     """块摘要所需的模型侧依赖（由 ``ContextManager`` 注入）。"""
@@ -98,6 +127,9 @@ class SummarySurface:
     redactor: Optional[SecretRedactor] = None
     prompt_surface_registry: object | None = None
     on_usage: UsageSink = field(default_factory=UsageSink)
+    #: 便宜模型失败时的回退目标（主模型）；None 表示不回退
+    fallback_llm: Optional[LLMProvider] = None
+    state: SummaryModelState = field(default_factory=SummaryModelState)
 
 
 @dataclass(frozen=True)
@@ -243,22 +275,99 @@ async def render_compact_input(
 
 def _surface_summarizer(surface: SummarySurface) -> ChunkSummarizer:
     async def summarize(rendered: str) -> str:
-        result = await run_summary_request(
-            surface.llm,
-            rendered,
-            system_prompt=CHUNK_SYSTEM_PROMPT,
-            contract=surface.contract,
-            redactor=surface.redactor,
-            prompt_surface_registry=surface.prompt_surface_registry,
-            on_usage=surface.on_usage,
-        )
-        text = str(result.text or "").strip()
-        if not result.ok or not text:
-            raise RuntimeError(
-                f"chunk summary failed: {result.status or 'empty'}")
-        return text
+        try:
+            return await _digest_with(surface, surface.llm, rendered)
+        except Exception as exc:
+            fallback = surface.fallback_llm
+            if fallback is None or fallback is surface.llm:
+                raise
+            # 回退必须可见：写清原因，事件里能看出"配置的模型挂了"
+            surface.state.source = "fallback"
+            surface.state.reason = _failure_reason(exc)
+            return await _digest_with(surface, fallback, rendered)
 
     return summarize
+
+
+async def run_surface_request(
+    surface: SummarySurface,
+    prompt: str,
+    *,
+    system_prompt: str,
+) -> PromptSurfaceResult:
+    """按 surface 的模型发起一次摘要请求；失败回退主模型一次（可见）。"""
+    result: Optional[PromptSurfaceResult] = None
+    failed: Optional[BaseException] = None
+    try:
+        result = await _request_with(
+            surface, surface.llm, prompt, system_prompt)
+        if not (result.ok and str(result.text or "").strip()):
+            failed = RuntimeError(f"{result.status}: {result.error}")
+    except Exception as exc:
+        failed = exc
+    if failed is None and result is not None:
+        return result
+    fallback = surface.fallback_llm
+    if fallback is None or fallback is surface.llm:
+        if result is not None:
+            # 没有回退目标：把失败结果交回调用方，按既有降级路径处理
+            return result
+        raise failed if failed is not None else RuntimeError("summary failed")
+
+    surface.state.source = "fallback"
+    surface.state.reason = _failure_reason(
+        failed if failed is not None else RuntimeError("summary failed"))
+    return await _request_with(surface, fallback, prompt, system_prompt)
+
+
+async def _request_with(
+    surface: SummarySurface,
+    llm: LLMProvider,
+    prompt: str,
+    system_prompt: str,
+) -> PromptSurfaceResult:
+    return await run_summary_request(
+        llm,
+        prompt,
+        system_prompt=system_prompt,
+        contract=surface.contract,
+        redactor=surface.redactor,
+        prompt_surface_registry=surface.prompt_surface_registry,
+        on_usage=surface.on_usage,
+    )
+
+
+async def _digest_with(
+    surface: SummarySurface,
+    llm: LLMProvider,
+    rendered: str,
+) -> str:
+    result = await _request_with(surface, llm, rendered, CHUNK_SYSTEM_PROMPT)
+    text = str(result.text or "").strip()
+    if not result.ok or not text:
+        raise RuntimeError(
+            f"chunk summary failed: {result.status or 'empty'}"
+            f": {result.error}")
+    return text
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """把异常收敛成可展示的原因码（不带正文，避免泄露密钥）。"""
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    for key in ("auth", "unauthorized", "invalid_api_key", "forbidden"):
+        if key in text or key in name:
+            return "auth"
+    for key in ("not found", "not_found", "does not exist", "unknown model"):
+        if key in text:
+            return "not_found"
+    if "timeout" in text or "timeout" in name:
+        return "timeout"
+    if "empty" in text:
+        return "empty"
+    if "parse" in text or "json" in text:
+        return "parse"
+    return "error"
 
 
 async def _map_chunk(

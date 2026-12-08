@@ -67,6 +67,7 @@ from .extensions import (
     configured_skill_paths,
 )
 from .model_switcher import load_prompt_calibrations
+from .context_summary_model import apply_configured_summary_model
 from .providers import build_llm
 from .security import (
     _configured_features,
@@ -238,6 +239,9 @@ async def build_runtime_foundation(
             keep_recent_tokens=recent_window_tokens,
             redactor=redactor,
         )
+        # 压缩摘要可换便宜模型（失败回退主模型且可见）；解析/构造在独立模块里
+        apply_configured_summary_model(
+            context_manager, settings, config, llm)
     sandbox = build_execution_sandbox(args, config, workspace_root)
     await announce_sandbox_degradation(bus, sandbox)
     tool_context = ToolContext(

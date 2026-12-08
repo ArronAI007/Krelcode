@@ -86,6 +86,8 @@ class ContextSettings:
     recent_window_tokens: int = 0
     background_compact: bool = False
     background_compact_ratio: float = 0.85
+    #: 压缩摘要专用模型（空 = 用主模型）。只换 model，provider 沿用主 provider。
+    compact_summary_model: str = ""
     model_overrides: Mapping[str, ContextModelOverride] = field(
         default_factory=dict)
 
@@ -116,6 +118,8 @@ class ContextSettings:
             recent_window_tokens=r.number("recent_window_tokens", 0),
             background_compact=r.flag("background_compact", False),
             background_compact_ratio=r.real("background_compact_ratio", 0.85),
+            compact_summary_model=str(
+                r.raw("compact_summary_model") or "").strip(),
             model_overrides=overrides,
         )
 

@@ -44,6 +44,10 @@ class ContextCompressed(AgentEvent):
     omitted_messages: int = 0
     truncated_messages: int = 0
     chunk_count: int = 0
+    # 摘要用了哪个模型（source: main | configured | fallback）
+    summary_model: str = ""
+    summary_model_source: str = "main"
+    summary_tokens: int = 0
 
 
 @dataclass(frozen=True)

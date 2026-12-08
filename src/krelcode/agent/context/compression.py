@@ -51,6 +51,7 @@ from krelcode.agent.context.summary_chunking import (
     SummaryCoverage,
     SummarySurface,
     render_compact_input,
+    run_surface_request,
 )
 from krelcode.agent.context.compact_render import (
     render_messages,
@@ -618,13 +619,11 @@ class ContextManager:
             focus=focus,
             rendered=rendered,
         )
-        surface_result = await run_summary_request(
-            self.llm,
+        # 走 summary_surface：可能已换成便宜模型，且失败会自动回退主模型
+        surface_result = await run_surface_request(
+            self.summary_surface,
             prompt,
             system_prompt=SUMMARY_SYSTEM_PROMPT,
-            contract=self.surface_contract,
-            redactor=self.redactor,
-            prompt_surface_registry=self.prompt_surface_registry,
         )
         self.last_surface_result = surface_result
 

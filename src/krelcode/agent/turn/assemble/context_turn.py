@@ -73,6 +73,10 @@ from krelcode.agent.context.summary_chunking import (
     SummaryCoverage,
     bind_usage_sink,
 )
+from krelcode.agent.context.summary_model import (
+    summary_model_choice,
+    use_summary_model,
+)
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.prompt.fragments import (
     is_rule_fragment,
@@ -342,6 +346,7 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             {"before_tokens": str(before), "after_tokens": str(after)},
         )
         coverage = _coverage_of(result)
+        model_choice = summary_model_choice(manager)
         await host._emit(ContextCompressed(
             before,
             after,
@@ -359,6 +364,11 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             omitted_messages=coverage.omitted,
             truncated_messages=coverage.truncated,
             chunk_count=coverage.chunks,
+            summary_model=(
+                f"{model_choice.provider}/{model_choice.model}".strip("/")
+                if model_choice.model else ""),
+            summary_model_source=model_choice.source,
+            summary_tokens=model_choice.tokens,
             checkpoint_id=checkpoint.id if checkpoint is not None else "",
             summary=(
                 result.summary.render() if result is not None else ""),

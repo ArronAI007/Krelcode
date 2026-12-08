@@ -18,6 +18,7 @@ from .compaction_attempt import (
 )
 from .context_plan import history_digest
 from .summary_chunking import SummaryCoverage, bind_usage_sink
+from .summary_model import summary_model_choice
 
 
 class CompactManagerPort(Protocol):
@@ -184,6 +185,7 @@ class BackgroundCompactScheduler:
             summary = getattr(result, "summary", None)
             coverage = getattr(result, "coverage", None) or SummaryCoverage(
                 0, 0, 0, 0, 0)
+            choice = summary_model_choice(self.manager)
             await self.bus.emit(ContextCompressed(
                 before_tokens=int(getattr(result, "before_tokens", before_tokens)),
                 after_tokens=int(getattr(result, "after_tokens", after_tokens)),
@@ -200,6 +202,11 @@ class BackgroundCompactScheduler:
                 omitted_messages=coverage.omitted,
                 truncated_messages=coverage.truncated,
                 chunk_count=coverage.chunks,
+                summary_model=(
+                    f"{choice.provider}/{choice.model}".strip("/")
+                    if choice.model else ""),
+                summary_model_source=choice.source,
+                summary_tokens=choice.tokens,
             ))
         if self.on_committed is not None and result is not None:
             await self.on_committed(

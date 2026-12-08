@@ -175,6 +175,16 @@ class ContextInspectionCoreMixin:
                 f"{deviation.actual} tokens · ratio {deviation.ratio:.2f}"
                 f"（{deviation.state}）")
         manager = self._host.services.context.manager
+        if manager is not None:
+            from .summary_model import summary_model_choice
+            summary = summary_model_choice(manager)
+            if summary.model:
+                lines.append(
+                    f"  compact 摘要模型: {summary.provider}/{summary.model}"
+                    f" · source {summary.source}"
+                    + (f"（回退原因 {summary.reason}）"
+                       if summary.reason else "")
+                    + f" · 已用 {summary.tokens} tokens")
         high = getattr(manager, "high_watermark_tokens", 0) if manager else 0
         low = getattr(manager, "low_watermark_tokens", 0) if manager else 0
         if high or low:

@@ -710,6 +710,11 @@ background_compact = true            # 空闲 turn 边界后台预压缩
 background_compact_ratio = 0.72      # 达到 high watermark 的 72% 后调度
 recent_window_messages = 10          # compact 始终保护的最近消息数
 recent_window_tokens = 4000          # compact 始终保护的最近 token 预算
+compact_summary_model = ""           # 压缩摘要专用模型（空 = 用主模型）
+#   · 只换 model，provider 沿用主 provider；写 "<provider>/<model>" 可跨 provider
+#   · 必须显式配置：系统不自动猜"更便宜"的档位
+#   · 构造/调用失败会回退主模型，且回退在事件与 /context 面板里可见
+#   · 摘要输入预算按该模型窗口收紧（min(24000, window/4)）
 # token 估算口径（不可配置，仅说明）：
 #   文本 4 字符/token（CJK 1 字/token）；图片按保守上界计价（1k~1.6k/图，
 #   未知格式固定 1.6k，长边按 1568 缩放置价）；tool_blocks 按文本等价计价。
