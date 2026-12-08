@@ -5,7 +5,6 @@
 取消 Task；Feed 使用稳定 sequence 供 UI/SDK 游标读取，sidechain 独立落盘。
 """
 
-
 from ..core.layout import WorkspaceLayout
 from ..contracts.orchestration_limiter import OrchestrationLimiterPort
 import asyncio
@@ -72,6 +71,7 @@ from .delegation_runtime import (
     render_delegation_task,
 )
 from .manager_reads import MemoryStorePort, SubagentReadMixin
+from .orchestration import SubagentOrchestrationMixin
 from .manager_control import SubagentControlMixin
 from .sidechain import SidechainStore
 from .tool_scope import mcp_server_name, restrict_mcp_tools, restrict_memory_tools
@@ -79,8 +79,9 @@ from .contracts import STATUS_RUNNING
 from .worktrees import SubagentWorktreeManager
 from .workspace_version import capture_workspace_version
 
-
-class SubagentManager(SubagentReadMixin, SubagentControlMixin):
+class SubagentManager(
+    SubagentOrchestrationMixin, SubagentReadMixin, SubagentControlMixin
+):
     def __init__(
         self,
         llm: LLMProvider,
@@ -757,8 +758,7 @@ class SubagentManager(SubagentReadMixin, SubagentControlMixin):
         sidechain.append_state(STATUS_RUNNING, reason="spawn")
         await self._acquire_slots(handle)
         try:
-            handle.task_obj = asyncio.create_task(
-                self._run(handle, effective_task))
+            await self._start_subagent(handle, effective_task)
         except Exception:
             self._release_slots(handle)
             raise

@@ -71,6 +71,10 @@ class SubagentManagerPort(Protocol):
     cache_ledger_provider: Optional[Callable[[], object | None]]
     hook_port: Optional[HookPort]
     sidechains: object
+    #: 编排上限（None = 未配置；由 bootstrap 注入）
+    orchestration_limiter: object | None
+    #: 运行时任务端口（None = 未接编排，回落裸任务路径）
+    runtime_task_port: object | None
 
     def build_tools(self) -> List[Tool]: ...
 

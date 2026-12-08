@@ -100,6 +100,10 @@ class AgentHandle:
     agent_contract: Optional[AgentContract] = None
     global_slot_acquired: bool = False
     orchestration_slot_acquired: bool = False
+    #: 是否经运行时编排（False = 回落裸任务路径，SDK/单测场景）
+    orchestrated: bool = False
+    #: 运行时任务 id（与 id 相同；空 = 未进编排）
+    runtime_task_id: str = ""
     delegation_contract: Optional[DelegationContract] = None
     delegation_relation: Optional[DelegationRelation] = None
     handoff_contract: Optional[HandoffContract] = None

@@ -40,8 +40,10 @@ class SubagentControlMixin:
 
     async def _acquire_slots(self, handle: AgentHandle) -> None:
         """拿并发槽与编排槽；后者失败要归还前者，避免槽位泄漏。"""
-        await self._spawn_slots.acquire()
-        handle.global_slot_acquired = True
+        if getattr(self, "runtime_task_port", None) is None:
+            # 有运行时编排时由它排队；这里再加一道信号量会让"单一上限"失效。
+            await self._spawn_slots.acquire()
+            handle.global_slot_acquired = True
         limiter = self.orchestration_limiter
         if limiter is None:
             return
