@@ -131,3 +131,9 @@ def test_model_view_excludes_system_but_raw_keeps_it() -> None:
     ]
     assert [m.content for m in project_entries(entries, "model").messages] == ["m0"]
     assert [m.content for m in project_entries(entries, "raw").messages] == ["SYS", "m0"]
+
+
+def test_raw_view_also_reports_broken_chain() -> None:
+    """T036：审计视图（raw）同样要知道"这条记录挂不上祖先链"。"""
+    entries = [_message_entry("s:1", "ghost", "孤立")]
+    assert project_entries(entries, view="raw").broken_entry_ids == ("s:1",)

@@ -132,10 +132,17 @@ def project_entries(
             message for message in (_message_of(entry) for entry in items)
             if message is not None
         ]
+        known_ids = {entry.entry_id for entry in items}
+        # raw 也要报断链：审计同样需要知道"这条记录挂不上祖先链"。
+        broken_raw = tuple(
+            entry.entry_id for entry in items
+            if entry.parent_id and entry.parent_id not in known_ids
+        )
         return HistoryProjection(
             view="raw",
             messages=tuple(messages),
             head_entry_id=items[-1].entry_id if items else "",
+            broken_entry_ids=broken_raw,
         )
 
     head = items[-1].entry_id if items else ""
