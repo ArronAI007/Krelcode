@@ -748,6 +748,35 @@ Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。�
   并把校准下限从 0.5 提到 0.75（更不容易再次低估）；
 - 分块摘要的每次调用都记入 `budget_ledger.record_llm_usage`（不绕过预算门）。
 
+### 摘要用哪个模型
+
+压缩摘要是**一次性、结构化、短输出**的调用，用最强（最贵）模型做它是纯浪费。
+`[context] compact_summary_model` 可以单独指定一个更便宜的模型：
+
+```toml
+[context]
+compact_summary_model = "gpt-4o-mini"        # 只换 model，provider 沿用主 provider
+# compact_summary_model = "openai/gpt-4o-mini"  # 跨 provider 写法
+```
+
+系统**不会**自动猜哪个模型更便宜——必须显式配置。跨 provider 使用时需要用户自己在
+`[providers.*]` 段提供对应的 `base_url`/`api_key`。
+
+三种失败语义（都必须可见，不允许静默换模型）：
+
+| 失败 | 行为 | 可见性 |
+|------|------|--------|
+| 配置写错（provider/model 不存在） | 不启用便宜模型，继续用主模型 | `source="configured_failed"` + 原因码；启动时 `ContextWarning(source="compact_summary_model")` |
+| 调用失败（鉴权/不存在/超时/空输出） | 回退主模型**一次**（同一次压缩内后续块直接用主模型，不再反复试） | `source="fallback"` + `reason`（`auth` / `not_found` / `timeout` / `empty`） |
+| 返回内容不是合法 JSON | 回退主模型**一次**再解析；仍失败才降级为结构化现场 | `reason="parse"` |
+
+`summary_tokens` / `/context` 里的"已用 tokens"是**本次压缩的增量**（`begin_scope` 在压缩
+入口打点），不是进程累计；只驱逐的压缩报 `0`。
+
+摘要输入预算按**实际使用的模型**窗口收紧：`min(24_000, window/4)`（下限 1000）。
+否则便宜模型只有 8k 窗口时，008 的分块会按 24k 切块，单块请求直接超限——分块从"救火"
+变成"点火"。
+
 ## 16. 重复工具结果合并
 
 同一轮里连续两次 `read_file` 同一文件、或重复执行同一只读命令，会产生内容**完全相同**的
@@ -780,6 +809,7 @@ Lock 以 content-light 形式进入每次 `ContextManifest.capability_lock`。�
 | Auto Memory 不写入 | `auto` 模式仍要求达到阈值且无冲突；用 `/memory review` 检查 pending 原因 |
 | compact 后信息丢失 | `/rewind <n>` 恢复 compact 前现场；检查 `/compact preview` 的 pending message 边界 |
 | 使用率明显低于实际 | 看 `/context` 的"估算 / provider 实测"行；图片与 tool_blocks 现已计价，若仍偏低看 `token_estimate` 告警 |
+| 配了 `compact_summary_model` 但没省到钱 | 看 `/context` 的"compact 摘要模型"行：`source=main` 表示没生效（检查配置路径）；`configured_failed` 表示配置写错（看原因码）；`fallback` 表示便宜模型调用失败已回退 |
 | 重复工具结果没有被合并 | 只有"同工具 + 内容逐字节相同"才合并；不同版本（内容变了）必须都保留 |
 | 压缩报告显示有省略 | 分块后省略应恒为 0；非 0 说明单条消息超预算且未被降级，报 bug |
 | TUI 卡顿 | panel redraw 不应触发磁盘扫描；用 `/context` 手动刷新诊断视图 |

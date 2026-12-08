@@ -124,6 +124,8 @@ def test_context_memory_guide_covers_config_storage_commands_and_events():
         "context_assembled", "context_dropped", "memory_loaded",
         "memory_candidate", "memory_written", "compact_checkpoint",
         "knowledge_loaded", "StateCheckpointBundle", "Skill Release",
+        # 压缩摘要可换便宜模型（009）：三条失败语义必须在文档里可查
+        "compact_summary_model", "configured_failed", "reason=\"parse\"",
     ):
         assert required in text, f"context/memory 文档缺少: {required}"
 
