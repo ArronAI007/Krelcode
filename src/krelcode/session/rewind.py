@@ -434,16 +434,14 @@ class RewindCoordinator:
                 deleted=len(files.deleted),
                 keep_messages=len(history_before),
             )
-            projected = tuple(
-                message for message in _project_recorded_history(recorder)
-                if message.role != "system")
+            projected = _project_recorded_history(recorder)
             expected = tuple(
                 message for message in history_before
                 if message.role != "system")
             if projected and _same_messages(projected, expected):
-                # 投影与快照逐条一致时才采用：entry 是真相，但 system 提示变化
-                # 会产生额外条目（record_new 的 digest 去重只覆盖历史重排场景），
-                # 不一致时保留快照，避免把重复消息带进下一轮。
+                # 投影与快照逐条一致时才采用。回退后的链头与 links 索引仍可能
+                # 不同步（record_new 会把被弹出的索引重新追加），不一致时保留快照，
+                # 避免把重复消息带进下一轮。
                 self.loop.history = list(
                     self._history_with_current_system(projected))
         return RewindResult(

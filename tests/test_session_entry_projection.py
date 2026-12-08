@@ -120,3 +120,14 @@ def test_loop_history_is_cache_not_truth() -> None:
     cache.pop()
     assert [m.content for m in project_entries(entries, view="model").messages] == [
         "m0", "m1"]
+
+
+def test_model_view_excludes_system_but_raw_keeps_it() -> None:
+    """system 由调用方按当前工作区注入：不进 model 投影（否则每次重排都新增一条）。"""
+    entries = [
+        SessionEntry(entry_id="s:0", parent_id="", kind=EntryKind.MESSAGE,
+                     role="system", message={"role": "system", "content": "SYS"}),
+        _message_entry("s:1", "s:0", "m0"),
+    ]
+    assert [m.content for m in project_entries(entries, "model").messages] == ["m0"]
+    assert [m.content for m in project_entries(entries, "raw").messages] == ["SYS", "m0"]

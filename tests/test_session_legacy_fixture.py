@@ -35,8 +35,11 @@ def test_first_write_adds_entries_next_to_snapshot(tmp_path: Path) -> None:
     ]
     assert "entry" in types, "首次写入必须补 entry"
     assert "history" in types, "兼容快照仍在（旧工具可读）"
+    # model 视图排除 system（由调用方按当前工作区注入）；raw 视图保留原文
     projected, stats = load_history_projection(path)
-    assert [m.content for m in projected] == ["SYS", "一", "二"]
+    assert [m.content for m in projected] == ["一", "二"]
+    raw, _ = load_history_projection(path, view="raw")
+    assert [m.content for m in raw] == ["SYS", "一", "二"]
     assert stats.get("entries") == 3
     assert len(list(iter_entries(path))) == 3
 

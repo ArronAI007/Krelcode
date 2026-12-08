@@ -153,7 +153,9 @@ def project_entries(
         kind = EntryKind(entry.kind)
         if kind is EntryKind.MESSAGE:
             message = _message_of(entry)
-            if message is not None:
+            # system 由调用方按当前工作区注入（每轮都会变，不能进投影），
+            # 否则历史重排时会追加一条"新 system"条目并导致投影与快照不一致。
+            if message is not None and message.role != "system":
                 body.append(message)
             continue
         if kind is EntryKind.COMPACTION:
