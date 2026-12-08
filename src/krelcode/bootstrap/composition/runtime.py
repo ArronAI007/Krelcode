@@ -556,6 +556,7 @@ async def build_loop(
             history_provider=lambda: loop.history,
             bus=bus,
             trigger_ratio=background_compact_ratio,
+            ledger_provider=lambda: loop.budget_ledger,
         )
         compact_scheduler.attach(bus)
         loop.compact_scheduler = compact_scheduler

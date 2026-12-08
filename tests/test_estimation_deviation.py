@@ -163,3 +163,40 @@ def _contract():
         COMPACT_SURFACE_CONTRACT,
     )
     return COMPACT_SURFACE_CONTRACT
+
+
+def test_background_scheduler_binds_late_ledger() -> None:
+    """账本每轮重建：scheduler 必须用 getter 晚绑定，而不是持有旧实例。"""
+    from krelcode.agent.context.compact_scheduler import BackgroundCompactScheduler
+
+    ledger = _Ledger()
+    holder: dict[str, object] = {"ledger": None}
+    history = [Message.user("q")]
+    scheduler = BackgroundCompactScheduler(
+        history,
+        _StubManager(),
+        history_provider=lambda: history,
+        ledger_provider=lambda: holder["ledger"],
+    )
+    holder["ledger"] = ledger
+    scheduler._bind_summary_usage()
+    surface = scheduler.manager.summary_surface
+    surface.on_usage({"input_tokens": 7, "output_tokens": 3})
+    assert ledger.usage == [{"input_tokens": 7, "output_tokens": 3}]
+
+
+class _StubManager:
+    def __init__(self) -> None:
+        self.summary_surface = SummarySurface(
+            llm=MockProvider(), contract=_contract())
+
+    @property
+    def high_watermark_tokens(self) -> int:
+        return 1_000
+
+    @property
+    def last_compact_result(self) -> object:
+        return None
+
+    async def maybe_compress(self, history, **kwargs):
+        return False

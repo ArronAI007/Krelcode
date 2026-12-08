@@ -63,7 +63,7 @@ class BackgroundCompactScheduler:
         on_committed: Optional[
             Callable[[object, tuple[Message, ...], tuple[Message, ...]], Awaitable[None]]
         ] = None,
-        budget_ledger: object = None,
+        ledger_provider: Optional[Callable[[], object]] = None,
     ) -> None:
         self.history = history
         self._history_provider = history_provider
@@ -71,7 +71,8 @@ class BackgroundCompactScheduler:
         self.bus = bus
         self.trigger_ratio = min(0.99, max(0.1, float(trigger_ratio)))
         self.on_committed = on_committed
-        self.budget_ledger = budget_ledger
+        # 账本每轮由 budget_control 重建，所以这里用 getter 晚绑定而不是持有实例
+        self._ledger_provider = ledger_provider or (lambda: None)
         self._running_turn = False
         self._task: Optional[asyncio.Task[CompactScheduleReport]] = None
         self._last_attempt_digest = ""
@@ -102,6 +103,12 @@ class BackgroundCompactScheduler:
         if isinstance(event, RunFinished):
             self._running_turn = False
             self.schedule(current_turn_id=event.turn_id)
+
+    def _bind_summary_usage(self) -> None:
+        """把块摘要的使用量接到当前轮预算账本（账本每轮重建，故每次重绑）。"""
+        bind_usage_sink(
+            getattr(self.manager, "summary_surface", None),
+            self._ledger_provider())
 
     def schedule(self, *, current_turn_id: str = "") -> bool:
         history = self._current_history()
@@ -136,9 +143,7 @@ class BackgroundCompactScheduler:
         before_tokens = estimate_history_tokens(snapshot)
         self._last_attempt_digest = base_digest
         worker = list(deepcopy(snapshot))
-        bind_usage_sink(
-            getattr(self.manager, "summary_surface", None),
-            self.budget_ledger)
+        self._bind_summary_usage()
         llm = getattr(self.manager, "llm", None)
         summary_attempt_before = compaction_attempt_keys(llm)
         try:
