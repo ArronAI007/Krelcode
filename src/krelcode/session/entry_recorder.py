@@ -135,6 +135,9 @@ class EntryRecorder:
             if index >= start:
                 self.links.pop(index, None)
                 self.digests.pop(index, None)
+        # start 回退到 0 说明"历史被重排"（压缩/回退把旧消息挪了位置）。
+        # 此时按 digest 全局去重，避免同一消息被重复记录（T022 的根因）。
+        recorded = set(self.digests.values()) if start == 0 else set()
         # 历史被压缩后 start 可能回退到 0：此时必须续接当前链头，
         # 否则新条目会从根重开（压缩把 entry 树切成两个根的真实 bug）。
         parent = (
@@ -144,6 +147,10 @@ class EntryRecorder:
         )
         for index in range(start, len(history)):
             digest = message_digest(history[index])
+            if digest in recorded:
+                self.links[index] = self.links.get(index, self.current_id)
+                self.digests[index] = digest
+                continue
             entry_id = self._append(
                 kind="message",
                 parent_id=parent,
@@ -177,6 +184,27 @@ class EntryRecorder:
                 "keep_count": keep,
                 "target_turn_id": str(target_turn_id or ""),
                 "reason": str(reason or ""),
+            },
+        )
+        self.pending_parent = entry_id
+        return entry_id
+
+    def record_repair(
+        self,
+        *,
+        dropped_count: int,
+        reason: str = "",
+        at_entry_id: str = "",
+    ) -> str:
+        """追加一条 ``repair`` 条目：修复只截断**模型视图**，原文仍留在 raw 里。"""
+        entry_id = self._append(
+            kind="repair",
+            parent_id=self.current_id,
+            preview="repair",
+            payload={
+                "dropped_count": max(0, int(dropped_count)),
+                "reason": str(reason or ""),
+                "at_entry_id": str(at_entry_id or self.current_id),
             },
         )
         self.pending_parent = entry_id

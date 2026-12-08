@@ -127,3 +127,32 @@ def test_failed_compaction_writes_no_half_entry() -> None:
     recorder.record_compaction(_CompactionEvent(summary=""), [Message.user("一")])
 
     assert len(collector.records) == before, "无摘要时不得落半条压缩条目"
+
+
+def test_repair_appends_marker_and_keeps_raw() -> None:
+    """FR-003：打断修复追加 repair 条目，raw 视图仍保留被丢弃内容。"""
+    recorder, collector = _recorder()
+    history = [Message.user("一"), Message.assistant("二")]
+    recorder.record_new(history)
+
+    recorder.record_repair(dropped_count=1, reason="interrupted")
+
+    kinds = [record["kind"] for record in collector.records]
+    assert "repair" in kinds, "修复必须追加 marker，而不是只 pop"
+    raw = [m.content for m in collector.messages("raw").messages]
+    assert raw == ["一", "二"], "raw 视图仍保留被丢弃内容"
+
+
+def test_repair_marker_truncates_model_view_only() -> None:
+    from krelcode.core.session_entries import EntryKind, SessionEntry, project_entries
+
+    entries = [
+        SessionEntry(entry_id="s:1", parent_id="", kind=EntryKind.MESSAGE,
+                     role="user", message={"role": "user", "content": "m0"}),
+        SessionEntry(entry_id="s:2", parent_id="s:1", kind=EntryKind.MESSAGE,
+                     role="user", message={"role": "user", "content": "m1"}),
+        SessionEntry(entry_id="s:3", parent_id="s:2", kind=EntryKind.REPAIR,
+                     payload={"dropped_count": 1}),
+    ]
+    assert [m.content for m in project_entries(entries, "model").messages] == ["m0"]
+    assert [m.content for m in project_entries(entries, "raw").messages] == ["m0", "m1"]

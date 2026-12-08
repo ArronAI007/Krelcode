@@ -121,6 +121,7 @@ def load_history_projection(
     projection = project_entries(entries, view=view)
     stats["entries"] = len(entries)
     stats["covered"] = len(projection.covered_entry_ids)
+    stats["broken"] = len(projection.broken_entry_ids)
     return projection.messages, stats
 
 

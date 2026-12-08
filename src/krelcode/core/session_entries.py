@@ -71,6 +71,8 @@ class HistoryProjection:
     covered_entry_ids: Tuple[str, ...] = ()
     truncated_at: str = ""
     head_entry_id: str = ""
+    #: 链条断裂：``parent_id`` 指向不存在的条目（可见，不静默截断）
+    broken_entry_ids: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         view = str(self.view or "model").strip().lower()
@@ -81,6 +83,9 @@ class HistoryProjection:
         object.__setattr__(
             self, "covered_entry_ids", tuple(
                 str(item) for item in self.covered_entry_ids))
+        object.__setattr__(
+            self, "broken_entry_ids", tuple(
+                str(item) for item in self.broken_entry_ids))
 
 
 def _message_of(entry: SessionEntry) -> Optional[Message]:
@@ -92,7 +97,10 @@ def _message_of(entry: SessionEntry) -> Optional[Message]:
         return None
 
 
-def _chain(entries: Sequence[SessionEntry], head: str) -> Tuple[SessionEntry, ...]:
+def _chain(
+    entries: Sequence[SessionEntry],
+    head: str,
+) -> Tuple[SessionEntry, ...]:
     """从 ``head`` 沿 parent 走到根，返回正序（根 → head）。"""
     by_id = {entry.entry_id: entry for entry in entries}
     ordered: list[SessionEntry] = []
@@ -132,6 +140,11 @@ def project_entries(
 
     head = items[-1].entry_id if items else ""
     branch = _chain(items, head)
+    known = {entry.entry_id for entry in items}
+    broken = tuple(
+        entry.entry_id for entry in branch
+        if entry.parent_id and entry.parent_id not in known
+    )
     by_id = {entry.entry_id: entry for entry in items}
     covered: list[str] = []
     truncated_at = ""
@@ -197,6 +210,7 @@ def project_entries(
         covered_entry_ids=tuple(dict.fromkeys(covered)),
         truncated_at=truncated_at,
         head_entry_id=head,
+        broken_entry_ids=broken,
     )
 
 

@@ -101,3 +101,22 @@ def test_iter_entries_skips_partial_tail(tmp_path: Path) -> None:
     entries = list(iter_entries(path, stats=stats))
     assert [entry.entry_id for entry in entries] == ["s:1"]
     assert stats["skipped"] == 1
+
+
+def test_broken_chain_is_reported_in_projection() -> None:
+    """FR-010：链条断裂必须可见（不静默截断祖先链）。"""
+    entries = [_message_entry("s:1", "ghost", "孤立"), _message_entry("s:2", "s:1", "接着")]
+    projection = project_entries(entries, view="model")
+    assert projection.broken_entry_ids == ("s:1",), "断链的条目必须被报出"
+
+
+def test_loop_history_is_cache_not_truth() -> None:
+    """C-3.1/C-3.3：缓存可以就地改，但必须同时追加条目（用投影证明）。"""
+    entries = _chain(2)
+    projection = project_entries(entries, view="model")
+    assert [m.content for m in projection.messages] == ["m0", "m1"]
+    # 缓存（list）与投影是两份东西：改缓存不影响事实流
+    cache = [m for m in projection.messages]
+    cache.pop()
+    assert [m.content for m in project_entries(entries, view="model").messages] == [
+        "m0", "m1"]

@@ -29,7 +29,7 @@ from krelcode.agent.context.compaction_attempt import (
     compaction_summary_attempt,
 )
 from krelcode.agent.turn.assemble.context_turn_request import ContextTurnRequest
-from krelcode.core.messages import Message, sanitize_history
+from krelcode.core.messages import Message, repair_history, sanitize_history
 from krelcode.llm.base import PreparedLLMRequest, ToolSpec, supports_keyword_argument
 from krelcode.agent.context.attachments import (
     ContextAttachment,
@@ -322,7 +322,19 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
             await emit_compaction_rehydration(host, rehydration)
         return True
     def repair_after_cancel(self) -> None:
-        sanitize_history(self.host.history)
+        from ....core.messages import repair_history
+
+        report = repair_history(self.host.history)
+        recorder = getattr(
+            getattr(getattr(self.host, "services", None), "session", None),
+            "recorder", None)
+        record = getattr(recorder, "record_repair", None)
+        if callable(record) and report.repaired:
+            record(
+                dropped_count=(
+                    report.dropped_tool_calls + report.dropped_tool_results),
+                reason="interrupted turn repaired",
+            )
         if self.host.history and self.host.history[-1].role == "user":
             self.host.history.append(Message.assistant(INTERRUPTED_NOTE))
 

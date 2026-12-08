@@ -106,6 +106,10 @@ def restore_session(
     if projection_stats.get("skipped"):
         log(
             f"（会话文件有 {projection_stats['skipped']} 行无法解析，已跳过）")
+    if projection_stats.get("broken"):
+        log(
+            f"（会话链条断裂 {projection_stats['broken']} 处：父条目缺失，"
+            "历史按可达祖先链重建）")
     if repair.repaired:
         log(
             "（已修复被中断的上一轮："

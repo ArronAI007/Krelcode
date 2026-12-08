@@ -141,6 +141,16 @@ class SessionRecorder:
         self.entries.record_branch_summary(
             summary, from_turn=from_turn, to_turn=to_turn)
 
+    def record_repair(
+        self,
+        *,
+        dropped_count: int,
+        reason: str = "",
+    ) -> None:
+        """打断修复：追加 repair 条目（原文保留在 raw 视图里）。"""
+        self.entries.record_repair(
+            dropped_count=dropped_count, reason=reason)
+
     def record_rewind(
         self,
         *,
