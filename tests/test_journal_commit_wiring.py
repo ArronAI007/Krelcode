@@ -117,6 +117,12 @@ def test_write_failure_surfaces_at_barrier(tmp_path: Path) -> None:
         runtime = LocalTaskRuntime(state_path=state_path)
         attach_event_committer(runtime)
         handle = runtime.submit(_make_task("turn-4"), _IdleExecutor())
+        # 等调度器的 QUEUED→RUNNING 迁移先落盘，再把 _persist 换成坏实现：
+        # 否则后台任务会在测试还原之后仍拿着坏函数（异常逃出用例）。
+        for _ in range(200):
+            if runtime.inspect(handle.task_id).status.value == "running":
+                break
+            await asyncio.sleep(0.01)
 
         original = runtime._persist
 

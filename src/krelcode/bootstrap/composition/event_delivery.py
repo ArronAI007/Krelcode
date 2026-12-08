@@ -32,6 +32,7 @@ __all__ = [
 ]
 
 #: 失败即"这轮没有证据"的订阅者：必须 fail-closed 且可被抢占。
+#: 注意：没有任何订阅者会因为连续失败而被退订——退订在生产里不可恢复。
 CRITICAL_SUBSCRIBERS: Tuple[str, ...] = ("recorder", "audit")
 
 
@@ -45,7 +46,6 @@ class SubscriberPolicies:
         return SubscriberPolicy(
             name=name,
             timeout_seconds=self.settings.subscriber_timeout_seconds,
-            isolation_threshold=self.settings.subscriber_isolation_threshold,
             rebuildable=False,
             executor="thread",
             critical=True,
@@ -60,7 +60,6 @@ class SubscriberPolicies:
         return SubscriberPolicy(
             name=name,
             timeout_seconds=self.settings.subscriber_timeout_seconds,
-            isolation_threshold=self.settings.subscriber_isolation_threshold,
             rebuildable=rebuildable,
             executor="inline",
             critical=False,

@@ -596,9 +596,9 @@ class EventBus:
     """按订阅顺序分发不可变事件。
 
     每个订阅者的**单次投递**都有上界（来自 ``EventDeliverySettings``）：超时或异常
-    被隔离成 ``SubscriberFailure``，并向其余订阅者补发一条 ``ErrorClassified``；
-    连续失败达阈值后退订该订阅者并补发 ``subscriber_isolated``——"隔离"不等于
-    "吞掉"。需要尽早暴露 bug 的宿主（例如单元测试）可显式
+    记为 ``SubscriberFailure`` 并向其余订阅者补发 ``ErrorClassified``；订阅者**永不
+    被退订**（退订在生产里不可恢复，等于让它永久闭嘴），同一订阅者同类失败只告警
+    一次、计数继续涨。需要尽早暴露 bug 的宿主（例如单元测试）可显式
     ``EventBus(strict=True)`` 让失败继续向上传播。
     """
 
@@ -686,9 +686,8 @@ class EventBus:
                 raise failure.error or asyncio.TimeoutError(
                     f"订阅者 {failure.subscriber} 超过投递上界")
             failed[id(handler)] = handler
-            notices.append(self._failure_notice(failure, event))
-            if failure.isolated:
-                notices.append(self._isolation_notice(failure))
+            if failure.notify:
+                notices.append(self._failure_notice(failure, event))
         if not notices:
             return
         # 只通知本轮未失败的订阅者；通知过程中失败的订阅者也一并隔离，
@@ -744,24 +743,8 @@ class EventBus:
             details={
                 "event_type": type(event).__name__,
                 "failure_kind": failure.kind,
-                "consecutive_failures": self._dispatcher.health(
-                    failure.subscriber).consecutive_failures,
-            },
-        )
-
-    def _isolation_notice(self, failure: DeliveryFailure) -> ErrorClassified:
-        return ErrorClassified(
-            category="internal",
-            code="subscriber_isolated",
-            message=(
-                f"订阅者 {failure.subscriber} 连续投递失败已被隔离；"
-                "恢复需显式 reset"
-            )[:500],
-            source="event_bus",
-            requires_user=True,
-            details={
-                "subscriber": failure.subscriber,
-                "last_failure_kind": failure.kind,
+                "failure_count": self._dispatcher.health(
+                    failure.subscriber).failure_count,
             },
         )
 

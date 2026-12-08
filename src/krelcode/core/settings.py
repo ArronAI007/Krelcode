@@ -657,7 +657,6 @@ class EventDeliverySettings:
     """
 
     subscriber_timeout_seconds: float = 5.0
-    subscriber_isolation_threshold: int = 3
     stream_degrade_after_seconds: float = 2.0
     event_queue_size: int = 256
     journal_flush_timeout_seconds: float = 5.0
@@ -671,8 +670,6 @@ class EventDeliverySettings:
         return cls(
             subscriber_timeout_seconds=max(
                 0.0, r.real("subscriber_timeout_seconds", 5.0)),
-            subscriber_isolation_threshold=max(
-                1, r.number("subscriber_isolation_threshold", 3)),
             stream_degrade_after_seconds=max(
                 0.0, r.real("stream_degrade_after_seconds", 2.0)),
             event_queue_size=max(1, r.number("event_queue_size", 256)),

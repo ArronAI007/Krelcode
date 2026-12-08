@@ -1559,16 +1559,17 @@ JSONL 审计记录类型：`user_input` `tool_call` `tool_result` `permission_de
 
 ### 7.0.1 事件投递与收尾预算（`[event_delivery]`）
 
-`EventBus` 对每个订阅者的**单次投递**都有上界；超时/异常被隔离成
+`EventBus` 对每个订阅者的**单次投递**都有上界；超时/异常记为
 `SubscriberFailure` 并补发 `ErrorClassified`（`subscriber_timeout` /
-`subscriber_failed` / `subscriber_slow` / `subscriber_isolated`）。
+`subscriber_failed` / `subscriber_slow`）。订阅者**不会**因为连续失败被退订
+（退订在生产里不可恢复，等于让它永久闭嘴）：同一订阅者同类失败只告警一次，
+`delivery_health()` 里的计数继续涨。
 查询事件流按分类投递：流式增量可丢并计数（`EventStreamDegraded`），
 终态/审批/动作事件永不丢，靠 `read_events(after_sequence)` 补齐。
 
 ```toml
 [event_delivery]
 subscriber_timeout_seconds = 5.0        # 单订阅者投递上界；critical 订阅者必须 >0
-subscriber_isolation_threshold = 3      # 连续失败多少次后退订并告警
 stream_degrade_after_seconds = 2.0      # 不可重建事件等不到消费者多久后切 detached
 event_queue_size = 256                  # 单会话 QueryEvent 队列容量
 journal_flush_timeout_seconds = 5.0     # 落盘 flush 栅栏上界

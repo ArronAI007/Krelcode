@@ -17,7 +17,6 @@ from krelcode.core.settings import EventDeliverySettings
 
 FAST = EventDeliverySettings(
     subscriber_timeout_seconds=0.05,
-    subscriber_isolation_threshold=3,
     stream_degrade_after_seconds=0.01,
     event_queue_size=8,
     journal_flush_timeout_seconds=0.5,
@@ -84,7 +83,9 @@ def test_hanging_subscriber_is_timed_out() -> None:
         health.last_failure_kind == "timeout" for health in bus.delivery_health())
 
 
-def test_isolation_after_threshold_and_event_is_visible() -> None:
+def test_failures_stay_visible_and_subscriber_is_never_retired() -> None:
+    """失败要一直可见、一直计数；订阅者**不会**被退订（退订不可恢复）。"""
+
     async def run() -> tuple[list[int], list[ErrorClassified], EventBus]:
         bus = EventBus(delivery=FAST)
         calls: list[int] = []
@@ -99,20 +100,53 @@ def test_isolation_after_threshold_and_event_is_visible() -> None:
                 notices.append(event)
 
         bus.subscribe(collector, policy=SubscriberPolicy(name="collector"))
-        bus.subscribe(broken, policy=SubscriberPolicy(
-            name="broken", isolation_threshold=2))
-        for _ in range(3):
+        bus.subscribe(broken, policy=SubscriberPolicy(name="broken"))
+        for _ in range(5):
             await bus.emit(_event())
         return calls, notices, bus
 
     calls, notices, bus = asyncio.run(run())
-    assert len(calls) == 2, "达到阈值后必须停止投递（隔离）"
-    codes = [notice.code for notice in notices]
-    assert "subscriber_failed" in codes
-    assert "subscriber_isolated" in codes, "隔离必须产生可观察事件"
+
+    assert len(calls) == 5, "订阅者不能被退订：每次事件都要继续投递"
     health = bus.delivery.health("broken")
-    assert health.isolated is True
-    assert health.dropped_events >= 1, "被隔离后跳过的事件也要计数"
+    assert health.failure_count == 5, "失败要持续计数（可见性不靠单条事件）"
+    assert bus.failure_count == 5
+    codes = [notice.code for notice in notices]
+    assert codes.count("subscriber_failed") == 1, (
+        "同类失败只告警一次，避免告警风暴；计数负责体现持续性")
+    assert "subscriber_isolated" not in codes, "不再有永久退订这条路径"
+
+
+def test_failure_notice_repeats_after_recovery() -> None:
+    """恢复后再次失败必须重新告警（否则一次告警会掩盖后续故障）。"""
+
+    async def run() -> list[str]:
+        bus = EventBus(delivery=FAST)
+        failing = {"on": True}
+        notices: list[ErrorClassified] = []
+        order: list[str] = []
+
+        async def flaky(event: object) -> None:
+            if failing["on"]:
+                raise RuntimeError("boom")
+            order.append(type(event).__name__)
+
+        async def collector(event: object) -> None:
+            if isinstance(event, ErrorClassified):
+                notices.append(event)
+
+        bus.subscribe(collector, policy=SubscriberPolicy(name="collector"))
+        bus.subscribe(flaky, policy=SubscriberPolicy(name="flaky"))
+
+        await bus.emit(_event())
+        failing["on"] = False
+        await bus.emit(_event())
+        failing["on"] = True
+        await bus.emit(_event())
+        return [notice.code for notice in notices]
+
+    codes = asyncio.run(run())
+    assert codes.count("subscriber_failed") == 2, "复发必须再次可见"
 
 
 def test_critical_subscriber_failure_fails_closed() -> None:
@@ -152,7 +186,6 @@ def test_sync_slow_is_reported_not_killed() -> None:
     assert any(notice.code == "subscriber_slow" for notice in notices)
     health = bus.delivery.health("slow")
     assert health.sync_slow_count >= 1
-    assert health.isolated is False, "同步慢只告警，不能假装中断"
 
 
 def test_strict_mode_still_raises() -> None:

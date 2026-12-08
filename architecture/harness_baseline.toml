@@ -633,7 +633,8 @@ modules = ["src/krelcode/core/event_dispatch.py", "src/krelcode/core/events.py",
 tests = ["tests/test_event_dispatch_bounds.py"]
 assertions = [
   "test_hanging_subscriber_is_timed_out",
-  "test_isolation_after_threshold_and_event_is_visible",
+  "test_failures_stay_visible_and_subscriber_is_never_retired",
+  "test_failure_notice_repeats_after_recovery",
   "test_critical_subscriber_failure_fails_closed",
 ]
 

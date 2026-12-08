@@ -44,8 +44,10 @@
 
 ### FR-056 每个订阅者的投递等待必须有上界
 
-- 每条订阅者的单次投递都有 `timeout`；超时/异常被分类隔离，其余订阅者照常收到。
-- 连续失败达阈值后退订并产生 `ErrorClassified(subscriber_isolated)`。
+- 每条订阅者的单次投递都有 `timeout`；超时/异常被分类记录并产生
+  `ErrorClassified(subscriber_timeout|subscriber_failed)`，其余订阅者照常收到。
+- 订阅者**永不因连续失败被退订**：退订在生产里不可恢复（没有任何 reset 调用者），
+  等于让它永久闭嘴。同类失败只告警一次，`DeliveryHealth.failure_count` 持续计数。
 - `critical` 订阅者（recorder / audit）失败让本轮 fail-closed；同步 handler 无法被
   Python 抢占，只计量 `subscriber_slow`，需要上界时用 `executor="thread"`。
 - 实现：`core/event_dispatch.py`、`core/events.py`、`core/settings.py`；

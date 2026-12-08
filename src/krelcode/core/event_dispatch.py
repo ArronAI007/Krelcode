@@ -47,11 +47,14 @@ class SubscriberPolicy:
     1. ``name`` 非空且在同一总线内唯一；
     2. ``critical=True`` 必须有超时上界（``timeout_seconds > 0``）；
     3. ``critical=True`` 必须可抢占：handler 是 async，或 ``executor="thread"``。
+
+    刻意**没有**"连续失败 N 次就退订"：退订在生产里不可恢复（没有任何
+    reset 调用者），等价于让一个订阅者永久闭嘴——那是静默退化，不是止损。
+    失败改为"持续计数 + 每类失败首次告警"，订阅者始终留在总线上。
     """
 
     name: str
     timeout_seconds: float = 5.0
-    isolation_threshold: int = 3
     rebuildable: bool = True
     executor: ExecutorKind = "inline"
     critical: bool = False
@@ -66,9 +69,6 @@ class SubscriberPolicy:
             raise ValueError(
                 f"SubscriberPolicy({name}) 的 timeout_seconds 不能为负: {timeout}")
         object.__setattr__(self, "timeout_seconds", timeout)
-        object.__setattr__(
-            self, "isolation_threshold",
-            max(1, int(self.isolation_threshold)))
         if self.critical and timeout <= 0:
             raise ValueError(
                 f"SubscriberPolicy({name}) 是 critical，必须设 timeout_seconds > 0")
@@ -82,17 +82,17 @@ class DeliveryHealth:
     """一个订阅者的投递健康度（可变，由 dispatcher 独占更新）。"""
 
     subscriber: str
+    failure_count: int = 0
     consecutive_failures: int = 0
     last_failure_kind: str = ""
     last_failure_at: float = 0.0
-    isolated: bool = False
-    dropped_events: int = 0
     sync_slow_count: int = 0
 
     def record_success(self) -> None:
         self.consecutive_failures = 0
 
     def record_failure(self, kind: FailureKind, now: float) -> None:
+        self.failure_count += 1
         self.consecutive_failures += 1
         self.last_failure_kind = kind
         self.last_failure_at = now
@@ -100,11 +100,10 @@ class DeliveryHealth:
     def as_dict(self) -> dict[str, object]:
         return {
             "subscriber": self.subscriber,
+            "failure_count": self.failure_count,
             "consecutive_failures": self.consecutive_failures,
             "last_failure_kind": self.last_failure_kind,
             "last_failure_at": self.last_failure_at,
-            "isolated": self.isolated,
-            "dropped_events": self.dropped_events,
             "sync_slow_count": self.sync_slow_count,
         }
 
@@ -116,9 +115,10 @@ class DeliveryFailure:
     subscriber: str
     kind: FailureKind
     error: Optional[BaseException] = None
-    isolated: bool = False
     critical: bool = False
     detail: str = ""
+    # 同一订阅者的同类失败只告警一次（计数继续涨），避免告警风暴。
+    notify: bool = True
 
     @property
     def is_warning(self) -> bool:
@@ -142,6 +142,7 @@ class BoundedDispatcher:
         self._clock = clock
         self._health: dict[str, DeliveryHealth] = {}
         self._policy_by_name: dict[str, SubscriberPolicy] = {}
+        self._notified: dict[str, str] = {}
         self._auto_names = 0
 
     # -- policy ------------------------------------------------------------
@@ -159,7 +160,6 @@ class BoundedDispatcher:
         return SubscriberPolicy(
             name=resolved,
             timeout_seconds=self.settings.subscriber_timeout_seconds,
-            isolation_threshold=self.settings.subscriber_isolation_threshold,
             rebuildable=True,
             executor="inline",
             critical=False,
@@ -208,14 +208,6 @@ class BoundedDispatcher:
     def policy_named(self, name: str) -> Optional[SubscriberPolicy]:
         return self._policy_by_name.get(str(name or ""))
 
-    def reset(self, name: str) -> bool:
-        health = self._health.get(str(name or ""))
-        if health is None:
-            return False
-        health.isolated = False
-        health.consecutive_failures = 0
-        return True
-
     def healths(self) -> Tuple[DeliveryHealth, ...]:
         return tuple(self._health.values())
 
@@ -227,10 +219,6 @@ class BoundedDispatcher:
         event: Any,
     ) -> Optional[DeliveryFailure]:
         health = self.health(policy.name)
-        if health.isolated:
-            # 隔离后不再投递，但要计数：静默跳过等于隐藏问题。
-            health.dropped_events += 1
-            return None
         if _should_use_thread(handler, policy):
             return await self._deliver_in_thread(handler, policy, health, event)
         return await self._deliver_inline(handler, policy, health, event)
@@ -252,6 +240,7 @@ class BoundedDispatcher:
         except Exception as exc:  # noqa: BLE001 - 分类后由调用方决定可见性
             return self._fail(policy, health, "exception", exc)
         health.record_success()
+        self._notified.pop(policy.name, None)
         return None
 
     async def _deliver_inline(
@@ -278,6 +267,7 @@ class BoundedDispatcher:
             except Exception as exc:  # noqa: BLE001
                 return self._fail(policy, health, "exception", exc)
             health.record_success()
+            self._notified.pop(policy.name, None)
             return None
         elapsed = self._clock() - started
         health.record_success()
@@ -310,14 +300,9 @@ class BoundedDispatcher:
     ) -> DeliveryFailure:
         now = self._clock()
         health.record_failure(kind, now)
-        isolated = False
-        if (
-            not policy.critical
-            and not health.isolated
-            and health.consecutive_failures >= policy.isolation_threshold
-        ):
-            health.isolated = True
-            isolated = True
+        notify = self._notified.get(policy.name) != kind
+        if notify:
+            self._notified[policy.name] = kind
         detail = (
             f"{type(error).__name__}: {error}" if error is not None
             else "exceeded delivery budget"
@@ -326,9 +311,9 @@ class BoundedDispatcher:
             subscriber=policy.name,
             kind=kind,
             error=error,
-            isolated=isolated,
             critical=policy.critical,
             detail=detail[:500],
+            notify=notify,
         )
 
 
@@ -354,11 +339,6 @@ def _should_use_thread(
     return policy.executor == "thread" and not _is_async_handler(handler)
 
 
-def with_policy(policy: SubscriberPolicy, **changes: Any) -> SubscriberPolicy:
-    """Small helper for composition code that needs to tweak one field."""
-    return replace(policy, **changes)
-
-
 def ensure_delivery_ready(
     bus: object,
     *,
@@ -366,32 +346,18 @@ def ensure_delivery_ready(
 ) -> None:
     """装配期/首个 turn 前的 fail-fast 校验。
 
-    三件事必须在**开始跑之前**成立，否则问题会在半夜以"turn 卡住"的形式出现：
-
-    1. ``required`` 里的关键订阅者已经挂上（否则事件没人落盘）；
-    2. 所有 ``critical`` 策略都有超时上界（否则收尾可以无限等）；
-    3. 所有 ``critical`` 策略都可抢占（``executor="thread"``，或注册期已确认的
-       async handler——策略本身不携带 handler，这里只校验寄存器里的声明）。
-
+    只做一件注册期做不到的事：``required`` 里的关键订阅者是否已经挂上
+    （否则事件没人落盘）。超时上界与可抢占性已在
+    ``SubscriberPolicy.__post_init__`` 与 ``BoundedDispatcher.validate`` 拦过，
+    这里不再重复一套判据。
     """
     delivery = getattr(bus, "delivery", None)
     policies = getattr(delivery, "policies", None)
     if not callable(policies):
         return
-    registered = {policy.name: policy for policy in policies()}
+    registered = {policy.name for policy in policies()}
     missing = [name for name in required if name not in registered]
     if missing:
         raise EventDeliveryError(
             "关键事件订阅者未挂载: " + ", ".join(missing)
             + "（事件不会被落盘；检查装配阶段是否被跳过）")
-    for policy in registered.values():
-        if not policy.critical:
-            continue
-        if policy.timeout_seconds <= 0:
-            raise EventDeliveryError(
-                f"critical 订阅者 {policy.name} 没有超时上界")
-        if policy.executor != "thread":
-            # 同步 handler + inline 已在注册期被拒；这里兜底策略被事后替换。
-            raise EventDeliveryError(
-                f"critical 订阅者 {policy.name} 不可抢占"
-                "（需要 async handler 或 executor='thread'）")

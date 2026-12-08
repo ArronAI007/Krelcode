@@ -31,7 +31,6 @@ def _settings() -> Settings:
     return Settings.from_config({
         "event_delivery": {
             "subscriber_timeout_seconds": 2.5,
-            "subscriber_isolation_threshold": 4,
         }
     })
 
@@ -42,7 +41,6 @@ def test_policies_come_from_event_delivery_settings() -> None:
     advisory = policies.advisory("telemetry")
 
     assert critical.timeout_seconds == 2.5
-    assert critical.isolation_threshold == 4
     assert critical.critical is True
     assert critical.executor == "thread", "关键订阅者必须可被抢占"
     assert critical.rebuildable is False, "recorder 事件不可重建"
@@ -75,7 +73,6 @@ def test_critical_sync_inline_subscriber_is_rejected() -> None:
             SubscriberPolicy(
                 name="inline-critical",
                 timeout_seconds=1.0,
-                isolation_threshold=1,
                 rebuildable=False,
                 executor="inline",
                 critical=True,
@@ -91,7 +88,6 @@ def test_registration_rejects_unpreemptible_critical_policy() -> None:
             policy=SubscriberPolicy(
                 name="rogue",
                 timeout_seconds=1.0,
-                isolation_threshold=1,
                 rebuildable=False,
                 executor="inline",
                 critical=True,
