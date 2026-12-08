@@ -1588,8 +1588,12 @@ max_concurrency = 2                    # 用户任务并发（同时是容量的
 `[orchestration] 总上限 4 (derived)`。`/status` 的"编排上限"一行显示
 `total / 任务 / 子代理 / 排队`。
 
-> 已知差额（后续 Wave）：`+2` 余量目前无法突破运行时容量（`capacity` 仍按
-> `max_concurrency` 计总数），需要 per-class 容量才能让子代理真正用满余量。
+准入按**类别**分档：`max_concurrency` 管用户任务、`max_subagents`（默认 8）管子代理，
+两者合计受总上限约束。因此 `max_concurrency + 2` 的余量**可以被子代理用满**，
+而用户任务并发仍稳定在 `max_concurrency`。
+
+注意语义差异：`max_orchestration_concurrency = 0` 表示**显式不设总上限**（启动会提示）；
+`ClassLimits.total = 0`（内部/测试用）才表示"0 个槽"。
 
 ### 7.0.0b 排队输入的两种意图
 
