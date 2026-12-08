@@ -135,7 +135,13 @@ class EntryRecorder:
             if index >= start:
                 self.links.pop(index, None)
                 self.digests.pop(index, None)
-        parent = self.pending_parent or self.links.get(start - 1, "")
+        # 历史被压缩后 start 可能回退到 0：此时必须续接当前链头，
+        # 否则新条目会从根重开（压缩把 entry 树切成两个根的真实 bug）。
+        parent = (
+            self.pending_parent
+            or (self.links.get(start - 1, "") if start > 0 else "")
+            or self.current_id
+        )
         for index in range(start, len(history)):
             digest = message_digest(history[index])
             entry_id = self._append(
@@ -152,21 +158,44 @@ class EntryRecorder:
             parent = entry_id
         self.pending_parent = ""
 
-    def record_compaction(self, event: object) -> None:
+    def record_compaction(self, event: object, history: Sequence[Message]) -> None:
+        """追加一条压缩条目；``covered_entry_ids`` 精确列出被摘要替代的条目。
+
+        覆盖范围用**稳定 entry id** 表达，不用 ``history_index``：历史一旦被重新投影，
+        索引就失去意义（这正是压缩后 entry 树从根重开的根因）。
+        """
+        covered = self._covered_entry_ids(history)
+        payload = {
+            "before_tokens": getattr(event, "before_tokens", 0),
+            "after_tokens": getattr(event, "after_tokens", 0),
+            "strategy": getattr(event, "strategy", ""),
+            "generation": getattr(event, "generation", 0),
+            "checkpoint_id": getattr(event, "checkpoint_id", ""),
+            "summary": getattr(event, "summary", ""),
+            "covered_entry_ids": list(covered),
+        }
+        if not payload["summary"]:
+            # 压缩失败/无摘要：宁可不落条目，也不落半条（C-1.5）。
+            return
         entry_id = self._append(
             kind="compaction",
             parent_id=self.current_id,
             preview="context compacted",
-            payload={
-                "before_tokens": getattr(event, "before_tokens", 0),
-                "after_tokens": getattr(event, "after_tokens", 0),
-                "strategy": getattr(event, "strategy", ""),
-                "generation": getattr(event, "generation", 0),
-                "checkpoint_id": getattr(event, "checkpoint_id", ""),
-                "summary": getattr(event, "summary", ""),
-            },
+            payload=payload,
         )
         self.pending_parent = entry_id
+
+    def _covered_entry_ids(
+        self, history: Sequence[Message],
+    ) -> tuple[str, ...]:
+        """当前链上、已不在（压缩后）历史里的消息条目 id。"""
+        surviving = {message_digest(item) for item in history}
+        covered: list[str] = []
+        for index, entry_id in sorted(self.links.items()):
+            digest = self.digests.get(index, "")
+            if digest and digest not in surviving:
+                covered.append(entry_id)
+        return tuple(covered)
 
     def record_branch_summary(
         self,

@@ -161,6 +161,8 @@ class BackgroundCompactScheduler:
                 discarded_reason="no_change",
                 before_tokens=before_tokens,
             )
+        # 这里是**模型视图缓存**的刷新：真相是会话 entry 事实流，
+        # 压缩同时会以 ContextCompressed 事件驱动 recorder 追加 compaction 条目。
         current_history[:] = worker
         result = self.manager.last_compact_result
         after_tokens = estimate_history_tokens(current_history)

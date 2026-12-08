@@ -106,10 +106,11 @@ class SessionRecorder:
             return
         self._write(record)
         if isinstance(event, (RunFinished, RunCancelled, RunFailed)):
-            # 每轮结束落一份完整历史快照（resume 取最后一条）
+            # 兼容写：`history` 快照留给旧版本/旧工具读；新载入以 entry 投影为准
+            # （specs/007：entry > 快照，见 contracts/entry-stream.md C-3.1/C-3.2）。
             self.flush_history(turn_id=event.turn_id)
         elif isinstance(event, ContextCompressed):
-            self.entries.record_compaction(event)
+            self.entries.record_compaction(event, self._get_history())
 
     def flush_history(self, *, turn_id: str = "") -> None:
         """持久化当前完整历史；取消/分叉/rewind 后均以最后一条为准。"""
@@ -124,7 +125,7 @@ class SessionRecorder:
         self.entries.set_inherited_parent(entry_id, history_count)
 
     def record_compaction(self, event: object) -> None:
-        self.entries.record_compaction(event)
+        self.entries.record_compaction(event, self._get_history())
 
     @property
     def current_entry_id(self) -> str:
