@@ -278,6 +278,10 @@ class AgentDefinitionManager:
         )
         if omit_project_rules:
             inherit_project_rules = False
+        from .limits import assert_no_nesting
+
+        # 装配期校验：子代理最多一层（ValueError → reload() 记 issue 并跳过该定义）
+        assert_no_nesting(name, tools)
         return AgentDefinition(
             name=name,
             description=description,
