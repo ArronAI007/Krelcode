@@ -41,6 +41,16 @@ class SubagentOrchestrationMixin:
             handle.task_obj = asyncio.create_task(self._run(handle, message))
             return
 
+        # 派生期兜底：子代理不得再派生（定义里声明派生工具直接拒绝，不占槽）。
+        from .limits import assert_no_nesting
+
+        contract = getattr(handle, "agent_contract", None)
+        allowed = None
+        if contract is not None:
+            allowed = tuple(getattr(
+                getattr(contract, "authority", None), "allowed_tools", ()) or ())
+        assert_no_nesting(str(getattr(handle, "definition", "") or ""), allowed)
+
         parent_task_id = str(getattr(handle, "origin_task_id", "") or "")
         task = build_subagent_task(
             agent_id=handle.id,
