@@ -112,6 +112,11 @@ def builtin_agent_definitions() -> Tuple[AgentDefinition, ...]:
         source="builtin",
         mcp_servers=(),
     ))
+    from .limits import assert_no_nesting
+
+    # 内置定义与用户定义同一套约束：最多一层（内置由代码维护，命中即视为缺陷）。
+    for definition in definitions:
+        assert_no_nesting(definition.name, definition.allowed_tools)
     return tuple(definitions)
 
 

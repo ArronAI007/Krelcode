@@ -206,9 +206,21 @@ class LocalFairTaskScheduler:
 
     @property
     def effective_max_active(self) -> int:
-        """活动闸门：有总上限时用它（可大于 max_active 以容纳子代理余量）。"""
+        """活动闸门。
+
+        - 有总上限：用它（可大于 ``max_active`` 以容纳子代理余量）；
+        - ``total=None``（显式不设总上限）：用各类上限之和——否则"不设"反而比
+          显式配置更严格，与契约 C-2.3 相反；
+        - 没有任何类上限：回落到 ``max_active``（历史行为）。
+        """
         total = self.class_limits.total
-        return self.max_active if total is None else max(0, int(total))
+        if total is not None:
+            return max(0, int(total))
+        per_class = [max(0, int(value))
+                     for value in self.class_limits.per_class.values()]
+        if per_class:
+            return sum(per_class)
+        return self.max_active
 
     def _dispatch(self) -> None:
         blocked_tenants: set[str] = set()

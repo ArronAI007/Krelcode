@@ -206,6 +206,8 @@ class RuntimeSettings:
     # 全局编排并发上限（任务 + 子代理）；0 表示不限制（与历史行为一致）
     #: None = 未配置（按 max_concurrency+2 推导）；0 = 显式不设上限；<0 = 配置问题
     max_orchestration_concurrency: Optional[int] = None
+    #: 子代理并发槽（按类准入用；与 max_concurrency 分列但合计受总上限约束）
+    max_subagents: int = 8
     max_queue_size: int = 100
     max_instances: int = 0
     default_timeout_seconds: float = 0.0
@@ -241,6 +243,7 @@ class RuntimeSettings:
             max_concurrency=max(1, r.number("max_concurrency", 2)),
             durability_profile=raw_profile,
             max_orchestration_concurrency=_orchestration_limit(r),
+            max_subagents=max(0, r.number("max_subagents", 8)),
             max_queue_size=max(0, r.number("max_queue_size", 100)),
             max_instances=max(0, r.number("max_instances", 0)),
             default_timeout_seconds=r.real("default_timeout_seconds", 0.0),

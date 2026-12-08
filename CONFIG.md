@@ -1592,8 +1592,11 @@ max_concurrency = 2                    # 用户任务并发（同时是容量的
 两者合计受总上限约束。因此 `max_concurrency + 2` 的余量**可以被子代理用满**，
 而用户任务并发仍稳定在 `max_concurrency`。
 
-注意语义差异：`max_orchestration_concurrency = 0` 表示**显式不设总上限**（启动会提示）；
-`ClassLimits.total = 0`（内部/测试用）才表示"0 个槽"。
+注意语义差异：`max_orchestration_concurrency = 0` 表示**显式不设总上限**（启动会提示），
+此时上限是"各类上限之和"（`max_concurrency + max_subagents`，默认 2 + 8 = 10）；
+调度器内部 `ClassLimits.total = 0` 才是"0 个槽"。
+
+子代理槽位由 `[runtime] max_subagents`（默认 8）配置，与 `max_concurrency` 分列。
 
 ### 7.0.0b 排队输入的两种意图
 

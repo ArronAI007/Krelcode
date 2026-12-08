@@ -573,7 +573,7 @@ async def build_core_services(
         fence_store=LocalExecutionFenceStore(runtime_state_path.with_name("execution-fences.json")),
         authoritative_query=authoritative_query, redactor=redactor,
         max_concurrency=runtime_settings.max_concurrency, max_queue_size=runtime_settings.max_queue_size,
-        class_limits=build_class_limits(max_concurrency=runtime_settings.max_concurrency, max_subagents=getattr(runtime_settings, "max_subagents", 8), max_orchestration_concurrency=runtime_settings.max_orchestration_concurrency),
+        class_limits=build_class_limits(max_concurrency=runtime_settings.max_concurrency, max_subagents=runtime_settings.max_subagents, max_orchestration_concurrency=runtime_settings.max_orchestration_concurrency),
         durability_profile=runtime_settings.durability_profile, default_timeout_seconds=(runtime_settings.default_timeout_seconds or None),
         recovery_verifier=SessionTaskRecoveryVerifier(loop, resource_verifier=inventory.verify))
     wire_orchestration(context=context, subagents=subagents, task_runtime=task_runtime, max_concurrency=runtime_settings.max_concurrency, max_orchestration_concurrency=runtime_settings.max_orchestration_concurrency)

@@ -91,6 +91,17 @@ def test_message_explains_alternative(tmp_path: Path) -> None:
     assert "父任务直接派生" in message, "报错必须给出替代做法"
 
 
+def test_builtin_definitions_pass_same_validation() -> None:
+    """T024：内置定义走同一校验（内置由代码维护，命中即缺陷）。"""
+    from krelcode.subagent.definition import builtin_agent_definitions
+    from krelcode.subagent.limits import assert_no_nesting
+
+    definitions = builtin_agent_definitions()
+    assert definitions
+    for definition in definitions:
+        assert_no_nesting(definition.name, definition.allowed_tools)
+
+
 def test_spawn_still_rejects_at_runtime() -> None:
     """派生期兜底不受装配期校验影响（手工注入仍被拒）。"""
     from krelcode.subagent.limits import assert_no_nesting

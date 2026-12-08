@@ -194,6 +194,17 @@ def test_orchestration_concurrency_is_read_and_floored() -> None:
     ).max_orchestration_concurrency == 0, "显式 0 = 不设上限"
 
 
+def test_subagent_slots_are_configurable() -> None:
+    """T023：子代理类上限必须来自配置，不能是硬编码 8。"""
+    from krelcode.core.settings import RuntimeSettings
+
+    assert RuntimeSettings.from_config({}, []).max_subagents == 8
+    assert RuntimeSettings.from_config(
+        {"max_subagents": 3}, []).max_subagents == 3
+    assert RuntimeSettings.from_config(
+        {"max_subagents": -2}, []).max_subagents == 0
+
+
 def test_context_model_overrides_resolve_by_specificity() -> None:
     settings = Settings.from_config({
         "context": {

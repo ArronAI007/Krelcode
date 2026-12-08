@@ -189,6 +189,35 @@ def test_counts_are_single_source() -> None:
     asyncio.run(scenario())
 
 
+def test_disabled_total_falls_back_to_class_limits() -> None:
+    """total=None 表示"不设总上限"：上限应为各类之和（2+8），不能回落到 max_active。"""
+
+    async def scenario() -> tuple[int, int]:
+        runtime = LocalTaskRuntime(
+            max_concurrency=2, class_limits=_limits(2, 8, None))
+        release = asyncio.Event()
+        executor = _Gate(release)
+        items = [
+            runtime.submit(_task("u0"), executor),
+            runtime.submit(_task("u1"), executor),
+            *(runtime.submit(_task(f"s{i}", subagent=True), executor)
+              for i in range(4)),
+        ]
+        await asyncio.sleep(0.05)
+        active = sum(
+            1 for item in items
+            if runtime.inspect(item.task_id).status.value == "running")
+        started = len(executor.started)
+        release.set()
+        for item in items:
+            await asyncio.gather(item.wait(), return_exceptions=True)
+        return active, started
+
+    active, started = asyncio.run(scenario())
+    assert active == 6, f"total=None 时应由类上限约束（2+4=6 可运行），实际 {active}"
+    assert started == 6
+
+
 def test_scheduler_rejects_when_class_full() -> None:
     async def scenario() -> bool:
         scheduler = LocalFairTaskScheduler(
