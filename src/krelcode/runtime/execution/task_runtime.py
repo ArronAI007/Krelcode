@@ -115,6 +115,8 @@ from .task_commit_queue import (
     TaskCommitOperation,
     TaskCommitQueueFull,
 )
+from .capacity_counts import count_states
+from krelcode.contracts.capacity import capacity_class_for
 from .fair_scheduler import LocalFairTaskScheduler
 from .state_tiering import LocalStateTierManager
 from .task_events import LocalTaskEventJournal
@@ -162,6 +164,7 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
         autoload: bool = True,
         max_concurrency: int = 2,
         max_queue_size: int = 100,
+        class_limits: Optional[object] = None,
         default_timeout_seconds: Optional[float] = None,
         event_journal_path: Optional[Path] = None,
         recovery_verifier: Optional[TaskRecoveryVerifierPort] = None,
@@ -250,6 +253,7 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
                 self.capacity.limits.max_active_per_tenant),
             background_reserved_slots=(
                 1 if self.max_concurrency > 1 else 0),
+            class_limits=class_limits,  # type: ignore[arg-type]
         )
         self.state_object_catalog = state_object_catalog
         self.state_pointer_store = state_pointer_store
@@ -331,17 +335,8 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
                 tenant_id=task.identity.tenant_id,
                 limiting_resource="runtime",
             ))
-        queued = sum(
-            1 for state in self._states.values()
-            if state.status is RuntimeTaskStatus.QUEUED
-        )
-        active = sum(
-            1 for state in self._states.values()
-            if state.status in {
-                RuntimeTaskStatus.RUNNING,
-                RuntimeTaskStatus.RETRYING,
-            }
-        )
+        counts = count_states(self._states.values(), self._task_specs)
+        queued, active = counts.queued, counts.active_total
         if task.idempotency_key:
             existing_id = self._idempotency.get(task.idempotency_key)
             if existing_id is not None:
@@ -1150,6 +1145,7 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
                 scheduling_class=self._scheduling_class(task),
                 attribution=task.attribution,
                 priority=task.priority,
+                capacity_class=capacity_class_for(task.metadata),
             )
             acquired = True
             self.capacity.record_stage(
@@ -1325,6 +1321,7 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
                     scheduling_class=self._scheduling_class(task),
                     attribution=task.attribution,
                     priority=task.priority,
+                    capacity_class=capacity_class_for(task.metadata),
                 )
             if self.is_done(task_id):
                 self._tasks.pop(task_id, None)

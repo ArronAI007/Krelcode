@@ -14,6 +14,8 @@ import pytest
 
 from krelcode.contracts.application import ApplicationRequestFactory
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
+from krelcode.contracts.capacity import CapacityClass
+from krelcode.runtime.execution.fair_scheduler import ClassLimits
 from krelcode.contracts.runtime_snapshot import (
     REQUIRED_SECTIONS,
     RuntimeSnapshot,
@@ -232,6 +234,55 @@ def test_doctor_runtime_flag_reads_persisted_view(tmp_path: Path) -> None:
     assert "source=persisted" in result.detail
     assert "待对账 1" in result.detail
     assert "task-9" in result.detail
+
+
+def test_limit_view_matches_admission_across_configs(tmp_path: Path) -> None:
+    """SC-004：总上限 / 任务占用 / 子代理占用 与准入结果一致（三种配置）。"""
+
+    async def scenario() -> list[tuple[int | None, int, int]]:
+        rows: list[tuple[int | None, int, int]] = []
+        for total, expected_active in ((None, 2), (1, 1), (8, 2)):
+            runtime = LocalTaskRuntime(
+                max_concurrency=2,
+                class_limits=ClassLimits(
+                    per_class={
+                        CapacityClass.USER_TASK: 2,
+                        CapacityClass.SUBAGENT: 8,
+                    },
+                    total=total,
+                ),
+            )
+            release = asyncio.Event()
+
+            class _Gate:
+                def __init__(self) -> None:
+                    self.started = 0
+
+                async def execute(self, task: object) -> str:
+                    self.started += 1
+                    await release.wait()
+                    return "ok"
+
+            gate = _Gate()
+            handles = [
+                runtime.submit(_task(f"u{i}"), gate)  # type: ignore[arg-type]
+                for i in range(3)
+            ]
+            await asyncio.sleep(0.03)
+            view = TaskRuntimeSnapshot(runtime).limit_view()
+            running = sum(
+                1 for item in handles
+                if runtime.inspect(item.task_id).status.value == "running")
+            rows.append((view.total, running, gate.started))
+            release.set()
+            for item in handles:
+                await asyncio.gather(item.wait(), return_exceptions=True)
+            assert view.active_tasks == running, "快照与运行中任务数必须一致"
+            assert running == expected_active, (
+                f"total={total} 时活动数应为 {expected_active}，实际 {running}")
+        return rows
+
+    asyncio.run(scenario())
 
 
 def test_doctor_reports_no_state_without_faking_numbers(tmp_path: Path) -> None:

@@ -17,6 +17,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 
 from krelcode.contracts.concurrency import FairnessMetrics
 from krelcode.contracts.orchestration_limit import LimitSource, OrchestrationLimitView
+from .capacity_counts import count_states
 from krelcode.contracts.runtime_snapshot import (
     SCHEMA_VERSION,
     CapacitySection,
@@ -191,20 +192,11 @@ class TaskRuntimeSnapshot:
     def limit_view(self) -> OrchestrationLimitView:
         """编排上限的可读投影（任务 + 子代理共享一条上限）。"""
         states = tuple(self.runtime.list_tasks())
-        by_status = [
-            str(getattr(state.status, "value", state.status)) for state in states]
-        queued = sum(1 for item in by_status if item in {"queued", "retrying"})
-        active = sum(1 for item in by_status if item in {"running"})
-        subagents = 0
-        tasks = 0
-        for state in states:
-            terminal = bool(getattr(state.status, "terminal", False))
-            if terminal:
-                continue
-            if str(getattr(state, "parent_task_id", "") or ""):
-                subagents += 1
-            else:
-                tasks += 1
+        specs = getattr(self.runtime, "_task_specs", {})
+        counts = count_states(states, specs)
+        queued = counts.queued
+        subagents = counts.active_subagents
+        tasks = counts.active_user_tasks
         provider = self._limit
         if provider is None:
             return OrchestrationLimitView(

@@ -34,6 +34,24 @@ class TaskReadyStage(str, Enum):
     FIRST_TOOL_EXECUTABLE = "first_tool_executable"
 
 
+class CapacityClass(str, Enum):
+    """任务身份（决定它受哪个并发槽约束）。
+
+    只认任务自身身份（``metadata["subagent"]``），**不得**用调度类或父任务 id 推断：
+    子代理当前落在 BACKGROUND 调度类，但那是调度语义，不是身份。
+    """
+
+    USER_TASK = "user_task"
+    SUBAGENT = "subagent"
+
+
+def capacity_class_for(metadata: Mapping[str, object] | None) -> CapacityClass:
+    """由任务元数据判定类别（纯函数）。"""
+    if isinstance(metadata, Mapping) and metadata.get("subagent") is True:
+        return CapacityClass.SUBAGENT
+    return CapacityClass.USER_TASK
+
+
 class TaskSchedulingClass(str, Enum):
     INTERACTIVE = "interactive"
     NORMAL = "normal"

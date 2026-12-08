@@ -5,13 +5,29 @@ from __future__ import annotations
 import asyncio
 import itertools
 import time
+from typing import Mapping, Optional
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from ...contracts.capacity import TaskSchedulingClass
+from ...contracts.capacity import CapacityClass, TaskSchedulingClass
 from ...contracts.attribution import UsageAttribution
 from ...contracts.concurrency import FairnessMetrics
 from krelcode.contracts.runtime_task import TaskPriority
+
+
+@dataclass(frozen=True)
+class ClassLimits:
+    """按类活动上限与合计上限（``total=None`` = 不设总上限；0 就是 0）。"""
+
+    per_class: Mapping[CapacityClass, int] = field(default_factory=dict)
+    total: Optional[int] = None
+
+    def limit_for(self, capacity_class: CapacityClass) -> Optional[int]:
+        resolved = CapacityClass(capacity_class)
+        for key, value in self.per_class.items():
+            if CapacityClass(key) is resolved:
+                return max(0, int(value))
+        return None
 
 
 @dataclass
@@ -24,6 +40,7 @@ class _Waiter:
     attribution: UsageAttribution
     queued_at: float
     priority: TaskPriority
+    capacity_class: CapacityClass = CapacityClass.USER_TASK
 
 
 class LocalFairTaskScheduler:
@@ -35,6 +52,7 @@ class LocalFairTaskScheduler:
         background_reserved_slots: int = 1,
         priority_aging_interval_seconds: float = 30.0,
         max_priority_boost: int = 3,
+        class_limits: Optional[ClassLimits] = None,
     ) -> None:
         self.max_active = max(1, int(max_active))
         self.max_active_per_tenant = max(1, int(max_active_per_tenant))
@@ -57,6 +75,8 @@ class LocalFairTaskScheduler:
         self.priority_aging_interval_seconds = max(
             0.001, float(priority_aging_interval_seconds))
         self.max_priority_boost = max(0, int(max_priority_boost))
+        self.class_limits = class_limits or ClassLimits()
+        self._active_by_class: dict[CapacityClass, int] = {}
         self._condition = asyncio.Condition()
 
     async def acquire(
@@ -67,6 +87,7 @@ class LocalFairTaskScheduler:
         scheduling_class: TaskSchedulingClass | str,
         attribution: UsageAttribution | None = None,
         priority: TaskPriority | str = TaskPriority.NORMAL,
+        capacity_class: CapacityClass | str = CapacityClass.USER_TASK,
     ) -> None:
         resolved = TaskSchedulingClass(scheduling_class)
         loop = asyncio.get_running_loop()
@@ -80,6 +101,7 @@ class LocalFairTaskScheduler:
                 tenant_id=tenant_id or "__default__"),
             queued_at=time.monotonic(),
             priority=TaskPriority(priority),
+            capacity_class=CapacityClass(capacity_class),
         )
         async with self._condition:
             self._queues[waiter.tenant_id].append(waiter)
@@ -94,6 +116,7 @@ class LocalFairTaskScheduler:
         scheduling_class: TaskSchedulingClass | str,
         attribution: UsageAttribution | None = None,
         priority: TaskPriority | str = TaskPriority.NORMAL,
+        capacity_class: CapacityClass | str = CapacityClass.USER_TASK,
     ) -> None:
         resolved = TaskSchedulingClass(scheduling_class)
         tenant = tenant_id or "__default__"
@@ -107,6 +130,7 @@ class LocalFairTaskScheduler:
             if resolved is TaskSchedulingClass.BACKGROUND:
                 self._active_background = max(
                     0, self._active_background - 1)
+            self._decrement_active_class(capacity_class)
             self._decrement_active_dimension(
                 attribution or UsageAttribution(
                     tenant_id=tenant_id or "__default__"))
@@ -120,10 +144,17 @@ class LocalFairTaskScheduler:
         waits = self.wait_percentiles()
         return {
             "active": float(self._active),
-            "max_active": float(self.max_active),
+            "max_active": float(self.effective_max_active),
             "queued": float(queued),
-            "saturation": self._active / self.max_active,
+            "saturation": self._active / max(1, self.effective_max_active),
             "active_background": float(self._active_background),
+            "active_user_tasks": float(
+                self._active_by_class.get(CapacityClass.USER_TASK, 0)),
+            "active_subagents": float(
+                self._active_by_class.get(CapacityClass.SUBAGENT, 0)),
+            "class_total": float(
+                self.class_limits.total
+                if self.class_limits.total is not None else -1),
             "queue_wait_p95_ms": waits[0],
             "queue_wait_p99_ms": waits[1],
             "completion_rate_per_second": self.completion_rate_per_second(),
@@ -173,9 +204,15 @@ class LocalFairTaskScheduler:
             ))
         return tuple(output)
 
+    @property
+    def effective_max_active(self) -> int:
+        """活动闸门：有总上限时用它（可大于 max_active 以容纳子代理余量）。"""
+        total = self.class_limits.total
+        return self.max_active if total is None else max(0, int(total))
+
     def _dispatch(self) -> None:
         blocked_tenants: set[str] = set()
-        while self._active < self.max_active:
+        while self._active < self.effective_max_active:
             tenant_id, waiter = self._next_waiter(blocked_tenants)
             if waiter is None:
                 return
@@ -186,10 +223,14 @@ class LocalFairTaskScheduler:
                 self._queues[tenant_id].appendleft(waiter)
                 blocked_tenants.add(tenant_id)
                 continue
+            if not self._class_allows(waiter):
+                self._queues[tenant_id].appendleft(waiter)
+                blocked_tenants.add(tenant_id)
+                continue
             if (
                 waiter.scheduling_class is TaskSchedulingClass.BACKGROUND
                 and self._active >= (
-                    self.max_active - self.background_reserved_slots)
+                    self.effective_max_active - self.background_reserved_slots)
                 and self._has_non_background_waiter(
                     blocked_tenants | {tenant_id})
             ):
@@ -204,9 +245,42 @@ class LocalFairTaskScheduler:
                 0.0, (time.monotonic() - waiter.queued_at) * 1000.0))
             if waiter.scheduling_class is TaskSchedulingClass.BACKGROUND:
                 self._active_background += 1
+            self._increment_active_class(waiter.capacity_class)
             self._last_served[tenant_id] = time.monotonic()
             if not waiter.future.done():
                 waiter.future.set_result(None)
+
+    def _class_allows(self, waiter: _Waiter) -> bool:
+        """类上限与合计上限（``total=None`` 表示不设）。"""
+        class_limit = self.class_limits.limit_for(waiter.capacity_class)
+        if class_limit is not None and (
+                self._active_by_class.get(waiter.capacity_class, 0) >= class_limit):
+            return False
+        total = self.class_limits.total
+        if total is not None and self._active >= total:
+            return False
+        return True
+
+    def _increment_active_class(self, capacity_class: CapacityClass) -> None:
+        resolved = CapacityClass(capacity_class)
+        self._active_by_class[resolved] = (
+            self._active_by_class.get(resolved, 0) + 1)
+
+    def _decrement_active_class(self, capacity_class: object) -> None:
+        resolved = CapacityClass(capacity_class)
+        active = self._active_by_class.get(resolved, 0)
+        if active <= 1:
+            self._active_by_class.pop(resolved, None)
+        else:
+            self._active_by_class[resolved] = active - 1
+
+    def class_snapshot(self) -> Mapping[str, int]:
+        return {
+            CapacityClass.USER_TASK.value: int(
+                self._active_by_class.get(CapacityClass.USER_TASK, 0)),
+            CapacityClass.SUBAGENT.value: int(
+                self._active_by_class.get(CapacityClass.SUBAGENT, 0)),
+        }
 
     def _decrement_active_dimension(
         self,
