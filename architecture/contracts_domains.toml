@@ -260,6 +260,7 @@ runtime = [
   "loop",
   "runtime_ports",
   "runtime_release",
+  "runtime_snapshot",
   "runtime_state",
   "runtime_task",
   "scheduling",
