@@ -51,7 +51,7 @@ from krelcode.agent.context.summary_chunking import (
     SummaryCoverage,
     SummarySurface,
     render_compact_input,
-    run_surface_request,
+    request_structured_summary,
 )
 from krelcode.agent.context.compact_render import (
     render_messages,
@@ -619,21 +619,17 @@ class ContextManager:
             focus=focus,
             rendered=rendered,
         )
-        # 走 summary_surface：可能已换成便宜模型，且失败会自动回退主模型
-        surface_result = await run_surface_request(
+        # 可能已换成便宜模型；失败或结构不合法都会回退主模型一次
+        surface_result, parsed = await request_structured_summary(
             self.summary_surface,
             prompt,
             system_prompt=SUMMARY_SYSTEM_PROMPT,
+            parse=CompactSummary.from_model_json_text,
         )
         self.last_surface_result = surface_result
-
-        model_summary: Optional[CompactSummary] = None
+        model_summary: Optional[CompactSummary] = (
+            parsed if isinstance(parsed, CompactSummary) else None)
         raw_text = surface_result.text.strip()
-        if surface_result.ok and raw_text:
-            try:
-                model_summary = CompactSummary.from_model_json_text(raw_text)
-            except (Exception, CompactSummaryError):
-                model_summary = None
         if model_summary is None and not raw_text:
             raw_text = (
                 f"摘要失败（{surface_result.status}），"

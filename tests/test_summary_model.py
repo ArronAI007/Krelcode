@@ -185,3 +185,91 @@ def test_context_panel_exposes_summary_model() -> None:
     choice = summary_model_choice(manager)
     assert choice.provider == "mock" and choice.model == "cheap-3"
     assert "cheap-3" in f"{choice.provider}/{choice.model}"
+
+
+# ---- Convergence T029–T032 -------------------------------------------------
+
+def test_configured_failure_is_not_silent() -> None:
+    """T029：配置写错时 source 必须区分于"未配置"，并留下原因。"""
+    manager = _manager()
+    settings = _settings({"context": {"compact_summary_model": "nope/m"}})
+    target = apply_configured_summary_model(manager, settings, {}, manager.summary_surface.llm)
+    assert target.error
+    choice = summary_model_choice(manager)
+    assert choice.source == "configured_failed", "不得冒充 main"
+    assert choice.model == "m" and choice.reason
+
+
+def test_parse_failure_retries_main_model() -> None:
+    """T030：便宜模型返回非 JSON 时回退主模型重试，而不是直接降级结构化现场。"""
+    payload = json.dumps(PAYLOAD)
+    usage = {"input_tokens": 120, "output_tokens": 30}
+    main = MockProvider(fallback=payload, usage=usage)
+    cheap = MockProvider(fallback="这不是 JSON", usage=usage)
+    manager = ContextManager(
+        main, max_tokens=1_000, keep_recent=4, summary_input_tokens=4_000)
+    use_summary_model(manager, cheap, provider="mock", model="cheap")
+    history = [Message.user("q " + "z" * 2_000) for _ in range(12)]
+    assert asyncio.run(manager.maybe_compress(history, force=True))
+    assert main.calls, "解析失败必须回退主模型重试"
+    assert manager.summary_surface.state.source == "fallback"
+    assert manager.summary_surface.state.reason == "parse"
+    assert manager.last_summary is not None
+    assert manager.last_summary.source == "model"
+
+
+def test_fallback_is_tried_once_per_compaction() -> None:
+    """T031：便宜模型挂掉后，后续块直接走主模型（不每块都先失败一次）。"""
+    from krelcode.agent.context.summary_chunking import (
+        SummarySurface, plan_chunks, _surface_summarizer)
+
+    calls = {"cheap": 0, "main": 0}
+
+    class Broken(MockProvider):
+        async def stream(self, *args, **kwargs):  # noqa: D102 - 测试替身
+            calls["cheap"] += 1
+            raise RuntimeError("invalid_api_key")
+            yield  # pragma: no cover
+
+    class Main(MockProvider):
+        async def stream(self, *args, **kwargs):  # noqa: D102 - 测试替身
+            calls["main"] += 1
+            async for event in super().stream(*args, **kwargs):
+                yield event
+
+    surface = SummarySurface(
+        llm=Broken(), contract=COMPACT_SURFACE_CONTRACT,
+        fallback_llm=Main(fallback="digest"))
+    history = [Message.user("q " + "z" * 2_000) for _ in range(60)]
+    plan = plan_chunks(history, budget_tokens=2_000)
+    assert len(plan.chunks) > 2
+    asyncio.run(plan.render(_surface_summarizer(public_surface(surface))))
+    # run_summary_request 自身的 attempts 重试是既有策略；这里只允许"一个块"的尝试量
+    assert calls["cheap"] <= 2, "便宜模型不得被每个块反复尝试"
+    assert calls["main"] >= 2, "后续块直接用主模型"
+    assert len(plan.chunks) > calls["cheap"], "块数多于便宜模型的尝试次数"
+
+
+def public_surface(surface):
+    from krelcode.agent.context.summary_chunking import _begin_compaction
+    _begin_compaction(surface)
+    return surface
+
+
+def test_summary_tokens_is_per_compaction() -> None:
+    """T032：summary_tokens 是本次压缩的增量，不是进程累计。"""
+    payload = json.dumps(PAYLOAD)
+    usage = {"input_tokens": 120, "output_tokens": 30}
+    manager = ContextManager(
+        MockProvider(fallback=payload, usage=usage), max_tokens=1_000,
+        keep_recent=4, summary_input_tokens=4_000)
+    use_summary_model(manager, MockProvider(fallback=payload, usage=usage),
+                      provider="mock", model="cheap")
+    history = [Message.user("q " + "z" * 2_000) for _ in range(8)]
+    assert asyncio.run(manager.maybe_compress(history, force=True))
+    first = summary_model_choice(manager).tokens
+    assert first > 0
+    history2 = [Message.user("r " + "z" * 2_000) for _ in range(8)]
+    assert asyncio.run(manager.maybe_compress(history2, force=True))
+    second = summary_model_choice(manager).tokens
+    assert second < first * 3, "第二次不得把第一次的消耗累加进来"

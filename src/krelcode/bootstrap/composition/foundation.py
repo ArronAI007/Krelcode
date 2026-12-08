@@ -26,6 +26,7 @@ from krelcode.browser import BrowserOptions, BrowserRuntime
 from krelcode.config import load_managed_config
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import RuntimeSnapshot, Tool, ToolContext
+from krelcode.core.context_events import ContextWarning
 from krelcode.core.events import EventBus
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.policy import (
@@ -240,8 +241,13 @@ async def build_runtime_foundation(
             redactor=redactor,
         )
         # 压缩摘要可换便宜模型（失败回退主模型且可见）；解析/构造在独立模块里
-        apply_configured_summary_model(
+        summary_target = apply_configured_summary_model(
             context_manager, settings, config, llm)
+        if summary_target.error:
+            # 配置写错不能静默退回主模型，否则用户以为省了钱
+            await bus.emit(ContextWarning(
+                source="compact_summary_model",
+                error=f"{summary_target.model}: {summary_target.error}"))
     sandbox = build_execution_sandbox(args, config, workspace_root)
     await announce_sandbox_degradation(bus, sandbox)
     tool_context = ToolContext(

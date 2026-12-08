@@ -50,6 +50,7 @@ __all__ = [
     "bind_usage_sink",
     "plan_chunks",
     "render_compact_input",
+    "request_structured_summary",
     "run_surface_request",
     "summary_usage_tokens",
 ]
@@ -87,6 +88,15 @@ class UsageSink:
     def __init__(self) -> None:
         self.callback: Optional[Callable[[dict[str, int]], None]] = None
         self.tokens = 0
+        self._scope_start = 0
+
+    def begin_scope(self) -> None:
+        """标记一次压缩的开始：之后的 ``scope_tokens`` 只算这一次的消耗。"""
+        self._scope_start = self.tokens
+
+    @property
+    def scope_tokens(self) -> int:
+        return max(0, self.tokens - self._scope_start)
 
     def __call__(self, usage: Mapping[str, int]) -> None:
         self.tokens += int(usage.get("input_tokens") or 0) + int(
@@ -266,6 +276,7 @@ async def render_compact_input(
     surface: SummarySurface,
 ) -> Tuple[str, SummaryCoverage]:
     """切块 → 逐块摘要 → 合并，返回（渲染文本，覆盖事实）。"""
+    _begin_compaction(surface)
     plan = plan_chunks(messages, budget_tokens=budget_tokens)
     if not plan.chunks:
         return "", plan.coverage()
@@ -275,11 +286,12 @@ async def render_compact_input(
 
 def _surface_summarizer(surface: SummarySurface) -> ChunkSummarizer:
     async def summarize(rendered: str) -> str:
+        primary = _primary_llm(surface)
         try:
-            return await _digest_with(surface, surface.llm, rendered)
+            return await _digest_with(surface, primary, rendered)
         except Exception as exc:
             fallback = surface.fallback_llm
-            if fallback is None or fallback is surface.llm:
+            if fallback is None or primary is fallback:
                 raise
             # 回退必须可见：写清原因，事件里能看出"配置的模型挂了"
             surface.state.source = "fallback"
@@ -298,9 +310,9 @@ async def run_surface_request(
     """按 surface 的模型发起一次摘要请求；失败回退主模型一次（可见）。"""
     result: Optional[PromptSurfaceResult] = None
     failed: Optional[BaseException] = None
+    primary = _primary_llm(surface)
     try:
-        result = await _request_with(
-            surface, surface.llm, prompt, system_prompt)
+        result = await _request_with(surface, primary, prompt, system_prompt)
         if not (result.ok and str(result.text or "").strip()):
             failed = RuntimeError(f"{result.status}: {result.error}")
     except Exception as exc:
@@ -308,7 +320,7 @@ async def run_surface_request(
     if failed is None and result is not None:
         return result
     fallback = surface.fallback_llm
-    if fallback is None or fallback is surface.llm:
+    if fallback is None or primary is fallback:
         if result is not None:
             # 没有回退目标：把失败结果交回调用方，按既有降级路径处理
             return result
@@ -349,6 +361,62 @@ async def _digest_with(
             f"chunk summary failed: {result.status or 'empty'}"
             f": {result.error}")
     return text
+
+
+async def request_structured_summary(
+    surface: SummarySurface,
+    prompt: str,
+    *,
+    system_prompt: str,
+    parse: Callable[[str], object],
+) -> Tuple[PromptSurfaceResult, object]:
+    """请求 + 解析结构化摘要；解析失败时回退主模型重试一次（spec 边界情况）。
+
+    返回 ``(最后一次的 surface 结果, 解析出的对象或 None)``。
+    """
+    result = await run_surface_request(
+        surface, prompt, system_prompt=system_prompt)
+    parsed = _parse_or_none(result, parse)
+    if parsed is not None:
+        return result, parsed
+    fallback = surface.fallback_llm
+    if fallback is None or _primary_llm(surface) is fallback:
+        return result, None
+    # 模型能返回文本但结构不合法：换主模型再试一次，仍失败才降级
+    surface.state.source = "fallback"
+    surface.state.reason = (
+        "parse" if result.ok and str(result.text or "").strip()
+        else surface.state.reason or "error")
+    retry = await _request_with(surface, fallback, prompt, system_prompt)
+    return retry, _parse_or_none(retry, parse)
+
+
+def _parse_or_none(
+    result: PromptSurfaceResult,
+    parse: Callable[[str], object],
+) -> object:
+    text = str(result.text or "").strip()
+    if not result.ok or not text:
+        return None
+    try:
+        return parse(text)
+    except Exception:
+        return None
+
+
+def _begin_compaction(surface: SummarySurface) -> None:
+    """一次压缩的边界：重置 token 作用域与回退粘性（回退只允许一次）。"""
+    surface.on_usage.begin_scope()
+    if surface.state.source == "fallback":
+        surface.state.source = (
+            "configured" if surface.fallback_llm is not None else "main")
+
+
+def _primary_llm(surface: SummarySurface) -> LLMProvider:
+    """已回退过就直接用主模型，避免每块都先失败一次。"""
+    if surface.state.source == "fallback" and surface.fallback_llm is not None:
+        return surface.fallback_llm
+    return surface.llm
 
 
 def _failure_reason(exc: BaseException) -> str:

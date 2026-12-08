@@ -91,13 +91,32 @@ def use_summary_model(
         provider=provider, model=model, source="configured")
 
 
+def mark_configured_failure(
+    manager: object,
+    provider: str,
+    model: str,
+    reason: str,
+) -> SummaryModelChoice:
+    """配置了但构造失败：把事实写进 state（source 不得冒充 "main"）。"""
+    surface = getattr(manager, "summary_surface", None)
+    state = getattr(surface, "state", None)
+    if isinstance(state, SummaryModelState):
+        state.source = "configured_failed"
+        state.provider = provider
+        state.model = model
+        state.reason = reason or "error"
+    return summary_model_choice(manager)
+
+
 def summary_model_choice(manager: object) -> SummaryModelChoice:
     """读回当前模型身份（未配置时 ``source="main"``）。"""
     surface = getattr(manager, "summary_surface", None)
     state = getattr(surface, "state", None)
     if not isinstance(state, SummaryModelState):
         return SummaryModelChoice()
-    tokens = int(getattr(getattr(surface, "on_usage", None), "tokens", 0) or 0)
+    sink = getattr(surface, "on_usage", None)
+    # 本次压缩的增量（UsageSink.begin_scope 在压缩开始时打点），不是进程累计
+    tokens = int(getattr(sink, "scope_tokens", 0) or 0)
     return SummaryModelChoice(
         provider=state.provider,
         model=state.model,

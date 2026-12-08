@@ -126,11 +126,16 @@ class MessageTokenCache:
 
     def __init__(self) -> None:
         self._entries: dict[int, tuple[tuple[object, ...], int, Message]] = {}
+        self._version = ESTIMATE_VERSION
 
     def clear(self) -> None:
         self._entries.clear()
+        self._version = ESTIMATE_VERSION
 
     def tokens(self, message: Message) -> int:
+        if self._version != ESTIMATE_VERSION:
+            # 口径变了：旧数字不可信（HistoryMetricsCache 同理）
+            self.clear()
         key = id(message)
         signature = _message_signature(message)
         cached = self._entries.get(key)

@@ -133,3 +133,47 @@ def test_default_path_still_recomputes(
     monkeypatch.setattr(compression, "estimate_history_tokens", counting)
     assert manager.over_budget(history) is False
     assert calls["count"] == 1
+
+
+def test_appending_one_message_estimates_exactly_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Convergence T034：追加 1 条只应触发 1 次消息估算（直接计数断言）。"""
+    history = _tool_history(10)
+    cache = HistoryMetricsCache()
+    cache.measure(history)
+
+    import krelcode.agent.context.context_plan as context_plan
+
+    calls = {"count": 0}
+    original = context_plan.estimate_message_tokens
+
+    def counting(message):
+        calls["count"] += 1
+        return original(message)
+
+    monkeypatch.setattr(context_plan, "estimate_message_tokens", counting)
+    history.append(Message.user("再补一句"))
+    cache.measure(history)
+    assert calls["count"] == 1
+
+
+def test_message_token_cache_invalidates_on_version_change() -> None:
+    """Convergence T033：单条消息缓存也必须随口径版本失效。"""
+    from krelcode.core import tokens as token_module
+
+    cache = token_module.MessageTokenCache()
+    message = Message.user("一段文本")
+    first = cache.tokens(message)
+    cache._version = token_module.ESTIMATE_VERSION + 1
+    assert cache.tokens(message) == first
+    assert cache._version == token_module.ESTIMATE_VERSION
+    assert cache._entries, "失效后应重新缓存"
+
+    original = token_module.estimate_message_tokens
+    token_module.estimate_message_tokens = lambda m: 999
+    try:
+        cache._version = token_module.ESTIMATE_VERSION + 1
+        assert cache.tokens(message) == 999, "不得返回旧口径的数字"
+    finally:
+        token_module.estimate_message_tokens = original

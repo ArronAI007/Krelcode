@@ -85,6 +85,13 @@ def apply_configured_summary_model(
         str(getattr(main_llm, "name", "") or ""),
         base_url=base_url,
     )
+    if target.error:
+        from krelcode.agent.context.summary_model import (
+            mark_configured_failure,
+        )
+        mark_configured_failure(
+            manager, target.provider_name, target.model, target.error)
+        return target
     if target.usable and target.provider is not None:
         from krelcode.agent.context.summary_model import use_summary_model
         use_summary_model(
