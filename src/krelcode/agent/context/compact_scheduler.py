@@ -17,7 +17,11 @@ from .compaction_attempt import (
     compaction_summary_attempt,
 )
 from .context_plan import history_digest
-from .summary_chunking import SummaryCoverage, bind_usage_sink
+from .summary_chunking import (
+    SummaryCoverage,
+    begin_compaction,
+    bind_usage_sink,
+)
 from .summary_model import summary_model_choice
 
 
@@ -110,6 +114,7 @@ class BackgroundCompactScheduler:
         bind_usage_sink(
             getattr(self.manager, "summary_surface", None),
             self._ledger_provider())
+        begin_compaction(getattr(self.manager, "summary_surface", None))
 
     def schedule(self, *, current_turn_id: str = "") -> bool:
         history = self._current_history()

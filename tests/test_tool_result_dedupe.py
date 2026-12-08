@@ -116,3 +116,24 @@ def test_small_duplicates_are_not_marked() -> None:
     history = _history([("read_file", "tiny"), ("read_file", "tiny")])
     report = ToolMicrocompactor(keep_recent=1).compact(history)
     assert report.deduped_count == 0
+
+
+def test_identical_2k_results_save_at_least_40_percent() -> None:
+    """SC-006：两条 2k 相同结果，重复部分的 token 占用下降 ≥ 40%。"""
+    body = ("line of tool output\n" * 200)[:2_048]
+    history = _history([("read_file", body), ("read_file", body)])
+    compactor = ToolMicrocompactor(keep_recent=2)  # 关掉驱逐，只测合并
+    report = compactor.compact(history)
+    before = report.before_tokens
+    assert report.deduped_count == 1
+    assert report.deduped_saved_tokens / max(1, before) >= 0.4, (
+        f"saved {report.deduped_saved_tokens} of {before} tokens")
+
+
+def test_different_versions_save_nothing() -> None:
+    """SC-006 反向：不同内容不合并，节省必须为 0。"""
+    history = _history([
+        ("read_file", "a" * 2_000), ("read_file", "b" * 2_000)])
+    report = ToolMicrocompactor(keep_recent=2).compact(history)
+    assert report.deduped_count == 0
+    assert report.deduped_saved_tokens == 0

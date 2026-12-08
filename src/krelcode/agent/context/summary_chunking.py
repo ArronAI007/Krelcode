@@ -46,6 +46,7 @@ __all__ = [
     "SummaryCoverage",
     "SummaryModelState",
     "SummarySurface",
+    "begin_compaction",
     "UsageSink",
     "bind_usage_sink",
     "plan_chunks",
@@ -276,7 +277,7 @@ async def render_compact_input(
     surface: SummarySurface,
 ) -> Tuple[str, SummaryCoverage]:
     """切块 → 逐块摘要 → 合并，返回（渲染文本，覆盖事实）。"""
-    _begin_compaction(surface)
+    begin_compaction(surface)
     plan = plan_chunks(messages, budget_tokens=budget_tokens)
     if not plan.chunks:
         return "", plan.coverage()
@@ -404,12 +405,19 @@ def _parse_or_none(
         return None
 
 
-def _begin_compaction(surface: SummarySurface) -> None:
-    """一次压缩的边界：重置 token 作用域与回退粘性（回退只允许一次）。"""
+def begin_compaction(surface: object) -> None:
+    """一次压缩的边界：重置 token 作用域、回退粘性与回退原因。
+
+    必须在**压缩入口**调用（不只是摘要路径）：只驱逐的压缩同样会 emit
+    ``ContextCompressed``，若不打点就会把上一次摘要的消耗报成这一轮的。
+    """
+    if not isinstance(surface, SummarySurface):
+        return
     surface.on_usage.begin_scope()
     if surface.state.source == "fallback":
         surface.state.source = (
             "configured" if surface.fallback_llm is not None else "main")
+    surface.state.reason = ""
 
 
 def _primary_llm(surface: SummarySurface) -> LLMProvider:

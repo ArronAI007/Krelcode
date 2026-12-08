@@ -24,7 +24,12 @@ from krelcode.agent.context.summary_model import (
 from krelcode.agent.prompt.prompt_surface_contract import (
     COMPACT_SURFACE_CONTRACT,
 )
-from krelcode.core.messages import Message
+from krelcode.agent.context.summary_chunking import (
+    begin_compaction,
+    SummaryModelState,
+    SummarySurface,
+)
+from krelcode.core.messages import Message, ToolCall
 from krelcode.core.settings import Settings
 from krelcode.bootstrap.composition.context_summary_model import (
     apply_configured_summary_model,
@@ -251,8 +256,8 @@ def test_fallback_is_tried_once_per_compaction() -> None:
 
 
 def public_surface(surface):
-    from krelcode.agent.context.summary_chunking import _begin_compaction
-    _begin_compaction(surface)
+    from krelcode.agent.context.summary_chunking import begin_compaction
+    begin_compaction(surface)
     return surface
 
 
@@ -273,3 +278,43 @@ def test_summary_tokens_is_per_compaction() -> None:
     assert asyncio.run(manager.maybe_compress(history2, force=True))
     second = summary_model_choice(manager).tokens
     assert second < first * 3, "第二次不得把第一次的消耗累加进来"
+
+
+def test_evict_only_compaction_reports_zero_summary_tokens() -> None:
+    """T035：只驱逐的压缩必须报 0，而不是上一次摘要的消耗。"""
+    usage = {"input_tokens": 120, "output_tokens": 30}
+    payload = json.dumps(PAYLOAD)
+    manager = ContextManager(
+        MockProvider(fallback=payload, usage=usage), max_tokens=1_000,
+        keep_recent_tools=2, summary_input_tokens=4_000)
+    use_summary_model(manager, MockProvider(fallback=payload, usage=usage),
+                      provider="mock", model="cheap")
+    history = [Message.user("q " + "z" * 2_000) for _ in range(8)]
+    assert asyncio.run(manager.maybe_compress(history, force=True))
+    assert summary_model_choice(manager).tokens > 0
+
+    # 预算足够宽：驱逐即可解决，不会发生摘要调用
+    manager.max_tokens = 4_000
+    tools = [Message.system("SYS")]
+    for index in range(10):
+        tools.append(Message.assistant(tool_calls=[
+            ToolCall(f"c{index}", "t", {})]))
+        tools.append(Message.tool_result(
+            f"c{index}", f"out-{index}-" + "x" * 5_000))
+    manager.last_compact_result = None
+    begin_compaction(manager.summary_surface)
+    assert asyncio.run(manager.maybe_compress(tools, force=False))
+    assert manager.last_compact_result is None, "这一轮不应发生摘要"
+    assert summary_model_choice(manager).tokens == 0, "只驱逐的压缩不得报旧消耗"
+
+
+def test_reason_is_cleared_between_compactions() -> None:
+    """T036：回退原因不得跨压缩残留（否则 /context 显示没发生的回退）。"""
+    surface = SummarySurface(
+        llm=MockProvider(), contract=COMPACT_SURFACE_CONTRACT,
+        fallback_llm=MockProvider(), state=SummaryModelState(
+            provider="mock", model="cheap", source="fallback"))
+    surface.state.reason = "auth"
+    begin_compaction(surface)
+    assert surface.state.source == "configured"
+    assert surface.state.reason == "", "复位时必须清空原因"

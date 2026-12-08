@@ -71,12 +71,10 @@ from krelcode.agent.context.context_usage import (
 )
 from krelcode.agent.context.summary_chunking import (
     SummaryCoverage,
+    begin_compaction,
     bind_usage_sink,
 )
-from krelcode.agent.context.summary_model import (
-    summary_model_choice,
-    use_summary_model,
-)
+from krelcode.agent.context.summary_model import summary_model_choice
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.prompt.fragments import (
     is_rule_fragment,
@@ -240,6 +238,8 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         manager = self.dependencies.context_manager
         if manager is None:
             return False
+        # 作用域从入口开始：只驱逐的压缩也要报 0，而不是上一次摘要的消耗
+        begin_compaction(getattr(manager, "summary_surface", None))
         history_tokens = self.history_metrics.measure(host.history).tokens
         before = max(history_tokens, int(request_tokens or 0))
         extra_tokens = max(0, before - history_tokens)
