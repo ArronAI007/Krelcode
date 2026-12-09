@@ -33,6 +33,7 @@ else:
     termios = _termios
     tty = _tty
 
+from . import terminal_restore
 from .diff_review import DiffPager
 from .clipboard import read_clipboard_image
 from ..core.messages import ImageRef
@@ -46,6 +47,7 @@ from .editor import (
 from .render import CYAN, DIM, RESET, auto_color
 from .tui.controller import PanelController
 from .tui.editor_keys import apply_escape_sequence
+from .tui.viewport_keys import ViewportKeyRouting
 from .tui.editor_types import ReplControl, TerminalSubmission
 from .tui.editor_session import (
     EditSession,
@@ -91,7 +93,7 @@ def _mouse_debug(message: str) -> None:
         return
 
 
-class TerminalLineEditor:
+class TerminalLineEditor(ViewportKeyRouting):
     """零依赖字符级编辑器：多行编辑、历史搜索、粘贴和 slash 候选。"""
 
     _apply_escape_sequence = staticmethod(apply_escape_sequence)
@@ -171,6 +173,8 @@ class TerminalLineEditor:
             return input("")
         assert termios is not None and tty is not None
         fd = sys.stdin.fileno()
+        terminal_restore.capture(fd)
+        terminal_restore.install_exit_hooks()
         old_settings = termios.tcgetattr(fd)
         tty.setcbreak(fd)
         # 保留输出处理（\n 正常换行），但不让 Ctrl-C 绕过 finally 恢复终端。
@@ -247,16 +251,16 @@ class TerminalLineEditor:
                     continue
                 if data == b"\x1b":
                     sequence = self._read_escape_sequence(fd)
-                    if self._search_active():
+                    if self.search_active():
                         # 搜索态：Esc 关闭，其它转写区键照常
-                        if self._route_viewport(
+                        if self.route_viewport(
                             "search-close" if sequence == b""
-                            else self._VIEWPORT_KEYS.get(sequence, "")
+                            else self.viewport_key_for(sequence)
                         ):
                             self._refresh(prompt_text(), buffer, search=search)
                             continue
-                    viewport_key = self._VIEWPORT_KEYS.get(sequence, "")
-                    if viewport_key and self._route_viewport(viewport_key):
+                    viewport_key = self.viewport_key_for(sequence)
+                    if viewport_key and self.route_viewport(viewport_key):
                         self._refresh(prompt_text(), buffer, search=search)
                         continue
                     if sequence.startswith((b"[<", b"[M")):
@@ -392,18 +396,18 @@ class TerminalLineEditor:
                 char = decoder.decode(data)
                 if not char:
                     continue
-                if self._search_active():
+                if self.search_active():
                     if char in ("\x1b", "\x03"):
-                        self._route_viewport("search-close")
+                        self.route_viewport("search-close")
                     elif char in ("\r", "\n"):
-                        self._route_viewport("search-next")
+                        self.route_viewport("search-next")
                     elif char in ("\x7f", "\x08"):
-                        self._route_viewport("search-backspace")
+                        self.route_viewport("search-backspace")
                     elif char >= " ":
-                        self._route_viewport(f"search-text:{char}")
+                        self.route_viewport(f"search-text:{char}")
                     self._refresh(prompt_text(), buffer, search=search)
                     continue
-                if char == "\x06" and self._route_viewport("search"):
+                if char == "\x06" and self.route_viewport("search"):
                     self._refresh(prompt_text(), buffer, search=search)
                     continue
                 if self._on_overlay_key is not None and self._on_overlay_key(char):
@@ -622,22 +626,6 @@ class TerminalLineEditor:
         if limit_reached:
             text += "\n[粘贴内容过大，已截断]"
         return text
-
-    #: 全屏转写区专用按键（pi 的 tui.altScreen.*）：先于编辑器动作处理。
-    _VIEWPORT_KEYS = {
-        b"[5~": "pageup", b"[6~": "pagedown",
-        b"[1;6A": "prompt-prev", b"[1;5A": "prompt-prev",
-        b"[1;6B": "prompt-next", b"[1;5B": "prompt-next",
-        b"[70;6u": "search",  b"[70;5u": "search",
-    }
-
-    def _route_viewport(self, key: str) -> bool:
-        handler = self._on_viewport_key
-        return bool(handler(key)) if handler is not None else False
-
-    def _search_active(self) -> bool:
-        probe = self._viewport_search_active
-        return bool(probe()) if probe is not None else False
 
     @staticmethod
     def _set_mouse_reporting(fd: int, enabled: bool) -> None:

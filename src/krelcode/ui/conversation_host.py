@@ -64,6 +64,7 @@ from .repl_surface import (
     handle_plan_command,
     manage_prompt_queue,
 )
+from . import terminal_restore
 from .terminal_presenter import TerminalPresenter
 
 InputCallback = Callable[[str], str | Awaitable[str]]
@@ -106,8 +107,7 @@ class ConversationHost:
         history_path: Optional[Path] = None,
         persist_history: Optional[bool] = None,
         tui_mouse: bool = False,
-        ui_mode: str = "fullscreen", ui_scrollbar: str = "auto",
-        ui_exit_output: str = "transcript",
+        ui_mode: str = "fullscreen", ui_scrollbar: str = "auto", ui_exit_output: str = "transcript",
     ) -> None:
         if (input_broker is not None
                 and loop.services.core.user_input_port is None):
@@ -307,6 +307,7 @@ class ConversationHost:
                     if line is None:
                         return
 
+            terminal_restore.install_exit_hooks()  # 主线程：signal 只能在主线程注册
             threading.Thread(
                 target=read_stdin, name="krelcode-stdin", daemon=True,
             ).start()
@@ -789,12 +790,11 @@ class ConversationHost:
                 quick_unsubscribe()
                 quick_unsubscribe = None
             await runner.close()
-            if approval_broker is not None:
-                approval_broker.cancel_all()
-            if input_broker is not None:
-                input_broker.cancel_all()
+            if approval_broker is not None: approval_broker.cancel_all()
+            if input_broker is not None: input_broker.cancel_all()
             state.finish_turn()
             presenter.finish()
             presenter.stop_alt_screen()
+            terminal_restore.restore()
 
 __all__ = ["ConversationHost"]

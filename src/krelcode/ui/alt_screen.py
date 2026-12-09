@@ -28,6 +28,7 @@ from .terminal_markdown import render_markdown
 from .tui.components import LineCache, Thinking, Transcript
 from .tui.scrollbar import scrollbar_cell, scrollbar_visible
 from .tui.transcript_search import SearchState
+from . import terminal_restore as restore_hooks
 from .tui.mouse import (
     MOUSE_DISABLE,
     MOUSE_ENABLE,
@@ -186,6 +187,7 @@ class AltScreenSurface(ViewportFieldsMixin):
         self.selection.clear()
         self._old_stdout = sys.stdout
         sys.stdout = self._proxy
+        restore_hooks.mark_alt_screen(True)
         self._terminal_write(ENTER_ALT_SCREEN + ENABLE_BUTTON_MOUSE + SHOW_CURSOR)
         self.render(force=True)
 
@@ -210,6 +212,7 @@ class AltScreenSurface(ViewportFieldsMixin):
             final = "…（更早的内容已省略）\n" + "\n".join(kept)
         if print_final and self.exit_output == "resume-hint":
             final = self.exit_hint or "会话已保存 · 用 krelcode --resume 继续"
+        restore_hooks.mark_alt_screen(False)
         self._terminal_write(DISABLE_BUTTON_MOUSE + LEAVE_ALT_SCREEN + RESET)
         if self._old_stdout is not None:
             sys.stdout = self._old_stdout

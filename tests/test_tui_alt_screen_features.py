@@ -267,14 +267,14 @@ def test_editor_routes_fullscreen_keys() -> None:
             viewport_search_active=(lambda: surface.search.active),
         )
         # 编辑器里的路由是纯函数式的：直接验证映射表与搜索态判定
-        assert editor._VIEWPORT_KEYS[b"[5~"] == "pageup"
-        assert editor._VIEWPORT_KEYS[b"[1;6A"] == "prompt-prev"
-        assert editor._VIEWPORT_KEYS[b"[1;6B"] == "prompt-next"
-        assert editor._VIEWPORT_KEYS[b"[70;6u"] == "search"
-        assert editor._search_active() is False
+        assert editor.viewport_key_for(b"[5~") == "pageup"
+        assert editor.viewport_key_for(b"[1;6A") == "prompt-prev"
+        assert editor.viewport_key_for(b"[1;6B") == "prompt-next"
+        assert editor.viewport_key_for(b"[70;6u") == "search"
+        assert editor.search_active() is False
         surface.begin_search()
-        assert editor._search_active() is True
-        assert editor._route_viewport("search-text:x") is True
+        assert editor.search_active() is True
+        assert editor.route_viewport("search-text:x") is True
         assert routed[-1] == "search-text:x"
     finally:
         surface.stop(print_final=False)
