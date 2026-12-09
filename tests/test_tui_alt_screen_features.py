@@ -356,3 +356,31 @@ def test_long_command_output_is_capped_in_panel() -> None:
     assert presenter.show_command_output(lines) is True
     assert len(presenter.prompt.panels) == TerminalPresenter.COMMAND_PANEL_MAX_ROWS + 1
     assert "另有" in presenter.prompt.panels[-1]
+
+
+def test_ctrl_t_toggles_all_thinking_blocks() -> None:
+    """pi 的 app.thinking.toggle：Ctrl+T 折叠/展开推理块。"""
+    from krelcode.ui.tui.viewport_keys import VIEWPORT_KEYS
+
+    assert VIEWPORT_KEYS[b"\x14"] == "toggle-thinking"
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.begin_thinking_turn()
+        surface.append_thinking_delta("第一段推理")
+        surface.write_transcript("✻ Thinking\n")
+        surface.mark_thinking()
+        assert "第一段推理" in "\n".join(surface._content_lines()), "默认应可见"
+        assert surface.handle_viewport_key("toggle-thinking") is True
+        assert "第一段推理" not in "\n".join(surface._content_lines())
+        assert surface.handle_viewport_key("toggle-thinking") is True
+        assert "第一段推理" in "\n".join(surface._content_lines())
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_thinking_live_line_matches_pi() -> None:
+    from krelcode.ui.render import THINKING_LIVE
+
+    assert THINKING_LIVE == "Thinking..."

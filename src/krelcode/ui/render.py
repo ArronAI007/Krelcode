@@ -42,7 +42,8 @@ TOOL_PANEL_FG = "\x1b[38;5;252m"
 ASSISTANT_MARK = "⏺ "
 RESULT_MARK = "⎿ "
 THINKING_MARK = "✻ "
-THINKING_LIVE = f"{THINKING_MARK}模型思考中…"
+#: pi 风格：思考中的实时指示是一行暗色 ``Thinking...``
+THINKING_LIVE = "Thinking..."
 THINKING_COLLAPSED = f"{THINKING_MARK}模型思考完成 · /thinking 展开"
 THINKING_COLLAPSED_CLICKABLE = f"{THINKING_MARK}模型思考完成 · 点击展开"
 
@@ -432,14 +433,16 @@ class StreamRenderer:
         self._thinking = False
         live = self._thinking_line_live
         self._thinking_line_live = False
-        if not self._thinking_summary_shown and self.thinking_text.strip():
-            clickable = (
-                self._tool_lines_clickable
-                and self._on_thinking_line is not None
-            )
+        content = self.thinking_text.strip("\n")
+        if not content.strip():
+            return
+        if self._on_thinking_line is not None:
+            # 全屏页：surface 会把这一行替换成可折叠的 Thinking 块（默认展开）
+            if self._thinking_summary_shown:
+                return
+            clickable = self._tool_lines_clickable
             summary = (
-                THINKING_COLLAPSED_CLICKABLE
-                if clickable else THINKING_COLLAPSED
+                THINKING_COLLAPSED_CLICKABLE if clickable else THINKING_COLLAPSED
             )
             if self._color:
                 summary = f"{DIM}{summary}{RESET}"
@@ -448,8 +451,31 @@ class StreamRenderer:
             else:
                 self._write(summary + "\n")
             self._thinking_summary_shown = True
-            if clickable and self._on_thinking_line is not None:
-                self._on_thinking_line()
+            self._on_thinking_line()
+            return
+        # 原生模式：直接内联展示推理正文（pi 的 hideThinkingBlock=false 语义）
+        continued = bool(
+            self._thinking_expanded_text
+            and content.startswith(self._thinking_expanded_text))
+        body = (
+            content[len(self._thinking_expanded_text):].lstrip("\n")
+            if continued else content)
+        if not body.strip():
+            return
+        header = f"{THINKING_MARK}Thinking（继续）" if continued else (
+            f"{THINKING_MARK}Thinking")
+        if self._color:
+            header = f"{DIM}{header}{RESET}"
+        if live:
+            self._write(REWRITE_LINE + header + "\n")
+        else:
+            self._write(header + "\n")
+        rendered = render_markdown(body, self._color)
+        for line in rendered.split("\n"):
+            text = f"    {line}" if line else ""
+            self._write(f"{DIM}{text}{RESET}\n" if self._color else f"{text}\n")
+        self._thinking_summary_shown = True
+        self._thinking_expanded_text = content
 
     def expand_thinking(self) -> bool:
         """把最近一轮 thinking 以多行 Markdown 输出；无内容时返回 False。"""

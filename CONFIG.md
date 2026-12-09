@@ -634,12 +634,14 @@ krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web U
 # 命令输出（/status、/context、/tools …）只做临时显示：
 #   fullscreen → 可滚动的 overlay，Esc 关闭；不写进会话记录
 #   native     → 输入区上方面板，最多 12 行；下一次提交输入时清除
+# 推理块（对齐 pi）：默认内联可见；Ctrl+T 折叠/展开；点击标题也可以
 # 全屏页快捷键（对齐 pi 的 tui.altScreen.*）
 krelcode --tui-mouse                       # 额外启用面板/工具行点击
 krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制仍然可用）
 
 # 全屏页按键（transcript 区）：
 #   Ctrl+F            转写区搜索（Enter 下一个 · Shift+Enter 上一个 · Esc 关闭）
+#   Ctrl+T            折叠/展开推理块（默认展开，内容暗色缩进）
 #   Ctrl+Shift+↑/↓    跳到上一条/下一条用户提示
 #   PageUp/PageDown   按页滚动   Home/End  顶部/底部（跟随新输出）
 #   拖动选择          选中即复制（Shift+拖动交还终端原生选择）

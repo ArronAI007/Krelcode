@@ -14,6 +14,7 @@ VIEWPORT_KEYS: dict[bytes, str] = {
     b"[1;6A": "prompt-prev", b"[1;5A": "prompt-prev",
     b"[1;6B": "prompt-next", b"[1;5B": "prompt-next",
     b"[70;6u": "search", b"[70;5u": "search",
+    b"\x14": "toggle-thinking",   # Ctrl+T：折叠/展开推理块（pi app.thinking.toggle）
 }
 
 __all__ = ["VIEWPORT_KEYS", "ViewportKeyRouting"]

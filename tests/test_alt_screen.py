@@ -161,23 +161,23 @@ def test_thinking_block_expands_and_collapses_in_place(monkeypatch):
         surface.write_transcript("✻ 模型思考完成 · 点击展开\n")
         surface.mark_thinking()
 
-        collapsed = "\n".join(surface._content_lines())
-        assert "▶ ✻ Thinking · 点击展开" in collapsed
-        assert "检查文件" not in collapsed
-
-        surface.handle_mouse(MouseEvent(0, 1, 1, True))
-        surface.handle_mouse(MouseEvent(0, 1, 1, False))
+        # pi 语义：默认展开（推理内容可见）
         expanded = "\n".join(surface._content_lines())
-        assert expanded.count("Thinking") == 1
         assert "▼ ✻ Thinking · 点击折叠" in expanded
         assert "  ▌ 分析" in expanded
         assert "  • 检查文件" in expanded
 
         surface.handle_mouse(MouseEvent(0, 1, 1, True))
         surface.handle_mouse(MouseEvent(0, 1, 1, False))
-        collapsed_again = "\n".join(surface._content_lines())
-        assert "▶ ✻ Thinking · 点击展开" in collapsed_again
-        assert "检查文件" not in collapsed_again
+        collapsed = "\n".join(surface._content_lines())
+        assert "▶ ✻ Thinking · 点击展开" in collapsed
+        assert "检查文件" not in collapsed
+
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(0, 1, 1, False))
+        expanded_again = "\n".join(surface._content_lines())
+        assert "▼ ✻ Thinking · 点击折叠" in expanded_again
+        assert "  • 检查文件" in expanded_again
     finally:
         surface.stop(print_final=False)
 
@@ -202,7 +202,7 @@ def test_renderer_slash_thinking_toggles_alt_screen_block(monkeypatch):
         renderer(LLMThinkingDelta("需要先分析文件"))
         renderer(LLMStreamDelta("回答"))
 
-        assert renderer.expand_thinking()
+        # 默认展开（pi 语义）：/thinking 变成"折叠"
         expanded = "\n".join(surface._content_lines())
         assert "▼ ✻ Thinking · 点击折叠" in expanded
         assert "需要先分析文件" in expanded
@@ -211,6 +211,10 @@ def test_renderer_slash_thinking_toggles_alt_screen_block(monkeypatch):
         collapsed = "\n".join(surface._content_lines())
         assert "▶ ✻ Thinking · 点击展开" in collapsed
         assert "需要先分析文件" not in collapsed
+
+        assert renderer.expand_thinking()
+        expanded_again = "\n".join(surface._content_lines())
+        assert "▼ ✻ Thinking · 点击折叠" in expanded_again
     finally:
         surface.stop(print_final=False)
 

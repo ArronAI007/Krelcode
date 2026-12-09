@@ -63,7 +63,8 @@ _REWRITE_RE = re.compile(r"\r\x1b\[2K")
 class ThinkingBlock:
     row: int
     content: str
-    expanded: bool = False
+    #: pi 语义：推理内容默认可见（hideThinkingBlock=false），Ctrl+T/点击折叠
+    expanded: bool = True
 
 class _TranscriptWriter(io.TextIOBase):
     """print()/sys.stdout 的转发器：写入会话区而不是直接落到终端。"""
@@ -365,6 +366,17 @@ class AltScreenSurface(ViewportFieldsMixin):
         self.render()
         return True
 
+    def toggle_all_thinking(self) -> bool:
+        """Ctrl+T：折叠/展开全部推理块（pi 的 app.thinking.toggle）。"""
+        if not self._thinking_blocks:
+            return False
+        target = not all(
+            block.expanded for block in self._thinking_blocks.values())
+        for block in self._thinking_blocks.values():
+            block.expanded = target
+        self.render(force=True)
+        return True
+
     def toggle_latest_thinking(self) -> bool:
         if self._latest_thinking_row is None:
             return False
@@ -503,6 +515,8 @@ class AltScreenSurface(ViewportFieldsMixin):
                 self.viewport.top)
             self._select_match()
             return True
+        if key == "toggle-thinking":
+            return self.toggle_all_thinking()
         if key == "prompt-prev":
             return self._prompt_jump(-1)
         if key == "prompt-next":

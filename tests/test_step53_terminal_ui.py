@@ -646,10 +646,10 @@ def test_renderer_uses_assistant_side_markers():
     r(LLMStreamDelta("答案"))
     r(RunFinished("答案"))
     text = buf.text
-    assert THINKING_COLLAPSED in text
-    assert f"{THINKING_MARK}模型思考中…" in text
+    assert "Thinking..." in text                    # pi 风格实时指示
+    assert f"{THINKING_MARK}Thinking" in text       # 结束后内联展示
+    assert "先想一下" in text                        # 推理正文默认可见
     assert "正文已折叠" not in text
-    assert "先想一下" not in text                   # thinking 默认折叠为一行
     assert f"{ASSISTANT_MARK}答案" in text
     # 不再出现旧式用户侧标签
     assert "[thinking]" not in text and "agent>" not in text

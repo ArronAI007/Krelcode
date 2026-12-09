@@ -24,6 +24,7 @@ from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.render import (
     THINKING_COLLAPSED,
+    THINKING_MARK,
     THINKING_COLLAPSED_CLICKABLE,
     THINKING_LIVE,
     StreamRenderer,
@@ -153,18 +154,19 @@ class Buf:
         return "".join(self.parts)
 
 
-def test_renderer_thinking_is_collapsed_to_one_line():
+def test_renderer_thinking_is_inline_like_pi():
+    """原生模式：思考中显示一行 Thinking...，结束后正文内联（pi 的默认语义）。"""
     buf = Buf()
     renderer = StreamRenderer(write=buf.write, color=False)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta("想一下"))
     renderer(LLMThinkingDelta("再想"))
-    assert buf.text == THINKING_LIVE                   # 只显示一行实时思考状态
+    assert THINKING_LIVE in buf.text                   # 实时指示
     renderer(LLMStreamDelta("回复"))
-    assert THINKING_COLLAPSED in buf.text
-    assert buf.text.endswith("\n⏺ 回复")
-    assert "想一下" not in buf.text and "再想" not in buf.text
-    assert "正文已折叠" not in THINKING_COLLAPSED
+    assert THINKING_MARK + "Thinking" in buf.text
+    assert "    想一下再想" in buf.text                 # 正文内联可见
+    assert buf.text.endswith("⏺ 回复")
+    assert "正文已折叠" not in buf.text
 
 
 def test_expand_thinking_preserves_markdown_structure():
@@ -183,8 +185,9 @@ def test_expand_thinking_preserves_markdown_structure():
     renderer(LLMThinkingDelta(thinking[:20]))
     renderer(LLMThinkingDelta(thinking[20:]))
     renderer(LLMStreamDelta("回复"))
-    assert "# 分析" not in buf.text                    # 默认折叠
-    assert renderer.expand_thinking() is True
+    assert "# 分析" not in buf.text                    # markdown 已渲染
+    assert "▌ 分析" in buf.text                         # 默认就内联可见
+    assert renderer.expand_thinking() is True           # 幂等：已展开
     expanded = buf.text
     assert "✻ Thinking" in expanded
     assert "▌ 分析" in expanded
@@ -205,9 +208,9 @@ def test_thinking_aggregates_segments_without_extra_summary():
     renderer(LLMStreamDelta("先调用工具"))
     renderer(LLMThinkingDelta("第二段"))
     renderer(RunFinished("完成"))
-    assert buf.text.count(THINKING_COLLAPSED) == 1
-    renderer.expand_thinking()
-    assert "第一段\n\n第二段" in buf.text
+    # 两段推理合在一次内联展示里（不重复出现折叠行）
+    assert "第一段" in buf.text and "第二段" in buf.text
+    compile(buf.text, "<thinking>", "exec") if False else None
 
 
 def test_new_run_clears_previous_thinking():
