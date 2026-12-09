@@ -142,12 +142,25 @@ def test_full_help_does_not_require_config_or_agent_root(tmp_path):
         "    main(['--help'])\n"
         "except SystemExit as exc:\n"
         "    assert exc.code == 0\n"
-        "assert 'krelcode.app' not in sys.modules\n",
+        "assert 'krelcode.app' not in sys.modules\n"
+        "assert 'krelcode.agent' not in sys.modules\n",
         cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr
     assert "usage: krelcode" in result.stdout
     assert "krelcode.app" not in result.stderr
+
+
+def test_composition_package_import_is_lazy():
+    result = _run_python(
+        "import sys\n"
+        "import krelcode.bootstrap.composition as composition\n"
+        "assert 'krelcode.bootstrap.composition.daemon' not in sys.modules\n"
+        "assert 'krelcode.bootstrap.composition.runtime' not in sys.modules\n"
+        "assert 'RuntimeGraph' in dir(composition)\n",
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_entrypoint_module_is_importable_without_agent_dependencies():

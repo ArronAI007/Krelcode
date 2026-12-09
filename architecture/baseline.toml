@@ -5,10 +5,17 @@ version = 1
 [dynamic_import]
 # Dynamic loading bypasses static import analysis. Keep it visible and confined
 # to process dispatch, optional adapters and plugin loading.
+# The four package facades below lazy-load only their own reviewed public
+# exports so CLI startup does not import unrelated providers/runtimes.
 allowed_files = [
+  "bootstrap/composition/__init__.py",
   "browser/runtime_control.py",
   "entrypoints/cli.py",
+  "llm/__init__.py",
   "plugins/loader.py",
+  "runtime/__init__.py",
+  "runtime/execution/__init__.py",
+  "session/commands/handlers/__init__.py",
   "storage/posix_lock.py",
   "tools/symbols.py",
 ]

@@ -68,8 +68,8 @@ from krelcode.agent.context.compact_savings import (
     TokenMeter,
     source_savings_from_counts,
 )
+from ...core.defaults import DEFAULT_MAX_TOKENS as DEFAULT_MAX_TOKENS
 SUMMARY_PREFIX = "[上下文摘要] "
-DEFAULT_MAX_TOKENS = 100_000
 DEFAULT_KEEP_RECENT = 10
 DEFAULT_KEEP_RECENT_TOKENS = 0
 DEFAULT_LOW_WATERMARK_RATIO = 0.60

@@ -49,11 +49,11 @@ from .task_state_guard import open_task_runtime
 from ..composition.orchestration_limits import build_class_limits, wire_orchestration
 from ...runtime.orchestration.limiter import OrchestrationLimiter
 from ...subagent.limits import resolve_total  # 编排上限
-from ...runtime.execution import (
+from ...runtime.execution.resources import (
     LocalRuntimeResourceRegistry,
-    LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
+from ...runtime.execution.task_runtime import LocalTaskRuntime
 from ...runtime.execution.external_state import (
     LocalAuthoritativeQueryRegistry,
     WorkspaceAuthoritativeQuery,

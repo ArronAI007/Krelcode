@@ -18,11 +18,11 @@ from ...capabilities import CapabilityRegistry
 from krelcode.contracts.identity import RuntimeSandboxBinding
 from ...contracts.waiting import WaitExecutionPolicy
 from ...contracts.environment_reuse_policy import EnvironmentReusePolicy
-from ...runtime.execution import (
+from ...runtime.execution.resources import (
     LocalRuntimeResourceRegistry,
-    LocalTaskRuntime,
     RuntimeResourceAdapter,
 )
+from ...runtime.execution.task_runtime import LocalTaskRuntime
 from ...runtime.execution.external_state import (
     LocalAuthoritativeQueryRegistry,
     WorkspaceAuthoritativeQuery,

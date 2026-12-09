@@ -9,8 +9,9 @@ from __future__ import annotations
 import argparse
 
 from .. import __version__
-from ..agent.context.compression import DEFAULT_MAX_TOKENS as DEFAULT_CONTEXT_BUDGET
-from ..agent.turn.entry.loop import DEFAULT_MAX_STEPS
+from ..core.defaults import DEFAULT_CONTEXT_MAX_TOKENS, DEFAULT_MAX_STEPS
+
+DEFAULT_CONTEXT_BUDGET = DEFAULT_CONTEXT_MAX_TOKENS
 
 
 def build_parser() -> argparse.ArgumentParser:

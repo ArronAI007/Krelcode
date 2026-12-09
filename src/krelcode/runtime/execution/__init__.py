@@ -1,61 +1,29 @@
 """Canonical runtime execution facade."""
 
-from krelcode.tools.runtime import (
-    LocalToolRuntime,
-    MCPRuntime,
-    RemoteRuntime,
-    SandboxRuntime,
-)
-from krelcode.tools.runtime.router import ExecutionRuntimeRouter
-from .resources import LocalRuntimeResourceRegistry, RuntimeResourceAdapter
-from .task_runtime import LocalRuntimeTaskHandle, LocalTaskRuntime
-from .task_state_store import RuntimeStateStoreCorrupted
-from .task_phase import (
-    TaskPhaseHandler,
-    TaskPhaseHandlerNotFound,
-    TaskPhaseHandlerRegistry,
-    TaskPhaseKey,
-)
-from .progress_commit import (
-    DurableProgressCoalescer,
-    PendingProgress,
-    ProgressSink,
-)
-from .session_commit import (
-    SessionCommitError,
-    SessionCommitService,
-    SessionTaskRuntimePort,
-)
-from .durable_recovery import (
-    DurableTaskLocator,
-    DurableTaskTakeoverCoordinator,
-)
-from .state_tiering import LocalStateTierManager
-from .partitioned_task_store import LocalPartitionedTaskStateStore
-from .task_commit_queue import LocalTaskCommitQueue
-from .fair_scheduler import LocalFairTaskScheduler
-from .task_notifications import LocalTaskNotificationHub
-from .task_reconciler import TaskSchedulingReconciler
-from .wait_gate import (
-    PendingWaitGateAction,
-    PendingWaitGateDecision,
-    evaluate_pending_wait_gate,
-)
-from .task_rebuild import (
-    TaskRebuildAction,
-    TaskSchedulableRebuildResult,
-    TaskSchedulingRebuildPolicy,
-)
-from .schedule_lease_store import LocalScheduleLeaseStore
-from .schedule_store import LocalScheduleStore
-from .schedule_scheduler import LocalScheduleScheduler
-from .workflow_runner import (
-    InMemoryWorkflowNodeExecutionStore,
-    LocalWorkflowNodeExecutionStore,
-    LocalWorkflowRunner,
-    ResultReferenceOutputProjector,
-    TemplateWorkflowSubmissionFactory,
-    WaitStoreWorkflowWaitResolver,
+from importlib import import_module as _import_module
+
+_MODULES = (
+    "krelcode.tools.runtime.router",
+    "krelcode.tools.runtime",
+    ".resources",
+    ".task_runtime",
+    ".task_state_store",
+    ".task_phase",
+    ".progress_commit",
+    ".session_commit",
+    ".durable_recovery",
+    ".state_tiering",
+    ".partitioned_task_store",
+    ".task_commit_queue",
+    ".fair_scheduler",
+    ".task_notifications",
+    ".task_reconciler",
+    ".wait_gate",
+    ".task_rebuild",
+    ".schedule_lease_store",
+    ".schedule_store",
+    ".schedule_scheduler",
+    ".workflow_runner",
 )
 
 __all__ = [
@@ -105,3 +73,21 @@ __all__ = [
     "evaluate_pending_wait_gate",
     "SandboxRuntime",
 ]
+
+
+def __getattr__(name: str) -> object:
+    if name not in __all__:
+        raise AttributeError(name)
+    for relative in _MODULES:
+        module = _import_module(relative, __name__)
+        try:
+            value = getattr(module, name)
+        except AttributeError:
+            continue
+        globals()[name] = value
+        return value
+    raise AttributeError(name)
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

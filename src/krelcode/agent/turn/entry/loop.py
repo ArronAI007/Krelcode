@@ -17,7 +17,6 @@ from krelcode.core.events import EventBus, QueryPhaseChanged, RunStarted, TaskSt
 from krelcode.core.trace_spans import TraceSpanBinder
 from krelcode.core.messages import ImageRef, Message, ToolCall, ToolResultBlock
 from krelcode.llm.base import LLMProvider, PreparedLLMRequest, ToolSpec
-from krelcode.contracts import AcceptanceEvaluatorPort, KnowledgeServicePort
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
 from krelcode.contracts.evidence_lifecycle import (
     AcceptanceEvidenceProjectionPort,
@@ -35,12 +34,11 @@ from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextAssembly
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
-from krelcode.agent.turn.assemble.context_turn import ContextTurnCoordinator
 from krelcode.agent.turn.assemble.contract_gate import validate_agent_contract_inputs
 from krelcode.agent.turn.tool.direct_tool import execute_direct_tool
 from krelcode.agent.turn.assemble.intent import TurnIntent, infer_turn_intent
-from krelcode.agent.turn.model.model_turn import LLMTurnResult, ModelTurnExecutor
 from krelcode.agent.turn.replay.loop_state import AgentLoopStateMachine
+from krelcode.agent.turn.assemble.context_turn import ContextTurnCoordinator
 from krelcode.agent.turn.replay.middleware import LoopMiddlewarePipeline
 from krelcode.agent.turn.replay.middleware_commit import MiddlewareHostMixin
 from krelcode.agent.turn.replay.loop_control import before_tool_execution, bind_loop_state, enter_waiting, record_observation, record_turn_error, record_verification_gaps, resume_waiting
@@ -51,7 +49,6 @@ from krelcode.agent.prompt.prompt_assembler import PromptAssembler
 from krelcode.agent.turn.assemble.reminders import ReminderCatalog, ReminderSelection
 from krelcode.agent.turn.tool.tool_pool import TurnToolPool
 from krelcode.agent.context.tool_microcompact import MicrocompactReport, ToolMicrocompactor
-from krelcode.agent.turn.tool.tool_turn import ToolBatchExecutor
 from krelcode.agent.turn.tool.tool_interactions import request_tool_user_input
 from krelcode.agent.turn.entry.steering_runtime import consume_steering_queue
 from krelcode.agent.turn.assemble.runtime_ports import (
@@ -75,8 +72,9 @@ from krelcode.agent.turn.assemble.loop_context_actions import LoopContextActions
 from krelcode.agent.turn.assemble.loop_hooks import LoopHooksMixin
 from krelcode.agent.turn.model.gateway_route_turn import GatewayRouteTurnMixin
 from krelcode.agent.turn.model.runtime_sinks import RuntimeSinkMixin
-from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.agent.turn.assemble.workflows import TaskWorkflowSelection, select_task_workflow
+from krelcode.agent.turn.model.model_turn import LLMTurnResult, ModelTurnExecutor
+from krelcode.agent.turn.tool.tool_turn import ToolBatchExecutor
 from krelcode.agent.turn.tool.approval_runtime import approval_consumption_store_for
 from krelcode.safety.policy import ApprovalPolicy
 from krelcode.contracts.trace import TraceContext
@@ -84,9 +82,12 @@ from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, Tu
 from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutionResult
 from krelcode.contracts.model_phase import ModelPhaseRecord
 from krelcode.contracts.tool_invocation import ModelToolDispatch
+from krelcode.agent.context.working_context import WorkingContextStore
 from krelcode.tools.registry import ToolRegistry
+from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
+from krelcode.contracts.knowledge_index import KnowledgeServicePort
 
-DEFAULT_MAX_STEPS = 64
+from ....core.defaults import DEFAULT_MAX_STEPS as DEFAULT_MAX_STEPS
 INTERRUPTED_NOTE = "[已被用户中止]"
 
 class _AsyncClosePort(Protocol):
@@ -94,7 +95,6 @@ class _AsyncClosePort(Protocol):
 
 class _DerivedViewRuntimePort(Protocol):
     state_object_catalog: object | None
-
 class AgentLoop(
     # Concrete turn mechanics first: the abstract host mixins below declare
     # the same method names and must not shadow the implementations.
