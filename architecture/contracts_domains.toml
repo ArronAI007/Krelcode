@@ -11,12 +11,11 @@ version = 1
 
 [aggregation]
 # 聚合面：只做再导出，不属于任何域，也不允许长逻辑。
+# 说明：历史上这里有 4 个 `_aggregateN` 大再导出模块；它们让"任何 contracts
+# 子模块导入"都要先整包导入（启动 ~2.2s），已删除。包 `__init__` 只留说明文字，
+# 调用方一律按模块导入（例如 `from krelcode.contracts.budget import TaskBudget`）。
 modules = [
   "__init__",
-  "_aggregate1",
-  "_aggregate2",
-  "_aggregate3",
-  "_aggregate4",
 ]
 
 [prefix_exceptions]

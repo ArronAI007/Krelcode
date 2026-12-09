@@ -22,7 +22,7 @@ from typing import Any, Callable, Mapping, Optional, cast
 
 from krelcode.contracts.runtime_state import RuntimeLease, RuntimeTaskStatus, TaskRecoveryBundle, validate_task_status_transition, RuntimeCheckpointRef, RuntimeTaskState
 from krelcode.contracts.runtime_task import DurabilityProfile, TaskPriority, RuntimeTask, TaskSubmission
-from krelcode.contracts._aggregate3 import TASK_STATUS_TRANSITIONS
+from krelcode.contracts.runtime_state import TASK_STATUS_TRANSITIONS
 from krelcode.contracts.runtime_ports import RuntimeRecoveryProbePort, RuntimeTaskExecutorPort, RuntimeTaskHandle, RuntimeTaskRuntimePort
 from krelcode.contracts.capacity import (
     CapacityDecision,

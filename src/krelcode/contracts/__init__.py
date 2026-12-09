@@ -1,24 +1,13 @@
 """Shared, dependency-light contracts between runtime layers.
 
-The package surface is split into four generated aggregate modules; this
-module is the single stable import surface for every runtime layer.
+导入约定（性能约束）：**按模块导入**，例如
+``from krelcode.contracts.budget import TaskBudget``。
+
+历史：这里曾有 4 个 aggregate 模块把 190+ 契约模块 / 900+ 名字一次性 re-export。
+任何 ``import krelcode.contracts.<x>`` 都会先执行包 ``__init__``，于是每个入口都
+要付整包导入成本（实测 ~2.2s，机器慢时 6s+，是启动慢的主因之一）。契约层禁止
+动态导入（原则 II），所以不能改用 ``__getattr__`` 懒加载 —— 直接取消包级聚合，
+让"用到哪个模块就导入哪个模块"。
 """
 
 from __future__ import annotations
-
-from ._aggregate1 import *
-from ._aggregate2 import *
-from ._aggregate3 import *
-from ._aggregate4 import *
-
-from . import _aggregate1 as _a1
-from . import _aggregate2 as _a2
-from . import _aggregate3 as _a3
-from . import _aggregate4 as _a4
-
-__all__ = [
-    *_a1.__all__,
-    *_a2.__all__,
-    *_a3.__all__,
-    *_a4.__all__,
-]

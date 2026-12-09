@@ -119,7 +119,7 @@ class TerminalPresenter(TranscriptMouseMixin):
         self.tui_mouse = tui_mouse
         self.workspace_root = loop.tool_context.workspace_root
         self.use_color = auto_color()
-        requested_mode = str(ui_mode or "native").lower()
+        requested_mode = str(ui_mode or "fullscreen").lower()
         self.ui_mode = requested_mode
         if self.ui_mode not in {"native", "fullscreen"}:
             raise ValueError(f"未知 UI 模式: {ui_mode}")
