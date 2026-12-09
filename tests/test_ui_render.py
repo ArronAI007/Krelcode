@@ -77,10 +77,11 @@ def test_tool_activity_interrupts_stream():
     lines = buf.text.splitlines()
     assert lines[0] == "⏺ 让我想想"
     assert "⏺ get_time" in lines[1]
-    assert "⎿ ✓ get_time #1" in lines[2]
-    assert "输出已折叠" in lines[2]
-    assert "12:00" not in buf.text
-    assert lines[3] == "⏺ 现在是12点"
+    # pi 风格：结果先内联前几行，再给一行汇总
+    assert any("│ 12:00" in line for line in lines[1:])
+    footer = [line for line in lines if "⎿ ✓ get_time #1" in line][0]
+    assert "内联 1 行" in footer and "/tool-output 1 展开" in footer
+    assert lines[-1] == "⏺ 现在是12点"
 
 
 def test_error_and_denied_and_compressed_lines():
@@ -109,10 +110,12 @@ def test_long_tool_content_truncated():
     r, buf = make_renderer()
     tc = ToolCall("c1", "grep", {})
     r(ToolCallCompleted(tc, "y" * 20_000, False))
-    assert "yyyy" not in buf.text
+    # 内联只展示前几行（pi 风格），完整内容仍需展开
+    assert all(len(line) < 400 for line in buf.text.splitlines())
+    assert "另有" in buf.text and "/tool-output 1 展开" in buf.text
     assert r.expand_tool_output("1")
     assert "工具输出已截断" in buf.text
-    assert len(buf.text) < 13_500
+    assert len(buf.text) < 15_000
 
 
 def test_multiline_tool_result_preserves_code_layout():
@@ -124,8 +127,8 @@ def test_multiline_tool_result_preserves_code_layout():
         "     3→        return 'ok'"
     )
     r(ToolCallCompleted(tc, content, False))
-    assert "输出已折叠" in buf.text
-    assert "def run" not in buf.text
+    assert "内联 3 行" in buf.text
+    assert "  │      1→def run():" in buf.text
     assert r.expand_tool_output("#1")
     assert "  │      1→def run():" in buf.text
     assert "  │      2→    if ready:" in buf.text
@@ -179,11 +182,11 @@ def test_tool_outputs_are_numbered_collapsed_and_individually_expandable():
     r(ToolCallStarted(second))
     r(ToolCallCompleted(second, "a.py:1: x", False))
     assert "#1" in buf.text and "#2" in buf.text
-    assert buf.text.count("1 行") == 2
-    assert "a.py content" not in buf.text and "a.py:1: x" not in buf.text
+    assert buf.text.count("· 1 行 /") == 2
+    # pi 风格：前几行内联可见，完整内容仍需 /tool-output last
+    assert "│ a.py content" in buf.text and "│ a.py:1: x" in buf.text
     assert r.expand_tool_output("last")
     assert "a.py:1: x" in buf.text
-    assert "a.py content" not in buf.text
 
 
 def test_tool_call_ids_can_repeat_across_runs():
@@ -195,7 +198,7 @@ def test_tool_call_ids_can_repeat_across_runs():
         r(ToolCallCompleted(tc, value, False))
     assert len(r.tool_outputs) == 2
     assert "#1" in buf.text and "#2" in buf.text
-    assert buf.text.count("1 行") == 2
+    assert buf.text.count("· 1 行 /") == 2
 
 
 def test_live_tool_line_updates_in_place_and_registers_click_target():
@@ -216,7 +219,7 @@ def test_live_tool_line_updates_in_place_and_registers_click_target():
     text = buf.text
     assert "命令运行中" in text
     assert "PASSED test_b" in text
-    assert "输出已折叠（点击或 /tool-output 1 展开）" in text
+    assert "内联 2 行 · 完整内容 点击或 /tool-output 1 展开" in text
     assert clicked == [1]
 
 

@@ -664,10 +664,10 @@ def test_tool_lines_use_tree_markers():
     r(ToolCallStarted(tc))
     r(ToolCallCompleted(tc, "exit_code: 0\n/tmp", False))
     text = buf.text
-    assert f"  {ASSISTANT_MARK}run_command · pwd" in text
+    assert "  $ pwd" in text                       # pi 风格：shell 头
     assert f"  {RESULT_MARK}✓ run_command #1" in text
-    assert "输出已折叠" in text
-    assert "exit_code: 0" not in text
+    assert "内联 2 行" in text
+    assert "│ exit_code: 0" in text                # 前几行内联可见
     assert r.expand_tool_output("1")
     assert "│ exit_code: 0\n" in buf.text and "│ /tmp" in buf.text
 

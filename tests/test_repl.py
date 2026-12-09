@@ -146,7 +146,7 @@ def test_tool_output_command_lists_and_expands_numbered_result(tmp_path, capsys)
 
     asyncio.run(run_repl(loop, input_fn=input_fn))
     out = capsys.readouterr().out
-    assert "输出已折叠（/tool-output 1 展开）" in out
+    assert "内联 1 行 · 完整内容 /tool-output 1 展开" in out
     assert "工具输出列表（默认折叠）" in out
     assert "#1 echo" in out
     assert "Tool output #1" in out

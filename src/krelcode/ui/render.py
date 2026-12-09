@@ -51,8 +51,13 @@ TOOL_ARGUMENT_PREVIEW_LINES = 8
 TOOL_ARGUMENT_PREVIEW_CHARS = 1200
 TOOL_OUTPUT_EXPANDED_LINES = 120
 TOOL_OUTPUT_EXPANDED_CHARS = 12_000
+#: 工具结果默认内联展示的行数（pi 风格：先给几行，完整看 /tool-output）
+TOOL_INLINE_LINES = 8
 TOOL_OUTPUT_DISPLAY_WIDTH = 120
 TOOL_PANEL_WIDTH = 78
+#: 工具块宽度跟随终端（pi 的结果块是整宽的）；夹在 [40, 120] 防极端宽度
+TOOL_PANEL_MIN_WIDTH = 40
+TOOL_PANEL_MAX_WIDTH = 120
 TOOL_OUTPUT_INDENT = "    "
 REWRITE_LINE = "\r\x1b[2K"
 
@@ -486,14 +491,49 @@ class StreamRenderer:
         record.content = self._redact(event.content)
         record.is_error = event.is_error
         record.finished_at = time.monotonic()
-        line = self._tool_result_line(record)
+        header = self._tool_header_line(record)
         if self._live_tool_key == self._tool_key(event.tool_call):
-            self._write(REWRITE_LINE + line + "\n")
+            self._write(REWRITE_LINE + header + "\n")
             self._live_tool_key = None
         else:
-            self._write(line + "\n")
+            self._write(header + "\n")
+        # pi 风格：结果先在阴影块里内联展示前几行，完整内容用 /tool-output
+        inline = self._tool_inline_block(record)
+        self._write(self._tool_result_line(record, inline=inline) + "\n")
         if self._on_tool_line is not None:
             self._on_tool_line(record.index)
+
+    def _tool_header_line(self, record: ToolOutputRecord) -> str:
+        """工具调用头：shell 类用 pi 的 ``$ command``，其余保留 ⏺ 标记。"""
+        arguments = record.tool_call.arguments
+        command = arguments.get("command")
+        if record.tool_call.name in {"run_command", "bash", "shell", "exec"} and (
+                isinstance(command, str) and command.strip()):
+            text = f"  $ {' '.join(command.split())}"
+            timeout = arguments.get("timeout")
+            if isinstance(timeout, (int, float)) and timeout > 0:
+                text = f"{text} ({int(timeout)}s)"
+            return f"{BOLD}{text}{RESET}" if self._color else text
+        summary = self._tool_summary(record)
+        goal = (
+            f"{record.tool_call.name} #{record.index} · {summary}"
+            if summary else f"{record.tool_call.name} #{record.index}"
+        )
+        return f"  {self._mark(ASSISTANT_MARK)}{goal}"
+
+    def _tool_inline_block(self, record: ToolOutputRecord) -> int:
+        """把前几行输出画进阴影块（pi 的工具结果块）；返回展示的行数。"""
+        if not record.content.strip():
+            return 0
+        lines = _wrap_tool_content(record.content)
+        shown = lines[:TOOL_INLINE_LINES]
+        for line in shown:
+            self._panel_line(f"  │ {line}")
+        hidden = len(lines) - len(shown)
+        if hidden > 0:
+            self._panel_line(
+                f"  │ … 另有 {hidden} 行（/tool-output {record.index} 展开）")
+        return len(shown)
 
     def _redact(self, text: str) -> str:
         return self._redactor.redact(text) if self._redactor is not None else text
@@ -536,10 +576,18 @@ class StreamRenderer:
         color = RED if record.is_error else (CYAN if record.is_error is None else GREEN)
         return f"{color}{symbol}{RESET}"
 
+    def _panel_width(self) -> int:
+        """工具块宽度：跟随终端，夹在 [40, 120]。"""
+        try:
+            columns = os.get_terminal_size().columns
+        except OSError:
+            return TOOL_PANEL_WIDTH
+        return max(TOOL_PANEL_MIN_WIDTH, min(TOOL_PANEL_MAX_WIDTH, columns - 4))
+
     def _panel_line(self, text: str) -> None:
         if self._color:
             self._write(f"{TOOL_PANEL_BG}{TOOL_PANEL_FG}{text}")
-            padding = max(0, TOOL_PANEL_WIDTH - _visible_width(text))
+            padding = max(0, self._panel_width() - _visible_width(text))
             if padding:
                 if RESET in text:
                     self._write(f"{RESET}{TOOL_PANEL_BG}{TOOL_PANEL_FG}")
@@ -590,7 +638,7 @@ class StreamRenderer:
             f"  {self._mark(RESULT_MARK)}{status} {record.tool_call.name} "
             f"#{record.index} · 工具输出\n")
         header_prefix = f"  ┌─ Tool output #{record.index} · {record.tool_call.name} "
-        header = header_prefix + "─" * max(3, TOOL_PANEL_WIDTH - len(header_prefix))
+        header = header_prefix + "─" * max(3, self._panel_width() - len(header_prefix))
         self._panel_line(header)
         if record.tool_call.arguments:
             self._panel_line("  │ Arguments")
@@ -602,7 +650,7 @@ class StreamRenderer:
             )
             for line in _wrap_tool_content(arguments):
                 self._panel_line(f"  │ {line}")
-            self._panel_line("  ├" + "─" * (TOOL_PANEL_WIDTH - 3))
+            self._panel_line("  ├" + "─" * (self._panel_width() - 3))
         if not record.content.strip():
             content = "（无输出）"
         else:
@@ -616,7 +664,7 @@ class StreamRenderer:
             content = colorize_diff(content, self._color)
         for line in _wrap_tool_content(content):
             self._panel_line(f"  │ {line}")
-        self._panel_line("  └" + "─" * (TOOL_PANEL_WIDTH - 3))
+        self._panel_line("  └" + "─" * (self._panel_width() - 3))
         return True
 
     def clear_tool_outputs(self) -> None:
@@ -653,7 +701,9 @@ class StreamRenderer:
             + " · ".join(details)
         )
 
-    def _tool_result_line(self, record: ToolOutputRecord) -> str:
+    def _tool_result_line(
+        self, record: ToolOutputRecord, *, inline: int = 0,
+    ) -> str:
         status = self._tool_status(record)
         line_count = len(record.content.splitlines()) if record.content else 0
         char_count = len(record.content)
@@ -672,11 +722,16 @@ class StreamRenderer:
             if self._tool_lines_clickable
             else f"/tool-output {record.index} 展开"
         )
+        if inline:
+            tail = f"内联 {inline} 行 · 完整内容 {action}"
+        elif record.content.strip():
+            tail = f"输出已折叠（{action}）"
+        else:
+            tail = "无输出"
         return (
             f"  {self._mark(RESULT_MARK)}{status} "
             f"{goal}"
-            f" · {elapsed:.1f}s · {detail} · "
-            f"输出已折叠（{action}）"
+            f" · {elapsed:.1f}s · {detail} · {tail}"
         )
 
     def _start_live_tool_line(self, record: ToolOutputRecord) -> None:

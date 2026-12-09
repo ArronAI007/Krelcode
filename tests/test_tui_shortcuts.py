@@ -103,7 +103,7 @@ def test_repl_shell_shortcut_runs_without_llm_and_can_exit_cleanly(tmp_path, cap
     event = next(item for item in completed if isinstance(item, ToolCallCompleted))
     assert "shell-shortcut" in event.content
     assert [message.role for message in loop.history] == ["system"]
-    assert "输出已折叠" in capsys.readouterr().out
+    assert "完整内容 /tool-output 1 展开" in capsys.readouterr().out
 
 
 def test_repl_memory_shortcut_persists_and_shows_panel(tmp_path, capsys):
