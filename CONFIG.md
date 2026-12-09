@@ -419,6 +419,7 @@ mouse = false                       # native 模式：原生复制/滚轮全交�
                                     # fullscreen 模式：接管鼠标（拖动=选中并自动复制，
                                     # Shift+拖动交还终端）；true 额外启用面板/工具行点击
 mode = "fullscreen"                  # fullscreen（应用管理视口与剪贴板）/ native
+show_thinking = false                # 推理块默认展开（pi 的 hideThinkingBlock=false）
 fullscreen_scrollbar = "auto"        # auto（内容超出才显示）| always | hidden
 fullscreen_exit_output = "transcript"  # transcript（退出后回填会话）| resume-hint（只留一行 --resume 提示）
 
@@ -634,7 +635,7 @@ krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web U
 # 命令输出（/status、/context、/tools …）只做临时显示：
 #   fullscreen → 可滚动的 overlay，Esc 关闭；不写进会话记录
 #   native     → 输入区上方面板，最多 12 行；下一次提交输入时清除
-# 推理块（对齐 pi）：默认内联可见；Ctrl+T 折叠/展开；点击标题也可以
+# 推理块（对齐 pi）：默认折叠（hideThinkingBlock=true）；Ctrl+T / 点击 / /thinking 展开
 # 全屏页快捷键（对齐 pi 的 tui.altScreen.*）
 krelcode --tui-mouse                       # 额外启用面板/工具行点击
 krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制仍然可用）

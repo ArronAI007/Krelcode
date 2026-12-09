@@ -107,8 +107,8 @@ class ConversationHost:
         history_path: Optional[Path] = None,
         persist_history: Optional[bool] = None,
         tui_mouse: bool = False,
-        ui_mode: str = "fullscreen", ui_scrollbar: str = "auto", ui_exit_output: str = "transcript",
-    ) -> None:
+        ui_mode: str = "fullscreen", ui_scrollbar: str = "auto",
+        ui_exit_output: str = "transcript", show_thinking: bool = False) -> None:
         if (input_broker is not None
                 and loop.services.core.user_input_port is None):
             loop.user_input_port = input_broker
@@ -178,7 +178,7 @@ class ConversationHost:
             tui_mouse=tui_mouse,
             ui_mode=ui_mode,
             ui_scrollbar=ui_scrollbar, ui_exit_output=ui_exit_output,
-        )
+            show_thinking=show_thinking)
         self.presenter.model_switch = model_switch
         channel = build_repl_channel_bootstrap(            self.runtime,
             self.loop,

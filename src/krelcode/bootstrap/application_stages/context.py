@@ -186,6 +186,8 @@ async def build_application_context(
         raise BuildStageError(
             f"未知 [ui].fullscreen_scrollbar: {args.ui_scrollbar!r}；"
             "可用: auto, always, hidden")
+    if getattr(args, "show_thinking", None) is None:
+        args.show_thinking = settings.ui.show_thinking
     if getattr(args, "ui_exit_output", None) is None:
         args.ui_exit_output = settings.ui.fullscreen_exit_output or "transcript"
     if args.ui_exit_output not in {"transcript", "resume-hint"}:

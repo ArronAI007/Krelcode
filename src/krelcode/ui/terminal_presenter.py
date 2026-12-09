@@ -108,6 +108,7 @@ class TerminalPresenter(TranscriptMouseMixin):
         ui_mode: str = "fullscreen",
         ui_scrollbar: str = "auto",
         ui_exit_output: str = "transcript",
+        show_thinking: bool = False,
     ) -> None:
         self.loop = loop
         self.tool_names = tool_names
@@ -132,6 +133,7 @@ class TerminalPresenter(TranscriptMouseMixin):
                 color=self.use_color,
                 scrollbar=ui_scrollbar,
                 exit_output=ui_exit_output,
+                show_thinking=show_thinking,
             )
             if self.ui_mode == "fullscreen" else None
         )
@@ -155,6 +157,7 @@ class TerminalPresenter(TranscriptMouseMixin):
                 else self._prompt_write
             ),
             redactor=redactor,
+            show_thinking=show_thinking,
             on_tool_line=(
                 self.alt_screen.mark_tool
                 if self.alt_screen is not None

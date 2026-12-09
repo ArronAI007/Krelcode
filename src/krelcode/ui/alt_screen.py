@@ -63,8 +63,8 @@ _REWRITE_RE = re.compile(r"\r\x1b\[2K")
 class ThinkingBlock:
     row: int
     content: str
-    #: pi 语义：推理内容默认可见（hideThinkingBlock=false），Ctrl+T/点击折叠
-    expanded: bool = True
+    #: 默认折叠（pi 的 hideThinkingBlock=true）；Ctrl+T / 点击 / /thinking 展开
+    expanded: bool = False
 
 class _TranscriptWriter(io.TextIOBase):
     """print()/sys.stdout 的转发器：写入会话区而不是直接落到终端。"""
@@ -92,6 +92,7 @@ class AltScreenSurface(ViewportFieldsMixin):
         color: Optional[bool] = None,
         scrollbar: str = "auto",
         exit_output: str = "transcript",
+        show_thinking: bool = False,
     ) -> None:
         self._terminal_stream = sys.stdout
         self._terminal_write = write or self._write_terminal
@@ -130,6 +131,8 @@ class AltScreenSurface(ViewportFieldsMixin):
             exit_output if exit_output in {"transcript", "resume-hint"}
             else "transcript")
         self.exit_hint = ""
+        #: 推理块默认是否展开（[ui].show_thinking）
+        self.show_thinking = bool(show_thinking)
         # 转写区搜索（Ctrl+F）与提示消息跳转（Ctrl+Shift+↑/↓）
         self.search = SearchState()
         self._prompt_rows: list[int] = []
@@ -325,6 +328,7 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._thinking_blocks[row] = ThinkingBlock(
             row=row,
             content=self._thinking_turn_text.strip("\n"),
+            expanded=self.show_thinking,
         )
         self._latest_thinking_row = row
         self._thinking_segment_active = False

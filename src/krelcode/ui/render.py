@@ -19,6 +19,22 @@ from typing import Callable, Dict, Mapping, Optional
 from ..core.redact import SecretRedactor
 from ..core.messages import ToolCall
 from .terminal_markdown import MarkdownStream, render_markdown
+from .tool_lines import (
+    RESET,
+    TOOL_PANEL_BG,
+    TOOL_PANEL_FG,
+    TOOL_PANEL_WIDTH,
+    ToolLineMixin,
+    visible_width as _visible_width,
+)
+
+__all__ = [
+    "RESET",
+    "TOOL_PANEL_BG",
+    "TOOL_PANEL_FG",
+    "TOOL_PANEL_WIDTH",
+    "StreamRenderer",
+]
 from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunFinished, RunStarted, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import ContextAssembled, ContextCompressed, ContextMicrocompacted
@@ -35,8 +51,7 @@ HERMES_BRONZE_256 = "\x1b[38;5;173m"
 DIM = "\x1b[2m"
 BOLD = "\x1b[1m"
 RESET = "\x1b[0m"
-TOOL_PANEL_BG = "\x1b[48;5;236m"
-TOOL_PANEL_FG = "\x1b[38;5;252m"
+
 
 # Claude Code / Hermes 风格的行首标记：⏺ 助手动作、⎿ 工具结果、✻ 思考
 ASSISTANT_MARK = "⏺ "
@@ -55,10 +70,8 @@ TOOL_OUTPUT_EXPANDED_CHARS = 12_000
 #: 工具结果默认内联展示的行数（pi 风格：先给几行，完整看 /tool-output）
 TOOL_INLINE_LINES = 8
 TOOL_OUTPUT_DISPLAY_WIDTH = 120
-TOOL_PANEL_WIDTH = 78
-#: 工具块宽度跟随终端（pi 的结果块是整宽的）；夹在 [40, 120] 防极端宽度
-TOOL_PANEL_MIN_WIDTH = 40
-TOOL_PANEL_MAX_WIDTH = 120
+
+
 TOOL_OUTPUT_INDENT = "    "
 REWRITE_LINE = "\r\x1b[2K"
 
@@ -164,12 +177,6 @@ def _truncate_text(text: str, limit: int) -> str:
     return printable[:max(0, limit - 1)] + "…"
 
 
-def _visible_width(text: str) -> int:
-    """终端可见宽度；忽略 ANSI，CJK 宽字符按 2 列计算。"""
-    plain = re.sub(r"\x1b\[[0-9;]*m", "", text)
-    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in plain)
-
-
 def _format_tool_arguments(arguments: Mapping[str, object]) -> str:
     """短参数用近似 Python 调用语法；长参数和多行文本展开并缩进。"""
     if not arguments:
@@ -208,7 +215,7 @@ def _format_tool_arguments(arguments: Mapping[str, object]) -> str:
     return "\n".join(lines)
 
 
-class StreamRenderer:
+class StreamRenderer(ToolLineMixin):
     """把事件流渲染到终端：LLM 文本增量流式打印，工具活动打状态行。"""
 
     def __init__(
@@ -220,6 +227,7 @@ class StreamRenderer:
         on_thinking_line: Optional[Callable[[], None]] = None,
         on_thinking_delta: Optional[Callable[[str], None]] = None,
         tool_lines_clickable: bool = False,
+        show_thinking: bool = False,
     ) -> None:
         self._raw_write = write or _default_write
         self._redactor = redactor
@@ -234,6 +242,8 @@ class StreamRenderer:
         self._on_thinking_delta = on_thinking_delta
         self._thinking_expander: Optional[Callable[[], bool]] = None
         self._tool_lines_clickable = tool_lines_clickable
+        #: 推理正文默认折叠（pi 的 hideThinkingBlock=true）；Ctrl+T / /thinking 展开
+        self.show_thinking = bool(show_thinking)
         self._markdown = MarkdownStream(enabled=self._color)
         # 仅 UI 层保留最近一轮完整 thinking；绝不写入 AgentLoop.history。
         self.thinking_text = ""
@@ -453,7 +463,16 @@ class StreamRenderer:
             self._thinking_summary_shown = True
             self._on_thinking_line()
             return
-        # 原生模式：直接内联展示推理正文（pi 的 hideThinkingBlock=false 语义）
+        if not self.show_thinking:
+            # 默认折叠：只留一行摘要（Ctrl+T / /thinking 展开）
+            header = f"{THINKING_MARK}Thinking · /thinking 展开"
+            if self._color:
+                header = f"{DIM}{header}{RESET}"
+            self._write(
+                (REWRITE_LINE if live else "") + header + "\n")
+            self._thinking_summary_shown = True
+            return
+        # 展开态：直接内联展示推理正文
         continued = bool(
             self._thinking_expanded_text
             and content.startswith(self._thinking_expanded_text))
@@ -601,26 +620,6 @@ class StreamRenderer:
             return symbol
         color = RED if record.is_error else (CYAN if record.is_error is None else GREEN)
         return f"{color}{symbol}{RESET}"
-
-    def _panel_width(self) -> int:
-        """工具块宽度：跟随终端，夹在 [40, 120]。"""
-        try:
-            columns = os.get_terminal_size().columns
-        except OSError:
-            return TOOL_PANEL_WIDTH
-        return max(TOOL_PANEL_MIN_WIDTH, min(TOOL_PANEL_MAX_WIDTH, columns - 4))
-
-    def _panel_line(self, text: str) -> None:
-        if self._color:
-            self._write(f"{TOOL_PANEL_BG}{TOOL_PANEL_FG}{text}")
-            padding = max(0, self._panel_width() - _visible_width(text))
-            if padding:
-                if RESET in text:
-                    self._write(f"{RESET}{TOOL_PANEL_BG}{TOOL_PANEL_FG}")
-                self._write(" " * padding)
-            self._write(RESET + "\n")
-        else:
-            self._write(text + "\n")
 
     def _find_tool_output(self, selector: str) -> Optional[ToolOutputRecord]:
         if not self.tool_outputs:
