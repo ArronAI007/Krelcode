@@ -5,7 +5,7 @@
 
 > **基线入口**：[`docs/harness-baseline.md`](docs/harness-baseline.md)。
 > 本文是完整设计蓝图；**P0 基线**由 §1–§5、§21–§22 与
-> [`specs/001-harness-baseline/`](specs/001-harness-baseline/spec.md) 共同定义，
+> 本地 `specs/001-harness-baseline/`（Design 产物，不入库）共同定义，
 > 其余章节是 P1/P2 演进记录。
 >
 > **导航**：§1 总体 · §2 主循环 · §3 工具 · §4 上下文 · §5 安全 · §6 技术栈对照 ·

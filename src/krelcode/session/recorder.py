@@ -107,7 +107,7 @@ class SessionRecorder:
         self._write(record)
         if isinstance(event, (RunFinished, RunCancelled, RunFailed)):
             # 兼容写：`history` 快照留给旧版本/旧工具读；新载入以 entry 投影为准
-            # （specs/007：entry > 快照，见 contracts/entry-stream.md C-3.1/C-3.2）。
+            # （007 契约：entry 事实流 > 快照，本地设计产物不入库）。
             self.flush_history(turn_id=event.turn_id)
         elif isinstance(event, ContextCompressed):
             self.entries.record_compaction(event, self._get_history())

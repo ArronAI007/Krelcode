@@ -163,7 +163,7 @@ class ReconcileSection:
 class RuntimeSnapshot:
     """某一时刻运行时状态的只读投影。
 
-    不变量（见 ``specs/004-.../data-model.md`` §1）：
+    不变量（本地设计产物 ``specs/004-runtime-visibility-input-queues/``，不入库）：
 
     1. ``source != live`` 时内存段为 ``None``（**不是** 0）；
     2. 时长字段统一毫秒、以 ``_ms`` 结尾；计数为整数；

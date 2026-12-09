@@ -6,8 +6,8 @@
 1. 新实现（任何语言）按它落地，避免从零试错；
 2. 已有实现（Krelcode）按它审计，防止演进中悄悄破线。
 
-完整的需求、决策与排期在 [`specs/001-harness-baseline/`](../specs/001-harness-baseline/spec.md)；
-Krelcode 的现状映射与差距在 [`plan.md`](../specs/001-harness-baseline/plan.md) 的"实现映射与差距"。
+完整的需求、决策与排期在本地 `specs/001-harness-baseline/`（Design 产物，不入库）；
+Krelcode 的现状映射与差距在该目录 `plan.md` 的"实现映射与差距"（本地）。
 
 ## 1. 最小闭环
 
@@ -90,7 +90,7 @@ python -m pytest -q tests/test_architecture.py tests/test_contracts_purity.py \
   tests/test_turn_phases.py tests/test_compatibility_facades.py
 ```
 
-12 步完整验证见 [`quickstart.md`](../specs/001-harness-baseline/quickstart.md)。
+12 步完整验证见该目录 `quickstart.md`（本地）。
 
 ## 7. 演进方式
 
@@ -115,12 +115,15 @@ python -m pytest -q tests/test_architecture.py tests/test_contracts_purity.py \
 
 ## 9. 文档地图
 
-| 文档 | 作用 |
+`specs/` 是 Spec Kit 的本地设计产物，**不入库**（见 `.gitignore`）。下表是
+`specs/001-harness-baseline/` 里的文件与作用，仅在本机可读：
+
+| 本地文件 | 作用 |
 |---|---|
-| [`spec.md`](../specs/001-harness-baseline/spec.md) | 需求、用户故事、成功标准 |
-| [`plan.md`](../specs/001-harness-baseline/plan.md) | 参考架构、Krelcode 映射与差距、分期 |
-| [`contracts/`](../specs/001-harness-baseline/contracts/turn-loop.md) | 四阶段、端口、事件、工具与审批契约 |
-| [`data-model.md`](../specs/001-harness-baseline/data-model.md) | 实体、不变量、校验规则 |
-| [`traceability.md`](../specs/001-harness-baseline/traceability.md) | FR → 模块 → 测试 → 状态 |
-| [`quickstart.md`](../specs/001-harness-baseline/quickstart.md) | 12 步验证与命令 |
-| [`tasks.md`](../specs/001-harness-baseline/tasks.md) | 落地任务与排期 |
+| `spec.md` | 需求、用户故事、成功标准 |
+| `plan.md` | 参考架构、Krelcode 映射与差距、分期 |
+| `contracts/` | 四阶段、端口、事件、工具与审批契约 |
+| `data-model.md` | 实体、不变量、校验规则 |
+| `traceability.md` | FR → 模块 → 测试 → 状态 |
+| `quickstart.md` | 12 步验证与命令 |
+| `tasks.md` | 落地任务与排期 |

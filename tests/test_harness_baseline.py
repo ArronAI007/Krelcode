@@ -179,6 +179,10 @@ def test_baseline_manifest_schema() -> None:
     assert len(assertions) == len(set(assertions)), "断言名重复"
 
 
+@pytest.mark.skipif(
+    not SPEC.exists(),
+    reason="specs/ 不入库：干净 clone 里没有本地设计产物，跳过 spec↔清单比对",
+)
 def test_manifest_matches_spec_requirements() -> None:
     """清单需求集合必须与 spec.md 完全一致，双向都不许漏。"""
     manifest_ids = {entry["id"] for entry in _requirements()}
@@ -215,6 +219,9 @@ def test_module_and_test_paths_exist() -> None:
     for entry in _requirements():
         requirement_id = entry["id"]
         for module in entry["modules"]:
+            if module.startswith("specs/"):
+                # 本地设计产物（specs/ 不入库）：干净 clone 里不校验
+                continue
             resolved = _assert_repo_relative(module)
             assert resolved.exists(), f"{requirement_id} 模块路径不存在: {module}"
 
@@ -1255,12 +1262,16 @@ def test_every_p0_requirement_has_assertion() -> None:
 
 def test_baseline_docs_reference_live_modules() -> None:
     """基线文档里反引号标注的仓库路径必须真实存在。"""
-    prefixes = ("src/", "tests/", "docs/", "architecture/", "scripts/", "specs/")
-    documents = [
-        ROOT / "docs" / "harness-baseline.md",
-        ROOT / "specs" / "001-harness-baseline" / "plan.md",
-        ROOT / "specs" / "001-harness-baseline" / "quickstart.md",
-    ]
+    # specs/ 不入库，文档里对它的提及是本地说明而非仓库路径，故不在校验范围
+    prefixes = ("src/", "tests/", "docs/", "architecture/", "scripts/")
+    # ``specs/`` 永远不入库：本地存在时才检查，干净 clone 只查 docs/。
+    documents = [ROOT / "docs" / "harness-baseline.md"]
+    documents.extend(
+        path for path in (
+            ROOT / "specs" / "001-harness-baseline" / "plan.md",
+            ROOT / "specs" / "001-harness-baseline" / "quickstart.md",
+        ) if path.exists()
+    )
     dead: list[str] = []
     for document in documents:
         for token in re.findall(r"`([^`\n]+)`", document.read_text(encoding="utf-8")):

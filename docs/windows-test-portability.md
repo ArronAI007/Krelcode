@@ -13,7 +13,7 @@ Krelcode 的历史 CI 曾在 `windows-latest` 上跑测试，但仓库的大量�
 
 - `safety/appcontainer_win.py`、`appcontainer_launcher.py`、`appcontainer_sandbox.py`
   保留为历史实现，不再验证、不再宣传；CLI 不再提供 `appcontainer` 选项。
-- 旧证据见 `specs/002-phase3-hardening/evidence/appcontainer-windows.md`，仅作记录。
+- 旧证据在本地 `specs/002-phase3-hardening/evidence/appcontainer-windows.md`（不入库），仅作记录。
 
 ## 对贡献者的要求
 

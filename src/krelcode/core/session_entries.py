@@ -3,7 +3,7 @@
 为什么在 ``core``：``agent``（组装请求历史）与 ``session``（写入/载入/回退）都要用同一套
 投影规则，而两者不能互相 import。``core`` 是唯一都能看见的层，且这里不需要 IO。
 
-两条不变量（见 ``specs/007-session-entry-projection/data-model.md``）：
+两条不变量（本地设计产物 ``specs/007-session-entry-projection/``，不入库）：
 
 1. entry 是 append-only 的事实流；压缩、修复、回退都是"再追加一条"。
 2. 历史是投影：``raw`` = 全部 message 原文；``model`` = 当前分支祖先链上应用

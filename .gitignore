@@ -31,8 +31,6 @@ npm-debug.log*
 .specify/memory/*
 !.specify/memory/constitution.md
 
-# Spec Kit 设计产物（specs/*）：本地工作材料，不入库。
-# 已入库的历史基线（specs/001、specs/002）保持可读，但不接受新的 specs 提交。
+# Spec Kit 设计产物（specs/*）：本地工作材料，**永远不入库**。
+# 不要在下面加 !specs/... 例外；需要查阅请在本机读取。
 specs/
-!specs/001-harness-baseline/
-!specs/002-phase3-hardening/

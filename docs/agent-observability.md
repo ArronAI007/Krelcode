@@ -190,7 +190,7 @@ ENTRY
 ### 事件到渲染的最小字段表
 
 任一前端（TUI / Web / SDK / 审计）只订阅事件即可重建一次任务。最小字段集与
-[`specs/001-harness-baseline/contracts/events.md`](../specs/001-harness-baseline/contracts/events.md) 对齐：
+本地 `specs/001-harness-baseline/contracts/events.md`（不入库）对齐：
 
 | 要渲染的东西 | 依赖事件 | 字段 |
 |---|---|---|

@@ -3,7 +3,7 @@
 为什么单独成模块：``session_files.py`` 的职责是"取最后一份 history 快照"，
 而 entry 读取要求**流式 + 幂等追加**（SC-005：10 万条不能先全量再投影）。
 
-契约见 ``specs/007-session-entry-projection/contracts/entry-stream.md``。
+契约见本地设计产物 ``specs/007-session-entry-projection/``（不入库）。
 """
 
 from __future__ import annotations
