@@ -10,7 +10,8 @@ Krelcode 强调可操作、可观测和可控：所有重要行为都能检查�
 - 基线规格与追溯：55 条需求、契约、数据模型、FR → 模块 → 测试。Spec Kit 产物
   （`specs/`）是本地设计材料，**不入库**；需要时在本机 `specs/001-harness-baseline/` 查阅。
 - [完整架构蓝图](ARCHITECTURE.md) 与 [维护手册](docs/architecture-maintenance.md)。
-- 贡献规则：[AGENTS.md](AGENTS.md) 与 [项目宪法](.specify/memory/constitution.md)。
+- 贡献规则：[AGENTS.md](AGENTS.md)；项目宪法在本地 `.specify/memory/constitution.md`
+  （Spec Kit 脚手架，不入库）。
 
 ## 重大更新
 

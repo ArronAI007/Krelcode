@@ -4,6 +4,8 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parent.parent
 
 
@@ -23,8 +25,15 @@ def test_runtime_stays_dependency_free_and_dev_extra_is_explicit():
     assert mypy["files"] == ["src/krelcode"]
 
 
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+
+
+@pytest.mark.skipif(
+    not CI_WORKFLOW.exists(),
+    reason=".github/ 不入库：干净 clone 里没有 workflow 文件，跳过 CI 契约检查",
+)
 def test_primary_ci_covers_required_platforms_and_guarantees():
-    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    workflow = CI_WORKFLOW.read_text()
 
     for value in (
         "ubuntu-latest",

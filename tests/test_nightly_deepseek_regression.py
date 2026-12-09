@@ -7,6 +7,8 @@ import tomllib
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from krelcode.agent.prompts import resolve_prompt_profile
 from krelcode.benchmarks import (
     BEHAVIOR_BENCHMARK_SCHEMA_VERSION,
@@ -169,9 +171,11 @@ def test_deepseek_nightly_config_and_workflow_pin_safe_execution():
     assert provider["generation"]["temperature"] == 0.0
     assert "api_key" not in provider
 
-    workflow = (
-        ROOT / ".github" / "workflows" / "nightly-deepseek-live.yml"
-    ).read_text(encoding="utf-8")
+    workflow_path = (
+        ROOT / ".github" / "workflows" / "nightly-deepseek-live.yml")
+    if not workflow_path.exists():
+        pytest.skip(".github/ 不入库：干净 clone 里没有 nightly workflow")
+    workflow = workflow_path.read_text(encoding="utf-8")
     assert "schedule:" in workflow
     assert "secrets.DEEPSEEK_API_KEY" in workflow
     assert "benchmarks/baselines/deepseek-flash.json" in workflow

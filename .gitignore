@@ -22,15 +22,14 @@ npm-debug.log*
 # mypy
 .mypy_cache/
 
-# 本机 speckit / agent 脚手架（工具产物，不入库）
+# 本机 speckit / agent 脚手架与项目宪法（工具产物，不入库；不要加例外）
 .agents/
 .pi/
-.specify/*
-# 例外：仓库宪法属于项目治理，必须入库
-!.specify/memory/
-.specify/memory/*
-!.specify/memory/constitution.md
+.specify/
 
 # Spec Kit 设计产物（specs/*）：本地工作材料，**永远不入库**。
 # 不要在下面加 !specs/... 例外；需要查阅请在本机读取。
 specs/
+
+# GitHub 配置（workflows / issue 模板等）：本地材料，不入库
+.github/
