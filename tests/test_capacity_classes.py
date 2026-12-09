@@ -269,3 +269,54 @@ def test_scheduler_rejects_when_class_full() -> None:
         return blocked
 
     assert asyncio.run(scenario()) is True, "类上限为 0 时不得启动任何任务"
+
+
+# ---- 启动输出：正常装配不打印，真限流才提示 --------------------------------
+
+class _NoteCollector:
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def note(self, message: str) -> None:
+        self.messages.append(message)
+
+
+class _Subagents:
+    pass
+
+
+def test_startup_note_is_silent_for_default_derived_total() -> None:
+    """默认配置（total 由 max_concurrency 推导）不得往终端打装配细节。"""
+    from krelcode.bootstrap.composition.orchestration_limits import (
+        wire_orchestration,
+    )
+
+    context = _NoteCollector()
+    subagents = _Subagents()
+    wire_orchestration(
+        context=context,
+        subagents=subagents,
+        task_runtime=object(),
+        max_concurrency=2,
+        max_orchestration_concurrency=None,
+    )
+    assert context.messages == [], f"启动不该有输出: {context.messages}"
+
+
+def test_startup_note_warns_only_when_total_constrains_tasks() -> None:
+    from krelcode.bootstrap.composition.orchestration_limits import (
+        wire_orchestration,
+    )
+
+    context = _NoteCollector()
+    wire_orchestration(
+        context=context,
+        subagents=_Subagents(),
+        task_runtime=object(),
+        max_concurrency=4,
+        max_orchestration_concurrency=1,
+    )
+    assert len(context.messages) == 1
+    message = context.messages[0]
+    assert "总上限" in message and "1" in message
+    assert "限流" in message, "只有真限流才提示，并说明用户任务也会受影响"

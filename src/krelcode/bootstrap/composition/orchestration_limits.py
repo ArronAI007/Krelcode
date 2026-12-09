@@ -70,11 +70,10 @@ def wire_orchestration(
         task_active=lambda: len(getattr(task_runtime, "active_task_ids", ())),
     ))
     setattr(subagents, "runtime_task_port", task_runtime)
+    # 启动时不打印"总上限 4 (derived)"这类装配细节：它是正常默认值，不是事件。
+    # 只在**真的会限流**（总上限低于 max_concurrency）时提示一次。
     note = getattr(context, "note", None)
     if callable(note):
-        note(
-            f"[orchestration] 总上限 {resolution.total or '不设'} "
-            f"({resolution.source.value})")
         for message in class_limits_note(
             max_concurrency=max_concurrency,
             max_orchestration_concurrency=max_orchestration_concurrency,
