@@ -235,13 +235,14 @@ def build_parser() -> argparse.ArgumentParser:
     tui_mouse_group = p.add_mutually_exclusive_group()
     tui_mouse_group.add_argument(
         "--tui-mouse", dest="tui_mouse", action="store_true", default=None,
-        help="启用 TUI 面板与工具行鼠标点击；会接管拖拽选择和滚轮")
+        help="启用 TUI 面板与工具行鼠标点击（全屏页默认已接管拖动选择）")
     tui_mouse_group.add_argument(
         "--no-tui-mouse", dest="tui_mouse", action="store_false",
-        help="关闭 TUI 鼠标上报，恢复原生拖拽复制和滚轮（默认）")
+        help="关闭鼠标上报（按终端原生方式拖选/滚轮）")
     p.add_argument(
         "--ui", dest="ui_mode", choices=("native", "fullscreen"), default=None,
-        help="终端 UI 后端：native（默认，原生 scrollback）或 fullscreen（应用管理视口）")
+        help="终端 UI 后端：fullscreen（默认，输入框固定底部、可拖选复制）"
+             "或 native（原生 scrollback，输出与 shell 历史混排）")
     p.add_argument(
         "--experiment-profile", default=None,
         help="本轮消融实验 profile JSON；在启动时校验并冻结，不支持 turn 中热改")

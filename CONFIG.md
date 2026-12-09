@@ -637,6 +637,8 @@ krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web U
 #   native     → 输入区上方面板，最多 12 行；下一次提交输入时清除
 # 推理块（对齐 pi）：默认展开（hideThinkingBlock=false）；Ctrl+T / 点击 / /thinking 切换
 # 全屏页快捷键（对齐 pi 的 tui.altScreen.*）
+krelcode --ui fullscreen                   # 显式选择全屏（默认）
+krelcode --ui native                       # 退出全屏，交回终端 scrollback
 krelcode --tui-mouse                       # 额外启用面板/工具行点击
 krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制仍然可用）
 
