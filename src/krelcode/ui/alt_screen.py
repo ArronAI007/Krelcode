@@ -35,6 +35,7 @@ from .tui.mouse import (
     MouseEvent,
 )
 from .tui.selection import MouseController, SelectionController, SelectionPoint
+from .tui.thinking_view import ThinkingBlock, ThinkingViewMixin
 from .tui.text import (
     apply_selection_highlight,
     split_ansi_columns,
@@ -60,12 +61,6 @@ SHOW_CURSOR = "\x1b[?25h"
 _REWRITE_RE = re.compile(r"\r\x1b\[2K")
 
 @dataclass
-class ThinkingBlock:
-    row: int
-    content: str
-    #: 默认折叠（pi 的 hideThinkingBlock=true）；Ctrl+T / 点击 / /thinking 展开
-    expanded: bool = False
-
 class _TranscriptWriter(io.TextIOBase):
     """print()/sys.stdout 的转发器：写入会话区而不是直接落到终端。"""
 
@@ -79,7 +74,7 @@ class _TranscriptWriter(io.TextIOBase):
         self.surface.write_transcript(text)
         return len(text)
 
-class AltScreenSurface(ViewportFieldsMixin):
+class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
     """Fullscreen viewport with application-owned scrolling and selection."""
 
     # 退出时回填到主屏幕的最大行数；更早的内容省略，避免刷屏整屏历史。
@@ -119,6 +114,10 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._last_render = ""
         #: 上一帧真正画到屏幕上的行（差量重绘用；None 表示还没画过）
         self._painted_rows: Optional[list[str]] = None
+        #: 内容渲染缓存：滚动与重绘都不必整段重渲染
+        self._content_revision = 0
+        self._content_cache: Optional[
+            tuple[int, int, list[str], dict[int, tuple[str, str]]]] = None
         # 流式输出：每行渲染结果按对象身份缓存，配合帧节流（见 render/flush）
         self._line_cache = LineCache()
         self._last_frame_at = 0.0
@@ -238,13 +237,25 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._on_click = callback
 
     def _content_lines(self) -> list[str]:
-        lines, _clicks = self._render_content()
+        """滚动用的内容行：走同一份缓存（不再整段重渲染）。"""
+        lines, _clicks = self._render_content(self._viewport_width)
         return lines
+
+    def _touch_content(self) -> None:
+        """内容变了：让渲染缓存失效（滚动时才能 O(可视行)）。"""
+        self._content_revision += 1
 
     def _render_content(
         self,
         columns: int = 0,
     ) -> tuple[list[str], dict[int, tuple[str, str]]]:
+        cached = self._content_cache
+        if (
+            cached is not None
+            and cached[0] == self._content_revision
+            and cached[1] == columns
+        ):
+            return cached[2], cached[3]
         source = (
             [*self.transcript, self._pending]
             if self._pending else list(self.transcript)
@@ -254,9 +265,12 @@ class AltScreenSurface(ViewportFieldsMixin):
             for row, block in self._thinking_blocks.items()
         }
         self._line_cache.prune(len(source))
-        return Transcript(
+        lines, clicks = Transcript(
             source, thinking, self._clickables, lines=self._line_cache,
         ).render(columns)
+        self._content_cache = (
+            self._content_revision, columns, lines, clicks)
+        return lines, clicks
 
     # ---- 搜索（状态在 SearchState，这里只做渲染与滚动）-------------------
     @property
@@ -322,88 +336,13 @@ class AltScreenSurface(ViewportFieldsMixin):
     def mark_tool(self, index: int) -> None:
         self._mark_current("tool", str(index))
 
-    def mark_thinking(self) -> None:
-        if self._pending:
-            self._flush_pending()
-        row = len(self.transcript) - 1
-        if row < 0:
-            return
-        self._thinking_blocks[row] = ThinkingBlock(
-            row=row,
-            content=self._thinking_turn_text.strip("\n"),
-            expanded=self.show_thinking,
-        )
-        self._latest_thinking_row = row
-        self._thinking_segment_active = False
-        self._clickables[row] = ("thinking", str(row))
-        self.render()
-
-    def begin_thinking_turn(self) -> None:
-        self._thinking_turn_text = ""
-        self._latest_thinking_row = None
-        self._thinking_segment_active = False
-
-    def append_thinking_delta(self, text: str) -> None:
-        if not text:
-            return
-        if self._latest_thinking_row is not None:
-            if not self._thinking_segment_active:
-                self._thinking_turn_text = (
-                    self._thinking_turn_text.rstrip("\n") + "\n\n" + text
-                )
-                self._thinking_segment_active = True
-            else:
-                self._thinking_turn_text += text
-            block = self._thinking_blocks.get(self._latest_thinking_row)
-            if block is not None:
-                block.content = self._thinking_turn_text.strip("\n")
-                if block.expanded:
-                    self.render()
-        else:
-            self._thinking_turn_text += text
-
-    def toggle_thinking(self, row: int) -> bool:
-        block = self._thinking_blocks.get(row)
-        if block is None or not block.content.strip():
-            return False
-        block.expanded = not block.expanded
-        if block.expanded:
-            self.follow_end = False
-            self.scroll_top = self._virtual_row_for_block(row)
-        self.render()
-        return True
-
-    def toggle_all_thinking(self) -> bool:
-        """Ctrl+T：折叠/展开全部推理块（pi 的 app.thinking.toggle）。"""
-        if not self._thinking_blocks:
-            return False
-        target = not all(
-            block.expanded for block in self._thinking_blocks.values())
-        for block in self._thinking_blocks.values():
-            block.expanded = target
-        self.render(force=True)
-        return True
-
-    def toggle_latest_thinking(self) -> bool:
-        if self._latest_thinking_row is None:
-            return False
-        return self.toggle_thinking(self._latest_thinking_row)
-
-    def _virtual_row_for_block(self, row: int) -> int:
-        offset = 0
-        for earlier_row, block in self._thinking_blocks.items():
-            if earlier_row >= row or not block.expanded:
-                continue
-            rendered = render_markdown(block.content, self._color)
-            offset += len(rendered.splitlines())
-        return max(0, row + offset)
-
     def _mark_current(self, kind: str, value: str) -> None:
         if self._pending:
             self._flush_pending()
         row = len(self.transcript) - 1
         if row >= 0:
             self._clickables[row] = (kind, value)
+            self._touch_content()   # clickables 参与内容渲染（缓存必须失效）
             self.render()
 
     def write_transcript(self, text: str, *, header: bool = False) -> None:
@@ -448,11 +387,13 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._pending = parts.pop() if parts else ""
         for part in parts:
             self.transcript.append(part)
+        self._touch_content()
 
     def _flush_pending(self) -> None:
         if self._pending:
             self.transcript.append(self._pending)
             self._pending = ""
+            self._touch_content()
 
     def set_panels(self, lines: tuple[str, ...] | list[str]) -> None:
         self.panels = tuple(lines)
@@ -488,12 +429,11 @@ class AltScreenSurface(ViewportFieldsMixin):
 
     def scroll_by(self, lines: int) -> None:
         self.selection.clear()
-        self.viewport.set_content(self._content_lines())
+        # 内容由 render() 同步；这里只移视口，滚动是 O(可视行)
         self.viewport.scroll_by(lines)
         self.render()
 
     def scroll_to_end(self, *, render: bool = True) -> None:
-        self.viewport.set_content(self._content_lines())
         self.viewport.scroll_to_end()
         if render:
             self.render()
@@ -576,6 +516,9 @@ class AltScreenSurface(ViewportFieldsMixin):
                 for row, value in tuple(self._clickables.items()):
                     if value == target:
                         self._clickables.pop(row, None)
+                # 点击目标已消费：让下一帧重新计算可见命中区
+                self._touch_content()
+                self.render()
 
     def copy_selection(self) -> bool:
         points = self.selection.ordered()

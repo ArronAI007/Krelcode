@@ -11,6 +11,8 @@ import shutil
 import sys
 import threading
 import unicodedata
+
+from functools import lru_cache
 from typing import Callable, Optional, TypeAlias
 
 from .render import DIM, RESET, auto_color
@@ -28,13 +30,30 @@ def _stdout_write(s: str) -> None:
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+#: 每个字符的显示宽度缓存（以东区宽度表为准；首次见到才查 unicodedata）。
+#: 逐字符调用 unicodedata 在滚动/重绘时被算几万次，这里是 O(1) 字典命中。
+_CHAR_WIDTH: dict[str, int] = {" ": 1}
 
 
+def _char_width(ch: str) -> int:
+    width = _CHAR_WIDTH.get(ch)
+    if width is None:
+        width = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        _CHAR_WIDTH[ch] = width
+    return width
+
+
+@lru_cache(maxsize=8192)
 def _display_width(text: str) -> int:
-    """终端显示宽度：CJK 宽字符按 2 列计算，ANSI 控制序列按 0 计算。"""
+    """终端显示宽度：CJK/emoji 宽字符按 2 列计算，ANSI 控制序列按 0 计算。
+
+    纯 ASCII 走 O(1) 快路径；其余按字符宽度缓存累加，并对整串结果做缓存 ——
+    滚动与重绘会反复测量同一行。输入是不可变 str，缓存安全。
+    """
     plain = _ANSI_RE.sub("", text)
-    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1
-               for ch in plain)
+    if plain.isascii():
+        return len(plain)
+    return sum(_char_width(ch) for ch in plain)
 
 
 def _truncate_display(text: str, width: int) -> str:
@@ -45,7 +64,7 @@ def _truncate_display(text: str, width: int) -> str:
     out = []
     used = 0
     for ch in text:
-        char_width = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        char_width = _char_width(ch)
         if used + char_width > width - 1:
             break
         out.append(ch)

@@ -350,3 +350,60 @@ def test_force_repaints_whole_screen() -> None:
         assert "\x1b[2J" in frames[-1], "force = 整屏重绘（尺寸变化/重进全屏）"
     finally:
         surface.stop(print_final=False)
+
+
+# ---- 滚动性能：内容渲染必须命中缓存（不再整段重渲染） ----------------------
+
+def test_scrolling_reuses_rendered_content(monkeypatch) -> None:
+    """滚轮/翻页只改视口：内容渲染命中缓存，不随历史长度变慢。"""
+    import krelcode.ui.tui.components as components
+
+    calls = {"render": 0}
+    original = components.Transcript.render
+
+    def counting(self, width):
+        calls["render"] += 1
+        return original(self, width)
+
+    monkeypatch.setattr(components.Transcript, "render", counting)
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        for index in range(500):
+            surface.write_transcript(f"历史第 {index} 行内容\n")
+        surface.render(force=True)
+        calls["render"] = 0
+        for _ in range(20):
+            surface.handle_mouse(MouseEvent(64, 1, 1, True))
+        for _ in range(10):
+            surface.handle_viewport_key("pageup")
+        assert calls["render"] == 0, "滚动不得重渲染内容"
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_content_cache_invalidated_by_new_output() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.write_transcript("first\n")
+        surface.render(force=True)
+        surface.write_transcript("second\n")
+        surface.render(force=True)
+        assert "second" in "\n".join(surface.viewport.content)
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_display_width_matches_east_asian_semantics() -> None:
+    """宽度计算改成缓存后，口径不能漂移（CJK/emoji 仍是 2 列）。"""
+    import unicodedata
+
+    from krelcode.ui.prompt_writer import _display_width
+
+    for ch in "a中あ한，😀ＡＺ":
+        expected = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        assert _display_width(ch) == expected, ch
+    assert _display_width("\x1b[31m红色\x1b[0m") == 4

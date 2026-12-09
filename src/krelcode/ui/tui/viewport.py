@@ -20,7 +20,8 @@ class Viewport:
         return max(0, len(self.content) - max(1, self.height))
 
     def set_content(self, content: list[str]) -> None:
-        self.content = list(content)
+        # 调用方传进来的已经是独立列表时直接持有，避免每帧 O(n) 拷贝
+        self.content = content if content is not self.content else self.content
         self.sync()
 
     def set_height(self, height: int) -> None:
