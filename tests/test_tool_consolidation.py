@@ -74,7 +74,7 @@ def test_skill_action_list_dispatches(tmp_path):
 
 def test_default_tools_use_consolidated_feature_families(tmp_path):
     from krelcode.bootstrap.composition.tools import default_tools
-    from krelcode.browser import BrowserOptions, BrowserRuntime
+    from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
     from krelcode.tools.builtin.database_migration import MigrationOptions
     from krelcode.tools.builtin.notebook import NotebookOptions
 

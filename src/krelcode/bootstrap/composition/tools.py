@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from krelcode.browser import BrowserRuntime
+from krelcode.browser.runtime import BrowserRuntime
 from krelcode.contracts.tool import Tool
 from krelcode.lsp.manager import LSPManager
 from krelcode.lsp.tools import build_lsp_tools

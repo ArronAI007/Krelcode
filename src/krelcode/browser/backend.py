@@ -19,11 +19,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from ..core.redact import redact_obvious_secrets
 from ..web.http import HttpResponse, SafeHttpClient
 from .snapshot_script import ELEMENT_SNAPSHOT_SCRIPT
-from .transfers import (
-    BrowserTransferError,
-    download_page_file,
-    upload_page_file,
-)
+
 
 MAX_BROWSER_TEXT_CHARS = 100_000
 MAX_BROWSER_ELEMENTS = 200
@@ -432,6 +428,9 @@ class PlaywrightBrowserBackend:
         *,
         max_bytes: int,
     ) -> dict[str, Any]:
+        # 传输实现较重（含 SSRF/大小限制），只在真正下载时才导入
+        from .transfers import BrowserTransferError, download_page_file
+
         _context, page = self._session(session_id)
         try:
             return await download_page_file(
@@ -450,6 +449,8 @@ class PlaywrightBrowserBackend:
         element_id: str,
         path: Path,
     ) -> dict[str, Any]:
+        from .transfers import BrowserTransferError, upload_page_file
+
         _context, page = self._session(session_id)
         try:
             return await upload_page_file(

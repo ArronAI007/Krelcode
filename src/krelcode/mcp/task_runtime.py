@@ -15,7 +15,6 @@ from ..tools.registry import ToolRegistry
 from .client import MCPClient, MCPServerConfig
 from .health import build_mcp_health_snapshot
 from .security import harden_untrusted_text
-from .stdio_transport import StdioTransport
 from .tools import discover_tools, server_prefix
 
 
@@ -150,6 +149,8 @@ class TaskMCPRuntime:
                 if self.sandbox is not None and hasattr(self.sandbox, "rebind")
                 else self.sandbox
             )
+            from .stdio_transport import StdioTransport
+
             transport = StdioTransport(
                 config.command,
                 config.args,

@@ -13,9 +13,6 @@ from .http_policy import (
     MCPHTTPPolicyError,
     read_bounded,
 )
-from .sse_transport import SSETransport
-from .stdio_transport import StdioTransport
-from .streamable import StreamableHTTPTransport
 from .transport import MCPError, MCPTransport
 
 
@@ -196,6 +193,11 @@ class MCPServerConfig:
         )
 
     def create_transport(self) -> MCPTransport:
+        # 传输实现只在真正建连时导入：启动阶段只用到配置对象
+        from .sse_transport import SSETransport
+        from .stdio_transport import StdioTransport
+        from .streamable import StreamableHTTPTransport
+
         if self.url:
             policy = self.http_policy()
             kind = (self.transport or TRANSPORT_STREAMABLE).lower()

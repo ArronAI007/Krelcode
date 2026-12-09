@@ -22,7 +22,7 @@ from krelcode.agent.prompts import (
     resolve_prompt_profile,
 )
 from krelcode.agent.rules import RuleLoader
-from krelcode.browser import BrowserOptions, BrowserRuntime
+from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
 from krelcode.config import load_managed_config
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import RuntimeSnapshot, Tool, ToolContext

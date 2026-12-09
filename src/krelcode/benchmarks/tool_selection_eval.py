@@ -18,7 +18,7 @@ from typing import Any, Sequence, cast
 
 from ..agent.turn.tool.tool_pool import TurnToolPool
 from ..bootstrap.composition.tools import default_tools
-from ..browser import BrowserOptions, BrowserRuntime
+from ..browser.runtime import BrowserOptions, BrowserRuntime
 from ..contracts.tool import Tool
 from ..core.tokens import estimate_text_tokens
 from ..session.media_memory_tool import MediaMemoryIngestTool

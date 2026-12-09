@@ -16,7 +16,7 @@ from krelcode.tools.registry import ToolRegistry
 
 def _registry() -> ToolRegistry:
     from krelcode.bootstrap.composition.tools import default_tools
-    from krelcode.browser import BrowserOptions, BrowserRuntime
+    from krelcode.browser.runtime import BrowserOptions, BrowserRuntime
 
     return ToolRegistry(default_tools(
         browser_runtime=BrowserRuntime.from_options(BrowserOptions()),

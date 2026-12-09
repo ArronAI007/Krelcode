@@ -1,28 +1,11 @@
 """Safe, bounded browser sessions for optional page automation.
 
-The static backend is always available and only performs read-only HTML/JSON
-snapshots through the same SSRF-guarded HTTP client used by WebFetch.  A
-Playwright backend can be selected explicitly when the optional package and
-browser runtime are installed; it never exposes arbitrary JavaScript, cookies,
-storage, headers, or file URLs to the model.
-"""
+导入约定：直接导入子模块（browser.runtime / browser.backend / browser.transfers）。
+包级 `__init__` 保持为空：browser 是可选能力，不该在每次启动时导入它的整棵子树。"""
 
-from .runtime import (
-    BrowserBackend,
-    BrowserBackendError,
-    BrowserElement,
-    BrowserOptions,
-    BrowserPage,
-    BrowserRuntime,
-    BrowserSessionError,
-)
+from __future__ import annotations
 
-__all__ = [
-    "BrowserBackend",
-    "BrowserBackendError",
-    "BrowserElement",
-    "BrowserOptions",
-    "BrowserPage",
-    "BrowserRuntime",
-    "BrowserSessionError",
-]
+#: 不在这里 eager 导入整棵子树（那会把启动成本摊到每个入口）；
+#: 调用方按需直接导入子模块，例如 'from krelcode.browser.runtime import ...'。
+
+__all__: list[str] = []

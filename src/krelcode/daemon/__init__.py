@@ -1,32 +1,12 @@
-"""Persistent workspace daemon for background jobs and subagents."""
+"""Persistent workspace daemon for background jobs and subagents.
 
-from .client import (
-    DaemonClient,
-    DaemonJobManager,
-    DaemonStatus,
-    DaemonSubagentManager,
-    DaemonTaskClient,
-    DaemonUnavailable,
-    RemoteAgentHandle,
-)
-from .channel_adapter import DaemonChannelTaskPort
-from .environment_gateway import EnvironmentHttpGateway
-from .paths import DaemonPaths, DaemonStateError
-from .remote_task import DaemonRemoteAgentTransport
-from .server import DaemonServer
+导入约定：直接导入子模块（daemon.client / daemon.options / daemon.server …）。
+包级 `__init__` 保持为空，避免 `from ...daemon.options import X` 顺手把
+server/client/gateway 整棵子树拉进启动路径。"""
 
-__all__ = [
-    "DaemonClient",
-    "DaemonChannelTaskPort",
-    "EnvironmentHttpGateway",
-    "DaemonJobManager",
-    "DaemonPaths",
-    "DaemonRemoteAgentTransport",
-    "DaemonServer",
-    "DaemonStateError",
-    "DaemonStatus",
-    "DaemonSubagentManager",
-    "DaemonTaskClient",
-    "DaemonUnavailable",
-    "RemoteAgentHandle",
-]
+from __future__ import annotations
+
+#: 不在这里 eager 导入整棵子树（那会把启动成本摊到每个入口）；
+#: 调用方按需直接导入子模块，例如 'from krelcode.daemon.options import ...'。
+
+__all__: list[str] = []
