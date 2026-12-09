@@ -86,6 +86,76 @@ def _slice_display(text: str, start: int, end: int) -> str:
     return "".join(out)
 
 
+def apply_selection_highlight(text: str) -> str:
+    """把一段文本包成反显（pi 的 ``applySelectionHighlight``）。
+
+    关键点：文本内部每个 SGR（颜色/重置）之后都要**重新进入反显**，
+    否则内联样式会把 ``\x1b[7m`` 顶掉，选区看起来断断续续。
+    """
+    if not text:
+        return text
+    out: list[str] = ["\x1b[7m"]
+    index = 0
+    while index < len(text):
+        match = _ANSI_RE.match(text, index)
+        if match:
+            code = match.group(0)
+            out.append(code)
+            if code.endswith("m"):
+                out.append("\x1b[7m")
+            index = match.end()
+            continue
+        out.append(text[index])
+        index += 1
+    out.append("\x1b[27m")
+    return "".join(out)
+
+
+def split_ansi_columns(
+    text: str, start: int, end: int,
+) -> tuple[str, str, str]:
+    """按显示列把带 ANSI 的行切成 (before, selected, after)，保留颜色。
+
+    边界向外吸附：宽字符（CJK/emoji）永远不会被切成半个。
+    ``after`` 会重放进入选区前最后一个 SGR，避免尾部颜色丢状态。
+    """
+    before: list[str] = []
+    selected: list[str] = []
+    after: list[str] = []
+    position = 0
+    last_sgr = ""
+    index = 0
+    while index < len(text):
+        match = _ANSI_RE.match(text, index)
+        if match:
+            code = match.group(0)
+            if _SGR_RE.fullmatch(code):
+                last_sgr = code
+            if position < start:
+                before.append(code)
+            elif position < end:
+                selected.append(code)
+            else:
+                after.append(code)
+            index = match.end()
+            continue
+        char = text[index]
+        width = 2 if _display_width(char) == 2 else 1
+        nxt = position + width
+        if nxt <= start:
+            before.append(char)
+        elif position >= end:
+            after.append(char)
+        else:
+            selected.append(char)
+        position = nxt
+        index += 1
+    after_text = "".join(after)
+    if after_text and last_sgr:
+        after_text = last_sgr + after_text
+    return "".join(before), "".join(selected), after_text
+
+
 def _truncate_ansi(text: str, width: int) -> str:
     out: list[str] = []
     used = 0
@@ -111,8 +181,10 @@ def _truncate_ansi(text: str, width: int) -> str:
 
 
 __all__ = [
+    "apply_selection_highlight",
     "fit_line",
     "hanging_indent",
+    "split_ansi_columns",
     "strip_ansi",
     "visible_width",
     "wrap_line",

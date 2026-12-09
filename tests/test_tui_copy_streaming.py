@@ -230,3 +230,69 @@ def test_typing_or_scrolling_clears_selection() -> None:
         assert not surface.selection.active, "滚动应清除选区"
     finally:
         surface.stop(print_final=False)
+
+
+# ---- pi 的选区渲染语义 -----------------------------------------------------
+
+def test_highlight_survives_inline_colors() -> None:
+    """选区内每个 SGR 之后都要重新进入反显（pi applySelectionHighlight）。"""
+    from krelcode.ui.tui.text import apply_selection_highlight
+
+    painted = "\x1b[31m红\x1b[0m字"
+    rendered = apply_selection_highlight(painted)
+    assert rendered.startswith("\x1b[7m")
+    assert rendered.endswith("\x1b[27m")
+    # 每个以 m 结尾的 SGR 之后都重新进入反显
+    assert rendered.count("\x1b[7m") == 1 + painted.count("\x1b[31m") + painted.count("\x1b[0m")
+
+
+def test_selection_keeps_colors_and_snaps_wide_chars() -> None:
+    from krelcode.ui.tui.text import split_ansi_columns, strip_ansi
+
+    line = "\x1b[1m粗体\x1b[22m 普通\x1b[31m红\x1b[0m尾"
+    before, selected, after = split_ansi_columns(line, 8, 12)
+    assert strip_ansi(before) == "粗体 普"
+    assert strip_ansi(selected) == "通红尾"[:3]
+    assert strip_ansi(after) == ""
+    # 宽字符不会被切半：从一个汉字的中间开始选，整字进入选区
+    before2, selected2, after2 = split_ansi_columns("中文测试", 1, 5)
+    assert strip_ansi(before2) == ""
+    assert strip_ansi(selected2) == "中文测"
+    assert strip_ansi(after2) == "试"
+
+
+def test_selection_line_keeps_colors_outside_selection() -> None:
+    from krelcode.ui.tui.text import strip_ansi
+
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.write_transcript("\x1b[31mred part\x1b[0m and plain tail\n")
+        surface.render(force=True)
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(32, 10, 1, True))
+        surface.handle_mouse(MouseEvent(0, 10, 1, False))
+        line = surface._selection_line(
+            "\x1b[31mred part\x1b[0m and plain tail", 0, 60)
+        assert "\x1b[7m" in line, "选中部分必须反显"
+        assert strip_ansi(line).rstrip() == "red part and plain tail"
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_copied_text_trims_trailing_padding() -> None:
+    copied: list[str] = []
+    surface = _surface(clipboard=lambda text: copied.append(text) or True)
+    surface.start()
+    try:
+        for index in range(4):
+            surface.write_transcript(f"row {index}\n")
+        surface.render(force=True)
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(32, 39, 2, True))
+        surface.handle_mouse(MouseEvent(0, 39, 2, False))
+        assert copied
+        assert all(not line.endswith(" ") for line in copied[0].split("\n"))
+    finally:
+        surface.stop(print_final=False)

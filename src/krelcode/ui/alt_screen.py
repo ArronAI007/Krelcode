@@ -36,6 +36,8 @@ from .tui.mouse import (
 )
 from .tui.selection import MouseController, SelectionController, SelectionPoint
 from .tui.text import (
+    apply_selection_highlight,
+    split_ansi_columns,
     _slice_display,
     fit_line,
     strip_ansi,
@@ -578,8 +580,9 @@ class AltScreenSurface(ViewportFieldsMixin):
                 end.column + 1
                 if row == end.row else _display_width(line)
             )
-            selected.append(_slice_display(line, lo, hi))
-        text = "\n".join(selected)
+            # pi 语义：逐行去掉行尾空白，避免复制出尾部填充空格
+            selected.append(_slice_display(line, lo, hi).rstrip())
+        text = "\n".join(selected).rstrip("\n")
         if not text:
             return
         copied = self._clipboard(text)
@@ -707,12 +710,13 @@ class AltScreenSurface(ViewportFieldsMixin):
                 min(end.column + 1, line_width)
                 if content_row == end.row else line_width
             )
-            prefix = _slice_display(plain, 0, lo)
-            selected = _slice_display(plain, lo, hi)
-            suffix = _slice_display(plain, hi, line_width)
-            if selected:
+            if hi <= lo:
+                return fit_line(line, columns)
+            before, selected, after = split_ansi_columns(line, lo, hi)
+            if strip_ansi(selected):
+                # pi 语义：反显块内的颜色不丢，且每个 SGR 之后重新进入反显
                 return fit_line(
-                    prefix + "\x1b[7m" + selected + "\x1b[27m" + suffix,
+                    before + apply_selection_highlight(selected) + after,
                     columns,
                 )
         return fit_line(line, columns)
