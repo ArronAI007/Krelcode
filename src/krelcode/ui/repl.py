@@ -91,6 +91,8 @@ async def run_repl(
     persist_history: Optional[bool] = None,
     tui_mouse: bool = False,
     ui_mode: str = "fullscreen",
+    ui_scrollbar: str = "auto",
+    ui_exit_output: str = "transcript",
 ) -> int:
     """Compatibility entrypoint for the extracted conversation host."""
     from .conversation_host import ConversationHost
@@ -121,6 +123,8 @@ async def run_repl(
         persist_history=persist_history,
         tui_mouse=tui_mouse,
         ui_mode=ui_mode,
+        ui_scrollbar=ui_scrollbar,
+        ui_exit_output=ui_exit_output,
     )
     return await host.run()
 

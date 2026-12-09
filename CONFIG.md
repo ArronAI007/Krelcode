@@ -419,6 +419,8 @@ mouse = false                       # native 模式：原生复制/滚轮全交�
                                     # fullscreen 模式：接管鼠标（拖动=选中并自动复制，
                                     # Shift+拖动交还终端）；true 额外启用面板/工具行点击
 mode = "fullscreen"                  # fullscreen（应用管理视口与剪贴板）/ native
+fullscreen_scrollbar = "auto"        # auto（内容超出才显示）| always | hidden
+fullscreen_exit_output = "transcript"  # transcript（退出后回填会话）| resume-hint（只留一行 --resume 提示）
 
 [runtime]
 max_concurrency = 2                  # 本地 Runtime 并发槽
@@ -629,8 +631,15 @@ krelcode --no-observability                 # 显式关闭本轮事件记录
 krelcode --experiment-profile ./profile.json # 启动时校验并冻结实验 profile
 krelcode --webui                           # 强制随当前 CLI 启动 Web UI
 krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web UI
+# 全屏页快捷键（对齐 pi 的 tui.altScreen.*）
 krelcode --tui-mouse                       # 额外启用面板/工具行点击
 krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制仍然可用）
+
+# 全屏页按键（transcript 区）：
+#   Ctrl+F            转写区搜索（Enter 下一个 · Shift+Enter 上一个 · Esc 关闭）
+#   Ctrl+Shift+↑/↓    跳到上一条/下一条用户提示
+#   PageUp/PageDown   按页滚动   Home/End  顶部/底部（跟随新输出）
+#   拖动选择          选中即复制（Shift+拖动交还终端原生选择）
 ```
 
 [observability]                     # 独立 Web UI 的共享事件底座

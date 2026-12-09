@@ -1,0 +1,280 @@
+"""全屏页的 pi 对齐功能：搜索、提示跳转、滚动条、退出输出。"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from krelcode.ui.alt_screen import AltScreenSurface, strip_ansi
+
+
+@pytest.fixture(autouse=True)
+def _size(monkeypatch):
+    monkeypatch.setattr(
+        "shutil.get_terminal_size",
+        lambda *_a, **_k: os.terminal_size((40, 10)),
+    )
+
+
+def _surface(**kwargs) -> AltScreenSurface:
+    surface = AltScreenSurface(
+        write=kwargs.pop("write", lambda text: None),
+        clipboard=kwargs.pop("clipboard", lambda text: True),
+        color=False,
+        **kwargs,
+    )
+    return surface
+
+
+def _lines(surface: AltScreenSurface) -> list[str]:
+    return surface.viewport.content
+
+
+# ---- 搜索 -----------------------------------------------------------------
+
+def test_search_finds_matches_and_scrolls_to_first() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        for index in range(30):
+            surface.write_transcript(f"row {index} needle here\n")
+        surface.render(force=True)
+        assert surface.handle_viewport_key("search")
+        assert surface.search.active
+        surface.handle_viewport_key("search-text:n")
+        surface.handle_viewport_key("search-text:e")
+        assert surface.search.query == "ne"
+        assert len(surface.search.matches) == 30
+        # 从当前视口往下找第一条（follow_end 时视口在末尾）
+        assert surface.search.matches[surface.search.index] >= surface.scroll_top
+        bottom = "\n".join(surface._bottom_lines(40))
+        assert "搜索: ne" in bottom and "/30" in bottom
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_search_step_wraps_and_scrolls() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        for index in range(30):
+            surface.write_transcript(f"row {index} hit\n")
+        surface.render(force=True)
+        surface.handle_viewport_key("search")
+        surface.handle_viewport_key("search-text:hit")
+        start = surface.search.index
+        surface.handle_viewport_key("search-next")
+        assert surface.search.index == (start + 1) % len(surface.search.matches)
+        for _ in range(len(surface.search.matches) - 1):
+            surface.handle_viewport_key("search-next")
+        assert surface.search.index == start, "循环下一步应回到起点"
+        surface.handle_viewport_key("search-prev")
+        assert surface.search.index == (
+            start - 1) % len(surface.search.matches)
+        row = surface.search.matches[surface.search.index]
+        assert surface.scroll_top <= row < surface.scroll_top + surface._viewport_height
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_search_backspace_and_close() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.write_transcript("alpha\nbeta\n")
+        surface.handle_viewport_key("search")
+        surface.handle_viewport_key("search-text:beta")
+        assert surface.search.matches
+        surface.handle_viewport_key("search-backspace")
+        assert surface.search.query == "bet"
+        surface.handle_viewport_key("search-close")
+        assert not surface.search.active
+        assert surface.search.query == ""
+        assert surface.search.matches == []
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_search_highlights_visible_matches() -> None:
+    written: list[str] = []
+    surface = _surface(write=written.append)
+    surface.start()
+    try:
+        surface.write_transcript("find me here\n")
+        surface.render(force=True)
+        surface.handle_viewport_key("search")
+        surface.handle_viewport_key("search-text:find")
+        written.clear()
+        surface.render(force=True)
+        assert "\x1b[7mfind\x1b[27m" in "".join(written)
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_search_without_matches_shows_none() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.write_transcript("alpha\n")
+        surface.handle_viewport_key("search")
+        surface.handle_viewport_key("search-text:zzz")
+        assert surface.search.matches == []
+        assert surface.search.index == -1
+        assert "无匹配" in "\n".join(surface._bottom_lines(40))
+    finally:
+        surface.stop(print_final=False)
+
+
+# ---- 提示消息跳转 ---------------------------------------------------------
+
+def test_prompt_jump_between_marks() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        for turn in range(4):
+            surface.write_transcript(f"user {turn}\n")
+            surface.mark_prompt()
+            for line in range(8):
+                surface.write_transcript(f"answer {turn}.{line}\n")
+        surface.render(force=True)
+        assert surface.handle_viewport_key("prompt-prev") is True
+        assert surface.follow_end is False
+        first = surface.scroll_top
+        assert surface.handle_viewport_key("prompt-prev") is True
+        second = surface.scroll_top
+        assert second < first or second == 0
+        assert surface.handle_viewport_key("prompt-next") is True
+        assert surface.scroll_top >= second
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_prompt_jump_without_marks_is_ignored() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.write_transcript("no prompts yet\n")
+        assert surface.handle_viewport_key("prompt-prev") is False
+        assert surface.handle_viewport_key("prompt-next") is False
+    finally:
+        surface.stop(print_final=False)
+
+
+# ---- 滚动条 ---------------------------------------------------------------
+
+def test_scrollbar_auto_hidden_when_content_fits() -> None:
+    written: list[str] = []
+    surface = _surface(write=written.append)
+    surface.start()
+    try:
+        surface.write_transcript("only one line\n")
+        written.clear()
+        surface.render(force=True)
+        assert "│" not in "".join(written)
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_scrollbar_auto_shows_thumb_when_overflowing() -> None:
+    written: list[str] = []
+    surface = _surface(write=written.append)
+    surface.start()
+    try:
+        for index in range(40):
+            surface.write_transcript(f"row {index}\n")
+        written.clear()
+        surface.render(force=True)
+        frame = "".join(written)
+        assert "│" in frame
+        assert "\x1b[7m│\x1b[27m" in frame, "滑块必须可辨识"
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_scrollbar_hidden_and_always() -> None:
+    for setting, expect in (("hidden", False), ("always", True)):
+        written: list[str] = []
+        surface = _surface(write=written.append, scrollbar=setting)
+        surface.start()
+        try:
+            surface.write_transcript("one line\n")
+            written.clear()
+            surface.render(force=True)
+            assert ("│" in "".join(written)) is expect, setting
+        finally:
+            surface.stop(print_final=False)
+
+
+def test_scrollbar_keeps_content_within_width() -> None:
+    surface = _surface(scrollbar="always")
+    surface.start()
+    try:
+        surface.write_transcript("x" * 200 + "\n")
+        surface.render(force=True)
+        screen = surface._render_content(surface._viewport_width)[0]
+        for line in screen:
+            assert len(strip_ansi(line)) <= surface._viewport_width
+    finally:
+        surface.stop(print_final=False)
+
+
+# ---- 退出输出 -------------------------------------------------------------
+
+def test_exit_output_transcript_dumps_conversation() -> None:
+    written: list[str] = []
+    surface = _surface(write=written.append, exit_output="transcript")
+    surface.start()
+    surface.write_transcript("kept line\n")
+    surface.stop(print_final=True)
+    assert "kept line" in "".join(written)
+
+
+def test_exit_output_resume_hint_prints_one_line() -> None:
+    written: list[str] = []
+    surface = _surface(write=written.append, exit_output="resume-hint")
+    surface.start()
+    surface.write_transcript("long conversation body\n" * 5)
+    surface.exit_hint = "会话已保存：krelcode --resume abc123"
+    surface.stop(print_final=True)
+    frame = "".join(written)
+    tail = frame.split("\x1b[?1049l", 1)[-1]
+    assert "krelcode --resume abc123" in tail
+    assert "long conversation body" not in tail
+
+
+def test_unknown_settings_fall_back_safely() -> None:
+    surface = _surface(scrollbar="weird", exit_output="weird")
+    assert surface.scrollbar == "auto"
+    assert surface.exit_output == "transcript"
+
+
+# ---- 键位路由（编辑器 → 转写区） -----------------------------------------
+
+def test_editor_routes_fullscreen_keys() -> None:
+    """Ctrl+F 开搜索、搜索态下字符进查询、Enter 下一个、Esc 关闭。"""
+    from krelcode.ui.repl_primitives import TerminalLineEditor
+
+    routed: list[str] = []
+    surface = _surface()
+    surface.start()
+    try:
+        editor = TerminalLineEditor(
+            prompt=None,  # type: ignore[arg-type]
+            suggest=lambda text: [],
+            on_viewport_key=lambda key: (
+                routed.append(key) or surface.handle_viewport_key(key)),
+            viewport_search_active=(lambda: surface.search.active),
+        )
+        # 编辑器里的路由是纯函数式的：直接验证映射表与搜索态判定
+        assert editor._VIEWPORT_KEYS[b"[5~"] == "pageup"
+        assert editor._VIEWPORT_KEYS[b"[1;6A"] == "prompt-prev"
+        assert editor._VIEWPORT_KEYS[b"[1;6B"] == "prompt-next"
+        assert editor._VIEWPORT_KEYS[b"[70;6u"] == "search"
+        assert editor._search_active() is False
+        surface.begin_search()
+        assert editor._search_active() is True
+        assert editor._route_viewport("search-text:x") is True
+        assert routed[-1] == "search-text:x"
+    finally:
+        surface.stop(print_final=False)

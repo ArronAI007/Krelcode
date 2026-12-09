@@ -6,7 +6,8 @@ import os
 import io
 import sys
 
-from krelcode.ui.alt_screen import AltScreenPrompt, AltScreenSurface
+from krelcode.ui.alt_screen import AltScreenSurface
+from krelcode.ui.tui.alt_screen_prompt import AltScreenPrompt
 from krelcode.ui.tui.selection import SelectionPoint
 from krelcode.ui.input_view import build_bottom_lines, build_input_window
 from krelcode.ui.tui.editor_layout import layout_text

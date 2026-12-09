@@ -50,6 +50,15 @@ class Viewport:
         self.follow_end = True
         self.top = self.max_top
 
+    def scroll_to(self, row: int) -> None:
+        """把指定内容行滚入视口（搜索/提示跳转用），不改变 follow_end 语义。"""
+        target = max(0, min(self.max_top, int(row)))
+        if self.follow_end and target >= self.max_top:
+            self.scroll_to_end()
+            return
+        self.follow_end = False
+        self.top = target
+
 
 class ViewportFieldsMixin:
     """Expose the historical scroll fields backed by a Viewport."""

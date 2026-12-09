@@ -638,6 +638,10 @@ class UiSettings:
     mouse: bool = False
     diff_review: bool = False
     output_styles: Tuple[str, ...] = ()
+    #: 全屏滚动条：auto（内容超出才显示）| always | hidden
+    fullscreen_scrollbar: str = ""
+    #: 退出输出：transcript（回填会话）| resume-hint（只留一行恢复提示）
+    fullscreen_exit_output: str = ""
 
     @classmethod
     def from_config(
@@ -648,6 +652,8 @@ class UiSettings:
             mouse=r.flag("mouse", False),
             diff_review=r.flag("diff_review", False),
             output_styles=r.texts("output_styles"),
+            fullscreen_scrollbar=r.text("fullscreen_scrollbar"),
+            fullscreen_exit_output=r.text("fullscreen_exit_output"),
         )
 
 

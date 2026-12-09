@@ -26,6 +26,8 @@ from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
 from .terminal_markdown import render_markdown
 from .tui.components import LineCache, Thinking, Transcript
+from .tui.scrollbar import scrollbar_cell, scrollbar_visible
+from .tui.transcript_search import SearchState
 from .tui.mouse import (
     MOUSE_DISABLE,
     MOUSE_ENABLE,
@@ -84,6 +86,8 @@ class AltScreenSurface(ViewportFieldsMixin):
         write: Optional[Callable[[str], None]] = None,
         clipboard: Optional[Callable[[str], bool]] = None,
         color: Optional[bool] = None,
+        scrollbar: str = "auto",
+        exit_output: str = "transcript",
     ) -> None:
         self._terminal_stream = sys.stdout
         self._terminal_write = write or self._write_terminal
@@ -114,6 +118,17 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._frame_pending = False
         self._flush_handle: Optional[asyncio.TimerHandle] = None
         self.notice_text = ""
+        # 滚动条：auto（内容超出才显示）/ always / hidden
+        self.scrollbar = (
+            scrollbar if scrollbar in {"auto", "always", "hidden"} else "auto")
+        # 退出输出：transcript（回填会话）/ resume-hint（只留一行恢复提示）
+        self.exit_output = (
+            exit_output if exit_output in {"transcript", "resume-hint"}
+            else "transcript")
+        self.exit_hint = ""
+        # 转写区搜索（Ctrl+F）与提示消息跳转（Ctrl+Shift+↑/↓）
+        self.search = SearchState()
+        self._prompt_rows: list[int] = []
 
         self.input_text = ""
         self.input_visible = False
@@ -193,6 +208,8 @@ class AltScreenSurface(ViewportFieldsMixin):
                 self.FINAL_DUMP_MAX_LINES):
             kept = final.split("\n")[-self.FINAL_DUMP_MAX_LINES:]
             final = "…（更早的内容已省略）\n" + "\n".join(kept)
+        if print_final and self.exit_output == "resume-hint":
+            final = self.exit_hint or "会话已保存 · 用 krelcode --resume 继续"
         self._terminal_write(DISABLE_BUTTON_MOUSE + LEAVE_ALT_SCREEN + RESET)
         if self._old_stdout is not None:
             sys.stdout = self._old_stdout
@@ -228,6 +245,67 @@ class AltScreenSurface(ViewportFieldsMixin):
         return Transcript(
             source, thinking, self._clickables, lines=self._line_cache,
         ).render(columns)
+
+    # ---- 搜索（状态在 SearchState，这里只做渲染与滚动）-------------------
+    @property
+    def search_active(self) -> bool:
+        return self.search.active
+
+    def begin_search(self) -> None:
+        self.search.begin()
+        self.input_visible = True
+        self.render(force=True)
+
+    def close_search(self) -> None:
+        self.search.close()
+        self.render(force=True)
+
+    def search_step(self, delta: int) -> None:
+        if self.search.step(delta):
+            self._select_match()
+
+    def _search_content(self) -> list[str]:
+        content, _clicks = self._render_content(self._viewport_width)
+        return content
+
+    def _select_match(self) -> None:
+        row = self.search.current_row
+        if row is not None:
+            self.viewport.scroll_to(row)
+        self.render(force=True)
+
+    def mark_prompt(self) -> None:
+        """记录一条用户提示所在的行（Ctrl+Shift+↑/↓ 跳转用）。"""
+        row = len(self.transcript) - 1
+        if row >= 0:
+            self._prompt_rows.append(row)
+
+    def _prompt_jump(self, step: int) -> bool:
+        if not self._prompt_rows:
+            return False
+        current = self.viewport.top
+        candidates = (
+            [row for row in self._prompt_rows if row > current]
+            if step > 0 else
+            [row for row in self._prompt_rows if row < current]
+        )
+        if not candidates:
+            return False
+        target = min(candidates) if step > 0 else max(candidates)
+        self.follow_end = False
+        self.viewport.scroll_to(target)
+        self.render(force=True)
+        return True
+
+    def _scrollbar_visible(self, columns: int = 0) -> bool:
+        del columns
+        return scrollbar_visible(
+            self.scrollbar, len(self.viewport.content), self._viewport_height)
+
+    def _scrollbar_cell(self, index: int) -> str:
+        return scrollbar_cell(
+            self.viewport.top, len(self.viewport.content),
+            self._viewport_height, index)
 
     def mark_tool(self, index: int) -> None:
         self._mark_current("tool", str(index))
@@ -396,6 +474,34 @@ class AltScreenSurface(ViewportFieldsMixin):
 
     def handle_viewport_key(self, key: str) -> bool:
         page = max(1, self._viewport_height - 1)
+        if key == "search":
+            self.begin_search()
+            return True
+        if key == "search-close":
+            if self.search.active:
+                self.search.close()
+                self.render(force=True)
+                return True
+            return False
+        if key in {"search-next", "search-prev"}:
+            self.search_step(1 if key == "search-next" else -1)
+            return True
+        if key == "search-backspace":
+            self.search.backspace(self._search_content(), self.viewport.top)
+            self._select_match()
+            return True
+        if key.startswith("search-text:"):
+            self.search.typed(
+                key[len("search-text:"):], self._search_content(),
+                self.viewport.top)
+            self._select_match()
+            return True
+        if key == "prompt-prev":
+            return self._prompt_jump(-1)
+        if key == "prompt-next":
+            return self._prompt_jump(1)
+        if self.search.active:
+            return False
         if key == "pageup":
             self.scroll_by(-page)
             return True
@@ -498,10 +604,11 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._last_frame_at = now
         self._frame_pending = False
         columns, rows = shutil.get_terminal_size((80, 24))
-        self._viewport_width = max(1, columns)
+        with_scrollbar = self._scrollbar_visible(columns)
+        self._viewport_width = max(1, columns - (1 if with_scrollbar else 0))
         bottom = self._bottom_lines(columns)
         self._viewport_height = max(1, rows - len(bottom))
-        content, clickables = self._render_content(columns)
+        content, clickables = self._render_content(self._viewport_width)
         self.viewport.set_content(content)
         self.viewport.sync()
         viewport = self.viewport.visible()
@@ -513,9 +620,17 @@ class AltScreenSurface(ViewportFieldsMixin):
         while len(viewport) < self._viewport_height:
             viewport.append("")
         screen = [
-            self._selection_line(line, self.viewport.top + index, columns)
+            self._selection_line(
+                line, self.viewport.top + index, self._viewport_width)
             for index, line in enumerate(viewport)
         ]
+        if self.search.active and self.search.query:
+            screen = [self.search.highlight(line) for line in screen]
+        if with_scrollbar:
+            screen = [
+                line + self._scrollbar_cell(index)
+                for index, line in enumerate(screen)
+            ]
         screen.extend(fit_line(line, columns) for line in bottom)
         output = SYNC_BEGIN + CLEAR_SCREEN + "\n".join(screen)
         cursor_row = self._viewport_height + self._input_cursor_screen_row()
@@ -606,7 +721,9 @@ class AltScreenSurface(ViewportFieldsMixin):
     def _bottom_lines(self, columns: int) -> list[str]:
         rows = shutil.get_terminal_size((80, 24)).lines
         panels = self.panels
-        if self.notice_text:
+        if self.search.active:
+            panels = (*panels, self.search.bar(columns))
+        elif self.notice_text:
             panels = (*panels, self.notice_text)
         dock = BottomDock(
             panels=PanelDock(panels),
@@ -624,91 +741,3 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._input_window = dock.input.window
         return bottom
 
-class AltScreenPrompt(InputClickMixin, PromptWriter):
-    """PromptWriter-compatible facade backed by :class:`AltScreenSurface`."""
-
-    surface: AltScreenSurface
-
-    def __init__(self, surface: AltScreenSurface, *, color: bool) -> None:
-        super().__init__(enabled=False, color=color)
-        self.surface = surface
-        self._alt_text = ""
-        self._alt_visible = False
-
-    @property
-    def cursor_row_relative(self) -> int:
-        return self.surface._input_cursor_screen_row()
-
-    @property
-    def rendered_rows(self) -> int:
-        return len(self.surface._bottom_lines(shutil.get_terminal_size((80, 24)).columns))
-
-    def show(self, text: str) -> None:
-        self._alt_text = text
-        self._alt_visible = True
-        self.surface.set_input(
-            text,
-            cursor_row=max(0, len(text.split("\n")) - 1),
-            cursor_column=_display_width(text.split("\n")[-1]),
-            visible=True,
-        )
-
-    def update(
-        self,
-        text: str,
-        suggestions: Optional[list[str]] = None,
-        *,
-        cursor_row: Optional[int] = None,
-        cursor_column: Optional[int] = None,
-    ) -> None:
-        self._alt_text = text
-        self._alt_visible = True
-        lines = text.split("\n")
-        row = len(lines) - 1 if cursor_row is None else cursor_row
-        column = (
-            _display_width(lines[row])
-            if cursor_column is None else cursor_column
-        )
-        self.surface.set_input(
-            text,
-            tuple(suggestions or ()),
-            cursor_row=row,
-            cursor_column=column,
-            visible=True,
-        )
-
-    def set_panels(self, lines: list[str] | tuple[str, ...], *, redraw: bool = True) -> None:
-        self.surface.set_panels(lines)
-
-    def set_status(self, status: str) -> None:
-        self.surface.set_status(status)
-
-    def suspend(self) -> None:
-        self._alt_visible = False
-        self.surface.hide_input()
-
-    def hide(self) -> None:
-        self.suspend()
-
-    def resume_or_show(self, fallback: str) -> None:
-        if not self._alt_visible:
-            text = self._alt_text or fallback
-            self.show(text)
-
-    def retarget_prompt(self, old: str, new: str) -> None:
-        if self._alt_text.startswith(old):
-            self._alt_text = new + self._alt_text[len(old):]
-            if self._alt_visible:
-                self.show(self._alt_text)
-
-    def submitted(self, *, raw: bool = True) -> None:
-        submitted = self._alt_text.rstrip()
-        if raw and submitted:
-            self.surface.write_transcript(submitted + "\n")
-        self._alt_text = ""
-        self.hide()
-
-    def finish(self) -> None:
-        self.hide()
-
-__all__ = ["AltScreenPrompt", "AltScreenSurface", "strip_ansi", "visible_width"]

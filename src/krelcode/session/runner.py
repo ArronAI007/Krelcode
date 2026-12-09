@@ -261,6 +261,11 @@ async def run_session(
             input_broker=user_input_broker,
             tui_mouse=bool(getattr(args, "tui_mouse", False)),
             ui_mode=str(getattr(args, "ui_mode", "fullscreen") or "fullscreen"),
+            ui_scrollbar=str(
+                getattr(args, "ui_scrollbar", "auto") or "auto"),
+            ui_exit_output=str(
+                getattr(args, "ui_exit_output", "transcript")
+                or "transcript"),
         )
 
     try:

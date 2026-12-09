@@ -180,6 +180,18 @@ async def build_application_context(
     if args.ui_mode not in {"native", "fullscreen"}:
         raise BuildStageError(
             f"未知 [ui].mode: {args.ui_mode!r}；可用: native, fullscreen")
+    if getattr(args, "ui_scrollbar", None) is None:
+        args.ui_scrollbar = settings.ui.fullscreen_scrollbar or "auto"
+    if args.ui_scrollbar not in {"auto", "always", "hidden"}:
+        raise BuildStageError(
+            f"未知 [ui].fullscreen_scrollbar: {args.ui_scrollbar!r}；"
+            "可用: auto, always, hidden")
+    if getattr(args, "ui_exit_output", None) is None:
+        args.ui_exit_output = settings.ui.fullscreen_exit_output or "transcript"
+    if args.ui_exit_output not in {"transcript", "resume-hint"}:
+        raise BuildStageError(
+            f"未知 [ui].fullscreen_exit_output: {args.ui_exit_output!r}；"
+            "可用: transcript, resume-hint")
 
     return ApplicationBuildContext(
         args=args,

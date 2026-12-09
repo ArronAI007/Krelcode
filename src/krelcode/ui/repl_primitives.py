@@ -120,6 +120,8 @@ class TerminalLineEditor:
                  on_mouse_click: Optional[Callable[[MouseEvent], bool]] = None,
                  on_copy: Optional[Callable[[], bool]] = None,
                  on_overlay_key: Optional[Callable[[str], bool]] = None,
+                 on_viewport_key: Optional[Callable[[str], bool]] = None,
+                 viewport_search_active: Optional[Callable[[], bool]] = None,
                  on_external_editor: Optional[
                      Callable[[str], Optional[str]]] = None,
                  ) -> None:
@@ -132,6 +134,8 @@ class TerminalLineEditor:
         self._on_mouse_click = on_mouse_click
         self._on_copy = on_copy
         self._on_overlay_key = on_overlay_key
+        self._on_viewport_key = on_viewport_key
+        self._viewport_search_active = viewport_search_active
         self._on_external_editor = on_external_editor
         self._session: Optional[EditSession] = None
         self._jump_mode: Optional[str] = None
@@ -243,6 +247,18 @@ class TerminalLineEditor:
                     continue
                 if data == b"\x1b":
                     sequence = self._read_escape_sequence(fd)
+                    if self._search_active():
+                        # 搜索态：Esc 关闭，其它转写区键照常
+                        if self._route_viewport(
+                            "search-close" if sequence == b""
+                            else self._VIEWPORT_KEYS.get(sequence, "")
+                        ):
+                            self._refresh(prompt_text(), buffer, search=search)
+                            continue
+                    viewport_key = self._VIEWPORT_KEYS.get(sequence, "")
+                    if viewport_key and self._route_viewport(viewport_key):
+                        self._refresh(prompt_text(), buffer, search=search)
+                        continue
                     if sequence.startswith((b"[<", b"[M")):
                         _mouse_debug(
                             f"escape={sequence.hex()} "
@@ -375,6 +391,20 @@ class TerminalLineEditor:
                     continue
                 char = decoder.decode(data)
                 if not char:
+                    continue
+                if self._search_active():
+                    if char in ("\x1b", "\x03"):
+                        self._route_viewport("search-close")
+                    elif char in ("\r", "\n"):
+                        self._route_viewport("search-next")
+                    elif char in ("\x7f", "\x08"):
+                        self._route_viewport("search-backspace")
+                    elif char >= " ":
+                        self._route_viewport(f"search-text:{char}")
+                    self._refresh(prompt_text(), buffer, search=search)
+                    continue
+                if char == "\x06" and self._route_viewport("search"):
+                    self._refresh(prompt_text(), buffer, search=search)
                     continue
                 if self._on_overlay_key is not None and self._on_overlay_key(char):
                     self._refresh(prompt_text(), buffer, search=search)
@@ -592,6 +622,22 @@ class TerminalLineEditor:
         if limit_reached:
             text += "\n[粘贴内容过大，已截断]"
         return text
+
+    #: 全屏转写区专用按键（pi 的 tui.altScreen.*）：先于编辑器动作处理。
+    _VIEWPORT_KEYS = {
+        b"[5~": "pageup", b"[6~": "pagedown",
+        b"[1;6A": "prompt-prev", b"[1;5A": "prompt-prev",
+        b"[1;6B": "prompt-next", b"[1;5B": "prompt-next",
+        b"[70;6u": "search",  b"[70;5u": "search",
+    }
+
+    def _route_viewport(self, key: str) -> bool:
+        handler = self._on_viewport_key
+        return bool(handler(key)) if handler is not None else False
+
+    def _search_active(self) -> bool:
+        probe = self._viewport_search_active
+        return bool(probe()) if probe is not None else False
 
     @staticmethod
     def _set_mouse_reporting(fd: int, enabled: bool) -> None:

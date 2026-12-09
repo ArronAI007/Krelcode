@@ -33,7 +33,9 @@ from ..session.repl_session import ReplSessionRunner
 from ..session.state import SessionViewState
 from ..contracts.approvals import ApprovalScope
 from .approval import ApprovalRequest
-from .alt_screen import AltScreenPrompt, AltScreenSurface
+from .alt_screen import AltScreenSurface
+from .presenter_mouse import TranscriptMouseMixin
+from .tui.alt_screen_prompt import AltScreenPrompt
 from .diff_review import (
     DiffPager,
     DiffReview,
@@ -88,7 +90,7 @@ def _compact_token_count(value: object) -> str:
     return str(number)
 
 
-class TerminalPresenter:
+class TerminalPresenter(TranscriptMouseMixin):
     """Render one interactive conversation into a terminal."""
 
     def __init__(
@@ -104,6 +106,8 @@ class TerminalPresenter:
         persist_history: Optional[bool] = None,
         tui_mouse: bool = False,
         ui_mode: str = "fullscreen",
+        ui_scrollbar: str = "auto",
+        ui_exit_output: str = "transcript",
     ) -> None:
         self.loop = loop
         self.tool_names = tool_names
@@ -124,9 +128,17 @@ class TerminalPresenter:
             f"presenter requested={requested_mode} resolved={self.ui_mode} "
             f"stdin_tty={sys.stdin.isatty()} stdout_tty={sys.stdout.isatty()}")
         self.alt_screen: Optional[AltScreenSurface] = (
-            AltScreenSurface(color=self.use_color)
+            AltScreenSurface(
+                color=self.use_color,
+                scrollbar=ui_scrollbar,
+                exit_output=ui_exit_output,
+            )
             if self.ui_mode == "fullscreen" else None
         )
+        if self.alt_screen is not None and session_path:
+            self.alt_screen.exit_hint = (
+                f"会话已保存：krelcode --resume "
+                f"{pathlib.Path(session_path).stem}")
         self.prompt: PromptWriter = (
             AltScreenPrompt(self.alt_screen, color=self.use_color)
             if self.alt_screen is not None
@@ -261,12 +273,20 @@ class TerminalPresenter:
                 self.alt_screen is not None or self.tui_mouse),
             on_mouse_click=self.handle_transcript_mouse,
             on_overlay_key=self._handle_overlay_key,
+            on_viewport_key=(
+                self.alt_screen.handle_viewport_key
+                if self.alt_screen is not None else None),
+            viewport_search_active=self._viewport_search_active,
             on_copy=(
                 self.alt_screen.copy_selection
                 if self.alt_screen is not None else None
             ),
             on_external_editor=self._open_external_editor,
         )
+    def _viewport_search_active(self) -> bool:
+        surface = self.alt_screen
+        return bool(surface is not None and surface.search_active)
+
     def _open_external_editor(self, text: str) -> Optional[str]:
         return open_external_editor(
             text, prompt=self.prompt, emit=self._emit)
@@ -340,41 +360,6 @@ class TerminalPresenter:
         self._tool_click_anchors[index] = self._output_row_sequence
     def _register_thinking_click_anchor(self) -> None:
         self._thinking_click_anchor = self._output_row_sequence
-    def handle_transcript_mouse(self, event: MouseEvent) -> bool:
-        alt_screen = cast(
-            Optional[AltScreenSurface],
-            getattr(self, "alt_screen", None),
-        )
-        if alt_screen is not None:
-            return alt_screen.handle_mouse(event)
-        if not event.is_left_click:
-            return False
-        origin = self.panel_controller.cursor_origin_row
-        if origin is None:
-            return False
-        clicked_row = event.y - 1
-        if clicked_row >= origin:
-            return False
-        distance = origin - clicked_row
-        thinking_anchor = getattr(self, "_thinking_click_anchor", None)
-        if thinking_anchor is not None:
-            expected = self._output_row_sequence - thinking_anchor + 1
-            if distance == expected:
-                self._thinking_click_anchor = None
-                handled = self.renderer.expand_thinking()
-                if handled:
-                    self.prompt.resume_or_show(self.prompt_text)
-                return handled
-        for index, anchor in reversed(tuple(self._tool_click_anchors.items())):
-            expected = self._output_row_sequence - anchor + 1
-            if distance == expected:
-                self._tool_click_anchors.clear()
-                handled = self.renderer.expand_tool_output(str(index))
-                if handled:
-                    self.prompt.resume_or_show(self.prompt_text)
-                return handled
-        return False
-
     def start_alt_screen(self) -> None:
         _ui_debug(
             f"start_alt_screen resolved={self.ui_mode} "
