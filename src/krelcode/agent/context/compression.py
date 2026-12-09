@@ -12,6 +12,7 @@
 工具元数据生成降级摘要；已有摘要始终参与合并，避免信息逐轮衰减。
 """
 from __future__ import annotations
+import asyncio
 import json
 import time
 from dataclasses import dataclass, replace
@@ -324,7 +325,7 @@ class ContextManager:
         current_turn_id: str = "",
         microcompact: bool = True,
     ) -> CompactPreview:
-        """Preview without mutating history: eviction is planned, not copied."""
+        """Preview without mutating history (eviction is planned, not copied)."""
         before = self.meter.tokens(history)
         plan = self._pending_eviction = (
             self.microcompactor.plan(
@@ -483,12 +484,11 @@ class ContextManager:
             history_tokens=self.meter.tokens(history),
         ):
             return False
-        preview = self.preview_compact(
-            history, force=force, extra_tokens=extra_tokens,
+        preview = await asyncio.to_thread(  # 纯 CPU：别阻塞事件循环
+            self.preview_compact, history, force=force,
+            extra_tokens=extra_tokens, model_context_window=model_context_window,
             output_reserve_tokens=output_reserve_tokens,
-            model_context_window=model_context_window,
-            current_turn_id=current_turn_id,
-            microcompact=microcompact)
+            current_turn_id=current_turn_id, microcompact=microcompact)
 
         before_eviction_tokens = self.meter.tokens(history)
         before_eviction_tool_tokens = self.meter.tool_tokens(history)

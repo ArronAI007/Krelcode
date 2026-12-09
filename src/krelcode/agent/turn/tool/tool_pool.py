@@ -114,6 +114,8 @@ class TurnToolPool:
             core_names.update(
                 name for name in initial_tools if name in self._entries)
         self._loaded = frozenset(core_names)
+        self._revision = 0
+        self._specs_cache: Optional[Tuple[int, List[dict[str, object]]]] = None
         if intent is not None:
             bundled = {
                 name
@@ -122,6 +124,7 @@ class TurnToolPool:
                 if name in self._entries
             }
             self._loaded = frozenset((*self._loaded, *bundled))
+            self._bump_revision()
         self._advertised: frozenset[str] = frozenset()
         self._skill_allowlist: Optional[frozenset[str]] = None
 
@@ -198,11 +201,30 @@ class TurnToolPool:
             )
         return None
 
+    @property
+    def revision(self) -> int:
+        """改动计数：加载/卸载工具时 +1（兄弟层据此缓存 schema 派生量）。"""
+        return self._revision
+
     def tool_specs(self) -> List[dict[str, object]]:
-        """Return sorted full schemas and record this request's execute boundary."""
+        """Return sorted full schemas and record this request's execute boundary.
+
+        The rendered schema list is cached until the loaded set changes: it is
+        rebuilt every model step otherwise, and each entry deep-copies its
+        JSON schema.
+        """
         specs = self.prompt_specs()
         self._advertised = frozenset(spec.name for spec in specs)
-        return [spec.as_tool_spec() for spec in specs]
+        cached = self._specs_cache
+        if cached is not None and cached[0] == self._revision:
+            return cached[1]
+        rendered = [spec.as_tool_spec() for spec in specs]
+        self._specs_cache = (self._revision, rendered)
+        return rendered
+
+    def _bump_revision(self) -> None:
+        self._revision += 1
+        self._specs_cache = None
 
     def prompt_specs(self) -> List[ToolPromptSpec]:
         """Return the canonical model-facing specs for loaded tools."""
@@ -259,6 +281,7 @@ class TurnToolPool:
         if name not in self._entries:
             return False
         self._loaded = frozenset((*self._loaded, name))
+        self._bump_revision()
         self._advertised = frozenset((*self._advertised, name))
         return True
 
@@ -362,6 +385,7 @@ class TurnToolPool:
         }
         if requested:
             self._loaded = frozenset((*self._loaded, *requested))
+            self._bump_revision()
         return tuple(sorted(requested))
 
     def restrict_to(self, names: Sequence[str]) -> None:
@@ -381,6 +405,7 @@ class TurnToolPool:
             name for name in self._loaded if name in self._entries)
         self._advertised = frozenset(
             name for name in self._advertised if name in self._entries)
+        self._bump_revision()
 
     def load(self, names: Sequence[str]) -> Tuple[str, ...]:
         """Compatibility alias for ToolSearch and diagnostics callers."""

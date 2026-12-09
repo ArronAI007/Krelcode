@@ -39,9 +39,19 @@ class ContextWorkspaceSyncMixin:
             host.pending_context_refresh = False
             current_plan = getattr(host, "last_context_plan", None)
             if current_plan is not None:
-                host.last_context_plan = replace(current_plan, history_digest=history_digest(host.history))
+                host.last_context_plan = replace(
+                    current_plan,
+                    history_digest=self._plan_history_digest(host))
             return bundle
 
+
+        def _plan_history_digest(self, host: object) -> str:
+            """复用增量缓存的 digest（与 history_digest 逐字节一致，但 O(新增)）。"""
+            coordinator = getattr(host, "context_coordinator", None)
+            metrics = getattr(coordinator, "history_metrics", None)
+            if metrics is not None:
+                return metrics.measure(host.history).digest
+            return history_digest(host.history)
 
         def sync_context_attachments(
             self,

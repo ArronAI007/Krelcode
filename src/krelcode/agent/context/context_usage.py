@@ -89,18 +89,33 @@ _CATEGORIES = (
 )
 
 
+#: 单个工具 schema 列表的派生量缓存（TurnToolPool 现在复用同一份列表，
+#: 因此按对象身份命中；只保留一份，避免长期持有旧列表）。
+_SCHEMA_TOKENS_CACHE: dict[int, tuple[object, int]] = {}
+
+
 def estimate_tool_schema_tokens(
     specs: Sequence[Mapping[str, object]],
 ) -> int:
-    """Estimate the provider-facing JSON schema payload size."""
+    """Estimate the provider-facing JSON schema payload size.
+
+    Called once per model step; the schema payload is ~72KB for 30 tools, so a
+    stable spec list (same object) is memoized instead of re-serialized.
+    """
     if not specs:
         return 0
+    cached = _SCHEMA_TOKENS_CACHE.get(id(specs))
+    if cached is not None and cached[0] is specs:
+        return cached[1]
     try:
         rendered = json.dumps(
             list(specs), ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError):
         rendered = repr(list(specs))
-    return estimate_text_tokens(rendered)
+    tokens = estimate_text_tokens(rendered)
+    _SCHEMA_TOKENS_CACHE.clear()
+    _SCHEMA_TOKENS_CACHE[id(specs)] = (specs, tokens)
+    return tokens
 
 
 def build_context_usage_snapshot(
