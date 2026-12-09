@@ -296,3 +296,57 @@ def test_copied_text_trims_trailing_padding() -> None:
         assert all(not line.endswith(" ") for line in copied[0].split("\n"))
     finally:
         surface.stop(print_final=False)
+
+
+# ---- 流式不闪：只重画变化的行（pi 的差量重绘） ----------------------------
+
+def test_streaming_repaints_only_changed_rows() -> None:
+    """流式期间不得整屏清除；每帧只重画变化的行（闪烁来源是 CLEAR_SCREEN）。"""
+    frames: list[str] = []
+    surface = _surface(write=frames.append)
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        for index in range(5):
+            surface.write_transcript(f"history {index}\n")
+        surface.render(force=True)      # 先稳定下来（整屏一次）
+        frames.clear()
+        for index in range(5):
+            surface.write_transcript(f"streamed {index}\n")
+        body = "".join(frames)
+        assert "\x1b[2J" not in body, "流式帧不得整屏清除"
+        repaints = [frame.count("\x1b[K") for frame in frames]
+        # 触底滚动那一帧会整体位移（正常）；其余帧只重画 1~2 行
+        incremental = [count for count in repaints if count <= 2]
+        assert len(incremental) >= len(repaints) - 1, f"重画行数: {repaints}"
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_unchanged_frame_does_not_repaint_rows() -> None:
+    frames: list[str] = []
+    surface = _surface(write=frames.append)
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.write_transcript("stable\n")
+        surface.render(force=True)
+        frames.clear()
+        surface.render(force=False)
+        assert all("\x1b[K" not in frame for frame in frames)
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_force_repaints_whole_screen() -> None:
+    frames: list[str] = []
+    surface = _surface(write=frames.append)
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.write_transcript("line\n")
+        frames.clear()
+        surface.render(force=True)
+        assert "\x1b[2J" in frames[-1], "force = 整屏重绘（尺寸变化/重进全屏）"
+    finally:
+        surface.stop(print_final=False)

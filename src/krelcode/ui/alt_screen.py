@@ -117,6 +117,8 @@ class AltScreenSurface(ViewportFieldsMixin):
         self.selection = SelectionController()
         self.mouse = MouseController(self.selection)
         self._last_render = ""
+        #: 上一帧真正画到屏幕上的行（差量重绘用；None 表示还没画过）
+        self._painted_rows: Optional[list[str]] = None
         # 流式输出：每行渲染结果按对象身份缓存，配合帧节流（见 render/flush）
         self._line_cache = LineCache()
         self._last_frame_at = 0.0
@@ -194,6 +196,7 @@ class AltScreenSurface(ViewportFieldsMixin):
         self._old_stdout = sys.stdout
         sys.stdout = self._proxy
         restore_hooks.mark_alt_screen(True)
+        self._painted_rows = None
         self._terminal_write(ENTER_ALT_SCREEN + ENABLE_BUTTON_MOUSE + SHOW_CURSOR)
         self.render(force=True)
 
@@ -658,7 +661,6 @@ class AltScreenSurface(ViewportFieldsMixin):
                 for index, line in enumerate(screen)
             ]
         screen.extend(fit_line(line, columns) for line in bottom)
-        output = SYNC_BEGIN + CLEAR_SCREEN + "\n".join(screen)
         cursor_row = self._viewport_height + self._input_cursor_screen_row()
         cursor_column = min(
             columns,
@@ -666,11 +668,29 @@ class AltScreenSurface(ViewportFieldsMixin):
             if self.input_visible
             else self.input_cursor_column + _display_width(self._prompt_prefix()),
         )
-        output += (
+        cursor = (
             f"\x1b[{max(1, cursor_row + 1)};{max(1, cursor_column + 1)}H"
             + (SHOW_CURSOR if self.input_visible else HIDE_CURSOR)
-            + SYNC_END
         )
+        # 只重画变化的行：整屏 CLEAR + 全量重绘会让流式输出明显闪烁（pi 也做差量）。
+        previous = None if force else self._painted_rows
+        parts: list[str] = []
+        if previous is None or len(previous) != len(screen):
+            parts.append(CLEAR_SCREEN)
+            parts.extend(
+                f"{line}\x1b[K" + ("\r\n" if index < len(screen) - 1 else "")
+                for index, line in enumerate(screen)
+            )
+        else:
+            for index, line in enumerate(screen):
+                if line == previous[index]:
+                    continue
+                parts.append(f"\x1b[{index + 1};1H{line}\x1b[K")
+        self._painted_rows = list(screen)
+        output = SYNC_BEGIN + "".join(parts) + cursor + SYNC_END
+        if not parts and not force:
+            # 画面没变：只把光标放回去，避免整帧重写
+            output = SYNC_BEGIN + cursor + SYNC_END
         if force or output != self._last_render:
             self._last_render = output
             self._terminal_write(output)
@@ -683,21 +703,27 @@ class AltScreenSurface(ViewportFieldsMixin):
         except RuntimeError:
             loop = None
         if loop is None:
-            # 同步调用（测试、一次性渲染）：没有事件循环可等，直接落盘
-            self._frame_pending = False
-            self.render(force=True)
+            # 同步调用（测试、一次性渲染）：没有事件循环可等，立刻出帧。
+            # 注意要**走差量**（不能 force），否则每帧整屏重绘 → 闪烁。
+            self._render_pending()
             return
         self._flush_handle = loop.call_later(delay, self._on_flush_timer)
 
     def _on_flush_timer(self) -> None:
         self._flush_handle = None
         if self._frame_pending:
-            self.render(force=True)
+            self._render_pending()
+
+    def _render_pending(self) -> None:
+        """把待画帧落盘：绕过节流但仍走差量（force 会整屏重绘 → 闪烁）。"""
+        self._frame_pending = False
+        self._last_frame_at = 0.0
+        self.render()
 
     def flush(self) -> None:
         """把被节流吞掉的那一帧画出来（流结束/工具边界/退出前必须调用）。"""
         if self._frame_pending:
-            self.render(force=True)
+            self._render_pending()
 
     # ---- 复制反馈 ---------------------------------------------------------
     def notice(self, text: str) -> None:
