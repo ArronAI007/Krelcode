@@ -95,6 +95,21 @@ class LLMThinkingDelta(AgentEvent):
     text: str
 
 @dataclass(frozen=True)
+class LLMToolCallStartedDelta(AgentEvent):
+    """A tool call is forming in the model stream, before it can execute."""
+
+    index: int
+    call_id: str
+    name: str
+
+@dataclass(frozen=True)
+class LLMToolCallArgumentsDelta(AgentEvent):
+    """Raw JSON fragment for a tool call that is still streaming."""
+
+    index: int
+    partial_json: str
+
+@dataclass(frozen=True)
 class LLMResponseReceived(AgentEvent):
     message: Message
     usage: Dict[str, int] = field(default_factory=dict)

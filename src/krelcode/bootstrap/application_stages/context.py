@@ -176,7 +176,7 @@ async def build_application_context(
     if getattr(args, "tui_mouse", None) is None:
         args.tui_mouse = settings.ui.mouse
     if getattr(args, "ui_mode", None) is None:
-        args.ui_mode = settings.ui.mode or "fullscreen"
+        args.ui_mode = settings.ui.mode or "native"
     if args.ui_mode not in {"native", "fullscreen"}:
         raise BuildStageError(
             f"未知 [ui].mode: {args.ui_mode!r}；可用: native, fullscreen")

@@ -22,6 +22,7 @@ __all__ = [
     "TOOL_PANEL_WIDTH",
     "ToolLineMixin",
     "visible_width",
+    "wrap_tool_content",
 ]
 
 RESET = "\x1b[0m"
@@ -41,6 +42,17 @@ def visible_width(text: str) -> int:
     return sum(
         2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
         for ch in plain)
+
+
+def wrap_tool_content(text: str, width: int = 120) -> list[str]:
+    """Hard-wrap overlong physical lines while preserving empty rows."""
+    lines: list[str] = []
+    for line in text.splitlines() or [""]:
+        if not line:
+            lines.append("")
+            continue
+        lines.extend(line[start:start + width] for start in range(0, len(line), width))
+    return lines
 
 
 class ToolLineMixin:
@@ -70,3 +82,19 @@ class ToolLineMixin:
             self._write(RESET + "\n")
         else:
             self._write(text + "\n")
+
+    def _tool_inline_block(
+        self, index: int, content: str, max_lines: int,
+    ) -> int:
+        """Render the first result rows and return the visible count."""
+        if not content.strip():
+            return 0
+        lines = wrap_tool_content(content)
+        shown = lines[:max_lines]
+        for line in shown:
+            self._panel_line(f"  │ {line}")
+        hidden = len(lines) - len(shown)
+        if hidden > 0:
+            self._panel_line(
+                f"  │ … 另有 {hidden} 行（/tool-output {index} 展开）")
+        return len(shown)

@@ -83,6 +83,7 @@ class MouseController:
         if event.button & 32:
             if self.selection.active:
                 self.selection.drag(point(event))
+                refresh()
             return True
         if event.is_left_click:
             self.selection.begin(point(event))
@@ -94,11 +95,12 @@ class MouseController:
             if dragged:
                 # 复制后**保留**选区高亮：用户要看得见自己选了什么。
                 # 清除时机：再次按下（新选区）、滚动、输入、或显式 clear。
+                refresh()
                 copy()
             else:
                 activate(event)
                 self.selection.clear()
-            refresh()
+                refresh()
             return True
         return True
 

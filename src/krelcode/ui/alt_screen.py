@@ -9,18 +9,16 @@ editor as the input authority.
 from __future__ import annotations
 
 import asyncio
-import base64
 import io
-import os
 import re
 import shutil
-import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional, TextIO
 
 from .prompt_writer import PromptWriter, _display_width
+from .clipboard_copy import SelectionClipboardMixin
 from .input_view import InputClickMixin, InputWindow
 from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
@@ -39,7 +37,6 @@ from .tui.thinking_view import ThinkingBlock, ThinkingViewMixin
 from .tui.text import (
     apply_selection_highlight,
     split_ansi_columns,
-    _slice_display,
     fit_line,
     strip_ansi,
     visible_width,
@@ -74,7 +71,9 @@ class _TranscriptWriter(io.TextIOBase):
         self.surface.write_transcript(text)
         return len(text)
 
-class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
+class AltScreenSurface(
+    SelectionClipboardMixin, ThinkingViewMixin, ViewportFieldsMixin,
+):
     """Fullscreen viewport with application-owned scrolling and selection."""
 
     # 退出时回填到主屏幕的最大行数；更早的内容省略，避免刷屏整屏历史。
@@ -87,11 +86,12 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
         color: Optional[bool] = None,
         scrollbar: str = "auto",
         exit_output: str = "transcript",
-        show_thinking: bool = False,
+        show_thinking: bool = True,
     ) -> None:
         self._terminal_stream = sys.stdout
         self._terminal_write = write or self._write_terminal
         self._clipboard = clipboard or self._system_clipboard
+        self._clipboard_init()
         self._color = auto_color() if color is None else color
         self._active = False
         self._old_stdout: Optional[TextIO] = None
@@ -152,37 +152,6 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
         self._terminal_stream.write(text)
         self._terminal_stream.flush()
 
-    @staticmethod
-    def _system_clipboard(text: str) -> bool:
-        commands: list[list[str]]
-        if sys.platform == "darwin":
-            commands = [["pbcopy"]]
-        elif os.name == "nt":
-            commands = [["clip"]]
-        else:
-            commands = [
-                ["wl-copy"],
-                ["xclip", "-selection", "clipboard"],
-                ["xsel", "--clipboard", "--input"],
-            ]
-        for command in commands:
-            if shutil.which(command[0]) is None:
-                continue
-            try:
-                completed = subprocess.run(
-                    command,
-                    input=text.encode("utf-8"),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
-                )
-                if completed.returncode == 0:
-                    return True
-            except (OSError, subprocess.SubprocessError):
-                continue
-        return False
-
     @property
     def active(self) -> bool:
         return self._active
@@ -191,6 +160,10 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
         if self._active:
             return
         self._active = True
+        try:
+            self._clipboard_bind_loop(asyncio.get_running_loop())
+        except RuntimeError:
+            self._clipboard_loop = None
         self.selection.clear()
         self._old_stdout = sys.stdout
         sys.stdout = self._proxy
@@ -209,6 +182,7 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
                 cancel()
             self._flush_handle = None
         self._flush_pending()
+        self.flush_clipboard(timeout=0.25)
         final = "\n".join(
             strip_ansi(line)
             for index, line in enumerate(self.transcript)
@@ -378,6 +352,42 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
             self.scroll_to_end(render=False)
         self.render()
 
+    def begin_stream_reconcile(self) -> int:
+        """Record a stable transcript anchor before an assistant segment."""
+        if self._pending:
+            self._flush_pending()
+        return len(self.transcript)
+
+    def replace_streamed_since(self, anchor: int, rendered: str) -> None:
+        """Replace the last streamed assistant segment with final text."""
+        if anchor < 0 or anchor > len(self.transcript):
+            return
+        self._pending = ""
+        del self.transcript[anchor:]
+        self._clickables = {
+            row: target
+            for row, target in self._clickables.items()
+            if row < anchor
+        }
+        self._thinking_blocks = {
+            row: block
+            for row, block in self._thinking_blocks.items()
+            if row < anchor
+        }
+        self._header_rows = {
+            row for row in self._header_rows if row < anchor
+        }
+        self._prompt_rows = [
+            row for row in self._prompt_rows if row < anchor
+        ]
+        self._latest_thinking_row = next(reversed(self._thinking_blocks), None)
+        self._touch_content()
+        if rendered:
+            self.write_transcript(rendered)
+        else:
+            self.render()
+        self.flush()
+
     def _append_fragment(self, text: str, *, commit: bool) -> None:
         if not commit:
             self._pending += text
@@ -421,7 +431,7 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
         self.input_cursor_column = max(0, cursor_column)
         self.input_visible = visible
         self.input_rows = max(1, len(text.split("\n")))
-        self.render()
+        self.render_immediate()
 
     def hide_input(self) -> None:
         self.input_visible = False
@@ -519,44 +529,6 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
                 # 点击目标已消费：让下一帧重新计算可见命中区
                 self._touch_content()
                 self.render()
-
-    def copy_selection(self) -> bool:
-        points = self.selection.ordered()
-        if points is None or points[0] == points[1]:
-            return False
-        self._copy_selection()
-        return True
-
-    def _copy_selection(self) -> None:
-        points = self.selection.ordered()
-        if points is None:
-            return
-        start, end = points
-        if start.row == end.row and start.column == end.column:
-            return
-        columns, _rows = shutil.get_terminal_size((80, 24))
-        content, _clicks = self._render_content(max(1, columns))
-        selected: list[str] = []
-        for row in range(start.row, end.row + 1):
-            line = strip_ansi(content[row]) if row < len(content) else ""
-            lo = start.column if row == start.row else 0
-            hi = (
-                end.column + 1
-                if row == end.row else _display_width(line)
-            )
-            # pi 语义：逐行去掉行尾空白，避免复制出尾部填充空格
-            selected.append(_slice_display(line, lo, hi).rstrip())
-        text = "\n".join(selected).rstrip("\n")
-        if not text:
-            return
-        copied = self._clipboard(text)
-        # Also emit OSC 52: local pbcopy/xclip targets the host machine, while
-        # an IDE/SSH terminal may own the user's actual clipboard.
-        encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
-        self._terminal_write(f"\x1b]52;c;{encoded}\x07")
-        lines = text.count("\n") + 1
-        source = "剪贴板" if copied else "OSC 52"
-        self.notice(f"已复制 {lines} 行 · {len(text)} 字符（{source}）")
 
     #: 流式帧率上限（pi 用合并渲染请求达到同样效果）。未 force 的渲染在这个
     #: 窗口内只记一个"待画"标记，由下一帧或 flush() 落盘。
@@ -668,16 +640,28 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
         if self._frame_pending:
             self._render_pending()
 
+    def render_immediate(self) -> None:
+        """Render latency-sensitive input without forcing a full redraw."""
+        handle = self._flush_handle
+        if handle is not None:
+            cancel = getattr(handle, "cancel", None)
+            if callable(cancel):
+                cancel()
+            self._flush_handle = None
+        self._last_frame_at = 0.0
+        self._frame_pending = False
+        self.render()
+
     # ---- 复制反馈 ---------------------------------------------------------
     def notice(self, text: str) -> None:
         """在输入区上方显示一行临时提示（不写进会话记录，不改状态栏）。"""
         self.notice_text = " ".join(str(text).split())
-        self.render(force=True)
+        self.render_immediate()
 
     def clear_notice(self) -> None:
         if self.notice_text:
             self.notice_text = ""
-            self.render(force=True)
+            self.render_immediate()
 
     def _selection_line(
         self,
@@ -736,4 +720,3 @@ class AltScreenSurface(ThinkingViewMixin, ViewportFieldsMixin):
         bottom = dock.render(columns, rows)
         self._input_window = dock.input.window
         return bottom
-

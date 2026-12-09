@@ -371,11 +371,11 @@ def test_ctrl_t_toggles_all_thinking_blocks() -> None:
         surface.append_thinking_delta("第一段推理")
         surface.write_transcript("✻ Thinking\n")
         surface.mark_thinking()
-        assert "第一段推理" not in "\n".join(surface._content_lines()), "默认折叠"
-        assert surface.handle_viewport_key("toggle-thinking") is True
-        assert "第一段推理" in "\n".join(surface._content_lines())
+        assert "第一段推理" in "\n".join(surface._content_lines()), "默认展开"
         assert surface.handle_viewport_key("toggle-thinking") is True
         assert "第一段推理" not in "\n".join(surface._content_lines())
+        assert surface.handle_viewport_key("toggle-thinking") is True
+        assert "第一段推理" in "\n".join(surface._content_lines())
     finally:
         surface.stop(print_final=False)
 

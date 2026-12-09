@@ -105,10 +105,10 @@ class TerminalPresenter(TranscriptMouseMixin):
         history_path: Optional[pathlib.Path] = None,
         persist_history: Optional[bool] = None,
         tui_mouse: bool = False,
-        ui_mode: str = "fullscreen",
+        ui_mode: str = "native",
         ui_scrollbar: str = "auto",
         ui_exit_output: str = "transcript",
-        show_thinking: bool = False,
+        show_thinking: bool = True,
     ) -> None:
         self.loop = loop
         self.tool_names = tool_names
@@ -119,7 +119,7 @@ class TerminalPresenter(TranscriptMouseMixin):
         self.tui_mouse = tui_mouse
         self.workspace_root = loop.tool_context.workspace_root
         self.use_color = auto_color()
-        requested_mode = str(ui_mode or "fullscreen").lower()
+        requested_mode = str(ui_mode or "native").lower()
         self.ui_mode = requested_mode
         if self.ui_mode not in {"native", "fullscreen"}:
             raise ValueError(f"未知 UI 模式: {ui_mode}")
@@ -150,6 +150,8 @@ class TerminalPresenter(TranscriptMouseMixin):
         self._ephemeral_panels: tuple[str, ...] = ()  # 原生模式的命令输出
         self._tool_click_anchors: dict[int, int] = {}
         self._thinking_click_anchor: Optional[int] = None
+        stream_start = self.alt_screen.begin_stream_reconcile if self.alt_screen else None
+        stream_replace = self.alt_screen.replace_streamed_since if self.alt_screen else None
         self.renderer = StreamRenderer(
             write=(
                 self.alt_screen.write_transcript
@@ -168,10 +170,9 @@ class TerminalPresenter(TranscriptMouseMixin):
                 if self.alt_screen is not None
                 else self._register_thinking_click_anchor
             ),
-            on_thinking_delta=(
-                self.alt_screen.append_thinking_delta
-                if self.alt_screen is not None else None
-            ),
+            on_thinking_delta=self.alt_screen.append_thinking_delta if self.alt_screen else None,
+            on_stream_start=stream_start,
+            on_stream_replace=stream_replace,
             tool_lines_clickable=(
                 self.alt_screen is not None or self.tui_mouse),
         )

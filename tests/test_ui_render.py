@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from krelcode.core.events import ErrorOccurred, LLMStreamDelta, PermissionDenied, RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress
+from krelcode.core.events import ErrorOccurred, LLMStreamDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, PermissionDenied, RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress
 from krelcode.core.context_events import ContextCompressed
 from krelcode.core.messages import ToolCall
 from krelcode.ui.render import (
@@ -221,6 +221,26 @@ def test_live_tool_line_updates_in_place_and_registers_click_target():
     assert "PASSED test_b" in text
     assert "内联 2 行 · 完整内容 点击或 /tool-output 1 展开" in text
     assert clicked == [1]
+
+
+def test_tool_arguments_stream_before_execution_starts():
+    parts: list[str] = []
+    renderer = StreamRenderer(write=parts.append, color=False)
+    renderer(RunStarted("q"))
+    renderer(LLMToolCallStartedDelta(0, "c1", "read_file"))
+    renderer(LLMToolCallArgumentsDelta(0, '{"path":'))
+    renderer(LLMToolCallArgumentsDelta(0, '"README.md"}'))
+
+    record = renderer.tool_outputs[0]
+    assert record.argument_stream == '{"path":"README.md"}'
+    latest = "".join(parts).rsplit("\r\x1b[2K", 1)[-1]
+    assert latest == '  ⏺ read_file · 参数 {"path":"README.md"}'
+
+    call = ToolCall("c1", "read_file", {"path": "README.md"})
+    renderer(ToolCallStarted(call))
+    renderer(ToolCallCompleted(call, "contents", False))
+    assert "read_file #1 · README.md" in "".join(parts)
+    assert "✓" in "".join(parts)
 
 
 def test_transcript_click_expands_the_matching_tool_line():

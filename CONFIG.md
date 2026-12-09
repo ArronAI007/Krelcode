@@ -103,7 +103,7 @@ krelcode [子命令] [选项]
 | `--sandbox-backend auto\|static\|seatbelt\|bubblewrap` | auto | 运行时隔离后端；显式后端不可用则启动失败 |
 | `--sandbox-network` | — | 允许 Sandbox 子进程访问网络（默认关闭） |
 | `--no-sandbox` | — | 关闭运行时 Sandbox；权限模式、审批规则与 managed policy 仍生效 |
-| `--ui fullscreen\|native` | fullscreen | 终端 UI 后端；fullscreen 使用 Alt Screen 和应用内滚动/选择/复制 |
+| `--ui native\|fullscreen` | native | 终端 UI 后端；fullscreen 使用 Alt Screen 和应用内滚动/选择/复制 |
 | `--daemon` | — | 启用持久化 daemon；后台 Job/子代理在 REPL 退出后继续运行 |
 | `--no-daemon` | — | 禁用 daemon，使用兼容的进程内 Job/SubagentManager |
 | `--daemon-idle-timeout <秒>` | 配置/`1800` | daemon 无活动任务时的退出秒数；`0` 表示常驻 |
@@ -169,7 +169,7 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/help` | 帮助 |
 | `/version` | 显示当前 Krelcode 版本；本地执行，不调用模型 |
 | `/history` | 当前对话历史 |
-| `/thinking` | 展开最近一次思考（正文默认折叠） |
+| `/thinking` | 切换最近一次思考正文（默认展开） |
 | `/plan` · `/plan <任务>` | 查看最近计划 · 进入只读 Plan 模式并生成待确认计划 |
 | `/plan approve` · `/plan cancel` | 恢复进入 Plan 前的权限模式并自动执行 · 取消待确认计划 |
 | `/permissions` | 当前权限模式、session/workspace 规则与优先级 |
@@ -418,8 +418,8 @@ diff_review = true                  # REPL 的 write_file/edit_file 写前显示
 mouse = false                       # native 模式：原生复制/滚轮全交给终端
                                     # fullscreen 模式：接管鼠标（拖动=选中并自动复制，
                                     # Shift+拖动交还终端）；true 额外启用面板/工具行点击
-mode = "fullscreen"                  # fullscreen（应用管理视口与剪贴板）/ native
-show_thinking = false                # 推理块默认展开（pi 的 hideThinkingBlock=false）
+mode = "native"                      # native（原生 scrollback）/ fullscreen（应用管理视口与剪贴板）
+show_thinking = true                 # 推理块默认展开（pi 的 hideThinkingBlock=false）
 fullscreen_scrollbar = "auto"        # auto（内容超出才显示）| always | hidden
 fullscreen_exit_output = "transcript"  # transcript（退出后回填会话）| resume-hint（只留一行 --resume 提示）
 
@@ -635,7 +635,7 @@ krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web U
 # 命令输出（/status、/context、/tools …）只做临时显示：
 #   fullscreen → 可滚动的 overlay，Esc 关闭；不写进会话记录
 #   native     → 输入区上方面板，最多 12 行；下一次提交输入时清除
-# 推理块（对齐 pi）：默认折叠（hideThinkingBlock=true）；Ctrl+T / 点击 / /thinking 展开
+# 推理块（对齐 pi）：默认展开（hideThinkingBlock=false）；Ctrl+T / 点击 / /thinking 切换
 # 全屏页快捷键（对齐 pi 的 tui.altScreen.*）
 krelcode --tui-mouse                       # 额外启用面板/工具行点击
 krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制仍然可用）

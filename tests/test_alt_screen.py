@@ -144,7 +144,7 @@ def test_alt_screen_keeps_one_bottom_input_and_renders_markdown(monkeypatch):
         surface.stop(print_final=False)
 
 
-def test_thinking_block_expands_and_collapses_in_place(monkeypatch):
+def test_thinking_block_starts_expanded_and_toggles_in_place(monkeypatch):
     output: list[str] = []
     monkeypatch.setattr(
         "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((60, 14)))
@@ -161,22 +161,22 @@ def test_thinking_block_expands_and_collapses_in_place(monkeypatch):
         surface.write_transcript("✻ 模型思考完成 · 点击展开\n")
         surface.mark_thinking()
 
-        # 默认折叠（pi hideThinkingBlock=true）
+        # 对齐 pi hideThinkingBlock=false：默认展开
+        expanded = "\n".join(surface._content_lines())
+        assert "▼ ✻ Thinking · 点击折叠" in expanded
+        assert "检查文件" in expanded
+
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(0, 1, 1, False))
         collapsed = "\n".join(surface._content_lines())
         assert "▶ ✻ Thinking · 点击展开" in collapsed
         assert "检查文件" not in collapsed
 
         surface.handle_mouse(MouseEvent(0, 1, 1, True))
         surface.handle_mouse(MouseEvent(0, 1, 1, False))
-        expanded = "\n".join(surface._content_lines())
-        assert "▼ ✻ Thinking · 点击折叠" in expanded
-        assert "  ▌ 分析" in expanded
-        assert "  • 检查文件" in expanded
-
-        surface.handle_mouse(MouseEvent(0, 1, 1, True))
-        surface.handle_mouse(MouseEvent(0, 1, 1, False))
-        collapsed_again = "\n".join(surface._content_lines())
-        assert "▶ ✻ Thinking · 点击展开" in collapsed_again
+        expanded_again = "\n".join(surface._content_lines())
+        assert "▼ ✻ Thinking · 点击折叠" in expanded_again
+        assert "  ▌ 分析" in expanded_again
     finally:
         surface.stop(print_final=False)
 
@@ -201,19 +201,44 @@ def test_renderer_slash_thinking_toggles_alt_screen_block(monkeypatch):
         renderer(LLMThinkingDelta("需要先分析文件"))
         renderer(LLMStreamDelta("回答"))
 
-        # 默认折叠；/thinking 展开，再切换回折叠
-        collapsed = "\n".join(surface._content_lines())
-        assert "▶ ✻ Thinking · 点击展开" in collapsed
-        assert "需要先分析文件" not in collapsed
-
-        assert renderer.expand_thinking()
+        # 默认展开；/thinking 收起，再切换回展开
         expanded = "\n".join(surface._content_lines())
         assert "▼ ✻ Thinking · 点击折叠" in expanded
         assert "需要先分析文件" in expanded
 
         assert renderer.expand_thinking()
+        collapsed = "\n".join(surface._content_lines())
+        assert "▶ ✻ Thinking · 点击展开" in collapsed
+        assert "需要先分析文件" not in collapsed
+
+        assert renderer.expand_thinking()
         expanded_again = "\n".join(surface._content_lines())
-        assert "▶ ✻ Thinking · 点击展开" in expanded_again
+        assert "▼ ✻ Thinking · 点击折叠" in expanded_again
+        assert "需要先分析文件" in expanded_again
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_run_finished_replaces_last_streamed_assistant_segment(monkeypatch):
+    monkeypatch.setattr(
+        "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((60, 14)))
+    surface = AltScreenSurface(write=lambda _text: None, color=False)
+    surface.start()
+    try:
+        renderer = StreamRenderer(
+            write=surface.write_transcript,
+            color=False,
+            show_thinking=False,
+            on_stream_start=surface.begin_stream_reconcile,
+            on_stream_replace=surface.replace_streamed_since,
+        )
+        renderer(RunStarted("q"))
+        renderer(LLMStreamDelta("草稿"))
+        renderer(RunFinished("最终 **答案**\n"))
+
+        body = "\n".join(surface._content_lines())
+        assert "⏺ 最终 答案" in body
+        assert "草稿" not in body
     finally:
         surface.stop(print_final=False)
 

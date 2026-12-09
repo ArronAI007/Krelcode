@@ -18,8 +18,8 @@ __all__ = ["ThinkingBlock", "ThinkingViewMixin"]
 class ThinkingBlock:
     row: int
     content: str
-    #: 默认折叠（pi 的 hideThinkingBlock=true）；Ctrl+T / 点击 / /thinking 展开
-    expanded: bool = False
+    #: 对齐 pi 的 hideThinkingBlock=false：默认展开
+    expanded: bool = True
 
 
 class ThinkingViewMixin:
@@ -122,4 +122,3 @@ class ThinkingViewMixin:
             rendered = render_markdown(block.content, self._color)
             offset += len(rendered.splitlines())
         return max(0, row + offset)
-

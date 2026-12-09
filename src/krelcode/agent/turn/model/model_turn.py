@@ -15,6 +15,8 @@ from krelcode.core.events import (
     LLMResponseReceived,
     LLMStreamDelta,
     LLMThinkingDelta,
+    LLMToolCallArgumentsDelta,
+    LLMToolCallStartedDelta,
 )
 from krelcode.contracts.gateway_metrics import GatewayAttemptMetrics
 from krelcode.contracts.gateway_diagnostics import attempt_failure_origin
@@ -41,7 +43,9 @@ from krelcode.llm.base import (
     StreamFinished,
     TextDelta,
     ThinkingDelta,
+    ToolCallArgumentsDelta as ProviderToolCallArgumentsDelta,
     ToolCallReady,
+    ToolCallStartedDelta as ProviderToolCallStartedDelta,
     supports_keyword_argument,
 )
 from krelcode.agent.turn.assemble.context_turn import ContextTurnCoordinator
@@ -172,6 +176,17 @@ class ModelTurnExecutor:
                     await host._emit(LLMStreamDelta(event.text))
                 elif isinstance(event, ThinkingDelta):
                     await host._emit(LLMThinkingDelta(event.text))
+                elif isinstance(event, ProviderToolCallStartedDelta):
+                    await host._emit(LLMToolCallStartedDelta(
+                        index=event.index,
+                        call_id=event.id,
+                        name=event.name,
+                    ))
+                elif isinstance(event, ProviderToolCallArgumentsDelta):
+                    await host._emit(LLMToolCallArgumentsDelta(
+                        index=event.index,
+                        partial_json=event.partial_json,
+                    ))
                 elif isinstance(event, ToolCallReady):
                     executor.register(event.index, event.tool_call)
                 elif isinstance(event, StreamFinished):

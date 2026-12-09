@@ -266,7 +266,7 @@ async def run_session(
             ui_exit_output=str(
                 getattr(args, "ui_exit_output", "transcript")
                 or "transcript"),
-            show_thinking=bool(getattr(args, "show_thinking", False)),
+            show_thinking=bool(getattr(args, "show_thinking", True)),
         )
 
     try:

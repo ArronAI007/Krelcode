@@ -13,12 +13,25 @@ import sys
 import textwrap
 import time
 import unicodedata
-from dataclasses import dataclass, field
 from typing import Callable, Dict, Mapping, Optional
 
 from ..core.redact import SecretRedactor
 from ..core.messages import ToolCall
 from .terminal_markdown import MarkdownStream, render_markdown
+from .stream_format import (
+    ToolOutputRecord,
+    find_tool_output,
+    reconcile_stream_text,
+    register_streaming_tool_call,
+    register_tool_call,
+    streaming_tool_record,
+    tool_header_line,
+    tool_key,
+    tool_preview_line,
+    tool_result_line,
+    tool_running_line,
+    tool_status,
+)
 from .tool_lines import (
     RESET,
     TOOL_PANEL_BG,
@@ -26,6 +39,7 @@ from .tool_lines import (
     TOOL_PANEL_WIDTH,
     ToolLineMixin,
     visible_width as _visible_width,
+    wrap_tool_content,
 )
 
 __all__ = [
@@ -35,7 +49,7 @@ __all__ = [
     "TOOL_PANEL_WIDTH",
     "StreamRenderer",
 ]
-from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThinkingDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunFinished, RunStarted, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
+from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThinkingDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunFinished, RunStarted, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import ContextAssembled, ContextCompressed, ContextMicrocompacted
 
@@ -69,26 +83,10 @@ TOOL_OUTPUT_EXPANDED_LINES = 120
 TOOL_OUTPUT_EXPANDED_CHARS = 12_000
 #: 工具结果默认内联展示的行数（pi 风格：先给几行，完整看 /tool-output）
 TOOL_INLINE_LINES = 8
-TOOL_OUTPUT_DISPLAY_WIDTH = 120
 
 
 TOOL_OUTPUT_INDENT = "    "
 REWRITE_LINE = "\r\x1b[2K"
-
-
-@dataclass
-class ToolOutputRecord:
-    """UI 层工具输出记录；正文默认折叠，按编号手动展开。"""
-
-    index: int
-    tool_call: ToolCall
-    content: str = ""
-    is_error: Optional[bool] = None
-    expanded: bool = False
-    started_at: float = field(default_factory=time.monotonic)
-    finished_at: Optional[float] = None
-    progress: str = ""
-    last_output: str = ""
 
 
 def auto_color() -> bool:
@@ -155,17 +153,6 @@ def _clip_preview(
     return clipped
 
 
-def _wrap_tool_content(text: str, width: int = TOOL_OUTPUT_DISPLAY_WIDTH) -> list[str]:
-    """只对超宽物理行硬换行，保留原行边界和全部空白。"""
-    lines = []
-    for line in text.splitlines() or [""]:
-        if not line:
-            lines.append("")
-            continue
-        lines.extend(line[start:start + width] for start in range(0, len(line), width))
-    return lines
-
-
 def _truncate_text(text: str, limit: int) -> str:
     plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
     printable = "".join(
@@ -226,8 +213,10 @@ class StreamRenderer(ToolLineMixin):
         on_tool_line: Optional[Callable[[int], None]] = None,
         on_thinking_line: Optional[Callable[[], None]] = None,
         on_thinking_delta: Optional[Callable[[str], None]] = None,
+        on_stream_start: Optional[Callable[[], int]] = None,
+        on_stream_replace: Optional[Callable[[int, str], None]] = None,
         tool_lines_clickable: bool = False,
-        show_thinking: bool = False,
+        show_thinking: bool = True,
     ) -> None:
         self._raw_write = write or _default_write
         self._redactor = redactor
@@ -240,16 +229,21 @@ class StreamRenderer(ToolLineMixin):
         self._on_tool_line = on_tool_line
         self._on_thinking_line = on_thinking_line
         self._on_thinking_delta = on_thinking_delta
+        self._on_stream_start = on_stream_start
+        self._on_stream_replace = on_stream_replace
         self._thinking_expander: Optional[Callable[[], bool]] = None
         self._tool_lines_clickable = tool_lines_clickable
-        #: 推理正文默认折叠（pi 的 hideThinkingBlock=true）；Ctrl+T / /thinking 展开
+        #: 对齐 pi 的 hideThinkingBlock=false：推理正文默认展开
         self.show_thinking = bool(show_thinking)
         self._markdown = MarkdownStream(enabled=self._color)
         # 仅 UI 层保留最近一轮完整 thinking；绝不写入 AgentLoop.history。
         self.thinking_text = ""
         self._thinking_expanded_text = ""
+        self._stream_text = ""
+        self._stream_anchor: Optional[int] = None
         self.tool_outputs: list[ToolOutputRecord] = []
         self._tool_by_call_id: Dict[str, ToolOutputRecord] = {}
+        self._tool_key_by_index: Dict[int, str] = {}
         self._live_tool_key: Optional[str] = None
 
     @property
@@ -287,10 +281,13 @@ class StreamRenderer(ToolLineMixin):
             self.thinking_text = ""
             self._thinking_expanded_text = ""
             self._thinking_summary_shown = False
+            self._stream_text = ""
+            self._stream_anchor = None
             self._markdown.reset()
             # 工具调用 ID 只在单轮内保证唯一；新轮次必须重新映射，
             # 否则常见的 "c1" 会错误复用上一轮输出。
             self._tool_by_call_id.clear()
+            self._tool_key_by_index.clear()
             return
         if isinstance(event, LLMThinkingDelta):
             if not event.text:
@@ -311,11 +308,38 @@ class StreamRenderer(ToolLineMixin):
             return
         # 任何非思考事件：先把本轮折叠状态收束为一行。
         self._end_thinking()
+        if isinstance(event, LLMToolCallStartedDelta):
+            self.end_stream()
+            record = self._register_streaming_tool_call(
+                event.index, event.call_id, event.name)
+            key = self._tool_key(record.tool_call)
+            if self._live_tool_key != key:
+                self._pause_live_tool_line()
+                self._live_tool_key = key
+                self._write(tool_preview_line(
+                    record, self._mark(ASSISTANT_MARK), _truncate_text))
+            return
+        if isinstance(event, LLMToolCallArgumentsDelta):
+            preview_record = self._streaming_tool_record(event.index)
+            if preview_record is None or not event.partial_json:
+                return
+            preview_record.argument_stream += event.partial_json
+            if self._live_tool_key == self._tool_key(preview_record.tool_call):
+                self._write(REWRITE_LINE + tool_preview_line(
+                    preview_record,
+                    self._mark(ASSISTANT_MARK),
+                    _truncate_text,
+                ))
+            return
         if isinstance(event, LLMStreamDelta):
             self._finish_live_tool_line()
             if not self._streaming:
+                self._stream_text = ""
+                if self._on_stream_start is not None:
+                    self._stream_anchor = self._on_stream_start()
                 self._write(self._mark(ASSISTANT_MARK))
                 self._streaming = True
+            self._stream_text += event.text
             rendered = self._markdown.feed(event.text)
             if rendered:
                 self._write(rendered)
@@ -417,11 +441,14 @@ class StreamRenderer(ToolLineMixin):
             self._finish_live_tool_line()
             if self._streaming:
                 self._end_stream_only()
+                self._reconcile_streamed_text(event.final_text)
             else:
                 # 未经流式的最终文本（如 max_steps/卡死中止的系统消息）
                 rendered = render_markdown(event.final_text, self._color)
                 self._write(f"{self._mark(ASSISTANT_MARK)}{rendered}")
                 self._ensure_newline()
+            self._stream_anchor = None
+            self._stream_text = ""
 
     def end_stream(self) -> None:
         """结束当前流式行（工具活动插入前调用）。"""
@@ -436,6 +463,22 @@ class StreamRenderer(ToolLineMixin):
             self._ensure_newline()
             self._markdown.reset()
             self._streaming = False
+
+    def _reconcile_streamed_text(self, final_text: str) -> None:
+        """Replace the last streamed assistant segment with the final snapshot."""
+        if (
+            self._on_stream_replace is None
+            or self._stream_anchor is None
+            or self._stream_text.rstrip("\n") == final_text.rstrip("\n")
+        ):
+            return
+        rendered = reconcile_stream_text(
+            final_text,
+            color=self._color,
+            mark=self._mark(ASSISTANT_MARK),
+            redactor=self._redactor,
+        )
+        self._on_stream_replace(self._stream_anchor, rendered)
 
     def _end_thinking(self) -> None:
         if not self._thinking:
@@ -536,66 +579,53 @@ class StreamRenderer(ToolLineMixin):
         record.content = self._redact(event.content)
         record.is_error = event.is_error
         record.finished_at = time.monotonic()
-        header = self._tool_header_line(record)
+        header = tool_header_line(
+            record,
+            mark=self._mark(ASSISTANT_MARK),
+            color=self._color,
+            bold=BOLD,
+            reset=RESET,
+            format_arguments=_format_tool_arguments,
+            truncate=_truncate_text,
+        )
         if self._live_tool_key == self._tool_key(event.tool_call):
             self._write(REWRITE_LINE + header + "\n")
             self._live_tool_key = None
         else:
             self._write(header + "\n")
         # pi 风格：结果先在阴影块里内联展示前几行，完整内容用 /tool-output
-        inline = self._tool_inline_block(record)
+        inline = self._tool_inline_block(
+            record.index, record.content, TOOL_INLINE_LINES)
         self._write(self._tool_result_line(record, inline=inline) + "\n")
         if self._on_tool_line is not None:
             self._on_tool_line(record.index)
-
-    def _tool_header_line(self, record: ToolOutputRecord) -> str:
-        """工具调用头：shell 类用 pi 的 ``$ command``，其余保留 ⏺ 标记。"""
-        arguments = record.tool_call.arguments
-        command = arguments.get("command")
-        if record.tool_call.name in {"run_command", "bash", "shell", "exec"} and (
-                isinstance(command, str) and command.strip()):
-            text = f"  $ {' '.join(command.split())}"
-            timeout = arguments.get("timeout")
-            if isinstance(timeout, (int, float)) and timeout > 0:
-                text = f"{text} ({int(timeout)}s)"
-            return f"{BOLD}{text}{RESET}" if self._color else text
-        summary = self._tool_summary(record)
-        goal = (
-            f"{record.tool_call.name} #{record.index} · {summary}"
-            if summary else f"{record.tool_call.name} #{record.index}"
-        )
-        return f"  {self._mark(ASSISTANT_MARK)}{goal}"
-
-    def _tool_inline_block(self, record: ToolOutputRecord) -> int:
-        """把前几行输出画进阴影块（pi 的工具结果块）；返回展示的行数。"""
-        if not record.content.strip():
-            return 0
-        lines = _wrap_tool_content(record.content)
-        shown = lines[:TOOL_INLINE_LINES]
-        for line in shown:
-            self._panel_line(f"  │ {line}")
-        hidden = len(lines) - len(shown)
-        if hidden > 0:
-            self._panel_line(
-                f"  │ … 另有 {hidden} 行（/tool-output {record.index} 展开）")
-        return len(shown)
 
     def _redact(self, text: str) -> str:
         return self._redactor.redact(text) if self._redactor is not None else text
 
     def _register_tool_call(self, tool_call: ToolCall) -> ToolOutputRecord:
-        key = self._tool_key(tool_call)
-        existing = self._tool_by_call_id.get(key)
-        if existing is not None:
-            return existing
-        record = ToolOutputRecord(index=len(self.tool_outputs) + 1, tool_call=tool_call)
-        self.tool_outputs.append(record)
-        self._tool_by_call_id[key] = record
-        return record
+        return register_tool_call(
+            self.tool_outputs, self._tool_by_call_id, tool_call)
+
+    def _register_streaming_tool_call(
+        self, index: int, call_id: str, name: str,
+    ) -> ToolOutputRecord:
+        return register_streaming_tool_call(
+            self.tool_outputs,
+            self._tool_by_call_id,
+            self._tool_key_by_index,
+            index,
+            call_id,
+            name,
+        )
+
+    def _streaming_tool_record(self, index: int) -> Optional[ToolOutputRecord]:
+        return streaming_tool_record(
+            self._tool_by_call_id, self._tool_key_by_index, index)
 
     @staticmethod
     def _tool_key(tool_call: ToolCall) -> str:
-        return tool_call.id or f"object:{id(tool_call)}"
+        return tool_key(tool_call)
 
     def _append_tool_output(self, event: ToolOutputDelta) -> Optional[ToolOutputRecord]:
         """缓存增量输出，但绝不自动展开或打印正文。"""
@@ -612,26 +642,17 @@ class StreamRenderer(ToolLineMixin):
         return record
 
     def _tool_status(self, record: ToolOutputRecord) -> str:
-        if record.is_error is None:
-            symbol = "…"
-        else:
-            symbol = "✗" if record.is_error else "✓"
-        if not self._color:
-            return symbol
-        color = RED if record.is_error else (CYAN if record.is_error is None else GREEN)
-        return f"{color}{symbol}{RESET}"
+        return tool_status(
+            record,
+            color=self._color,
+            green=GREEN,
+            red=RED,
+            cyan=CYAN,
+            reset=RESET,
+        )
 
     def _find_tool_output(self, selector: str) -> Optional[ToolOutputRecord]:
-        if not self.tool_outputs:
-            return None
-        value = selector.strip().lstrip("#")
-        if value in ("", "last", "latest"):
-            return self.tool_outputs[-1]
-        try:
-            index = int(value)
-        except ValueError:
-            return None
-        return next((r for r in self.tool_outputs if r.index == index), None)
+        return find_tool_output(self.tool_outputs, selector)
 
     def list_tool_outputs(self) -> bool:
         """列出本轮会话可展开的工具输出。"""
@@ -673,7 +694,7 @@ class StreamRenderer(ToolLineMixin):
                 TOOL_ARGUMENT_PREVIEW_CHARS,
                 "参数",
             )
-            for line in _wrap_tool_content(arguments):
+            for line in wrap_tool_content(arguments):
                 self._panel_line(f"  │ {line}")
             self._panel_line("  ├" + "─" * (self._panel_width() - 3))
         if not record.content.strip():
@@ -687,7 +708,7 @@ class StreamRenderer(ToolLineMixin):
             )
         if not record.is_error and record.tool_call.name == "edit_file":
             content = colorize_diff(content, self._color)
-        for line in _wrap_tool_content(content):
+        for line in wrap_tool_content(content):
             self._panel_line(f"  │ {line}")
         self._panel_line("  └" + "─" * (self._panel_width() - 3))
         return True
@@ -695,79 +716,57 @@ class StreamRenderer(ToolLineMixin):
     def clear_tool_outputs(self) -> None:
         self.tool_outputs.clear()
         self._tool_by_call_id.clear()
+        self._tool_key_by_index.clear()
         self._live_tool_key = None
-
-    @staticmethod
-    def _tool_summary(record: ToolOutputRecord) -> str:
-        arguments = record.tool_call.arguments
-        summary = ""
-        for key in ("command", "path", "pattern", "query", "task"):
-            value = arguments.get(key)
-            if isinstance(value, str) and value.strip():
-                summary = " ".join(value.split())
-                break
-        if not summary and arguments:
-            summary = " ".join(_format_tool_arguments(arguments).split())
-        return _truncate_text(summary, 72)
-
-    @classmethod
-    def _tool_goal(cls, record: ToolOutputRecord) -> str:
-        summary = cls._tool_summary(record)
-        return f"{record.tool_call.name} · {summary}" if summary else record.tool_call.name
-
-    def _tool_running_line(self, record: ToolOutputRecord) -> str:
-        details = [self._tool_goal(record)]
-        if record.progress:
-            details.append(record.progress)
-        if record.last_output:
-            details.append(record.last_output)
-        return (
-            f"  {self._mark(ASSISTANT_MARK)}"
-            + " · ".join(details)
-        )
 
     def _tool_result_line(
         self, record: ToolOutputRecord, *, inline: int = 0,
     ) -> str:
         status = self._tool_status(record)
-        line_count = len(record.content.splitlines()) if record.content else 0
-        char_count = len(record.content)
-        detail = f"{line_count} 行 / {char_count} 字符" if record.content else "无输出"
-        elapsed = max(
-            0.0,
-            (record.finished_at or time.monotonic()) - record.started_at,
-        )
-        summary = self._tool_summary(record)
-        goal = (
-            f"{record.tool_call.name} #{record.index} · {summary}"
-            if summary else f"{record.tool_call.name} #{record.index}"
-        )
         action = (
             f"点击或 /tool-output {record.index} 展开"
             if self._tool_lines_clickable
             else f"/tool-output {record.index} 展开"
         )
-        if inline:
-            tail = f"内联 {inline} 行 · 完整内容 {action}"
-        elif record.content.strip():
-            tail = f"输出已折叠（{action}）"
-        else:
-            tail = "无输出"
-        return (
-            f"  {self._mark(RESULT_MARK)}{status} "
-            f"{goal}"
-            f" · {elapsed:.1f}s · {detail} · {tail}"
+        return tool_result_line(
+            record,
+            status=f"{self._mark(RESULT_MARK)}{status}",
+            action=action,
+            inline=inline,
+            now=time.monotonic(),
+            format_arguments=_format_tool_arguments,
+            truncate=_truncate_text,
         )
 
     def _start_live_tool_line(self, record: ToolOutputRecord) -> None:
-        self._finish_live_tool_line()
+        key = self._tool_key(record.tool_call)
+        if self._live_tool_key is None:
+            self._live_tool_key = key
+            record.execution_started = True
+            self._write(self._running_line(record))
+            return
+        if self._live_tool_key != key:
+            self._finish_live_tool_line()
+            self._live_tool_key = key
+            record.execution_started = True
+            self._write(self._running_line(record))
+            return
+        record.execution_started = True
         self._live_tool_key = self._tool_key(record.tool_call)
-        self._write(self._tool_running_line(record))
+        self._write(REWRITE_LINE + self._running_line(record))
 
     def _refresh_live_tool_line(self, record: ToolOutputRecord) -> None:
         if self._live_tool_key != self._tool_key(record.tool_call):
             return
-        self._write(REWRITE_LINE + self._tool_running_line(record))
+        self._write(REWRITE_LINE + self._running_line(record))
+
+    def _running_line(self, record: ToolOutputRecord) -> str:
+        return tool_running_line(
+            record,
+            self._mark(ASSISTANT_MARK),
+            _format_tool_arguments,
+            _truncate_text,
+        )
 
     def _finish_live_tool_line(self) -> None:
         if self._live_tool_key is None:
@@ -780,10 +779,20 @@ class StreamRenderer(ToolLineMixin):
             None,
         )
         if record is not None:
+            if not record.execution_started:
+                self._ensure_newline()
+                self._live_tool_key = None
+                return
             record.finished_at = record.finished_at or time.monotonic()
             self._write(REWRITE_LINE + self._tool_result_line(record) + "\n")
             if self._on_tool_line is not None:
                 self._on_tool_line(record.index)
         else:
             self._write("\n")
+        self._live_tool_key = None
+
+    def _pause_live_tool_line(self) -> None:
+        if self._live_tool_key is None:
+            return
+        self._ensure_newline()
         self._live_tool_key = None

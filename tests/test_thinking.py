@@ -154,8 +154,8 @@ class Buf:
         return "".join(self.parts)
 
 
-def test_renderer_thinking_is_folded_by_default_like_pi():
-    """默认折叠（pi hideThinkingBlock=true）：只有一行摘要，展开才看正文。"""
+def test_renderer_thinking_is_expanded_by_default_like_pi():
+    """对齐 pi hideThinkingBlock=false：默认显示思考正文。"""
     buf = Buf()
     renderer = StreamRenderer(write=buf.write, color=False)
     renderer(RunStarted("q"))
@@ -163,21 +163,20 @@ def test_renderer_thinking_is_folded_by_default_like_pi():
     renderer(LLMThinkingDelta("再想"))
     assert THINKING_LIVE in buf.text                   # 实时指示
     renderer(LLMStreamDelta("回复"))
-    assert THINKING_MARK + "Thinking · /thinking 展开" in buf.text
-    assert "想一下" not in buf.text                     # 默认不显示正文
+    assert THINKING_MARK + "Thinking" in buf.text
+    assert "想一下再想" in buf.text
     assert buf.text.endswith("⏺ 回复")
-    assert renderer.expand_thinking() is True
-    assert "想一下再想" in buf.text                     # 展开后内联显示
 
 
-def test_renderer_thinking_can_start_expanded():
-    """[ui].show_thinking=true：结束后正文直接内联。"""
+def test_renderer_thinking_can_start_collapsed():
+    """[ui].show_thinking=false：结束后只显示折叠摘要。"""
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=True)
+    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta("想一下"))
     renderer(LLMStreamDelta("回复"))
-    assert "想一下" in buf.text
+    assert THINKING_MARK + "Thinking · /thinking 展开" in buf.text
+    assert "想一下" not in buf.text
 
 
 def test_expand_thinking_preserves_markdown_structure():
@@ -191,7 +190,7 @@ def test_expand_thinking_preserves_markdown_structure():
         "```"
     )
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False)
+    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta(thinking[:20]))
     renderer(LLMThinkingDelta(thinking[20:]))
@@ -213,7 +212,7 @@ def test_expand_thinking_preserves_markdown_structure():
 
 def test_thinking_aggregates_segments_without_extra_summary():
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False)
+    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta("第一段"))
     renderer(LLMStreamDelta("先调用工具"))
@@ -226,7 +225,7 @@ def test_thinking_aggregates_segments_without_extra_summary():
 
 def test_new_run_clears_previous_thinking():
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False)
+    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)
     renderer(RunStarted("q1"))
     renderer(LLMThinkingDelta("旧思考"))
     renderer(RunFinished("a1"))
@@ -240,7 +239,7 @@ def test_thinking_slash_command_expands_cached_markdown(tmp_path):
     from krelcode.ui.repl import _handle_command
 
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False)
+    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta("# 步骤\n\n- 读取文件"))
     renderer(LLMStreamDelta("完成"))
@@ -277,7 +276,7 @@ def test_clickable_thinking_summary_registers_anchor():
 
 def test_repeated_thinking_expand_is_idempotent_and_incremental():
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False)
+    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta("第一段推理"))
     renderer(LLMStreamDelta("回复"))

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.agent.turn.entry.runtime import AgentRuntime
+from krelcode.core.events import LLMToolCallArgumentsDelta, LLMToolCallStartedDelta
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
@@ -76,6 +77,37 @@ def test_turn_context_carries_session_mode_services_and_descriptor():
     assert ctx.runtime.permission_mode is PermissionMode.READ_ONLY
     assert "streaming-tools" in ctx.runtime.features
     assert ctx.tool_descriptor is not None and ctx.tool_descriptor.read_only
+
+
+def test_model_stream_bridges_tool_deltas_for_ui_preview():
+    tool = InspectTool()
+    call = ToolCall("inspect-1", "inspect", {"path": "README.md"})
+    provider = MockProvider(scripted=[
+        Message.assistant(tool_calls=[call]),
+        "done",
+    ])
+    loop = make_loop(provider, tool)
+    events = []
+    loop.bus.subscribe(events.append)
+
+    async def scenario():
+        runtime = AgentRuntime(loop)
+        query = runtime.start_query("go")
+        _ = [item async for item in query.events]
+        await query.wait()
+
+    asyncio.run(scenario())
+    started = [
+        event for event in events
+        if isinstance(event, LLMToolCallStartedDelta)
+    ]
+    arguments = [
+        event.partial_json for event in events
+        if isinstance(event, LLMToolCallArgumentsDelta)
+    ]
+    assert started == [LLMToolCallStartedDelta(
+        index=0, call_id="inspect-1", name="inspect")]
+    assert "".join(arguments) == '{"path": "README.md"}'
 
 
 class CancellableTool(InspectTool):

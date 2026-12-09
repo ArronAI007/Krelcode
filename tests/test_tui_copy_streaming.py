@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import time
 
 import pytest
@@ -71,6 +72,7 @@ def test_drag_select_copies_and_reports_notice() -> None:
         assert surface.handle_mouse(MouseEvent(32, 6, 2, True))
         assert surface.selection.dragged
         assert surface.handle_mouse(MouseEvent(0, 6, 2, False))
+        assert surface.flush_clipboard()
         assert copied, "拖动结束后必须已复制"
         assert "row" in copied[0]
         bottom = "\n".join(surface._bottom_lines(40))
@@ -102,6 +104,87 @@ def test_click_without_drag_does_not_copy() -> None:
         surface.handle_mouse(MouseEvent(0, 1, 1, True))
         surface.handle_mouse(MouseEvent(0, 1, 1, False))
         assert copied == []
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_drag_refresh_updates_highlight_with_delta_frame() -> None:
+    output: list[str] = []
+    surface = _surface(write=output.append)
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        for index in range(6):
+            surface.write_transcript(f"row {index} alpha beta\n")
+        surface.render(force=True)
+        output.clear()
+
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(32, 10, 4, True))
+
+        frame = "".join(output)
+        assert frame, "拖动必须立即刷新选区"
+        assert "\x1b[7m" in frame
+        assert "\x1b[2J" not in frame
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_copy_shows_pending_before_background_clipboard_finishes() -> None:
+    started = threading.Event()
+    release = threading.Event()
+    copied: list[str] = []
+
+    def clipboard(text: str) -> bool:
+        started.set()
+        release.wait(1)
+        copied.append(text)
+        return True
+
+    surface = _surface(clipboard=clipboard)
+
+    async def scenario() -> None:
+        surface.start()
+        try:
+            surface.set_input("", visible=True)
+            for index in range(6):
+                surface.write_transcript(f"row {index} alpha beta\n")
+            surface.render(force=True)
+            surface.handle_mouse(MouseEvent(0, 1, 1, True))
+            surface.handle_mouse(MouseEvent(32, 10, 4, True))
+            before = time.perf_counter()
+            surface.handle_mouse(MouseEvent(0, 10, 4, False))
+            assert time.perf_counter() - before < 0.5
+            assert await asyncio.to_thread(started.wait, 1)
+            assert "复制中" in "\n".join(surface._bottom_lines(40))
+            assert copied == []
+
+            release.set()
+            assert await asyncio.to_thread(surface.flush_clipboard, 1)
+            await asyncio.sleep(0)
+            assert copied
+            assert "已复制" in "\n".join(surface._bottom_lines(40))
+        finally:
+            release.set()
+            surface.stop(print_final=False)
+
+    asyncio.run(scenario())
+
+
+def test_clipboard_failure_is_reported_after_osc52_fallback() -> None:
+    surface = _surface(clipboard=lambda _text: (_ for _ in ()).throw(RuntimeError()))
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.write_transcript("row 0\nrow 1\n")
+        surface.render(force=True)
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(32, 10, 2, True))
+        surface.handle_mouse(MouseEvent(0, 10, 2, False))
+        assert surface.flush_clipboard()
+        notice = "\n".join(surface._bottom_lines(40))
+        assert "OSC 52" in notice
+        assert "系统剪贴板不可用" in notice
     finally:
         surface.stop(print_final=False)
 
@@ -165,6 +248,25 @@ def test_sync_render_never_throttles() -> None:
         surface.stop(print_final=False)
 
 
+def test_input_render_preempts_stream_frame_throttle() -> None:
+    output: list[str] = []
+    surface = _surface(write=output.append)
+
+    async def scenario() -> str:
+        surface.start()
+        try:
+            surface.set_input("", visible=True)
+            output.clear()
+            surface.set_input("x", visible=True)
+            assert output, "输入必须立即出帧"
+            return "".join(output)
+        finally:
+            surface.stop(print_final=False)
+
+    rendered = asyncio.run(scenario())
+    assert "\x1b[2J" not in rendered
+
+
 def test_flush_is_idempotent() -> None:
     surface = _surface()
     surface.start()
@@ -195,6 +297,7 @@ def test_selection_stays_visible_after_copy() -> None:
         surface.handle_mouse(MouseEvent(0, 1, 1, True))
         surface.handle_mouse(MouseEvent(32, 6, 2, True))
         surface.handle_mouse(MouseEvent(0, 6, 2, False))
+        assert surface.flush_clipboard()
         assert copied
         assert surface.selection.active, "复制后选区不能被清掉"
         assert surface.selection.anchor is not None
@@ -292,6 +395,7 @@ def test_copied_text_trims_trailing_padding() -> None:
         surface.handle_mouse(MouseEvent(0, 1, 1, True))
         surface.handle_mouse(MouseEvent(32, 39, 2, True))
         surface.handle_mouse(MouseEvent(0, 39, 2, False))
+        assert surface.flush_clipboard()
         assert copied
         assert all(not line.endswith(" ") for line in copied[0].split("\n"))
     finally:
