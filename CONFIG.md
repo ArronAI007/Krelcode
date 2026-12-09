@@ -631,6 +631,9 @@ krelcode --no-observability                 # 显式关闭本轮事件记录
 krelcode --experiment-profile ./profile.json # 启动时校验并冻结实验 profile
 krelcode --webui                           # 强制随当前 CLI 启动 Web UI
 krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web UI
+# 命令输出（/status、/context、/tools …）只做临时显示：
+#   fullscreen → 可滚动的 overlay，Esc 关闭；不写进会话记录
+#   native     → 输入区上方面板，最多 12 行；下一次提交输入时清除
 # 全屏页快捷键（对齐 pi 的 tui.altScreen.*）
 krelcode --tui-mouse                       # 额外启用面板/工具行点击
 krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制仍然可用）

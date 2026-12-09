@@ -180,3 +180,53 @@ def test_flush_is_idempotent() -> None:
 def test_render_interval_is_bounded() -> None:
     assert 0 < AltScreenSurface.FRAME_INTERVAL_SECONDS <= 1 / 30
     assert time.monotonic() > 0
+
+
+def test_selection_stays_visible_after_copy() -> None:
+    """复制后黑色反显选区必须保留（用户要看得见自己选了什么）。"""
+    copied: list[str] = []
+    surface = _surface(clipboard=lambda text: copied.append(text) or True)
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        for index in range(6):
+            surface.write_transcript(f"row {index} text\n")
+        surface.render(force=True)
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(32, 6, 2, True))
+        surface.handle_mouse(MouseEvent(0, 6, 2, False))
+        assert copied
+        assert surface.selection.active, "复制后选区不能被清掉"
+        assert surface.selection.anchor is not None
+        # 反显仍然出现在渲染结果里
+        screen = "".join(surface.render(force=True) or "")
+        lines = surface.viewport.visible()
+        assert any("\x1b[7m" in surface._selection_line(
+            line, surface.viewport.top + index, 40)
+            for index, line in enumerate(lines))
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_typing_or_scrolling_clears_selection() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        for index in range(6):
+            surface.write_transcript(f"row {index}\n")
+        surface.render(force=True)
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(32, 5, 2, True))
+        surface.handle_mouse(MouseEvent(0, 5, 2, False))
+        assert surface.selection.active
+        surface.set_input("x", visible=True)
+        assert not surface.selection.active, "开始输入应清除选区"
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(32, 5, 2, True))
+        surface.handle_mouse(MouseEvent(0, 5, 2, False))
+        assert surface.selection.active
+        surface.scroll_by(-1)
+        assert not surface.selection.active, "滚动应清除选区"
+    finally:
+        surface.stop(print_final=False)

@@ -128,7 +128,9 @@ def build_command_overlay(
 
         setattr(overlay, "on_open", start_discovery)
         return overlay
-    return None
+    # 其余命令（/status、/context、/tools、/memory …）同样走 overlay：
+    # 命令输出是**临时查看**，不该写进会话记录（pi 的输出面板行为）。
+    return HelpOverlay(id=f"cmd:{name}", lines=output)
 
 
 __all__ = ["build_command_overlay", "schedule_model_discovery"]

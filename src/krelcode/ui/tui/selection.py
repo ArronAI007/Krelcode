@@ -92,10 +92,12 @@ class MouseController:
                 return True
             dragged = self.selection.finish(point(event))
             if dragged:
+                # 复制后**保留**选区高亮：用户要看得见自己选了什么。
+                # 清除时机：再次按下（新选区）、滚动、输入、或显式 clear。
                 copy()
             else:
                 activate(event)
-            self.selection.clear()
+                self.selection.clear()
             refresh()
             return True
         return True

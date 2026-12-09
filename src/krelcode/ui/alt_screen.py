@@ -450,8 +450,9 @@ class AltScreenSurface(ViewportFieldsMixin):
         cursor_column: int = 0,
         visible: bool = True,
     ) -> None:
-        # 用户开始输入后，临时的复制提示自然消失（不占用状态栏）
+        # 用户开始输入后：临时的复制提示消失，选区高亮也清掉
         self.notice_text = ""
+        self.selection.clear()
         self.input_text = text
         self.suggestions = suggestions
         self.input_cursor_row = max(0, cursor_row)
@@ -465,6 +466,7 @@ class AltScreenSurface(ViewportFieldsMixin):
         self.render()
 
     def scroll_by(self, lines: int) -> None:
+        self.selection.clear()
         self.viewport.set_content(self._content_lines())
         self.viewport.scroll_by(lines)
         self.render()

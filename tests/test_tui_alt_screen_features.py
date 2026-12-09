@@ -278,3 +278,81 @@ def test_editor_routes_fullscreen_keys() -> None:
         assert routed[-1] == "search-text:x"
     finally:
         surface.stop(print_final=False)
+
+
+def test_command_output_uses_overlay_not_transcript() -> None:
+    """命令输出是临时视图（overlay），不得写进会话记录。"""
+    from krelcode.ui.tui.command_overlays import build_command_overlay
+
+    class _Result:
+        output = ("编排上限: 4", "事件投递: 16")
+
+    overlay = build_command_overlay(
+        "/status", _Result(),
+        model_switch=None, current_model="", controller=None,
+        emit=lambda text: None, refresh=lambda: None,
+        render_overlay=lambda: None,
+    )
+    assert overlay is not None, "任何有输出的命令都应给出 overlay"
+    assert getattr(overlay, "id", "") == "cmd:/status"
+    assert "编排上限: 4" in overlay.lines
+
+
+def test_native_mode_command_output_stays_ephemeral() -> None:
+    """原生模式：命令输出进输入区上方面板，不写会话记录，提交后清除。"""
+    from krelcode.ui.terminal_presenter import TerminalPresenter
+
+    class _Prompt:
+        enabled = True
+
+        def __init__(self) -> None:
+            self.panels: tuple[str, ...] = ()
+
+        def set_panels(self, lines) -> None:  # noqa: ANN001 - 测试替身
+            self.panels = tuple(lines)
+
+    presenter = object.__new__(TerminalPresenter)
+    presenter.alt_screen = None
+    presenter.prompt = _Prompt()
+    presenter._ephemeral_panels = ()
+    presenter.state = None  # refresh_panels 在无状态时直接返回
+    presenter.processor = None
+    presenter.controller = None
+    presenter.runner = None
+    shown = presenter.show_command_output(("编排上限: 4", "事件投递: 16"))
+    assert shown is True
+    assert presenter.prompt.panels == ("编排上限: 4", "事件投递: 16")
+    assert presenter._ephemeral_panels
+    presenter._clear_command_output()
+    assert presenter._ephemeral_panels == ()
+
+
+def test_fullscreen_command_output_uses_overlay_not_panel() -> None:
+    from krelcode.ui.terminal_presenter import TerminalPresenter
+
+    presenter = object.__new__(TerminalPresenter)
+    presenter.alt_screen = object()  # 全屏模式由 overlay 负责
+    presenter.prompt = object()
+    assert presenter.show_command_output(("x",)) is False
+
+
+def test_long_command_output_is_capped_in_panel() -> None:
+    from krelcode.ui.terminal_presenter import TerminalPresenter
+
+    class _Prompt:
+        enabled = True
+
+        def __init__(self) -> None:
+            self.panels: tuple[str, ...] = ()
+
+        def set_panels(self, lines) -> None:  # noqa: ANN001 - 测试替身
+            self.panels = tuple(lines)
+
+    presenter = object.__new__(TerminalPresenter)
+    presenter.alt_screen = None
+    presenter.prompt = _Prompt()
+    presenter._ephemeral_panels = ()
+    lines = tuple(f"line {index}" for index in range(40))
+    assert presenter.show_command_output(lines) is True
+    assert len(presenter.prompt.panels) == TerminalPresenter.COMMAND_PANEL_MAX_ROWS + 1
+    assert "另有" in presenter.prompt.panels[-1]

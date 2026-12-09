@@ -51,6 +51,7 @@ async def _handle_command(
     command_registry: Optional[CommandRegistry] = None,
     diff_handler: Optional[Callable[[str], Awaitable[bool]]] = None,
     overlay_output: Optional[Callable[[str, CommandResult], bool]] = None,
+    panel_output: Optional[Callable[[tuple[str, ...]], bool]] = None,
 ) -> CommandResult | bool | None:
     """兼容入口：终端展示命令留在 UI，业务命令委托 SessionController。"""
     if not user_input.startswith("/"):
@@ -105,6 +106,9 @@ async def _handle_command(
         overlay_output(user_input, result)
         if overlay_output is not None and result.output else False
     )
+    if not shown and panel_output is not None and result.output:
+        # 原生模式：命令输出只做临时面板显示，不写进会话记录
+        shown = panel_output(tuple(result.output))
     if not shown:
         for line in result.output:
             print(line)

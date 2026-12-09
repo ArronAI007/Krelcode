@@ -145,6 +145,7 @@ class TerminalPresenter(TranscriptMouseMixin):
             else PromptWriter(color=self.use_color)
         )
         self._output_row_sequence = 0
+        self._ephemeral_panels: tuple[str, ...] = ()  # 原生模式的命令输出
         self._tool_click_anchors: dict[int, int] = {}
         self._thinking_click_anchor: Optional[int] = None
         self.renderer = StreamRenderer(
@@ -423,6 +424,28 @@ class TerminalPresenter(TranscriptMouseMixin):
             self.memory_pending_candidates = auto_memory.queue.pending_count()
             self.memory_mode = auto_memory.mode.value
 
+    COMMAND_PANEL_MAX_ROWS = 12
+
+    def show_command_output(self, lines: tuple[str, ...]) -> bool:
+        """原生模式：命令输出只在输入区上方**临时显示**（不写聊天记录）。"""
+        if self.alt_screen is not None or not lines:
+            return False
+        # 非交互终端（管道/headless）没有面板可画：交给调用方 print
+        if not getattr(self.prompt, "enabled", False):
+            return False
+        shown = list(lines[:self.COMMAND_PANEL_MAX_ROWS])
+        if len(lines) > self.COMMAND_PANEL_MAX_ROWS:
+            extra = len(lines) - self.COMMAND_PANEL_MAX_ROWS
+            shown.append(f"…（另有 {extra} 行未展开）")
+        self._ephemeral_panels = tuple(shown)
+        self.prompt.set_panels(self._ephemeral_panels)
+        return True
+
+    def _clear_command_output(self) -> None:
+        if self._ephemeral_panels:
+            self._ephemeral_panels = ()
+            self.refresh_panels()
+
     def refresh_panels(self, *, queue_size: int = 0) -> None:
         if (self.state is None or self.processor is None
                 or self.controller is None or self.runner is None):
@@ -574,6 +597,7 @@ class TerminalPresenter(TranscriptMouseMixin):
             self._emit(f"  [@] {note_text}")
 
     def mark_submitted(self) -> None:
+        self._clear_command_output()
         if self.state is not None:
             self.prompt.submitted(raw=self.state.raw_input)
 

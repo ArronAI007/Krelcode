@@ -57,8 +57,9 @@ async def run_command(
             state,
             allow_actions=not state.is_running,
         )
-        for line in plan_result.output:
-            print(line)
+        if not presenter.show_command_output(tuple(plan_result.output)):
+            for line in plan_result.output:
+                print(line)
         return plan_result if plan_result.run_prompt is not None else False
     result = await _handle_command(
         action.text, loop, renderer,
@@ -70,7 +71,8 @@ async def run_command(
         skills_reload=skills_reload, controller=controller,
         command_registry=processor.command_registry,
         diff_handler=presenter.handle_diff_command,
-        overlay_output=presenter.show_command_overlay)
+        overlay_output=presenter.show_command_overlay,
+        panel_output=presenter.show_command_output)
     if action.command == "/memory":
         presenter.refresh_memory_cache()
     return result if result is not None else False
