@@ -415,7 +415,9 @@ haiku = "anthropic/claude-haiku-4-5"
 
 [ui]
 diff_review = true                  # REPL 的 write_file/edit_file 写前显示 unified diff
-mouse = false                       # 默认保留原生复制和滚轮；true 启用点击交互
+mouse = false                       # native 模式：原生复制/滚轮全交给终端
+                                    # fullscreen 模式：接管鼠标（拖动=选中并自动复制，
+                                    # Shift+拖动交还终端）；true 额外启用面板/工具行点击
 mode = "fullscreen"                  # fullscreen（应用管理视口与剪贴板）/ native
 
 [runtime]
@@ -627,8 +629,8 @@ krelcode --no-observability                 # 显式关闭本轮事件记录
 krelcode --experiment-profile ./profile.json # 启动时校验并冻结实验 profile
 krelcode --webui                           # 强制随当前 CLI 启动 Web UI
 krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web UI
-krelcode --tui-mouse                       # 启用面板/工具行点击（接管拖拽和滚轮）
-krelcode --no-tui-mouse                    # 恢复原生拖拽复制和滚轮（默认）
+krelcode --tui-mouse                       # 额外启用面板/工具行点击
+krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制仍然可用）
 ```
 
 [observability]                     # 独立 Web UI 的共享事件底座

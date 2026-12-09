@@ -612,6 +612,9 @@ class TerminalPresenter:
 
     def end_stream(self) -> None:
         self.renderer.end_stream()
+        # 流结束时把被帧节流吞掉的最后一帧画出来（否则文本停在半行）
+        if self.alt_screen is not None:
+            self.alt_screen.flush()
 
     def clear_review(self) -> None:
         if self.review_pager is not None:

@@ -74,6 +74,40 @@ class Thinking:
         return None
 
 
+class LineCache:
+    """Per-row wrapped-line cache (identity-keyed on the source row string).
+
+    A streaming delta re-renders the whole transcript today: wrapping every
+    historical row through ANSI-aware width math on each token.  Rows are
+    immutable strings that keep their identity as the transcript grows, so an
+    identity check turns "render the whole history" into "render the tail".
+    """
+
+    def __init__(self) -> None:
+        self._rows: dict[int, tuple[str, int, tuple[str, ...]]] = {}
+        self.hits = 0
+        self.misses = 0
+
+    def wrap(self, row: int, raw: str, width: int) -> tuple[str, ...]:
+        cached = self._rows.get(row)
+        if cached is not None and cached[0] is raw and cached[1] == width:
+            self.hits += 1
+            return cached[2]
+        self.misses += 1
+        wrapped = tuple(wrap_line(raw, width)) if width > 0 else (raw,)
+        self._rows[row] = (raw, width, wrapped)
+        return wrapped
+
+    def prune(self, size: int) -> None:
+        if len(self._rows) <= size:
+            return
+        for row in [row for row in self._rows if row >= size]:
+            del self._rows[row]
+
+    def clear(self) -> None:
+        self._rows.clear()
+
+
 @dataclass
 class Transcript:
     """A transcript is a sequence of wrapped text rows plus thinking blocks."""
@@ -81,6 +115,7 @@ class Transcript:
     rows: Sequence[str]
     thinking: dict[int, Thinking]
     clickables: dict[int, tuple[str, str]]
+    lines: LineCache | None = None
 
     def render(self, width: int) -> tuple[list[str], dict[int, tuple[str, str]]]:
         lines: list[str] = []
@@ -93,7 +128,9 @@ class Transcript:
                 clicks[start] = ("thinking", str(row))
                 continue
             start = len(lines)
-            if width > 0:
+            if self.lines is not None:
+                lines.extend(self.lines.wrap(row, line, width))
+            elif width > 0:
                 lines.extend(wrap_line(line, width))
             else:
                 lines.append(line)
@@ -106,4 +143,11 @@ class Transcript:
         return None
 
 
-__all__ = ["Component", "Container", "Text", "Thinking", "Transcript"]
+__all__ = [
+    "Component",
+    "Container",
+    "LineCache",
+    "Text",
+    "Thinking",
+    "Transcript",
+]

@@ -6,8 +6,13 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-MOUSE_ENABLE = "\x1b[?1000h\x1b[?1006h"
-MOUSE_DISABLE = "\x1b[?1006l\x1b[?1000l"
+# 鼠标上报模式的唯一来源（全屏页与行编辑器都必须用同一组）：
+#   1000 = 点击（按下/抬起）
+#   1002 = 按键拖动（**拖选必需**：只开 1000 时终端永不上报拖动，
+#          选区建立不起来 → 应用内复制静默失效，且终端原生选择已被接管）
+#   1006 = SGR 坐标编码（支持超过 223 列）
+MOUSE_ENABLE = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+MOUSE_DISABLE = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 CURSOR_POSITION_QUERY = "\x1b[6n"
 
 _SGR_MOUSE_RE = re.compile(r"^\[<(\d+);(\d+);(\d+)([Mm])$")

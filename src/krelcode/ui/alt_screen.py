@@ -8,6 +8,7 @@ editor as the input authority.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import os
@@ -15,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from typing import Callable, Optional, TextIO
 
@@ -23,8 +25,12 @@ from .input_view import InputClickMixin, InputWindow
 from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
 from .terminal_markdown import render_markdown
-from .tui.components import Thinking, Transcript
-from .tui.mouse import MouseEvent
+from .tui.components import LineCache, Thinking, Transcript
+from .tui.mouse import (
+    MOUSE_DISABLE,
+    MOUSE_ENABLE,
+    MouseEvent,
+)
 from .tui.selection import MouseController, SelectionController, SelectionPoint
 from .tui.text import (
     _slice_display,
@@ -37,14 +43,10 @@ from .tui.viewport import Viewport, ViewportFieldsMixin
 
 ENTER_ALT_SCREEN = "\x1b[?1049h"
 LEAVE_ALT_SCREEN = "\x1b[?1049l"
-# Terminal.app and a few multiplexers differ in which tracking mode they honor.
-# Enable button tracking and any-motion SGR tracking together; disabling all
-# modes on stop is critical: a stale 1002/1003 mode makes the user's shell lose
-# native text selection after Krelcode exits.
-ENABLE_BUTTON_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h"
-DISABLE_BUTTON_MOUSE = (
-    "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l"
-)
+# 鼠标模式只有一处定义（`tui.mouse`）：全屏页与行编辑器共用同一组，
+# 否则编辑器初始化时会把 1002（拖动）降级掉，拖选就永远收不到事件。
+ENABLE_BUTTON_MOUSE = MOUSE_ENABLE
+DISABLE_BUTTON_MOUSE = MOUSE_DISABLE
 SYNC_BEGIN = "\x1b[?2026h"
 SYNC_END = "\x1b[?2026l"
 CLEAR_SCREEN = "\x1b[2J\x1b[H"
@@ -59,6 +61,8 @@ class ThinkingBlock:
     expanded: bool = False
 
 class _TranscriptWriter(io.TextIOBase):
+    """print()/sys.stdout 的转发器：写入会话区而不是直接落到终端。"""
+
     def __init__(self, surface: "AltScreenSurface") -> None:
         self.surface = surface
     def isatty(self) -> bool:
@@ -68,8 +72,6 @@ class _TranscriptWriter(io.TextIOBase):
     def write(self, text: str) -> int:
         self.surface.write_transcript(text)
         return len(text)
-    def flush(self) -> None:
-        return None
 
 class AltScreenSurface(ViewportFieldsMixin):
     """Fullscreen viewport with application-owned scrolling and selection."""
@@ -106,6 +108,12 @@ class AltScreenSurface(ViewportFieldsMixin):
         self.selection = SelectionController()
         self.mouse = MouseController(self.selection)
         self._last_render = ""
+        # 流式输出：每行渲染结果按对象身份缓存，配合帧节流（见 render/flush）
+        self._line_cache = LineCache()
+        self._last_frame_at = 0.0
+        self._frame_pending = False
+        self._flush_handle: Optional[asyncio.TimerHandle] = None
+        self.notice_text = ""
 
         self.input_text = ""
         self.input_visible = False
@@ -169,6 +177,12 @@ class AltScreenSurface(ViewportFieldsMixin):
     def stop(self, *, print_final: bool = True) -> None:
         if not self._active:
             return
+        handle = self._flush_handle
+        if handle is not None:
+            cancel = getattr(handle, "cancel", None)
+            if callable(cancel):
+                cancel()
+            self._flush_handle = None
         self._flush_pending()
         final = "\n".join(
             strip_ansi(line)
@@ -210,7 +224,10 @@ class AltScreenSurface(ViewportFieldsMixin):
             row: Thinking(row, block.content, block.expanded, self._color)
             for row, block in self._thinking_blocks.items()
         }
-        return Transcript(source, thinking, self._clickables).render(columns)
+        self._line_cache.prune(len(source))
+        return Transcript(
+            source, thinking, self._clickables, lines=self._line_cache,
+        ).render(columns)
 
     def mark_tool(self, index: int) -> None:
         self._mark_current("tool", str(index))
@@ -352,6 +369,8 @@ class AltScreenSurface(ViewportFieldsMixin):
         cursor_column: int = 0,
         visible: bool = True,
     ) -> None:
+        # 用户开始输入后，临时的复制提示自然消失（不占用状态栏）
+        self.notice_text = ""
         self.input_text = text
         self.suggestions = suggestions
         self.input_cursor_row = max(0, cursor_row)
@@ -457,14 +476,27 @@ class AltScreenSurface(ViewportFieldsMixin):
         # an IDE/SSH terminal may own the user's actual clipboard.
         encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
         self._terminal_write(f"\x1b]52;c;{encoded}\x07")
-        if copied:
-            self.write_transcript("  ⎿ Copied!\n")
-        else:
-            self.write_transcript("  ⎿ Copied! (OSC 52 fallback)\n")
+        lines = text.count("\n") + 1
+        source = "剪贴板" if copied else "OSC 52"
+        self.notice(f"已复制 {lines} 行 · {len(text)} 字符（{source}）")
+
+    #: 流式帧率上限（pi 用合并渲染请求达到同样效果）。未 force 的渲染在这个
+    #: 窗口内只记一个"待画"标记，由下一帧或 flush() 落盘。
+    FRAME_INTERVAL_SECONDS = 1 / 60
 
     def render(self, *, force: bool = False) -> None:
         if not self._active:
             return
+        now = time.monotonic()
+        remaining = self.FRAME_INTERVAL_SECONDS - (now - self._last_frame_at)
+        if not force and remaining > 0:
+            # 合并这一帧：登记待画，并在窗口结束时补一帧（尾帧不能丢，
+            # 否则流式文本会停在半行）。
+            self._frame_pending = True
+            self._schedule_flush(remaining)
+            return
+        self._last_frame_at = now
+        self._frame_pending = False
         columns, rows = shutil.get_terminal_size((80, 24))
         self._viewport_width = max(1, columns)
         bottom = self._bottom_lines(columns)
@@ -502,6 +534,41 @@ class AltScreenSurface(ViewportFieldsMixin):
             self._last_render = output
             self._terminal_write(output)
 
+    def _schedule_flush(self, delay: float) -> None:
+        if self._flush_handle is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is None:
+            # 同步调用（测试、一次性渲染）：没有事件循环可等，直接落盘
+            self._frame_pending = False
+            self.render(force=True)
+            return
+        self._flush_handle = loop.call_later(delay, self._on_flush_timer)
+
+    def _on_flush_timer(self) -> None:
+        self._flush_handle = None
+        if self._frame_pending:
+            self.render(force=True)
+
+    def flush(self) -> None:
+        """把被节流吞掉的那一帧画出来（流结束/工具边界/退出前必须调用）。"""
+        if self._frame_pending:
+            self.render(force=True)
+
+    # ---- 复制反馈 ---------------------------------------------------------
+    def notice(self, text: str) -> None:
+        """在输入区上方显示一行临时提示（不写进会话记录，不改状态栏）。"""
+        self.notice_text = " ".join(str(text).split())
+        self.render(force=True)
+
+    def clear_notice(self) -> None:
+        if self.notice_text:
+            self.notice_text = ""
+            self.render(force=True)
+
     def _selection_line(
         self,
         line: str,
@@ -538,8 +605,11 @@ class AltScreenSurface(ViewportFieldsMixin):
 
     def _bottom_lines(self, columns: int) -> list[str]:
         rows = shutil.get_terminal_size((80, 24)).lines
+        panels = self.panels
+        if self.notice_text:
+            panels = (*panels, self.notice_text)
         dock = BottomDock(
-            panels=PanelDock(self.panels),
+            panels=PanelDock(panels),
             input=InputDock(
                 text=self.input_text,
                 cursor_row=self.input_cursor_row,

@@ -1,0 +1,182 @@
+"""全屏页的复制与流式渲染（对齐 pi：拖动上报、选中即复制、帧合并）。
+
+回归背景：鼠标上报只开了 1000（点击）——终端永远不上报拖动，
+选区建立不起来，而全屏模式已经接管了原生选择，于是"页面完全不能复制"。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+
+import pytest
+
+from krelcode.ui.alt_screen import AltScreenSurface
+from krelcode.ui.tui.components import LineCache, Transcript
+from krelcode.ui.tui.mouse import (
+    MOUSE_DISABLE,
+    MOUSE_ENABLE,
+    MouseEvent,
+)
+
+
+def _surface(*, size=(20, 6), clipboard=None, write=None):
+    return AltScreenSurface(
+        write=write or (lambda text: None),
+        clipboard=clipboard or (lambda text: True),
+        color=False,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _fixed_size(monkeypatch):
+    monkeypatch.setattr(
+        "shutil.get_terminal_size",
+        lambda *_a, **_k: os.terminal_size((40, 12)),
+    )
+
+
+def test_mouse_enable_reports_drag_motion() -> None:
+    """1002 = 按键拖动：没有它就没有拖选，也就没有应用内复制。"""
+    assert "\x1b[?1002h" in MOUSE_ENABLE
+    assert "\x1b[?1006h" in MOUSE_ENABLE
+    # 关闭顺序：先关编码，再关跟踪；三项都要关，否则退出后终端失去原生选择
+    assert MOUSE_DISABLE.index("1006l") < MOUSE_DISABLE.index("1002l")
+    assert "\x1b[?1002l" in MOUSE_DISABLE
+    assert "\x1b[?1000l" in MOUSE_DISABLE
+
+
+def test_alt_screen_uses_the_shared_mouse_mode() -> None:
+    output: list[str] = []
+    surface = _surface(write=output.append)
+    surface.start()
+    surface.stop(print_final=False)
+    rendered = "".join(output)
+    assert "\x1b[?1002h" in rendered
+    assert "\x1b[?1002l" in rendered
+
+
+def test_drag_select_copies_and_reports_notice() -> None:
+    copied: list[str] = []
+    surface = _surface(clipboard=lambda text: copied.append(text) or True)
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        for index in range(6):
+            surface.write_transcript(f"row {index} alpha beta\n")
+        surface.render(force=True)
+        top = surface.scroll_top
+        assert surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        assert surface.handle_mouse(MouseEvent(32, 6, 2, True))
+        assert surface.selection.dragged
+        assert surface.handle_mouse(MouseEvent(0, 6, 2, False))
+        assert copied, "拖动结束后必须已复制"
+        assert "row" in copied[0]
+        bottom = "\n".join(surface._bottom_lines(40))
+        assert "已复制" in bottom, "复制要有可见反馈（不写进会话记录）"
+        assert "已复制" not in "\n".join(surface.transcript)
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_notice_clears_on_next_input() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.notice("已复制 2 行")
+        assert "已复制" in "\n".join(surface._bottom_lines(40))
+        surface.set_input("h")
+        assert "已复制" not in "\n".join(surface._bottom_lines(40))
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_click_without_drag_does_not_copy() -> None:
+    copied: list[str] = []
+    surface = _surface(clipboard=lambda text: copied.append(text) or True)
+    surface.start()
+    try:
+        surface.write_transcript("row 0\nrow 1\n")
+        surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        surface.handle_mouse(MouseEvent(0, 1, 1, False))
+        assert copied == []
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_line_cache_matches_uncached_render() -> None:
+    rows = ["plain line", "另一个中文行 ×" * 3, "", "x" * 200]
+    plain, _ = Transcript(rows, {}, {}).render(20)
+    cache = LineCache()
+    cached, _ = Transcript(rows, {}, {}, lines=cache).render(20)
+    assert cached == plain
+    again, _ = Transcript(rows, {}, {}, lines=cache).render(20)
+    assert again == plain
+    assert cache.hits >= len(rows), "第二次渲染必须命中缓存"
+
+
+def test_line_cache_invalidates_on_width_and_content_change(monkeypatch) -> None:
+    rows = ["abcdefghij"]
+    cache = LineCache()
+    Transcript(rows, {}, {}, lines=cache).render(5)
+    first = cache.misses
+    Transcript(rows, {}, {}, lines=cache).render(8)
+    assert cache.misses > first, "宽度变化必须重新换行"
+    changed = ["abcdefghij changed"]
+    Transcript(changed, {}, {}, lines=cache).render(8)
+    assert cache.misses > first + 1, "行内容变化必须重新换行"
+
+
+def test_frame_throttle_coalesces_burst_in_event_loop() -> None:
+    output: list[str] = []
+    surface = _surface(write=output.append)
+
+    async def burst() -> None:
+        surface.start()
+        try:
+            output.clear()
+            for index in range(20):
+                surface.write_transcript(f"chunk {index}\n")
+            frames = len(output)
+            surface.flush()
+            return frames
+        finally:
+            surface.stop(print_final=False)
+
+    frames = asyncio.run(burst())
+    # 一帧（start 后节流窗口内的写入被合并）+ 尾帧
+    assert frames <= 2, f"突发写入不得逐条重绘，实际 {frames} 帧"
+    assert "\n".join(surface.transcript).endswith("chunk 19") or any(
+        "chunk 19" in item for item in surface.transcript)
+
+
+def test_sync_render_never_throttles() -> None:
+    """没有事件循环时（测试/一次性渲染）必须立即出帧。"""
+    output: list[str] = []
+    surface = _surface(write=output.append)
+    surface.start()
+    try:
+        output.clear()
+        surface.write_transcript("hello\n")
+        assert output, "同步路径必须立刻渲染"
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_flush_is_idempotent() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.write_transcript("line\n")
+        surface.flush()
+        surface.flush()
+        assert surface.active
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_render_interval_is_bounded() -> None:
+    assert 0 < AltScreenSurface.FRAME_INTERVAL_SECONDS <= 1 / 30
+    assert time.monotonic() > 0
