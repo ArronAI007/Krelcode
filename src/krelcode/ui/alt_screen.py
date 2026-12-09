@@ -696,7 +696,8 @@ class AltScreenSurface(
         return ""
 
     def _input_cursor_screen_row(self) -> int:
-        return len(self.panels) + 1 + self._input_window.cursor_offset
+        # 输入框永远在 dock 最下方：位置由 dock 算好（top_index 是首行输入）
+        return self._input_window.top_index + self._input_window.cursor_offset
 
     def _bottom_lines(self, columns: int) -> list[str]:
         rows = shutil.get_terminal_size((80, 24)).lines

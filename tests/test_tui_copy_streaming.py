@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from krelcode.ui.alt_screen import AltScreenSurface
+from krelcode.ui.alt_screen import AltScreenSurface, strip_ansi
 from krelcode.ui.tui.components import LineCache, Transcript
 from krelcode.ui.tui.mouse import (
     MOUSE_DISABLE,
@@ -511,3 +511,40 @@ def test_display_width_matches_east_asian_semantics() -> None:
         expected = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
         assert _display_width(ch) == expected, ch
     assert _display_width("\x1b[31m红色\x1b[0m") == 4
+
+
+def test_input_box_is_always_the_bottom_block() -> None:
+    """输入框必须永远在 dock 最下方（状态行/补全菜单/面板都在它上面）。"""
+    from krelcode.ui.input_view import build_bottom_lines
+    from krelcode.ui.tui.text import strip_ansi
+
+    lines, window = build_bottom_lines(
+        text="typed text", cursor_row=0, cursor_column=10,
+        panels=("panel A", "panel B"), status="status bar",
+        suggestions=("suggestion",), columns=30, rows=20,
+        color=False, visible=True,
+    )
+    plain = [strip_ansi(line) for line in lines]
+    input_row = plain.index("typed text")
+    assert input_row == window.top_index
+    # 输入框之后只允许有下边框（视觉框线），不允许出现状态行/面板
+    assert all(plain[row].startswith("─") for row in range(input_row + 1, len(plain)))
+    assert plain.index("  status bar") < input_row
+    assert plain.index("suggestion") < input_row
+    assert plain.index("panel A") < input_row
+
+
+def test_input_cursor_tracks_dock_layout() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_panels(("panel",))
+        surface.set_status("status")
+        surface.set_input("abc", visible=True)
+        surface.render(force=True)
+        dock = surface._bottom_lines(40)
+        plain = [strip_ansi(line) for line in dock]
+        assert plain.index("abc") == surface._input_window.top_index
+        assert surface._input_cursor_screen_row() == surface._input_window.top_index
+    finally:
+        surface.stop(print_final=False)

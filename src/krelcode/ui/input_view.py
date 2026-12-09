@@ -127,21 +127,26 @@ def build_bottom_lines(
     if color:
         top_rule = f"{DIM}{top_rule}{RESET}"
         bottom_rule = f"{DIM}{bottom_rule}{RESET}"
-    result = [*panels, top_rule, *window.lines, bottom_rule]
-    panel_drop = 0
+    # 输入框必须永远在最下面：状态行/补全菜单都在它上方。
+    result = [*panels, *suggestions[:max(0, max_bottom - len(panels) - 3)], ]
     if status:
         rendered = f"  {status}"
         if color:
             rendered = f"{DIM}{rendered}{RESET}"
         result.append(rendered)
-    result.extend(suggestions[:max(0, max_bottom - len(result))])
+    input_top = len(result) + 1          # +1 是 top_rule
+    result.extend([top_rule, *window.lines, bottom_rule])
+    panel_drop = 0
     if len(result) > max_bottom:
-        # 先丢弃底部 dock 上方最早的 panel，保住输入框上下边框。
+        # 先丢弃底部 dock 上方最早的 panel，保住输入框（在最下方）。
         panel_drop = min(len(result) - max_bottom, len(panels))
         result = result[panel_drop:]
+        input_top = max(0, input_top - panel_drop)
         if len(result) > max_bottom:
             result = result[-max_bottom:]
-    window = replace(window, top_index=len(panels) - panel_drop)
+            input_top = max(0, input_top - 1)
+    window = replace(
+        window, top_index=max(1, input_top))
     return result, window
 
 

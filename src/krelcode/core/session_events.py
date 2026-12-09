@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Mapping, TypeAlias, cast
 
-from .events import ActionInterrupted, ActionStateChanged, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, AcceptanceEvaluated, BudgetThresholdReached, BudgetUpdated, DirectiveApplied, EnvironmentLifecycleChanged, SandboxDegraded, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, LoopPhaseChanged, MiddlewareEvaluated, ModelRouteSelected, ObservationRecorded, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, TaskStateChanged, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
+from .events import ActionInterrupted, ActionStateChanged, ApprovalResolved, ApprovalRequested, ArtifactLifecycleChanged, AcceptanceEvaluated, BudgetThresholdReached, BudgetUpdated, DirectiveApplied, EnvironmentLifecycleChanged, SandboxDegraded, ErrorClassified, ErrorOccurred, HookTriggered, InterruptAcknowledged, InterruptRequested, LLMAttemptCompleted, LLMResponseReceived, LLMStreamDelta, LLMThinkingDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, LoopPhaseChanged, MiddlewareEvaluated, ModelRouteSelected, ObservationRecorded, PermissionDenied, PlanUpdated, ProgressUpdated, QueryPhaseChanged, RecoveryDecided, RunCancelled, RunFinished, RunFailed, RunStarted, SecurityDecisionRecorded, SideEffectConfirmationRequired, ShellJobFinished, ShellJobOutput, ShellJobStarted, StepStarted, TaskStateChanged, SubagentFeedUpdated, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered, UsageUpdated
 from krelcode.core.events import AgentEvent
 from krelcode.core.stream_events import EventStreamDegraded
 from krelcode.core.context_events import CompactCheckpointCreated, CompactionRehydrated, CompactionValidated, ContextAssembled, ContextManifestCreated, ContextCheckpointCreated, ContextCompressed, ContextDropped, ContextMicrocompacted, ContextWarning, KnowledgeLoaded, MemoryCandidateObserved, MemoryGovernanceChanged, MemoryLoaded, MemoryWritten
@@ -55,6 +55,8 @@ SessionEventPayload: TypeAlias = (
     | ProgressUpdated
     | LLMStreamDelta
     | LLMThinkingDelta
+    | LLMToolCallStartedDelta
+    | LLMToolCallArgumentsDelta
     | LLMAttemptCompleted
     | LLMResponseReceived
     | ModelRouteSelected
@@ -125,6 +127,9 @@ SESSION_EVENT_TYPE_TO_KIND: Mapping[type[AgentEvent], SessionEventKind] = {
     ProgressUpdated: SessionEventKind.LOOP,
     LLMStreamDelta: SessionEventKind.MODEL,
     LLMThinkingDelta: SessionEventKind.MODEL,
+    # 流式工具调用的形成过程（UI 展示用，属模型流）
+    LLMToolCallStartedDelta: SessionEventKind.MODEL,
+    LLMToolCallArgumentsDelta: SessionEventKind.MODEL,
     LLMAttemptCompleted: SessionEventKind.MODEL,
     LLMResponseReceived: SessionEventKind.MODEL,
     ModelRouteSelected: SessionEventKind.MODEL,
