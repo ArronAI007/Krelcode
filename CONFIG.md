@@ -1157,7 +1157,7 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | OpenAI 兼容 |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` | Anthropic |
 | `GEMINI_API_KEY`（`GOOGLE_API_KEY` 兜底）/ `GEMINI_BASE_URL` | Gemini |
-| `KRELCODE_HISTORY_FILE` | REPL 输入历史 JSONL 路径（默认 `~/.krelcode/history.jsonl`） |
+| `KRELCODE_HISTORY_FILE` | REPL 输入历史 JSONL 路径（默认**按会话隔离**：`~/.krelcode/history/<session>.jsonl`；显式设置则共用一个文件） |
 | `KRELCODE_MANAGED_CONFIG` | 显式 managed 企业策略 TOML 路径；缺失或损坏时 fail-closed |
 | `KRELCODE_AUDIT_HMAC_KEY` | `[enterprise.audit].mode="hmac"` 时的审计 HMAC 密钥；不写入配置、日志或会话 |
 | `KRELCODE_SSO_ACCESS_TOKEN` | CI/非交互 SSO 入口；仅作为身份门禁，不替代 provider API key，且不会进入 chat/audit |

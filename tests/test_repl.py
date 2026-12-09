@@ -650,3 +650,49 @@ def test_repl_handles_background_approval_while_idle(tmp_path, capsys):
     assert answer == "yes", out
     assert "[审批] unknown_tool" in out
     assert "审批结果: 已允许" in out
+
+
+def test_prompt_history_is_scoped_to_current_session(tmp_path) -> None:
+    """↑/↓ 只翻阅当前对话：不同会话不得共享输入历史。"""
+    from krelcode.core.layout import UserLayout
+    from krelcode.ui.history_paths import prompt_history_path
+
+    layout = UserLayout(tmp_path / ".krelcode")
+    first = prompt_history_path("sessions/20261209-aaa.jsonl", layout=layout)
+    second = prompt_history_path("sessions/20261209-bbb.jsonl", layout=layout)
+    assert first != second
+    assert first.name == "20261209-aaa.jsonl"
+    assert first.parent == layout.root / "history"
+
+    from krelcode.ui.editor import InputHistory
+
+    a = InputHistory(path=first)
+    a.add("只在 A 会话里的提示")
+    b = InputHistory(path=second)
+    b.add("只在 B 会话里的提示")
+    assert "只在 A 会话里的提示" not in InputHistory(path=second).entries
+    assert "只在 B 会话里的提示" not in InputHistory(path=first).entries
+    assert InputHistory(path=first).entries == ("只在 A 会话里的提示",)
+
+
+def test_prompt_history_env_override_still_shares_one_file(
+    tmp_path, monkeypatch
+) -> None:
+    from krelcode.core.layout import UserLayout
+    from krelcode.ui.history_paths import prompt_history_path
+
+    shared = tmp_path / "shared-history.jsonl"
+    monkeypatch.setenv("KRELCODE_HISTORY_FILE", str(shared))
+    layout = UserLayout(tmp_path / ".krelcode")
+    assert prompt_history_path("sessions/a.jsonl", layout=layout) == shared
+    assert prompt_history_path(None, layout=layout) == shared
+
+
+def test_prompt_history_path_sanitizes_session_key(tmp_path) -> None:
+    from krelcode.core.layout import UserLayout
+    from krelcode.ui.history_paths import prompt_history_path
+
+    layout = UserLayout(tmp_path / ".krelcode")
+    path = prompt_history_path("../../etc/passwd", layout=layout)
+    assert path.parent == layout.root / "history"
+    assert "/" not in path.name and ".." not in path.name

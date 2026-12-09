@@ -7,7 +7,6 @@ review displays.  Conversation flow and session ownership remain in
 from __future__ import annotations
 
 
-from ..core.layout import UserLayout
 import asyncio
 import os
 import pathlib
@@ -34,6 +33,7 @@ from ..session.state import SessionViewState
 from ..contracts.approvals import ApprovalScope
 from .approval import ApprovalRequest
 from .alt_screen import AltScreenSurface
+from .history_paths import prompt_history_path
 from .presenter_mouse import TranscriptMouseMixin
 from .tui.alt_screen_prompt import AltScreenPrompt
 from .diff_review import (
@@ -183,12 +183,8 @@ class TerminalPresenter(TranscriptMouseMixin):
             if persist_history is None else persist_history
         )
         if history_path is None:
-            configured_history = os.environ.get("KRELCODE_HISTORY_FILE")
-            history_path = (
-                pathlib.Path(configured_history).expanduser()
-                if configured_history
-                else UserLayout.default().history
-            )
+            # 输入历史按会话隔离：↑/↓ 只翻阅当前对话
+            history_path = prompt_history_path(session_path)
         self.input_history = InputHistory(
             path=history_path if persistent_history else None,
             redact=redactor.redact if redactor is not None else None,

@@ -476,7 +476,19 @@ class UserLayout:
 
     @property
     def history(self) -> Path:
+        """旧版全局输入历史（仅显式 KRELCODE_HISTORY_FILE 或迁移时使用）。"""
         return self.root / "history.jsonl"
+
+    def session_history(self, key: str) -> Path:
+        """每个会话一份输入历史：↑/↓ 只翻阅**当前对话**。
+
+        旧实现把所有权重写进全局 history.jsonl，于是新会话能翻出别的会话
+        （甚至别的项目）的提示词。按会话隔离后，"当前对话"就是唯一来源。
+        """
+        safe = "".join(
+            ch if (ch.isalnum() or ch in "-_.") else "_" for ch in str(key)
+        ).strip("._")[:80]
+        return self.root / "history" / f"{safe or 'console'}.jsonl"
 
     @property
     def managed(self) -> Path:
