@@ -299,12 +299,33 @@ def clip_columns(text: str, start: int, width: int) -> str:
     return selected
 
 
+def render_cursor(text: str, column: int) -> str:
+    """Render a reverse-video cursor cell at a display-column position."""
+    position = 0
+    rendered: list[str] = []
+    inserted = False
+    for is_ansi, token, token_width in iter_ansi_tokens(text):
+        if is_ansi:
+            rendered.append(token)
+            continue
+        if not inserted and position <= column < position + token_width:
+            rendered.extend(("\x1b[7m", token, "\x1b[27m"))
+            inserted = True
+        else:
+            rendered.append(token)
+        position += token_width
+    if not inserted:
+        rendered.extend(("\x1b[7m", " ", "\x1b[27m"))
+    return "".join(rendered)
+
+
 __all__ = [
     "display_width",
     "clip_columns",
     "grapheme_width",
     "graphemes",
     "iter_ansi_tokens",
+    "render_cursor",
     "slice_columns",
     "strip_ansi",
     "truncate_columns",

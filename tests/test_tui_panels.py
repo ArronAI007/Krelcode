@@ -297,8 +297,15 @@ def test_line_editor_routes_mouse_clicks_to_transcript_callback(monkeypatch):
     from krelcode.ui.repl import PromptWriter, TerminalLineEditor, TerminalSubmission
 
     clicks = []
+    prompt_updates = []
+    prompt = PromptWriter(enabled=False)
+    monkeypatch.setattr(
+        prompt,
+        "update",
+        lambda *args, **kwargs: prompt_updates.append((args, kwargs)),
+    )
     editor = TerminalLineEditor(
-        PromptWriter(enabled=False),
+        prompt,
         lambda _text: [],
         panels=PanelController(sample_panels()),
         mouse_reporting=True,
@@ -329,6 +336,10 @@ def test_line_editor_routes_mouse_clicks_to_transcript_callback(monkeypatch):
         os.close(master_fd)
     assert len(clicks) == 1
     assert (clicks[0].x, clicks[0].y) == (12, 7)
+    assert prompt_updates == [], (
+        "handled transcript mouse events must not refresh/set_input, "
+        "because that clears the active selection"
+    )
 
 
 def test_panel_layout_scrolls_to_keyboard_selection():

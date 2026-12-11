@@ -7,7 +7,7 @@ from typing import Any, Optional, Sequence
 
 from .render import DIM, RESET
 from .tui.editor_layout import display_width, layout_text
-from .tui.graphemes import truncate_columns
+from .tui.graphemes import render_cursor, truncate_columns
 from .tui.mouse import MouseEvent
 
 MIN_INPUT_ROWS = 5
@@ -134,7 +134,15 @@ def build_bottom_lines(
     menu = list(suggestions[:min(MAX_SUGGESTION_ROWS, menu_budget)])
     panel_budget = max(0, max_bottom - fixed_rows - len(menu))
     shown_panels = list(panels[-panel_budget:]) if panel_budget else []
-    result = [*shown_panels, top_rule, *window.lines, bottom_rule, *menu]
+    visible_input = list(window.lines)
+    if 0 <= window.cursor_offset < len(visible_input):
+        visible_input[window.cursor_offset] = render_cursor(
+            visible_input[window.cursor_offset],
+            window.cursor_column,
+        )
+    result = [
+        *shown_panels, top_rule, *visible_input, bottom_rule, *menu,
+    ]
     if status:
         rendered = f"  {status}"
         if color:

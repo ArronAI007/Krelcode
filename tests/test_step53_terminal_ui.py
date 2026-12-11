@@ -27,6 +27,7 @@ from krelcode.ui.render import (
     StreamRenderer,
 )
 from krelcode.ui.tui.controller import PanelController
+from krelcode.ui.tui.text import strip_ansi
 
 
 class Buf:
@@ -55,7 +56,8 @@ def test_prompt_writer_show_hide_submitted():
     p.show(IDLE_PROMPT)
     lines = buf.text.split("\n")
     assert lines[0] and set(lines[0]) == {"─"}
-    assert lines[1] == IDLE_PROMPT
+    assert strip_ansi(lines[1]).rstrip() == IDLE_PROMPT.rstrip()
+    assert "\x1b[7m \x1b[27m" in lines[1]
     assert lines[2].startswith(lines[0])      # 下边界与上边界等宽
     assert p.CURSOR_UP in buf.text             # 光标被移回中间输入行
     p.show(IDLE_PROMPT)                     # 幂等：不重复打印
@@ -72,7 +74,7 @@ def test_prompt_writer_show_hide_submitted():
     assert buf.text == before
 
     p.show(RUNNING_PROMPT)                  # 可重绘，且可切换提示符
-    assert f"\n{RUNNING_PROMPT}\n" in buf.text
+    assert f"\n{RUNNING_PROMPT.rstrip()}" in strip_ansi(buf.text)
 
     before = buf.text
     p.hide()                                # 未提交时清输入行与下边界，并回到输入行
@@ -429,7 +431,8 @@ def test_multiline_refresh_tracks_cursor_row_and_cjk_column():
     editor = TerminalLineEditor(p, match_slash_commands, color=False)
     buffer = EditBuffer("first\n中文x", cursor=len("first\n中"))
     editor._refresh(IDLE_PROMPT, buffer)
-    assert "❯ first\n  中文x" in buf.text
+    assert "❯ first\n  中文x" in strip_ansi(buf.text)
+    assert "  中\x1b[7m文\x1b[27mx" in buf.text
     assert p._last[-2:] == (1, 4)
     assert p._suggestions == ()
 
@@ -693,7 +696,7 @@ def test_answer_returns_directly_to_bounded_input_prompt():
     lines = buf.text.split("\n")
     assert lines[0] == "⏺ 回答"
     assert lines[1] and set(lines[1]) == {"─"}
-    assert lines[2] == IDLE_PROMPT
+    assert strip_ansi(lines[2]).rstrip() == IDLE_PROMPT.rstrip()
     assert lines[3].startswith(lines[1])     # 下边界
 
 

@@ -14,7 +14,12 @@ from functools import lru_cache
 from typing import Callable, Optional, TypeAlias
 
 from .render import DIM, RESET, auto_color
-from .tui.graphemes import display_width, grapheme_width, truncate_columns
+from .tui.graphemes import (
+    display_width,
+    grapheme_width,
+    render_cursor,
+    truncate_columns,
+)
 
 IDLE_PROMPT = "❯ "
 RUNNING_PROMPT = "↳ "
@@ -264,6 +269,10 @@ class PromptWriter:
             self._move_to_top()
             self._write(self.CLEAR_BELOW)
         rows = self._block(text, suggestions)
+        input_start = len(self._panel_lines) + 1
+        input_index = input_start + min(cursor_row, self._input_rows - 1)
+        rows[input_index] = render_cursor(
+            rows[input_index], cursor_column)
         self._write("\n".join(rows))
         self._rendered_rows = len(rows)
         target_row = len(self._panel_lines) + 1 + cursor_row

@@ -5,6 +5,7 @@ from krelcode.ui.tui.graphemes import (
     display_width,
     grapheme_width,
     graphemes,
+    render_cursor,
     slice_columns,
     strip_ansi,
     truncate_columns,
@@ -56,3 +57,13 @@ def test_horizontal_clip_preserves_active_style() -> None:
     clipped = clip_columns("\x1b[31mabcdef\x1b[0m", 2, 3)
     assert strip_ansi(clipped) == "cde"
     assert clipped.startswith("\x1b[31m")
+
+
+def test_cursor_cell_follows_display_column() -> None:
+    end = render_cursor("❯ /e", 4)
+    assert strip_ansi(end) == "❯ /e "
+    assert end.endswith("\x1b[7m \x1b[27m")
+
+    middle = render_cursor("ab中文", 2)
+    assert strip_ansi(middle) == "ab中文"
+    assert "\x1b[7m中\x1b[27m" in middle

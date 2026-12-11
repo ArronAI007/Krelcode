@@ -323,8 +323,13 @@ class TerminalLineEditor(ViewportKeyRouting):
                                 self._on_mouse_click(mouse_event)
                                 if self._on_mouse_click is not None else False
                             )
-                            if not handled:
-                                self._panels.handle_mouse(sequence)
+                            if handled:
+                                # AltScreen already rendered the selection or
+                                # scroll change. Refreshing the prompt here
+                                # would call set_input() and clear the active
+                                # selection before a drag can finish.
+                                continue
+                            self._panels.handle_mouse(sequence)
                             self._refresh(prompt_text(), buffer, search=search)
                             continue
                         panel_key = self._panels.key_from_escape(sequence)

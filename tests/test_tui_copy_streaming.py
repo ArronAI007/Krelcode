@@ -597,13 +597,17 @@ def test_input_box_is_always_the_bottom_block() -> None:
         color=False, visible=True,
     )
     plain = [strip_ansi(line) for line in lines]
-    input_row = plain.index("typed text")
+    input_row = next(
+        index for index, line in enumerate(plain)
+        if line.startswith("typed text")
+    )
     assert input_row == window.top_index
     assert plain[input_row - 1].startswith("─")
     assert plain[input_row + 1].startswith("─")
     assert plain.index("panel A") < input_row
     assert plain.index("suggestion") > input_row + 1
     assert plain.index("  status bar") > plain.index("suggestion")
+    assert "\x1b[7m \x1b[27m" in lines[input_row]
 
 
 def test_slash_menu_is_capped_like_pi() -> None:
