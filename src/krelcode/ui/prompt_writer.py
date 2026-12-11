@@ -19,6 +19,7 @@ from .tui.graphemes import (
     display_width,
     grapheme_width,
     render_cursor,
+    strip_ansi,
     truncate_columns,
 )
 from .tui.text import hanging_indent
@@ -162,7 +163,8 @@ class PromptWriter:
     @property
     def input_indent(self) -> int:
         text = self._last[0] if self._last is not None else ""
-        return hanging_indent(text.split("\n", 1)[0])
+        return hanging_indent(
+            strip_ansi(text).split("\n", 1)[0])
 
     @property
     def rendered_rows(self) -> int:
@@ -277,12 +279,14 @@ class PromptWriter:
         cursor_column: int,
     ) -> None:
         columns = shutil.get_terminal_size((80, 24)).columns
+        plain_text = strip_ansi(text)
         visual = layout_text(
-            text,
+            plain_text,
             cursor_row,
             cursor_column,
             width=max(1, columns - 1),
-            continuation_indent=hanging_indent(text.split("\n", 1)[0]),
+            continuation_indent=hanging_indent(
+                plain_text.split("\n", 1)[0]),
         )
         visual_text = "\n".join(row.text for row in visual.rows)
         visual_cursor_row = visual.cursor_row

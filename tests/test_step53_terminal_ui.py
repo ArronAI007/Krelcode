@@ -196,6 +196,20 @@ def test_prompt_writer_finish_leaves_clean_shell_line():
     assert buf.text.endswith(p.CLEAR_LINE + "\r\n")
 
 
+def test_prompt_writer_keeps_cursor_after_styled_prompt_text():
+    buf = Buf()
+    prompt = PromptWriter(write=buf.write, enabled=True, color=True)
+    prompt.show(IDLE_PROMPT)
+    prompt.update(
+        "\x1b[36m❯ \x1b[0m你",
+        [],
+        cursor_row=0,
+        cursor_column=4,
+    )
+    assert "❯ 你" in strip_ansi(buf.text)
+    assert prompt._prompt_width == 4
+
+
 def test_input_history_navigation_restores_draft():
     history = InputHistory()
     history.add("第一个问题")

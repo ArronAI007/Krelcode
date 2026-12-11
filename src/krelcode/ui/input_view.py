@@ -7,7 +7,7 @@ from typing import Any, Optional, Sequence
 
 from .render import DIM, RESET
 from .tui.editor_layout import display_width, layout_text
-from .tui.graphemes import render_cursor, truncate_columns
+from .tui.graphemes import render_cursor, strip_ansi, truncate_columns
 from .tui.mouse import MouseEvent
 from .tui.text import hanging_indent
 
@@ -52,13 +52,15 @@ def build_input_window(
 ) -> InputWindow:
     max_rows = max(1, int(max_rows))
     if columns is not None:
-        logical_lines = text.split("\n")
+        plain_text = strip_ansi(text)
+        logical_lines = plain_text.split("\n")
         logical_cursor = max(0, min(int(cursor_row), len(logical_lines) - 1))
         if cursor_column is None:
             cursor_column = display_width(logical_lines[logical_cursor])
-        prompt_indent = hanging_indent(text.split("\n", 1)[0])
+        prompt_indent = hanging_indent(
+            plain_text.split("\n", 1)[0])
         layout = layout_text(
-            text,
+            plain_text,
             cursor_row,
             cursor_column,
             width=max(1, columns - 1),

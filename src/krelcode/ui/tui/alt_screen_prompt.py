@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Optional
 from ..input_view import InputClickMixin
 from ..prompt_writer import PromptWriter
 from ..prompt_writer import _display_width
+from .graphemes import strip_ansi
 from .text import hanging_indent
 
 if TYPE_CHECKING:
@@ -41,7 +42,8 @@ class AltScreenPrompt(InputClickMixin, PromptWriter):
 
     @property
     def input_indent(self) -> int:
-        return hanging_indent(self._alt_text.split("\n", 1)[0])
+        return hanging_indent(
+            strip_ansi(self._alt_text).split("\n", 1)[0])
 
     def show(self, text: str) -> None:
         self._alt_text = text

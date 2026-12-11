@@ -647,6 +647,20 @@ def test_wrapped_input_continuations_hang_under_prompt() -> None:
     assert window.cursor_column == 7
 
 
+def test_ansi_prompt_keeps_cursor_after_first_character() -> None:
+    from krelcode.ui.input_view import build_input_window
+
+    window = build_input_window(
+        "\x1b[36m❯ \x1b[0m你",
+        0,
+        max_rows=5,
+        cursor_column=4,
+        columns=40,
+    )
+    assert window.lines == ("❯ 你",)
+    assert window.cursor_column == 4
+
+
 def test_input_cursor_tracks_dock_layout() -> None:
     surface = _surface()
     surface.start()
