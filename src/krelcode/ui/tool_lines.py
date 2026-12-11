@@ -10,8 +10,8 @@
 from __future__ import annotations
 
 import os
-import re
-import unicodedata
+
+from .tui.graphemes import display_width, wrap_columns
 
 __all__ = [
     "RESET",
@@ -33,25 +33,19 @@ TOOL_PANEL_WIDTH = 78
 TOOL_PANEL_MIN_WIDTH = 40
 TOOL_PANEL_MAX_WIDTH = 120
 
-_ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
-
-
 def visible_width(text: str) -> int:
-    """终端可见宽度；忽略 ANSI，CJK 宽字符按 2 列计算。"""
-    plain = _ANSI_SGR.sub("", text)
-    return sum(
-        2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-        for ch in plain)
+    """Terminal visible width through the shared grapheme-aware layer."""
+    return display_width(text)
 
 
 def wrap_tool_content(text: str, width: int = 120) -> list[str]:
-    """Hard-wrap overlong physical lines while preserving empty rows."""
+    """Hard-wrap rows without splitting graphemes or losing ANSI styles."""
     lines: list[str] = []
     for line in text.splitlines() or [""]:
         if not line:
             lines.append("")
             continue
-        lines.extend(line[start:start + width] for start in range(0, len(line), width))
+        lines.extend(wrap_columns(line, max(1, width)))
     return lines
 
 

@@ -108,6 +108,78 @@ def test_click_without_drag_does_not_copy() -> None:
         surface.stop(print_final=False)
 
 
+def test_double_click_selects_word_and_triple_click_selects_line() -> None:
+    copied: list[str] = []
+    surface = _surface(clipboard=lambda text: copied.append(text) or True)
+    now = [100.0]
+    surface.mouse.clock = lambda: now[0]
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        surface.write_transcript("alpha beta gamma\n")
+        surface.render(force=True)
+
+        for _ in range(2):
+            assert surface.handle_mouse(MouseEvent(0, 8, 1, True))
+            assert surface.handle_mouse(MouseEvent(0, 8, 1, False))
+            now[0] += 0.1
+        assert surface.flush_clipboard()
+        assert copied[-1] == "beta"
+
+        assert surface.handle_mouse(MouseEvent(0, 8, 1, True))
+        assert surface.handle_mouse(MouseEvent(0, 8, 1, False))
+        assert surface.flush_clipboard()
+        assert copied[-1] == "alpha beta gamma"
+    finally:
+        surface.stop(print_final=False)
+
+
+def test_selection_auto_scroll_moves_focus_without_clearing_selection(
+    monkeypatch,
+) -> None:
+    timers = []
+
+    class FakeTimer:
+        def __init__(self, interval, callback):
+            self.interval = interval
+            self.callback = callback
+            self.daemon = False
+            self.cancelled = False
+            timers.append(self)
+
+        def start(self):
+            return None
+
+        def cancel(self):
+            self.cancelled = True
+
+    monkeypatch.setattr(
+        "krelcode.ui.tui.selection_autoscroll.threading.Timer", FakeTimer)
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("", visible=True)
+        for index in range(30):
+            surface.write_transcript(f"row {index}\n")
+        surface.viewport.scroll_to(5)
+        surface.render(force=True)
+        before = surface.scroll_top
+        assert surface.handle_mouse(MouseEvent(0, 1, 1, True))
+        assert surface.handle_mouse(MouseEvent(
+            32, 1, surface._viewport_height, True))
+        assert timers and timers[-1].interval == 0.05
+
+        timers[-1].callback()
+        assert surface.scroll_top == before + 1
+        assert surface.selection.active
+
+        assert surface.handle_mouse(MouseEvent(
+            0, 1, surface._viewport_height, False))
+        assert timers[-1].cancelled
+    finally:
+        surface.stop(print_final=False)
+
+
 def test_drag_refresh_updates_highlight_with_delta_frame() -> None:
     output: list[str] = []
     surface = _surface(write=output.append)
@@ -514,7 +586,7 @@ def test_display_width_matches_east_asian_semantics() -> None:
 
 
 def test_input_box_is_always_the_bottom_block() -> None:
-    """输入框必须永远在 dock 最下方（状态行/补全菜单/面板都在它上面）。"""
+    """输入框固定在 dock 主体；补全与状态像 pi 一样在其下方展开。"""
     from krelcode.ui.input_view import build_bottom_lines
     from krelcode.ui.tui.text import strip_ansi
 
@@ -527,11 +599,23 @@ def test_input_box_is_always_the_bottom_block() -> None:
     plain = [strip_ansi(line) for line in lines]
     input_row = plain.index("typed text")
     assert input_row == window.top_index
-    # 输入框之后只允许有下边框（视觉框线），不允许出现状态行/面板
-    assert all(plain[row].startswith("─") for row in range(input_row + 1, len(plain)))
-    assert plain.index("  status bar") < input_row
-    assert plain.index("suggestion") < input_row
+    assert plain[input_row - 1].startswith("─")
+    assert plain[input_row + 1].startswith("─")
     assert plain.index("panel A") < input_row
+    assert plain.index("suggestion") > input_row + 1
+    assert plain.index("  status bar") > plain.index("suggestion")
+
+
+def test_slash_menu_is_capped_like_pi() -> None:
+    from krelcode.ui.input_view import build_bottom_lines
+
+    lines, _window = build_bottom_lines(
+        text="❯ /", cursor_row=0, panels=(), status="",
+        suggestions=tuple(f"/cmd{index}" for index in range(9)),
+        columns=40, rows=24, color=False, visible=True,
+    )
+    shown = [line for line in lines if "/cmd" in line]
+    assert len(shown) == 5
 
 
 def test_input_cursor_tracks_dock_layout() -> None:

@@ -16,7 +16,6 @@ import shutil
 import stat
 import subprocess
 import tempfile
-import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional, Sequence, cast
@@ -26,6 +25,8 @@ from ..core.redact import SecretRedactor, redact_obvious_secrets
 from ..safety.environment import scrub_environment
 from ..core.secret_guard import classify_secret_path, redact_secret_text
 from .diff_review_state import CurrentDiff, empty_current_diff
+from .tui.graphemes import display_width as _grapheme_display_width
+from .tui.graphemes import grapheme_width, truncate_columns
 
 MAX_DIFF_CHARS = 240_000
 MAX_PREVIEW_FILE_BYTES = 1_000_000
@@ -44,9 +45,6 @@ RESET = "\x1b[0m"
 
 _HUNK_RE = re.compile(
     r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-
-
 @dataclass(frozen=True)
 class DiffLine:
     kind: str  # context | add | remove
@@ -852,33 +850,15 @@ def _box_line(text: str, width: int, *, color: str | bool = False) -> str:
 
 
 def _clip(text: str, width: int) -> str:
-    if width <= 0:
-        return ""
-    if _display_width(text) <= width:
-        return text
-    if width == 1:
-        return "…"
-    out: list[str] = []
-    used = 0
-    for char in _ANSI_RE.sub("", text):
-        char_width = _char_width(char)
-        if used + char_width > width - 1:
-            break
-        out.append(char)
-        used += char_width
-    return "".join(out) + "…"
+    return truncate_columns(text, width)
 
 
 def _display_width(text: str) -> int:
-    return sum(_char_width(char) for char in _ANSI_RE.sub("", text))
+    return _grapheme_display_width(text)
 
 
 def _char_width(char: str) -> int:
-    if unicodedata.east_asian_width(char) in "WF":
-        return 2
-    if unicodedata.combining(char):
-        return 0
-    return 1
+    return grapheme_width(char)
 
 
 def _clean_diff_path(value: str) -> str:

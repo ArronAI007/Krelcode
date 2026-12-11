@@ -169,7 +169,7 @@ Live Model Behavior Benchmark 使用独立 CLI：
 | `/help` | 帮助 |
 | `/version` | 显示当前 Krelcode 版本；本地执行，不调用模型 |
 | `/history` | 当前对话历史 |
-| `/thinking` | 切换最近一次思考正文（默认展开） |
+| `/thinking` | 展开/折叠最近一次思考正文（默认只显示一行摘要） |
 | `/plan` · `/plan <任务>` | 查看最近计划 · 进入只读 Plan 模式并生成待确认计划 |
 | `/plan approve` · `/plan cancel` | 恢复进入 Plan 前的权限模式并自动执行 · 取消待确认计划 |
 | `/permissions` | 当前权限模式、session/workspace 规则与优先级 |
@@ -419,7 +419,7 @@ mouse = false                       # native 模式：原生复制/滚轮全交�
                                     # fullscreen 模式：接管鼠标（拖动=选中并自动复制，
                                     # Shift+拖动交还终端）；true 额外启用面板/工具行点击
 mode = "native"                      # native（原生 scrollback）/ fullscreen（应用管理视口与剪贴板）
-show_thinking = true                 # 推理块默认展开（pi 的 hideThinkingBlock=false）
+show_thinking = false                # 推理块默认折叠为一行；/thinking 或 Ctrl+T 展开
 fullscreen_scrollbar = "auto"        # auto（内容超出才显示）| always | hidden
 fullscreen_exit_output = "transcript"  # transcript（退出后回填会话）| resume-hint（只留一行 --resume 提示）
 
@@ -635,7 +635,7 @@ krelcode --no-webui                        # 关闭随 CLI 自动启动的 Web U
 # 命令输出（/status、/context、/tools …）只做临时显示：
 #   fullscreen → 可滚动的 overlay，Esc 关闭；不写进会话记录
 #   native     → 输入区上方面板，最多 12 行；下一次提交输入时清除
-# 推理块（对齐 pi）：默认展开（hideThinkingBlock=false）；Ctrl+T / 点击 / /thinking 切换
+# 推理块：默认折叠为一行，避免长思考挤占回答页面；Ctrl+T / 点击 / /thinking 展开
 # 全屏页快捷键（对齐 pi 的 tui.altScreen.*）
 krelcode --ui fullscreen                   # 显式选择全屏（默认）
 krelcode --ui native                       # 退出全屏，交回终端 scrollback
@@ -644,10 +644,13 @@ krelcode --no-tui-mouse                    # 关闭点击交互（拖选复制�
 
 # 全屏页按键（transcript 区）：
 #   Ctrl+F            转写区搜索（Enter 下一个 · Shift+Enter 上一个 · Esc 关闭）
-#   Ctrl+T            折叠/展开推理块（默认展开，内容暗色缩进）
+#   Ctrl+T            折叠/展开推理块（默认折叠，展开后内容暗色缩进）
 #   Ctrl+Shift+↑/↓    跳到上一条/下一条用户提示
 #   PageUp/PageDown   按页滚动   Home/End  顶部/底部（跟随新输出）
 #   拖动选择          选中即复制（Shift+拖动交还终端原生选择）
+#   双击 / 三击       选词 / 选行；拖到视口上下边缘时 50ms 自动滚动
+#   OSC 8 链接        仅在确认支持该协议的终端启用；否则显示“文本 (URL)”
+#   内联图片          支持 Kitty Graphics / iTerm2；未知终端显示可读图片占位
 ```
 
 [observability]                     # 独立 Web UI 的共享事件底座

@@ -93,7 +93,7 @@ async def run_repl(
     ui_mode: str = "native",
     ui_scrollbar: str = "auto",
     ui_exit_output: str = "transcript",
-    show_thinking: bool = True,
+    show_thinking: bool = False,
 ) -> int:
     """Compatibility entrypoint for the extracted conversation host."""
     from .conversation_host import ConversationHost

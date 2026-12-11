@@ -7,9 +7,11 @@ from typing import Any, Optional, Sequence
 
 from .render import DIM, RESET
 from .tui.editor_layout import display_width, layout_text
+from .tui.graphemes import truncate_columns
 from .tui.mouse import MouseEvent
 
 MIN_INPUT_ROWS = 5
+MAX_SUGGESTION_ROWS = 5
 
 
 def _scroll_rule(direction: str, hidden: int, columns: int) -> str:
@@ -17,15 +19,15 @@ def _scroll_rule(direction: str, hidden: int, columns: int) -> str:
     width = max(1, columns - 1)
     if hidden <= 0:
         return "─" * width
-    label = f" {direction} {hidden} more "
+    label = f" {direction} {hidden} 行 "
     label_width = display_width(label)
     if label_width + 2 <= width:
         left = (width - label_width) // 2
         return "─" * left + label + "─" * (width - left - label_width)
-    indicator = f"─── {direction} {hidden} more "
+    indicator = f"─── {direction} {hidden} 行 "
     if display_width(indicator) <= width:
         return indicator + "─" * (width - display_width(indicator))
-    return indicator[:width]
+    return truncate_columns(indicator, width)
 
 
 @dataclass(frozen=True)
@@ -127,24 +129,18 @@ def build_bottom_lines(
     if color:
         top_rule = f"{DIM}{top_rule}{RESET}"
         bottom_rule = f"{DIM}{bottom_rule}{RESET}"
-    # 输入框必须永远在最下面：状态行/补全菜单都在它上方。
-    result = [*panels, *suggestions[:max(0, max_bottom - len(panels) - 3)], ]
+    fixed_rows = 2 + len(window.lines) + (1 if status else 0)
+    menu_budget = max(0, max_bottom - fixed_rows)
+    menu = list(suggestions[:min(MAX_SUGGESTION_ROWS, menu_budget)])
+    panel_budget = max(0, max_bottom - fixed_rows - len(menu))
+    shown_panels = list(panels[-panel_budget:]) if panel_budget else []
+    result = [*shown_panels, top_rule, *window.lines, bottom_rule, *menu]
     if status:
         rendered = f"  {status}"
         if color:
             rendered = f"{DIM}{rendered}{RESET}"
         result.append(rendered)
-    input_top = len(result) + 1          # +1 是 top_rule
-    result.extend([top_rule, *window.lines, bottom_rule])
-    panel_drop = 0
-    if len(result) > max_bottom:
-        # 先丢弃底部 dock 上方最早的 panel，保住输入框（在最下方）。
-        panel_drop = min(len(result) - max_bottom, len(panels))
-        result = result[panel_drop:]
-        input_top = max(0, input_top - panel_drop)
-        if len(result) > max_bottom:
-            result = result[-max_bottom:]
-            input_top = max(0, input_top - 1)
+    input_top = len(shown_panels) + 1
     window = replace(
         window, top_index=max(1, input_top))
     return result, window
@@ -181,6 +177,7 @@ def _terminal_size() -> tuple[int, int]:
 __all__ = [
     "InputClickMixin",
     "InputWindow",
+    "MAX_SUGGESTION_ROWS",
     "build_bottom_lines",
     "build_input_window",
 ]

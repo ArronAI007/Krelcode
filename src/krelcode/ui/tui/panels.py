@@ -6,6 +6,7 @@ from typing import Iterable, Mapping, Optional
 
 from ...session.state import SessionPhase, SessionViewState
 from ..diff_review import DiffReview
+from .graphemes import truncate_columns
 from .model import Panel, PanelItem
 
 _TASK_MARKS = {
@@ -22,7 +23,7 @@ _TASK_MARKS = {
 
 def _compact(value: object, limit: int = 96) -> str:
     text = " ".join(str(value or "").split())
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return truncate_columns(text, limit)
 
 
 def _task_items(state: SessionViewState) -> tuple[PanelItem, ...]:

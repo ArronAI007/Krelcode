@@ -189,8 +189,11 @@ def test_wrapped_continuation_aligns_under_the_marker() -> None:
 
     assert len(rows) == 2
     # 首行正文从第 2 列开始，续行也对齐到第 2 列
-    assert rows[0][:2] == "⏺ "
-    assert rows[1].startswith("  文")
+    from krelcode.ui.tui.text import strip_ansi
+
+    assert strip_ansi(rows[0])[:2] == "⏺ "
+    assert strip_ansi(rows[1]).startswith("  文")
+    assert "\x1b[36m" in rows[0], "折行不能丢掉首行样式"
 
 
 def test_plain_paragraph_wraps_without_fake_indent() -> None:

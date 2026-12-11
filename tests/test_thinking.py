@@ -154,10 +154,11 @@ class Buf:
         return "".join(self.parts)
 
 
-def test_renderer_thinking_is_expanded_by_default_like_pi():
-    """对齐 pi hideThinkingBlock=false：默认显示思考正文。"""
+def test_renderer_thinking_can_be_expanded():
+    """显式开启 show_thinking 时，结束后显示思考正文。"""
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False)
+    renderer = StreamRenderer(
+        write=buf.write, color=False, show_thinking=True)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta("想一下"))
     renderer(LLMThinkingDelta("再想"))
@@ -169,9 +170,9 @@ def test_renderer_thinking_is_expanded_by_default_like_pi():
 
 
 def test_renderer_thinking_can_start_collapsed():
-    """[ui].show_thinking=false：结束后只显示折叠摘要。"""
+    """默认 [ui].show_thinking=false：结束后只显示折叠摘要。"""
     buf = Buf()
-    renderer = StreamRenderer(write=buf.write, color=False, show_thinking=False)
+    renderer = StreamRenderer(write=buf.write, color=False)
     renderer(RunStarted("q"))
     renderer(LLMThinkingDelta("想一下"))
     renderer(LLMStreamDelta("回复"))

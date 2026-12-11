@@ -11,6 +11,8 @@ from typing import Protocol, Sequence
 
 from ..render import DIM, RESET
 from ..terminal_markdown import render_markdown
+from .layout_tree import StackEntry, VStack, render_layout
+from .graphemes import display_width
 from .text import wrap_line
 
 
@@ -118,26 +120,44 @@ class Transcript:
     lines: LineCache | None = None
 
     def render(self, width: int) -> tuple[list[str], dict[int, tuple[str, str]]]:
-        lines: list[str] = []
+        components: list[tuple[Text, int, tuple[str, str] | None]] = []
         clicks: dict[int, tuple[str, str]] = {}
         for row, line in enumerate(self.rows):
             block = self.thinking.get(row)
             if block is not None:
-                start = len(lines)
-                lines.extend(block.render(width))
-                clicks[start] = ("thinking", str(row))
+                components.append((
+                    Text(tuple(block.render(width))),
+                    row,
+                    ("thinking", str(row)),
+                ))
                 continue
-            start = len(lines)
             if self.lines is not None:
-                lines.extend(self.lines.wrap(row, line, width))
+                wrapped = self.lines.wrap(row, line, width)
             elif width > 0:
-                lines.extend(wrap_line(line, width))
+                wrapped = tuple(wrap_line(line, width))
             else:
-                lines.append(line)
+                wrapped = (line,)
             target = self.clickables.get(row)
-            if target is not None:
-                clicks[start] = target
-        return lines, clicks
+            components.append((Text(wrapped), row, target))
+        stack = VStack([
+            StackEntry(component) for component, _row, _target in components
+        ])
+        content_width = max(
+            [max(1, width)]
+            + [
+                display_width(line)
+                for component, _row, _target in components
+                for line in component.lines
+            ]
+        )
+        frame = render_layout(stack, content_width)
+        for component, _row, target in components:
+            if target is None:
+                continue
+            box = frame.locate(component)
+            if box is not None:
+                clicks[box.rect.y] = target
+        return list(frame.lines), clicks
 
     def invalidate(self) -> None:
         return None

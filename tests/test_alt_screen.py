@@ -148,7 +148,8 @@ def test_thinking_block_starts_expanded_and_toggles_in_place(monkeypatch):
     output: list[str] = []
     monkeypatch.setattr(
         "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((60, 14)))
-    surface = AltScreenSurface(write=output.append, color=False)
+    surface = AltScreenSurface(
+        write=output.append, color=False, show_thinking=True)
     surface.start()
     surface.set_click_handler(
         lambda kind, value: (
@@ -185,7 +186,8 @@ def test_renderer_slash_thinking_toggles_alt_screen_block(monkeypatch):
     output: list[str] = []
     monkeypatch.setattr(
         "shutil.get_terminal_size", lambda *_args, **_kwargs: os.terminal_size((60, 14)))
-    surface = AltScreenSurface(write=output.append, color=False)
+    surface = AltScreenSurface(
+        write=output.append, color=False, show_thinking=True)
     surface.start()
     try:
         surface.begin_thinking_turn()
@@ -294,7 +296,7 @@ def test_multiline_input_hides_counts_in_borders():
     )
     joined = "\n".join(bottom)
     assert "↑" in joined and "↓" in joined
-    assert "more" in joined
+    assert "行" in joined
     assert "…" not in joined
     assert len(window.lines) <= 7
     assert len(bottom) <= 11
@@ -308,6 +310,10 @@ def test_editor_layout_wraps_by_display_width_and_tracks_cursor():
     cjk = layout_text("中文中文", 0, 4, width=4)
     assert [row.text for row in cjk.rows] == ["中文", "中文"]
     assert (cjk.cursor_row, cjk.cursor_column) == (1, 0)
+
+    words = layout_text("hello world again", 0, 17, width=11)
+    assert [row.text for row in words.rows] == ["hello ", "world again"]
+    assert (words.cursor_row, words.cursor_column) == (1, 11)
 
 
 def test_input_click_maps_screen_cell_to_visual_row(monkeypatch):

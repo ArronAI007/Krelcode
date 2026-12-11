@@ -108,7 +108,7 @@ class ConversationHost:
         persist_history: Optional[bool] = None,
         tui_mouse: bool = False,
         ui_mode: str = "native", ui_scrollbar: str = "auto",
-        ui_exit_output: str = "transcript", show_thinking: bool = True) -> None:
+        ui_exit_output: str = "transcript", show_thinking: bool = False) -> None:
         if (input_broker is not None
                 and loop.services.core.user_input_port is None):
             loop.user_input_port = input_broker

@@ -6,13 +6,9 @@ write/color 均可注入，测试无需真实终端。
 
 from __future__ import annotations
 
-import json
 import os
-import re
 import sys
-import textwrap
 import time
-import unicodedata
 from typing import Callable, Dict, Mapping, Optional
 
 from ..core.redact import SecretRedactor
@@ -40,6 +36,22 @@ from .tool_lines import (
     ToolLineMixin,
     visible_width as _visible_width,
     wrap_tool_content,
+)
+from .tool_renderers import (
+    ToolRenderContext,
+    ToolRenderRegistry,
+    ToolRenderer,
+    default_tool_renderers,
+)
+from .tui.terminal_caps import get_capabilities
+from .tui.graphemes import truncate_columns
+from .tool_format import (
+    TOOL_ARGUMENT_INLINE_LIMIT,
+    TOOL_ARGUMENT_PREVIEW_CHARS,
+    TOOL_ARGUMENT_PREVIEW_LINES,
+    clip_preview as _clip_preview,
+    format_tool_arguments as _format_tool_arguments,
+    truncate_text as _truncate_text,
 )
 
 __all__ = [
@@ -76,9 +88,6 @@ THINKING_LIVE = "Thinking..."
 THINKING_COLLAPSED = f"{THINKING_MARK}模型思考完成 · /thinking 展开"
 THINKING_COLLAPSED_CLICKABLE = f"{THINKING_MARK}模型思考完成 · 点击展开"
 
-TOOL_ARGUMENT_INLINE_LIMIT = 100
-TOOL_ARGUMENT_PREVIEW_LINES = 8
-TOOL_ARGUMENT_PREVIEW_CHARS = 1200
 TOOL_OUTPUT_EXPANDED_LINES = 120
 TOOL_OUTPUT_EXPANDED_CHARS = 12_000
 #: 工具结果默认内联展示的行数（pi 风格：先给几行，完整看 /tool-output）
@@ -123,85 +132,6 @@ def _default_write(s: str) -> None:
     sys.stdout.flush()
 
 
-def _format_json_value(value: object) -> str:
-    """用 JSON 风格显示工具参数；非 JSON 值回退到 repr。"""
-    try:
-        return json.dumps(value, ensure_ascii=False, separators=(", ", ": "))
-    except (TypeError, ValueError):
-        return repr(value)
-
-
-def _clip_preview(
-    text: str,
-    max_lines: int,
-    max_chars: int,
-    label: str,
-) -> str:
-    """按行和字符双重上限裁剪预览，明确标记被省略的内容。"""
-    normalized = text.rstrip("\n")
-    lines = normalized.splitlines()
-    if not lines:
-        return "（空）"
-    clipped_lines = lines[:max_lines]
-    clipped = "\n".join(clipped_lines)
-    truncated = len(lines) > max_lines
-    if len(clipped) > max_chars:
-        clipped = clipped[:max_chars].rstrip()
-        truncated = True
-    if truncated:
-        clipped += f"\n…（{label}已截断，共 {len(lines)} 行 / {len(normalized)} 字符）"
-    return clipped
-
-
-def _truncate_text(text: str, limit: int) -> str:
-    plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
-    printable = "".join(
-        char for char in plain
-        if char.isprintable() or char == "\t"
-    )
-    if len(printable) <= limit:
-        return printable
-    return printable[:max(0, limit - 1)] + "…"
-
-
-def _format_tool_arguments(arguments: Mapping[str, object]) -> str:
-    """短参数用近似 Python 调用语法；长参数和多行文本展开并缩进。"""
-    if not arguments:
-        return ""
-    inline = ", ".join(
-        f"{key}={_format_json_value(value)}"
-        for key, value in arguments.items()
-    )
-    has_multiline = any(
-        isinstance(value, str) and "\n" in value
-        for value in arguments.values()
-    )
-    if not has_multiline and len(inline) <= TOOL_ARGUMENT_INLINE_LIMIT:
-        return inline
-
-    lines = []
-    for key, value in arguments.items():
-        if isinstance(value, str) and "\n" in value:
-            lines.append(f"{key}:")
-            preview = _clip_preview(
-                value,
-                TOOL_ARGUMENT_PREVIEW_LINES,
-                TOOL_ARGUMENT_PREVIEW_CHARS,
-                "参数",
-            )
-            lines.extend(f"  {line}" for line in preview.splitlines())
-            continue
-        rendered = f"{key}={_format_json_value(value)}"
-        lines.extend(textwrap.wrap(
-            rendered,
-            width=TOOL_ARGUMENT_INLINE_LIMIT - 8,
-            subsequent_indent="    ",
-            break_long_words=True,
-            break_on_hyphens=False,
-        ) or [rendered])
-    return "\n".join(lines)
-
-
 class StreamRenderer(ToolLineMixin):
     """把事件流渲染到终端：LLM 文本增量流式打印，工具活动打状态行。"""
 
@@ -216,7 +146,8 @@ class StreamRenderer(ToolLineMixin):
         on_stream_start: Optional[Callable[[], int]] = None,
         on_stream_replace: Optional[Callable[[int, str], None]] = None,
         tool_lines_clickable: bool = False,
-        show_thinking: bool = True,
+        show_thinking: bool = False,
+        tool_renderers: Optional[ToolRenderRegistry] = None,
     ) -> None:
         self._raw_write = write or _default_write
         self._redactor = redactor
@@ -233,7 +164,8 @@ class StreamRenderer(ToolLineMixin):
         self._on_stream_replace = on_stream_replace
         self._thinking_expander: Optional[Callable[[], bool]] = None
         self._tool_lines_clickable = tool_lines_clickable
-        #: 对齐 pi 的 hideThinkingBlock=false：推理正文默认展开
+        self.tool_renderers = tool_renderers or default_tool_renderers()
+        #: 默认仅显示一行 Thinking 摘要，完整正文由用户显式展开
         self.show_thinking = bool(show_thinking)
         self._markdown = MarkdownStream(enabled=self._color)
         # 仅 UI 层保留最近一轮完整 thinking；绝不写入 AgentLoop.history。
@@ -390,12 +322,12 @@ class StreamRenderer(ToolLineMixin):
         elif isinstance(event, UserSteered):
             self._finish_live_tool_line()
             self.end_stream()
-            preview = event.text if len(event.text) <= 60 else event.text[:60] + "…"
+            preview = truncate_columns(event.text, 60)
             self._write(f"  {self._mark(RESULT_MARK)}插话已注入: {preview}\n")
         elif isinstance(event, SubagentSpawned):
             self._finish_live_tool_line()
             self.end_stream()
-            task = event.task if len(event.task) <= 60 else event.task[:60] + "…"
+            task = truncate_columns(event.task, 60)
             definition = f" [{event.definition}]" if event.definition else ""
             self._write(
                 f"  {self._mark(ASSISTANT_MARK)}agent {event.agent_id}"
@@ -490,7 +422,7 @@ class StreamRenderer(ToolLineMixin):
         if not content.strip():
             return
         if self._on_thinking_line is not None:
-            # 全屏页：surface 会把这一行替换成可折叠的 Thinking 块（默认展开）
+            # 全屏页：surface 会把这一行替换成可折叠的 Thinking 块
             if self._thinking_summary_shown:
                 return
             clickable = self._tool_lines_clickable
@@ -572,33 +504,69 @@ class StreamRenderer(ToolLineMixin):
     ) -> None:
         self._thinking_expander = callback
 
+    def register_tool_renderer(
+        self,
+        name: str,
+        renderer: ToolRenderer,
+        *,
+        replace: bool = False,
+    ) -> None:
+        """Register a restricted UI renderer for one tool name."""
+        self.tool_renderers.register(name, renderer, replace=replace)
+
     def _render_tool_result(self, event: ToolCallCompleted) -> None:
         record = self._tool_by_call_id.get(self._tool_key(event.tool_call))
         if record is None:
             record = self._register_tool_call(event.tool_call)
         record.content = self._redact(event.content)
         record.is_error = event.is_error
+        record.blocks = event.blocks
+        record.data = dict(event.data)
         record.finished_at = time.monotonic()
-        header = tool_header_line(
-            record,
-            mark=self._mark(ASSISTANT_MARK),
-            color=self._color,
-            bold=BOLD,
-            reset=RESET,
-            format_arguments=_format_tool_arguments,
-            truncate=_truncate_text,
+        context = self._tool_render_context()
+        rendered_call = self.tool_renderers.render_call(record, context)
+        headers = rendered_call or (
+            tool_header_line(
+                record,
+                mark=self._mark(ASSISTANT_MARK),
+                color=self._color,
+                bold=BOLD,
+                reset=RESET,
+                format_arguments=_format_tool_arguments,
+                truncate=_truncate_text,
+            ),
         )
         if self._live_tool_key == self._tool_key(event.tool_call):
-            self._write(REWRITE_LINE + header + "\n")
+            self._write(REWRITE_LINE + headers[0] + "\n")
             self._live_tool_key = None
         else:
+            self._write(headers[0] + "\n")
+        for header in headers[1:]:
             self._write(header + "\n")
         # pi 风格：结果先在阴影块里内联展示前几行，完整内容用 /tool-output
-        inline = self._tool_inline_block(
-            record.index, record.content, TOOL_INLINE_LINES)
+        rendered_result = self.tool_renderers.render_result(record, context)
+        if rendered_result is None:
+            inline = self._tool_inline_block(
+                record.index, record.content, TOOL_INLINE_LINES)
+        else:
+            for line in rendered_result.lines:
+                self._write(line + "\n")
+            inline = rendered_result.visible_rows
+            if rendered_result.hidden_rows > 0:
+                self._write(
+                    f"  │ … 另有 {rendered_result.hidden_rows} 行"
+                    f"（/tool-output {record.index} 展开）\n")
         self._write(self._tool_result_line(record, inline=inline) + "\n")
         if self._on_tool_line is not None:
             self._on_tool_line(record.index)
+
+    def _tool_render_context(self) -> ToolRenderContext:
+        return ToolRenderContext(
+            color=self._color,
+            max_width=self._panel_width(),
+            inline_lines=TOOL_INLINE_LINES,
+            capabilities=get_capabilities(),
+        )
 
     def _redact(self, text: str) -> str:
         return self._redactor.redact(text) if self._redactor is not None else text

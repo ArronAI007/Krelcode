@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .tui.terminal_caps import format_hyperlink, get_capabilities
+
 _BOLD = "\x1b[1m"
 _ITALIC = "\x1b[3m"
 _DIM = "\x1b[2m"
@@ -111,8 +113,13 @@ def _inline(text: str, enabled: bool) -> str:
     protected = _INLINE_CODE_RE.sub(protect_code, text)
     protected = _LINK_RE.sub(
         lambda match: (
-            match.group(1)
-            + _style(f" ({match.group(2)})", enabled, _DIM)
+            format_hyperlink(match.group(1), match.group(2), enabled=True)
+            if enabled and get_capabilities().hyperlinks
+            else match.group(1)
+            + (
+                _style(f" ({match.group(2)})", enabled, _DIM)
+                if enabled else f" ({match.group(2)})"
+            )
         ),
         protected,
     )

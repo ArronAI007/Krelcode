@@ -31,6 +31,10 @@ def test_empty_config_yields_documented_defaults() -> None:
     assert settings.plugins.enforce_dependencies is True
     assert settings.skills.enabled is True
     assert settings.memory.bm25_enabled is True
+    assert settings.ui.show_thinking is False
+
+    expanded = Settings.from_config({"ui": {"show_thinking": True}})
+    assert expanded.ui.show_thinking is True
 
 
 def test_sections_are_coerced_from_strings() -> None:

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from ..core.process import process_isolation_kwargs
+from .tui.graphemes import truncate_columns
 
 # 顺序按"易被宽度截断"排列：动态状态 → 定位信息（目录/分支、provider/model）
 # → 预算与权限。快捷键提示放在启动横幅里，不在每帧状态行重复。
@@ -243,11 +244,7 @@ def _normalize_separators(text: str, separator: str) -> str:
 
 
 def _truncate(text: str, width: int) -> str:
-    if len(text) <= width:
-        return text
-    if width <= 1:
-        return text[:width]
-    return text[:width - 1] + "…"
+    return truncate_columns(text, width)
 
 
 __all__ = [

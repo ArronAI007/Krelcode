@@ -108,7 +108,7 @@ class TerminalPresenter(TranscriptMouseMixin):
         ui_mode: str = "native",
         ui_scrollbar: str = "auto",
         ui_exit_output: str = "transcript",
-        show_thinking: bool = True,
+        show_thinking: bool = False,
     ) -> None:
         self.loop = loop
         self.tool_names = tool_names

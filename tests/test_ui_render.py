@@ -6,13 +6,14 @@ import pytest
 
 from krelcode.core.events import ErrorOccurred, LLMStreamDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, PermissionDenied, RunFinished, RunStarted, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress
 from krelcode.core.context_events import ContextCompressed
-from krelcode.core.messages import ToolCall
+from krelcode.core.messages import ImageBlock, ToolCall
 from krelcode.ui.render import (
     GREEN, RED, RESET, TOOL_PANEL_BG, StreamRenderer, colorize_diff,
 )
 from krelcode.ui.terminal_presenter import TerminalPresenter
 from krelcode.ui.tui.controller import PanelController
 from krelcode.ui.tui.mouse import MouseEvent
+from krelcode.ui.tool_renderers import ToolRenderContext, ToolResultRender
 
 
 class Buffer:
@@ -316,3 +317,65 @@ def test_colorize_diff_pure_function():
     assert f"{RED}-old{RESET}" in colored
     assert f"{GREEN}+new{RESET}" in colored
     assert colorize_diff(diff, enabled=False) == diff
+
+
+def test_builtin_bash_renderer_keeps_the_recent_tail() -> None:
+    r, buf = make_renderer()
+    tc = ToolCall("c1", "run_command", {"command": "pytest -q"})
+    content = "\n".join(f"line {index}" for index in range(25))
+    r(ToolCallCompleted(tc, content, False))
+    assert "$ pytest -q" in buf.text
+    assert "line 4" not in buf.text
+    assert "line 5" in buf.text
+    assert "另有 5 行" in buf.text
+
+
+def test_read_file_renderer_surfaces_path_before_content() -> None:
+    r, buf = make_renderer()
+    tc = ToolCall("c1", "read_file", {"path": "src/app.py"})
+    r(ToolCallCompleted(tc, "     1→print('ok')", False))
+    assert "  ▤ src/app.py" in buf.text
+    assert "│      1→print('ok')" in buf.text
+
+
+def test_custom_tool_renderer_call_and_result_hooks() -> None:
+    class CustomRenderer:
+        def render_call(self, record, context):
+            assert isinstance(context, ToolRenderContext)
+            return ("  CUSTOM CALL",)
+
+        def render_result(self, record, context):
+            return ToolResultRender(
+                lines=("  CUSTOM RESULT",), visible_rows=1)
+
+    r, buf = make_renderer()
+    r.register_tool_renderer("custom", CustomRenderer())
+    tc = ToolCall("c1", "custom", {})
+    r(ToolCallCompleted(tc, "raw result", False))
+    assert "  CUSTOM CALL" in buf.text
+    assert "  CUSTOM RESULT" in buf.text
+    assert "内联 1 行" in buf.text
+
+
+def test_broken_custom_renderer_falls_back_to_generic_output() -> None:
+    class BrokenRenderer:
+        def render_call(self, record, context):
+            raise RuntimeError("boom")
+
+        def render_result(self, record, context):
+            raise RuntimeError("boom")
+
+    r, buf = make_renderer()
+    r.register_tool_renderer("custom", BrokenRenderer())
+    tc = ToolCall("c1", "custom", {})
+    r(ToolCallCompleted(tc, "safe fallback", False))
+    assert "custom #1" in buf.text
+    assert "│ safe fallback" in buf.text
+
+
+def test_image_block_uses_terminal_image_renderer_fallback() -> None:
+    r, buf = make_renderer()
+    tc = ToolCall("c1", "mcp_screenshot", {})
+    block = ImageBlock("image/png", "aGVsbG8=", "screen.png")
+    r(ToolCallCompleted(tc, "[图片 image/png]", False, blocks=(block,)))
+    assert "[图片 image/png · screen.png]" in buf.text

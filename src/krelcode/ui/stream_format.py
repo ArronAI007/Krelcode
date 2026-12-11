@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Optional
 
-from ..core.messages import ToolCall
+from ..core.messages import ToolCall, ToolResultBlock
 from ..core.redact import SecretRedactor
 from .terminal_markdown import render_markdown
 
@@ -26,6 +26,8 @@ class ToolOutputRecord:
     last_output: str = ""
     argument_stream: str = ""
     execution_started: bool = False
+    blocks: tuple[ToolResultBlock, ...] = ()
+    data: dict[str, object] = field(default_factory=dict)
 
 
 def tool_key(tool_call: ToolCall) -> str:

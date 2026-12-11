@@ -159,8 +159,9 @@ Migration create 同样不进入只读池。领域执行策略由 Task Workflow 
 
 ## 15. 高级 TUI / Diff 审阅（P2-1）
 
-交互层在原有 `PromptWriter + Panel Dock + stream renderer` 上增加一个模态 diff review
-surface。它仍是 scrollback 友好的，不切换全屏 alternate screen：
+交互层在原有 `PromptWriter + Panel Dock + stream renderer` 上增加模态 diff review
+surface。默认 `fullscreen` 模式使用应用自有的 alternate-screen viewport；`native` 模式
+仍保留终端原生 scrollback：
 
 ```text
 Tool approval / /diff
@@ -174,6 +175,25 @@ Tool approval / /diff
 稳定布局与缓存快照。写前审阅只读取目标文件和工具参数，不先执行写入；普通 `/diff` 只
 采集 Git tracked/staged/安全 untracked 文本。diff 引擎和 Git 采集在 UI 层之外保持纯数据、
 可测试、零第三方依赖，实际执行仍完全经过现有权限、审批、Hook 与 Sandbox 链。
+
+全屏页的公共 TUI 底座按以下边界分层：
+
+```text
+terminal_caps  环境能力（truecolor / OSC 8 / synchronized output / Kitty / iTerm2）
+terminal_image 图片协议编码与可读 fallback
+graphemes      extended grapheme、ANSI-aware 列宽、折行、截断、选区切片
+layout_tree    VStack / HStack / ScrollView / clip / hitbox / width-aware cache
+tool_renderers render_call / render_result 扩展点与 Bash、diff、read、image 内建实现
+```
+
+所有宽度与切片只走 `graphemes.py`，不得按 Python 索引切 emoji 或 CJK。第三方工具只能
+注册受限的 UI renderer；renderer 缺失或异常时必须回退到通用工具面板。终端能力不确定
+时保守关闭 OSC 8 和图片协议，并保留 `text (url)` / `[图片 …]` 的可读降级。
+
+输入编辑器采用词感知折行：英文优先在空格边界断行，CJK/超长单词再回退到 grapheme
+边界；slash 候选固定显示在输入框下方，最多 5 行，状态行放在候选之后，避免补全菜单
+吞掉整个页面。Thinking 默认只渲染一行摘要，完整推理必须由用户显式展开，防止 reasoning
+模型把正文区挤到不可见。
 
 ## 16. 规模化 Benchmark 与隐私遥测（P2-3）
 

@@ -16,7 +16,6 @@ import shutil
 import sys
 import threading
 import time
-import unicodedata
 from pathlib import Path
 from types import ModuleType
 from typing import Callable, Optional
@@ -720,14 +719,22 @@ class TerminalLineEditor(ViewportKeyRouting):
             if self._color:
                 status = f"{DIM}{status}{RESET}"
             lines.append(_truncate_display(status, max(1, columns - 1)))
+        name_column = min(
+            20,
+            max((_display_width(name) for name, _ in matches), default=0),
+        )
         for name, description in matches:
-            label = f"{name:<11}"
-            line = _truncate_display(
-                f"{indent}{label}{description}", max(1, columns - 1))
+            spacing = " " * max(
+                2, name_column - _display_width(name) + 2)
+            visible = f"{name}{spacing}{description}"
+            truncated = _truncate_display(
+                f"{indent}{visible}", max(1, columns - 1))
             if self._color:
-                prefix = f"{indent}{CYAN}{name:<11}{RESET}"
-                line = prefix + line[len(f"{indent}{label}"):]
-            lines.append(line)
+                truncated = _truncate_display(
+                    f"{indent}{CYAN}{name}{RESET}{spacing}{description}",
+                    max(1, columns - 1),
+                )
+            lines.append(truncated)
         cursor_line, _ = state.cursor_line_column()
         line_start = state.text.rfind("\n", 0, state.cursor) + 1
         cursor_text = state.text[line_start:state.cursor]

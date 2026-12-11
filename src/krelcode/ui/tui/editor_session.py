@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from ..editor import EditBuffer
 from .editor_layout import display_width, layout_text
+from .graphemes import graphemes
 from .mouse import MouseEvent
 
 
@@ -374,12 +375,12 @@ class EditSession:
         line = self.buffer.text.split("\n")[target.logical_row]
         offset = 0
         used = 0
-        for index, char in enumerate(line[target.start_index:target.end_index]):
-            char_width = display_width(char)
-            if used + char_width > column:
+        for cluster in graphemes(line[target.start_index:target.end_index]):
+            cluster_width = display_width(cluster)
+            if used + cluster_width > column:
                 break
-            used += char_width
-            offset = index + 1
+            used += cluster_width
+            offset += len(cluster)
         line_start = sum(
             len(part) + 1
             for part in self.buffer.text.split("\n")[:target.logical_row]

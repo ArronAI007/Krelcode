@@ -648,7 +648,8 @@ def test_renderer_uses_assistant_side_markers():
     text = buf.text
     assert "Thinking..." in text                    # pi 风格实时指示
     assert f"{THINKING_MARK}Thinking" in text
-    assert "先想一下" in text                        # 对齐 pi 默认展开
+    assert "先想一下" not in text                    # 默认不展开长思考
+    assert "/thinking 展开" in text
     assert "正文已折叠" not in text
     assert f"{ASSISTANT_MARK}答案" in text
     # 不再出现旧式用户侧标签

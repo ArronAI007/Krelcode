@@ -2,44 +2,14 @@
 
 from __future__ import annotations
 
-import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+from .graphemes import display_width, truncate_columns
 from .model import Panel, PanelItem, unique_panel_items
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def display_width(text: str) -> int:
-    plain = _ANSI_RE.sub("", text)
-    return sum(
-        2 if unicodedata.east_asian_width(ch) in "WF" else
-        0 if unicodedata.combining(ch) else 1
-        for ch in plain
-    )
-
-
 def truncate_display(text: str, width: int) -> str:
-    if width <= 0:
-        return ""
-    if display_width(text) <= width:
-        return text
-    if width == 1:
-        return "…"
-    out: list[str] = []
-    used = 0
-    for char in text:
-        char_width = (
-            2 if unicodedata.east_asian_width(char) in "WF" else
-            0 if unicodedata.combining(char) else 1
-        )
-        if used + char_width > width - 1:
-            break
-        out.append(char)
-        used += char_width
-    return "".join(out) + "…"
+    return truncate_columns(text, width)
 
 
 def pad_display(text: str, width: int) -> str:

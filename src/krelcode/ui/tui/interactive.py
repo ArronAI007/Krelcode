@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
+from .graphemes import truncate_columns
+
 
 @dataclass
 class ChoiceOverlay:
@@ -97,11 +99,12 @@ class ChoiceOverlay:
         start = max(0, min(self.selected - visible // 2, len(options) - visible))
         for index in range(start, min(len(options), start + visible)):
             marker = "›" if index == self.selected else " "
-            lines.append(f" {marker} {options[index]}"[:max(1, width)])
+            lines.append(truncate_columns(
+                f" {marker} {options[index]}", max(1, width)))
         hint = " ↑/↓ 选择 · Enter 确认 · Esc 取消"
         if self.searchable:
             hint = " ↑/↓ · / 搜索 · Enter 确认 · Esc 取消"
-        lines.append(hint[:max(1, width)])
+        lines.append(truncate_columns(hint, max(1, width)))
         return lines
 
 
@@ -135,10 +138,13 @@ class ApprovalOverlay(ChoiceOverlay):
                 0, min(self.queue_scroll, max(0, len(self.queue) - queue_count)))
             end = self.queue_scroll + queue_count
             lines.append(
-                f"队列 {self.queue_scroll + 1}-{end}/{len(self.queue)} "
-                f"· [ ] 滚动"[:max(1, width)])
+                truncate_columns(
+                    f"队列 {self.queue_scroll + 1}-{end}/{len(self.queue)} "
+                    f"· [ ] 滚动",
+                    max(1, width),
+                ))
             lines.extend(
-                f"  {item}"[:max(1, width)]
+                truncate_columns(f"  {item}", max(1, width))
                 for item in self.queue[self.queue_scroll:end])
         lines.extend(super().render(
             width, max(4, height - len(lines)), color=color)[1:])
@@ -339,11 +345,15 @@ class SessionTreeOverlay:
             row = rows[index]
             marker = "›" if index == self.selected else " "
             fold = "▾" if row.id not in self.folded else "▸"
-            lines.append(
-                f"{marker} {'  ' * row.depth}{fold} {row.label}"[:max(1, width)])
-        lines.append(
+            lines.append(truncate_columns(
+                f"{marker} {'  ' * row.depth}{fold} {row.label}",
+                max(1, width),
+            ))
+        lines.append(truncate_columns(
             f" 搜索: {self.query}" if self.searching
-            else " ↑/↓ 移动 · ←/→ 折叠 · / 搜索 · Tab 过滤 · Enter 切换 · q 返回")
+            else " ↑/↓ 移动 · ←/→ 折叠 · / 搜索 · Tab 过滤 · Enter 切换 · q 返回",
+            max(1, width),
+        ))
         return lines
 
 

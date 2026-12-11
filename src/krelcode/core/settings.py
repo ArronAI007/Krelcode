@@ -642,8 +642,8 @@ class UiSettings:
     fullscreen_scrollbar: str = ""
     #: 退出输出：transcript（回填会话）| resume-hint（只留一行恢复提示）
     fullscreen_exit_output: str = ""
-    #: 对齐 pi 的 hideThinkingBlock=false：推理块默认展开
-    show_thinking: bool = True
+    #: 默认只保留一行 Thinking 摘要；用户可显式展开最近一次推理
+    show_thinking: bool = False
 
     @classmethod
     def from_config(
@@ -656,7 +656,7 @@ class UiSettings:
             output_styles=r.texts("output_styles"),
             fullscreen_scrollbar=r.text("fullscreen_scrollbar"),
             fullscreen_exit_output=r.text("fullscreen_exit_output"),
-            show_thinking=r.flag("show_thinking", True),
+            show_thinking=r.flag("show_thinking", False),
         )
 
 

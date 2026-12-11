@@ -6,20 +6,19 @@ editor composes them in :mod:`repl_primitives`.
 
 from __future__ import annotations
 
-import re
 import shutil
 import sys
 import threading
-import unicodedata
 
 from functools import lru_cache
 from typing import Callable, Optional, TypeAlias
 
 from .render import DIM, RESET, auto_color
+from .tui.graphemes import display_width, grapheme_width, truncate_columns
 
 IDLE_PROMPT = "❯ "
 RUNNING_PROMPT = "↳ "
-MENU_ROWS = 8
+MENU_ROWS = 5
 
 PromptRenderState: TypeAlias = tuple[str, tuple[str, ...], int, int]
 
@@ -29,47 +28,19 @@ def _stdout_write(s: str) -> None:
     sys.stdout.flush()
 
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-#: 每个字符的显示宽度缓存（以东区宽度表为准；首次见到才查 unicodedata）。
-#: 逐字符调用 unicodedata 在滚动/重绘时被算几万次，这里是 O(1) 字典命中。
-_CHAR_WIDTH: dict[str, int] = {" ": 1}
-
-
 def _char_width(ch: str) -> int:
-    width = _CHAR_WIDTH.get(ch)
-    if width is None:
-        width = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
-        _CHAR_WIDTH[ch] = width
-    return width
+    """Compatibility helper; terminal width is defined per grapheme."""
+    return grapheme_width(ch)
 
 
 @lru_cache(maxsize=8192)
 def _display_width(text: str) -> int:
-    """终端显示宽度：CJK/emoji 宽字符按 2 列计算，ANSI 控制序列按 0 计算。
-
-    纯 ASCII 走 O(1) 快路径；其余按字符宽度缓存累加，并对整串结果做缓存 ——
-    滚动与重绘会反复测量同一行。输入是不可变 str，缓存安全。
-    """
-    plain = _ANSI_RE.sub("", text)
-    if plain.isascii():
-        return len(plain)
-    return sum(_char_width(ch) for ch in plain)
+    """Terminal display width through the shared grapheme-aware layer."""
+    return display_width(text)
 
 
 def _truncate_display(text: str, width: int) -> str:
-    if _display_width(text) <= width:
-        return text
-    if width <= 1:
-        return "…"[:width]
-    out = []
-    used = 0
-    for ch in text:
-        char_width = _char_width(ch)
-        if used + char_width > width - 1:
-            break
-        out.append(ch)
-        used += char_width
-    return "".join(out) + "…"
+    return truncate_columns(text, width)
 
 
 def _pad_display(text: str, width: int) -> str:
@@ -105,6 +76,7 @@ class PromptWriter:
         self._prompt_width = 0
         self._suggestions: tuple[str, ...] = ()
         self._input_rows = 1
+        self._menu_rows = 0
         self._rendered_rows = 0
         self._cursor_row = 0
         self._submitted = False
@@ -246,11 +218,10 @@ class PromptWriter:
         status_rows: list[str] = []
         if self._status:
             status_rows.append(self._status_line())
-        menu_capacity = max(0, MENU_ROWS - len(status_rows))
-        menu = list(suggestions[:menu_capacity])
-        menu.extend([""] * (menu_capacity - len(menu)))
+        menu = list(suggestions[:MENU_ROWS])
         self._input_rows = len(input_lines)
-        return [*self._panel_lines, rule, *input_lines, rule, *status_rows, *menu]
+        self._menu_rows = len(menu)
+        return [*self._panel_lines, rule, *input_lines, rule, *menu, *status_rows]
 
     def _status_line(self) -> str:
         columns = shutil.get_terminal_size((80, 24)).columns
@@ -260,7 +231,8 @@ class PromptWriter:
 
     def _update_status_in_place(self) -> None:
         """Refresh only the status row, leaving panel and input borders intact."""
-        status_row = len(self._panel_lines) + self._input_rows + 2
+        status_row = (
+            len(self._panel_lines) + self._input_rows + self._menu_rows + 2)
         distance = status_row - self._cursor_row
         self._write("\r")
         if distance > 0:
@@ -321,6 +293,7 @@ class PromptWriter:
                 after_content = (
                     len(self._panel_lines)
                     + self._input_rows
+                    + self._menu_rows
                     + 2
                     + (1 if self._status else 0)
                 )

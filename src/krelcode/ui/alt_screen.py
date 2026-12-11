@@ -33,6 +33,7 @@ from .tui.mouse import (
     MouseEvent,
 )
 from .tui.selection import MouseController, SelectionController, SelectionPoint
+from .tui.selection_autoscroll import SelectionAutoScrollMixin
 from .tui.thinking_view import ThinkingBlock, ThinkingViewMixin
 from .tui.text import (
     apply_selection_highlight,
@@ -42,6 +43,7 @@ from .tui.text import (
     visible_width,
     wrap_line,
 )
+from .tui.terminal_caps import TerminalCapabilities, get_capabilities
 from .tui.viewport import Viewport, ViewportFieldsMixin
 
 ENTER_ALT_SCREEN = "\x1b[?1049h"
@@ -72,7 +74,8 @@ class _TranscriptWriter(io.TextIOBase):
         return len(text)
 
 class AltScreenSurface(
-    SelectionClipboardMixin, ThinkingViewMixin, ViewportFieldsMixin,
+    SelectionClipboardMixin, SelectionAutoScrollMixin,
+    ThinkingViewMixin, ViewportFieldsMixin,
 ):
     """Fullscreen viewport with application-owned scrolling and selection."""
 
@@ -86,13 +89,18 @@ class AltScreenSurface(
         color: Optional[bool] = None,
         scrollbar: str = "auto",
         exit_output: str = "transcript",
-        show_thinking: bool = True,
+        show_thinking: bool = False,
+        terminal_capabilities: Optional[TerminalCapabilities] = None,
     ) -> None:
         self._terminal_stream = sys.stdout
         self._terminal_write = write or self._write_terminal
         self._clipboard = clipboard or self._system_clipboard
         self._clipboard_init()
         self._color = auto_color() if color is None else color
+        self.capabilities = (
+            get_capabilities()
+            if terminal_capabilities is None else terminal_capabilities
+        )
         self._active = False
         self._old_stdout: Optional[TextIO] = None
         self._proxy = _TranscriptWriter(self)
@@ -111,6 +119,7 @@ class AltScreenSurface(
         self._on_click: Optional[Callable[[str, str], bool]] = None
         self.selection = SelectionController()
         self.mouse = MouseController(self.selection)
+        self._selection_autoscroll_init()
         self._last_render = ""
         #: 上一帧真正画到屏幕上的行（差量重绘用；None 表示还没画过）
         self._painted_rows: Optional[list[str]] = None
@@ -175,6 +184,7 @@ class AltScreenSurface(
     def stop(self, *, print_final: bool = True) -> None:
         if not self._active:
             return
+        self._stop_selection_autoscroll()
         handle = self._flush_handle
         if handle is not None:
             cancel = getattr(handle, "cancel", None)
@@ -423,6 +433,7 @@ class AltScreenSurface(
         visible: bool = True,
     ) -> None:
         # 用户开始输入后：临时的复制提示消失，选区高亮也清掉
+        self._stop_selection_autoscroll()
         self.notice_text = ""
         self.selection.clear()
         self.input_text = text
@@ -438,6 +449,7 @@ class AltScreenSurface(
         self.render()
 
     def scroll_by(self, lines: int) -> None:
+        self._stop_selection_autoscroll()
         self.selection.clear()
         # 内容由 render() 同步；这里只移视口，滚动是 O(可视行)
         self.viewport.scroll_by(lines)
@@ -500,7 +512,11 @@ class AltScreenSurface(
             event,
             viewport_height=self._viewport_height,
             point=self._point_for_event,
+            line_text=self._selection_source_line,
+            is_clickable=self._is_clickable_point,
             scroll=self.scroll_by,
+            auto_scroll=self._update_selection_autoscroll,
+            stop_auto_scroll=self._stop_selection_autoscroll,
             activate=self._activate_click,
             copy=self._copy_selection,
             refresh=self.render,
@@ -515,6 +531,14 @@ class AltScreenSurface(
             row=self.scroll_top + row,
             column=max(0, event.x - 1),
         )
+
+    def _selection_source_line(self, row: int) -> str:
+        content, _clicks = self._render_content(self._viewport_width)
+        return content[row] if 0 <= row < len(content) else ""
+
+    def _is_clickable_point(self, point: SelectionPoint) -> bool:
+        screen_row = point.row - self.viewport.top
+        return screen_row in self._visible_clickables
 
     def _activate_click(self, event: MouseEvent) -> None:
         screen_row = max(0, min(
@@ -602,10 +626,12 @@ class AltScreenSurface(
                     continue
                 parts.append(f"\x1b[{index + 1};1H{line}\x1b[K")
         self._painted_rows = list(screen)
-        output = SYNC_BEGIN + "".join(parts) + cursor + SYNC_END
+        sync_begin = SYNC_BEGIN if self.capabilities.synchronized_output else ""
+        sync_end = SYNC_END if self.capabilities.synchronized_output else ""
+        output = sync_begin + "".join(parts) + cursor + sync_end
         if not parts and not force:
             # 画面没变：只把光标放回去，避免整帧重写
-            output = SYNC_BEGIN + cursor + SYNC_END
+            output = sync_begin + cursor + sync_end
         if force or output != self._last_render:
             self._last_render = output
             self._terminal_write(output)

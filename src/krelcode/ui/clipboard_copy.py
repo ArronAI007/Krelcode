@@ -11,7 +11,7 @@ import sys
 import threading
 from typing import Callable, Optional
 
-from .prompt_writer import _display_width
+from .tui.graphemes import display_width
 from .tui.selection import SelectionController
 from .tui.text import _slice_display, strip_ansi
 
@@ -100,7 +100,7 @@ class SelectionClipboardMixin:
             lo = start.column if row == start.row else 0
             hi = (
                 end.column + 1
-                if row == end.row else _display_width(line)
+                if row == end.row else display_width(line)
             )
             selected.append(_slice_display(line, lo, hi).rstrip())
         text = "\n".join(selected).rstrip("\n")

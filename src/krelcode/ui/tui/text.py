@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import re
 
-from ..prompt_writer import _display_width
 from ..render import RESET
+from .graphemes import (
+    display_width as _display_width,
+    iter_ansi_tokens,
+    slice_columns,
+    strip_ansi,
+    truncate_columns,
+)
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
 _HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯•·✻]?[ \t]?)")
-
-
-def strip_ansi(text: str) -> str:
-    return _ANSI_RE.sub("", text)
 
 
 def visible_width(text: str) -> int:
@@ -27,7 +29,7 @@ def hanging_indent(text: str) -> int:
 
 
 def wrap_line(text: str, width: int) -> list[str]:
-    """Wrap one logical line to ``width`` display columns (CJK-aware)."""
+    """Wrap one logical line without splitting graphemes or losing SGR."""
     if width <= 0:
         return [""]
     if _display_width(text) <= width:
@@ -38,15 +40,31 @@ def wrap_line(text: str, width: int) -> list[str]:
     rows: list[str] = []
     current: list[str] = []
     used = 0
-    for char in plain:
-        char_width = 2 if _display_width(char) == 2 else 1
-        limit = width if not rows else width - indent
-        if used + char_width > limit:
-            rows.append("".join(current))
-            current = [pad] if pad else []
-            used = len(pad)
-        current.append(char)
-        used += char_width
+    active_sgr: list[str] = []
+
+    def close_row() -> None:
+        nonlocal current, used, active_sgr
+        if active_sgr:
+            current.append(RESET)
+        rows.append("".join(current))
+        current = list(active_sgr)
+        if pad:
+            current.append(pad)
+        used = indent
+
+    for is_ansi, token, token_width in iter_ansi_tokens(text):
+        if is_ansi:
+            current.append(token)
+            if _SGR_RE.fullmatch(token):
+                if token in {"\x1b[0m", "\x1b[m"}:
+                    active_sgr = []
+                else:
+                    active_sgr.append(token)
+            continue
+        if current and used + token_width > width:
+            close_row()
+        current.append(token)
+        used += token_width
     rows.append("".join(current))
     return rows
 
@@ -55,35 +73,13 @@ def fit_line(text: str, width: int) -> str:
     """Fit an ANSI line to a terminal width without splitting escape codes."""
     if width <= 0:
         return ""
-    plain = strip_ansi(text)
-    current = 0
-    end = 0
-    for index, char in enumerate(plain):
-        char_width = 2 if _display_width(char) == 2 else 1
-        if current + char_width > width:
-            break
-        current += char_width
-        end = index + 1
-    if end == len(plain):
-        return text + " " * max(0, width - current)
-    return _truncate_ansi(text, width)
+    rendered = truncate_columns(text, width)
+    return rendered + " " * max(0, width - visible_width(rendered))
 
 
 def _slice_display(text: str, start: int, end: int) -> str:
-    """Slice plain text by terminal display columns, not Python indices."""
-    if end <= start:
-        return ""
-    out: list[str] = []
-    position = 0
-    for char in text:
-        width = 2 if _display_width(char) == 2 else 1
-        next_position = position + width
-        if position >= start and next_position <= end:
-            out.append(char)
-        position = next_position
-        if position >= end:
-            break
-    return "".join(out)
+    """Slice selected text by terminal columns, preserving whole graphemes."""
+    return slice_columns(text, start, end)[1]
 
 
 def apply_selection_highlight(text: str) -> str:
@@ -119,65 +115,11 @@ def split_ansi_columns(
     边界向外吸附：宽字符（CJK/emoji）永远不会被切成半个。
     ``after`` 会重放进入选区前最后一个 SGR，避免尾部颜色丢状态。
     """
-    before: list[str] = []
-    selected: list[str] = []
-    after: list[str] = []
-    position = 0
-    last_sgr = ""
-    index = 0
-    while index < len(text):
-        match = _ANSI_RE.match(text, index)
-        if match:
-            code = match.group(0)
-            if _SGR_RE.fullmatch(code):
-                last_sgr = code
-            if position < start:
-                before.append(code)
-            elif position < end:
-                selected.append(code)
-            else:
-                after.append(code)
-            index = match.end()
-            continue
-        char = text[index]
-        width = 2 if _display_width(char) == 2 else 1
-        nxt = position + width
-        if nxt <= start:
-            before.append(char)
-        elif position >= end:
-            after.append(char)
-        else:
-            selected.append(char)
-        position = nxt
-        index += 1
-    after_text = "".join(after)
-    if after_text and last_sgr:
-        after_text = last_sgr + after_text
-    return "".join(before), "".join(selected), after_text
+    return slice_columns(text, start, end)
 
 
 def _truncate_ansi(text: str, width: int) -> str:
-    out: list[str] = []
-    used = 0
-    index = 0
-    while index < len(text):
-        if text[index] == "\x1b":
-            match = _ANSI_RE.match(text, index)
-            if match:
-                out.append(match.group(0))
-                index = match.end()
-                continue
-        char = text[index]
-        char_width = 2 if _display_width(char) == 2 else 1
-        if used + char_width > max(0, width - 1):
-            out.append("…")
-            break
-        out.append(char)
-        used += char_width
-        index += 1
-    out.append(RESET if "\x1b[" in text else "")
-    rendered = "".join(out)
-    return rendered + " " * max(0, width - visible_width(rendered))
+    return truncate_columns(text, width)
 
 
 __all__ = [

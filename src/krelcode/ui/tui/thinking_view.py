@@ -18,8 +18,7 @@ __all__ = ["ThinkingBlock", "ThinkingViewMixin"]
 class ThinkingBlock:
     row: int
     content: str
-    #: 对齐 pi 的 hideThinkingBlock=false：默认展开
-    expanded: bool = True
+    expanded: bool = False
 
 
 class ThinkingViewMixin:
