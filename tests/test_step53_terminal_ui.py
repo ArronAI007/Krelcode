@@ -490,6 +490,24 @@ def test_line_editor_filters_menu_and_tab_completes():
     assert "".join(chars) == "/model "
 
 
+def test_line_editor_moves_slash_selection_and_tab_accepts_it():
+    buf = Buf()
+    prompt = PromptWriter(write=buf.write, enabled=False, color=False)
+    editor = TerminalLineEditor(prompt, match_slash_commands, color=False)
+    chars = list("/e")
+    editor._refresh(IDLE_PROMPT, chars)
+    first = editor._suggestions.selected()
+    assert first is not None
+    assert first[0] == "/extensions"
+
+    assert editor._suggestions.move(1) is True
+    selected = editor._suggestions.selected()
+    assert selected is not None
+    assert selected[0] == "/export"
+    editor._complete(chars)
+    assert "".join(chars) == "/export "
+
+
 def test_slash_menu_uses_prompt_width_as_shared_left_gutter():
     buf = Buf()
     p = PromptWriter(write=buf.write, enabled=True, color=False)
@@ -501,8 +519,9 @@ def test_slash_menu_uses_prompt_width_as_shared_left_gutter():
     gutter = " " * repl._display_width(prompt)
     assert len(gutter) == 2       # ❯ 占 1 列 + 1 个空格
     assert len(p._suggestions) > 1
-    assert all(line.startswith(gutter + "/") for line in p._suggestions)
-    assert all(line.index("/") == len(gutter) for line in p._suggestions)
+    plain = [strip_ansi(line) for line in p._suggestions]
+    assert all(line.startswith(gutter + "/") for line in plain)
+    assert all(line.index("/") == len(gutter) for line in plain)
 
 
 def test_prompt_submission_resets_output_column_to_zero():
@@ -727,6 +746,39 @@ def test_line_editor_undo_redo_and_kill_yank(monkeypatch):
         assert editor.readline(lambda: IDLE_PROMPT) == TerminalSubmission("abc")
     finally:
         writer.cancel()
+        stream.close()
+        os.close(master_fd)
+
+
+def test_line_editor_uses_nonflushing_cbreak(monkeypatch):
+    master_fd, slave_fd = pty.openpty()
+    stream = os.fdopen(slave_fd, "r", encoding="utf-8", buffering=1)
+    monkeypatch.setattr(repl.sys, "stdin", stream)
+    monkeypatch.setattr(
+        TerminalLineEditor, "available", property(lambda _self: True))
+
+    editor = TerminalLineEditor(
+        PromptWriter(enabled=False), match_slash_commands)
+    calls = []
+    original_tcsetattr = repl_primitives.termios.tcsetattr
+
+    class StopRead(Exception):
+        pass
+
+    def record_tcsetattr(fd, when, attrs):
+        calls.append(when)
+        if len(calls) == 1:
+            raise StopRead
+        return original_tcsetattr(fd, when, attrs)
+
+    monkeypatch.setattr(
+        repl_primitives.termios, "tcsetattr", record_tcsetattr)
+    try:
+        with pytest.raises(StopRead):
+            editor.readline(lambda: IDLE_PROMPT)
+        assert calls[0] == repl_primitives.termios.TCSANOW
+        assert repl_primitives.termios.TCSAFLUSH not in calls
+    finally:
         stream.close()
         os.close(master_fd)
 

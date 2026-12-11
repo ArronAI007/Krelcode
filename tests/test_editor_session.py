@@ -59,6 +59,24 @@ def test_visual_click_moves_cursor_to_wrapped_cell() -> None:
     assert session.buffer.cursor == 6
 
 
+def test_visual_click_accounts_for_hanging_prompt_indent() -> None:
+    session = EditSession()
+    session._input_indent = 2
+    session.buffer.set_text("hello world again")
+    assert session.set_cursor_visual(1, 5, width=11) is True
+    assert session.buffer.cursor == 9
+
+
+def test_visual_up_down_moves_within_wrapped_input() -> None:
+    session = EditSession()
+    session._input_indent = 2
+    session.buffer.set_text("hello world again")
+    assert session.move_visual(-1, width=11) is True
+    assert session.buffer.cursor == len("hello world")
+    assert session.move_visual(1, width=11) is True
+    assert session.buffer.cursor == len("hello world again")
+
+
 def test_click_input_cursor_uses_prompt_hit_test() -> None:
     from krelcode.ui.tui.editor_session import click_input_cursor
     from krelcode.ui.tui.mouse import MouseEvent

@@ -32,7 +32,7 @@ class PanelDock:
 class InputDock:
     text: str = ""
     cursor_row: int = 0
-    cursor_column: int = 0
+    cursor_column: int | None = None
     panels: tuple[str, ...] = ()
     status: Status = field(default_factory=Status)
     suggestions: tuple[str, ...] = ()

@@ -9,6 +9,7 @@ from .render import DIM, RESET
 from .tui.editor_layout import display_width, layout_text
 from .tui.graphemes import render_cursor, truncate_columns
 from .tui.mouse import MouseEvent
+from .tui.text import hanging_indent
 
 MIN_INPUT_ROWS = 5
 MAX_SUGGESTION_ROWS = 5
@@ -46,16 +47,22 @@ def build_input_window(
     cursor_row: int,
     *,
     max_rows: int,
-    cursor_column: int = 0,
+    cursor_column: Optional[int] = None,
     columns: Optional[int] = None,
 ) -> InputWindow:
     max_rows = max(1, int(max_rows))
     if columns is not None:
+        logical_lines = text.split("\n")
+        logical_cursor = max(0, min(int(cursor_row), len(logical_lines) - 1))
+        if cursor_column is None:
+            cursor_column = display_width(logical_lines[logical_cursor])
+        prompt_indent = hanging_indent(text.split("\n", 1)[0])
         layout = layout_text(
             text,
             cursor_row,
             cursor_column,
             width=max(1, columns - 1),
+            continuation_indent=prompt_indent,
         )
         source = [row.text for row in layout.rows]
         cursor = layout.cursor_row
@@ -63,6 +70,8 @@ def build_input_window(
     else:
         source = text.split("\n")
         cursor = max(0, min(int(cursor_row), len(source) - 1))
+        if cursor_column is None:
+            cursor_column = 0
     total = len(source)
     if total <= max_rows:
         start = 0
@@ -92,7 +101,7 @@ def build_input_window(
         hidden_top=hidden_top,
         hidden_bottom=hidden_bottom,
         cursor_offset=cursor_offset,
-        cursor_column=cursor_column,
+        cursor_column=max(0, int(cursor_column)),
     )
 
 
@@ -107,7 +116,7 @@ def build_bottom_lines(
     rows: int,
     color: bool,
     visible: bool,
-    cursor_column: int = 0,
+    cursor_column: Optional[int] = None,
 ) -> tuple[list[str], InputWindow]:
     empty = InputWindow((), 0, 0, 0, 0)
     if not visible:

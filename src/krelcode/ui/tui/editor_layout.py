@@ -18,6 +18,7 @@ class EditorRow:
     logical_row: int
     start_index: int
     end_index: int
+    prefix_width: int = 0
 
 
 @dataclass(frozen=True)
@@ -39,11 +40,20 @@ def _column_to_index(line: str, column: int) -> int:
     return len(line)
 
 
-def _wrap_line(line: str, logical_row: int, width: int) -> list[EditorRow]:
+def _wrap_line(
+    line: str,
+    logical_row: int,
+    width: int,
+    *,
+    hanging_indent: int = 0,
+    initial_indent: int = 0,
+) -> list[EditorRow]:
     if not line:
         return [EditorRow("", logical_row, 0, 0)]
     width = max(1, width)
-    if display_width(line) <= width:
+    hanging_indent = max(0, min(hanging_indent, width - 1))
+    initial_indent = max(0, min(initial_indent, width - 1))
+    if initial_indent + display_width(line) <= width:
         return [EditorRow(line, logical_row, 0, len(line))]
 
     segments: list[tuple[str, int, int, int]] = []
@@ -55,43 +65,55 @@ def _wrap_line(line: str, logical_row: int, width: int) -> list[EditorRow]:
 
     rows: list[EditorRow] = []
     chunk_start = 0
-    current_width = 0
+    current_width = initial_indent
     wrap_index = -1
     wrap_width = 0
+    first_visual_row = True
+
+    def append_row(start: int, end: int, *, first: bool) -> None:
+        prefix = initial_indent if first else hanging_indent
+        prefix_text = " " * prefix
+        rows.append(EditorRow(
+            prefix_text + line[start:end],
+            logical_row,
+            start,
+            end,
+            prefix_width=prefix,
+        ))
 
     for position, (cluster, start, end, cluster_width) in enumerate(segments):
-        if current_width + cluster_width > width:
+        effective_width = (
+            max(1, width - initial_indent)
+            if first_visual_row
+            else max(1, width - hanging_indent)
+        )
+        if current_width + cluster_width > effective_width:
             if (
                 wrap_index >= 0
-                and current_width - wrap_width + cluster_width <= width
+                and current_width - wrap_width + cluster_width
+                <= effective_width
             ):
-                rows.append(EditorRow(
-                    line[chunk_start:wrap_index],
-                    logical_row,
-                    chunk_start,
-                    wrap_index,
-                ))
+                append_row(
+                    chunk_start, wrap_index, first=first_visual_row)
                 chunk_start = wrap_index
-                current_width -= wrap_width
+                current_width = (
+                    hanging_indent + current_width - wrap_width)
+                first_visual_row = False
             elif chunk_start < start:
-                rows.append(EditorRow(
-                    line[chunk_start:start],
-                    logical_row,
-                    chunk_start,
-                    start,
-                ))
+                append_row(chunk_start, start, first=first_visual_row)
                 chunk_start = start
-                current_width = 0
+                current_width = hanging_indent
+                first_visual_row = False
             wrap_index = -1
             wrap_width = 0
 
-        if cluster_width > width:
+        if cluster_width > effective_width:
             if chunk_start < start:
-                rows.append(EditorRow(
-                    line[chunk_start:start], logical_row, chunk_start, start))
-            rows.append(EditorRow(cluster, logical_row, start, end))
+                append_row(chunk_start, start, first=first_visual_row)
+            append_row(start, end, first=False)
             chunk_start = end
-            current_width = 0
+            current_width = hanging_indent
+            first_visual_row = False
             wrap_index = -1
             continue
 
@@ -114,8 +136,7 @@ def _wrap_line(line: str, logical_row: int, width: int) -> list[EditorRow]:
                 wrap_width = current_width
 
     if chunk_start < len(line) or not rows:
-        rows.append(EditorRow(
-            line[chunk_start:], logical_row, chunk_start, len(line)))
+        append_row(chunk_start, len(line), first=first_visual_row)
     return rows
 
 
@@ -137,6 +158,8 @@ def layout_text(
     cursor_column: int,
     *,
     width: int,
+    continuation_indent: int = 0,
+    initial_indent: int = 0,
 ) -> EditorLayout:
     """Return wrapped rows plus the visual cursor position."""
     logical = text.split("\n")
@@ -146,25 +169,66 @@ def layout_text(
     cursor_visual = 0
     cursor_offset = 0
     for row_index, line in enumerate(logical):
-        line_rows = _wrap_line(line, row_index, width)
+        line_rows = _wrap_line(
+            line,
+            row_index,
+            width,
+            hanging_indent=continuation_indent,
+            initial_indent=initial_indent,
+        )
         if row_index == logical_cursor:
             for visual_index, row in enumerate(line_rows):
                 if row.start_index <= cursor_index < row.end_index:
                     cursor_visual = len(rows) + visual_index
-                    cursor_offset = display_width(
-                        line[row.start_index:cursor_index])
+                    cursor_offset = (
+                        row.prefix_width
+                        + display_width(line[row.start_index:cursor_index])
+                    )
                     break
                 if cursor_index == row.end_index and visual_index == len(line_rows) - 1:
                     cursor_visual = len(rows) + visual_index
-                    cursor_offset = display_width(line[row.start_index:cursor_index])
+                    cursor_offset = (
+                        row.prefix_width
+                        + display_width(line[row.start_index:cursor_index])
+                    )
                     break
         rows.extend(line_rows)
     return EditorLayout(tuple(rows), cursor_visual, cursor_offset)
 
 
+def cursor_index_for_visual(
+    layout: EditorLayout,
+    text: str,
+    visual_row: int,
+    column: int,
+) -> int | None:
+    """Map a visual screen cell back to a Python index in ``text``."""
+    if visual_row < 0 or visual_row >= len(layout.rows):
+        return None
+    target = layout.rows[visual_row]
+    logical = text.split("\n")
+    line = logical[target.logical_row]
+    local_column = max(0, column - target.prefix_width)
+    offset = 0
+    used = 0
+    for cluster in graphemes(line[target.start_index:target.end_index]):
+        cluster_width = display_width(cluster)
+        if used + cluster_width > local_column:
+            break
+        used += cluster_width
+        offset += len(cluster)
+    line_start = sum(
+        len(part) + 1 for part in logical[:target.logical_row])
+    return min(
+        len(text),
+        line_start + target.start_index + offset,
+    )
+
+
 __all__ = [
     "EditorLayout",
     "EditorRow",
+    "cursor_index_for_visual",
     "display_width",
     "layout_text",
 ]

@@ -53,6 +53,7 @@ from .tui.editor_session import (
     apply_session_escape,
     click_input_cursor,
 )
+from .tui.history_navigation import navigate_history
 from .tui.mouse import (
     MOUSE_DISABLE,
     MOUSE_ENABLE,
@@ -61,6 +62,7 @@ from .tui.mouse import (
     parse_sgr_mouse,
     parse_x10_mouse,
 )
+from .tui.suggestion_menu import SuggestionMenu
 from .prompt_writer import (
     IDLE_PROMPT,
     MENU_ROWS,
@@ -144,6 +146,7 @@ class TerminalLineEditor(ViewportKeyRouting):
         self._on_diff_pager_change = on_diff_pager_change
         self._pending_input = bytearray()
         self._pending_images: list[ImageRef] = []
+        self._suggestions = SuggestionMenu()
 
     def set_diff_pager(self, pager: Optional[DiffPager]) -> None:
         self._diff_pager = pager
@@ -175,9 +178,15 @@ class TerminalLineEditor(ViewportKeyRouting):
         terminal_restore.capture(fd)
         terminal_restore.install_exit_hooks()
         old_settings = termios.tcgetattr(fd)
-        tty.setcbreak(fd)
-        # 保留输出处理（\n 正常换行），但不让 Ctrl-C 绕过 finally 恢复终端。
         editor_settings = termios.tcgetattr(fd)
+        # tty.setcbreak() defaults to TCSAFLUSH and discards bytes typed after
+        # the prompt appears but before this reader reaches raw mode.
+        editor_settings[3] &= ~(termios.ECHO | termios.ICANON)
+        control_chars = list(editor_settings[6])
+        control_chars[termios.VMIN] = 1
+        control_chars[termios.VTIME] = 0
+        editor_settings[6] = control_chars
+        # 保留输出处理（\n 正常换行），但不让 Ctrl-C 绕过 finally 恢复终端。
         # Enter 保持 CR，Ctrl-J 才是 LF；否则终端 ICRNL 后两者无法区分，
         # 会把普通 Enter 错当成多行插入。
         editor_settings[0] &= ~getattr(termios, "ICRNL", 0)
@@ -191,7 +200,7 @@ class TerminalLineEditor(ViewportKeyRouting):
             editor_settings[6][termios.VDISCARD] = b"\x00"
         if hasattr(termios, "VLNEXT"):
             editor_settings[6][termios.VLNEXT] = b"\x00"
-        termios.tcsetattr(fd, termios.TCSADRAIN, editor_settings)
+        termios.tcsetattr(fd, termios.TCSANOW, editor_settings)
         self._set_bracketed_paste(fd, True)
         if self._panels is not None:
             # Mouse reporting captures click-drag and prevents the terminal
@@ -250,6 +259,14 @@ class TerminalLineEditor(ViewportKeyRouting):
                     continue
                 if data == b"\x1b":
                     sequence = self._read_escape_sequence(fd)
+                    if (
+                        not self.search_active()
+                        and sequence in (b"[A", b"OA", b"[B", b"OB")
+                        and self._suggestions.move(
+                            -1 if sequence in (b"[A", b"OA") else 1)
+                    ):
+                        self._refresh(prompt_text(), buffer, search=search)
+                        continue
                     if self.search_active():
                         # 搜索态：Esc 关闭，其它转写区键照常
                         if self.route_viewport(
@@ -394,7 +411,7 @@ class TerminalLineEditor(ViewportKeyRouting):
                                 images=escaped.images,
                             )
                         return escaped
-                    self._navigate_history(sequence, buffer)
+                    self._navigate_history(sequence, buffer, visual=True)
                     self._refresh(prompt_text(), buffer)
                     continue
                 char = decoder.decode(data)
@@ -657,40 +674,29 @@ class TerminalLineEditor(ViewportKeyRouting):
             buffer.set_text(search.match_text)
         return matched
     def _navigate_history(
-        self, sequence: bytes, buffer: EditBuffer | list[str]
+        self,
+        sequence: bytes,
+        buffer: EditBuffer | list[str],
+        *,
+        visual: bool = False,
     ) -> bool:
-        """应用 ↑/↓；多行文本内优先移动光标行。"""
-        if isinstance(buffer, list):
-            state = EditBuffer("".join(buffer))
-        else:
-            state = buffer
-
-        if sequence in (b"[A", b"OA"):
-            if "\n" in state.text and state.move_line_up():
-                if isinstance(buffer, list):
-                    buffer[:] = list(state.text)
-                return True
-            state.set_text(self._history.previous(state.text))
-            if isinstance(buffer, list):
-                buffer[:] = list(state.text)
-            return True
-        if sequence in (b"[B", b"OB"):
-            if "\n" in state.text and state.move_line_down():
-                if isinstance(buffer, list):
-                    buffer[:] = list(state.text)
-                return True
-            state.set_text(self._history.next(state.text))
-            if isinstance(buffer, list):
-                buffer[:] = list(state.text)
-            return True
-        return False
+        return navigate_history(
+            self, sequence, buffer, visual=visual)
 
     def _complete(self, buffer: EditBuffer | list[str]) -> None:
         if isinstance(buffer, list):
             state = EditBuffer("".join(buffer))
         else:
             state = buffer
-        matches = [name for name, _ in self._suggest(state.text)]
+        suggestions = self._suggest(state.text)
+        self._suggestions.sync(suggestions)
+        matches = [name for name, _ in suggestions]
+        selected = self._suggestions.selected()
+        if selected is not None:
+            state.set_text(selected[0] + " ")
+            if isinstance(buffer, list):
+                buffer[:] = list(state.text)
+            return
         if not matches:
             return
         if len(matches) == 1:
@@ -716,6 +722,7 @@ class TerminalLineEditor(ViewportKeyRouting):
         rendered_lines.extend(indent + line for line in source_lines[1:])
 
         matches = [] if "\n" in state.text else self._suggest(state.text)
+        self._suggestions.sync(matches)
         columns = shutil.get_terminal_size((80, 24)).columns
         lines: list[str] = []
         if search is not None:
@@ -724,22 +731,15 @@ class TerminalLineEditor(ViewportKeyRouting):
             if self._color:
                 status = f"{DIM}{status}{RESET}"
             lines.append(_truncate_display(status, max(1, columns - 1)))
-        name_column = min(
-            20,
-            max((_display_width(name) for name, _ in matches), default=0),
-        )
-        for name, description in matches:
-            spacing = " " * max(
-                2, name_column - _display_width(name) + 2)
-            visible = f"{name}{spacing}{description}"
-            truncated = _truncate_display(
-                f"{indent}{visible}", max(1, columns - 1))
-            if self._color:
-                truncated = _truncate_display(
-                    f"{indent}{CYAN}{name}{RESET}{spacing}{description}",
-                    max(1, columns - 1),
-                )
-            lines.append(truncated)
+        lines.extend(self._suggestions.render(
+            matches,
+            indent=indent,
+            columns=columns,
+            color=self._color,
+            cyan=CYAN,
+            reset=RESET,
+            truncate=_truncate_display,
+        ))
         cursor_line, _ = state.cursor_line_column()
         line_start = state.text.rfind("\n", 0, state.cursor) + 1
         cursor_text = state.text[line_start:state.cursor]

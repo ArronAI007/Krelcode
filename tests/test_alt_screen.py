@@ -315,6 +315,18 @@ def test_editor_layout_wraps_by_display_width_and_tracks_cursor():
     assert [row.text for row in words.rows] == ["hello ", "world again"]
     assert (words.cursor_row, words.cursor_column) == (1, 11)
 
+    hanging = layout_text(
+        "❯ hello world again",
+        0,
+        len("❯ hello world again"),
+        width=11,
+        continuation_indent=2,
+    )
+    assert [row.text for row in hanging.rows] == [
+        "❯ hello ", "  world ", "  again",
+    ]
+    assert (hanging.cursor_row, hanging.cursor_column) == (2, 7)
+
 
 def test_input_click_maps_screen_cell_to_visual_row(monkeypatch):
     import shutil

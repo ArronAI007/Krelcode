@@ -429,7 +429,7 @@ class AltScreenSurface(
         suggestions: tuple[str, ...] = (),
         *,
         cursor_row: int = 0,
-        cursor_column: int = 0,
+        cursor_column: Optional[int] = None,
         visible: bool = True,
     ) -> None:
         # 用户开始输入后：临时的复制提示消失，选区高亮也清掉
@@ -438,7 +438,10 @@ class AltScreenSurface(
         self.selection.clear()
         self.input_text = text
         self.suggestions = suggestions
-        self.input_cursor_row = max(0, cursor_row)
+        lines = text.split("\n")
+        self.input_cursor_row = max(0, min(cursor_row, len(lines) - 1))
+        if cursor_column is None:
+            cursor_column = _display_width(lines[self.input_cursor_row])
         self.input_cursor_column = max(0, cursor_column)
         self.input_visible = visible
         self.input_rows = max(1, len(text.split("\n")))

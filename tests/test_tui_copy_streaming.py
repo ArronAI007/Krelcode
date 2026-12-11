@@ -622,6 +622,31 @@ def test_slash_menu_is_capped_like_pi() -> None:
     assert len(shown) == 5
 
 
+def test_wrapped_input_continuations_hang_under_prompt() -> None:
+    from krelcode.ui.input_view import build_bottom_lines
+    from krelcode.ui.tui.text import strip_ansi
+
+    lines, window = build_bottom_lines(
+        text="❯ hello world again",
+        cursor_row=0,
+        cursor_column=len("❯ hello world again"),
+        panels=(),
+        status="",
+        suggestions=(),
+        columns=12,
+        rows=20,
+        color=False,
+        visible=True,
+    )
+    plain = [strip_ansi(line) for line in lines]
+    start = plain.index(next(line for line in plain if line.startswith("❯")))
+    assert [line.rstrip() for line in plain[start:start + 3]] == [
+        "❯ hello", "  world", "  again",
+    ]
+    assert window.cursor_offset == 2
+    assert window.cursor_column == 7
+
+
 def test_input_cursor_tracks_dock_layout() -> None:
     surface = _surface()
     surface.start()
@@ -632,7 +657,7 @@ def test_input_cursor_tracks_dock_layout() -> None:
         surface.render(force=True)
         dock = surface._bottom_lines(40)
         plain = [strip_ansi(line) for line in dock]
-        assert plain.index("abc") == surface._input_window.top_index
+        assert plain[surface._input_window.top_index].startswith("abc")
         assert surface._input_cursor_screen_row() == surface._input_window.top_index
     finally:
         surface.stop(print_final=False)

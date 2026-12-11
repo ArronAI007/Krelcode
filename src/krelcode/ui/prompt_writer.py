@@ -14,12 +14,14 @@ from functools import lru_cache
 from typing import Callable, Optional, TypeAlias
 
 from .render import DIM, RESET, auto_color
+from .tui.editor_layout import layout_text
 from .tui.graphemes import (
     display_width,
     grapheme_width,
     render_cursor,
     truncate_columns,
 )
+from .tui.text import hanging_indent
 
 IDLE_PROMPT = "❯ "
 RUNNING_PROMPT = "↳ "
@@ -158,6 +160,11 @@ class PromptWriter:
         return self._cursor_row
 
     @property
+    def input_indent(self) -> int:
+        text = self._last[0] if self._last is not None else ""
+        return hanging_indent(text.split("\n", 1)[0])
+
+    @property
     def rendered_rows(self) -> int:
         return self._rendered_rows
 
@@ -265,28 +272,40 @@ class PromptWriter:
         cursor_row: int,
         cursor_column: int,
     ) -> None:
+        columns = shutil.get_terminal_size((80, 24)).columns
+        visual = layout_text(
+            text,
+            cursor_row,
+            cursor_column,
+            width=max(1, columns - 1),
+            continuation_indent=hanging_indent(text.split("\n", 1)[0]),
+        )
+        visual_text = "\n".join(row.text for row in visual.rows)
+        visual_cursor_row = visual.cursor_row
+        visual_cursor_column = visual.cursor_column
         if self._visible:
             self._move_to_top()
             self._write(self.CLEAR_BELOW)
-        rows = self._block(text, suggestions)
+        rows = self._block(visual_text, suggestions)
         input_start = len(self._panel_lines) + 1
-        input_index = input_start + min(cursor_row, self._input_rows - 1)
+        input_index = input_start + min(
+            visual_cursor_row, self._input_rows - 1)
         rows[input_index] = render_cursor(
-            rows[input_index], cursor_column)
+            rows[input_index], visual_cursor_column)
         self._write("\n".join(rows))
         self._rendered_rows = len(rows)
-        target_row = len(self._panel_lines) + 1 + cursor_row
+        target_row = len(self._panel_lines) + 1 + visual_cursor_row
         moves_up = self._rendered_rows - 1 - target_row
         self._write("\r")
         if moves_up > 0:
             self._write(self.CURSOR_UP * moves_up)
-        if cursor_column > 0:
-            self._write(f"\x1b[{cursor_column}C")
+        if visual_cursor_column > 0:
+            self._write(f"\x1b[{visual_cursor_column}C")
         if self._cursor_probe and self.enabled:
             self._write("\x1b[6n")
         self._visible = True
         self._cursor_row = target_row
-        self._prompt_width = cursor_column
+        self._prompt_width = visual_cursor_column
         self._suggestions = tuple(suggestions[:MENU_ROWS])
         self._last = (text, tuple(suggestions), cursor_row, cursor_column)
         self._last_status = self._status

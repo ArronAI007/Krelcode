@@ -16,7 +16,7 @@ from .graphemes import (
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
-_HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯•·✻]?[ \t]?)")
+_HANGING_PREFIX = re.compile(r"^([ \t]*[⏺⎿❯↳•·✻]?[ \t]?)")
 
 
 def visible_width(text: str) -> int:

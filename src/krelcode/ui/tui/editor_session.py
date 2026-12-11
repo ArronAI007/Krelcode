@@ -11,7 +11,11 @@ import re
 from dataclasses import dataclass
 
 from ..editor import EditBuffer
-from .editor_layout import display_width, layout_text
+from .editor_layout import (
+    cursor_index_for_visual,
+    display_width,
+    layout_text,
+)
 from .graphemes import graphemes
 from .mouse import MouseEvent
 
@@ -120,6 +124,7 @@ class EditSession:
         self._last_action = ""
         self._yank_start = 0
         self._yank_length = 0
+        self._input_indent = 0
 
     def _snapshot(self) -> EditSnapshot:
         return EditSnapshot(
@@ -320,6 +325,7 @@ class EditSession:
     def page_scroll(self, direction: int, width: int, rows: int) -> bool:
         """Move the cursor by one editor page, keeping its visual column."""
         self._last_action = ""
+        indent = max(0, self._input_indent)
         layout = layout_text(
             self.buffer.text,
             self.buffer.cursor_line_column()[0],
@@ -330,11 +336,40 @@ class EditSession:
                 ]
             ),
             width=max(1, width),
+            continuation_indent=indent,
+            initial_indent=indent,
         )
         page = max(5, rows * 3 // 10)
         target = max(
             0, min(len(layout.rows) - 1, layout.cursor_row + direction * page))
         return self.set_cursor_visual(target, layout.cursor_column, width)
+
+    def move_visual(self, direction: int, width: int) -> bool:
+        """Move one wrapped visual row, preserving the display column."""
+        cursor_line, cursor_column = self.buffer.cursor_line_column()
+        indent = max(0, self._input_indent)
+        layout = layout_text(
+            self.buffer.text,
+            cursor_line,
+            cursor_column,
+            width=max(1, width),
+            continuation_indent=indent,
+            initial_indent=indent,
+        )
+        target_row = layout.cursor_row + direction
+        if target_row < 0 or target_row >= len(layout.rows):
+            return False
+        target = cursor_index_for_visual(
+            layout,
+            self.buffer.text,
+            target_row,
+            layout.cursor_column,
+        )
+        if target is None:
+            return False
+        self.buffer.cursor = target
+        self._last_action = ""
+        return True
 
     def jump_to(self, char: str, direction: str) -> bool:
         """Move to the next/previous occurrence of ``char`` (pi Ctrl-]/Ctrl-Alt-])."""
@@ -363,30 +398,23 @@ class EditSession:
 
     def set_cursor_visual(self, row: int, column: int, width: int) -> bool:
         self._last_action = ""
+        continuation_indent = max(0, self._input_indent)
+        cursor_line, cursor_column = self.buffer.cursor_line_column()
         layout = layout_text(
             self.buffer.text,
-            self.buffer.cursor,
-            0,
+            cursor_line,
+            cursor_column,
             width=max(1, width),
+            continuation_indent=continuation_indent,
+            initial_indent=continuation_indent,
         )
         if row < 0 or row >= len(layout.rows):
             return False
-        target = layout.rows[row]
-        line = self.buffer.text.split("\n")[target.logical_row]
-        offset = 0
-        used = 0
-        for cluster in graphemes(line[target.start_index:target.end_index]):
-            cluster_width = display_width(cluster)
-            if used + cluster_width > column:
-                break
-            used += cluster_width
-            offset += len(cluster)
-        line_start = sum(
-            len(part) + 1
-            for part in self.buffer.text.split("\n")[:target.logical_row]
-        )
-        self.buffer.cursor = min(
-            len(self.buffer.text), line_start + target.start_index + offset)
+        target_index = cursor_index_for_visual(
+            layout, self.buffer.text, row, column)
+        if target_index is None:
+            return False
+        self.buffer.cursor = target_index
         return True
 
 
@@ -414,7 +442,10 @@ def click_input_cursor(
     position = handler(event)
     if position is None:
         return False
-    return session.set_cursor_visual(position[0], position[1], max(1, columns - 1))
+    indent = int(getattr(prompt, "input_indent", 0))
+    session._input_indent = indent
+    return session.set_cursor_visual(
+        position[0], position[1], max(1, columns - 1))
 
 
 def apply_session_escape(session: EditSession, sequence: bytes) -> tuple[bool, bool]:
