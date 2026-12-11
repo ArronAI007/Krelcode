@@ -246,6 +246,7 @@ class PromptWriter:
         status_row = (
             len(self._panel_lines) + self._input_rows + self._menu_rows + 2)
         distance = status_row - self._cursor_row
+        cursor_column = self._prompt_width
         self._write("\r")
         if distance > 0:
             self._write(self.CURSOR_DOWN * distance)
@@ -258,6 +259,9 @@ class PromptWriter:
             self._write(self.CURSOR_UP * distance)
         elif distance < 0:
             self._write(self.CURSOR_DOWN * -distance)
+        self._write("\r")
+        if cursor_column > 0:
+            self._write(f"\x1b[{cursor_column}C")
 
     def _move_to_top(self) -> None:
         if self._cursor_row > 0:

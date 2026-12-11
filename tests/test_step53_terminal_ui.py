@@ -174,7 +174,8 @@ def test_prompt_writer_updates_status_without_redrawing_input_rules():
     assert p._rule not in status_output
     assert "等待模型响应 · 2.0s" in status_output
     assert status_output.startswith("\r" + p.CURSOR_DOWN * 2)
-    assert status_output.endswith("\r" + p.CURSOR_UP * 2)
+    assert status_output.endswith(
+        "\r" + p.CURSOR_UP * 2 + "\r\x1b[2C")
 
 
 def test_prompt_writer_finish_leaves_clean_shell_line():
