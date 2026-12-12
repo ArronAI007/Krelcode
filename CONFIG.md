@@ -771,10 +771,13 @@ paths = ["./output-styles"]          # 追加 configured 样式文件或目录
 [status_line]                        # 仅模板变量，不执行 shell
 enabled = true
 # 可用变量：{status} {cwd} {branch} {provider} {model} {provider_model}
-#           {context} {tokens} {permission} {session}
-# {cwd} 在 home 下显示为 ~/…（含 (branch)），{provider_model} 在缺一侧时自动退化。
-# 默认模板：{status} · {cwd} · {provider_model} · {context} · {permission}
-template = "{status} · {cwd} · {provider_model} · {context} · {permission}"
+#           {context} {tokens} {permission} {session} {thinking}
+# {cwd} 在 home 下显示为 ~/…，git 仓库会追加分支：~/Code/x(main)
+# 左块（template）按顺序展示；右块（right_template）右对齐到状态行末尾，
+# 形状对齐 pi 的页脚：provider/model ● 推理。
+# 旧配置若在 template 里写了 {provider_model}，右块会自动留空（避免重复）。
+template = "{status} · {cwd} · {context} · {permission}"
+right_template = "{provider_model} ● {thinking}"
 max_length = 160
 
 [web]                                # WebFetch 安全网络边界

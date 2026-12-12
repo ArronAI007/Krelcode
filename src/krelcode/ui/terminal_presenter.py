@@ -526,21 +526,19 @@ class TerminalPresenter(TranscriptMouseMixin):
                 f"{progress} · 队列 {len(self.runner.queue)}"
                 if progress else f"队列 {len(self.runner.queue)}"
             )
-        provider = str(getattr(self.loop.services.core.llm, "name", "") or "")
-        model = str(getattr(self.loop.services.core.llm, "model", "") or "")
-        session = (
-            pathlib.Path(self.session_path).stem if self.session_path else "")
+        llm = self.loop.services.core.llm
+        provider, model = (str(getattr(llm, key, "") or "")
+                           for key in ("name", "model"))
+        thinking = "推理" if getattr(
+            getattr(llm, "capabilities", None), "supports_reasoning", False
+        ) else ""
+        session = pathlib.Path(self.session_path).stem if self.session_path else ""
         return self.status_renderer.render(
-            provider=provider,
-            model=model,
-            permission=(
-                f"权限 {self.controller.permission_manager.mode.value}"),
-            session=session,
-            cwd=self.status_cwd,
-            status=progress,
-            tokens=str(tokens),
-            context=context,
-            branch=self.status_branch,
+            provider=provider, model=model, session=session,
+            permission=f"权限 {self.controller.permission_manager.mode.value}",
+            cwd=self.status_cwd, status=progress, tokens=str(tokens),
+            context=context, branch=self.status_branch,
+            thinking=thinking, two_space_prefix=True,
         )
 
     def refresh_status(

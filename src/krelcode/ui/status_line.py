@@ -21,12 +21,12 @@ from .tui.graphemes import truncate_columns
 
 # 顺序按"易被宽度截断"排列：动态状态 → 定位信息（目录/分支、provider/model）
 # → 预算与权限。快捷键提示放在启动横幅里，不在每帧状态行重复。
-DEFAULT_TEMPLATE = (
-    "{status} · {cwd} · {provider_model} · {context} · {permission}"
-)
+DEFAULT_TEMPLATE = "{status} · {cwd} · {context} · {permission}"
+#: 右上角（pi 的页脚右侧）：模型 + 推理标记；右对齐由 render(width=…) 完成
+DEFAULT_RIGHT_TEMPLATE = "{provider_model} ● {thinking}"
 ALLOWED_FIELDS = frozenset({
     "provider", "model", "provider_model", "permission", "session", "cwd",
-    "status", "tokens", "context", "branch",
+    "status", "tokens", "context", "branch", "thinking",
 })
 MAX_BRANCH_CHARS = 24
 
@@ -38,6 +38,8 @@ _EMPTY_SEPARATOR = re.compile(r"(?:^|\s·\s)(?:\s·\s)+|^ · | · $")
 class StatusLineOptions:
     enabled: bool = True
     template: str = DEFAULT_TEMPLATE
+    #: 右侧块（右对齐到状态行末尾）；空串表示不要右侧块
+    right_template: str = DEFAULT_RIGHT_TEMPLATE
     separator: str = " · "
     max_length: int = 0
 
@@ -45,6 +47,8 @@ class StatusLineOptions:
     def from_config(cls, section: Any) -> "StatusLineOptions":
         data = section if isinstance(section, Mapping) else {}
         template = str(data.get("template") or DEFAULT_TEMPLATE)
+        right_template = str(
+            data.get("right_template", DEFAULT_RIGHT_TEMPLATE))
         separator = str(data.get("separator") or " · ")
         try:
             max_length = int(data.get("max_length") or 0)
@@ -53,6 +57,7 @@ class StatusLineOptions:
         return cls(
             enabled=bool(data.get("enabled", True)),
             template=template,
+            right_template=right_template,
             separator=separator,
             max_length=max(0, max_length),
         )
@@ -64,21 +69,27 @@ class StatusLineRenderer:
     def __init__(self, options: Optional[StatusLineOptions] = None) -> None:
         self.options = options or StatusLineOptions()
         self._formatter = string.Formatter()
+        fields = self._template_fields(self.options.template, "template")
+        right_fields = self._template_fields(
+            self.options.right_template, "right_template")
+        self.fields = tuple(fields)
+        self.right_fields = tuple(right_fields)
+
+    def _template_fields(self, template: str, label: str) -> list[str]:
         try:
             fields = [
                 field_name
-                for _, field_name, _, _ in self._formatter.parse(
-                    self.options.template)
+                for _, field_name, _, _ in self._formatter.parse(template)
                 if field_name
             ]
         except ValueError as exc:
-            raise ValueError(f"status_line.template 非法: {exc}") from exc
+            raise ValueError(f"status_line.{label} 非法: {exc}") from exc
         unknown = [field for field in fields if field not in ALLOWED_FIELDS]
         if unknown:
             raise ValueError(
-                "status_line.template 包含未知变量: "
+                f"status_line.{label} 包含未知变量: "
                 + ", ".join(sorted(set(unknown))))
-        self.fields = tuple(fields)
+        return fields
 
     def render(
         self,
@@ -92,6 +103,9 @@ class StatusLineRenderer:
         tokens: str | int = "",
         context: str = "",
         branch: str = "",
+        thinking: str = "",
+        width: int = 0,
+        two_space_prefix: bool = False,
     ) -> str:
         if not self.options.enabled:
             return ""
@@ -108,18 +122,41 @@ class StatusLineRenderer:
             "tokens": _clean(tokens),
             "context": _clean(context),
             "branch": _clean(branch),
+            "thinking": _clean(thinking),
         }
-        try:
-            rendered = self.options.template.format_map(values)
-        except (KeyError, ValueError, AttributeError):
-            # A malformed user template should degrade to a useful status line,
-            # never take down the REPL.
-            rendered = DEFAULT_TEMPLATE.format_map(values)
-        rendered = _clean(rendered)
-        rendered = _normalize_separators(rendered, self.options.separator)
+        rendered = self._format(self.options.template, values, DEFAULT_TEMPLATE)
+        right = self._format(self.options.right_template, values, "")
+        # 模板里如果自己带了 provider_model（旧配置），就不再重复右侧块
+        if "provider_model" in self.fields or "{model}" in self.options.template:
+            right = ""
+        right = _drop_empty_marker(right)
+        if width > 0:
+            # 宿主会给状态行加两格前缀，并留 1 列避免自动换行
+            width = width - (2 if two_space_prefix else 0) - 1
+        if right and width > 0:
+            gap = width - _display_width(rendered) - _display_width(right)
+            if gap >= 1:
+                return rendered + " " * gap + right
+        if right:
+            rendered = f"{rendered} {self.options.separator.strip()} {right}" \
+                if rendered else right
         if self.options.max_length:
             rendered = _truncate(rendered, self.options.max_length)
         return rendered
+
+    def _format(
+        self, template: str, values: Mapping[str, str], fallback: str,
+    ) -> str:
+        if not template:
+            return ""
+        try:
+            rendered = template.format_map(values)
+        except (KeyError, ValueError, AttributeError):
+            # A malformed user template should degrade to a useful status line,
+            # never take down the REPL.
+            rendered = fallback.format_map(values) if fallback else ""
+        rendered = _clean(rendered)
+        return _normalize_separators(rendered, self.options.separator)
 
 
 def _collapse_path(text: str, max_chars: int) -> str:
@@ -146,6 +183,23 @@ def _collapse_path(text: str, max_chars: int) -> str:
             tail = tail[1:]
             break
     return marker + "/".join(tail) if tail else "~"
+
+
+def _display_width(text: str) -> int:
+    """显示宽度（右对齐用）；CJK 按 2 列。"""
+    import unicodedata
+
+    return sum(
+        2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+
+
+def _drop_empty_marker(text: str) -> str:
+    """清掉模板占位为空后留下的 ``●``/分隔符（例如不支持推理时）。"""
+    if not text:
+        return ""
+    cleaned = re.sub(r"\s*●\s*$", "", text)      # 末尾的空标记
+    cleaned = re.sub(r"(?:\s*●\s*)+", " ● ", cleaned)  # 连续标记收敛成一个
+    return cleaned.strip(" ·")
 
 
 def _provider_model(provider: str, model: str) -> str:
@@ -188,7 +242,8 @@ def format_cwd(
     if len(branch_text) > MAX_BRANCH_CHARS:
         branch_text = branch_text[:MAX_BRANCH_CHARS - 1] + "…"
     if text and branch_text:
-        return f"{text} ({branch_text})"
+        # 用户要求的形状：pwd(main)，紧贴目录（不额外加空格）
+        return f"{text}({branch_text})"
     return text or branch_text
 
 

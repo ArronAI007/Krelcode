@@ -173,7 +173,8 @@ class PromptWriter:
     def set_status(self, status: str) -> None:
         """更新输入框下方的单行状态；可见时原地重绘且保留草稿。"""
         with self._lock:
-            status = " ".join((status or "").split())
+            # 保留内部空格：右侧块靠空格右对齐
+            status = str(status or "").rstrip()
             if status == self._status:
                 return
             had_status = bool(self._status)

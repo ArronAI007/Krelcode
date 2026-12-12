@@ -420,7 +420,8 @@ class AltScreenSurface(
         self.render()
 
     def set_status(self, status: str) -> None:
-        self.status = " ".join(status.split())
+        # 保留内部空格：右侧块靠空格右对齐（不要 collapse）
+        self.status = str(status or "").rstrip()
         self.render()
 
     def set_input(
