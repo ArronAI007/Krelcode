@@ -106,6 +106,14 @@ async function checkServer() {
   }
 }
 
+async function loadTraceTree() {
+  const runId = state.currentRunId;
+  if (!runId) return;
+  const payload = await fetchJSON(
+    `/api/v1/runs/${encodeURIComponent(runId)}/trace-tree`);
+  renderTraceTree(payload);
+}
+
 async function loadRuns() {
   try {
     const payload = await fetchJSON("/api/v1/runs");
@@ -425,6 +433,9 @@ async function selectRun(runId) {
       fetchJSON(`/api/v1/runs/${encodeURIComponent(runId)}/health`),
     ]);
     renderRunHeader(runPayload);
+    if (document.getElementById("panel-trace-tree").classList.contains("active")) {
+      loadTraceTree().catch((error) => showError(error.message));
+    }
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
     state.health = healthPayload;
@@ -849,6 +860,101 @@ function refreshTraceOptions() {
   if (select.value !== current) state.traceFilter = select.value;
 }
 
+function treeRow(label, meta, { caret = "", error = false, onClick = null } = {}) {
+  const row = make("div", `tree-row${onClick ? " clickable" : ""}`);
+  row.append(make("span", "tree-caret", caret));
+  row.append(make("span", `tree-label${error ? " tree-error" : ""}`, label));
+  if (meta) row.append(make("span", "tree-meta", meta));
+  if (onClick) row.addEventListener("click", onClick);
+  return row;
+}
+
+function treeChildren(rows) {
+  const box = make("div", "tree-node");
+  for (const row of rows) box.append(row);
+  return box;
+}
+
+function formatSpanMs(span) {
+  const ms = Math.max(0, (Number(span.last_at || 0) - Number(span.first_at || 0)) * 1000);
+  return ms >= 1 ? `${ms.toFixed(0)}ms` : "";
+}
+
+function renderTraceTree(payload) {
+  const root = $("trace-tree");
+  root.replaceChildren();
+  const traces = (payload && payload.traces) || [];
+  const filterSelect = $("tree-trace-filter");
+  const wanted = filterSelect ? filterSelect.value : "";
+  if (filterSelect) {
+    const current = wanted;
+    filterSelect.replaceChildren();
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = `全部 trace (${traces.length})`;
+    filterSelect.append(all);
+    for (const trace of traces) {
+      const option = document.createElement("option");
+      option.value = trace.trace_id || "";
+      option.textContent = `${shortId(trace.trace_id || "(no-trace)", 10)} (${trace.events})`;
+      filterSelect.append(option);
+    }
+    filterSelect.value = traces.some((item) => (item.trace_id || "") === current)
+      ? current : "";
+  }
+  const visible = traces.filter(
+    (trace) => !filterSelect || !filterSelect.value
+      || (trace.trace_id || "") === filterSelect.value);
+  if (!visible.length) {
+    root.append(make("div", "empty", traces.length ? "当前 trace 无事件" : "等待 Agent 事件…"));
+    return;
+  }
+  for (const trace of visible) {
+    const traceMeta = `${trace.events} 事件 · ${trace.turns.length} turn`
+      + (trace.errors ? ` · ${trace.errors} 错误` : "");
+    const turnNodes = [];
+    for (const turn of trace.turns) {
+      const stepNodes = [];
+      for (const step of turn.steps) {
+        const spanNodes = [];
+        for (const span of step.spans) {
+          const names = Object.entries(span.names || {})
+            .map(([name, count]) => (count > 1 ? `${name}×${count}` : name))
+            .join(" · ");
+          spanNodes.push(treeRow(
+            `${span.kind || "span"} · ${span.name || span.span_id}`,
+            `${names}${formatSpanMs(span) ? ` · ${formatSpanMs(span)}` : ""}`,
+            {
+              caret: "└",
+              error: span.kind === "error",
+              onClick: () => {
+                state.traceFilter = span.span_id ? (trace.trace_id || "") : "";
+                $("trace-filter").value = state.traceFilter;
+                document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
+                document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
+                document.querySelector('.tab[data-tab="timeline"]').classList.add("active");
+                $("panel-timeline").classList.add("active");
+                renderTimeline();
+              },
+            },
+          ));
+        }
+        stepNodes.push(treeRow(
+          `step ${step.step}`, `${step.events} 事件`, { caret: "▾" }));
+        stepNodes.push(treeChildren(spanNodes));
+      }
+      turnNodes.push(treeRow(
+        `turn ${turn.turn_id || "(none)"}`, `${turn.events} 事件`, { caret: "▾" }));
+      turnNodes.push(treeChildren(stepNodes));
+    }
+    const traceRow = treeRow(
+      `trace ${shortId(trace.trace_id || "(no-trace)", 12)}`, traceMeta,
+      { caret: "▾", error: Boolean(trace.errors) });
+    root.append(traceRow);
+    root.append(treeChildren(turnNodes));
+  }
+}
+
 function renderTimeline() {
   const root = $("timeline");
   root.replaceChildren();
@@ -1149,6 +1255,9 @@ function bindUI() {
       document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
       button.classList.add("active");
       $(`panel-${button.dataset.tab}`).classList.add("active");
+      if (button.dataset.tab === "trace-tree") {
+        loadTraceTree().catch((error) => showError(error.message));
+      }
       if (button.dataset.tab === "tools") {
         loadTenantList().catch((error) => showError(error.message));
         loadToolPolicy().catch((error) => showError(error.message));
@@ -1163,6 +1272,9 @@ function bindUI() {
       state.filter = button.dataset.kind;
       renderTimeline();
     });
+  });
+  $("tree-trace-filter").addEventListener("change", () => {
+    loadTraceTree().catch((error) => showError(error.message));
   });
   $("trace-filter").addEventListener("change", (event) => {
     state.traceFilter = event.target.value;

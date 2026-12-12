@@ -1,0 +1,178 @@
+"""事件过滤与 trace 聚合（Web UI 的服务端查询语义）。
+
+拆出原因：``webui/server.py`` 承担路由与鉴权，事件查询的"按 trace/关键事件过滤"
+与"run → trace → turn → step → span 树"是独立、可单测的纯函数。
+"""
+
+from __future__ import annotations
+
+from typing import Any, Mapping, Sequence
+
+__all__ = ["filter_events", "group_traces", "trace_tree"]
+
+
+def _csv(query: Mapping[str, Sequence[str]], key: str) -> tuple[str, ...]:
+    values = query.get(key) or ()
+    items: list[str] = []
+    for value in values:
+        items.extend(part.strip() for part in str(value).split(","))
+    return tuple(item for item in items if item)
+
+
+def _as_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, (str, bytes, bytearray)):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
+
+
+def _as_float(value: object) -> float:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, (str, bytes, bytearray)):
+        try:
+            return float(value)
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
+def filter_events(
+    events: Sequence[Mapping[str, object]],
+    query: Mapping[str, Sequence[str]],
+) -> list[dict[str, Any]]:
+    """按 kinds / names / trace / turn 过滤（值都可逗号分隔）。"""
+    kinds = set(_csv(query, "kinds"))
+    names = set(_csv(query, "names"))
+    traces = set(_csv(query, "trace"))
+    turns = set(_csv(query, "turn"))
+    output: list[dict[str, Any]] = []
+    for event in events:
+        if kinds and str(event.get("kind", "")) not in kinds:
+            continue
+        if names and str(event.get("name", "")) not in names:
+            continue
+        if traces and str(event.get("trace_id", "")) not in traces:
+            continue
+        if turns and str(event.get("turn_id", "")) not in turns:
+            continue
+        output.append(dict(event))
+    return output
+
+
+def group_traces(
+    events: Sequence[Mapping[str, object]],
+) -> list[dict[str, Any]]:
+    """按 trace_id 聚合：事件数、错误数、首末时间、涉及的 turn、kind 分布。"""
+    groups: dict[str, dict[str, Any]] = {}
+    for event in events:
+        trace_id = str(event.get("trace_id", ""))
+        if not trace_id:
+            continue
+        group = groups.setdefault(trace_id, {
+            "trace_id": trace_id,
+            "events": 0,
+            "errors": 0,
+            "first_at": 0.0,
+            "last_at": 0.0,
+            "turns": [],
+            "kinds": {},
+        })
+        group["events"] = int(group["events"]) + 1
+        if str(event.get("kind", "")) == "error":
+            group["errors"] = int(group["errors"]) + 1
+        timestamp = _as_float(event.get("timestamp"))
+        if not group["first_at"] or timestamp < float(group["first_at"]):
+            group["first_at"] = timestamp
+        if timestamp > float(group["last_at"]):
+            group["last_at"] = timestamp
+        turn = str(event.get("turn_id", ""))
+        if turn and turn not in group["turns"]:
+            group["turns"].append(turn)
+        kinds = group["kinds"]
+        kind = str(event.get("kind", ""))
+        kinds[kind] = int(kinds.get(kind, 0)) + 1
+    return sorted(groups.values(), key=lambda item: item["last_at"], reverse=True)
+
+
+def trace_tree(
+    events: Sequence[Mapping[str, object]],
+) -> list[dict[str, Any]]:
+    """把事件组织成 trace → turn → step → span 的树（只含定位信息，不含 payload）。"""
+    traces: dict[str, dict[str, Any]] = {}
+    for event in events:
+        trace_id = str(event.get("trace_id", "")) or "(no-trace)"
+        trace = traces.setdefault(trace_id, {
+            "trace_id": trace_id if trace_id != "(no-trace)" else "",
+            "events": 0, "errors": 0,
+            "first_at": 0.0, "last_at": 0.0, "turns": {},
+        })
+        trace["events"] = int(trace["events"]) + 1
+        kind = str(event.get("kind", ""))
+        if kind == "error":
+            trace["errors"] = int(trace["errors"]) + 1
+        timestamp = _as_float(event.get("timestamp"))
+        if not trace["first_at"] or timestamp < float(trace["first_at"]):
+            trace["first_at"] = timestamp
+        if timestamp > float(trace["last_at"]):
+            trace["last_at"] = timestamp
+        turn_id = str(event.get("turn_id", "")) or "(no-turn)"
+        turn = trace["turns"].setdefault(turn_id, {
+            "turn_id": turn_id if turn_id != "(no-turn)" else "",
+            "events": 0, "steps": {},
+        })
+        turn["events"] = int(turn["events"]) + 1
+        step_key = _as_int(event.get("step"))
+        step = turn["steps"].setdefault(step_key, {
+            "step": step_key, "events": 0, "spans": {},
+        })
+        step["events"] = int(step["events"]) + 1
+        span_id = str(event.get("span_id", "")) or f"step-{step_key}"
+        span = step["spans"].setdefault(span_id, {
+            "span_id": span_id,
+            "parent_span_id": str(event.get("parent_span_id", "")),
+            "name": str(event.get("name", "")),
+            "kind": kind,
+            "events": 0,
+            "first_at": timestamp,
+            "last_at": timestamp,
+            "names": {},
+        })
+        span["events"] = int(span["events"]) + 1
+        names = span["names"]
+        name = str(event.get("name", ""))
+        names[name] = int(names.get(name, 0)) + 1
+        span["first_at"] = min(float(span["first_at"]), timestamp)
+        span["last_at"] = max(float(span["last_at"]), timestamp)
+
+    output: list[dict[str, Any]] = []
+    for trace in traces.values():
+        turns = []
+        for turn in trace.pop("turns").values():
+            steps = []
+            for step in turn["steps"].values():
+                spans = sorted(
+                    step["spans"].values(),
+                    key=lambda item: (float(item["first_at"]), item["span_id"]),
+                )
+                steps.append({
+                    "step": step["step"],
+                    "events": step["events"],
+                    "spans": spans,
+                })
+            steps.sort(key=lambda item: item["step"])
+            turns.append({
+                "turn_id": turn["turn_id"],
+                "events": turn["events"],
+                "steps": steps,
+            })
+        output.append({**trace, "turns": turns})
+    return sorted(output, key=lambda item: item["last_at"], reverse=True)

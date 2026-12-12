@@ -15,6 +15,10 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, cast
+
+from .event_filters import filter_events as _filter_events
+from .event_filters import group_traces as _group_traces
+from .event_filters import trace_tree as _trace_tree
 from urllib.parse import parse_qs, urlsplit
 
 from krelcode.observability.experiments import (
@@ -202,6 +206,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     parts[3], after=after, limit=limit)
                 events = _filter_events(events, query)
                 self._send_json({"events": events})
+                return
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "v1", "runs"]
+                and parts[4] == "trace-tree"
+            ):
+                # run → trace → turn → step → span 的树；payload 不复制，只给索引
+                events = _filter_events(
+                    self.dashboard.store.read_events(
+                        parts[3], after=0, limit=50_000), query)
+                self._send_json({"traces": _trace_tree(events)})
                 return
             if (
                 len(parts) == 5
@@ -634,72 +649,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
-
-
-def _csv(query: Mapping[str, Sequence[str]], key: str) -> tuple[str, ...]:
-    values = query.get(key) or ()
-    items: list[str] = []
-    for value in values:
-        items.extend(part.strip() for part in str(value).split(","))
-    return tuple(item for item in items if item)
-
-
-def _filter_events(
-    events: Sequence[Mapping[str, object]],
-    query: Mapping[str, Sequence[str]],
-) -> list[dict[str, Any]]:
-    """服务端过滤：kinds / names / trace / turn / step（都可逗号分隔）。"""
-    kinds = set(_csv(query, "kinds"))
-    names = set(_csv(query, "names"))
-    traces = set(_csv(query, "trace"))
-    turns = set(_csv(query, "turn"))
-    output: list[dict[str, Any]] = []
-    for event in events:
-        if kinds and str(event.get("kind", "")) not in kinds:
-            continue
-        if names and str(event.get("name", "")) not in names:
-            continue
-        if traces and str(event.get("trace_id", "")) not in traces:
-            continue
-        if turns and str(event.get("turn_id", "")) not in turns:
-            continue
-        output.append(dict(event))
-    return output
-
-
-def _group_traces(
-    events: Sequence[Mapping[str, object]],
-) -> list[dict[str, Any]]:
-    """把事件按 trace_id 聚合：跨度、事件数、错误数、涉及的 turn。"""
-    groups: dict[str, dict[str, Any]] = {}
-    for event in events:
-        trace_id = str(event.get("trace_id", ""))
-        if not trace_id:
-            continue
-        group = groups.setdefault(trace_id, {
-            "trace_id": trace_id,
-            "events": 0,
-            "errors": 0,
-            "first_at": 0.0,
-            "last_at": 0.0,
-            "turns": [],
-            "kinds": {},
-        })
-        group["events"] = int(group["events"]) + 1
-        if str(event.get("kind", "")) == "error":
-            group["errors"] = int(group["errors"]) + 1
-        timestamp = _as_float(event.get("timestamp"))
-        if not group["first_at"] or timestamp < float(group["first_at"]):
-            group["first_at"] = timestamp
-        if timestamp > float(group["last_at"]):
-            group["last_at"] = timestamp
-        turn = str(event.get("turn_id", ""))
-        if turn and turn not in group["turns"]:
-            group["turns"].append(turn)
-        kinds = group["kinds"]
-        kind = str(event.get("kind", ""))
-        kinds[kind] = int(kinds.get(kind, 0)) + 1
-    return sorted(groups.values(), key=lambda item: item["last_at"], reverse=True)
 
 
 def _as_float(value: object) -> float:

@@ -95,6 +95,20 @@
         </article>
       </section>
 
+      <section id="panel-trace-tree" class="panel">
+        <div class="panel-toolbar">
+          <div class="trace-filters">
+            <select id="tree-trace-filter" title="只看某条 trace">
+              <option value="">全部 trace</option>
+            </select>
+          </div>
+          <span class="card-title">run → trace → turn → step → span</span>
+        </div>
+        <div id="trace-tree" class="timeline">
+          <div class="empty">选择左侧 Run 查看链路。</div>
+        </div>
+      </section>
+
       <section id="panel-timeline" class="panel active">
         <div class="panel-toolbar">
           <div class="filters" id="filters">

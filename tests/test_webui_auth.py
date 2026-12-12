@@ -302,3 +302,97 @@ def test_events_can_be_filtered_by_trace_and_key_events(tmp_path) -> None:
         assert trace_b["turns"] == ["t2"]
     finally:
         server.shutdown()
+
+
+def test_trace_tree_groups_run_trace_turn_step_span(tmp_path) -> None:
+    """Trace 视图：run → trace → turn → step → span 的嵌套结构。"""
+    import json
+    import time as time_module
+    from http.cookiejar import CookieJar
+
+    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    run_id = "1700000005-ffffffffffff"
+    _run_dir(tmp_path, run_id, started=started, events=[
+        {"run_id": run_id, "sequence": 1, "timestamp": started + 1,
+         "kind": "run", "name": "run_started", "trace_id": "trace-a",
+         "turn_id": "t1", "step": 0, "span_id": "span-root", "payload": {}},
+        {"run_id": run_id, "sequence": 2, "timestamp": started + 2,
+         "kind": "model", "name": "llm_response_received", "trace_id": "trace-a",
+         "turn_id": "t1", "step": 1, "span_id": "span-model",
+         "parent_span_id": "span-root", "payload": {}},
+        {"run_id": run_id, "sequence": 3, "timestamp": started + 3,
+         "kind": "tool", "name": "tool_call_completed", "trace_id": "trace-a",
+         "turn_id": "t1", "step": 1, "span_id": "span-tool",
+         "parent_span_id": "span-root", "payload": {}},
+    ])
+    server = DashboardHTTPServer(
+        ("127.0.0.1", 0), DashboardStore(tmp_path), TOKEN)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(CookieJar()))
+    try:
+        with opener.open(f"{base}/?token={TOKEN}", timeout=5):
+            pass
+        with opener.open(
+            f"{base}/api/v1/runs/{run_id}/trace-tree?token={TOKEN}", timeout=5,
+        ) as resp:
+            payload = json.loads(resp.read())
+    finally:
+        server.shutdown()
+    traces = payload["traces"]
+    assert len(traces) == 1
+    trace = traces[0]
+    assert trace["trace_id"] == "trace-a"
+    assert trace["events"] == 3
+    assert [turn["turn_id"] for turn in trace["turns"]] == ["t1"]
+    steps = trace["turns"][0]["steps"]
+    assert [step["step"] for step in steps] == [0, 1]
+    step_one = steps[1]
+    assert step_one["events"] == 2
+    span_ids = {span["span_id"] for span in step_one["spans"]}
+    assert span_ids == {"span-model", "span-tool"}
+    model_span = next(s for s in step_one["spans"] if s["span_id"] == "span-model")
+    assert model_span["parent_span_id"] == "span-root"
+    assert model_span["names"] == {"llm_response_received": 1}
+    assert model_span["last_at"] >= model_span["first_at"]
+
+
+def test_trace_tree_can_filter_one_trace(tmp_path) -> None:
+    import json
+    import time as time_module
+    from http.cookiejar import CookieJar
+
+    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    run_id = "1700000006-gggggggggggg"
+    _run_dir(tmp_path, run_id, started=started, events=[
+        {"run_id": run_id, "sequence": 1, "timestamp": started + 1,
+         "kind": "run", "name": "run_started", "trace_id": "trace-a",
+         "turn_id": "t1", "span_id": "s1", "payload": {}},
+        {"run_id": run_id, "sequence": 2, "timestamp": started + 2,
+         "kind": "run", "name": "run_started", "trace_id": "trace-b",
+         "turn_id": "t2", "span_id": "s2", "payload": {}},
+    ])
+    server = DashboardHTTPServer(
+        ("127.0.0.1", 0), DashboardStore(tmp_path), TOKEN)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(CookieJar()))
+    try:
+        with opener.open(f"{base}/?token={TOKEN}", timeout=5):
+            pass
+        with opener.open(
+            f"{base}/api/v1/runs/{run_id}/trace-tree?token={TOKEN}&trace=trace-b",
+            timeout=5,
+        ) as resp:
+            payload = json.loads(resp.read())
+    finally:
+        server.shutdown()
+    assert [item["trace_id"] for item in payload["traces"]] == ["trace-b"]
