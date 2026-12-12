@@ -134,6 +134,26 @@ trace 1797070413-e58…            12 事件 · 2 turn · 1 错误
 
 ---
 
+## 5.5 位置可分享（URL hash）
+
+地址栏会同步当前位置，形如：
+
+```text
+http://127.0.0.1:8765/?token=…#run=1797070413-e58…&trace=1797070413-e58…&span=sp-3&tab=trace-tree
+```
+
+| 键 | 含义 |
+|---|---|
+| `run` | 当前 run |
+| `trace` | trace 过滤 |
+| `span` | 高亮的 span |
+| `tab` | 当前标签页（`timeline` / `trace-tree` / …） |
+
+- 用 `history.replaceState` 更新 → **不产生历史条目**（浏览器后退仍回到上一个页面，而不是在面板里来回跳）；
+- 打开带 hash 的地址会直接落到那条 run / 链路 / span / 标签页；
+- 同一页面里改 hash（粘贴新地址到地址栏回车）也会生效（监听 `hashchange`）；
+- 分享时**记得去掉 `token=`**，对方用自己的横幅地址 + 拼上 `#…` 部分即可。
+
 ## 6. 导出
 
 | 入口 | 接口 | 产物 |
@@ -180,6 +200,7 @@ trace 1797070413-e58…            12 事件 · 2 turn · 1 错误
 | 打开就 `{"error":"unauthorized"}` | 用横幅里**带 `?token=` 的完整地址**；旧书签（无 token）会 401 |
 | 浏览器报重定向次数过多 | 已修复（`GET /?token=` 直接返回页面）；仍有的话清掉站点 cookie 再试 |
 | 面板全 0、徽章 `NO EVENTS` | 该 run 没有 `events.jsonl`：确认是否在**那个会话**里发过消息，或进程是否已退出 |
+| 别人发我的 `#run=…` 打不开 | hash 里的 run 必须在本机存在（同一个 workspace）；去掉 `#…` 用你自己的 token 地址再拼 |
 | 徽章一直 `RUNNING`（历史 run） | 进程被杀导致没有 `run_finished`；超过 5 分钟无事件会显示 `NO EVENTS` |
 | TOKEN 一直 0 | provider 响应没带 `usage`（DeepSeek 需 `stream_options.include_usage = true`） |
 | 想看"终端正在干什么" | 徽章 `IDLE`/`RUNNING` 来自 CLI 内存投影；tooltip 有 phase 与事件/丢弃数 |

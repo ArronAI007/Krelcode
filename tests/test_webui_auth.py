@@ -551,7 +551,9 @@ def test_trace_tree_links_to_timeline_highlight() -> None:
     assert "state.highlightSpan = span ? span.span_id : \"\"" in app_js
     assert 'switchTab("timeline")' in app_js
     # 切换筛选/run 时高亮必须被清掉，避免指向不存在的 span
-    assert app_js.count("state.highlightSpan = \"\"") >= 3
+    # 三处清理：trace 下拉、kind 过滤；换 run 时改为从 hash 目标重置
+    assert app_js.count("state.highlightSpan = \"\"") >= 2
+    assert "state.highlightSpan = target.span" in app_js
     assert ".event-row.highlight" in css
 
 
@@ -696,3 +698,34 @@ def test_webui_docs_track_the_shipped_api() -> None:
     # 失败快照的判定与有界策略
     for token in ("400 事件", "200KB", "truncated", "脱敏"):
         assert token in doc
+    # 位置可分享（URL hash）
+    for token in ("#run=", "&trace=", "&span=", "replaceState", "hashchange"):
+        assert token in doc, f"文档缺少 hash 定位说明: {token}"
+
+
+def test_webui_hash_keeps_location_shareable() -> None:
+    """URL hash 定位：run/trace/span/tab 写进地址栏，可直接把位置发给别人。"""
+    import pathlib
+
+    app = (
+        pathlib.Path(__file__).parent.parent
+        / "src" / "krelcode" / "webui" / "static" / "app.js"
+    ).read_text(encoding="utf-8")
+
+    # 读：四个键都从 hash 解析
+    assert 'params.get("run")' in app
+    assert 'params.get("trace")' in app
+    assert 'params.get("span")' in app
+    assert 'params.get("tab")' in app
+    # 写：replaceState（不产生历史条目），且空状态回到无 hash
+    assert "history.replaceState" in app
+    assert "if (location.hash === (hash ? `#${hash}` : \"\")) return;" in app
+    # 载入时应用 hash，同一页面内 hashchange 也生效
+    assert "applyLocationState(true);" in app
+    assert 'window.addEventListener("hashchange"' in app
+    # 导航点都要写回（切 tab / trace 过滤 / 树点 span / 时间线点行 / 徽章 / 选 run）
+    assert app.count("writeLocationState();") >= 6
+    # hash 里的位置要带进 selectRun，否则刷新后 trace/span 丢失
+    assert "selectRun(wanted.run, wanted)" in app
+    assert "state.traceFilter = target.trace" in app
+    assert "state.highlightSpan = target.span" in app

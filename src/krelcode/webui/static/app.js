@@ -384,6 +384,49 @@ function formatCwd(cwd, keep = 2) {
   return `…/${parts.slice(-keep).join("/")}`;
 }
 
+//: URL hash 定位：#run=<id>&trace=<id>&span=<id>&tab=<name>
+//: 用 replaceState 更新（不产生历史条目），便于把"这个位置"直接发给别人。
+function readLocationState() {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  return {
+    run: params.get("run") || "",
+    trace: params.get("trace") || "",
+    span: params.get("span") || "",
+    tab: params.get("tab") || "",
+  };
+}
+
+function writeLocationState() {
+  const params = new URLSearchParams();
+  if (state.currentRunId) params.set("run", state.currentRunId);
+  if (state.traceFilter) params.set("trace", state.traceFilter);
+  if (state.highlightSpan) params.set("span", state.highlightSpan);
+  const activeTab = document.querySelector(".tab.active");
+  if (activeTab) params.set("tab", activeTab.dataset.tab);
+  const hash = params.toString();
+  const target = hash ? `#${hash}` : location.pathname + location.search;
+  if (location.hash === (hash ? `#${hash}` : "")) return;
+  history.replaceState(null, "", target);
+}
+
+function applyLocationState(initial = false) {
+  const wanted = readLocationState();
+  if (wanted.tab && document.querySelector(`.tab[data-tab="${wanted.tab}"]`)) {
+    switchTab(wanted.tab);
+  }
+  if (wanted.run && wanted.run !== state.currentRunId) {
+    return selectRun(wanted.run, wanted).catch((error) => showError(error.message));
+  }
+  if (wanted.trace !== state.traceFilter || wanted.span !== state.highlightSpan) {
+    state.traceFilter = wanted.trace;
+    state.highlightSpan = wanted.span;
+    const select = $("trace-filter");
+    if (select) select.value = wanted.trace;
+    if (!initial) renderTimeline();
+  }
+  return undefined;
+}
+
 function renderRuns() {
   const root = $("run-list");
   root.replaceChildren();
@@ -414,17 +457,21 @@ function renderRuns() {
   }
 }
 
-async function selectRun(runId) {
+async function selectRun(runId, target = {}) {
   if (!runId) return;
   state.currentRunId = runId;
   state.events = [];
   state.knownSequences.clear();
   state.visibilitySent.clear();
   state.filter = "all";
-  state.traceFilter = "";
-  state.highlightSpan = "";
+  state.traceFilter = target.trace || "";
+  state.highlightSpan = target.span || "";
+  state.highlightTrace = target.trace || "";
   state.eventFilter = "";
   state.eventSearch = "";
+  const traceSelect = $("trace-filter");
+  if (traceSelect) traceSelect.value = state.traceFilter;
+  writeLocationState();
   document.querySelectorAll(".filter").forEach((button) => {
     button.classList.toggle("active", button.dataset.kind === "all");
   });
@@ -987,6 +1034,7 @@ function renderTraceTree(payload) {
             state.highlightSpan = span ? span.span_id : "";
             $("trace-filter").value = state.traceFilter;
             switchTab("timeline");
+            writeLocationState();
             renderTimeline();
           }),
         ));
@@ -1046,6 +1094,7 @@ function renderTimeline() {
       } else if (event.trace_id) {
         document.getElementById("tree-trace-filter").value = event.trace_id;
       }
+      writeLocationState();
       renderTimeline();
     });
     const span = make("div", "span-id", event.span_id || "");
@@ -1060,6 +1109,7 @@ function renderTimeline() {
         const treeSelect = $("tree-trace-filter");
         if (treeSelect) treeSelect.value = event.trace_id;
         switchTab("trace-tree");
+        writeLocationState();
         renderTimeline();
       });
       span.append(badge);
@@ -1330,6 +1380,7 @@ function switchTab(name) {
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();
   }
+  writeLocationState();
 }
 
 function bindUI() {
@@ -1385,6 +1436,7 @@ function bindUI() {
   $("trace-filter").addEventListener("change", (event) => {
     state.traceFilter = event.target.value;
     state.highlightSpan = "";
+    writeLocationState();
     renderTimeline();
   });
   $("event-filter").addEventListener("change", (event) => {
@@ -1401,6 +1453,8 @@ async function init() {
   bindUI();
   await checkServer();
   await Promise.all([loadRuns(), loadExperiments(), loadSLO()]);
+  applyLocationState(true);
+  window.addEventListener("hashchange", () => { applyLocationState(); });
   window.setInterval(loadRuns, 5000);
   window.setInterval(checkServer, 15000);
 }
