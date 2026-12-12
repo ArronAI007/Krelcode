@@ -107,6 +107,22 @@
             <button class="filter" data-kind="subagent">Subagent</button>
             <button class="filter" data-kind="error">Errors</button>
           </div>
+          <div class="trace-filters">
+            <select id="trace-filter" title="按 trace 过滤">
+              <option value="">全部 trace</option>
+            </select>
+            <select id="event-filter" title="按关键事件过滤">
+              <option value="">全部事件</option>
+              <option value="key:run">运行边界</option>
+              <option value="key:model">模型调用</option>
+              <option value="key:tool">工具调用</option>
+              <option value="key:context">上下文 / 压缩</option>
+              <option value="key:permission">审批 / 权限</option>
+              <option value="key:error">错误 / 失败</option>
+              <option value="key:subagent">子代理</option>
+            </select>
+            <input id="event-search" type="search" placeholder="搜索事件名/payload…">
+          </div>
           <label class="toggle-label"><input id="auto-scroll" type="checkbox" checked> 自动滚动</label>
         </div>
         <div id="timeline" class="timeline">

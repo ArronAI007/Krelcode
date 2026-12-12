@@ -98,6 +98,11 @@ button { cursor: pointer; }
 .event-row details { margin-top: 7px; }
 .event-row summary { color: var(--accent-2); font-size: 11px; cursor: pointer; }
 .event-row pre { margin: 7px 0 0; background: #0b0e15; border: 1px solid var(--line); padding: 10px; border-radius: 8px; overflow: auto; max-height: 320px; color: #b8c4d8; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+.trace-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.trace-filters select, .trace-filters input { background: #11151d; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: 11px ui-monospace, monospace; }
+.trace-filters input { min-width: 180px; }
+.trace-badge { color: #7aa7ff; font: 10px ui-monospace, monospace; cursor: pointer; }
+.trace-badge:hover { text-decoration: underline; }
 .span-id { color: #66738a; font: 10px ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { padding: 34px 18px; text-align: center; color: var(--muted); }
 .two-column { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }

@@ -239,3 +239,66 @@ def test_api_without_live_provider_stays_disk_based(tmp_path) -> None:
     metrics = DashboardStore(tmp_path).metrics("1700000003-dddddddddddd")
     assert metrics["status"] == "starting"
     assert metrics["has_events"] is False
+
+
+def test_events_can_be_filtered_by_trace_and_key_events(tmp_path) -> None:
+    """页面按 trace / 关键事件过滤：服务端必须支持同样的语义。"""
+    import json
+    import time as time_module
+    from http.cookiejar import CookieJar
+
+    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    run_id = "1700000004-eeeeeeeeeeee"
+    _run_dir(tmp_path, run_id, started=started, events=[
+        {"run_id": run_id, "sequence": 1, "timestamp": started + 1,
+         "kind": "run", "name": "run_started", "trace_id": "trace-a",
+         "turn_id": "t1", "payload": {}},
+        {"run_id": run_id, "sequence": 2, "timestamp": started + 2,
+         "kind": "model", "name": "llm_response_received", "trace_id": "trace-a",
+         "turn_id": "t1", "payload": {}},
+        {"run_id": run_id, "sequence": 3, "timestamp": started + 3,
+         "kind": "tool", "name": "tool_call_completed", "trace_id": "trace-b",
+         "turn_id": "t2", "payload": {}},
+        {"run_id": run_id, "sequence": 4, "timestamp": started + 4,
+         "kind": "error", "name": "error_occurred", "trace_id": "trace-b",
+         "turn_id": "t2", "payload": {}},
+    ])
+    server = DashboardHTTPServer(
+        ("127.0.0.1", 0), DashboardStore(tmp_path), TOKEN)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(CookieJar()))
+    try:
+        with opener.open(f"{base}/?token={TOKEN}", timeout=5):
+            pass
+
+        def get(path: str):
+            with opener.open(f"{base}{path}", timeout=5) as resp:
+                return json.loads(resp.read())
+
+        all_events = get(f"/api/v1/runs/{run_id}/events?token={TOKEN}")["events"]
+        assert len(all_events) == 4
+
+        traced = get(
+            f"/api/v1/runs/{run_id}/events?token={TOKEN}&trace=trace-a")["events"]
+        assert [item["name"] for item in traced] == [
+            "run_started", "llm_response_received"]
+
+        keyed = get(
+            f"/api/v1/runs/{run_id}/events?token={TOKEN}"
+            "&names=tool_call_completed,error_occurred")["events"]
+        assert [item["name"] for item in keyed] == [
+            "tool_call_completed", "error_occurred"]
+
+        traces = get(f"/api/v1/runs/{run_id}/traces?token={TOKEN}")["traces"]
+        assert {item["trace_id"] for item in traces} == {"trace-a", "trace-b"}
+        trace_b = next(item for item in traces if item["trace_id"] == "trace-b")
+        assert trace_b["events"] == 2
+        assert trace_b["errors"] == 1
+        assert trace_b["turns"] == ["t2"]
+    finally:
+        server.shutdown()

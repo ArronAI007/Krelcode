@@ -6,6 +6,9 @@ const state = {
   events: [],
   eventSource: null,
   filter: "all",
+  traceFilter: "",
+  eventFilter: "",
+  eventSearch: "",
   knobs: [],
   profile: null,
   channel: null,
@@ -402,6 +405,9 @@ async function selectRun(runId) {
   state.knownSequences.clear();
   state.visibilitySent.clear();
   state.filter = "all";
+  state.traceFilter = "";
+  state.eventFilter = "";
+  state.eventSearch = "";
   document.querySelectorAll(".filter").forEach((button) => {
     button.classList.toggle("active", button.dataset.kind === "all");
   });
@@ -780,12 +786,74 @@ function eventSummary(event) {
   return compact === "{}" ? "" : compact;
 }
 
+//: 关键事件分组（页面顶部"按关键事件过滤"）
+const KEY_EVENT_GROUPS = {
+  run: ["run_started", "run_finished", "run_cancelled", "run_failed",
+        "task_state_changed", "step_started"],
+  model: ["llm_request_prepared", "llm_response_received", "llm_attempt_completed",
+          "model_phase", "usage_updated", "progress_updated"],
+  tool: ["tool_call_started", "tool_call_completed", "tool_output", "tool_progress",
+         "action_state_changed"],
+  context: ["context_assembled", "context_compressed", "context_microcompacted",
+            "context_dropped", "context_warning", "compact_checkpoint_created",
+            "compaction_rehydrated", "compaction_validated"],
+  permission: ["approval_requested", "approval_resolved", "permission_denied",
+               "security_decision_recorded", "sandbox_degraded"],
+  error: ["error_occurred", "error_classified", "interrupt_requested",
+          "interrupt_acknowledged"],
+  subagent: ["subagent_spawned", "subagent_finished", "subagent_state_changed"],
+};
+
+function eventMatchesFilters(event) {
+  if (state.filter !== "all" && event.kind !== state.filter) return false;
+  if (state.traceFilter && (event.trace_id || "") !== state.traceFilter) return false;
+  if (state.eventFilter) {
+    if (state.eventFilter.startsWith("key:")) {
+      const group = KEY_EVENT_GROUPS[state.eventFilter.slice(4)] || [];
+      if (!group.includes(event.name)) return false;
+    } else if (event.name !== state.eventFilter) {
+      return false;
+    }
+  }
+  if (state.eventSearch) {
+    const needle = state.eventSearch.toLowerCase();
+    const haystack = `${event.name} ${event.kind} ${event.turn_id || ""} ` +
+      `${event.trace_id || ""} ${eventSummary(event)}`.toLowerCase();
+    if (!haystack.includes(needle)) return false;
+  }
+  return true;
+}
+
+function refreshTraceOptions() {
+  const select = $("trace-filter");
+  if (!select) return;
+  const counts = new Map();
+  for (const event of state.events) {
+    const trace = event.trace_id || "";
+    if (!trace) continue;
+    counts.set(trace, (counts.get(trace) || 0) + 1);
+  }
+  const current = state.traceFilter;
+  select.replaceChildren();
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = `全部 trace (${counts.size})`;
+  select.append(all);
+  for (const [trace, count] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
+    const option = document.createElement("option");
+    option.value = trace;
+    option.textContent = `${shortId(trace, 10)} (${count})`;
+    select.append(option);
+  }
+  select.value = counts.has(current) ? current : "";
+  if (select.value !== current) state.traceFilter = select.value;
+}
+
 function renderTimeline() {
   const root = $("timeline");
   root.replaceChildren();
-  const filtered = state.filter === "all"
-    ? state.events
-    : state.events.filter((event) => event.kind === state.filter);
+  refreshTraceOptions();
+  const filtered = state.events.filter(eventMatchesFilters);
   if (!filtered.length) {
     root.append(make("div", "empty", state.events.length ? "当前筛选无事件" : "等待 Agent 事件…"));
     return;
@@ -806,7 +874,19 @@ function renderTimeline() {
     details.append(toggle, pre);
     main.append(details);
     row.append(main);
-    row.append(make("div", "span-id", event.span_id || ""));
+    const span = make("div", "span-id", event.span_id || "");
+    if (event.trace_id) {
+      const badge = make("span", "trace-badge", shortId(event.trace_id, 8));
+      badge.title = `trace ${event.trace_id}（点击只看这条链路）`;
+      badge.addEventListener("click", () => {
+        state.traceFilter = event.trace_id;
+        const select = $("trace-filter");
+        if (select) select.value = event.trace_id;
+        renderTimeline();
+      });
+      span.append(badge);
+    }
+    row.append(span);
     root.append(row);
   }
   if ($("auto-scroll").checked) root.scrollTop = root.scrollHeight;
@@ -1083,6 +1163,18 @@ function bindUI() {
       state.filter = button.dataset.kind;
       renderTimeline();
     });
+  });
+  $("trace-filter").addEventListener("change", (event) => {
+    state.traceFilter = event.target.value;
+    renderTimeline();
+  });
+  $("event-filter").addEventListener("change", (event) => {
+    state.eventFilter = event.target.value;
+    renderTimeline();
+  });
+  $("event-search").addEventListener("input", (event) => {
+    state.eventSearch = event.target.value.trim();
+    renderTimeline();
   });
 }
 
