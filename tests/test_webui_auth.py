@@ -553,3 +553,23 @@ def test_trace_tree_links_to_timeline_highlight() -> None:
     # 切换筛选/run 时高亮必须被清掉，避免指向不存在的 span
     assert app_js.count("state.highlightSpan = \"\"") >= 3
     assert ".event-row.highlight" in css
+
+
+def test_timeline_row_links_back_to_trace_tree() -> None:
+    """反向联动：时间线行点击要在 Trace 树里定位同一个 span（冒烟断言）。"""
+    import pathlib
+
+    root = pathlib.Path(__file__).parent.parent / "src" / "krelcode" / "webui"
+    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    css = (root / "static" / "style.css").read_text(encoding="utf-8")
+
+    # 行点击设置 highlightSpan/highlightTrace，并用缓存的树重绘定位
+    assert "点击在 Trace 树中定位该 span" in app_js
+    assert "renderTraceTreeFromCache()" in app_js
+    assert 'browserEvent.target.closest("details, pre, summary, .trace-badge")' in app_js
+    # 树节点高亮 + 自动滚动
+    assert 'span.span_id === state.highlightSpan' in app_js
+    assert "tree-highlight" in app_js and ".tree-row.tree-highlight" in css
+    assert 'root.querySelector(".tree-highlight")' in app_js
+    # trace 徽章点击改为跳转 Trace 树
+    assert 'switchTab("trace-tree")' in app_js

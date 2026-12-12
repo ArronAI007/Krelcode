@@ -14,6 +14,8 @@ const state = {
   profile: null,
   channel: null,
   semanticTrace: null,
+  traceTree: null,
+  highlightTrace: "",
   health: null,
   visibilitySent: new Set(),
   knownSequences: new Set(),
@@ -112,7 +114,12 @@ async function loadTraceTree() {
   if (!runId) return;
   const payload = await fetchJSON(
     `/api/v1/runs/${encodeURIComponent(runId)}/trace-tree`);
+  state.traceTree = payload;
   renderTraceTree(payload);
+}
+
+function renderTraceTreeFromCache() {
+  if (state.traceTree) renderTraceTree(state.traceTree);
 }
 
 async function loadRuns() {
@@ -862,8 +869,11 @@ function refreshTraceOptions() {
   if (select.value !== current) state.traceFilter = select.value;
 }
 
-function treeRow(label, meta, { caret = "", error = false, onClick = null } = {}) {
-  const row = make("div", `tree-row${onClick ? " clickable" : ""}`);
+function treeRow(
+  label, meta, { caret = "", error = false, onClick = null, highlight = false } = {},
+) {
+  const row = make(
+    "div", `tree-row${onClick ? " clickable" : ""}${highlight ? " tree-highlight" : ""}`);
   row.append(make("span", "tree-caret", caret));
   row.append(make("span", `tree-label${error ? " tree-error" : ""}`, label));
   if (meta) row.append(make("span", "tree-meta", meta));
@@ -878,10 +888,13 @@ function treeChildren(rows) {
 }
 
 //: 可折叠节点：点击 caret/标题切换子树，默认展开
-function collapsibleNode(label, meta, children, { error = false, onClick = null } = {}) {
+function collapsibleNode(
+  label, meta, children, { error = false, onClick = null, highlight = false } = {},
+) {
   const row = treeRow(label, meta, {
     caret: "▾",
     error,
+    highlight,
     onClick: () => {
       if (onClick) onClick();
       toggle();
@@ -908,15 +921,18 @@ function spanNodes(spans, onJump) {
     const label = `${span.kind || "span"} · ${span.name || span.span_id}`;
     const children = spanNodes(span.children, onJump);
     const jump = () => onJump && onJump(span);
+    const highlight = Boolean(
+      state.highlightSpan && span.span_id === state.highlightSpan);
     if (!children.length) {
       out.push(treeRow(label, meta, {
-        caret: "·", error: span.kind === "error", onClick: jump,
+        caret: "·", error: span.kind === "error", onClick: jump, highlight,
       }));
       continue;
     }
     out.push(...collapsibleNode(label, meta, children, {
       error: span.kind === "error",
       onClick: jump,
+      highlight,
     }));
   }
   return out;
@@ -967,6 +983,7 @@ function renderTraceTree(payload) {
           `step ${step.step}`, `${step.events} 事件`,
           spanNodes(step.spans, (span) => {
             state.traceFilter = trace.trace_id || "";
+            state.highlightTrace = trace.trace_id || "";
             state.highlightSpan = span ? span.span_id : "";
             $("trace-filter").value = state.traceFilter;
             switchTab("timeline");
@@ -981,6 +998,10 @@ function renderTraceTree(payload) {
       `trace ${shortId(trace.trace_id || "(no-trace)", 12)}`, traceMeta, turnRows,
       { error: Boolean(trace.errors) },
     ));
+  }
+  if (state.highlightSpan) {
+    const hit = root.querySelector(".tree-highlight");
+    if (hit) hit.scrollIntoView({ block: "center" });
   }
 }
 
@@ -1014,14 +1035,31 @@ function renderTimeline() {
     details.append(toggle, pre);
     main.append(details);
     row.append(main);
+    row.title = "点击在 Trace 树中定位该 span";
+    row.addEventListener("click", (browserEvent) => {
+      // 点 payload 详情/链接/徽章时不触发定位，避免和展开、过滤冲突
+      if (browserEvent.target.closest("details, pre, summary, .trace-badge")) return;
+      state.highlightSpan = event.span_id || "";
+      state.highlightTrace = event.trace_id || "";
+      if (document.getElementById("panel-trace-tree").classList.contains("active")) {
+        renderTraceTreeFromCache();
+      } else if (event.trace_id) {
+        document.getElementById("tree-trace-filter").value = event.trace_id;
+      }
+      renderTimeline();
+    });
     const span = make("div", "span-id", event.span_id || "");
     if (event.trace_id) {
       const badge = make("span", "trace-badge", shortId(event.trace_id, 8));
       badge.title = `trace ${event.trace_id}（点击只看这条链路）`;
       badge.addEventListener("click", () => {
         state.traceFilter = event.trace_id;
+        state.highlightSpan = event.span_id || "";
         const select = $("trace-filter");
         if (select) select.value = event.trace_id;
+        const treeSelect = $("tree-trace-filter");
+        if (treeSelect) treeSelect.value = event.trace_id;
+        switchTab("trace-tree");
         renderTimeline();
       });
       span.append(badge);
@@ -1286,6 +1324,7 @@ function switchTab(name) {
     loadToolCatalog();
   }
   if (name === "trace-tree") {
+    if (state.traceTree) renderTraceTreeFromCache();
     loadTraceTree().catch((error) => showError(error.message));
   }
   if (name === "timeline" && state.highlightSpan) {

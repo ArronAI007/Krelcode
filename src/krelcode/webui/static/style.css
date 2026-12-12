@@ -101,6 +101,7 @@ button { cursor: pointer; }
 .event-row pre { margin: 7px 0 0; background: #0b0e15; border: 1px solid var(--line); padding: 10px; border-radius: 8px; overflow: auto; max-height: 320px; color: #b8c4d8; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
 .tree-node { border-left: 1px solid rgba(37,45,61,.9); margin-left: 10px; padding-left: 10px; }
 .tree-node.collapsed { display: none; }
+.tree-row.tree-highlight { background: rgba(122,167,255,.14); box-shadow: inset 2px 0 0 var(--accent-2); border-radius: 6px; }
 .tree-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; cursor: default; }
 .tree-row.clickable { cursor: pointer; }
 .tree-row.clickable:hover { background: rgba(255,255,255,.02); }
