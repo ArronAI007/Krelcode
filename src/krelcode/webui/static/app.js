@@ -7,6 +7,7 @@ const state = {
   eventSource: null,
   filter: "all",
   traceFilter: "",
+  highlightSpan: "",
   eventFilter: "",
   eventSearch: "",
   knobs: [],
@@ -414,6 +415,7 @@ async function selectRun(runId) {
   state.visibilitySent.clear();
   state.filter = "all";
   state.traceFilter = "";
+  state.highlightSpan = "";
   state.eventFilter = "";
   state.eventSearch = "";
   document.querySelectorAll(".filter").forEach((button) => {
@@ -876,8 +878,15 @@ function treeChildren(rows) {
 }
 
 //: 可折叠节点：点击 caret/标题切换子树，默认展开
-function collapsibleNode(label, meta, children, { error = false } = {}) {
-  const row = treeRow(label, meta, { caret: "▾", error, onClick: toggle });
+function collapsibleNode(label, meta, children, { error = false, onClick = null } = {}) {
+  const row = treeRow(label, meta, {
+    caret: "▾",
+    error,
+    onClick: () => {
+      if (onClick) onClick();
+      toggle();
+    },
+  });
   const box = treeChildren(children);
   function toggle() {
     const hidden = box.classList.toggle("collapsed");
@@ -898,14 +907,16 @@ function spanNodes(spans, onJump) {
     const meta = [names, formatSpanMs(span)].filter(Boolean).join(" · ");
     const label = `${span.kind || "span"} · ${span.name || span.span_id}`;
     const children = spanNodes(span.children, onJump);
+    const jump = () => onJump && onJump(span);
     if (!children.length) {
       out.push(treeRow(label, meta, {
-        caret: "·", error: span.kind === "error", onClick: onJump,
+        caret: "·", error: span.kind === "error", onClick: jump,
       }));
       continue;
     }
     out.push(...collapsibleNode(label, meta, children, {
       error: span.kind === "error",
+      onClick: jump,
     }));
   }
   return out;
@@ -954,8 +965,9 @@ function renderTraceTree(payload) {
       for (const step of turn.steps) {
         stepRows.push(...collapsibleNode(
           `step ${step.step}`, `${step.events} 事件`,
-          spanNodes(step.spans, () => {
+          spanNodes(step.spans, (span) => {
             state.traceFilter = trace.trace_id || "";
+            state.highlightSpan = span ? span.span_id : "";
             $("trace-filter").value = state.traceFilter;
             switchTab("timeline");
             renderTimeline();
@@ -981,8 +993,13 @@ function renderTimeline() {
     root.append(make("div", "empty", state.events.length ? "当前筛选无事件" : "等待 Agent 事件…"));
     return;
   }
+  let highlightRow = null;
   for (const event of filtered) {
     const row = make("div", "event-row");
+    if (state.highlightSpan && event.span_id === state.highlightSpan) {
+      row.classList.add("highlight");
+      if (!highlightRow) highlightRow = row;
+    }
     row.append(make("div", "event-time", formatTime(event.timestamp)));
     row.append(make("div", `kind-pill ${event.kind}`, event.kind));
     const main = make("div", "event-main");
@@ -1012,7 +1029,12 @@ function renderTimeline() {
     row.append(span);
     root.append(row);
   }
-  if ($("auto-scroll").checked) root.scrollTop = root.scrollHeight;
+  if (highlightRow) {
+    // 从 Trace 树点进来的定位：优先滚到该 span 的首个事件，而不是滚到底部
+    highlightRow.scrollIntoView({ block: "center" });
+  } else if ($("auto-scroll").checked) {
+    root.scrollTop = root.scrollHeight;
+  }
 }
 
 function renderContext() {
@@ -1266,6 +1288,9 @@ function switchTab(name) {
   if (name === "trace-tree") {
     loadTraceTree().catch((error) => showError(error.message));
   }
+  if (name === "timeline" && state.highlightSpan) {
+    renderTimeline();
+  }
 }
 
 function bindUI() {
@@ -1291,6 +1316,7 @@ function bindUI() {
       document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
       button.classList.add("active");
       state.filter = button.dataset.kind;
+      state.highlightSpan = "";
       renderTimeline();
     });
   });
@@ -1313,6 +1339,7 @@ function bindUI() {
   });
   $("trace-filter").addEventListener("change", (event) => {
     state.traceFilter = event.target.value;
+    state.highlightSpan = "";
     renderTimeline();
   });
   $("event-filter").addEventListener("change", (event) => {

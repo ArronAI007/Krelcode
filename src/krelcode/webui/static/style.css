@@ -86,6 +86,7 @@ button { cursor: pointer; }
 .event-row { display: grid; grid-template-columns: 76px 88px minmax(0, 1fr) 110px; gap: 12px; align-items: start; padding: 10px 14px; border-bottom: 1px solid rgba(37,45,61,.7); }
 .event-row:last-child { border-bottom: 0; }
 .event-row:hover { background: rgba(255,255,255,.018); }
+.event-row.highlight { background: rgba(122,167,255,.12); box-shadow: inset 2px 0 0 var(--accent-2); }
 .event-time { color: #66738a; font-variant-numeric: tabular-nums; font-size: 11px; padding-top: 2px; }
 .kind-pill { width: fit-content; max-width: 100%; border-radius: 6px; padding: 2px 6px; font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-2); background: rgba(122,167,255,.09); }
 .kind-pill.tool { color: var(--accent); background: rgba(103,232,184,.08); }

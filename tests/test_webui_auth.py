@@ -529,3 +529,27 @@ def test_export_filename_is_sanitized(tmp_path) -> None:
     name = _export_name("../../etc/passwd", "trace/../x", "trace")
     assert "/" not in name and ".." not in name
     assert name.endswith(".json")
+
+
+def test_trace_tree_links_to_timeline_highlight() -> None:
+    """Trace 树点 span 后：时间线按 trace 过滤 + 高亮该 span 并滚动定位。
+
+    前端行为无法在 pytest 里跑浏览器，这里对产物做冒烟断言（字符串级），
+    防止联动代码被后续重构悄悄删掉。
+    """
+    import pathlib
+
+    root = pathlib.Path(__file__).parent.parent / "src" / "krelcode" / "webui"
+    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    css = (root / "static" / "style.css").read_text(encoding="utf-8")
+
+    assert "highlightSpan" in app_js, "缺少 span 高亮状态"
+    assert "event.span_id === state.highlightSpan" in app_js
+    assert 'row.classList.add("highlight")' in app_js
+    assert "scrollIntoView({ block: \"center\" })" in app_js, "需要滚动定位到 span"
+    # 点击 span 时同时设置 trace 过滤并切到时间线
+    assert "state.highlightSpan = span ? span.span_id : \"\"" in app_js
+    assert 'switchTab("timeline")' in app_js
+    # 切换筛选/run 时高亮必须被清掉，避免指向不存在的 span
+    assert app_js.count("state.highlightSpan = \"\"") >= 3
+    assert ".event-row.highlight" in css
