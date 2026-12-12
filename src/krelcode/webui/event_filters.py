@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 __all__ = ["filter_events", "group_traces", "trace_tree"]
 
@@ -103,6 +103,51 @@ def group_traces(
     return sorted(groups.values(), key=lambda item: item["last_at"], reverse=True)
 
 
+def _nest_spans(
+    spans: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """按 ``parent_span_id`` 把 span 组成真正的父子树。
+
+    父 span 不在同一 step（跨 step/turn，或事件缺父）时作为该 step 的根；
+    父链成环（异常数据）时同样降级为根，且永不进入死循环。
+    """
+    nodes: dict[str, dict[str, Any]] = {}
+    for span in spans:
+        nodes[str(span["span_id"])] = {**span, "children": []}
+    roots: list[dict[str, Any]] = []
+    for node in nodes.values():
+        parent = nodes.get(str(node.get("parent_span_id", "")))
+        if parent is None or parent is node or _would_cycle(nodes, node):
+            roots.append(node)
+        else:
+            parent["children"].append(node)
+
+    def _sort(items: list[dict[str, Any]]) -> None:
+        items.sort(key=lambda item: (float(item["first_at"]), item["span_id"]))
+        for item in items:
+            _sort(item["children"])
+
+    _sort(roots)
+    return roots
+
+
+def _would_cycle(
+    nodes: Mapping[str, dict[str, Any]],
+    start: Mapping[str, Any],
+    *,
+    limit: int = 64,
+) -> bool:
+    """从 start 沿父链上溯，若回到 start 则说明数据成环。"""
+    seen = 0
+    current = nodes.get(str(start.get("parent_span_id", "")))
+    while current is not None and seen <= limit:
+        if current is start:
+            return True
+        current = nodes.get(str(current.get("parent_span_id", "")))
+        seen += 1
+    return seen > limit
+
+
 def trace_tree(
     events: Sequence[Mapping[str, object]],
 ) -> list[dict[str, Any]]:
@@ -159,14 +204,10 @@ def trace_tree(
         for turn in trace.pop("turns").values():
             steps = []
             for step in turn["steps"].values():
-                spans = sorted(
-                    step["spans"].values(),
-                    key=lambda item: (float(item["first_at"]), item["span_id"]),
-                )
                 steps.append({
                     "step": step["step"],
                     "events": step["events"],
-                    "spans": spans,
+                    "spans": _nest_spans(step["spans"].values()),
                 })
             steps.sort(key=lambda item: item["step"])
             turns.append({

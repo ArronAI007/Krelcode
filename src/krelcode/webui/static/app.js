@@ -875,6 +875,42 @@ function treeChildren(rows) {
   return box;
 }
 
+//: 可折叠节点：点击 caret/标题切换子树，默认展开
+function collapsibleNode(label, meta, children, { error = false } = {}) {
+  const row = treeRow(label, meta, { caret: "▾", error, onClick: toggle });
+  const box = treeChildren(children);
+  function toggle() {
+    const hidden = box.classList.toggle("collapsed");
+    const caret = row.querySelector(".tree-caret");
+    if (caret) caret.textContent = hidden ? "▸" : "▾";
+  }
+  row.classList.add("clickable");
+  return [row, box];
+}
+
+//: span 递归渲染：children 由 parent_span_id 组成（后端已嵌套）
+function spanNodes(spans, onJump) {
+  const out = [];
+  for (const span of spans || []) {
+    const names = Object.entries(span.names || {})
+      .map(([name, count]) => (count > 1 ? `${name}×${count}` : name))
+      .join(" · ");
+    const meta = [names, formatSpanMs(span)].filter(Boolean).join(" · ");
+    const label = `${span.kind || "span"} · ${span.name || span.span_id}`;
+    const children = spanNodes(span.children, onJump);
+    if (!children.length) {
+      out.push(treeRow(label, meta, {
+        caret: "·", error: span.kind === "error", onClick: onJump,
+      }));
+      continue;
+    }
+    out.push(...collapsibleNode(label, meta, children, {
+      error: span.kind === "error",
+    }));
+  }
+  return out;
+}
+
 function formatSpanMs(span) {
   const ms = Math.max(0, (Number(span.last_at || 0) - Number(span.first_at || 0)) * 1000);
   return ms >= 1 ? `${ms.toFixed(0)}ms` : "";
@@ -912,46 +948,27 @@ function renderTraceTree(payload) {
   for (const trace of visible) {
     const traceMeta = `${trace.events} 事件 · ${trace.turns.length} turn`
       + (trace.errors ? ` · ${trace.errors} 错误` : "");
-    const turnNodes = [];
+    const turnRows = [];
     for (const turn of trace.turns) {
-      const stepNodes = [];
+      const stepRows = [];
       for (const step of turn.steps) {
-        const spanNodes = [];
-        for (const span of step.spans) {
-          const names = Object.entries(span.names || {})
-            .map(([name, count]) => (count > 1 ? `${name}×${count}` : name))
-            .join(" · ");
-          spanNodes.push(treeRow(
-            `${span.kind || "span"} · ${span.name || span.span_id}`,
-            `${names}${formatSpanMs(span) ? ` · ${formatSpanMs(span)}` : ""}`,
-            {
-              caret: "└",
-              error: span.kind === "error",
-              onClick: () => {
-                state.traceFilter = span.span_id ? (trace.trace_id || "") : "";
-                $("trace-filter").value = state.traceFilter;
-                document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
-                document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
-                document.querySelector('.tab[data-tab="timeline"]').classList.add("active");
-                $("panel-timeline").classList.add("active");
-                renderTimeline();
-              },
-            },
-          ));
-        }
-        stepNodes.push(treeRow(
-          `step ${step.step}`, `${step.events} 事件`, { caret: "▾" }));
-        stepNodes.push(treeChildren(spanNodes));
+        stepRows.push(...collapsibleNode(
+          `step ${step.step}`, `${step.events} 事件`,
+          spanNodes(step.spans, () => {
+            state.traceFilter = trace.trace_id || "";
+            $("trace-filter").value = state.traceFilter;
+            switchTab("timeline");
+            renderTimeline();
+          }),
+        ));
       }
-      turnNodes.push(treeRow(
-        `turn ${turn.turn_id || "(none)"}`, `${turn.events} 事件`, { caret: "▾" }));
-      turnNodes.push(treeChildren(stepNodes));
+      turnRows.push(...collapsibleNode(
+        `turn ${turn.turn_id || "(none)"}`, `${turn.events} 事件`, stepRows));
     }
-    const traceRow = treeRow(
-      `trace ${shortId(trace.trace_id || "(no-trace)", 12)}`, traceMeta,
-      { caret: "▾", error: Boolean(trace.errors) });
-    root.append(traceRow);
-    root.append(treeChildren(turnNodes));
+    root.append(...collapsibleNode(
+      `trace ${shortId(trace.trace_id || "(no-trace)", 12)}`, traceMeta, turnRows,
+      { error: Boolean(trace.errors) },
+    ));
   }
 }
 
@@ -1234,6 +1251,23 @@ function renderWarnings(warnings) {
   }
 }
 
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
+  document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
+  const button = document.querySelector(`.tab[data-tab="${name}"]`);
+  const panel = $(`panel-${name}`);
+  if (button) button.classList.add("active");
+  if (panel) panel.classList.add("active");
+  if (name === "tools") {
+    loadTenantList().catch((error) => showError(error.message));
+    loadToolPolicy().catch((error) => showError(error.message));
+    loadToolCatalog();
+  }
+  if (name === "trace-tree") {
+    loadTraceTree().catch((error) => showError(error.message));
+  }
+}
+
 function bindUI() {
   $("refresh-runs").addEventListener("click", loadRuns);
   $("save-profile").addEventListener("click", saveProfile);
@@ -1250,20 +1284,7 @@ function bindUI() {
     loadToolCatalog();
   });
   document.querySelectorAll(".tab").forEach((button) => {
-    button.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
-      document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
-      button.classList.add("active");
-      $(`panel-${button.dataset.tab}`).classList.add("active");
-      if (button.dataset.tab === "trace-tree") {
-        loadTraceTree().catch((error) => showError(error.message));
-      }
-      if (button.dataset.tab === "tools") {
-        loadTenantList().catch((error) => showError(error.message));
-        loadToolPolicy().catch((error) => showError(error.message));
-        loadToolCatalog();
-      }
-    });
+    button.addEventListener("click", () => switchTab(button.dataset.tab));
   });
   document.querySelectorAll(".filter").forEach((button) => {
     button.addEventListener("click", () => {

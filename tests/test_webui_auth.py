@@ -396,3 +396,72 @@ def test_trace_tree_can_filter_one_trace(tmp_path) -> None:
     finally:
         server.shutdown()
     assert [item["trace_id"] for item in payload["traces"]] == ["trace-b"]
+
+
+def test_trace_tree_nests_spans_by_parent(tmp_path) -> None:
+    """span 按 parent_span_id 真正嵌套，而不是按 step 平铺。"""
+    import json
+    import time as time_module
+    from http.cookiejar import CookieJar
+
+    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    run_id = "1700000007-hhhhhhhhhhhh"
+    _run_dir(tmp_path, run_id, started=started, events=[
+        {"run_id": run_id, "sequence": 1, "timestamp": started + 1,
+         "kind": "run", "name": "run_started", "trace_id": "trace-a",
+         "turn_id": "t1", "step": 1, "span_id": "root", "payload": {}},
+        {"run_id": run_id, "sequence": 2, "timestamp": started + 2,
+         "kind": "model", "name": "llm_response_received", "trace_id": "trace-a",
+         "turn_id": "t1", "step": 1, "span_id": "child",
+         "parent_span_id": "root", "payload": {}},
+        {"run_id": run_id, "sequence": 3, "timestamp": started + 3,
+         "kind": "tool", "name": "tool_call_completed", "trace_id": "trace-a",
+         "turn_id": "t1", "step": 1, "span_id": "grandchild",
+         "parent_span_id": "child", "payload": {}},
+    ])
+    server = DashboardHTTPServer(
+        ("127.0.0.1", 0), DashboardStore(tmp_path), TOKEN)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(CookieJar()))
+    try:
+        with opener.open(f"{base}/?token={TOKEN}", timeout=5):
+            pass
+        with opener.open(
+            f"{base}/api/v1/runs/{run_id}/trace-tree?token={TOKEN}", timeout=5,
+        ) as resp:
+            payload = json.loads(resp.read())
+    finally:
+        server.shutdown()
+    spans = payload["traces"][0]["turns"][0]["steps"][0]["spans"]
+    assert [span["span_id"] for span in spans] == ["root"], "只应有一个根 span"
+    root = spans[0]
+    assert [child["span_id"] for child in root["children"]] == ["child"]
+    assert [item["span_id"] for item in root["children"][0]["children"]] == [
+        "grandchild"]
+
+
+def test_trace_tree_breaks_cycles_and_cross_step_parents(tmp_path) -> None:
+    """父链成环或父 span 不在同一 step 时，降级为根（不进入死循环）。"""
+    from krelcode.webui.event_filters import trace_tree
+
+    events = [
+        {"run_id": "r", "sequence": 1, "timestamp": 1.0, "kind": "model",
+         "name": "a", "trace_id": "t", "turn_id": "u", "step": 1,
+         "span_id": "x", "parent_span_id": "y"},
+        {"run_id": "r", "sequence": 2, "timestamp": 2.0, "kind": "model",
+         "name": "b", "trace_id": "t", "turn_id": "u", "step": 1,
+         "span_id": "y", "parent_span_id": "x"},
+        {"run_id": "r", "sequence": 3, "timestamp": 3.0, "kind": "model",
+         "name": "c", "trace_id": "t", "turn_id": "u", "step": 2,
+         "span_id": "z", "parent_span_id": "x"},
+    ]
+    spans_step_1 = trace_tree(events)[0]["turns"][0]["steps"][0]["spans"]
+    assert {span["span_id"] for span in spans_step_1} == {"x", "y"}
+    spans_step_2 = trace_tree(events)[0]["turns"][0]["steps"][1]["spans"]
+    assert [span["span_id"] for span in spans_step_2] == ["z"], (
+        "父 span 在别的 step：作为该 step 的根，而不是悬挂丢失")
