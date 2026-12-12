@@ -89,6 +89,7 @@ class WebUIService:
         audit_path: Optional[Path] = None,
         audit_reader: object | None = None,
         tool_control: object | None = None,
+        live_status: object | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.options = options
@@ -101,6 +102,7 @@ class WebUIService:
             audit_reader=audit_reader,  # type: ignore[arg-type]
         )
         self.tool_control = tool_control
+        self.live_status = live_status
         self._server: Optional[DashboardHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._url = ""
@@ -128,6 +130,8 @@ class WebUIService:
                 control_kwargs: dict[str, object] = {}
                 if self.tool_control is not None:
                     control_kwargs["control"] = self.tool_control
+                if self.live_status is not None:
+                    control_kwargs["live_status"] = self.live_status
                 server = DashboardHTTPServer(
                     (host, port), self.store, self.token,
                     **control_kwargs)

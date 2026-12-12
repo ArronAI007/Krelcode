@@ -448,8 +448,12 @@ function renderRunHeader(payload) {
   ].filter(Boolean).join(" · ");
   subtitle.title = manifest.workspace_root || "";
   const badge = $("run-badge");
-  const status = String(metrics.status || "running");
+  const live = payload.live || {};
+  const isLive = Boolean(metrics.live) && live.run_id === manifest.run_id;
+  const status = String(
+    (isLive ? live.status : "") || metrics.status || "running");
   const statusLabel = {
+    idle: "IDLE",
     starting: "STARTING",
     stale: "NO EVENTS",
     running: "RUNNING",
@@ -459,12 +463,18 @@ function renderRunHeader(payload) {
   }[status] || status.toUpperCase();
   badge.textContent = statusLabel;
   badge.className = `run-badge ${status}`;
-  badge.title = metrics.has_events === false
-    ? "该 Run 还没有任何事件：可能尚未发送消息，或进程已退出"
-    : "";
+  badge.title = isLive
+    ? `CLI 实时状态 · ${live.phase || live.status || ""}`
+    : metrics.has_events === false
+      ? "该 Run 还没有任何事件：可能尚未发送消息，或进程已退出"
+      : "";
   $("m-status").textContent = statusLabel.toLowerCase();
   $("m-tokens").textContent = formatNumber(metrics.total_tokens);
   $("m-tools").textContent = formatNumber(metrics.tool_calls);
+  if (isLive) {
+    $("m-status").title = `CLI 正在运行 · ${live.messages || 0} 条消息 · `
+      + `${live.events || 0} 事件 · 丢弃 ${live.dropped_events || 0}`;
+  }
   $("m-duration").textContent = metrics.has_events === false
     ? "—"
     : formatDuration(metrics.duration_ms);

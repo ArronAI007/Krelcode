@@ -668,14 +668,14 @@ async def build_core_services(
         loop,
         context,
         options=webui_options,
+        observability=observability,
         audit_path=(
             auditor.path
             if auditor is not None and auditor.enabled else None
         ),
         audit_reader=(
             AuditArchive(auditor.path)
-            if auditor is not None and auditor.enabled else None
-        ),
+            if auditor is not None and auditor.enabled else None),
     )
     skill_manager = cast(SkillManager, loop.skill_manager)
     definitions = loop.agent_definitions

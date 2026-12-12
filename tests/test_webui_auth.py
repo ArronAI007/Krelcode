@@ -167,3 +167,75 @@ def test_run_with_events_reports_running_and_counts(tmp_path) -> None:
     assert metrics["event_count"] == 2
     assert metrics["tool_calls"] == 1
     assert metrics["total_tokens"] == 150
+
+
+def _run_dir(tmp_path, run_id: str, *, started: float, events: list[dict] | None = None):
+    import json
+
+    run_dir = tmp_path / ".krelcode" / "observability" / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(json.dumps({
+        "run_id": run_id, "started_at": started,
+        "workspace_root": str(tmp_path), "code_version": "0.81.0",
+        "provider": "openai", "model": "deepseek-flash", "run_mode": "repl",
+        "permission_mode": "default", "config_hash": "h",
+        "tool_catalog_hash": "h",
+    }), encoding="utf-8")
+    if events:
+        (run_dir / "events.jsonl").write_text(
+            "\n".join(json.dumps(item) for item in events) + "\n",
+            encoding="utf-8")
+    return run_dir
+
+
+def test_api_merges_live_cli_state(tmp_path) -> None:
+    """Web 端状态必须同步 CLI：同一 run 用内存里的实时状态覆盖磁盘推断。"""
+    import json
+    import time as time_module
+    from http.cookiejar import CookieJar
+
+    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    run_dir = _run_dir(tmp_path, "1700000002-cccccccccccc", started=started)
+    live = {
+        "run_id": run_dir.name, "status": "idle", "phase": "prepare",
+        "turn_id": "t1", "session_id": "s1", "provider": "openai",
+        "model": "deepseek-flash", "total_tokens": 4096, "messages": 12,
+        "events": 34, "dropped_events": 0, "updated_at": started + 5,
+    }
+    store = DashboardStore(tmp_path)
+    server = DashboardHTTPServer(
+        ("127.0.0.1", 0), store, TOKEN, live_status=lambda: live)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        import urllib.request
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(CookieJar()))
+        with opener.open(f"{base}/?token={TOKEN}", timeout=5):
+            pass
+        with opener.open(f"{base}/api/v1/runs/{run_dir.name}", timeout=5) as resp:
+            payload = json.loads(resp.read())
+    finally:
+        server.shutdown()
+    metrics = payload["metrics"]
+    assert payload["live"]["status"] == "idle"
+    assert metrics["live"] is True
+    assert metrics["status"] == "idle", "不能用磁盘的 starting 覆盖 CLI 实时状态"
+    assert metrics["total_tokens"] == 4096
+    assert metrics["event_count"] == 34
+    assert metrics["live_messages"] == 12
+
+
+def test_api_without_live_provider_stays_disk_based(tmp_path) -> None:
+    import time as time_module
+
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    _run_dir(tmp_path, "1700000003-dddddddddddd", started=started)
+    metrics = DashboardStore(tmp_path).metrics("1700000003-dddddddddddd")
+    assert metrics["status"] == "starting"
+    assert metrics["has_events"] is False

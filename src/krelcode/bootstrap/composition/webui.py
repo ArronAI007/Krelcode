@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional
 from ...core.layout import WorkspaceLayout
 from ...tools.catalog_control import ToolCatalogControlPlane
 from ...webui.service import WebUIOptions, WebUIService
+from .webui_live import build_live_status
 
 
 def build_webui_service(
@@ -17,6 +18,7 @@ def build_webui_service(
     options: WebUIOptions,
     audit_path: Optional[Path] = None,
     audit_reader: object | None = None,
+    observability: object | None = None,
 ) -> Optional[WebUIService]:
     if not options.enabled:
         return None
@@ -39,6 +41,8 @@ def build_webui_service(
         audit_path=audit_path,
         audit_reader=audit_reader,
         tool_control=control,
+        # CLI 实时状态：让 Web 端显示"终端里正在发生什么"，而不是只看磁盘事件
+        live_status=build_live_status(loop, observability),
     )
 
 __all__ = ["build_webui_service"]

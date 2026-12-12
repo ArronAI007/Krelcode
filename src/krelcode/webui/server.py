@@ -46,10 +46,12 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         token: str,
         *,
         control: object | None = None,
+        live_status: object | None = None,
     ) -> None:
         self.store = store
         self.token = token
         self.control = control
+        self.live_status = live_status
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -74,6 +76,47 @@ class DashboardHandler(BaseHTTPRequestHandler):
     @property
     def dashboard(self) -> DashboardHTTPServer:
         return cast(DashboardHTTPServer, self.server)
+
+    def _live(self) -> dict[str, object]:
+        """CLI 进程的实时状态（无投影器时返回空 dict）。"""
+        provider = self.dashboard.live_status
+        if not callable(provider):
+            return {}
+        try:
+            snapshot = provider()
+        except Exception:
+            return {}
+        if not isinstance(snapshot, Mapping):
+            return {}
+        return {str(key): value for key, value in snapshot.items()}
+
+    def _merged_run(self, run_id: str) -> dict[str, object]:
+        """磁盘事实 + 实时状态：同一次 run 时以内存为准（CLI 才是真相）。"""
+        payload = self.dashboard.store.get_run(run_id)
+        live = self._live()
+        if live and str(live.get("run_id", "")) == run_id:
+            raw_metrics = payload.get("metrics")
+            metrics: dict[str, object] = (
+                {str(key): value for key, value in raw_metrics.items()}
+                if isinstance(raw_metrics, Mapping) else {})
+            metrics.update({
+                "status": live.get("status", metrics.get("status")),
+                "live": True,
+                "has_events": bool(metrics.get("has_events")) or bool(
+                    live.get("events")),
+                "event_count": max(
+                    _as_int(metrics.get("event_count")),
+                    _as_int(live.get("events"))),
+                "tool_calls": metrics.get("tool_calls", 0),
+                "total_tokens": max(
+                    _as_int(metrics.get("total_tokens")),
+                    _as_int(live.get("total_tokens"))),
+                "live_messages": live.get("messages", 0),
+                "live_phase": live.get("phase", ""),
+                "live_updated_at": live.get("updated_at", 0),
+            })
+            payload = {**payload, "metrics": metrics, "live": live}
+        return payload
 
     def _control_for(self, query: Mapping[str, list[str]]) -> object | None:
         del query
@@ -125,8 +168,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/v1/runs":
                 limit = _query_int(query, "limit", 200, 1, 1_000)
-                self._send_json({
-                    "runs": self.dashboard.store.list_runs(limit=limit)})
+                live = self._live()
+                runs = self.dashboard.store.list_runs(limit=limit)
+                if live:
+                    live_run_id = str(live.get("run_id", ""))
+                    for run in runs:
+                        if live_run_id and run.get("run_id") == live_run_id:
+                            run["live"] = True
+                            run["live_status"] = live.get("status", "")
+                self._send_json({"runs": runs, "live": live})
                 return
             if path == "/api/v1/releases/diff":
                 left = _query_string(query, "left")
@@ -139,7 +189,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             parts = [part for part in path.split("/") if part]
             if len(parts) == 4 and parts[:3] == ["api", "v1", "runs"]:
-                self._send_json(self.dashboard.store.get_run(parts[3]))
+                self._send_json(self._merged_run(parts[3]))
                 return
             if (
                 len(parts) == 5
@@ -572,6 +622,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
+
+
+def _as_int(value: object) -> int:
+    """把事件/内存里的数字安全转成 int（None/字符串/float 都容忍）。"""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, (str, bytes, bytearray)):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
 
 
 def _query_int(
