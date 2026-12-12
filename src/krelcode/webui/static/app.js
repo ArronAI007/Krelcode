@@ -19,6 +19,15 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+// 打开 /?token=… 时把它带在请求上：即使浏览器拒绝 cookie 也能用。
+const AUTH_TOKEN = new URLSearchParams(window.location.search).get("token") || "";
+
+function withToken(path) {
+  if (!AUTH_TOKEN) return path;
+  const joiner = path.includes("?") ? "&" : "?";
+  return `${path}${joiner}token=${encodeURIComponent(AUTH_TOKEN)}`;
+}
+
 function make(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -69,7 +78,7 @@ function showError(message) {
 }
 
 async function fetchJSON(path, options = {}) {
-  const response = await fetch(path, {
+  const response = await fetch(withToken(path), {
     credentials: "same-origin",
     cache: "no-store",
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
@@ -183,7 +192,7 @@ async function rotateRole() {
 
 async function exportControlAudit() {
   try {
-    const response = await fetch("/api/v1/control/audit/export", {
+    const response = await fetch(withToken("/api/v1/control/audit/export"), {
       credentials: "same-origin",
       cache: "no-store",
     });
@@ -636,7 +645,7 @@ function connectStream(runId) {
     ? Math.max(...state.events.map((event) => Number(event.sequence || 0)))
     : 0;
   const source = new EventSource(
-    `/api/v1/runs/${encodeURIComponent(runId)}/stream?after=${after}`,
+    withToken(`/api/v1/runs/${encodeURIComponent(runId)}/stream?after=${after}`),
   );
   state.eventSource = source;
   source.addEventListener("agent-event", (message) => {

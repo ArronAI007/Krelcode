@@ -100,15 +100,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query, keep_blank_values=True)
         if path == "/" and self._query_token_valid(query):
-            self.send_response(HTTPStatus.SEE_OTHER)
-            self.send_header("Location", "/")
-            self.send_header(
-                "Set-Cookie",
-                f"{COOKIE_NAME}={self.dashboard.token}; "
-                "Path=/; HttpOnly; SameSite=Strict",
-            )
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
+            # 用 URL 里的 token 换 cookie，并**直接返回页面**：
+            # 以前这里 303 到 "/"，而 "/" 又会因为 cookie 合法再 303，
+            # 浏览器拒绝 cookie 时还会落到 401 —— 两种都是"打不开页面"。
+            self._serve_static("index.html", set_cookie=True)
             return
         if not self._authorized(query):
             self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
@@ -513,7 +508,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return hmac.compare_digest(supplied, self.dashboard.token)
 
     def _query_token_valid(self, query: Mapping[str, Sequence[str]]) -> bool:
-        return self._authorized(query)
+        """只在 URL 里带了正确 token 时才为真（cookie/header 不算）。"""
+        values = query.get("token") or ()
+        supplied = str(values[0]) if values else ""
+        return bool(supplied) and hmac.compare_digest(
+            supplied, self.dashboard.token)
 
     def _same_origin(self) -> bool:
         origin = self.headers.get("Origin")
@@ -522,7 +521,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         return bool(host and origin in {f"http://{host}", f"https://{host}"})
 
-    def _serve_static(self, name: str) -> None:
+    def _serve_static(self, name: str, *, set_cookie: bool = False) -> None:
         if name not in {"index.html", "app.js", "style.css"}:
             self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
             return
@@ -541,6 +540,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
+        if set_cookie:
+            self.send_header(
+                "Set-Cookie",
+                f"{COOKIE_NAME}={self.dashboard.token}; "
+                "Path=/; HttpOnly; SameSite=Strict",
+            )
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
