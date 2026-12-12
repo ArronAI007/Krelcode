@@ -129,6 +129,8 @@ button { cursor: pointer; }
 .experiment-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; margin-bottom: 16px; }
 .experiment-header h3 { margin: 0 0 5px; font-size: 18px; }
 .experiment-header p { margin: 0; max-width: 740px; color: var(--muted); }
+.ghost { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 8px; padding: 4px 10px; font-size: 11px; }
+.ghost:hover { color: var(--text); border-color: #3c4a62; }
 .primary-button { background: var(--accent); color: #06100d; border: 0; border-radius: 9px; padding: 10px 14px; font-weight: 750; white-space: nowrap; }
 .primary-button:disabled { opacity: .45; cursor: wait; }
 .profile-meta { border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px; color: var(--muted); margin-bottom: 14px; overflow-wrap: anywhere; }

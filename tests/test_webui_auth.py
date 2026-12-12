@@ -465,3 +465,67 @@ def test_trace_tree_breaks_cycles_and_cross_step_parents(tmp_path) -> None:
     spans_step_2 = trace_tree(events)[0]["turns"][0]["steps"][1]["spans"]
     assert [span["span_id"] for span in spans_step_2] == ["z"], (
         "父 span 在别的 step：作为该 step 的根，而不是悬挂丢失")
+
+
+def _fetch(url: str, opener) -> tuple[int, dict, bytes]:
+    try:
+        with opener.open(url, timeout=5) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers), exc.read()
+
+
+def test_trace_export_is_a_downloadable_attachment(tmp_path) -> None:
+    """按 trace 导出：Content-Disposition 附件 + 结构化 JSON（可贴进 issue）。"""
+    import json
+    import time as time_module
+    from http.cookiejar import CookieJar
+
+    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    run_id = "1700000008-iiiiiiiiiiii"
+    _run_dir(tmp_path, run_id, started=started, events=[
+        {"run_id": run_id, "sequence": 1, "timestamp": started + 1,
+         "kind": "run", "name": "run_started", "trace_id": "trace-a",
+         "turn_id": "t1", "step": 1, "span_id": "root", "payload": {"k": "v"}},
+    ])
+    server = DashboardHTTPServer(
+        ("127.0.0.1", 0), DashboardStore(tmp_path), TOKEN)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(CookieJar()))
+    try:
+        _fetch(f"{base}/?token={TOKEN}", opener)
+        status, headers, body = _fetch(
+            f"{base}/api/v1/runs/{run_id}/trace-tree"
+            f"?token={TOKEN}&trace=trace-a&format=json", opener)
+        events_status, events_headers, events_body = _fetch(
+            f"{base}/api/v1/runs/{run_id}/events"
+            f"?token={TOKEN}&format=jsonl", opener)
+    finally:
+        server.shutdown()
+    assert status == 200
+    assert "attachment" in headers.get("Content-Disposition", "")
+    assert "krelcode-" in headers.get("Content-Disposition", "")
+    payload = json.loads(body)
+    assert payload["run_id"] == run_id
+    assert payload["trace"] == "trace-a"
+    assert payload["schema_version"] >= 1
+    assert payload["traces"][0]["trace_id"] == "trace-a"
+    assert payload["traces"][0]["turns"][0]["steps"][0]["spans"][0][
+        "span_id"] == "root"
+    assert events_status == 200
+    assert "attachment" in events_headers.get("Content-Disposition", "")
+    lines = [line for line in events_body.decode().splitlines() if line]
+    assert len(lines) == 1 and json.loads(lines[0])["name"] == "run_started"
+
+
+def test_export_filename_is_sanitized(tmp_path) -> None:
+    from krelcode.webui.server import _export_name
+
+    name = _export_name("../../etc/passwd", "trace/../x", "trace")
+    assert "/" not in name and ".." not in name
+    assert name.endswith(".json")

@@ -103,6 +103,7 @@
             </select>
           </div>
           <span class="card-title">run → trace → turn → step → span</span>
+          <button id="export-trace" class="ghost">导出 JSON</button>
         </div>
         <div id="trace-tree" class="timeline">
           <div class="empty">选择左侧 Run 查看链路。</div>
@@ -137,6 +138,7 @@
             </select>
             <input id="event-search" type="search" placeholder="搜索事件名/payload…">
           </div>
+          <button id="export-events" class="ghost">导出事件</button>
           <label class="toggle-label"><input id="auto-scroll" type="checkbox" checked> 自动滚动</label>
         </div>
         <div id="timeline" class="timeline">

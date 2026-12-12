@@ -1294,6 +1294,20 @@ function bindUI() {
       renderTimeline();
     });
   });
+  $("export-trace").addEventListener("click", () => {
+    const runId = state.currentRunId;
+    if (!runId) return;
+    const trace = $("tree-trace-filter").value;
+    const query = trace ? `&trace=${encodeURIComponent(trace)}` : "";
+    window.location.href = withToken(
+      `/api/v1/runs/${encodeURIComponent(runId)}/trace-tree?format=json${query}`);
+  });
+  $("export-events").addEventListener("click", () => {
+    const runId = state.currentRunId;
+    if (!runId) return;
+    window.location.href = withToken(
+      `/api/v1/runs/${encodeURIComponent(runId)}/events?format=jsonl`);
+  });
   $("tree-trace-filter").addEventListener("change", () => {
     loadTraceTree().catch((error) => showError(error.message));
   });

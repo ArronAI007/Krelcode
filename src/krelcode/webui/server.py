@@ -205,6 +205,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 events = self.dashboard.store.read_events(
                     parts[3], after=after, limit=limit)
                 events = _filter_events(events, query)
+                if _query_string(query, "format") == "jsonl":
+                    body = "".join(
+                        json.dumps(item, ensure_ascii=False, default=str) + "\n"
+                        for item in events).encode("utf-8")
+                    self._send_download(
+                        body, _export_name(parts[3], "", "events"),
+                        content_type="application/x-ndjson")
+                    return
                 self._send_json({"events": events})
                 return
             if (
@@ -216,7 +224,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 events = _filter_events(
                     self.dashboard.store.read_events(
                         parts[3], after=0, limit=50_000), query)
-                self._send_json({"traces": _trace_tree(events)})
+                traces = _trace_tree(events)
+                if _query_string(query, "format") == "json":
+                    trace_id = _query_string(query, "trace") or "all"
+                    body = json.dumps(
+                        {
+                            "schema_version": SCHEMA_VERSION,
+                            "run_id": parts[3],
+                            "trace": trace_id,
+                            "exported_at": time.time(),
+                            "traces": traces,
+                        },
+                        ensure_ascii=False, indent=2, default=str).encode("utf-8")
+                    self._send_download(
+                        body, _export_name(parts[3], trace_id, "trace"))
+                    return
+                self._send_json({"traces": traces})
                 return
             if (
                 len(parts) == 5
@@ -633,6 +656,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+    def _send_download(
+        self,
+        payload: bytes,
+        filename: str,
+        content_type: str = "application/json",
+    ) -> None:
+        """以附件形式下发（trace 导出给 issue/工单用）。"""
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header(
+            "Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def _send_json(
         self,
         value: Mapping[str, object],
@@ -649,6 +689,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
+
+
+def _export_name(run_id: str, qualifier: str, kind: str) -> str:
+    """导出文件名：只保留安全字符（run/trace id 会进 Content-Disposition）。"""
+    def safe(text: object) -> str:
+        return "".join(
+            char for char in str(text) if char.isalnum() or char in "-_")
+    parts = ["krelcode", safe(run_id)[:24], safe(qualifier)[:16], kind]
+    return "-".join(part for part in parts if part) + ".json"
 
 
 def _as_float(value: object) -> float:
