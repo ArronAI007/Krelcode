@@ -668,3 +668,31 @@ def test_failure_bundle_downloads_as_attachment(tmp_path) -> None:
     assert "failure-bundle" in headers.get("Content-Disposition", "")
     payload = json.loads(body)
     assert payload["counters"]["traces_failed"] == 1
+
+
+def test_webui_docs_track_the_shipped_api() -> None:
+    """文档与行为同步：面板接口/过滤/导出变了，文档必须跟上（AGENTS.md §5）。"""
+    import pathlib
+
+    root = pathlib.Path(__file__).parent.parent
+    doc = (root / "docs" / "webui-observability.md").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+
+    assert "docs/webui-observability.md" in readme, "README 必须能点进这份文档"
+    for endpoint in (
+        "/api/v1/status",
+        "/api/v1/runs/<id>/events",
+        "/api/v1/runs/<id>/trace-tree",
+        "/api/v1/runs/<id>/failure-bundle",
+        "/api/v1/runs/<id>/stream",
+    ):
+        assert endpoint in doc, f"文档缺少接口: {endpoint}"
+    # 过滤参数与导出格式
+    for token in ("kinds", "names", "trace", "turn", "format=jsonl"):
+        assert token in doc
+    # 状态语义（用户最容易误解的部分）
+    for token in ("starting", "stale", "NO EVENTS", "idle", "running"):
+        assert token in doc, f"文档缺少状态说明: {token}"
+    # 失败快照的判定与有界策略
+    for token in ("400 事件", "200KB", "truncated", "脱敏"):
+        assert token in doc
