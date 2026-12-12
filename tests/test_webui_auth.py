@@ -573,3 +573,98 @@ def test_timeline_row_links_back_to_trace_tree() -> None:
     assert 'root.querySelector(".tree-highlight")' in app_js
     # trace 徽章点击改为跳转 Trace 树
     assert 'switchTab("trace-tree")' in app_js
+
+
+def _bundle_events(run_id: str) -> list[dict]:
+    import time as time_module
+
+    started = time_module.time()
+    return [
+        {"run_id": run_id, "sequence": 1, "timestamp": started + 1,
+         "kind": "run", "name": "run_started", "trace_id": "ok-trace",
+         "turn_id": "t1", "step": 1, "span_id": "s1", "payload": {"a": "1"}},
+        {"run_id": run_id, "sequence": 2, "timestamp": started + 2,
+         "kind": "model", "name": "llm_response_received", "trace_id": "ok-trace",
+         "turn_id": "t1", "step": 1, "span_id": "s1", "payload": {"usage": {"input_tokens": 10}}},
+        {"run_id": run_id, "sequence": 3, "timestamp": started + 3,
+         "kind": "run", "name": "run_started", "trace_id": "bad-trace",
+         "turn_id": "t2", "step": 1, "span_id": "s2", "payload": {"goal": "排查"}},
+        {"run_id": run_id, "sequence": 4, "timestamp": started + 4,
+         "kind": "tool", "name": "tool_call_started", "trace_id": "bad-trace",
+         "turn_id": "t2", "step": 1, "span_id": "s2", "payload": {"tool": "run_command"}},
+        {"run_id": run_id, "sequence": 5, "timestamp": started + 5,
+         "kind": "error", "name": "error_occurred", "trace_id": "bad-trace",
+         "turn_id": "t2", "step": 1, "span_id": "s2",
+         "payload": {"error": "pytest 失败", "context": "verify"}},
+    ]
+
+
+def test_failure_bundle_keeps_only_failing_traces() -> None:
+    """最小复现包：只含 errors>0 的链路，带 payload，并说明截断情况。"""
+    from krelcode.webui.failure_bundle import build_failure_bundle
+
+    run_id = "1700000009-jjjjjjjjjjjj"
+    bundle = build_failure_bundle(
+        run_id=run_id, events=_bundle_events(run_id),
+        manifest={"model": "deepseek-flash"}, metrics={"errors": 1})
+    assert bundle["kind"] == "krelcode.failure_bundle"
+    assert bundle["run_id"] == run_id
+    assert [trace["trace_id"] for trace in bundle["traces"]] == ["bad-trace"]
+    names = [event["name"] for event in bundle["events"]]
+    assert names == ["run_started", "tool_call_started", "error_occurred"], (
+        "只带出链路事件，健康链路整条排除")
+    error_event = next(e for e in bundle["events"] if e["kind"] == "error")
+    assert error_event["payload"]["error"] == "pytest 失败", "必须带 payload 才能复现"
+    counters = bundle["counters"]
+    assert counters["events_total"] == 5
+    assert counters["events_included"] == 3
+    assert counters["traces_failed"] == 1
+    assert counters["truncated"] is False
+    assert "脱敏" in bundle["payload_policy"]
+
+
+def test_failure_bundle_truncates_and_flags_it() -> None:
+    from krelcode.webui.failure_bundle import build_failure_bundle
+
+    run_id = "1700000010-kkkkkkkkkkkk"
+    events = _bundle_events(run_id) + [
+        {"run_id": run_id, "sequence": 6 + index, "timestamp": 100 + index,
+         "kind": "tool", "name": "tool_call_completed", "trace_id": "bad-trace",
+         "turn_id": "t2", "step": 1, "span_id": "s3",
+         "payload": {"output": "x" * 500}}
+        for index in range(50)
+    ]
+    bundle = build_failure_bundle(
+        run_id=run_id, events=events, max_payload_chars=200)
+    assert bundle["counters"]["truncated"] is True
+    assert any(event["kind"] == "error" for event in bundle["events"]), (
+        "截断时也必须保留错误事件本身")
+
+
+def test_failure_bundle_downloads_as_attachment(tmp_path) -> None:
+    import json
+    import time as time_module
+    from http.cookiejar import CookieJar
+
+    from krelcode.webui.server import DashboardHTTPServer
+    from krelcode.webui.store import DashboardStore
+
+    started = time_module.time()
+    run_id = "1700000011-llllllllllll"
+    _run_dir(tmp_path, run_id, started=started, events=_bundle_events(run_id))
+    server = DashboardHTTPServer(
+        ("127.0.0.1", 0), DashboardStore(tmp_path), TOKEN)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(CookieJar()))
+    try:
+        _fetch(f"{base}/?token={TOKEN}", opener)
+        status, headers, body = _fetch(
+            f"{base}/api/v1/runs/{run_id}/failure-bundle?token={TOKEN}", opener)
+    finally:
+        server.shutdown()
+    assert status == 200
+    assert "failure-bundle" in headers.get("Content-Disposition", "")
+    payload = json.loads(body)
+    assert payload["counters"]["traces_failed"] == 1

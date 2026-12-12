@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, cast
 
 from .event_filters import filter_events as _filter_events
+from .failure_bundle import build_failure_bundle
 from .event_filters import group_traces as _group_traces
 from .event_filters import trace_tree as _trace_tree
 from urllib.parse import parse_qs, urlsplit
@@ -240,6 +241,30 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         body, _export_name(parts[3], trace_id, "trace"))
                     return
                 self._send_json({"traces": traces})
+                return
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "v1", "runs"]
+                and parts[4] == "failure-bundle"
+            ):
+                # 最小复现包：只含出错链路的事件 payload + 链路树
+                all_events = self.dashboard.store.read_events(
+                    parts[3], after=0, limit=50_000)
+                run_payload = self.dashboard.store.get_run(parts[3])
+                manifest = run_payload.get("manifest")
+                bundle = build_failure_bundle(
+                    run_id=parts[3],
+                    events=all_events,
+                    manifest=(
+                        {str(key): value for key, value in manifest.items()}
+                        if isinstance(manifest, Mapping) else None),
+                    metrics=self.dashboard.store.metrics(parts[3]),
+                )
+                body = json.dumps(
+                    bundle, ensure_ascii=False, indent=2, default=str
+                ).encode("utf-8")
+                self._send_download(
+                    body, _export_name(parts[3], "", "failure-bundle"))
                 return
             if (
                 len(parts) == 5

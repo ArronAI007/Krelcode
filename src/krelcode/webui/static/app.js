@@ -1367,6 +1367,12 @@ function bindUI() {
     window.location.href = withToken(
       `/api/v1/runs/${encodeURIComponent(runId)}/trace-tree?format=json${query}`);
   });
+  $("export-failure").addEventListener("click", () => {
+    const runId = state.currentRunId;
+    if (!runId) return;
+    window.location.href = withToken(
+      `/api/v1/runs/${encodeURIComponent(runId)}/failure-bundle`);
+  });
   $("export-events").addEventListener("click", () => {
     const runId = state.currentRunId;
     if (!runId) return;
