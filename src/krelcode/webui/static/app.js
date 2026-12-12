@@ -448,12 +448,26 @@ function renderRunHeader(payload) {
   ].filter(Boolean).join(" · ");
   subtitle.title = manifest.workspace_root || "";
   const badge = $("run-badge");
-  badge.textContent = String(metrics.status || "running").toUpperCase();
-  badge.className = `run-badge ${metrics.status || "running"}`;
-  $("m-status").textContent = metrics.status || "—";
+  const status = String(metrics.status || "running");
+  const statusLabel = {
+    starting: "STARTING",
+    stale: "NO EVENTS",
+    running: "RUNNING",
+    completed: "COMPLETED",
+    cancelled: "CANCELLED",
+    failed: "FAILED",
+  }[status] || status.toUpperCase();
+  badge.textContent = statusLabel;
+  badge.className = `run-badge ${status}`;
+  badge.title = metrics.has_events === false
+    ? "该 Run 还没有任何事件：可能尚未发送消息，或进程已退出"
+    : "";
+  $("m-status").textContent = statusLabel.toLowerCase();
   $("m-tokens").textContent = formatNumber(metrics.total_tokens);
   $("m-tools").textContent = formatNumber(metrics.tool_calls);
-  $("m-duration").textContent = formatDuration(metrics.duration_ms);
+  $("m-duration").textContent = metrics.has_events === false
+    ? "—"
+    : formatDuration(metrics.duration_ms);
   $("m-events").textContent = formatNumber(metrics.event_count);
   $("m-health").textContent = `${formatNumber(metrics.sequence_gaps)} / ${formatNumber(metrics.errors)}`;
   renderChannel(payload.channel || {});

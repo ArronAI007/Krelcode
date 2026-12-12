@@ -87,3 +87,83 @@ def test_static_asset_accepts_query_token(server) -> None:
     status, headers, body = _get(f"{server}/app.js?token={TOKEN}")
     assert status == 200 and "javascript" in headers.get("Content-Type", "")
     assert b"AUTH_TOKEN" in body, "页面脚本应把 URL token 带给后续请求"
+
+
+def test_runs_without_events_are_not_reported_as_running(tmp_path) -> None:
+    """没有事件的 run 不能永远显示 RUNNING（那正是"指标不对"的来源）。
+
+    刚启动 → starting；超过宽限期（进程早已退出）→ stale；duration 置 0 由前端显示 —。
+    """
+    import json
+    import time as time_module
+
+    from krelcode.webui.store import IDLE_GRACE_SECONDS, DashboardStore
+
+    runs_root = tmp_path / ".krelcode" / "observability" / "runs"
+    run_dir = runs_root / "1700000000-aaaaaaaaaaaa"
+    run_dir.mkdir(parents=True)
+    base = {
+        "run_id": run_dir.name,
+        "workspace_root": str(tmp_path),
+        "code_version": "0.81.0",
+        "provider": "openai",
+        "model": "deepseek-flash",
+        "run_mode": "repl",
+        "permission_mode": "default",
+        "config_hash": "h",
+        "tool_catalog_hash": "h",
+    }
+    (run_dir / "manifest.json").write_text(
+        json.dumps({**base, "started_at": time_module.time()}),
+        encoding="utf-8")
+    store = DashboardStore(tmp_path)
+    fresh = store.metrics(run_dir.name)
+    assert fresh["status"] == "starting"
+    assert fresh["has_events"] is False
+    assert fresh["event_count"] == 0
+
+    (run_dir / "manifest.json").write_text(
+        json.dumps({
+            **base,
+            "started_at": time_module.time() - IDLE_GRACE_SECONDS - 60,
+        }),
+        encoding="utf-8")
+    stale = store.metrics(run_dir.name)
+    assert stale["status"] == "stale"
+    assert stale["has_events"] is False
+
+
+def test_run_with_events_reports_running_and_counts(tmp_path) -> None:
+    import json
+    import time as time_module
+
+    from krelcode.webui.store import DashboardStore
+
+    run_dir = tmp_path / ".krelcode" / "observability" / "runs" / "1700000001-bbbbbbbbbbbb"
+    run_dir.mkdir(parents=True)
+    started = time_module.time()
+    (run_dir / "manifest.json").write_text(json.dumps({
+        "run_id": run_dir.name, "started_at": started,
+        "workspace_root": str(tmp_path), "code_version": "0.81.0",
+        "provider": "openai", "model": "deepseek-flash", "run_mode": "repl",
+        "permission_mode": "default", "config_hash": "h",
+        "tool_catalog_hash": "h",
+    }), encoding="utf-8")
+    events = [{
+        "run_id": run_dir.name, "sequence": 1, "timestamp": started + 1,
+        "name": "llm_response_received", "kind": "model",
+        "payload": {"usage": {"input_tokens": 120, "output_tokens": 30}},
+    }, {
+        "run_id": run_dir.name, "sequence": 2, "timestamp": started + 2,
+        "name": "tool_call_completed", "kind": "tool",
+        "payload": {"is_error": False},
+    }]
+    (run_dir / "events.jsonl").write_text(
+        "\n".join(json.dumps(item) for item in events) + "\n",
+        encoding="utf-8")
+    metrics = DashboardStore(tmp_path).metrics(run_dir.name)
+    assert metrics["status"] == "running"
+    assert metrics["has_events"] is True
+    assert metrics["event_count"] == 2
+    assert metrics["tool_calls"] == 1
+    assert metrics["total_tokens"] == 150

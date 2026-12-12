@@ -70,6 +70,10 @@ def safe_run_id(value: str) -> str:
     return text
 
 
+#: 没有事件时，"还在启动"与"进程已经没了"的分界（秒）。
+IDLE_GRACE_SECONDS = 300.0
+
+
 class DashboardStore:
     def __init__(
         self,
@@ -352,6 +356,12 @@ class DashboardStore:
             elif event.name == "error_occurred":
                 status = "failed"
                 errors += 1
+        if not events:
+            # 没有事件 ≠ 正在运行：可能是刚启动还没发消息，也可能是进程已经退出
+            # （manifest 只有 start 时写入）。用宽限期把两者区分开，避免面板
+            # 永远显示 RUNNING + 全 0 的"看起来坏了"状态。
+            idle = max(0.0, time.time() - manifest.started_at)
+            status = "starting" if idle <= IDLE_GRACE_SECONDS else "stale"
         sequence = events[-1].sequence if events else 0
         gaps = 0
         expected = 1
@@ -366,6 +376,7 @@ class DashboardStore:
             "last_event_at": last_timestamp,
             "duration_ms": max(0.0, (last_timestamp - manifest.started_at) * 1000),
             "event_count": len(events),
+            "has_events": bool(events),
             "last_sequence": sequence,
             "sequence_gaps": gaps,
             "input_tokens": input_tokens,
