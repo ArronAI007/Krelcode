@@ -182,6 +182,17 @@ http://127.0.0.1:8765/?token=…#run=1797070413-e58…&trace=1797070413-e58…&s
 }
 ```
 
+字段级白名单（默认安全）：payload 会先按字段裁剪再带出 ——
+
+| 类别 | 字段 | 行为 |
+|---|---|---|
+| 元信息（默认带） | `error` `error_class` `message` `exit_code` `command` `cwd` `tool` `path` `status` `provider` `model` `usage` `duration_ms` `trace_id`/`span_id`/`turn_id` `meta` `context` … | 带出，字符串截到 2000 字符、嵌套深度 ≤3、列表 ≤20 项 |
+| 正文（默认丢弃） | `output` `stdout` `stderr` `content` `text` `body` `raw` `diff` `patch` `messages` `prompt` … | 默认不带；需要时加进 `[webui].failure_bundle_keys` |
+| 凭据（永远拒绝） | `api_key` `authorization` `token` `secret` `password` `cookie` `private_key` `env` `headers` … | 任何层级都不带出，**写了 extra_keys 也拒绝** |
+
+包里会给出 `payload_whitelist`（`allowed` / `opt_in_content` / `always_denied` /
+`dropped_fields` 计数），以及 `counters.payload_fields_dropped`，便于判断"为什么这个字段没出现"。
+
 判定与有界：
 
 - 失败 = `kind=error`，或事件名属于 `error_occurred` / `error_classified` /
@@ -203,6 +214,7 @@ http://127.0.0.1:8765/?token=…#run=1797070413-e58…&trace=1797070413-e58…&s
 | 别人发我的 `#run=…` 打不开 | hash 里的 run 必须在本机存在（同一个 workspace）；去掉 `#…` 用你自己的 token 地址再拼 |
 | 徽章一直 `RUNNING`（历史 run） | 进程被杀导致没有 `run_finished`；超过 5 分钟无事件会显示 `NO EVENTS` |
 | TOKEN 一直 0 | provider 响应没带 `usage`（DeepSeek 需 `stream_options.include_usage = true`） |
+| 失败包里看不到工具输出 | 默认丢弃正文类字段；把 `output`/`stdout` 加进 `[webui].failure_bundle_keys` 再导出 |
 | 想看"终端正在干什么" | 徽章 `IDLE`/`RUNNING` 来自 CLI 内存投影；tooltip 有 phase 与事件/丢弃数 |
 | 时间线没有事件但 CLI 在跑 | 刷新页面；或 `curl` 带 token 取 `/events?limit=10` 确认 journal 是否在写 |
 

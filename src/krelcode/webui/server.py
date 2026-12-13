@@ -52,11 +52,13 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         *,
         control: object | None = None,
         live_status: object | None = None,
+        failure_bundle_keys: Sequence[str] = (),
     ) -> None:
         self.store = store
         self.token = token
         self.control = control
         self.live_status = live_status
+        self.failure_bundle_keys = tuple(failure_bundle_keys)
         super().__init__(server_address, DashboardHandler)
 
     def handle_error(
@@ -259,6 +261,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         {str(key): value for key, value in manifest.items()}
                         if isinstance(manifest, Mapping) else None),
                     metrics=self.dashboard.store.metrics(parts[3]),
+                    extra_keys=self.dashboard.failure_bundle_keys,
                 )
                 body = json.dumps(
                     bundle, ensure_ascii=False, indent=2, default=str

@@ -10,11 +10,27 @@ import threading
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping, Optional
+from typing import Callable, Mapping, Optional, TypedDict
 
 from .server import DashboardHTTPServer
 from .store import DashboardStore
 from ..observability.metrics import SLOThresholds, thresholds_from_mapping
+
+
+def _str_tuple(value: object) -> tuple[str, ...]:
+    """把 ``[webui].failure_bundle_keys`` 收敛成去重的字符串元组。"""
+    if isinstance(value, str):
+        items: list[object] = [value]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        return ()
+    seen: list[str] = []
+    for item in items:
+        text = str(item).strip()
+        if text and text not in seen:
+            seen.append(text)
+    return tuple(seen)
 
 
 @dataclass(frozen=True)
@@ -31,6 +47,7 @@ class WebUIOptions:
     port: int = 8765
     open_browser: bool = False
     port_scan: int = 10
+    failure_bundle_keys: tuple[str, ...] = ()
     slo_thresholds: SLOThresholds = field(default_factory=SLOThresholds)
 
     @classmethod
@@ -65,9 +82,18 @@ class WebUIOptions:
             port=_bounded_int(raw.get("port"), 8765, 0, 65_535),
             open_browser=bool(raw.get("open_browser", False)),
             port_scan=_bounded_int(raw.get("port_scan"), 10, 1, 100),
+            failure_bundle_keys=_str_tuple(raw.get("failure_bundle_keys")),
             slo_thresholds=thresholds_from_mapping(
                 slo if isinstance(slo, Mapping) else {}),
         )
+
+
+class _ServerKwargs(TypedDict, total=False):
+    """``DashboardHTTPServer`` 的可选注入项（None/空值不传）。"""
+
+    control: object
+    live_status: object
+    failure_bundle_keys: tuple[str, ...]
 
 
 class WebUIService:
@@ -124,17 +150,19 @@ class WebUIService:
             self.note(f"[webui] {exc}")
             return False
         ports = self._candidate_ports()
+        # 可选项只在有值时传：既有测试替身只接受 (address, store, token)。
+        kwargs: _ServerKwargs = {}
+        if self.tool_control is not None:
+            kwargs["control"] = self.tool_control
+        if self.live_status is not None:
+            kwargs["live_status"] = self.live_status
+        if self.options.failure_bundle_keys:
+            kwargs["failure_bundle_keys"] = self.options.failure_bundle_keys
         last_error = ""
         for port in ports:
             try:
-                control_kwargs: dict[str, object] = {}
-                if self.tool_control is not None:
-                    control_kwargs["control"] = self.tool_control
-                if self.live_status is not None:
-                    control_kwargs["live_status"] = self.live_status
                 server = DashboardHTTPServer(
-                    (host, port), self.store, self.token,
-                    **control_kwargs)
+                    (host, port), self.store, self.token, **kwargs)
             except OSError as exc:
                 last_error = str(exc)
                 continue

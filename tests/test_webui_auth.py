@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import argparse
 import threading
 import urllib.error
 import urllib.request
@@ -637,7 +638,8 @@ def test_failure_bundle_truncates_and_flags_it() -> None:
         for index in range(50)
     ]
     bundle = build_failure_bundle(
-        run_id=run_id, events=events, max_payload_chars=200)
+        run_id=run_id, events=events, max_payload_chars=200,
+        extra_keys=("output",))
     assert bundle["counters"]["truncated"] is True
     assert any(event["kind"] == "error" for event in bundle["events"]), (
         "截断时也必须保留错误事件本身")
@@ -698,6 +700,10 @@ def test_webui_docs_track_the_shipped_api() -> None:
     # 失败快照的判定与有界策略
     for token in ("400 事件", "200KB", "truncated", "脱敏"):
         assert token in doc
+    # 失败快照的字段级白名单
+    for token in ("[webui].failure_bundle_keys", "always_denied", "opt_in_content",
+                  "payload_fields_dropped", "2000 字符"):
+        assert token in doc, f"文档缺少 payload 白名单说明: {token}"
     # 位置可分享（URL hash）
     for token in ("#run=", "&trace=", "&span=", "replaceState", "hashchange"):
         assert token in doc, f"文档缺少 hash 定位说明: {token}"
@@ -729,3 +735,67 @@ def test_webui_hash_keeps_location_shareable() -> None:
     assert "selectRun(wanted.run, wanted)" in app
     assert "state.traceFilter = target.trace" in app
     assert "state.highlightSpan = target.span" in app
+
+
+def test_failure_bundle_payload_whitelist() -> None:
+    """字段级白名单：诊断元信息带出，凭据与整段正文一律不带。"""
+    from krelcode.webui.failure_bundle import build_failure_bundle
+
+    run_id = "1700000012-mmmmmmmmmmmm"
+    events = [{
+        "run_id": run_id, "sequence": 1, "timestamp": 1.0,
+        "kind": "error", "name": "error_occurred", "trace_id": "t", "step": 1,
+        "span_id": "s", "payload": {
+            "error": "command failed",
+            "exit_code": 2,
+            "command": "pytest -q",
+            "cwd": "/repo",
+            "api_key": "sk-live-should-never-leak",
+            "Authorization": "Bearer abc123",
+            "cookies": {"sid": "x"},
+            "stdout": "用户正文" * 600,
+            "content": "整段 prompt",
+            "meta": {
+                "provider": "deepseek",
+                "headers": {"Authorization": "Bearer nested"},
+                "note": "随便一个未登记字段",
+            },
+            "unknown_field": "也不带",
+        },
+    }]
+    bundle = build_failure_bundle(run_id=run_id, events=events)
+    payload = bundle["events"][0]["payload"]
+    assert payload["error"] == "command failed"
+    assert payload["exit_code"] == 2 and payload["command"] == "pytest -q"
+    for leaked in ("api_key", "Authorization", "cookies", "stdout", "content",
+                   "unknown_field"):
+        assert leaked not in payload, f"白名单必须挡住 {leaked}"
+    assert payload["meta"] == {"provider": "deepseek"}, "嵌套层同样过滤"
+    assert bundle["payload_whitelist"]["dropped_fields"]["stdout"] == 1
+    assert "api_key" in bundle["payload_whitelist"]["always_denied"]
+    assert "stdout" in bundle["payload_whitelist"]["opt_in_content"]
+    assert bundle["counters"]["payload_fields_dropped"] >= 6
+    # 即使显式放行，凭据类字段也拒绝
+    forced = build_failure_bundle(
+        run_id=run_id, events=events, extra_keys=("api_key", "stdout"))
+    payload = forced["events"][0]["payload"]
+    assert "api_key" not in payload, "always_denied 不可被 extra_keys 覆盖"
+    assert payload["stdout"].endswith("…"), "放行后仍按长度截断"
+    # 未放行时不带正文
+    assert "stdout" not in payload_unforced(bundle)
+
+
+def payload_unforced(bundle: dict) -> dict:
+    return dict(bundle["events"][0]["payload"])
+
+
+def test_failure_bundle_extra_keys_from_config() -> None:
+    """``[webui].failure_bundle_keys`` 追加放行字段，凭据仍被拒。"""
+    from krelcode.webui.service import WebUIOptions
+
+    options = WebUIOptions.from_args_and_config(
+        argparse.Namespace(webui=True),
+        {"webui": {"failure_bundle_keys": ["output", "api_key", "output", " "]}},
+        interactive=True,
+    )
+    assert options.failure_bundle_keys == ("output", "api_key")

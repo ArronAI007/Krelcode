@@ -693,6 +693,8 @@ host = "127.0.0.1"                   # 只允许 loopback
 port = 8765
 port_scan = 10                       # 8765 被占用时向后尝试的端口数
 open_browser = false                 # true 时启动 CLI 后自动打开浏览器
+failure_bundle_keys = []             # 失败快照额外放行的 payload 字段（如 output/stdout）；
+                                     # 凭据类字段（api_key/token/cookie/…）始终拒绝
 
 [features]
 enabled = []                         # 启用的功能开关名；工具池可按开关过滤
