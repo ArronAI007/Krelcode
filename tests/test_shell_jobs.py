@@ -10,6 +10,8 @@ import stat
 import sys
 from pathlib import Path
 
+import time
+
 import pytest
 
 from krelcode.agent.turn.entry.loop import AgentLoop
@@ -103,8 +105,13 @@ def test_background_output_is_visible_before_process_exit(tmp_path):
         manager, _, events = make_manager(tmp_path)
         try:
             job = await manager.start(
-                py("import time; print('first', end='', flush=True); time.sleep(0.25); print('second', end='', flush=True)"), cwd=tmp_path)
-            page = await manager.output(job.job_id, wait_seconds=0.5)
+                py("import time; print('first', end='', flush=True); time.sleep(1.5); print('second', end='', flush=True)"), cwd=tmp_path)
+            # 机器忙时解释器启动可能超过固定等待：轮询到首个输出为止，
+            # 再用 job 自己的 1.5s 睡眠窗口断言 "还在运行"。
+            deadline = time.monotonic() + 8.0
+            page = await manager.output(job.job_id, wait_seconds=0.2)
+            while not page.text and time.monotonic() < deadline:
+                page = await manager.output(job.job_id, wait_seconds=0.2)
             assert page.text == "first"
             assert manager.get(job.job_id).running is True
             assert any(
