@@ -300,3 +300,52 @@ def test_long_left_block_is_truncated_so_the_model_stays_right_aligned():
     assert line.endswith("openai/deepseek-flash ● 推理 高")
     assert "…" in line
     assert len(line) <= 58
+
+
+def test_narrow_terminal_degrades_right_block_instead_of_dropping_it():
+    """窄终端：先丢 thinking，再截断模型名，但整行绝不超过宽度。
+
+    旧实现放不下时把左右块拼成超长行，最后被 dock 截掉 —— 用户看到的是
+    "模型名突然消失"，而状态行其实白算了一遍。
+    """
+    from krelcode.ui.status_line import _display_width
+
+    renderer = StatusLineRenderer()
+    common = dict(
+        status="streaming · 12.3s",
+        cwd="~/Desktop/ArronAI007/Krelcode(statline-fix)",
+        context="ctx 12.4k/128k · mem 38", permission="权限 default",
+        provider="deepseek", model="deepseek-chat-v3", thinking="推理 高",
+        two_space_prefix=True,
+    )
+    for width in (120, 80, 60, 48, 40, 34, 30, 24, 16):
+        line = renderer.render(width=width, **common)
+        assert _display_width(line) <= width, (width, line)
+
+    # 40 列：thinking 丢弃，模型名保留（降级而不是消失）
+    line = renderer.render(width=40, **common)
+    assert "deepseek/deepseek-chat-v3" in line
+    assert "推理" not in line
+    # 34 列：模型名允许被截断，但仍在行内
+    line = renderer.render(width=34, **common)
+    assert "deepseek" in line
+    assert "…" in line
+
+
+def test_max_length_caps_the_whole_row_even_with_right_block():
+    renderer = StatusLineRenderer(StatusLineOptions(max_length=30))
+    line = renderer.render(
+        status="x" * 10, cwd="~/a", provider="openai", model="gpt-5",
+        width=120, two_space_prefix=True)
+    assert len(line) <= 30, line
+    assert "openai/gpt-5" in line
+
+
+def test_format_cwd_measures_columns_for_wide_characters():
+    """CJK 目录名按 2 列计算，不能只看字符数。"""
+    from krelcode.ui.status_line import _display_width
+
+    text = format_cwd("/Users/arron/项目/子目录名称很长的项目/另一个很长的目录名",
+                      "/Users/arron", max_chars=24)
+    assert _display_width(text) <= 24, text
+    assert text.startswith("~/")

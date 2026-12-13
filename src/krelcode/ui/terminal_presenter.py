@@ -35,6 +35,7 @@ from .approval import ApprovalRequest
 from .alt_screen import AltScreenSurface
 from .history_paths import prompt_history_path
 from .presenter_mouse import TranscriptMouseMixin
+from .presenter_status import StatusPresenterMixin
 from .tui.alt_screen_prompt import AltScreenPrompt
 from .diff_review import (
     DiffPager,
@@ -95,7 +96,7 @@ def _compact_token_count(value: object) -> str:
     return str(number)
 
 
-class TerminalPresenter(TranscriptMouseMixin):
+class TerminalPresenter(StatusPresenterMixin, TranscriptMouseMixin):
     """Render one interactive conversation into a terminal."""
 
     def __init__(
@@ -499,114 +500,6 @@ class TerminalPresenter(TranscriptMouseMixin):
         )
         self.panel_controller.set_dock_visible(dock_visible)
         self.prompt.set_panels(layout.lines if dock_visible else ())
-
-    def render_status(self, view: SessionViewState) -> str:
-        """Build a status line without touching disk on every redraw."""
-        if self.controller is None:
-            return ""
-        progress = view.status_text()
-        if self.quick_status and not progress:
-            progress = self.quick_status
-        if self.tui_mouse:
-            progress = (
-                f"{progress} · Shift+拖拽复制"
-                if progress else "Shift+拖拽复制"
-            )
-        if self.review_pager is not None and self.review_pager.active:
-            mode = "待审批" if self.review_pager.can_decide else "只读"
-            progress = (
-                f"diff {mode} · {self.review_pager.review.stats} · "
-                "j/k 滚动 · y/n 决定 · q 返回")
-        elif not progress and self.controller.plan_manager.pending:
-            progress = "计划待确认 · /plan approve 执行"
-        tokens = estimate_history_tokens(self.loop.history)
-        manager = self.loop.services.context.manager
-        budget = getattr(manager, "max_tokens", None)
-        token_text = _compact_token_count(tokens)
-        context = (
-            f"ctx {token_text}/{_compact_token_count(budget)}"
-            if budget else f"ctx {token_text}"
-        )
-        memory_cache = self.memory_cache
-        memory_total = memory_cache.total_entries if memory_cache else 0
-        context += f" · mem {memory_total}"
-        if self.memory_pending_candidates:
-            context += f"+{self.memory_pending_candidates}"
-        if self.runner is not None and self.runner.queue:
-            progress = (
-                f"{progress} · 队列 {len(self.runner.queue)}"
-                if progress else f"队列 {len(self.runner.queue)}"
-            )
-        llm = self.loop.services.core.llm
-        provider, model = (str(getattr(llm, key, "") or "")
-                           for key in ("name", "model"))
-        thinking = ""
-        if getattr(
-            getattr(llm, "capabilities", None), "supports_reasoning", False
-        ):
-            generation = getattr(llm, "generation", None)
-            effort = ""
-            if isinstance(generation, dict):
-                effort = str(generation.get("reasoning_effort") or "")
-            if not effort:
-                effort = str(getattr(llm, "reasoning_effort", "") or "")
-            thinking = format_reasoning(
-                effort, getattr(llm, "thinking_budget", None))
-        session = pathlib.Path(self.session_path).stem if self.session_path else ""
-        return self.status_renderer.render(
-            provider=provider, model=model, session=session,
-            permission=f"权限 {self.controller.permission_manager.mode.value}",
-            cwd=self.status_cwd, status=progress, tokens=str(tokens),
-            context=context, branch=self.status_branch,
-            thinking=thinking, two_space_prefix=True,
-            width=self._status_width(),
-        )
-
-    def _status_width(self) -> int:
-        """Terminal columns for right-aligning the model block."""
-        try:
-            return max(20, shutil.get_terminal_size((80, 24)).columns)
-        except (OSError, ValueError):
-            return 80
-
-    def refresh_status(
-        self,
-        current: Optional[SessionViewState] = None,
-        *,
-        force: bool = False,
-    ) -> None:
-        if self.state is None or self.controller is None or self.runner is None:
-            return
-        self.refresh_panels(queue_size=len(self.runner.queue))
-        now = time.monotonic()
-        if not force and now - self.last_status_draw < 0.15:
-            return
-        view = current or self.state
-        status = self.render_status(view)
-        if status != self.status_cache:
-            self.status_cache = status
-            self.prompt.set_status(status)
-        if view.is_running:
-            self.prompt.retarget_prompt(
-                self.styled_prompt(False), self.styled_prompt(True))
-            # Stream output owns the cursor while tokens are arriving.  The
-            # next status update after RunFinished restores the dock and input.
-            if not self.renderer.output_active:
-                self.prompt.resume_or_show(self.prompt_text)
-        else:
-            self.prompt.retarget_prompt(
-                self.styled_prompt(True), self.styled_prompt(False))
-        self.last_status_draw = now
-
-    def restore_prompt(self) -> None:
-        if self.state is None or self.runner is None:
-            return
-        self.refresh_panels(queue_size=len(self.runner.queue))
-        self.status_cache = self.render_status(self.state)
-        self.prompt.set_status(self.status_cache)
-        self.prompt.resume_or_show(self.prompt_text)
-        self.last_status_draw = time.monotonic()
-        self.input_ready.set()
 
     def notice(self, message: str) -> None:
         self.prompt.suspend()

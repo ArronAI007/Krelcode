@@ -783,9 +783,13 @@ enabled = true
 #   [providers.anthropic].thinking_budget = 8192                   → 推理 8.2k tok
 #   都未配置时显示 推理 默认（不再只显示"推理"两个字）。
 # 旧配置若在 template 里写了 {provider_model}，右块会自动留空（避免重复）。
+# 宽度：终端够宽时右块贴右边缘（中间空格填充）；窄终端按
+#   完整右块 → 丢 {thinking} → 截断模型名 → 整体截断
+# 降级，整行永远不超过终端宽度（否则 dock 会把右块整段切掉）。
 template = "{status} · {cwd} · {context} · {permission}"
 right_template = "{provider_model} ● {thinking}"
-max_length = 160
+max_length = 0                       # 整行硬上限（列）；0 = 只受终端宽度约束
+                                     # >0 时右对齐也在这个预算内完成
 
 [web]                                # WebFetch 安全网络边界
 enabled = true

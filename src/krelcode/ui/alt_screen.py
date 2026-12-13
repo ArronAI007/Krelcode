@@ -123,6 +123,8 @@ class AltScreenSurface(
         self._last_render = ""
         #: 上一帧真正画到屏幕上的行（差量重绘用；None 表示还没画过）
         self._painted_rows: Optional[list[str]] = None
+        #: 上一帧的列宽；变化时整屏重画（缩窗后旧行宽全部失效）
+        self._last_columns = 0
         #: 内容渲染缓存：滚动与重绘都不必整段重渲染
         self._content_revision = 0
         self._content_cache: Optional[
@@ -576,6 +578,10 @@ class AltScreenSurface(
         self._last_frame_at = now
         self._frame_pending = False
         columns, rows = shutil.get_terminal_size((80, 24))
+        if columns != self._last_columns:
+            # 终端改列宽后旧帧的行宽都失效：强制整屏重画，避免残留错位
+            self._last_columns = columns
+            self._painted_rows = []
         with_scrollbar = self._scrollbar_visible(columns)
         self._viewport_width = max(1, columns - (1 if with_scrollbar else 0))
         bottom = self._bottom_lines(columns)

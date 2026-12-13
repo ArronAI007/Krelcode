@@ -384,3 +384,30 @@ def test_thinking_live_line_matches_pi() -> None:
     from krelcode.ui.render import THINKING_LIVE
 
     assert THINKING_LIVE == "Thinking..."
+
+
+# ---- 缩放 ----------------------------------------------------------------
+
+
+def test_resize_forces_a_full_repaint(monkeypatch) -> None:
+    """终端改列宽后旧帧行宽全部失效：必须整屏重画，不能留着错位残行。"""
+    wrote: list[str] = []
+    surface = _surface(write=wrote.append)
+    surface.start()
+    try:
+        for index in range(8):
+            surface.write_transcript(f"row {index}\n")
+        surface.render(force=True)
+        assert surface._painted_rows, "首帧应当记录已画行"
+        # 变窄：下一帧必须走整屏重画（CLEAR_SCREEN），而不是按行 diff
+        monkeypatch.setattr(
+            "shutil.get_terminal_size",
+            lambda *_a, **_k: os.terminal_size((20, 8)),
+        )
+        wrote.clear()
+        surface.render()
+        painted = "".join(wrote)
+        assert "\x1b[2J" in painted or "\x1b[H" in painted, painted[:200]
+        assert surface._last_columns == 20
+    finally:
+        surface.stop(print_final=False)

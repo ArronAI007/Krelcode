@@ -12,6 +12,7 @@ import os
 import re
 import string
 import subprocess
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -125,31 +126,40 @@ class StatusLineRenderer:
             "thinking": _clean(thinking),
         }
         rendered = self._format(self.options.template, values, DEFAULT_TEMPLATE)
-        right = self._format(self.options.right_template, values, "")
-        # 模板里如果自己带了 provider_model（旧配置），就不再重复右侧块
-        if "provider_model" in self.fields or "{model}" in self.options.template:
-            right = ""
-        right = _drop_empty_marker(right)
-        if width > 0:
-            # 宿主会给状态行加两格前缀，并留 1 列避免自动换行
-            width = width - (2 if two_space_prefix else 0) - 1
-        if right and width > 0:
-            gap = width - _display_width(rendered) - _display_width(right)
-            if gap >= 1:
-                return rendered + " " * gap + right
-            # 左块太长：抖动左块也要把模型块留在右边缘
-            available = width - _display_width(right) - 1
-            if available >= 8:
-                return (
-                    truncate_columns(rendered, available)
-                    + " " + right
-                )
-        if right:
-            rendered = f"{rendered} {self.options.separator.strip()} {right}" \
-                if rendered else right
+        right = self._drop_right(values)
+        variants = [right]
+        if right and "thinking" in self.right_fields:
+            # 窄终端先丢 thinking（模型身份比推理强度重要）
+            minimal = _drop_empty_marker(self._format(
+                self.options.right_template,
+                {**values, "thinking": ""}, ""))
+            if minimal and minimal != right:
+                variants.append(minimal)
+        # 宿主会给状态行加两格前缀，并留 1 列避免自动换行
+        limit = width - (2 if two_space_prefix else 0) - 1 if width > 0 else 0
         if self.options.max_length:
-            rendered = _truncate(rendered, self.options.max_length)
+            # max_length 是整行的硬上限：右对齐必须在这个预算里完成
+            limit = min(limit, self.options.max_length) if limit > 0 \
+                else self.options.max_length
+        if right and limit > 0:
+            return _fit_right_aligned(rendered, variants, limit,
+                                      self.options.separator)
+        if right:
+            rendered = (
+                f"{rendered} {self.options.separator.strip()} {right}"
+                if rendered else right
+            )
+        if limit > 0:
+            # 单行兜底：没有右块时也不许超过终端宽度（否则 dock 会把它切掉）
+            rendered = truncate_columns(rendered, limit)
         return rendered
+
+    def _drop_right(self, values: Mapping[str, str]) -> str:
+        """右侧块；模板里已经自己带模型时不再重复。"""
+        if "provider_model" in self.fields or "model" in self.fields:
+            return ""
+        return _drop_empty_marker(
+            self._format(self.options.right_template, values, ""))
 
     def _format(
         self, template: str, values: Mapping[str, str], fallback: str,
@@ -166,6 +176,46 @@ class StatusLineRenderer:
         return _normalize_separators(rendered, self.options.separator)
 
 
+#: 左块至少保留的列数（再窄就整体截断，右块也会被放弃）。
+MIN_LEFT_COLUMNS = 8
+
+
+def _fit_right_aligned(
+    left: str,
+    variants: list[str],
+    width: int,
+    separator: str = " · ",
+) -> str:
+    """把右块贴到右边缘，并保证整行 ≤ width。
+
+    窄终端上的降级顺序（每一级都要先能放下才用）：
+    完整右块 → 去掉 thinking 的右块 → 截断右块 → 整体截断。
+    旧实现只做到"左块抖动"，右块放不下时会把两者拼成超长行，最后由 dock
+    截掉 —— 用户看到的是"模型名突然消失"，且 status 的计算全白做。
+    """
+    budget = width - MIN_LEFT_COLUMNS - 1
+    right = ""
+    if budget > 0:
+        for candidate in variants:
+            if candidate and _display_width(candidate) <= budget:
+                right = candidate
+                break
+        if not right:
+            longest = max(variants, key=_display_width, default="")
+            if longest:
+                right = truncate_columns(longest, budget)
+    if not right:
+        return truncate_columns(left, width)
+    gap = width - _display_width(left) - _display_width(right)
+    if gap >= 1:
+        return left + " " * gap + right
+    available = width - _display_width(right) - 1
+    if available >= MIN_LEFT_COLUMNS:
+        return truncate_columns(left, available) + " " + right
+    joined = f"{left}{separator}{right}" if left else right
+    return truncate_columns(joined, width)
+
+
 def _collapse_path(text: str, max_chars: int) -> str:
     """Collapse the middle of a long ``~``-relative path, keeping its tail.
 
@@ -174,7 +224,7 @@ def _collapse_path(text: str, max_chars: int) -> str:
     paths outside the home directory are left untouched — their root carries
     meaning, and the REPL truncates the row as a last resort.
     """
-    if not text or max_chars <= 0 or len(text) <= max_chars:
+    if not text or max_chars <= 0 or _display_width(text) <= max_chars:
         return text
     if not text.startswith("~"):
         return text
@@ -183,17 +233,21 @@ def _collapse_path(text: str, max_chars: int) -> str:
     tail: list[str] = []
     for part in reversed(parts):
         candidate = [part, *tail]
-        if tail and len(marker) + len("/".join(candidate)) > max_chars:
+        if tail and _display_width(marker + "/".join(candidate)) > max_chars:
             break
         tail = candidate
-        if len(marker) + len("/".join(tail)) > max_chars:
+        if _display_width(marker + "/".join(tail)) > max_chars:
             tail = tail[1:]
             break
-    return marker + "/".join(tail) if tail else "~"
+    if not tail:
+        return "~"
+    # 单段本身超宽时按列截断，避免 CJK 目录名把整行顶宽
+    return truncate_columns(marker + "/".join(tail), max_chars)
 
 
+@lru_cache(maxsize=4096)
 def _display_width(text: str) -> int:
-    """显示宽度（右对齐用）；CJK 按 2 列。"""
+    """显示宽度（右对齐用）；CJK 按 2 列。状态行每帧重复测量同一串。"""
     import unicodedata
 
     return sum(
@@ -225,7 +279,7 @@ _REASONING_LABELS = {
 }
 
 
-def format_reasoning(effort: str = "", budget: object = None) -> str:
+def format_reasoning(effort: str = "", budget: object | None = None) -> str:
     """``推理 高`` / ``推理 8k tok`` / ``推理 默认``.
 
     The value comes from the provider configuration (``generation.reasoning_effort``
@@ -236,10 +290,7 @@ def format_reasoning(effort: str = "", budget: object = None) -> str:
     effort_text = str(effort or "").strip()
     label = _REASONING_LABELS.get(effort_text.lower(), effort_text)
     budget_text = ""
-    try:
-        tokens = int(budget) if budget is not None else 0
-    except (TypeError, ValueError):
-        tokens = 0
+    tokens = _budget_tokens(budget)
     if tokens > 0:
         budget_text = f"{_compact_tokens(tokens)} tok"
     if label and budget_text:
@@ -249,6 +300,20 @@ def format_reasoning(effort: str = "", budget: object = None) -> str:
     if budget_text:
         return f"推理 {budget_text}"
     return "推理 默认"
+
+
+def _budget_tokens(budget: object | None) -> int:
+    """配置里的 thinking_budget 可能是 int、数字字符串或缺失。"""
+    if isinstance(budget, bool) or budget is None:
+        return 0
+    if isinstance(budget, (int, float)):
+        return int(budget)
+    if isinstance(budget, str):
+        try:
+            return int(budget.strip())
+        except ValueError:
+            return 0
+    return 0
 
 
 def _compact_tokens(value: int) -> str:
