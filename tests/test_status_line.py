@@ -8,6 +8,8 @@ import pytest
 from krelcode.ui.status_line import (
     DEFAULT_TEMPLATE,
     format_cwd,
+    format_reasoning,
+    git_branch_state,
     StatusLineOptions,
     StatusLineRenderer,
     read_git_branch,
@@ -225,3 +227,76 @@ def test_right_template_can_be_disabled():
     line = renderer.render(
         cwd="~/x(main)", provider="openai", model="m", width=60)
     assert line == "~/x(main)"
+
+
+def test_format_reasoning_reports_the_effort_value():
+    assert format_reasoning("high") == "推理 高"
+    assert format_reasoning("medium") == "推理 中"
+    assert format_reasoning("minimal") == "推理 最低"
+    assert format_reasoning("xhigh") == "推理 极高"
+    # 未知取值原样显示，便于排查配置写错
+    assert format_reasoning("turbo") == "推理 turbo"
+    # 只有预算时给出预算值
+    assert format_reasoning(budget=8192) == "推理 8.2k tok"
+    assert format_reasoning("low", 4096) == "推理 低 · 4.1k tok"
+    # 都没有时也不再是光秃秃的"推理"
+    assert format_reasoning() == "推理 默认"
+
+
+def test_cwd_keeps_the_branch_shape_without_a_repository():
+    assert format_cwd(
+        "/tmp/project", home="/tmp", branch_placeholder="无仓库") == (
+        "~/project(无仓库)")
+    # 有分支时占位符不生效
+    assert format_cwd(
+        "/tmp/project", home="/tmp", branch="main",
+        branch_placeholder="无仓库") == "~/project(main)"
+
+
+def test_git_branch_state_reports_repo_detached_and_plain_dirs(tmp_path):
+    import subprocess
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert git_branch_state(plain) == ("", "no-git")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+         "commit", "-q", "--allow-empty", "-m", "init"],
+        check=True,
+    )
+    assert git_branch_state(repo) == ("main", "repo")
+
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach"], check=True)
+    assert git_branch_state(repo) == ("", "detached")
+
+
+def test_model_block_is_right_aligned_when_width_is_known():
+    renderer = StatusLineRenderer()
+    line = renderer.render(
+        cwd="~/x", context="ctx 1k/2k", permission="权限 default",
+        provider="openai", model="deepseek-flash", thinking="推理 高",
+        width=80,
+    )
+    assert line.endswith("openai/deepseek-flash ● 推理 高")
+    assert "ctx 1k/2k" in line
+    # 中间用空格撑开：模型块贴在右边缘
+    assert line.index("openai") > line.index("ctx")
+    assert len(line) <= 80
+
+
+def test_long_left_block_is_truncated_so_the_model_stays_right_aligned():
+    renderer = StatusLineRenderer()
+    line = renderer.render(
+        cwd="~/Desktop/Test(无仓库)",
+        context="ctx 2.1k/750.0k · mem 0+2",
+        permission="权限 default",
+        provider="openai", model="deepseek-flash", thinking="推理 高",
+        width=60, two_space_prefix=True,
+    )
+    assert line.endswith("openai/deepseek-flash ● 推理 高")
+    assert "…" in line
+    assert len(line) <= 58

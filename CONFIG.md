@@ -772,9 +772,14 @@ paths = ["./output-styles"]          # 追加 configured 样式文件或目录
 enabled = true
 # 可用变量：{status} {cwd} {branch} {provider} {model} {provider_model}
 #           {context} {tokens} {permission} {session} {thinking}
-# {cwd} 在 home 下显示为 ~/…，git 仓库会追加分支：~/Code/x(main)
+# {cwd} 在 home 下显示为 ~/…，并始终带分支形状：~/Code/x(main)；
+#       非 git 目录显示 ~/Code/x(无仓库)，detached HEAD 显示 (detached)。
 # 左块（template）按顺序展示；右块（right_template）右对齐到状态行末尾，
-# 形状对齐 pi 的页脚：provider/model ● 推理。
+# 形状对齐 pi 的页脚：provider/model ● 推理 <强度>。
+# {thinking} 的值来自 provider 配置：
+#   [providers.openai].generation = { reasoning_effort = "high" }  → 推理 高
+#   [providers.anthropic].thinking_budget = 8192                   → 推理 8.2k tok
+#   都未配置时显示 推理 默认（不再只显示"推理"两个字）。
 # 旧配置若在 template 里写了 {provider_model}，右块会自动留空（避免重复）。
 template = "{status} · {cwd} · {context} · {permission}"
 right_template = "{provider_model} ● {thinking}"

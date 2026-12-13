@@ -54,7 +54,12 @@ from .repl_primitives import (
     _stdout_write,
 )
 from .repl_surface import match_slash_commands, print_banner
-from .status_line import StatusLineRenderer, format_cwd, read_git_branch
+from .status_line import (
+    StatusLineRenderer,
+    format_cwd,
+    format_reasoning,
+    git_branch_state,
+)
 from .tui.mouse import MouseEvent
 from .tui.command_overlays import build_command_overlay
 from .tui.interactive import ApprovalOverlay, ChoiceOverlay
@@ -218,9 +223,15 @@ class TerminalPresenter(TranscriptMouseMixin):
             configured_status_renderer
             if isinstance(configured_status_renderer, StatusLineRenderer)
             else StatusLineRenderer())
-        self.status_branch = read_git_branch(self.workspace_root)
+        self.status_branch, git_state = git_branch_state(self.workspace_root)
+        # 形状始终是 目录(分支)：没有分支时说明原因，而不是留空
+        branch_placeholder = "" if self.status_branch else (
+            "detached" if git_state == "detached" else "无仓库")
         self.status_cwd = format_cwd(
-            self.workspace_root, branch=self.status_branch)
+            self.workspace_root,
+            branch=self.status_branch,
+            branch_placeholder=branch_placeholder,
+        )
 
     def _emit(self, text: str, *, header: bool = False) -> None:
         """The single output path for non-streamed lines.
@@ -529,9 +540,18 @@ class TerminalPresenter(TranscriptMouseMixin):
         llm = self.loop.services.core.llm
         provider, model = (str(getattr(llm, key, "") or "")
                            for key in ("name", "model"))
-        thinking = "推理" if getattr(
+        thinking = ""
+        if getattr(
             getattr(llm, "capabilities", None), "supports_reasoning", False
-        ) else ""
+        ):
+            generation = getattr(llm, "generation", None)
+            effort = ""
+            if isinstance(generation, dict):
+                effort = str(generation.get("reasoning_effort") or "")
+            if not effort:
+                effort = str(getattr(llm, "reasoning_effort", "") or "")
+            thinking = format_reasoning(
+                effort, getattr(llm, "thinking_budget", None))
         session = pathlib.Path(self.session_path).stem if self.session_path else ""
         return self.status_renderer.render(
             provider=provider, model=model, session=session,
@@ -539,7 +559,15 @@ class TerminalPresenter(TranscriptMouseMixin):
             cwd=self.status_cwd, status=progress, tokens=str(tokens),
             context=context, branch=self.status_branch,
             thinking=thinking, two_space_prefix=True,
+            width=self._status_width(),
         )
+
+    def _status_width(self) -> int:
+        """Terminal columns for right-aligning the model block."""
+        try:
+            return max(20, shutil.get_terminal_size((80, 24)).columns)
+        except (OSError, ValueError):
+            return 80
 
     def refresh_status(
         self,

@@ -137,6 +137,13 @@ class StatusLineRenderer:
             gap = width - _display_width(rendered) - _display_width(right)
             if gap >= 1:
                 return rendered + " " * gap + right
+            # 左块太长：抖动左块也要把模型块留在右边缘
+            available = width - _display_width(right) - 1
+            if available >= 8:
+                return (
+                    truncate_columns(rendered, available)
+                    + " " + right
+                )
         if right:
             rendered = f"{rendered} {self.options.separator.strip()} {right}" \
                 if rendered else right
@@ -202,6 +209,57 @@ def _drop_empty_marker(text: str) -> str:
     return cleaned.strip(" ·")
 
 
+#: 推理强度：官方/常见取值的展示名
+_REASONING_LABELS = {
+    "minimal": "最低",
+    "low": "低",
+    "medium": "中",
+    "mid": "中",
+    "high": "高",
+    "xhigh": "极高",
+    "max": "最高",
+    "off": "关闭",
+    "none": "关闭",
+    "auto": "自动",
+    "default": "默认",
+}
+
+
+def format_reasoning(effort: str = "", budget: object = None) -> str:
+    """``推理 高`` / ``推理 8k tok`` / ``推理 默认``.
+
+    The value comes from the provider configuration (``generation.reasoning_effort``
+    for OpenAI-compatible endpoints, ``thinking_budget`` for Anthropic). When the
+    provider only reports "supports reasoning" we still spell out the state
+    instead of printing a bare marker.
+    """
+    effort_text = str(effort or "").strip()
+    label = _REASONING_LABELS.get(effort_text.lower(), effort_text)
+    budget_text = ""
+    try:
+        tokens = int(budget) if budget is not None else 0
+    except (TypeError, ValueError):
+        tokens = 0
+    if tokens > 0:
+        budget_text = f"{_compact_tokens(tokens)} tok"
+    if label and budget_text:
+        return f"推理 {label} · {budget_text}"
+    if label:
+        return f"推理 {label}"
+    if budget_text:
+        return f"推理 {budget_text}"
+    return "推理 默认"
+
+
+def _compact_tokens(value: int) -> str:
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.0f}M"
+    if value >= 1_000:
+        text = f"{value / 1_000:.1f}"
+        return f"{text.rstrip('0').rstrip('.')}k"
+    return str(value)
+
+
 def _provider_model(provider: str, model: str) -> str:
     """`provider/model`, degrading gracefully when one side is missing."""
     if provider and model:
@@ -215,6 +273,7 @@ def format_cwd(
     branch: str = "",
     *,
     max_chars: int = 40,
+    branch_placeholder: str = "",
 ) -> str:
     """Compact working directory for a status line.
 
@@ -241,10 +300,46 @@ def format_cwd(
     branch_text = _clean(branch)
     if len(branch_text) > MAX_BRANCH_CHARS:
         branch_text = branch_text[:MAX_BRANCH_CHARS - 1] + "…"
+    if not branch_text and branch_placeholder:
+        # 目录不在 git 仓库里：仍然满足 pwd(分支) 的形状，并说明为什么没有分支
+        branch_text = _clean(branch_placeholder)
     if text and branch_text:
         # 用户要求的形状：pwd(main)，紧贴目录（不额外加空格）
         return f"{text}({branch_text})"
     return text or branch_text
+
+
+def git_branch_state(workspace_root: str | Path) -> tuple[str, str]:
+    """Return ``(branch, state)`` for a working directory.
+
+    ``state`` is ``"repo"`` with a branch, ``"detached"`` for a detached HEAD and
+    ``"no-git"`` when the directory is not a git repository at all. Read once per
+    session; never called from a redraw.
+    """
+    cwd = Path(workspace_root).expanduser()
+    if not cwd.is_dir():
+        return "", "no-git"
+    inside = _git(cwd, ["rev-parse", "--is-inside-work-tree"])
+    if inside.strip() != "true":
+        return "", "no-git"
+    branch = _git(cwd, ["branch", "--show-current"]).strip().splitlines()
+    return (branch[0], "repo") if branch else ("", "detached")
+
+
+def _git(cwd: Path, args: list[str]) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            capture_output=True,
+            text=True,
+            timeout=1.0,
+            check=False,
+            env=_safe_git_env(),
+            **process_isolation_kwargs(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout if result.returncode == 0 else ""
 
 
 def read_git_branch(workspace_root: str | Path) -> str:
@@ -303,9 +398,11 @@ def _truncate(text: str, width: int) -> str:
 
 
 __all__ = [
+    "format_reasoning",
     "ALLOWED_FIELDS",
     "DEFAULT_TEMPLATE",
     "format_cwd",
+    "git_branch_state",
     "StatusLineOptions",
     "StatusLineRenderer",
     "read_git_branch",
