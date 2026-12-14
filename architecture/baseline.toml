@@ -62,7 +62,7 @@ max_unlisted_lines = 800
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 899
 "gateway/agent.py" = 1131
-"gateway/llm.py" = 2890
+"gateway/llm.py" = 1924
 "gateway/quota.py" = 902
 
 [loop_dynamic_access]
