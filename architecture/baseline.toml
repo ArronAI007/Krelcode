@@ -28,7 +28,7 @@ max_unlisted_lines = 800
 # 存量超限文件的下降顺序（只降不升；不修改上限）：
 #   1. agent/turn/entry/runtime.py           1446
 #   2. bootstrap/application_stages/core.py  1331
-#   3. runtime/execution/task_runtime.py     2490
+#   3. runtime/execution/task_runtime.py     2035
 #   4. 其余 >800 的条目按 [file_size.limits] 中的顺序逐个拆分
 # 每拆完一个文件，在同一次提交里把它的 limits 条目改成新尺寸或删除。
 
@@ -49,7 +49,7 @@ max_unlisted_lines = 800
 "llm/base.py" = 891
 "safety/sandbox_audit.py" = 899
 "safety/sandbox.py" = 826
-"runtime/execution/task_runtime.py" = 2490
+"runtime/execution/task_runtime.py" = 2035
 "runtime/environment/local.py" = 1127
 "runtime/environment/api.py" = 944
 "storage/project_workspace_store.py" = 1209
