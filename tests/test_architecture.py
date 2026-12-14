@@ -975,8 +975,9 @@ def test_local_task_runtime_has_no_agent_or_session_dependency():
 
 
 def test_production_composition_injects_runtime_and_harness_ports():
-    core = (ROOT / "bootstrap" / "application_stages" / "core.py").read_text(
-        encoding="utf-8")
+    execution = (
+        ROOT / "bootstrap" / "application_stages" / "core_execution.py"
+    ).read_text(encoding="utf-8")
     app = (ROOT / "bootstrap" / "application.py").read_text(encoding="utf-8")
     ui_host = (ROOT / "ui" / "conversation_host.py").read_text(
         encoding="utf-8")
@@ -989,12 +990,12 @@ def test_production_composition_injects_runtime_and_harness_ports():
     ).read_text(encoding="utf-8")
     # 任务运行时经 guard 打开（可执行提示而非 traceback），单独成变量以便
     # composition 把 active_task_ids 喂给编排上限。
-    assert "task_runtime = open_task_runtime(" in core
-    assert "task_runtime=task_runtime" in core
-    assert "state_path=runtime_state_path" in core
+    assert "task_runtime = open_task_runtime(" in execution
+    assert "task_runtime=task_runtime" in execution
+    assert "state_path=runtime_state_path" in execution
     assert "LocalTaskRuntime(**kwargs)" in guard
     assert "RuntimeStateStoreCorrupted" in guard
-    assert "strict_application_request=True" in core
+    assert "strict_application_request=True" in execution
     assert "harness=core.loop" in app
     assert "runtime.loop" not in ui_host
 
