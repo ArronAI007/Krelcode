@@ -2,11 +2,61 @@
 
 from __future__ import annotations
 
-from .task_lifecycle import TaskErrorClass, TaskErrorInfo
+from typing import Mapping, Optional
+
+from .task_lifecycle import (
+    TaskContinuation,
+    TaskErrorClass,
+    TaskErrorInfo,
+    TaskRecoveryCheck,
+    TaskRecoveryDecision,
+)
 
 __all__ = [
     "classify_task_error",
+    "recovery_decision_from_mapping",
 ]
+
+
+def recovery_decision_from_mapping(
+    raw: object,
+) -> Optional[TaskRecoveryDecision]:
+    if not isinstance(raw, Mapping):
+        return None
+    checks_raw = raw.get("checks")
+    checks = tuple(
+        _recovery_check_from_mapping(item)
+        for item in (checks_raw if isinstance(checks_raw, list) else ())
+        if isinstance(item, Mapping)
+    )
+    continuation_raw = raw.get("continuation")
+    metadata_raw = raw.get("metadata")
+    return TaskRecoveryDecision(
+        allowed=bool(raw.get("allowed", False)),
+        checks=checks,
+        requires_user=bool(raw.get("requires_user", False)),
+        continuation=(
+            TaskContinuation.from_mapping(continuation_raw)
+            if isinstance(continuation_raw, Mapping) else None
+        ),
+        metadata=(
+            dict(metadata_raw) if isinstance(metadata_raw, Mapping) else {}),
+    )
+
+
+def _recovery_check_from_mapping(
+    raw: Mapping[str, object],
+) -> TaskRecoveryCheck:
+    evidence_raw = raw.get("evidence")
+    return TaskRecoveryCheck(
+        code=str(raw.get("code") or "unknown"),
+        passed=bool(raw.get("passed", False)),
+        reason=str(raw.get("reason") or ""),
+        evidence=(
+            dict(evidence_raw) if isinstance(evidence_raw, Mapping) else {}
+        ),
+    )
+
 
 def classify_task_error(error: BaseException | str) -> TaskErrorInfo:
     if isinstance(error, BaseException):

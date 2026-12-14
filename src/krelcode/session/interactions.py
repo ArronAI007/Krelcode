@@ -184,9 +184,6 @@ class UserInputBroker:
             self._pending = None
         return InputResolution(True, value=value)
 
-    def resolve_pending(self, raw: str) -> InputResolution:
-        return self.resolve(raw)
-
     def cancel_request(self, request_id: str) -> bool:
         request = self._requests.pop(request_id, None)
         if request is None:

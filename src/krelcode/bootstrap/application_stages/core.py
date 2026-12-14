@@ -83,11 +83,7 @@ from ...session.recovery_resources import RuntimeResourceInventory
 from ...skills import SkillManager
 from ...agent.turn.assemble.runtime_services import MCPServicePort, RuntimeServiceBinderPort
 from ...safety.sandbox import ExecutionSandbox, SandboxError
-from ...safety.credentials import LocalCredentialBroker
-from ...safety.egress import (
-    LocalEgressProxyBroker,
-    egress_enforcement_from_mapping,
-)
+from ...safety.egress import egress_enforcement_from_mapping
 from ...storage.artifact_store import LocalArtifactStore
 from ...storage.evidence_store import LocalEvidenceStore
 from ...storage.execution_fence_store import LocalExecutionFenceStore
@@ -180,10 +176,6 @@ from ...storage.workspace_publication_store import (
 )
 from ...storage.storage_lifecycle import (
     LocalStorageLifecycleReaper,
-    LocalStorageLifecycleRegistry,
-)
-from ...storage.storage_lifecycle_metrics_store import (
-    LocalStorageLifecycleMetricsStore,
 )
 from ...storage.wake_store import LocalWakeInbox
 from ...governance.change_pipeline import DefaultAdmissionGate
@@ -692,7 +684,7 @@ async def build_core_services(
         skills=capability_skills,
         agent_definitions=capability_agents,
     )
-    infrastructure = await wire_runtime_infrastructure(
+    infrastructure = wire_runtime_infrastructure(
         workspace_root=loop.tool_context.workspace_root,
         sandbox=cast(Optional[ExecutionSandbox], sandbox),
         redactor=redactor,
@@ -702,20 +694,14 @@ async def build_core_services(
         environment_config=environment_config,
         note=context.note,
     )
-    storage_lifecycle_metrics_store = cast(
-        LocalStorageLifecycleMetricsStore,
-        infrastructure["storage_lifecycle_metrics_store"])
-    storage_lifecycle_registry = cast(
-        LocalStorageLifecycleRegistry,
-        infrastructure["storage_lifecycle_registry"])
-    environment_runtime = cast(
-        LocalEnvironmentProvisioner, infrastructure["environment_runtime"])
+    storage_lifecycle_metrics_store = (
+        infrastructure.storage_lifecycle_metrics_store)
+    storage_lifecycle_registry = infrastructure.storage_lifecycle_registry
+    environment_runtime = infrastructure.environment_runtime
     runtime.environment_runtime = environment_runtime
-    credential_broker = cast(
-        LocalCredentialBroker, infrastructure["credential_broker"])
-    egress_proxy = cast(
-        Optional[LocalEgressProxyBroker], infrastructure["egress_proxy"])
-    loop.services.core.tool_context.services = infrastructure["services"]  # type: ignore[assignment]
+    credential_broker = infrastructure.credential_broker
+    egress_proxy = infrastructure.egress_proxy
+    loop.services.core.tool_context.services = infrastructure.services
     environment_resources = EnvironmentResourceRegistry()
     task_mcp_runtime = TaskMCPRuntime(
         supervisor,

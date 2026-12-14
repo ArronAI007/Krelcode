@@ -10,11 +10,12 @@ from ...core.layout import WorkspaceLayout
 import os
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, cast
 
 from ...capabilities.registry import CapabilityRegistry
+from ...contracts.tool import ToolServices
 from ...runtime.environment.resources import EnvironmentResourceRegistry
 from ...runtime.environment.local import LocalEnvironmentProvisioner
 from ...mcp.task_runtime import TaskMCPRuntime
@@ -51,17 +52,27 @@ def _mapping(value: object) -> dict[str, object] | None:
     return dict(value) if isinstance(value, Mapping) else None
 
 
-async def wire_runtime_infrastructure(
+@dataclass(frozen=True)
+class RuntimeInfrastructure:
+    services: ToolServices
+    storage_lifecycle_metrics_store: LocalStorageLifecycleMetricsStore
+    storage_lifecycle_registry: LocalStorageLifecycleRegistry
+    environment_runtime: LocalEnvironmentProvisioner
+    credential_broker: LocalCredentialBroker
+    egress_proxy: Optional[LocalEgressProxyBroker]
+
+
+def wire_runtime_infrastructure(
     *,
     workspace_root: Path,
     sandbox: object | None,
     redactor: SecretRedactor,
     browser_runtime: object | None,
-    loop_services: Any,
+    loop_services: ToolServices,
     enterprise_policy: EnterprisePolicy,
     environment_config: Mapping[str, object],
     note: Callable[[str], None],
-) -> dict[str, object]:
+) -> RuntimeInfrastructure:
     """Build and connect storage, environment, credential and identity adapters."""
     storage_lifecycle_metrics_store = LocalStorageLifecycleMetricsStore(
         WorkspaceLayout.for_workspace(workspace_root).storage_metrics
@@ -117,15 +128,14 @@ async def wire_runtime_infrastructure(
             forbidden_fragments=redactor.secrets,
         ),
     )
-    return {
-        "services": updated_services,
-        "storage_lifecycle_metrics_store": storage_lifecycle_metrics_store,
-        "storage_lifecycle_registry": storage_lifecycle_registry,
-        "environment_runtime": environment_runtime,
-        "credential_broker": credential_broker,
-        "egress_proxy": egress_proxy,
-        "agent_identity_registry": agent_identity_registry,
-    }
+    return RuntimeInfrastructure(
+        services=updated_services,
+        storage_lifecycle_metrics_store=storage_lifecycle_metrics_store,
+        storage_lifecycle_registry=storage_lifecycle_registry,
+        environment_runtime=environment_runtime,
+        credential_broker=credential_broker,
+        egress_proxy=egress_proxy,
+    )
 
 
 async def build_observability_sink(

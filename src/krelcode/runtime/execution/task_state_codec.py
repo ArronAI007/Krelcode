@@ -23,7 +23,10 @@ from krelcode.contracts.runtime_task import (
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskState
 from krelcode.contracts.runtime_task import RuntimeTask
-from krelcode.contracts.task_lifecycle import TaskCancelMode, TaskContinuation, TaskEventCursor, TaskRecoveryDecision, TaskRecoveryCheck, TaskResultLocation
+from krelcode.contracts.task_lifecycle import TaskCancelMode, TaskContinuation, TaskEventCursor, TaskResultLocation
+from krelcode.contracts.task_lifecycle_derivation import (
+    recovery_decision_from_mapping,
+)
 from krelcode.contracts.task_lifecycle import TaskErrorInfo
 from krelcode.contracts.side_effects import TaskSideEffectRecord
 from krelcode.contracts.task_phase import TaskPhaseDescriptor
@@ -403,7 +406,7 @@ def state_from_mapping(raw: object) -> RuntimeTaskState:
         ),
         cancel_mode=str(raw.get("cancel_mode") or "cooperative"),
         cancel_requested=bool(raw.get("cancel_requested", False)),
-        recovery_decision=_recovery_decision_from_mapping(
+        recovery_decision=recovery_decision_from_mapping(
             raw.get("recovery_decision")),
         environment_digest=str(raw.get("environment_digest") or ""),
         workspace_id=str(raw.get("workspace_id") or ""),
@@ -632,46 +635,6 @@ def _optional_int(value: object) -> Optional[int]:
         return int(str(value))
     except (TypeError, ValueError):
         return None
-
-
-def _recovery_decision_from_mapping(
-    raw: object,
-) -> Optional[TaskRecoveryDecision]:
-    if not isinstance(raw, Mapping):
-        return None
-    checks_raw = raw.get("checks")
-    checks = tuple(
-        _recovery_check_from_mapping(item)
-        for item in (checks_raw if isinstance(checks_raw, list) else ())
-        if isinstance(item, Mapping)
-    )
-    continuation_raw = raw.get("continuation")
-    metadata_raw = raw.get("metadata")
-    return TaskRecoveryDecision(
-        allowed=bool(raw.get("allowed", False)),
-        checks=checks,
-        requires_user=bool(raw.get("requires_user", False)),
-        continuation=(
-            TaskContinuation.from_mapping(continuation_raw)
-            if isinstance(continuation_raw, Mapping) else None
-        ),
-        metadata=(
-            dict(metadata_raw) if isinstance(metadata_raw, Mapping) else {}),
-    )
-
-
-def _recovery_check_from_mapping(
-    raw: Mapping[str, object],
-) -> TaskRecoveryCheck:
-    evidence_raw = raw.get("evidence")
-    return TaskRecoveryCheck(
-        code=str(raw.get("code") or "unknown"),
-        passed=bool(raw.get("passed", False)),
-        reason=str(raw.get("reason") or ""),
-        evidence=(
-            dict(evidence_raw) if isinstance(evidence_raw, Mapping) else {}
-        ),
-    )
 
 
 def _optional_float(value: object) -> Optional[float]:

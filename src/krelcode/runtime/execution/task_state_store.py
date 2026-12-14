@@ -277,8 +277,6 @@ from .task_state_codec import (
     _optional_float as _optional_float,
     _optional_int as _optional_int,
     _phase_from_mapping as _phase_from_mapping,
-    _recovery_check_from_mapping as _recovery_check_from_mapping,
-    _recovery_decision_from_mapping as _recovery_decision_from_mapping,
     _responsibility_from_mapping as _responsibility_from_mapping,
     _sequence as _sequence,
     _topology_from_mapping as _topology_from_mapping,
