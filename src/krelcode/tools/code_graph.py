@@ -27,7 +27,7 @@ from .paths import (
     read_text_file_with_snapshot,
     safe_file_in_workspace,
 )
-from .repo_index import IndexFingerprint, iter_source_files
+from .repo_index import IndexFingerprint, fingerprint_of, iter_source_files
 from .code_graph_parsing import (
     CodeGraphFile,
     CodeGraphIssue,
@@ -79,18 +79,11 @@ class CodeGraphIndex:
         seen: set[str] = set()
         with self._lock:
             self._load_if_needed(root)
-            for path in iter_source_files(root, root):
+            for entry in iter_source_files(root, root):
                 files_seen += 1
-                try:
-                    resolved = path.resolve(strict=True)
-                    before = IndexFingerprint.from_stat(resolved.stat())
-                    relative = resolved.relative_to(root).as_posix()
-                except (OSError, RuntimeError, ValueError):
-                    issues.append(CodeGraphIssue(
-                        code="file-identity-failed",
-                        path=str(path),
-                    ))
-                    continue
+                resolved = entry.path
+                before = fingerprint_of(entry)
+                relative = entry.relative
                 cached = self._files.get(relative)
                 if cached is not None and cached.fingerprint == before:
                     seen.add(relative)

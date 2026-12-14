@@ -59,7 +59,11 @@ def classify_secret_path(
     path: str | Path,
     workspace_root: str | Path,
 ) -> Optional[str]:
-    """判定工作区内路径是否敏感；返回 "block"/"redact_env"/"redact_toml" 或 None。"""
+    """判定工作区内路径是否敏感；返回 "block"/"redact_env"/"redact_toml" 或 None。
+
+    单点查询用这个函数；目录遍历热路径应当先自己算好相对路径，再调用
+    :func:`classify_secret_relative`，否则每个文件都要付两次 realpath。
+    """
     root = Path(workspace_root)
     candidate = Path(path).expanduser()
     if not candidate.is_absolute():
@@ -68,11 +72,34 @@ def classify_secret_path(
         rel = candidate.resolve().relative_to(root.resolve()).as_posix()
     except (ValueError, OSError):
         rel = candidate.as_posix()
+    return classify_secret_relative(rel)
 
-    parts = rel.split("/")
-    lowered_parts = [part.lower() for part in parts]
+
+# 组合成"整条路径"与"文件基名"两个预编译正则：等价于逐条 fnmatch，
+# 但把每个文件的 60+ 次 fnmatch 降到 2 次 match。
+def _alternation(patterns: tuple[str, ...]) -> re.Pattern[str] | None:
+    if not patterns:
+        return None
+    return re.compile("|".join(fnmatch.translate(item) for item in patterns),
+                      re.IGNORECASE)
+
+
+_BLOCK_GLOBS_RE = _alternation(BLOCK_GLOBS)
+_REDACT_ENV_GLOBS_RE = _alternation(REDACT_ENV_GLOBS)
+_REDACT_TOML_GLOBS_RE = _alternation(REDACT_TOML_GLOBS)
+_BLOCK_DIRS = frozenset(BLOCK_DIRS)
+
+
+def classify_secret_relative(relative_path: str) -> Optional[str]:
+    """按工作区相对路径（posix）判定敏感等级；纯字符串计算，无系统调用。
+
+    ``relative_path`` 必须是已经解析过的真实路径的相对形式，否则 symlink 逃逸
+    会被误判；遍历器负责先解析再调用本函数。
+    """
+    rel = relative_path
+    lowered_parts = [part.lower() for part in rel.split("/")]
     for part in lowered_parts:
-        if part in BLOCK_DIRS:
+        if part in _BLOCK_DIRS:
             return "block"
     lowered_rel = rel.lower()
     for prefix in BLOCK_PATH_PREFIXES:
@@ -80,15 +107,21 @@ def classify_secret_path(
             return "block"
 
     base = lowered_parts[-1]
-    for pattern in REDACT_ENV_GLOBS:
-        if fnmatch.fnmatch(lowered_rel, pattern) or fnmatch.fnmatch(base, pattern):
-            return "redact_env"
-    for pattern in REDACT_TOML_GLOBS:
-        if fnmatch.fnmatch(lowered_rel, pattern) or fnmatch.fnmatch(base, pattern):
-            return "redact_toml"
-    for pattern in BLOCK_GLOBS:
-        if fnmatch.fnmatch(lowered_rel, pattern) or fnmatch.fnmatch(base, pattern):
-            return "block"
+    if (
+        (_REDACT_ENV_GLOBS_RE is not None and _REDACT_ENV_GLOBS_RE.match(lowered_rel))
+        or (_REDACT_ENV_GLOBS_RE is not None and _REDACT_ENV_GLOBS_RE.match(base))
+    ):
+        return "redact_env"
+    if (
+        (_REDACT_TOML_GLOBS_RE is not None and _REDACT_TOML_GLOBS_RE.match(lowered_rel))
+        or (_REDACT_TOML_GLOBS_RE is not None and _REDACT_TOML_GLOBS_RE.match(base))
+    ):
+        return "redact_toml"
+    if (
+        (_BLOCK_GLOBS_RE is not None and _BLOCK_GLOBS_RE.match(lowered_rel))
+        or (_BLOCK_GLOBS_RE is not None and _BLOCK_GLOBS_RE.match(base))
+    ):
+        return "block"
     return None
 
 

@@ -13,12 +13,10 @@ import ast
 
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult, ToolTier
-from ..fsutils import is_hidden_file, is_pruned_dir
-from ..paths import (
-    PathOutsideWorkspaceError, resolve_in_workspace, safe_file_in_workspace,
-)
+from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
 from ..prompt import ToolPromptExample
-from ...core.secret_guard import classify_secret_path
+from ..workspace_files import iter_workspace_files, resolve_in_workspace_file
+from ...core.secret_guard import classify_secret_relative
 
 MAX_FILES = 1_000
 MAX_ERRORS = 50
@@ -75,8 +73,11 @@ relevant behavioral verification rather than treating a clean parse as completio
             return ToolResult(content=f"路径不存在: {target}", is_error=True)
 
         if target.is_file():
+            root_path = ctx.workspace_root.resolve()
+            entry = resolve_in_workspace_file(target, root_path)
             if (target.suffix == ".py"
-                    and classify_secret_path(target, ctx.workspace_root) is None):
+                    and entry is not None
+                    and classify_secret_relative(entry.relative) is None):
                 py_files = [target]
             else:
                 py_files = []
@@ -114,20 +115,12 @@ relevant behavioral verification rather than treating a clean parse as completio
 
 
 def _iter_py_files(base: Path, workspace_root: Path) -> Iterator[Path]:
-    import os
-    for root, dirs, files in os.walk(base):
-        dirs[:] = sorted(
-            d for d in dirs
-            if not is_pruned_dir(d) and not Path(root, d).is_symlink())
-        for name in sorted(files):
-            if not name.endswith(".py") or is_hidden_file(name):
-                continue
-            path = Path(root) / name
-            if not safe_file_in_workspace(path, workspace_root):
-                continue
-            if classify_secret_path(path, workspace_root) is not None:
-                continue
-            yield path
+    for entry in iter_workspace_files(
+        base=base,
+        workspace_root=workspace_root,
+        suffixes=frozenset({".py"}),
+    ):
+        yield entry.path
 
 
 def _rel(path: Path, root: Path) -> str:

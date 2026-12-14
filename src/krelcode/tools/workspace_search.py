@@ -29,14 +29,17 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from krelcode.contracts.tool import TurnAbortSignal
-from .fsutils import is_hidden_file, is_pruned_dir
+from .fsutils import is_pruned_dir
 from .paths import safe_file_in_workspace
+from .workspace_files import iter_workspace_files
 from ..core.process import process_isolation_kwargs, stop_process_tree
 from ..core.secret_guard import classify_secret_path
 
 MAX_LINE_CHARS = 300
-_RIPGREP_BATCH_FILES = 256
-_RIPGREP_BATCH_CHARS = 96_000
+#: 单次 ripgrep 调用的 argv 预算。1k~2k 文件（~120KB）走一次性调用；
+#: 超限才分批，避免在 ARG_MAX 较小的平台上 execve 失败。
+_ARGV_BUDGET = 256_000
+_BATCH_ARGV_BUDGET = 96_000
 _RIPGREP_STREAM_LIMIT = 16 * 1024 * 1024
 
 
@@ -214,46 +217,26 @@ def _iter_safe_search_files(
     *,
     include: Optional[str],
     abort: Optional[TurnAbortSignal] = None,
-) -> Iterable[Path]:
+) -> tuple[Path, ...]:
     """Yield sorted, real, non-secret candidate files without reading contents."""
-    root = workspace_root.resolve()
-    candidates: List[Tuple[str, Path]] = []
-    if abort is not None:
-        abort.check()
-    for current, dirs, files in os.walk(base):
-        if abort is not None:
-            abort.check()
-        dirs[:] = sorted(
-            name for name in dirs
-            if not is_pruned_dir(name)
-            and not Path(current, name).is_symlink()
+    candidates = [
+        (item.relative, str(item.path), item.path)
+        for item in iter_workspace_files(
+            base=base,
+            workspace_root=workspace_root,
+            include=include,
+            abort=abort,
         )
-        for name in sorted(files):
-            if abort is not None:
-                abort.check()
-            if is_hidden_file(name):
-                continue
-            if include and not fnmatch.fnmatch(name, include):
-                continue
-            path = Path(current) / name
-            if not safe_file_in_workspace(path, root):
-                continue
-            if classify_secret_path(path, root) is not None:
-                continue
-            if _is_probably_binary(path):
-                continue
-            try:
-                resolved = path.resolve(strict=True)
-                relative = resolved.relative_to(root).as_posix()
-            except (OSError, RuntimeError, ValueError):
-                continue
-            candidates.append((relative, resolved))
-    candidates.sort(key=lambda item: (item[0], str(item[1])))
-    return tuple(path for _, path in candidates)
+        # ripgrep 默认仍会报告 NUL 字节之前的命中（实测），所以二进制判定
+        # 必须在候选枚举期完成：两条 backend 共用同一份候选集合。
+        if not _is_probably_binary(item.path)
+    ]
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return tuple(path for _, _, path in candidates)
 
 
 def _is_probably_binary(path: Path) -> bool:
-    """Apply the legacy NUL-byte guard before ripgrep may inspect the file."""
+    """Legacy NUL-byte guard for the Python backend (ripgrep skips binaries)."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
@@ -330,23 +313,20 @@ async def _ripgrep_search(
 ) -> SearchBatch:
     matches: List[SearchMatch] = []
     truncated = False
-    for batch in _file_batches(files):
+    for chunk in _invocations(files):
         abort.check()
-        batch_matches, reached_limit = await _ripgrep_batch(
+        chunk_matches, reached_limit = await _ripgrep_batch(
             rg_path=rg_path,
             pattern=pattern,
             regex=regex,
-            files=batch,
+            files=chunk,
             workspace_root=workspace_root,
             ignore_case=ignore_case,
             remaining=max_results - len(matches),
             abort=abort,
         )
-        matches.extend(batch_matches)
-        if reached_limit:
-            truncated = True
-            break
-        if len(matches) >= max_results:
+        matches.extend(chunk_matches)
+        if reached_limit or len(matches) >= max_results:
             truncated = True
             break
     return SearchBatch(
@@ -381,6 +361,8 @@ async def _ripgrep_batch(
     ]
     if ignore_case:
         command.append("--ignore-case")
+    # 文件清单走 stdin：一次进程覆盖全部候选，避免按批次反复 spawn/sort。
+    # 语义不变——ripgrep 仍然只看到调用方已筛选过的文件，不自行遍历目录。
     command.extend(["-e", pattern, "--", *map(str, files)])
     env = {
         "PATH": os.environ.get("PATH", ""),
@@ -556,15 +538,22 @@ def _python_search_sync(
     )
 
 
-def _file_batches(files: Sequence[Path]) -> Iterable[Sequence[Path]]:
+def _invocations(files: Sequence[Path]) -> Iterable[Sequence[Path]]:
+    """把文件清单切成"进程调用"单元。
+
+    典型仓库（1~2k 文件）整批放进一次 argv，省掉逐批 spawn + 逐批 sort；
+    超过 ``_ARGV_BUDGET`` 时才退回分批，避免依赖 ``--files-from``
+    （并非所有 ripgrep 构建都带这个 flag）。
+    """
+    total = sum(len(str(path)) + 1 for path in files)
+    if total <= _ARGV_BUDGET:
+        yield tuple(files)
+        return
     batch: List[Path] = []
     chars = 0
     for path in files:
         size = len(str(path)) + 1
-        if batch and (
-            len(batch) >= _RIPGREP_BATCH_FILES
-            or chars + size > _RIPGREP_BATCH_CHARS
-        ):
+        if batch and chars + size > _BATCH_ARGV_BUDGET:
             yield tuple(batch)
             batch = []
             chars = 0
@@ -578,9 +567,119 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
     await stop_process_tree(process, force=True, timeout=1.0)
 
 
+
+
+async def filter_files_containing(
+    *,
+    files: Sequence[Path],
+    needle: str,
+    abort: TurnAbortSignal,
+    backend: str = "auto",
+    rg_path: Optional[str] = None,
+) -> Tuple[Path, ...]:
+    """返回文件清单中**包含该字面量**的子集（不读文件内容的 Python 兜底）。
+
+    用于"先用文本预筛、再用 AST 精确判定"的检索（例如 ``find_refs``）：
+    预筛只允许漏掉不可能匹配的文件，因此任何 backend 异常都退回完整清单，
+    正确性由调用方的语法判定兜底。
+    """
+    ordered = tuple(files)
+    if not ordered:
+        return ()
+    if backend != "python":
+        path = rg_path if rg_path is not None else shutil.which("rg")
+        if path is None:
+            if backend == "ripgrep":
+                return ordered
+        else:
+            try:
+                return await _ripgrep_files_containing(
+                    rg_path=path, needle=needle, files=ordered, abort=abort)
+            except RipgrepExecutionError:
+                return ordered
+    return await asyncio.to_thread(_python_files_containing, ordered, needle, abort)
+
+
+async def _ripgrep_files_containing(
+    *,
+    rg_path: str,
+    needle: str,
+    files: Sequence[Path],
+    abort: TurnAbortSignal,
+) -> Tuple[Path, ...]:
+    found: List[Path] = []
+    for chunk in _invocations(files):
+        abort.check()
+        command = [
+            rg_path,
+            "--no-config",
+            "--no-messages",
+            "--no-ignore",
+            "--no-follow",
+            "--color", "never",
+            "--fixed-strings",
+            "--files-with-matches",
+            "-e", needle,
+            "--", *map(str, chunk),
+        ]
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "LC_ALL": "C.UTF-8",
+            "NO_COLOR": "1",
+        }
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+                limit=_RIPGREP_STREAM_LIMIT,
+                **process_isolation_kwargs(),
+            )
+        except (FileNotFoundError, OSError) as exc:
+            raise RipgrepExecutionError(f"无法启动 ripgrep: {exc}") from exc
+        try:
+            stdout, stderr = await process.communicate()
+        except asyncio.CancelledError:
+            await _stop_process(process)
+            raise
+        except Exception:
+            await _stop_process(process)
+            raise
+        if process.returncode not in {0, 1}:
+            detail = stderr.decode("utf-8", errors="replace").strip()
+            raise RipgrepExecutionError(
+                f"ripgrep 预筛失败: {detail[:300] or 'unknown error'}")
+        for line in stdout.decode("utf-8", errors="replace").splitlines():
+            if line:
+                found.append(Path(line))
+    return tuple(found)
+
+
+def _python_files_containing(
+    files: Sequence[Path],
+    needle: str,
+    abort: TurnAbortSignal,
+) -> Tuple[Path, ...]:
+    found: List[Path] = []
+    for path in files:
+        abort.check()
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+                for line in handle:
+                    if needle in line:
+                        found.append(path)
+                        break
+        except OSError:
+            found.append(path)  # 读不了就交给调用方判定，宁可多算不可漏
+    return tuple(found)
+
+
+
 __all__ = [
     "RipgrepExecutionError",
     "SearchBatch",
     "SearchMatch",
     "WorkspaceSearcher",
+    "filter_files_containing",
 ]

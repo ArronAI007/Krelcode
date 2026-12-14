@@ -1739,10 +1739,10 @@ history，可重启后审计，但当前进程不会自动接管或复活旧子�
 
 `grep`、`repo_map` 不需要新增 TOML 开关，启动时自动探测本机能力：
 
-- `grep` 优先调用 PATH 中的 `ripgrep`。候选文件始终先经过 Python 的 workspace/symlink/hardlink/敏感路径/二进制过滤，`rg` 只接收已过滤的普通文件；它的输出还会二次校验。`rg` 不存在、进程失败、JSON 异常或表达式含 lookaround/backreference 等 Python-only 语法时，回退到内置 Python 搜索。
+- `grep` 优先调用 PATH 中的 `ripgrep`。候选文件始终先经过 Python 的 workspace/symlink/hardlink/敏感路径/二进制过滤，`rg` 只接收已过滤的普通文件；它的输出还会二次校验。`rg` 不存在、进程失败、JSON 异常或表达式含 lookaround/backreference 等 Python-only 语法时，回退到内置 Python 搜索。候选清单在单次 `rg` 调用的 argv 预算（256KB）内一次性传入；超限才分批。`find_refs` 复用同一 backend：先按符号字面量预筛候选文件，再只对候选做 AST 判定。
 - `repo_map` 的 Python 文件使用标准库 AST。JS/JSX/MJS/CJS/TS/TSX/MTS/CTS 在安装 optional `syntax` extra 时使用 tree-sitter，否则自动使用正则 fallback。
 - 基础包仍为零第三方运行时依赖。启用语法树解析：`pip install -e ".[syntax]"`（发行包为 `pip install "krelcode[syntax]"`）。
-- repo-map 索引只保存在当前进程内，按文件身份和元数据做增量失效；重启不会读取磁盘持久索引。删除、修改或新增文件会在下次调用时增量同步。
+- repo-map 索引按文件身份（device/inode/size/mtime/ctime/mode）做增量失效，并持久化到 `.krelcode/semantics/repo-map-index.json`（只存符号元数据，不存源码正文；损坏或版本不符时静默重建）。因此新进程首次 `repo_map` 也能复用上一轮的解析结果。
 - `code_impact` 使用独立的增量代码图：Python 由 AST 提取模块、符号、导入、引用和测试关系；JS/TS 使用 tree-sitter（未安装时正则 fallback）。只有明确的影响分析请求会调用该工具，配置 LSP 时会额外查询目标符号引用。`operation=status|rollback` 可查看或切换到上一代码图代次；影响结果包含完整关系路径、来源文件、行号和 digest。
 - Ontology Schema 独立于代码抽取器版本，状态保存在 `.krelcode/semantics/ontology-schema.json`。`code_impact` 的 `schema-status`、`schema-migrate`（配合 `schema_version`）和 `schema-rollback` 提供受控迁移；Schema 变化会生成新的代码图代次并保留上一代。
 - `code_impact` 的 `data.coverage` 汇报文件/实体/关系覆盖、内部 import 解析率、引用解析率、测试关联率、孤儿节点和边证据完整率；`data.parse_issues` 有界列出语法/读取/竞态失败。

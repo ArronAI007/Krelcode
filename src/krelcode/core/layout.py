@@ -370,6 +370,11 @@ class WorkspaceLayout:
         return self.semantics / "code-graph-index.json"
 
     @property
+    def repo_map_index(self) -> Path:
+        """repo_map 的符号快照（只存符号元数据，不存源码正文）。"""
+        return self.semantics / "repo-map-index.json"
+
+    @property
     def ontology_schema(self) -> Path:
         return self.semantics / "ontology-schema.json"
 

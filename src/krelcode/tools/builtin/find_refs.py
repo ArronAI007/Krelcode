@@ -18,10 +18,9 @@ from typing import Any, Dict, Iterator, List, Tuple
 
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult, ToolTier, TurnAbortSignal
-from ..fsutils import is_hidden_file, is_pruned_dir
-from ..paths import (
-    PathOutsideWorkspaceError, resolve_in_workspace, safe_file_in_workspace,
-)
+from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
+from ..workspace_files import iter_workspace_files
+from ..workspace_search import filter_files_containing
 from ..prompt import ToolPromptExample
 from ...core.secret_guard import classify_secret_path
 
@@ -139,14 +138,22 @@ references.
         max_results = _clamp(args.get("max_results"))
 
         root = ctx.workspace_root.resolve()
-        lines_out, truncated, files_scanned = await asyncio.to_thread(
-            _scan_refs, base, ctx.workspace_root, root, symbol,
-            max_results, ctx.abort)
+        # 两步：先用文本预筛（ripgrep 固定串，缺失时 Python 兜底），
+        # 再只对候选做 ast 精确判定。预筛只会缩小集合，不会漏报——
+        # visitor 只认字面出现的标识符（Name/Attribute/def/import）。
+        candidates = await asyncio.to_thread(
+            lambda: tuple(_iter_py_files(base, ctx.workspace_root)))
+        prefixed = await filter_files_containing(
+            files=candidates, needle=symbol, abort=ctx.abort)
+        lines_out, truncated, files_parsed = await asyncio.to_thread(
+            _scan_files, prefixed, root, symbol, max_results, ctx.abort)
 
         if not lines_out:
             return ToolResult(
-                content=f"未找到符号 {symbol!r} 的引用（扫描 {files_scanned} 个 Python 文件）",
-                data={"count": 0})
+                content=(
+                    f"未找到符号 {symbol!r} 的引用"
+                    f"（{files_parsed}/{len(candidates)} 个 Python 文件含该字面量）"),
+                data={"count": 0, "files_considered": len(candidates)})
         note = f"\n[已达上限 {max_results} 条；可缩小 path 范围]" if truncated else ""
         header = f"符号 {symbol!r} 共 {len(lines_out)} 处:"
         return ToolResult(
@@ -154,9 +161,8 @@ references.
             data={"count": len(lines_out), "truncated": truncated})
 
 
-def _scan_refs(
-    base: Path,
-    workspace_root: Path,
+def _scan_files(
+    files: "tuple[Path, ...]",
     root: Path,
     symbol: str,
     max_results: int,
@@ -166,7 +172,7 @@ def _scan_refs(
     lines_out: List[str] = []
     truncated = False
     files_scanned = 0
-    for py_file in _iter_py_files(base, workspace_root):
+    for py_file in files:
         abort.check()
         files_scanned += 1
         hits = _scan_file(py_file, symbol)
@@ -195,19 +201,12 @@ def _scan_refs(
 
 
 def _iter_py_files(base: Path, workspace_root: Path) -> Iterator[Path]:
-    for root, dirs, files in os.walk(base):
-        dirs[:] = sorted(
-            d for d in dirs
-            if not is_pruned_dir(d) and not Path(root, d).is_symlink())
-        for name in sorted(files):
-            if not name.endswith(".py") or is_hidden_file(name):
-                continue
-            path = Path(root) / name
-            if not safe_file_in_workspace(path, workspace_root):
-                continue
-            if classify_secret_path(path, workspace_root) is not None:
-                continue
-            yield path
+    for entry in iter_workspace_files(
+        base=base,
+        workspace_root=workspace_root,
+        suffixes=frozenset({".py"}),
+    ):
+        yield entry.path
 
 
 def _scan_file(path: Path, symbol: str) -> List[Tuple[int, str]]:
