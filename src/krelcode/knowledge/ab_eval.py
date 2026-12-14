@@ -5,13 +5,13 @@ from __future__ import annotations
 import inspect
 import json
 import time
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable, Iterable, Mapping, Sequence, Union
 from urllib.parse import unquote, urlparse
 
 from krelcode.contracts.knowledge_query import KnowledgeQuery, KnowledgeSearchResult
+from ..core.durable_files import atomic_write_text
 
 
 @dataclass(frozen=True)
@@ -169,20 +169,10 @@ class KnowledgeABComparisonReport:
 
     def write(self, path: Path) -> Path:
         destination = Path(path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        temp = destination.with_name(
-            f".{destination.name}.tmp-{uuid.uuid4().hex[:8]}")
-        try:
-            temp.write_text(
-                json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            temp.replace(destination)
-        finally:
-            try:
-                temp.unlink()
-            except OSError:
-                pass
+        atomic_write_text(
+            destination,
+            json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n",
+        )
         return destination
 
 

@@ -29,7 +29,7 @@ def _percentile(
     return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
 
 
-def _sequence_gaps(events: Sequence[EventEnvelope]) -> int:
+def sequence_gaps(events: Sequence[EventEnvelope]) -> int:
     if not events:
         return 0
     expected = events[0].sequence

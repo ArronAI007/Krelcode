@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 
-from .posix_lock import lock_fd, unlock_fd
+from .posix_lock import exclusive_file_lock
 import threading
 import time
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Iterator, Mapping
+from typing import Mapping
 
 from ..contracts.execution_fence import (
     ExecutionFence,
@@ -52,7 +50,7 @@ class LocalExecutionFenceStore:
         expected_owner_id: str = "",
         reason: str = "",
     ) -> ExecutionFence:
-        with self._lock, self._file_lock():
+        with self._lock, exclusive_file_lock(self.path):
             self._reload()
             current = self._records.get(task_id)
             resolved_mode = ExecutionFenceAcquireMode(mode)
@@ -151,7 +149,7 @@ class LocalExecutionFenceStore:
         fence_token: str,
         ttl_seconds: float,
     ) -> ExecutionFence:
-        with self._lock, self._file_lock():
+        with self._lock, exclusive_file_lock(self.path):
             self._reload()
             current = self._records.get(str(task_id or ""))
             if (
@@ -173,7 +171,7 @@ class LocalExecutionFenceStore:
             return updated
 
     def revoke(self, task_id: str, *, fence_token: str = "") -> bool:
-        with self._lock, self._file_lock():
+        with self._lock, exclusive_file_lock(self.path):
             self._reload()
             current = self._records.get(str(task_id or ""))
             if current is None:
@@ -214,25 +212,6 @@ class LocalExecutionFenceStore:
             return
         self._records = {}
         self._load()
-
-    @contextmanager
-    def _file_lock(self) -> Iterator[None]:
-        if self.path is None:
-            yield
-            return
-        lock_path = self.path.with_suffix(self.path.suffix + ".lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(
-            lock_path,
-            os.O_RDWR | os.O_CREAT,
-            0o600,
-        )
-        try:
-            lock_fd(descriptor)
-            yield
-        finally:
-            unlock_fd(descriptor)
-            os.close(descriptor)
 
     def _save(self) -> None:
         if self.path is None:

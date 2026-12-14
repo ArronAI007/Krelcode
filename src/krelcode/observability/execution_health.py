@@ -11,7 +11,7 @@ from .health_stats import (
     _int,
     _percentile,
     _ref,
-    _sequence_gaps,
+    sequence_gaps as _sequence_gaps,
 )
 from ..contracts.agent_semantics import (
     AgentSemanticKind,

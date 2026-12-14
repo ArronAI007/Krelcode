@@ -7,12 +7,13 @@ import hashlib
 import inspect
 import json
 from typing import Sequence
-from ..core.errors import ConfigError, LLMError, LLMHTTPError
+from ..core.errors import ConfigError, LLMError
 from ..core.redact import SecretRedactor
 from ..contracts.evaluation_bundle import EvaluationEvidenceBundle, EvaluationValidityGateResult, EvaluationValidityStatus, ProtectedEvaluationBundle
 from ..contracts.rollout import FailureAttribution, RolloutEnvironmentInfo, RolloutFailureInfo, RolloutFailureStage, RolloutStatus, RolloutTimings
 from ..safety.sandbox import SandboxError
 from .behavior_models import BehaviorCase, BehaviorErrorKind, BehaviorTrialResult
+from .error_text import safe_error as _safe_error
 from .protected_evaluation import VerificationCommand
 from .scorers import ScorerRegistry
 
@@ -90,20 +91,6 @@ def _merge_validity(
             **dict(right.metadata),
         },
     )
-
-
-def _safe_error(
-    error: BaseException,
-    redactor: SecretRedactor | None = None,
-) -> str:
-    """Keep diagnostics useful without copying provider response bodies."""
-    if isinstance(error, LLMHTTPError):
-        provider = f"[{error.provider}] " if error.provider else ""
-        return f"LLMHTTPError: {provider}HTTP {error.status}"
-    message = " ".join(str(error).split())
-    message = (redactor or SecretRedactor()).redact(message)
-    limit = 500 if isinstance(error, ConfigError) else 240
-    return f"{type(error).__name__}: {message[:limit]}"
 
 
 def _error_kind(error: BaseException) -> str:

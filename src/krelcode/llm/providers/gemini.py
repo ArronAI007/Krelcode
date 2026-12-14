@@ -21,20 +21,8 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 
 from ...core.errors import ConfigError, LLMHTTPError
 from ...core.context_usage import CacheSegmentSnapshot
-from ...core.messages import (
-    INVALID_ARGUMENTS_KEY,
-    ImageBlock,
-    Message,
-    ResourceBlock,
-    ROLE_ASSISTANT,
-    ROLE_SYSTEM,
-    ROLE_TOOL,
-    ROLE_USER,
-    StructuredBlock,
-    TextBlock,
-    ToolCall,
-    ToolResultBlock,
-)
+from ...core.codec import tool_block_to_dict
+from ...core.messages import INVALID_ARGUMENTS_KEY, Message, ROLE_ASSISTANT, ROLE_SYSTEM, ROLE_TOOL, ROLE_USER, ToolCall
 from ..base import (
     SystemPromptBlocks,
     FINISH_LENGTH, FINISH_STOP, FINISH_TOOLS, EvidenceChannel, LLMEvent,
@@ -137,33 +125,9 @@ def to_gemini_contents(
 def _tool_response(message: Message) -> Dict[str, Any]:
     response: Dict[str, Any] = {"content": message.content or ""}
     if message.tool_blocks:
-        response["blocks"] = [_tool_response_block(block)
+        response["blocks"] = [tool_block_to_dict(block)
                               for block in message.tool_blocks]
     return response
-
-
-def _tool_response_block(block: ToolResultBlock) -> Dict[str, Any]:
-    if isinstance(block, TextBlock):
-        return {"type": "text", "text": block.text}
-    if isinstance(block, ImageBlock):
-        return {
-            "type": "image",
-            "media_type": block.media_type,
-            "data": block.data_b64,
-            "alt": block.alt,
-        }
-    if isinstance(block, ResourceBlock):
-        return {
-            "type": "resource",
-            "uri": block.uri,
-            "name": block.name,
-            "mime_type": block.mime_type,
-            "text": block.text,
-            "blob": block.blob,
-        }
-    if isinstance(block, StructuredBlock):
-        return {"type": "structured", "data": block.data}
-    return {"type": "text", "text": str(block)}
 
 
 def tool_specs_to_gemini(tools: Sequence[ToolSpec]) -> List[Dict[str, Any]]:

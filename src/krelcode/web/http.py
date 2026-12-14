@@ -16,7 +16,7 @@ import re
 import socket
 import ssl
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Awaitable, Callable, Mapping, Optional, Sequence
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -33,6 +33,30 @@ _BLOCKED_HEADERS = {
     "host", "content-length", "transfer-encoding", "connection", "cookie",
     "authorization", "proxy-authorization",
 }
+
+
+def parse_allowed_ports(value: object) -> tuple[int, ...]:
+    if isinstance(value, str):
+        value = [item.strip() for item in value.split(",")]
+    if not isinstance(value, (list, tuple)):
+        return DEFAULT_ALLOWED_PORTS
+    ports: list[int] = []
+    for item in value:
+        try:
+            port = int(item)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= port <= 65535 and port not in ports:
+            ports.append(port)
+    return tuple(ports) or DEFAULT_ALLOWED_PORTS
+
+
+def normalize_html_text(parts: Sequence[str]) -> str:
+    value = "".join(parts)
+    value = re.sub(r"[ \t\f\v]+", " ", value)
+    value = re.sub(r" *\n *", "\n", value)
+    value = re.sub(r"\n{3,}", "\n\n", value)
+    return value.strip()
 _REDIRECTS = {301, 302, 303, 307, 308}
 _CONTENT_TYPE_TEXT = re.compile(r"^(?:text/|application/(?:xhtml|json|xml|javascript)|[^;]+\+(?:json|xml))", re.I)
 

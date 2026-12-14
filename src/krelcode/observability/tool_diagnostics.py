@@ -17,6 +17,7 @@ from ..contracts.tool_diagnostics import (
     ToolExecutionDiagnosisReport,
     ToolExecutionTiming,
 )
+from .health_stats import sequence_gaps
 from .models import EventEnvelope
 
 
@@ -299,7 +300,7 @@ def build_tool_execution_diagnosis(
         coverage={
             "read_only": True,
             "event_count": len(ordered),
-            "event_sequence_gaps": _sequence_gaps(ordered),
+            "event_sequence_gaps": sequence_gaps(ordered),
             "audit_record_count": audit_count,
             "audit_chain_valid": bool(audit_chain_valid),
             "audit_error": str(audit_error or ""),
@@ -607,18 +608,6 @@ def _dominant_stage(
     if not known:
         return "", None
     return max(known, key=lambda item: item[1])
-
-
-def _sequence_gaps(events: tuple[EventEnvelope, ...]) -> int:
-    if not events:
-        return 0
-    expected = events[0].sequence
-    gaps = 0
-    for event in events:
-        if event.sequence != expected:
-            gaps += 1
-        expected = event.sequence + 1
-    return gaps
 
 
 def _between_ms(start: float, end: float) -> float | None:

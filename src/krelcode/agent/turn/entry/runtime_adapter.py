@@ -29,6 +29,7 @@ from krelcode.contracts.environment import (
 from krelcode.contracts.environment_derivation import evaluate_environment_contract
 from krelcode.core.events import EventBus
 from krelcode.core.messages import ImageRef, SteeringInput, ToolCall
+from krelcode.core.resource_close import close_resources
 from krelcode.contracts.tool_execution import ToolExecutionResult
 from krelcode.agent.turn.entry.loop import AgentLoop
 
@@ -369,14 +370,7 @@ class InlineRuntimeResourceRegistry(RuntimeResourceRegistryPort):
         if self._closed:
             return self.last_errors
         self._closed = True
-        errors: list[str] = []
-        for resource in reversed(self._resources):
-            try:
-                await resource.close()
-            except Exception as exc:
-                errors.append(
-                    f"{resource.resource_name}: {type(exc).__name__}: {exc}")
-        self.last_errors = tuple(errors)
+        self.last_errors = await close_resources(self._resources)
         return self.last_errors
 
 

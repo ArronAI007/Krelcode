@@ -7,17 +7,21 @@ import html
 import json
 import os
 import re
-import tempfile
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Mapping, Optional, Protocol, Sequence
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from ..core.redact import redact_obvious_secrets
-from ..web.http import HttpResponse, SafeHttpClient
+from ..web.http import (
+    HttpResponse,
+    SafeHttpClient,
+    normalize_html_text,
+    parse_allowed_ports as _ports,
+)
 from .snapshot_script import ELEMENT_SNAPSHOT_SCRIPT
 
 
@@ -607,11 +611,7 @@ class _PageParser(HTMLParser):
         self.parts.append(text)
 
     def text(self) -> str:
-        value = "".join(self.parts)
-        value = re.sub(r"[ \t\f\v]+", " ", value)
-        value = re.sub(r" *\n *", "\n", value)
-        value = re.sub(r"\n{3,}", "\n\n", value)
-        return value.strip()
+        return normalize_html_text(self.parts)
 
     def finish(self) -> None:
         if self._active is not None:
@@ -768,22 +768,6 @@ def _positive_float(value: Any, default: float) -> float:
     except (TypeError, ValueError):
         return default
     return parsed if parsed > 0 else default
-
-
-def _ports(value: Any) -> tuple[int, ...]:
-    if isinstance(value, str):
-        value = [item.strip() for item in value.split(",")]
-    if not isinstance(value, (list, tuple)):
-        return (80, 443)
-    ports: list[int] = []
-    for item in value:
-        try:
-            port = int(item)
-        except (TypeError, ValueError):
-            continue
-        if 1 <= port <= 65535 and port not in ports:
-            ports.append(port)
-    return tuple(ports) or (80, 443)
 
 
 __all__ = [

@@ -51,8 +51,8 @@ from .behavior_reporting import aggregate_behavior_reports
 from .behavior_runner import (
     BehaviorBenchmarkRunner,
     _error_kind,
-    _safe_error,
 )
+from .error_text import safe_error as _safe_error
 from .behavior_session import BehaviorSession
 from .behavior_simulation_cases import (
     CODING_SCENARIO_FIXTURES,

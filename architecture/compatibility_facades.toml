@@ -104,6 +104,7 @@ new_imports = [
   "krelcode.benchmarks.behavior_session",
   "krelcode.benchmarks.behavior_simulation_cases",
   "krelcode.benchmarks.coding_simulation",
+  "krelcode.benchmarks.error_text",
   "krelcode.benchmarks.live_cli",
   "krelcode.benchmarks.report_store",
   "krelcode.config",

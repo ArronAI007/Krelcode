@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Awaitable, Callable
 
+from krelcode.core.resource_close import close_resources
 from krelcode.contracts.runtime_ports import RuntimeResourcePort, RuntimeResourceRegistryPort
 
 
@@ -56,14 +57,7 @@ class LocalRuntimeResourceRegistry(RuntimeResourceRegistryPort):
         if self._closed:
             return self.last_errors
         self._closed = True
-        errors: list[str] = []
-        for resource in reversed(self._resources):
-            try:
-                await resource.close()
-            except Exception as exc:
-                errors.append(
-                    f"{resource.resource_name}: {type(exc).__name__}: {exc}")
-        self.last_errors = tuple(errors)
+        self.last_errors = await close_resources(self._resources)
         return self.last_errors
 
 

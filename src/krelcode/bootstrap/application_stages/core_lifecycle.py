@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Optional, Protocol
 
 from ...agent.turn.entry.runtime import AgentRuntime
@@ -29,6 +30,7 @@ from ...storage.project_workspace_store import (
 from ...storage.wait_store import LocalWaitRecordStore
 from ...storage.wake_store import LocalWakeInbox
 from ...storage.workspace_retention import WorkspaceRetentionReaper
+from ..environment_lifecycle import close_environment_runtime
 from .context import ApplicationBuildContext
 
 
@@ -146,18 +148,17 @@ async def start_core_lifecycle(
     runtime.workspace_retention_reaper = workspace_retention_reaper
     runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
 
-    async def close_environment_runtime() -> None:
-        if http_gateway is not None:
-            http_gateway.stop()
-        await wait_executor.stop()
-        await storage_lifecycle_reaper.stop()
-        await workspace_retention_reaper.stop()
-        await environment_reaper.stop()
-        await environment_pool.close()
-
     runtime.resource_registry.register(RuntimeResourceAdapter(
         "environment_pool",
-        close_environment_runtime,
+        partial(
+            close_environment_runtime,
+            http_gateway=http_gateway,
+            wait_executor=wait_executor,
+            storage_lifecycle_reaper=storage_lifecycle_reaper,
+            workspace_retention_reaper=workspace_retention_reaper,
+            environment_reaper=environment_reaper,
+            environment_pool=environment_pool,
+        ),
     ))
     await environment_reaper.start()
     await storage_lifecycle_reaper.start()

@@ -496,6 +496,7 @@ class BehaviorBenchmarkRunner(BehaviorAgentTrialMixin):
 
 
 # re-exported from .behavior_trial_support (public surface preserved)
+from .error_text import safe_error as _safe_error
 from .behavior_trial_support import (
     _callable_digest as _callable_digest,
     _error_kind as _error_kind,
@@ -503,7 +504,5 @@ from .behavior_trial_support import (
     _failure_result as _failure_result,
     _implementation_hash as _implementation_hash,
     _merge_validity as _merge_validity,
-    _safe_error as _safe_error,
     _status_for_error as _status_for_error,
 )
-

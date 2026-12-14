@@ -4,14 +4,16 @@ from __future__ import annotations
 import argparse
 import os
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Mapping, Optional, cast
+from typing import TYPE_CHECKING, Mapping, Optional, cast
 
 from krelcode.core.redact import SecretRedactor
 from krelcode.core.layout import WorkspaceLayout
 
 from ...agent.prompt.prompt_surface_contract import PromptSurfaceExecutor
 from ...agent.turn.entry.runtime import AgentRuntime
+from ..environment_lifecycle import close_environment_runtime
 from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...agent.turn.assemble.runtime_services import MCPServicePort
 from ...capabilities import CapabilityRegistry
@@ -62,7 +64,6 @@ from ...storage.environment_template_store import (
 from ...storage.dependency_delta_store import LocalDependencyDeltaStore
 from ...storage.data_plane import LocalDataPlaneCatalog
 from ...storage.state_objects import LocalStateObjectCatalog
-from ...storage.catalog_lifecycle import LocalCatalogLifecyclePlanner
 from ...observability.cost_governance import LocalCostLedger
 from ...observability.task_cost_ledger import LocalTaskCostLedger
 from ...storage.runtime_catalog import (
@@ -117,18 +118,10 @@ from ...storage.workspace_publication_store import (
     LocalWorkspaceBranchPublishStore,
     LocalWorkspacePublicationService,
 )
-from ...storage.storage_lifecycle import (
-    LocalStorageLifecycleReaper,
-    LocalStorageLifecycleRegistry,
-)
+from ...storage.storage_lifecycle import LocalStorageLifecycleRegistry
 from ...storage.storage_lifecycle_metrics_store import (
     LocalStorageLifecycleMetricsStore,
 )
-from ...contracts.storage_lifecycle import (
-    StorageLifecycleAction,
-    StorageObjectKind,
-)
-from ...contracts.storage_scope import StorageAccessScope
 from ...session.memory_retrieval import ProjectSemanticGraphMemoryAdapter
 from ...storage.wake_store import LocalWakeInbox
 from ...runtime.environment.events import (
@@ -941,17 +934,17 @@ async def build_daemon_agent_runtime(
     )
     agent_runtime.workspace_retention_reaper = workspace_retention_reaper
     agent_runtime.workspace_mount_port = LocalWorkspaceMountAdapter()
-    async def close_environment_runtime() -> None:
-        if http_gateway is not None:
-            http_gateway.stop()
-        await wait_executor.stop()
-        await storage_lifecycle_reaper.stop()
-        await workspace_retention_reaper.stop()
-        await environment_reaper.stop()
-        await environment_pool.close()
     resources.register(RuntimeResourceAdapter(
         "environment_pool",
-        close_environment_runtime,
+        partial(
+            close_environment_runtime,
+            http_gateway=http_gateway,
+            wait_executor=wait_executor,
+            storage_lifecycle_reaper=storage_lifecycle_reaper,
+            workspace_retention_reaper=workspace_retention_reaper,
+            environment_reaper=environment_reaper,
+            environment_pool=environment_pool,
+        ),
     ))
     await environment_reaper.start()
     await storage_lifecycle_reaper.start()

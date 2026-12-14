@@ -37,7 +37,8 @@ def message_to_dict(m: Message) -> Dict[str, Any]:
             for i in m.images
         ]
     if m.tool_blocks:
-        d["tool_blocks"] = [_block_to_dict(block) for block in m.tool_blocks]
+        d["tool_blocks"] = [
+            tool_block_to_dict(block) for block in m.tool_blocks]
     if m.tool_name is not None:
         d["tool_name"] = m.tool_name
     if m.tool_is_error is not None:
@@ -114,7 +115,7 @@ def history_from_dicts(raw: List[Dict[str, Any]]) -> List[Message]:
     return [message_from_dict(d) for d in raw]
 
 
-def _block_to_dict(block: ToolResultBlock) -> Dict[str, Any]:
+def tool_block_to_dict(block: ToolResultBlock) -> Dict[str, Any]:
     if isinstance(block, TextBlock):
         return {"type": "text", "text": block.text}
     if isinstance(block, ImageBlock):

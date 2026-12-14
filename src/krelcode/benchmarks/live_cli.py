@@ -17,8 +17,6 @@ from ..agent.prompts import (
     resolve_prompt_profile,
 )
 from ..config import load_config_layers
-from ..core.errors import ConfigError, LLMHTTPError
-from ..core.redact import SecretRedactor
 from ..contracts.rollout import RolloutStatus
 from ..llm.base import LLMProvider
 from ..llm.registry import (
@@ -30,6 +28,7 @@ from ..llm.registry import (
 from .behavior_cases import BEHAVIOR_CASES
 from .behavior_models import BehaviorReport
 from .behavior_runner import BehaviorBenchmarkRunner
+from .error_text import safe_error as _safe_error
 from .acceptance_runner import FinalAcceptanceRunner
 from ..agent.prompt.prompt_parity import (
     PROMPT_PARITY_CONTRACT,
@@ -53,22 +52,6 @@ from .suite import BENCHMARK_SUITES, BenchmarkSuiteError, resolve_suite, shard_c
 
 
 T = TypeVar("T")
-
-
-def _safe_error(
-    error: BaseException,
-    redactor: SecretRedactor | None = None,
-) -> str:
-    """Keep diagnostics useful without copying provider response bodies."""
-    if isinstance(error, LLMHTTPError):
-        provider = f"[{error.provider}] " if error.provider else ""
-        return f"LLMHTTPError: {provider}HTTP {error.status}"
-    message = " ".join(str(error).split())
-    message = (redactor or SecretRedactor()).redact(message)
-    limit = 500 if isinstance(error, ConfigError) else 240
-    return f"{type(error).__name__}: {message[:limit]}"
-
-
 def _configured_prompt_calibrations(
     config: Mapping[str, object] | None,
     workspace: Path,

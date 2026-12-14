@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import html
 import json
 import os
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Any, Dict, Mapping, Optional, Protocol, Sequence, cast
+from typing import Any, Dict, Mapping, Optional, Protocol, cast
 from urllib.parse import urlencode
 
 from ..contracts.json import ToolExecutionData
@@ -23,6 +22,8 @@ from .http import (
     WebError,
     WebResponseError,
     WebStatusError,
+    normalize_html_text,
+    parse_allowed_ports as _ports,
 )
 
 MAX_TEXT_CHARS = 100_000
@@ -155,6 +156,7 @@ class WebSearchService:
 
 class WebFetchTool:
     read_only = True
+    network_access = True
     tool_tier = ToolTier.DISCOVERABLE
     name = "web_fetch"
     description = (
@@ -267,6 +269,7 @@ runtime URL, network, size, and redirect limits cannot be bypassed.
 
 class WebSearchTool:
     read_only = True
+    network_access = True
     tool_tier = ToolTier.DISCOVERABLE
     name = "web_search"
     description = (
@@ -467,11 +470,7 @@ class _HTMLTextExtractor(HTMLParser):
         self.parts.append(text)
 
     def text(self) -> str:
-        value = "".join(self.parts)
-        value = re.sub(r"[ \t\f\v]+", " ", value)
-        value = re.sub(r" *\n *", "\n", value)
-        value = re.sub(r"\n{3,}", "\n\n", value)
-        return value.strip()
+        return normalize_html_text(self.parts)
 
 
 def _extract_text(response: HttpResponse) -> str:
@@ -518,22 +517,6 @@ def _positive_float(value: Any, default: float) -> float:
     except (TypeError, ValueError):
         return default
     return parsed if parsed > 0 else default
-
-
-def _ports(value: Any) -> tuple[int, ...]:
-    if isinstance(value, str):
-        value = [item.strip() for item in value.split(",")]
-    if not isinstance(value, (list, tuple)):
-        return (80, 443)
-    ports: list[int] = []
-    for item in value:
-        try:
-            port = int(item)
-        except (TypeError, ValueError):
-            continue
-        if 1 <= port <= 65535 and port not in ports:
-            ports.append(port)
-    return tuple(ports) or (80, 443)
 
 
 def _strip_html(value: str) -> str:
