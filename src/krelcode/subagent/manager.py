@@ -8,79 +8,38 @@
 from ..core.layout import WorkspaceLayout
 from ..contracts.orchestration_limiter import OrchestrationLimiterPort
 import asyncio
-import time
-from dataclasses import replace
-from functools import partial
 from pathlib import Path
-from typing import Callable, cast, Dict, Iterable, List, Optional, Sequence
+from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
-from ..agent.context.compression import ContextManager
-from ..agent.prompt.fragments import (
-    PromptFragment,
-    PromptFragmentRegistry,
-    apply_prompt_snapshot,
-)
-from ..agent.turn.entry.loop import DEFAULT_MAX_STEPS, AgentLoop
-from krelcode.agent.turn.assemble.runtime_state_models import InstructionLayerPort
-from ..agent.turn.tool.tool_pool import normalize_tool_allowlist
+from ..agent.prompt.fragments import PromptFragment
+from ..agent.turn.entry.loop import DEFAULT_MAX_STEPS
 from ..agent.prompt.prompt_release import ModelProfileCalibration
-from ..agent.prompts import PROMPT_PROFILE_AUTO, resolve_prompt_profile
-from ..agent.context.working_context import WorkingContextStore
+from ..agent.prompts import PROMPT_PROFILE_AUTO
 from ..core.events import EventBus, SubagentSpawned
 from ..core.hooks import HookPort
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
 from ..llm.base import LLMProvider
-from ..safety.contract import narrow_permission_mode
 from ..safety.policy import AllowAllPolicy, ApprovalPolicy
-from ..agent.context.context_checkpoint import (
-    ContextCheckpointCoordinator,
-    ContextCheckpointStore,
-)
-from ..contracts.tool import PermissionMode, RunMode, Tool, ToolContext, TurnAbortSignal
-from ..contracts.application import (
-    ApplicationRequest,
-    ApplicationRequestFactory,
-    TaskShape,
-)
-from ..contracts.agent import AgentContractFactory
+from ..contracts.tool import Tool, ToolContext
+from ..contracts.application import ApplicationRequest
 from ..contracts.artifact import ArtifactStorePort
-from ..contracts.delegation import DelegationContract, DelegationKind, DelegationParentContext, DelegationRelation, HandoffContract
-from ..contracts.delegation_verification import DelegationGrantStorePort, issue_delegation_grant, verify_delegation_contract
-from ..contracts.agent_authority import AuthorityEnvelope
-from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
-from ..contracts.isolation import TaskCapabilityGrant
-from ..contracts.memory_governance import narrow_memory_access_grant
-from ..contracts.service_ports import PromptFragmentRegistryPort
-from ..tools.registry import ToolRegistry
-from .builtin_agents import DEFAULT_BUILTIN_SUBAGENT_NAME
-from .authority import (
-    build_subagent_authority,
-    child_capability_grant as child_capability_grant_for,
-    parent_authority_envelope,
-    paths_overlap,
-)
-from .control import AgentControl
-from .definition import AgentDefinition, AgentDefinitionManager
-from .feed import AgentFeed
-from .instructions import build_subagent_instructions, inherited_memory_fragment
-from .models import AgentHandle, build_subagent_system_prompt
-from .delegation_runtime import (
-    build_delegation_contract,
-    prepare_delegation_runtime,
-    render_delegation_task,
-)
+from ..contracts.delegation import DelegationContract, DelegationParentContext
+from ..contracts.delegation_verification import DelegationGrantStorePort
+from .definition import AgentDefinitionManager
+from .models import AgentHandle
 from .manager_reads import MemoryStorePort, SubagentReadMixin
 from .orchestration import SubagentOrchestrationMixin
 from .manager_control import SubagentControlMixin
+from .manager_spawn import SubagentSpawnMixin
 from .sidechain import SidechainStore
-from .tool_scope import mcp_server_name, restrict_mcp_tools, restrict_memory_tools
-from .contracts import STATUS_RUNNING
 from .worktrees import SubagentWorktreeManager
-from .workspace_version import capture_workspace_version
 
 class SubagentManager(
-    SubagentOrchestrationMixin, SubagentReadMixin, SubagentControlMixin
+    SubagentOrchestrationMixin,
+    SubagentReadMixin,
+    SubagentControlMixin,
+    SubagentSpawnMixin,
 ):
     def __init__(
         self,
@@ -178,584 +137,35 @@ class SubagentManager(
         """
         if self._closed:
             raise RuntimeError("SubagentManager 已关闭")
-        parent_context = parent_context or (
-            contract.parent if contract is not None
-            else DelegationParentContext(
-                parent_session_id=(
-                    self.tool_context.runtime.session_id or ""),
-                owner="parent",
-            )
+        preparation = await self._prepare_spawn(
+            task,
+            isolated,
+            fork_context,
+            definition,
+            application_request,
+            contract,
+            parent_context,
+            origin_task_id,
         )
-        origin_task_id = str(
-            origin_task_id or parent_context.parent_task_id or "").strip()
-        if not parent_context.workspace_version.available:
-            parent_context = replace(
-                parent_context,
-                workspace_version=capture_workspace_version(
-                    self.tool_context.workspace_root),
-            )
-        application_request = application_request or (
-            ApplicationRequestFactory.from_input_source(
-                "subagent",
-                goal=task or "[subagent task]",
-                task_shape=TaskShape.MULTI_AGENT,
-            )
-        )
-        contract = contract or build_delegation_contract(
-            task=task,
-            parent=parent_context,
-            application_request=application_request,
-        )
-        if not contract.parent.workspace_version.available:
-            contract = replace(
-                contract,
-                parent=parent_context,
-                contract_hash="",
-                delegation_id="",
-            )
-        if self.sidechains.redactor is None and self.redactor is not None:
-            self.sidechains.redactor = self.redactor
-        await self.worktrees.ensure_workspace_ready()
-        definition_name = (
-            str(definition or contract.capabilities.definition).strip()
-            or DEFAULT_BUILTIN_SUBAGENT_NAME
-        )
-        try:
-            definition_obj: Optional[AgentDefinition] = self.definitions.get(
-                definition_name)
-        except KeyError as exc:
-            raise ValueError(str(exc)) from exc
-        if isolated is None:
-            isolated = definition_obj.default_isolated if definition_obj else False
-        if fork_context is None:
-            fork_context = (
-                definition_obj.default_fork_context if definition_obj else False)
-
-        child_llm = self.llm
-        requested_model = (
-            contract.capabilities.model
-            or (definition_obj.model if definition_obj is not None else "")
-        )
-        if requested_model:
-            if self.llm_resolver is None:
-                raise ValueError(
-                    f"DelegationCapabilities 配置了独立 model {requested_model!r}，"
-                    "但当前运行环境没有 provider resolver")
-            child_llm = self.llm_resolver(requested_model)
-
-        tools = list(self.tool_factory())
-        selected_mcp: Optional[set[str]] = None
-        requested_mcp_servers = (
-            contract.capabilities.mcp_servers
-            if contract.capabilities.mcp_servers
-            else (
-                definition_obj.mcp_servers
-                if definition_obj is not None else None
-            )
-        )
-        if requested_mcp_servers is not None:
-            available_mcp = set(self.mcp_servers_provider() if
-                                self.mcp_servers_provider is not None else ())
-            available_mcp.update(
-                item for item in (mcp_server_name(tool) for tool in tools) if item)
-            requested = set(requested_mcp_servers)
-            if "*" not in requested:
-                missing = sorted(requested - available_mcp)
-                if missing:
-                    raise ValueError(
-                        "DelegationCapabilities 引用了未知 MCP 服务器: "
-                        + ", ".join(missing))
-                selected_mcp = requested
-            elif requested == {"*"}:
-                selected_mcp = available_mcp
-            if selected_mcp is not None:
-                tools = restrict_mcp_tools(tools, selected_mcp)
-        memory_entries = self._relevant_memory(task)
-        memory_ids = tuple(str(entry.id) for entry in memory_entries)
-        tools = restrict_memory_tools(tools, memory_ids)
-        if definition_obj is not None and definition_obj.allowed_tools:
-            available = {tool.name for tool in tools}
-            allowed = normalize_tool_allowlist(definition_obj.allowed_tools)
-            missing = sorted(allowed - available)
-            if missing:
-                raise ValueError(
-                    f"Agent Definition {definition_obj.name!r} 引用了未知工具: "
-                    + ", ".join(missing))
-            # ToolSearch is a control-plane loader. Keep it available so an
-            # allowed discoverable/deferred tool can still be loaded, while the
-            # runtime allowlist prevents it from exposing anything else.
-            tools = [
-                tool for tool in tools
-                if tool.name in allowed or tool.name == "tool_search"
-            ]
-        if contract.capabilities.allowed_tools:
-            contract_allowed = frozenset(normalize_tool_allowlist(
-                contract.capabilities.allowed_tools))
-            available = {tool.name for tool in tools}
-            missing = sorted(contract_allowed - available)
-            if missing:
-                raise ValueError(
-                    "DelegationCapabilities 引用了当前定义不可用或未知工具: "
-                    + ", ".join(missing))
-            tools = [
-                tool for tool in tools
-                if tool.name in contract_allowed or tool.name == "tool_search"
-            ]
-
         self._counter += 1
         agent_id = f"a{self._counter}"
-        parent_runtime = self.tool_context.runtime
-        requested_permission = (
-            PermissionMode(contract.capabilities.permission_mode)
-            if contract.capabilities.permission_mode
-            else PermissionMode(definition_obj.permission_mode)
-            if definition_obj is not None and definition_obj.permission_mode
-            else parent_runtime.permission_mode
-        )
-        permission_mode = narrow_permission_mode(
-            parent_runtime.permission_mode, requested_permission)
-        parent_mcp_allowlist = parent_runtime.mcp_allowlist
-        effective_mcp_allowlist: Optional[frozenset[str]]
-        if selected_mcp is not None:
-            narrowed_mcp_allowlist = frozenset(selected_mcp)
-            if parent_mcp_allowlist is not None:
-                narrowed_mcp_allowlist &= parent_mcp_allowlist
-            effective_mcp_allowlist = narrowed_mcp_allowlist
-            tools = restrict_mcp_tools(tools, narrowed_mcp_allowlist)
-        else:
-            effective_mcp_allowlist = parent_mcp_allowlist
-        requested_tool_allowlist = (
-            frozenset(normalize_tool_allowlist(definition_obj.allowed_tools))
-            if definition_obj is not None and definition_obj.allowed_tools
-            else parent_runtime.tool_allowlist
-        )
-        if (
-            definition_obj is not None
-            and definition_obj.allowed_tools
-            and parent_runtime.tool_allowlist is not None
-        ):
-            assert requested_tool_allowlist is not None
-            requested_tool_allowlist = (
-                requested_tool_allowlist
-                & frozenset(normalize_tool_allowlist(
-                    parent_runtime.tool_allowlist)))
-        mcp_servers = tuple(sorted(effective_mcp_allowlist or ()))
-        effective_contract, application_request = prepare_delegation_runtime(
-            contract,
-            parent=parent_context,
-            tools=tools,
-            mcp_servers=mcp_servers,
-            permission_mode=permission_mode.value,
-            definition_name=(
-                definition_obj.name if definition_obj is not None
-                else definition_name),
-            model=str(getattr(child_llm, "model", "") or ""),
-            application_request=application_request,
-        )
-        if not isolated and effective_contract.scope.write_paths:
-            for active in self._handles.values():
-                if not self.is_running(active) or active.delegation_contract is None:
-                    continue
-                if paths_overlap(
-                    effective_contract.scope.write_paths,
-                    active.delegation_contract.scope.write_paths,
-                ):
-                    raise ValueError(
-                        "非隔离子代理的写入范围与活动子代理重叠: "
-                        f"{active.id}；请启用 isolated=true 或缩小 write_paths")
-        worktree_path: Optional[Path] = None
-        branch: Optional[str] = None
-        child_capability_grant = child_capability_grant_for(
-            parent_grant=parent_runtime.capability_grant,
-            definition=definition_obj,
-            task_id=parent_runtime.turn_id or f"subagent-{agent_id}",
-            tenant_id=str(
-                getattr(self.tool_context.principal, "tenant_id", "") or ""),
-        )
-        child_runtime = replace(
-            parent_runtime,
-            run_mode=RunMode.SUBAGENT,
-            turn_id=None,
-            session_id=f"subagent-{agent_id}",
-            tool_allowlist=requested_tool_allowlist,
-            permission_mode=permission_mode,
-            alive_mcp_servers=(
-                frozenset(effective_mcp_allowlist or ())
-                if selected_mcp is not None else parent_runtime.alive_mcp_servers
-            ),
-            mcp_health_known=(
-                True if selected_mcp is not None
-                else parent_runtime.mcp_health_known
-            ),
-            mcp_allowlist=effective_mcp_allowlist,
-            capability_grant=child_capability_grant,
-        )
-        tool_context = replace(
-            self.tool_context,
-            runtime=child_runtime,
-            abort=TurnAbortSignal(),
-            skill_allowlist=(
-                frozenset(effective_contract.capabilities.skills)
-                if effective_contract.capabilities.skills else None
-            ),
-        )
-        if isolated:
-            worktree_path, branch = await self.worktrees.create(agent_id)
-            parent_sandbox = getattr(self.tool_context, "sandbox", None)
-            tool_context = ToolContext(
-                workspace_root=worktree_path,
-                sandbox=(parent_sandbox.rebind(worktree_path)
-                         if parent_sandbox is not None else None),
-                sandbox_enabled=parent_sandbox is not None,
-                runtime=child_runtime,
-                services=self.tool_context.services,
-                shell_jobs=getattr(self.tool_context, "shell_jobs", None),
-                skill_allowlist=(
-                    frozenset(effective_contract.capabilities.skills)
-                    if effective_contract.capabilities.skills else None
-                ),
-            )
-        parent_sandbox = getattr(self.tool_context, "sandbox", None)
-        sandbox_binding = RuntimeSandboxBinding(
-            profile="subagent",
-            backend=str(getattr(parent_sandbox, "backend", "static")),
-            enabled=self.tool_context.sandbox_enabled,
-            network=bool(getattr(parent_sandbox, "network", False)),
-            permission_profile=permission_mode.value,
-        )
-        principal = self.tool_context.principal
-        authority_tools = (
-            [tool for tool in tools if tool.name in requested_tool_allowlist]
-            if requested_tool_allowlist is not None else list(tools))
-        authority = build_subagent_authority(
-            effective_contract,
-            tools=authority_tools,
-            mcp_servers=mcp_servers,
-            network_allowed=bool(
-                getattr(parent_sandbox, "network", False)),
-        )
-        principal_id = str(
-            getattr(principal, "subject", "") or "local")
-        principal_tenant = str(
-            getattr(principal, "tenant_id", "") or "local")
-        # The parent envelope must describe what the *parent* can reach, not what
-        # this particular child was narrowed to: the child is verified against it.
-        provider = self.mcp_servers_provider
-        parent_authority = parent_authority_envelope(
-            catalog=self.tool_factory(),
-            tool_allowlist=parent_runtime.tool_allowlist,
-            mcp_allowlist=parent_runtime.mcp_allowlist,
-            offered_mcp=tuple(provider()) if callable(provider) else (),
-            network_allowed=bool(getattr(parent_sandbox, "network", False)),
-        )
-        grant = self.delegation_grants.for_contract(
-            effective_contract.delegation_id)
-        if grant is None:
-            grant = self.delegation_grants.put(issue_delegation_grant(
-                effective_contract,
-                issuer_principal_id=principal_id,
-                issuer_tenant_id=principal_tenant,
-                subject_principal_id=principal_id,
-                subject_tenant_id=principal_tenant,
-                audience=definition_name,
-                ttl_seconds=min(
-                    3600.0,
-                    float(effective_contract.budget.timeout_seconds)
-                    if effective_contract.budget.timeout_seconds else 3600.0,
-                ),
-                authority=authority,
-            ))
-        verification = verify_delegation_contract(
-            effective_contract,
-            grant,
-            parent_authority=parent_authority,
-            requested_authority=authority,
-            expected_audience=definition_name,
-        )
-        if not verification.valid:
-            raise ValueError(
-                "DelegationContract 核验失败: "
-                + "; ".join(verification.reasons))
-        if verification.effective_authority is not None:
-            authority = verification.effective_authority
-        agent_contract = AgentContractFactory.from_application(
-            application_request,
-            principal=RuntimeIdentity(
-                principal_id=str(
-                    getattr(principal, "subject", "") or "local"),
-                auth_method=str(
-                    getattr(principal, "auth_method", "") or "local"),
-            ),
-            harness_release=HarnessReleaseIdentity(
-                agent_definition_id=(
-                    definition_obj.name if definition_obj is not None else "")),
-            sandbox=sandbox_binding,
-            tool_allowlist=tuple(tool.name for tool in tools),
-            mcp_allowlist=mcp_servers,
-            authority=authority,
-            metadata={
-                "subagent_id": agent_id,
-                "delegation_id": effective_contract.delegation_id,
-                "delegation_contract_hash": effective_contract.contract_hash,
-                "parent_task_id": parent_context.parent_task_id,
-                "parent_turn_id": parent_context.parent_turn_id,
-                "parent_session_id": parent_context.parent_session_id,
-                "relation_kind": DelegationKind(
-                    effective_contract.relation_kind).value,
-            },
-        )
-        relation_kind = DelegationKind(effective_contract.relation_kind)
-        responsibility_owner = (
-            f"subagent:{agent_id}"
-            if relation_kind is DelegationKind.HANDOFF
-            else parent_context.owner
-        )
-        delegation_relation = DelegationRelation(
-            delegation_id=effective_contract.delegation_id,
-            parent_task_id=parent_context.parent_task_id,
-            parent_turn_id=parent_context.parent_turn_id,
-            parent_session_id=parent_context.parent_session_id,
-            agent_id=agent_id,
-            kind=relation_kind,
-            from_owner=parent_context.owner,
-            responsibility_owner=responsibility_owner,
-            recovery_checkpoint_id=effective_contract.recovery_checkpoint_id,
-        )
-        handoff_contract = None
-        if relation_kind is DelegationKind.HANDOFF:
-            handoff_contract = HandoffContract(
-                handoff_id="",
-                delegation_id=effective_contract.delegation_id,
-                from_owner=parent_context.owner,
-                to_owner=f"subagent:{agent_id}",
-                recovery_checkpoint_id=(
-                    effective_contract.recovery_checkpoint_id),
-                state_digest="",
-                state=(
-                    dict(effective_contract.handoff_state)
-                    or effective_contract.known_context.to_dict()
-                ),
-            )
-            checkpoint_request = getattr(
-                self, "checkpoint_request", None)
-            if callable(checkpoint_request):
-                try:
-                    checkpoint_request(
-                        parent_context.parent_task_id,
-                        "handoff",
-                        reason="subagent handoff prepared",
-                        metadata={
-                            "delegation_id": effective_contract.delegation_id,
-                            "agent_id": agent_id,
-                            "relation_kind": relation_kind.value,
-                        },
-                    )
-                except Exception:
-                    pass
-
-        control = AgentControl()
-        child_bus = EventBus()
-        child_hook_port = self.hook_port
-        if child_hook_port is not None and hasattr(child_hook_port, "rebind"):
-            child_hook_port = child_hook_port.rebind(tool_context.workspace_root)
-
-        prompt_resolution = resolve_prompt_profile(
-            child_llm,
-            getattr(child_llm, "model", ""),
-            configured=self.prompt_profile,
-            release_id=self.prompt_release_id,
-            calibrations=self.prompt_calibrations,
-        )
-        if self.base_prompt_for_llm is not None:
-            base_prompt = self.base_prompt_for_llm(child_llm)
-        else:
-            prompt_provider = (
-                self.base_prompt_provider or self.system_prompt_provider)
-            base_prompt = (
-                prompt_provider()
-                if prompt_provider is not None
-                else build_subagent_system_prompt(
-                    profile=self.prompt_profile,
-                    provider=child_llm,
-                    model=getattr(child_llm, "model", ""),
-                )
-            )
-        instruction_bundle = build_subagent_instructions(
-            tool_context.workspace_root,
+        scope = await self._prepare_spawn_scope(
             task,
-            base_prompt=base_prompt,
-            definition=definition_obj,
-            redactor=self.redactor,
-            base_metadata={
-                "prompt_profile": prompt_resolution.name,
-                "prompt_profile_requested": prompt_resolution.requested,
-                "prompt_profile_match": prompt_resolution.matched_by,
-                "prompt_provider": prompt_resolution.provider,
-                "prompt_model": prompt_resolution.model,
-                "base_prompt_hash": prompt_resolution.base_prompt_hash,
-                "prompt_release_id": prompt_resolution.release_id,
-                "prompt_release_hash": prompt_resolution.release_hash,
-                "prompt_profile_hash": prompt_resolution.profile_hash,
-                "profile_calibration_id": prompt_resolution.calibration_id,
-                "profile_calibration_hash": prompt_resolution.calibration_hash,
-                "profile_calibration_status": prompt_resolution.calibration_status,
-                "profile_calibration_reason": prompt_resolution.calibration_reason,
-            },
-        )
-        prompt_fragments = list(instruction_bundle.fragments())
-        if self.catalog_fragments_provider is not None:
-            prompt_fragments.extend(self.catalog_fragments_provider())
-        memory_fragment = inherited_memory_fragment(memory_entries)
-        if memory_fragment is not None:
-            prompt_fragments.append(memory_fragment)
-        prompt_registry = PromptFragmentRegistry(prompt_fragments)
-        prompt_snapshot = prompt_registry.snapshot()
-        # Each subagent gets its own Prompt Registry. Bind it to the child
-        # execution context before constructing the loop so prompt_lab never
-        # inspects the parent agent's registry or history.
-        tool_context.prompt_registry = cast(
-            PromptFragmentRegistryPort, prompt_registry)
-        own_working_context = WorkingContextStore(
-            tool_context.workspace_root,
-            redactor=self.redactor.redact if self.redactor is not None else None,
-        )
-        loop = AgentLoop(
-            llm=child_llm,
-            registry=ToolRegistry(tools),
-            tool_context=tool_context,
-            policy=self.policy,
-            bus=child_bus,
-            max_steps=self.max_steps,
-            context_manager=(ContextManager(child_llm, max_tokens=self.context_budget)
-                             if self.context_budget else None),
-            redactor=self.redactor,
-            hook_port=child_hook_port,
-            step_gate=control.wait_if_paused,
-            working_context_store=own_working_context,
-            artifact_store=self.artifact_store,
-        )
-        loop.prompt_registry = prompt_registry
-        loop.prompt_profile = prompt_resolution.profile
-        loop.prompt_profile_resolution = prompt_resolution
-        loop.prompt_profile_name = prompt_resolution.name
-        loop.subagent_definition_name = definition_obj.name if definition_obj is not None else ''
-        apply_prompt_snapshot(loop, prompt_snapshot)
-
-        effective_task = render_delegation_task(effective_contract)
-        forked = bool(fork_context)
-        loop.subagent_instruction_layers = cast(
-            tuple[InstructionLayerPort, ...], instruction_bundle.layers
-        )
-        loop.inherited_memory_ids = memory_ids
-        loop.parent_history_inherited = False
-        parent_ledger = (
-            self.cache_ledger_provider()
-            if self.cache_ledger_provider is not None else None
-        )
-        parent_policy_hash = str(getattr(
-            parent_ledger, "policy_instruction_hash", "") or "")
-        loop.cache_ledger_owner = f'subagent:{agent_id}'
-        loop.parent_policy_instruction_hash = parent_policy_hash
-
-        context_store_directory = (
-            _layout(tool_context.workspace_root).context_checkpoints
-            / "subagents" / agent_id
-        )
-        child_context_store = ContextCheckpointStore(
-            tool_context.workspace_root,
-            redactor=self.redactor,
-            directory=context_store_directory,
-        )
-        loop.context_checkpoint_store = child_context_store
-        child_context_coordinator = ContextCheckpointCoordinator(
-            loop=loop,
-            store=child_context_store,
-            compact_store=None,
-            memory_store=self.memory_store,
-            capture_start=False,
-            capture_workspace=False,
-        )
-        child_context_coordinator.attach(child_bus)
-        loop.context_checkpoint_coordinator = child_context_coordinator
-
-        feed = AgentFeed(
+            preparation,
             agent_id,
-            redactor=self.redactor,
-            max_entries=self.feed_max_entries,
-            max_entry_chars=self.feed_max_entry_chars,
         )
-        sidechain = self.sidechains.create(agent_id, {
-            "task": task,
-            "origin_task_id": origin_task_id,
-            "definition": definition_obj.name if definition_obj else "",
-            "definition_source": definition_obj.source if definition_obj else "",
-            "definition_path": str(definition_obj.path) if definition_obj and definition_obj.path else "",
-            "allowed_tools": list(definition_obj.allowed_tools) if definition_obj else [],
-            "model": definition_obj.model if definition_obj else "",
-            "resolved_model": str(getattr(child_llm, "model", "") or ""),
-            "provider": str(getattr(child_llm, "name", "") or ""),
-            "prompt_profile": prompt_resolution.name,
-            "prompt_release_id": prompt_resolution.release_id,
-            "prompt_release_hash": prompt_resolution.release_hash,
-            "prompt_profile_hash": prompt_resolution.profile_hash,
-            "profile_calibration_id": prompt_resolution.calibration_id,
-            "profile_calibration_hash": prompt_resolution.calibration_hash,
-            "profile_calibration_status": prompt_resolution.calibration_status,
-            "permission_mode": permission_mode.value,
-            "mcp_servers": list(mcp_servers),
-            "isolated": bool(isolated),
-            "fork_context": bool(fork_context),
-            "worktree": str(worktree_path) if worktree_path else "",
-            "branch": branch or "",
-            "parent_history_inherited": False,
-            "inherited_memory_ids": list(memory_ids),
-            "instruction_layers": instruction_bundle.metadata(),
-            "parent_policy_instruction_hash": parent_policy_hash,
-            "delegation_contract": effective_contract.to_dict(),
-            "delegation_relation": delegation_relation.to_dict(),
-            "handoff_contract": (
-                handoff_contract.to_dict()
-                if handoff_contract is not None else {}
-            ),
-            "application": (
-                application_request.to_dict()
-                if application_request is not None else {}
-            ),
-        })
-        handle = AgentHandle(
-            id=agent_id,
-            task=task,
-            loop=loop,
-            origin_task_id=origin_task_id,
-            started_at=time.time(),
-            worktree=worktree_path,
-            branch=branch,
-            forked=forked,
-            definition=definition_obj.name if definition_obj else "",
-            feed=feed,
-            control=control,
-            sidechain_path=sidechain.path,
-            sidechain=sidechain,
-            inherited_memory_ids=memory_ids,
-            instruction_layers=tuple(
-                layer.kind for layer in instruction_bundle.layers),
-            model=str(getattr(child_llm, "model", "") or ""),
-            provider=str(getattr(child_llm, "name", "") or ""),
-            prompt_profile=prompt_resolution.name,
-            permission_mode=permission_mode.value,
-            mcp_servers=mcp_servers,
-            application_request=application_request,
-            agent_contract=agent_contract,
-            delegation_contract=effective_contract,
-            delegation_relation=delegation_relation,
-            handoff_contract=handoff_contract,
-            responsibility_owner=responsibility_owner,
-            base_workspace_version=parent_context.workspace_version,
+        authorization = await self._authorize_spawn_scope(
+            preparation,
+            scope,
+            agent_id,
         )
-        self._handles[agent_id] = handle
-        child_bus.subscribe(partial(self._on_child_event, handle))
-        sidechain.append_message("user", effective_task, source="initial_task")
-        sidechain.append_state(STATUS_RUNNING, reason="spawn")
+        handle, effective_task = await self._build_spawn_handle(
+            task,
+            preparation,
+            scope,
+            authorization,
+            agent_id,
+        )
         await self._acquire_slots(handle)
         try:
             await self._start_subagent(handle, effective_task)
@@ -766,15 +176,17 @@ class SubagentManager(
             agent_id,
             task,
             definition=handle.definition,
-            delegation_id=effective_contract.delegation_id,
-            parent_task_id=parent_context.parent_task_id,
-            parent_turn_id=parent_context.parent_turn_id,
-            parent_session_id=parent_context.parent_session_id,
+            delegation_id=scope.effective_contract.delegation_id,
+            parent_task_id=preparation.parent_context.parent_task_id,
+            parent_turn_id=preparation.parent_context.parent_turn_id,
+            parent_session_id=preparation.parent_context.parent_session_id,
             parent_tool_call_id=str(
-                parent_context.metadata.get("tool_call_id") or ""),
-            relation_kind=relation_kind.value,
-            responsibility_owner=responsibility_owner,
-            contract_hash=effective_contract.contract_hash, resumable=False))
+                preparation.parent_context.metadata.get("tool_call_id") or ""),
+            relation_kind=authorization.relation_kind.value,
+            responsibility_owner=authorization.responsibility_owner,
+            contract_hash=scope.effective_contract.contract_hash,
+            resumable=False,
+        ))
         return handle
 
     # -- child feed ---------------------------------------------------------------
