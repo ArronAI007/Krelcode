@@ -36,6 +36,7 @@ from ...runtime.execution.external_state import (
     WorkspaceAuthoritativeQuery,
 )
 from ...runtime.execution.resources import LocalRuntimeResourceRegistry
+from ...runtime.execution.task_runtime import LocalTaskRuntime
 from ...session.continuation import SessionContinuationAdapter
 from ...session.memory import MemoryStore
 from ...session.recovery_resources import RuntimeResourceInventory
@@ -244,26 +245,30 @@ async def build_core_execution(
         return input_broker.resolve(
             content, request_id=request_id).accepted
 
+    state_directory = runtime_state_path.with_suffix("")
     task_runtime = open_task_runtime(
-        state_path=runtime_state_path,
-        state_directory=runtime_state_path.with_suffix(""),
-        fence_store=LocalExecutionFenceStore(
-            runtime_state_path.with_name("execution-fences.json")),
-        authoritative_query=authoritative_query,
-        redactor=redactor,
-        max_concurrency=runtime_settings.max_concurrency,
-        max_queue_size=runtime_settings.max_queue_size,
-        class_limits=build_class_limits(
+        state_directory=state_directory,
+        factory=lambda: LocalTaskRuntime(
+            state_path=runtime_state_path,
+            state_directory=state_directory,
+            fence_store=LocalExecutionFenceStore(
+                runtime_state_path.with_name("execution-fences.json")),
+            authoritative_query=authoritative_query,
+            redactor=redactor,
             max_concurrency=runtime_settings.max_concurrency,
-            max_subagents=runtime_settings.max_subagents,
-            max_orchestration_concurrency=(
-                runtime_settings.max_orchestration_concurrency),
+            max_queue_size=runtime_settings.max_queue_size,
+            class_limits=build_class_limits(
+                max_concurrency=runtime_settings.max_concurrency,
+                max_subagents=runtime_settings.max_subagents,
+                max_orchestration_concurrency=(
+                    runtime_settings.max_orchestration_concurrency),
+            ),
+            durability_profile=runtime_settings.durability_profile,
+            default_timeout_seconds=(
+                runtime_settings.default_timeout_seconds or None),
+            recovery_verifier=SessionTaskRecoveryVerifier(
+                loop, resource_verifier=inventory.verify),
         ),
-        durability_profile=runtime_settings.durability_profile,
-        default_timeout_seconds=(
-            runtime_settings.default_timeout_seconds or None),
-        recovery_verifier=SessionTaskRecoveryVerifier(
-            loop, resource_verifier=inventory.verify),
     )
     wire_orchestration(
         context=context,

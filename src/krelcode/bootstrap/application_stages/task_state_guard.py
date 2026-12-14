@@ -9,6 +9,10 @@ directory is stale and what to run.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
+from typing import Optional
+
 from ...runtime.execution.task_event_commit import attach_event_committer
 from ...runtime.execution.task_runtime import LocalTaskRuntime
 from ...runtime.execution.task_state_store import RuntimeStateStoreCorrupted
@@ -17,10 +21,13 @@ from .context import BuildStageError
 __all__ = ["open_task_runtime"]
 
 
-def open_task_runtime(**kwargs: object) -> LocalTaskRuntime:
-    state_directory = kwargs.get("state_directory")
+def open_task_runtime(
+    *,
+    state_directory: Optional[Path],
+    factory: Callable[[], LocalTaskRuntime],
+) -> LocalTaskRuntime:
     try:
-        runtime = LocalTaskRuntime(**kwargs)  # type: ignore[arg-type]
+        runtime = factory()
         # 事件落盘走"有序单写者 + flush 栅栏"：非关键事件的 state 快照不再
         # 阻塞 emit 热路径；终态/审批/副作用前由 flush_journal 保证落盘。
         attach_event_committer(runtime)

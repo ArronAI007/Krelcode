@@ -117,7 +117,7 @@ from .task_commit_queue import (
 )
 from .capacity_counts import count_states, subagent_slots
 from krelcode.contracts.capacity import capacity_class_for
-from .fair_scheduler import LocalFairTaskScheduler
+from .fair_scheduler import ClassLimits, LocalFairTaskScheduler
 from .state_tiering import LocalStateTierManager
 from .task_events import LocalTaskEventJournal
 from .wait_gate import (
@@ -164,7 +164,7 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
         autoload: bool = True,
         max_concurrency: int = 2,
         max_queue_size: int = 100,
-        class_limits: Optional[object] = None,
+        class_limits: Optional[ClassLimits] = None,
         default_timeout_seconds: Optional[float] = None,
         event_journal_path: Optional[Path] = None,
         recovery_verifier: Optional[TaskRecoveryVerifierPort] = None,
@@ -253,7 +253,7 @@ TaskStateControlMixin, RuntimeTaskRuntimePort):
                 self.capacity.limits.max_active_per_tenant),
             background_reserved_slots=(
                 1 if self.max_concurrency > 1 else 0),
-            class_limits=class_limits,  # type: ignore[arg-type]
+            class_limits=class_limits,
         )
         self.state_object_catalog = state_object_catalog
         self.state_pointer_store = state_pointer_store

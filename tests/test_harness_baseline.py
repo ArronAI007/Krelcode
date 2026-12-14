@@ -35,6 +35,7 @@ from krelcode.agent.turn.replay.loop_state import AgentLoopTerminated
 from krelcode.agent.turn.tool.approval_runtime import settle_approval_consumption
 from krelcode.bootstrap.application_stages.context import BuildStageError
 from krelcode.bootstrap.application_stages.task_state_guard import open_task_runtime
+from krelcode.runtime.execution.task_runtime import LocalTaskRuntime
 from krelcode.session.state_checkpoint import LocalStateCheckpointStore
 from krelcode.storage.event_log import LocalEventLog
 from krelcode.contracts.approval_consumption import (
@@ -1018,8 +1019,11 @@ def test_old_format_gives_migration_hint(tmp_path: Path) -> None:
 
     with pytest.raises(BuildStageError) as caught:
         open_task_runtime(
-            state_path=tmp_path / "runtime" / "tasks.json",
             state_directory=state_directory,
+            factory=lambda: LocalTaskRuntime(
+                state_path=tmp_path / "runtime" / "tasks.json",
+                state_directory=state_directory,
+            ),
         )
 
     message = caught.value.message

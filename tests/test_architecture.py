@@ -993,7 +993,7 @@ def test_production_composition_injects_runtime_and_harness_ports():
     assert "task_runtime = open_task_runtime(" in execution
     assert "task_runtime=task_runtime" in execution
     assert "state_path=runtime_state_path" in execution
-    assert "LocalTaskRuntime(**kwargs)" in guard
+    assert "runtime = factory()" in guard
     assert "RuntimeStateStoreCorrupted" in guard
     assert "strict_application_request=True" in execution
     assert "harness=core.loop" in app

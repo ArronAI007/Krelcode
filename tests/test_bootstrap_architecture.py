@@ -386,6 +386,7 @@ def test_stale_task_state_becomes_an_actionable_build_error(tmp_path):
     from krelcode.bootstrap.application_stages.task_state_guard import (
         open_task_runtime,
     )
+    from krelcode.runtime.execution.task_runtime import LocalTaskRuntime
 
     state_directory = tmp_path / "runtime" / "tasks"
     task_dir = state_directory / "task-legacy"
@@ -420,8 +421,11 @@ def test_stale_task_state_becomes_an_actionable_build_error(tmp_path):
 
     with pytest.raises(BuildStageError) as excinfo:
         open_task_runtime(
-            state_path=tmp_path / "runtime" / "tasks.json",
             state_directory=state_directory,
+            factory=lambda: LocalTaskRuntime(
+                state_path=tmp_path / "runtime" / "tasks.json",
+                state_directory=state_directory,
+            ),
         )
 
     message = excinfo.value.message
