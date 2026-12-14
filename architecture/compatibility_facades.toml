@@ -143,6 +143,33 @@ internal_uses = [
 ]
 
 [[facades]]
+path = "src/krelcode/session/memory_candidates.py"
+legacy = "krelcode.session.memory_candidates"
+new_imports = [
+  "krelcode.session.memory_candidate_coordinator",
+  "krelcode.session.memory_candidate_extractor",
+  "krelcode.session.memory_candidate_models",
+  "krelcode.session.memory_candidate_queue",
+]
+deprecated_in = "0.81.0"
+remove_in = "1.0.0"
+internal_use = false
+internal_uses = [
+]
+
+[[facades]]
+path = "src/krelcode/session/state_checkpoint.py"
+legacy = "krelcode.session.state_checkpoint"
+new_imports = [
+  "krelcode.storage.state_store",
+]
+deprecated_in = "0.81.0"
+remove_in = "1.0.0"
+internal_use = false
+internal_uses = [
+]
+
+[[facades]]
 path = "src/krelcode/tools/base.py"
 legacy = "krelcode.tools.base"
 new_imports = [

@@ -26,7 +26,7 @@ from ..core.redact import SecretRedactor
 from ..session.controller import SessionController
 from ..session.input import InputAction, InputProcessor
 from ..session.memory import MemoryStore
-from ..session.memory_candidates import AutoMemoryCoordinator
+from ..session.memory_candidate_coordinator import AutoMemoryCoordinator
 from ..session.memory_models import MemoryStoreSnapshot
 from ..session.repl_session import ReplSessionRunner
 from ..session.state import SessionViewState

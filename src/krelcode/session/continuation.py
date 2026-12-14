@@ -32,7 +32,7 @@ from ..core.messages import Message, SteeringInput
 from ..agent.context.context_checkpoint_workspace import workspace_fingerprint
 from ..agent.turn.entry.steering_runtime import project_recovery_directives
 from .restore import refresh_skill_system_prompt, restore_session
-from .state_checkpoint import LocalStateCheckpointStore
+from ..storage.state_store import LocalTransactionalStateStore
 
 
 class SessionContinuationError(RuntimeError):
@@ -66,7 +66,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         self.active_resource_provider = active_resource_provider
         self.state_checkpoints = (
             state_checkpoints
-            or LocalStateCheckpointStore(
+            or LocalTransactionalStateStore(
                 loop.tool_context.workspace_root,
                 redactor=loop.services.core.redactor,
             )

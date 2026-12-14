@@ -56,11 +56,11 @@ from krelcode.knowledge import (
 )
 from krelcode.llm.base import LLMProvider
 from krelcode.output_styles import OutputStyleConfig, OutputStyleManager
-from krelcode.safety.policy import Approver
+from krelcode.safety.approval_execution import Approver
 from krelcode.session.compact_checkpoint import CompactCheckpointStore
 from krelcode.session.media_memory import MediaMemoryService
 from krelcode.session.memory import sync_memory_fragment
-from krelcode.session.memory_candidates import AutoMemoryCoordinator
+from krelcode.session.memory_candidate_coordinator import AutoMemoryCoordinator
 from krelcode.session.memory_dream import (
     MemoryDreamCoordinator,
     MemoryDreamScheduler,

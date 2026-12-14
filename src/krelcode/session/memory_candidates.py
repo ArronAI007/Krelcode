@@ -1,4 +1,4 @@
-"""Project-local Auto Memory candidate extraction and review workflow.
+"""Compatibility facade for project-local Auto Memory candidate workflows.
 
 This compatibility module keeps the historical import path while the bounded
 DTOs, queue persistence, extraction rules and event-bus integration live in

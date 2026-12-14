@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any, Dict
 
-from krelcode.session.memory_candidates import (
+from krelcode.session.memory_candidate_models import (
     DEFAULT_AUTO_THRESHOLD,
     DEFAULT_SUGGEST_THRESHOLD,
     AutoMemoryMode,

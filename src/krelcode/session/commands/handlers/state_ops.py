@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..context import CommandContext
 from ..types import CommandResult
-from ...state_checkpoint import LocalStateCheckpointStore
+from ....storage.state_store import LocalTransactionalStateStore
 from .handler_utils import _ok
 
 
@@ -17,7 +17,7 @@ async def handle_state(ctx: CommandContext) -> CommandResult:
         else (Path(ctx.session_path) if ctx.session_path else None)
     )
     session_id = path.stem if path is not None else ""
-    store = LocalStateCheckpointStore(
+    store = LocalTransactionalStateStore(
         ctx.workspace_root,
         redactor=ctx.loop.services.core.redactor,
     )

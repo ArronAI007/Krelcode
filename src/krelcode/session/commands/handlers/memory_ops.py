@@ -21,15 +21,15 @@ from ....core.tokens import estimate_text_tokens
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryCandidateObserved, MemoryWritten
 from ....session.memory import MemoryStore, sync_memory_fragment
-from ....session.memory_candidates import (
+from ....session.memory_candidate_coordinator import AutoMemoryCoordinator
+from ....session.memory_candidate_models import (
     TRIGGER_LABELS,
-    AutoMemoryCoordinator,
     AutoMemoryMode,
     MemoryCandidate,
-    MemoryCandidateQueue,
     MemoryCandidateStatus,
     MemoryCandidateTrigger,
 )
+from ....session.memory_candidate_queue import MemoryCandidateQueue
 from ....session.memory_dream import (
     DreamKind,
     DreamStatus,

@@ -34,7 +34,7 @@ from krelcode.enterprise.policy import EnterprisePolicy
 from krelcode.safety.policy import ApprovalPolicy
 from krelcode.session.compact_checkpoint import CompactCheckpointStore
 from krelcode.session.memory import MemoryStore, sync_memory_fragment
-from krelcode.session.memory_candidates import AutoMemoryCoordinator
+from krelcode.session.memory_candidate_coordinator import AutoMemoryCoordinator
 
 from ...subagent.sidechain import SidechainStore
 
