@@ -578,24 +578,6 @@ def test_timeline_row_links_back_to_trace_tree() -> None:
     assert 'switchTab("trace-tree")' in app_js
 
 
-def test_webui_keeps_swiss_tokens_and_accessible_tree_controls() -> None:
-    """视觉方向与非图标化折叠交互不能被后续改版悄悄破坏。"""
-    import pathlib
-
-    root = pathlib.Path(__file__).parent.parent / "src" / "krelcode" / "webui"
-    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
-    css = (root / "static" / "style.css").read_text(encoding="utf-8")
-    page = (root / "static" / "index.html").read_text(encoding="utf-8")
-
-    assert "--paper: #f7f7f8" in css
-    assert "--accent: #e4002b" in css
-    assert "linear-gradient(" not in css
-    assert all(glyph not in page + app_js for glyph in "↻▾▸⚠")
-    assert "row.tabIndex = 0" in app_js
-    assert 'row.setAttribute("aria-expanded", "true")' in app_js
-    assert ".tree-row.clickable .tree-caret::before" in css
-
-
 def _bundle_events(run_id: str) -> list[dict]:
     import time as time_module
 

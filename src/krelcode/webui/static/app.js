@@ -79,9 +79,7 @@ function showError(message) {
     banner.textContent = "";
     return;
   }
-  banner.textContent = message === "control_plane_unavailable"
-    ? "控制面不可用"
-    : message;
+  banner.textContent = message;
   banner.classList.remove("hidden");
 }
 
@@ -293,7 +291,7 @@ async function loadToolCatalog() {
   try {
     const payload = await fetchJSON(controlPath("/api/v1/control/tools"));
     root.replaceChildren();
-    root.className = "kv tool-catalog";
+    root.className = "kv";
     root.append(
       make("span", "key", "profile"),
       make("strong", "value", payload.profile || "—"),
@@ -317,7 +315,7 @@ async function loadToolCatalog() {
     root.append(tools);
   } catch (error) {
     root.textContent = `Tool catalogue unavailable: ${error.message}`;
-    root.className = "kv tool-catalog empty";
+    root.className = "kv empty";
   }
 }
 
@@ -513,9 +511,6 @@ function renderRunHeader(payload) {
   const title = $("run-title");
   title.textContent = providerModelLabel(manifest.provider, manifest.model);
   title.title = [manifest.provider, manifest.model].filter(Boolean).join(" / ");
-  const folio = $("run-folio-id");
-  folio.textContent = manifest.run_id ? shortId(manifest.run_id, 18) : "—";
-  folio.title = manifest.run_id || "";
   const subtitle = $("run-subtitle");
   subtitle.textContent = [
     formatCwd(manifest.workspace_root),
@@ -929,16 +924,7 @@ function treeRow(
   row.append(make("span", "tree-caret", caret));
   row.append(make("span", `tree-label${error ? " tree-error" : ""}`, label));
   if (meta) row.append(make("span", "tree-meta", meta));
-  if (onClick) {
-    row.tabIndex = 0;
-    row.setAttribute("role", "button");
-    row.addEventListener("click", onClick);
-    row.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      onClick();
-    });
-  }
+  if (onClick) row.addEventListener("click", onClick);
   return row;
 }
 
@@ -953,7 +939,7 @@ function collapsibleNode(
   label, meta, children, { error = false, onClick = null, highlight = false } = {},
 ) {
   const row = treeRow(label, meta, {
-    caret: "",
+    caret: "▾",
     error,
     highlight,
     onClick: () => {
@@ -962,11 +948,10 @@ function collapsibleNode(
     },
   });
   const box = treeChildren(children);
-  row.setAttribute("aria-expanded", "true");
   function toggle() {
     const hidden = box.classList.toggle("collapsed");
-    row.classList.toggle("collapsed", hidden);
-    row.setAttribute("aria-expanded", String(!hidden));
+    const caret = row.querySelector(".tree-caret");
+    if (caret) caret.textContent = hidden ? "▸" : "▾";
   }
   row.classList.add("clickable");
   return [row, box];
@@ -987,7 +972,7 @@ function spanNodes(spans, onJump) {
       state.highlightSpan && span.span_id === state.highlightSpan);
     if (!children.length) {
       out.push(treeRow(label, meta, {
-        error: span.kind === "error", onClick: jump, highlight,
+        caret: "·", error: span.kind === "error", onClick: jump, highlight,
       }));
       continue;
     }
@@ -1372,7 +1357,7 @@ function renderWarnings(warnings) {
   }
   root.classList.remove("hidden");
   for (const warning of warnings) {
-    root.append(make("div", "", `警告：${warning}`));
+    root.append(make("div", "", `⚠ ${warning}`));
   }
 }
 
