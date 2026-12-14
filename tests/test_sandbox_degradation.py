@@ -140,8 +140,9 @@ def test_windows_reason_declares_os_isolation_unsupported(
     reason = degradation_reason(sandbox)
 
     assert "Windows" in reason
-    assert "AppContainer" in reason
-    assert "appcontainer" in reason
+    # Windows 已不受支持：文案只承诺 static 审计，不再宣称 AppContainer 后端。
+    assert "AppContainer" not in reason
+    assert "不在受支持范围" in reason
     assert "require_os_isolation" in reason
 
 

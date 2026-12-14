@@ -272,6 +272,7 @@ security = [
   "hitl_metrics",
   "safety",
   "security_flow",
+  "security_modes",
 ]
 state = [
   "derived_view",

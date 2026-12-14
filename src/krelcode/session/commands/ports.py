@@ -25,6 +25,7 @@ from typing import (
 
 from ...contracts.service_ports import ShellJobPagePort, ShellJobPort
 from krelcode.contracts.runtime_task import PermissionMode
+from krelcode.contracts.security_modes import PermissionModeTable
 from ...contracts.tool import Tool, ToolDescriptor
 from ...core.messages import Message
 from ...contracts.json import JsonObject
@@ -489,6 +490,10 @@ class PermissionRulesPort(Protocol):
 class PermissionManagerPort(Protocol):
     @property
     def mode(self) -> PermissionMode: ...
+
+    #: 权限模式表（判定逻辑、别名、循环顺序的唯一来源）。
+    @property
+    def mode_table(self) -> PermissionModeTable: ...
 
     def mode_lines(self) -> Sequence[str]: ...
     def set_mode(self, mode: PermissionMode | str) -> PermissionMode: ...

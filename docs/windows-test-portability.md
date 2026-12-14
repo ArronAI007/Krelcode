@@ -9,11 +9,16 @@ Krelcode 的历史 CI 曾在 `windows-latest` 上跑测试，但仓库的大量�
 - `entrypoints` 在 Windows 上直接返回 2，并提示平台不受支持；
 - 不新增 Windows-only 修复或兼容层。
 
-## 保留的历史资产
+## 已删除的历史资产
 
 - `safety/appcontainer_win.py`、`appcontainer_launcher.py`、`appcontainer_sandbox.py`
-  保留为历史实现，不再验证、不再宣传；CLI 不再提供 `appcontainer` 选项。
-- 旧证据在本地 `specs/002-phase3-hardening/evidence/appcontainer-windows.md`（不入库），仅作记录。
+  **已删除**。它们只在 `sys.platform == "win32"` 下可达，而 Windows 不受支持，
+  保留的代价是 600+ 行永不执行的代码，以及"以为开了 OS 隔离、其实只做了静态审计"
+  的误导风险。
+- 显式配置 `--sandbox-backend appcontainer` / `[sandbox].backend = "appcontainer"`
+  现在直接失败，报错给出可用后端（`safety/sandbox_degradation.py` 的
+  `removed_backend_reason`）；不会静默回退到 `static`。
+- 旧证据仅存档于 `specs/002-phase3-hardening/evidence/appcontainer-windows.md`。
 
 ## 对贡献者的要求
 

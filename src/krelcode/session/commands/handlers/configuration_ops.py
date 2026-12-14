@@ -20,8 +20,8 @@ from ....agent.prompt.prompt_authoring import PROMPT_AUTHORING_FRAGMENT_ID
 from ....agent.prompts import build_system_prompt
 from ....core.tokens import estimate_history_tokens
 from ....core.messages import Message
+from ....contracts.security_modes import DEFAULT_PERMISSION_MODES
 from ....mcp.security import render_mcp_prompt_evidence
-from ....safety.runtime import parse_permission_mode
 from ....safety.rules import RuleDecision, RuleScope
 from ..context import CommandContext
 from ..sources import (
@@ -232,8 +232,11 @@ async def handle_permissions(ctx: CommandContext) -> CommandResult:
             if not rule_lines and not legacy_programs and not legacy_commands:
                 lines.append("  规则: （空，沿用内置风险分级）")
             lines.append("  优先级: deny > ask > allow；受限模式不能通过规则越权")
-        lines.append(
-            "  用法: /permissions mode <default|plan|read-only|auto-approve>")
+        mode_values = "|".join(
+            mode.value for mode in (manager.mode_table.cycle
+                                    if manager is not None
+                                    else DEFAULT_PERMISSION_MODES.cycle))
+        lines.append(f"  用法: /permissions mode <{mode_values}>")
         lines.append(
             "        /permissions add <allow|ask|deny> <session|workspace> "
             "<path|command|command_program|tool> <pattern>")
@@ -245,9 +248,9 @@ async def handle_permissions(ctx: CommandContext) -> CommandResult:
         if manager is None:
             return _ok("  （权限模式管理不可用）")
         try:
-            mode = parse_permission_mode(parts[1])
-        except ValueError:
-            return _ok("  [permissions] mode 必须是 default / plan / read-only / auto-approve")
+            mode = manager.mode_table.parse(parts[1])
+        except ValueError as exc:
+            return _ok(f"  [permissions] {exc}")
         previous = manager.mode
         manager.set_mode(mode)
         if ctx.plan_manager is not None:

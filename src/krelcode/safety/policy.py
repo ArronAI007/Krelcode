@@ -4,91 +4,49 @@
 - SandboxPolicy（Step 6）：
   · 只读工具直接放行；文件写工具已被工作区路径约束兜底，放行
   · run_command 走 safety.commands 风险分级：DENY 拒绝 / ALLOW 放行 / ASK 审批
-  · ASK：先查持久化 allow 规则 → auto_approve → 交互式 approver → 都没有则拒绝
+  · ASK 的执行（审计入档 → 快捷放行 → 交互签发）在 ``approval_execution.py``
   · 未知工具保守 ASK
+
+本模块只负责"要不要问"，不负责"怎么问"。
 """
 
 from __future__ import annotations
 
 import fnmatch
-import inspect
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import (
-    Awaitable, Callable, Mapping, Optional, Protocol, Union,
-)
+from typing import Mapping, Optional, Protocol
 
-from ..core.events import ApprovalRequested, EventBus
+from ..core.events import EventBus
 from ..core.messages import ToolCall
 from ..core.secret_guard import classify_secret_path
-from krelcode.contracts.runtime_task import PermissionMode
-from ..contracts.approvals import (
-    ActionApprovalRequest,
-    ApprovalGrant,
-    ApprovalScope,
-)
 from ..contracts.approval_case import ApprovalCaseStorePort
 from ..contracts.approval_consumption import (
     ApprovalGrantConsumptionStorePort,
 )
 from ..contracts.governance import SecurityDecisionValue
-from ..contracts.loop import WaitCondition, WaitKind
-from ..contracts.tool import ToolContext
+from ..contracts.security_modes import (
+    DEFAULT_PERMISSION_MODES,
+    ModeToolFacts,
+    PermissionModeTable,
+)
+from ..contracts.tool import LEGACY_NETWORK_TOOLS, ToolContext
+from .approval_execution import (
+    ApprovalExecutor,
+    ApprovalRequest,
+    Approver,
+    AskBypass,
+    ManagedPolicyPort,
+)
 from .commands import RISK_ALLOW, RISK_DENY, classify_command
-from .contract import (
-    NETWORK_TOOLS,
-    local_read_only_tool,
-    restricts_to_local_read_only,
-)
+from .contract import local_read_only_tool, restricts_to_local_read_only
+from .decision import ALLOW, Decision, deny
 from .rules import AllowRules, RuleDecision, RuleKind, RuleMatch
-from .approval_context import (
-    build_action_approval_request,
-    file_target_versions,
-    grant_approval,
-)
-
-
-@dataclass(frozen=True)
-class Decision:
-    allowed: bool
-    reason: str = ""
-    policy_id: str = "runtime-approval"
-    approval_id: str = ""
-    grant: Optional[ApprovalGrant] = None
-    matched_rule_ids: tuple[str, ...] = ()
-
-
-ALLOW = Decision(True)
-
-
-def deny(
-    reason: str,
-    *,
-    policy_id: str = "runtime-approval",
-    approval_id: str = "",
-    matched_rule_ids: tuple[str, ...] = (),
-) -> Decision:
-    return Decision(
-        False, reason, policy_id, approval_id,
-        matched_rule_ids=matched_rule_ids)
 
 
 class ApprovalPolicy(Protocol):
     async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
         ...
-
-
-class ManagedPolicyPort(Protocol):
-    """Enterprise policy surface enforced before local approval."""
-
-    @property
-    def allow_auto_approve(self) -> bool: ...
-
-    def deny_tool_reason(
-        self,
-        tool_call: ToolCall,
-        workspace_root: Path,
-    ) -> Optional[str]: ...
 
 
 class AllowAllPolicy:
@@ -110,10 +68,6 @@ WORKSPACE_WRITE_TOOLS = {"write_file", "edit_file"}
 SHELL_TOOLS = {"run_command", "run_skill_script", "job_start", "code_execute"}
 JOB_CONTROL_TOOLS = {"job_kill"}
 
-# approver：async (tool_call, reason) -> "yes" | "no" | "always"
-Approver = Callable[[ToolCall, str], Union[str, Awaitable[str]]]
-
-
 class ToolPermissionPolicy:
     """Tool authorization/approval policy; execution isolation lives elsewhere."""
 
@@ -130,13 +84,13 @@ class ToolPermissionPolicy:
         approval_consumption_store: Optional[
             ApprovalGrantConsumptionStorePort
         ] = None,
+        mode_table: Optional[PermissionModeTable] = None,
     ) -> None:
         self.approver = approver
         self.rules = AllowRules(
             rules_path,
             workspace_root=workspace_root,
         )
-        self.bus = bus
         self.auto_approve = auto_approve
         self.review_writes = bool(review_writes)
         # An optional EnterprisePolicy-like object.  It is checked before
@@ -144,6 +98,27 @@ class ToolPermissionPolicy:
         self.managed_policy = managed_policy
         self.approval_case_store = approval_case_store
         self.approval_consumption_store = approval_consumption_store
+        # 权限模式语义的唯一来源；默认表等价于历史行为，宿主可注入扩展表。
+        self.mode_table = mode_table or DEFAULT_PERMISSION_MODES
+        # ASK 的执行（审计入档 / 快捷放行 / 交互签发）整体移出本类。
+        self.approvals = ApprovalExecutor(
+            approver=approver,
+            rules=self.rules,
+            bus=bus,
+            case_store=approval_case_store,
+            auto_approve=self.auto_approve,
+            managed_policy=managed_policy,
+            mode_table=self.mode_table,
+        )
+
+    @property
+    def bus(self) -> Optional[EventBus]:
+        """事件总线由执行器持有；属性保留是为了让宿主继续 ``policy.bus = loop.bus``。"""
+        return self.approvals.bus
+
+    @bus.setter
+    def bus(self, value: Optional[EventBus]) -> None:
+        self.approvals.bus = value
 
     async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
         name = tool_call.name
@@ -163,7 +138,7 @@ class ToolPermissionPolicy:
                 governance.security_decision.reason
                 or "AgentContract 要求人工审批",
                 ctx=ctx,
-                force_approval=True,
+                bypass=AskBypass.FORCE_HUMAN,
             )
         descriptor = ctx.tool_descriptor
         local_read_only = bool(
@@ -183,21 +158,32 @@ class ToolPermissionPolicy:
                 matched_rule_ids=matched_rule_ids,
             )
 
-        restricted = restricts_to_local_read_only(ctx.runtime)
-        if restricted and (
-            name in NETWORK_TOOLS
-            or not (local_read_only or name in READONLY_TOOLS)
-        ):
-            return deny(
-                "当前 read-only/plan/review 权限模式禁止有副作用的工具"
-                f"（含网络）: {name}"
+        if restricts_to_local_read_only(ctx.runtime, mode_table=self.mode_table):
+            facts = ModeToolFacts(
+                tool_name=name,
+                mode=ctx.runtime.permission_mode,
+                read_only=bool(local_read_only or name in READONLY_TOOLS),
+                # 描述符是权威来源；名单只覆盖尚未声明 network_access 的存量工具。
+                network=bool(
+                    (descriptor is not None and descriptor.network_access)
+                    or name in LEGACY_NETWORK_TOOLS
+                ),
             )
+            reason = self.mode_table.restrict_reason(facts.mode, facts)
+            if reason is None and (facts.network or not facts.read_only):
+                # run_mode=REVIEW：约束与只读模式一致，但不是权限模式语义。
+                reason = (
+                    "review 运行模式禁止有副作用的工具（含网络）"
+                    f": {name}"
+                )
+            if reason is not None:
+                return deny(reason)
 
         if local_read_only or name in READONLY_TOOLS:
             if rule_match is not None and rule_match.decision is RuleDecision.ASK:
                 return await self._ask(
                     tool_call, rule_match.reason, ctx=ctx,
-                    ignore_rules=True, force_approval=True,
+                    bypass=AskBypass.FORCE_HUMAN,
                     matched_rule_ids=matched_rule_ids)
             return replace(ALLOW, matched_rule_ids=matched_rule_ids)
 
@@ -205,7 +191,7 @@ class ToolPermissionPolicy:
             if rule_match is not None and rule_match.decision is RuleDecision.ASK:
                 return await self._ask(
                     tool_call, rule_match.reason, ctx=ctx,
-                    ignore_rules=True, force_approval=True,
+                    bypass=AskBypass.FORCE_HUMAN,
                     matched_rule_ids=matched_rule_ids)
             protected = classify_protected_path(
                 str(tool_call.arguments.get("path", "")), ctx.workspace_root)
@@ -233,7 +219,7 @@ class ToolPermissionPolicy:
             if rule_match is not None and rule_match.decision is RuleDecision.ASK:
                 return await self._ask(
                     tool_call, rule_match.reason, ctx=ctx,
-                    ignore_rules=True, force_approval=True,
+                    bypass=AskBypass.FORCE_HUMAN,
                     matched_rule_ids=matched_rule_ids)
             return Decision(
                 True,
@@ -253,10 +239,11 @@ class ToolPermissionPolicy:
         )
         return await self._ask(
             tool_call, reason, ctx=ctx,
-            ignore_rules=rule_match is not None,
-            force_approval=(
-                rule_match is not None
-                and rule_match.decision is RuleDecision.ASK),
+            # 命中显式 ask 规则时跳过旧版 allow 规则，避免被历史规则翻盘。
+            bypass=(
+                AskBypass.FORCE_HUMAN
+                if rule_match is not None
+                else AskBypass.NONE),
             matched_rule_ids=matched_rule_ids,
         )
 
@@ -304,8 +291,7 @@ class ToolPermissionPolicy:
                     f"{command_match.reason}；风险：{reason}",
                     command=command,
                     ctx=ctx,
-                    ignore_rules=True,
-                    force_approval=True,
+                    bypass=AskBypass.FORCE_HUMAN,
                     matched_rule_ids=matched_rule_ids,
                 )
             if command_match.decision is RuleDecision.ALLOW:
@@ -322,8 +308,7 @@ class ToolPermissionPolicy:
                         f"程序级 allow 规则不能免审批高风险命令；风险：{reason}",
                         command=command,
                         ctx=ctx,
-                        ignore_rules=True,
-                        force_approval=True,
+                        bypass=AskBypass.FORCE_HUMAN,
                         matched_rule_ids=matched_rule_ids,
                     )
                 return Decision(
@@ -343,230 +328,25 @@ class ToolPermissionPolicy:
         self,
         tool_call: ToolCall,
         reason: str,
-        command: Optional[str] = None,
         *,
-        ctx: Optional[ToolContext] = None,
-        ignore_rules: bool = False,
-        force_approval: bool = False,
+        ctx: ToolContext,
+        command: Optional[str] = None,
+        bypass: AskBypass = AskBypass.NONE,
         matched_rule_ids: tuple[str, ...] = (),
     ) -> Decision:
-        action_request = (
-            build_action_approval_request(tool_call, ctx, reason)
-            if ctx is not None else None
-        )
-        approval_case = None
-        if (
-            action_request is not None
-            and self.approval_case_store is not None
-        ):
-            approval_case = self.approval_case_store.create(
-                action_request,
-                principal_digest=(
-                    ctx.principal_digest if ctx is not None else ""),
-                delegation_id=(
-                    ctx.delegation_id if ctx is not None else ""),
-                delegation_digest=(
-                    ctx.delegation_digest if ctx is not None else ""),
-            )
-        # 1) 旧版持久化规则仅在没有显式 ask/更高优先级规则时生效。
-        if not ignore_rules and command is not None and self.rules.matches(command):
-            return _with_rule_ids(Decision(
-                True, f"命中已存 allow 规则: {reason}", "stored-allow-rule"),
-                ("stored-allow-rule",),
-            )
-        # 2) 全自动批准模式
-        runtime_auto = bool(
-            ctx is not None
-            and ctx.runtime.permission_mode is PermissionMode.AUTO_APPROVE
-        )
-        auto_disabled = (
-            self.managed_policy is not None
-            and not self.managed_policy.allow_auto_approve
-        )
-        if not force_approval and not auto_disabled and (
-                self.auto_approve or runtime_auto):
-            source = "运行时权限模式" if runtime_auto else "--auto-approve"
-            grant = (
-                grant_approval(
-                    action_request,
-                    approver_id=f"policy:{source}",
-                    scope=ApprovalScope.ONCE,
-                    metadata={"reason": reason},
-                )
-                if action_request is not None else None
-            )
-            if (
-                approval_case is not None
-                and grant is not None
-                and self.approval_case_store is not None
-            ):
-                self.approval_case_store.approve(
-                    approval_case.case_id, grant)
-            return _with_rule_ids(Decision(
-                True, f"{source}自动批准: {reason}", "auto-approval",
-                grant=grant), matched_rule_ids)
-        # 3) 交互审批
-        approval_id = str(tool_call.id or "").strip()
-        if (
-            approval_case is not None
-            and approval_case.expired()
-            and self.approval_case_store is not None
-        ):
-            self.approval_case_store.expire(approval_case.case_id)
-            return _with_rule_ids(deny(
-                "审批请求已过期",
-                policy_id="interactive-approval",
-                approval_id=approval_id,
-            ), matched_rule_ids)
-        if self.bus is not None:
-            await self.bus.emit(ApprovalRequested(
-                tool_call,
-                reason,
-                request_id=approval_id,
-                approval_request=(
-                    {
-                        **(
-                            action_request.to_dict()
-                            if action_request is not None else {}
-                        ),
-                        **(
-                            {"approval_case_id": approval_case.case_id}
-                            if approval_case is not None else {}
-                        ),
-                    }
-                ),
-            ))
-        waiting = False
-        if ctx is not None:
-            await ctx.emit_waiting(WaitCondition(
-                kind=WaitKind.APPROVAL,
-                request_id=approval_id,
-                reason=reason,
-                metadata=(
-                    {"approval_case_id": approval_case.case_id}
-                    if approval_case is not None else {}
-                ),
-            ))
-            waiting = True
-        try:
-            if self.approver is None:
-                if (
-                    approval_case is not None
-                    and self.approval_case_store is not None
-                ):
-                    self.approval_case_store.deny(
-                        approval_case.case_id,
-                        "no interactive approver",
-                    )
-                return _with_rule_ids(deny(
-                    f"非交互模式且无审批器，已拒绝（{reason}）",
-                    policy_id="interactive-approval",
-                    approval_id=approval_id,
-                ), matched_rule_ids)
-            structured = getattr(
-                getattr(self.approver, "__self__", None),
-                "request_action",
-                None,
-            )
-            if callable(structured) and action_request is not None:
-                answer = structured(tool_call, reason, action_request)
-            else:
-                answer = self.approver(tool_call, reason)
-            if inspect.isawaitable(answer):
-                answer = await answer
-            if action_request is not None:
-                expected_versions = dict(action_request.preview.target_versions)
-                actual_versions = file_target_versions(
-                    tuple(expected_versions),
-                    workspace_root=ctx.workspace_root if ctx is not None else None,
-                )
-                if expected_versions != actual_versions:
-                    if (
-                        approval_case is not None
-                        and self.approval_case_store is not None
-                    ):
-                        self.approval_case_store.reapproval(
-                            approval_case.case_id,
-                            "target versions changed during approval",
-                        )
-                    return _with_rule_ids(deny(
-                        "审批期间目标对象版本发生变化，请重新审批",
-                        policy_id="interactive-approval",
-                        approval_id=approval_id,
-                    ), matched_rule_ids)
-            if answer == "always":
-                if command is not None:
-                    self.rules.add(command)
-                grant = (
-                    grant_approval(
-                        action_request,
-                        approver_id="interactive-user",
-                        scope=ApprovalScope.ACTION_CLASS,
-                        metadata={"reason": reason, "answer": "always"},
-                    )
-                    if action_request is not None else None
-                )
-                if (
-                    approval_case is not None
-                    and grant is not None
-                    and self.approval_case_store is not None
-                ):
-                    self.approval_case_store.approve(
-                        approval_case.case_id, grant)
-                return _with_rule_ids(Decision(
-                    True, f"用户批准（always）: {reason}",
-                    "interactive-approval", approval_id, grant),
-                    matched_rule_ids,
-                )
-            if answer == "yes":
-                grant = (
-                    grant_approval(
-                        action_request,
-                        approver_id="interactive-user",
-                        scope=ApprovalScope.ONCE,
-                        metadata={"reason": reason, "answer": "yes"},
-                    )
-                    if action_request is not None else None
-                )
-                if (
-                    approval_case is not None
-                    and grant is not None
-                    and self.approval_case_store is not None
-                ):
-                    self.approval_case_store.approve(
-                        approval_case.case_id, grant)
-                return _with_rule_ids(Decision(
-                    True, f"用户批准: {reason}",
-                    "interactive-approval", approval_id, grant),
-                    matched_rule_ids,
-                )
-            if (
-                approval_case is not None
-                and self.approval_case_store is not None
-            ):
-                self.approval_case_store.deny(
-                    approval_case.case_id, "approver denied")
-            return _with_rule_ids(deny(
-                f"用户拒绝（{reason}）",
-                policy_id="interactive-approval",
-                approval_id=approval_id,
-            ), matched_rule_ids)
-        except BaseException:
-            if (
-                approval_case is not None
-                and self.approval_case_store is not None
-            ):
-                current_case = self.approval_case_store.get(
-                    approval_case.case_id)
-                if current_case is not None and not current_case.terminal:
-                    self.approval_case_store.deny(
-                        approval_case.case_id,
-                        "approval interaction failed",
-                    )
-            raise
-        finally:
-            if waiting and ctx is not None:
-                await ctx.emit_resumed(approval_id)
+        """交给执行器：审计入档 → 快捷放行 → 交互签发。
+
+        ``ctx`` 必填：没有运行时上下文就没有审计与等待事件，这类调用应当直接失败，
+        而不是"跳过记账但照样放行"。
+        """
+        return await self.approvals.request(ApprovalRequest(
+            tool_call=tool_call,
+            reason=reason,
+            ctx=ctx,
+            command=command,
+            bypass=bypass,
+            matched_rule_ids=matched_rule_ids,
+        ))
 
 
 class EnterpriseGuardPolicy:
@@ -623,19 +403,6 @@ def _combine_rule_matches(
             if match is not None and match.decision is decision:
                 return match
     return None
-
-
-def _with_rule_ids(
-    decision: Decision,
-    rule_ids: tuple[str, ...],
-) -> Decision:
-    return replace(
-        decision,
-        matched_rule_ids=tuple(dict.fromkeys((
-            *decision.matched_rule_ids,
-            *rule_ids,
-        ))),
-    )
 
 
 # ---------------------------------------------------------------------------

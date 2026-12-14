@@ -14,10 +14,27 @@ from __future__ import annotations
 from .sandbox import ExecutionSandbox
 
 __all__ = [
+    "REMOVED_BACKENDS",
     "degradation_notice",
     "degradation_reason",
     "is_degraded",
+    "removed_backend_reason",
 ]
+
+#: 随 Windows 支持一并删除的后端。显式选择它们必须给出可操作的错误，
+#: 而不是静默回退（"以为开了隔离，其实只做了静态审计"）。
+REMOVED_BACKENDS = {
+    "appcontainer": (
+        "sandbox backend \"appcontainer\" 已随 Windows 支持移除"
+        "（见 docs/windows-test-portability.md）；"
+        "macOS 请用 seatbelt，Linux 请用 bubblewrap 或 container"
+    ),
+}
+
+
+def removed_backend_reason(backend: object) -> str:
+    """返回"该后端已被移除"的说明；未移除时返回空串。"""
+    return REMOVED_BACKENDS.get(str(backend or "").strip().lower(), "")
 
 
 def is_degraded(sandbox: ExecutionSandbox) -> bool:
@@ -30,14 +47,13 @@ def degradation_reason(sandbox: ExecutionSandbox) -> str:
         return ""
     platform = sandbox.process_platform
     if platform.windows or platform.system.lower().startswith("win"):
-        # Explicit non-support: there is no AppContainer/Job Object backend yet.
-        # Do not let "auto" imply kernel-level isolation on Windows.
+        # Windows 已不受支持：auto 只能退化为 static，不得暗示内核级隔离。
         return (
-            "Windows auto 不启用 AppContainer；"
+            "Windows 不在受支持范围（macOS/Linux）；"
             "当前为 static 命令审计 + taskkill 进程树隔离，"
-            "不提供文件/网络隔离。"
-            "需要 OS 级隔离请显式 --sandbox-backend appcontainer"
-            "（实验，fail-closed）；"
+            "不提供文件/网络隔离；"
+            "需要 OS 级隔离请迁移到 Linux（bubblewrap/container）"
+            "或 macOS（Seatbelt），"
             "或在 [sandbox].require_os_isolation=true 时让启动失败"
         )
     if sandbox.requested_backend == "auto":

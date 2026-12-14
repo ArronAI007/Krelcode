@@ -8,7 +8,7 @@ from typing import Sequence
 from urllib.parse import ParseResult, urlparse
 
 from .commands import _tokenize, _tokenize_cmd
-from .sandbox_audit import _inside
+from .sandbox_audit_paths import _inside
 
 _INSTALL_NAME = re.compile(
     r"(?:^|[._-])(?P<app>[a-z0-9][a-z0-9._-]{1,50}?)"

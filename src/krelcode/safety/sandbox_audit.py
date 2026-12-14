@@ -1,35 +1,44 @@
-"""Static command and path audit for the execution Sandbox.
+"""Sandbox 的静态审计入口：命令级结论 + 路径审计编排。
 
-This module is provider- and process-neutral. It classifies a concrete shell
-command before execution, including user-level installation scopes and nested
-shell wrappers. OS-level confinement remains in ``safety.sandbox``.
+本模块只做审计判定（allow/deny 理由），形状归一化在 ``sandbox_audit_tokens``、
+路径与敏感文件判定在 ``sandbox_audit_paths``。OS 级隔离仍在 ``safety.sandbox``。
 """
 
 from __future__ import annotations
 
-import glob as globlib
 import ntpath
 import os
 import re
-import shlex
-import stat
-import subprocess
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence
 
-from .commands import (
-    FIND_ACTION_OPTIONS,
-    REDIRECTS,
-    SEPARATORS,
-    _tokenize,
-    _tokenize_cmd,
+from .commands import REDIRECTS, SEPARATORS, _tokenize, _tokenize_cmd
+from .sandbox_audit_paths import (
+    SYSTEM_READ_ROOTS,
+    _SAFE_DEVICE_PATHS,
+    _WINDOWS_ABSOLUTE_PATH,
+    _audit_expanded_globs,
+    _contains_sensitive_path,
+    _inside,
+    _is_hardlinked_file,
+    _is_system_executable,
+    _is_url,
+    _looks_like_path,
+    _looks_like_sensitive_path_token,
+    _resolve_token,
 )
-from ..core.secret_guard import classify_secret_path
+from .sandbox_audit_tokens import (
+    _PATH_ASSIGNMENT,
+    _embedded_commands,
+    _effective_program_index,
+    _git_subcommand,
+    _has_path_separator,
+    _join_tokens,
+    _program_name,
+    _split_segments,
+    _unwrap_env,
+)
 
-SYSTEM_READ_ROOTS = (
-    "/bin", "/sbin", "/usr", "/System", "/Library", "/opt",
-    "/private/etc", "/dev", "/proc", "/lib", "/lib64", "/etc", "/sys",
-)
 
 NETWORK_PROGRAMS = {
     "curl", "wget", "fetch", "nc", "netcat", "telnet", "ssh", "scp", "sftp",
@@ -54,16 +63,12 @@ DEFAULT_USER_INSTALL_DIRS = (
     ".local/state",
 )
 
-_SHELL_COMMAND_FLAGS = {"-c", "/c", "--command", "-lc", "-ec", "-xc"}
-_PATH_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$")
-_SAFE_DEVICE_PATHS = {"/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"}
 _PRIVILEGE_PROGRAMS = {"sudo", "su", "doas", "pkexec"}
 _DYNAMIC_PATH_VARIABLE = re.compile(
     r"\$(?:\{)?(?:HOME|PWD|OLDPWD)(?:\})?", re.IGNORECASE)
 _SHELL_VARIABLE = re.compile(r"\$(?:\{)?[A-Za-z_][A-Za-z0-9_]*")
 _CMD_VARIABLE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*%")
 _CMD_DELAYED_VARIABLE = re.compile(r"![A-Za-z_][A-Za-z0-9_]*!")
-_WINDOWS_ABSOLUTE_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
 _WINDOWS_OPTION = re.compile(r"^/[A-Za-z][A-Za-z0-9_-]*$")
 
 
@@ -339,10 +344,6 @@ def _powershell_encoded_command(command: str) -> bool:
     ))
 
 
-def _join_tokens(tokens: Sequence[str], *, shell_dialect: str) -> str:
-    if shell_dialect == "cmd":
-        return subprocess.list2cmdline(list(tokens))
-    return shlex.join(tokens)
 
 
 def audit_argv_paths(
@@ -479,415 +480,46 @@ def _network_violation(tokens: Sequence[str]) -> Optional[str]:
     return None
 
 
-def _effective_program_index(args: Sequence[str]) -> int:
-    """Skip env/command wrappers and environment assignments."""
-    index = 0
-    while index < len(args):
-        program = _program_name(args[index])
-        if program not in {"env", "command", "exec"}:
-            return index
-        index += 1
-        while index < len(args):
-            token = args[index]
-            if (
-                _PATH_ASSIGNMENT.match(token)
-                or (token.startswith("-") and token != "-")
-            ):
-                index += 1
-                continue
-            break
-    return max(0, len(args) - 1)
 
 
-def _git_subcommand(args: Sequence[str]) -> str:
-    """Skip git global options and return the actual subcommand."""
-    options_with_value = {
-        "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path",
-        "--config-env", "--super-prefix",
-    }
-    index = 0
-    while index < len(args):
-        token = args[index]
-        if token in options_with_value:
-            index += 2
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
-        return token.lower()
-    return ""
 
 
-def _is_shell_command_flag(token: str) -> bool:
-    if token in _SHELL_COMMAND_FLAGS:
-        return True
-    return (
-        token.startswith("-")
-        and not token.startswith("--")
-        and "c" in token[1:]
-    )
 
 
-def _resolve_token(
-    token: str,
-    cwd: Path,
-    *,
-    windows_paths: bool = False,
-) -> Optional[Path]:
-    if "\x00" in token:
-        return None
-    if token.startswith("~"):
-        return Path(token).expanduser().resolve()
-    if windows_paths and not _WINDOWS_ABSOLUTE_PATH.match(token):
-        token = token.replace("\\", "/")
-    path = Path(token)
-    if not path.is_absolute():
-        path = cwd / path
-    try:
-        return path.resolve()
-    except (OSError, ValueError):
-        return None
 
 
-def _looks_like_path(
-    token: str,
-    cwd: Path,
-    *,
-    windows_paths: bool = False,
-) -> bool:
-    if token in {".", ".."} or token.startswith(
-            ("/", "~", "./", "../", ".\\", "..\\")):
-        return True
-    if windows_paths and _WINDOWS_ABSOLUTE_PATH.match(token):
-        return True
-    if "/" not in token and "\\" not in token:
-        try:
-            return (cwd / token).exists()
-        except OSError:
-            return False
-    resolved = _resolve_token(token, cwd, windows_paths=windows_paths)
-    if resolved is None:
-        return False
-    return resolved.exists() or not _inside(resolved, cwd)
 
 
-def _looks_like_sensitive_path_token(
-    token: str,
-    cwd: Path,
-    allowed_roots: Sequence[Path],
-    *,
-    windows_paths: bool = False,
-) -> bool:
-    resolved = _resolve_token(token, cwd, windows_paths=windows_paths)
-    return resolved is not None and _contains_sensitive_path(
-        resolved, allowed_roots)
 
 
-def _contains_sensitive_path(
-    path: Path,
-    allowed_roots: Sequence[Path],
-) -> bool:
-    return any(
-        classify_secret_path(path, root) is not None
-        for root in allowed_roots
-    )
 
 
-def _is_hardlinked_file(path: Path) -> bool:
-    try:
-        value = path.stat()
-        return stat.S_ISREG(value.st_mode) and value.st_nlink != 1
-    except OSError:
-        return False
 
 
-def _audit_expanded_globs(
-    token: str,
-    cwd: Path,
-    allowed_roots: Sequence[Path],
-    *,
-    windows_paths: bool = False,
-) -> Optional[str]:
-    if not any(char in token for char in "*?["):
-        return None
-    if windows_paths and not _WINDOWS_ABSOLUTE_PATH.match(token):
-        token = token.replace("\\", "/")
-    pattern = Path(token).expanduser()
-    if not pattern.is_absolute():
-        pattern = cwd / pattern
-    try:
-        matches = globlib.glob(str(pattern), recursive=True, include_hidden=True)
-    except (OSError, ValueError, re.error):
-        return f"无法安全展开 glob: {token}"
-    for raw_match in matches:
-        try:
-            resolved = Path(raw_match).resolve(strict=True)
-        except (OSError, ValueError):
-            continue
-        if _contains_sensitive_path(resolved, allowed_roots):
-            return f"glob 命中敏感路径: {resolved}"
-        if not any(_inside(resolved, root) for root in allowed_roots):
-            return f"glob 展开越出 Sandbox 允许范围: {resolved}"
-        if _is_hardlinked_file(resolved):
-            return f"glob 命中硬链接文件: {resolved}"
-    return None
 
 
-def _split_segments(tokens: Sequence[str]) -> List[List[str]]:
-    segments: List[List[str]] = []
-    current: List[str] = []
-    for token in tokens:
-        if token in SEPARATORS or token in REDIRECTS:
-            if current:
-                segments.append(current)
-                current = []
-            continue
-        current.append(token)
-    if current:
-        segments.append(current)
-    return segments
 
 
-def _unwrap_env(args: Sequence[str]) -> Optional[List[str]]:
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg == "--":
-            index += 1
-            break
-        if arg in {"-S", "--split-string"}:
-            if index + 1 >= len(args):
-                return None
-            try:
-                return _tokenize(args[index + 1])
-            except ValueError:
-                return [args[index + 1]]
-        if arg.startswith("--split-string="):
-            try:
-                return _tokenize(arg.split("=", 1)[1])
-            except ValueError:
-                return [arg.split("=", 1)[1]]
-        if arg in {"-u", "--unset", "-C", "--chdir"}:
-            index += 2
-            continue
-        if arg.startswith(("--unset=", "--chdir=")):
-            index += 1
-            continue
-        if arg.startswith("-") and arg != "-":
-            index += 1
-            continue
-        break
-    while index < len(args) and _PATH_ASSIGNMENT.match(args[index]):
-        index += 1
-    return list(args[index:]) if index < len(args) else None
 
 
-def _unwrap_runtime_wrapper(
-    program: str,
-    args: Sequence[str],
-) -> Optional[List[str]]:
-    index = 0
-    if program == "command":
-        while index < len(args) and args[index] in {"-p", "--"}:
-            index += 1
-        return list(args[index:]) if index < len(args) else None
-    if program == "exec":
-        while index < len(args) and args[index] == "--":
-            index += 1
-        return list(args[index:]) if index < len(args) else None
-    if program == "nohup":
-        while index < len(args) and args[index] == "--":
-            index += 1
-        return list(args[index:]) if index < len(args) else None
-    if program == "nice":
-        while index < len(args):
-            arg = args[index]
-            if arg in {"-n", "--adjustment"}:
-                index += 2
-                continue
-            if arg.startswith(("--adjustment=", "-")) and arg != "-":
-                index += 1
-                continue
-            break
-        return list(args[index:]) if index < len(args) else None
-    if program == "time":
-        while index < len(args) and args[index] in {
-                "-p", "-v", "--verbose", "--"}:
-            index += 1
-        return list(args[index:]) if index < len(args) else None
-    if program == "timeout":
-        while index < len(args) and args[index].startswith("-"):
-            if args[index] in {"-s", "--signal", "-k", "--kill-after"}:
-                index += 2
-            else:
-                index += 1
-        if index >= len(args):
-            return None
-        index += 1
-        return list(args[index:]) if index < len(args) else None
-    if program == "stdbuf":
-        while index < len(args) and args[index].startswith("-"):
-            if args[index] in {"-i", "-o", "-e"}:
-                index += 2
-            else:
-                index += 1
-        return list(args[index:]) if index < len(args) else None
-    return list(args)
 
 
-def _unwrap_xargs(args: Sequence[str]) -> Optional[List[str]]:
-    value_options = {
-        "-I", "-n", "-P", "-L", "-s", "-E", "-d", "--delimiter",
-        "--max-args", "--max-procs", "--max-lines", "--max-chars",
-        "--eof", "--replace", "--arg-file",
-    }
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg == "--":
-            index += 1
-            break
-        if arg in value_options:
-            index += 2
-            continue
-        if arg.startswith("-"):
-            index += 1
-            continue
-        break
-    return list(args[index:]) if index < len(args) else None
 
 
-def _option_value(args: Sequence[str], option: str) -> Optional[str]:
-    for index, arg in enumerate(args):
-        if arg == option and index + 1 < len(args):
-            return args[index + 1]
-        if arg.startswith(f"{option}="):
-            return arg.split("=", 1)[1]
-    return None
 
 
-def _embedded_commands(tokens: Sequence[str]) -> List[List[str]]:
-    embedded: List[List[str]] = []
-    for args in _split_segments(tokens):
-        if not args:
-            continue
-        program = _program_name(args[0])
-        program_args = args[1:]
-        if program in {"sh", "bash", "zsh", "dash", "ksh"}:
-            for index, arg in enumerate(program_args):
-                if _is_shell_command_flag(arg) and index + 1 < len(program_args):
-                    embedded.append([program_args[index + 1]])
-                    break
-        elif program == "cmd":
-            for index, arg in enumerate(program_args):
-                if arg.lower() in {"/c", "/k"} and index + 1 < len(program_args):
-                    try:
-                        embedded.append(_tokenize_cmd(program_args[index + 1]))
-                    except ValueError:
-                        embedded.append([program_args[index + 1]])
-                    break
-        elif program in {"powershell", "pwsh"}:
-            for index, arg in enumerate(program_args):
-                nested = _powershell_command_argument(program_args, index)
-                if nested is None:
-                    continue
-                try:
-                    embedded.append(_tokenize_cmd(
-                        nested, semicolon_as_separator=True))
-                except ValueError:
-                    embedded.append([nested])
-                break
-        elif program == "eval" and program_args:
-            embedded.append([program_args[0]])
-        elif program == "env":
-            nested_env_tokens = _unwrap_env(program_args)
-            if nested_env_tokens:
-                embedded.append(nested_env_tokens)
-        elif program in {
-                "command", "exec", "nohup", "nice", "time", "timeout", "stdbuf"}:
-            wrapped_tokens = _unwrap_runtime_wrapper(program, program_args)
-            if wrapped_tokens:
-                embedded.append(wrapped_tokens)
-        elif program == "find":
-            for index, arg in enumerate(program_args):
-                if arg in FIND_ACTION_OPTIONS and arg not in {
-                        "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}:
-                    if program_args[index + 1:]:
-                        embedded.append(program_args[index + 1:])
-                    break
-        elif program == "xargs":
-            xargs_tokens = _unwrap_xargs(program_args)
-            if xargs_tokens:
-                embedded.append(xargs_tokens)
-        elif program == "sort":
-            value = _option_value(program_args, "--compress-program")
-            if value:
-                try:
-                    embedded.append(_tokenize(value))
-                except ValueError:
-                    embedded.append([value])
-        elif program == "rg":
-            value = _option_value(program_args, "--pre")
-            if value:
-                try:
-                    embedded.append(_tokenize(value))
-                except ValueError:
-                    embedded.append([value])
-    return embedded
 
 
-def _is_system_executable(path: Path) -> bool:
-    return any(
-        _inside(path, Path(root).resolve())
-        for root in SYSTEM_READ_ROOTS
-        if Path(root).exists()
-    )
 
 
-def _has_path_separator(token: str) -> bool:
-    return "/" in token or "\\" in token or token.startswith("~")
 
 
-def _program_name(token: str) -> str:
-    """Normalize POSIX/Windows executable names and strip a Windows suffix."""
-    base = ntpath.basename(str(token).replace("/", "\\")).lower()
-    for suffix in (".exe", ".com", ".cmd", ".bat"):
-        if base.endswith(suffix):
-            return base[:-len(suffix)]
-    return base
 
 
-def _powershell_command_argument(
-    args: Sequence[str],
-    index: int,
-) -> Optional[str]:
-    raw = args[index]
-    lowered = raw.lower().strip('"')
-    for prefix in ("-command", "-c"):
-        if lowered.startswith(prefix + ":"):
-            return raw.split(":", 1)[1].strip('"') or None
-        exact = lowered == prefix
-        abbreviated = (
-            prefix == "-command"
-            and len(lowered) >= 3
-            and prefix.startswith(lowered)
-        )
-        if (exact or abbreviated) and index + 1 < len(args):
-            return args[index + 1]
-    return None
 
 
-def _is_url(token: str) -> bool:
-    return bool(re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", token))
 
 
-def _inside(path: Path, root: Path) -> bool:
-    try:
-        path = path.resolve()
-        root = root.resolve()
-    except OSError:
-        return False
-    return path == root or root in path.parents
 
 
 __all__ = [

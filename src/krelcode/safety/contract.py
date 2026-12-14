@@ -17,16 +17,15 @@ from typing import Mapping, Optional, Tuple
 
 from krelcode.contracts.runtime_task import PermissionMode, RunMode
 from krelcode.contracts.runtime_ports import RuntimeSnapshot
+from krelcode.contracts.security_modes import (
+    DEFAULT_PERMISSION_MODES,
+    PermissionModeTable,
+)
 from ..contracts.tool import ToolSource
 from ..contracts.safety import SandboxPort
 
 
 CONTRACT_VERSION = "1"
-NETWORK_TOOLS = frozenset({
-    "web_fetch", "web_search",
-    "browser_open", "browser_click", "browser_snapshot",
-    "browser_download", "browser_close",
-})
 
 
 @dataclass(frozen=True)
@@ -146,10 +145,8 @@ class ModePermissionContract:
     @property
     def read_only_restricted(self) -> bool:
         return (
-            self.permission_mode in {
-                PermissionMode.READ_ONLY,
-                PermissionMode.PLAN,
-            }
+            DEFAULT_PERMISSION_MODES.restricts_side_effects(
+                self.permission_mode)
             or self.run_mode is RunMode.REVIEW
         )
 
@@ -341,25 +338,23 @@ def build_mode_permission_contract(
     sandbox_enabled: bool = True,
     policy: object = None,
     subagent_definition: str = "",
+    mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
 ) -> ModePermissionContract:
     """Build the single L5 contract used by prompt rendering and diagnostics."""
-    approval = _approval_contract(policy, runtime)
+    approval = _approval_contract(policy, runtime, mode_table)
     sandbox_snapshot = _sandbox_contract(
         sandbox,
         sandbox_enabled,
         protected_paths_enforced=(
             _is_sandbox_policy(policy)),
     )
+    descriptor = mode_table.descriptor(runtime.permission_mode)
     restricted = (
-        runtime.permission_mode in {
-            PermissionMode.READ_ONLY,
-            PermissionMode.PLAN,
-        }
+        descriptor.gate.restricts_side_effects
         or runtime.run_mode is RunMode.REVIEW
     )
     if restricted:
-        side_effect_policy = (
-            "side effects denied; only local read-only tools may execute")
+        side_effect_policy = descriptor.side_effect_policy
     elif approval.profile in {"allow-all", "no approval policy"}:
         side_effect_policy = (
             "read-only calls may run in parallel; mutating calls run one at a "
@@ -368,27 +363,13 @@ def build_mode_permission_contract(
         side_effect_policy = (
             "read-only calls may run in parallel; mutating calls run one at a "
             "time and follow the installed custom approval policy")
-    elif runtime.permission_mode is PermissionMode.AUTO_APPROVE:
-        side_effect_policy = (
-            "read-only calls may run in parallel; mutating calls run one at a "
-            "time; routine ASK requests are auto-approved, DENY and explicit ASK "
-            "rules remain authoritative"
-        )
     else:
-        side_effect_policy = (
-            "read-only calls may run in parallel; mutating calls run one at a "
-            "time and remain subject to approval rules"
-        )
+        side_effect_policy = descriptor.side_effect_policy
 
-    if runtime.permission_mode is PermissionMode.PLAN:
-        plan_behavior = (
-            "investigation only; submit a plan and wait for explicit approval "
-            "before execution"
-        )
-    elif runtime.run_mode is RunMode.REVIEW:
+    if runtime.run_mode is RunMode.REVIEW:
         plan_behavior = "review-only; no execution approval can enable side effects"
     else:
-        plan_behavior = "no pending plan approval gate"
+        plan_behavior = descriptor.plan_behavior
 
     mcp_scope_restricted = runtime.mcp_allowlist is not None
     mcp_scope = tuple(runtime.mcp_allowlist or ())
@@ -424,13 +405,14 @@ def local_read_only_tool(source: object, read_only: bool) -> bool:
     )
 
 
-def restricts_to_local_read_only(runtime: RuntimeSnapshot) -> bool:
+def restricts_to_local_read_only(
+    runtime: RuntimeSnapshot,
+    *,
+    mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
+) -> bool:
     """Shared predicate used by tool exposure and approval enforcement."""
     return (
-        runtime.permission_mode in {
-            PermissionMode.READ_ONLY,
-            PermissionMode.PLAN,
-        }
+        mode_table.restricts_side_effects(runtime.permission_mode)
         or runtime.run_mode is RunMode.REVIEW
     )
 
@@ -438,31 +420,22 @@ def restricts_to_local_read_only(runtime: RuntimeSnapshot) -> bool:
 def narrow_permission_mode(
     parent: PermissionMode | str,
     requested: PermissionMode | str,
+    *,
+    mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
 ) -> PermissionMode:
     """Return the least-permissive mode allowed by the parent boundary.
 
-    AUTO_APPROVE is the least restrictive mode, DEFAULT is next, and the two
-    side-effect-free modes are strictest.  PLAN is stricter than READ_ONLY
-    because it additionally carries the plan-approval gate.
+    严格度排名由权限模式表（``contracts/security_modes.py``）提供：PLAN 比
+    READ_ONLY 更严，因为它额外带 plan 审批门。判定逻辑住在表里，本函数只做委托，
+    避免再出现这里一套排名、企业策略另一套排名的分叉。
     """
-    parent_mode = PermissionMode(parent)
-    requested_mode = PermissionMode(requested)
-    strictness = {
-        PermissionMode.AUTO_APPROVE: 3,
-        PermissionMode.DEFAULT: 2,
-        PermissionMode.READ_ONLY: 1,
-        PermissionMode.PLAN: 0,
-    }
-    return (
-        parent_mode
-        if strictness[parent_mode] <= strictness[requested_mode]
-        else requested_mode
-    )
+    return mode_table.narrow(parent, requested)
 
 
 def _approval_contract(
     policy: object,
     runtime: RuntimeSnapshot,
+    mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
 ) -> ApprovalContractSnapshot:
     policy_name = type(policy).__name__ if policy is not None else "None"
     if policy is None:
@@ -491,7 +464,7 @@ def _approval_contract(
         has_approver = getattr(policy, "approver", None) is not None
         auto_approve = bool(
             getattr(policy, "auto_approve", False)
-            or runtime.permission_mode is PermissionMode.AUTO_APPROVE
+            or mode_table.auto_approves_ask(runtime.permission_mode)
         )
         if auto_approve:
             profile = "auto-approve with explicit-ask exceptions"
@@ -586,7 +559,6 @@ __all__ = [
     "SandboxContractSnapshot",
     "ToolExposureSnapshot",
     "build_mode_permission_contract",
-    "NETWORK_TOOLS",
     "local_read_only_tool",
     "narrow_permission_mode",
     "restricts_to_local_read_only",

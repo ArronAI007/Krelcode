@@ -1562,8 +1562,9 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 
 `auto` 会实际探测 `sandbox-exec`/`bwrap` 是否可运行；探测失败自动降级为
 `static` 并在启动时告警（`SandboxDegraded` 事件 + `[sandbox] 已降级` 日志）。
-**Windows 已不在支持范围**（见 README）。`safety/appcontainer_*.py` 保留为历史实现，
-不再进入 CI 或发布承诺；macOS/Linux 请使用 seatbelt / bubblewrap / container / static。
+**Windows 已不在支持范围**（见 README）。`safety/appcontainer_*.py` 已删除：
+显式选择 `appcontainer` 会直接失败并提示可用后端，不会静默降级为 `static`；
+macOS/Linux 请使用 seatbelt / bubblewrap / container / static。
 需要强隔离的部署应使用 Linux（bubblewrap/container）或 macOS（Seatbelt）；
 若要求“没有 OS 隔离就不启动”，设置 `[sandbox].require_os_isolation = true`，
 `auto` 降级时会直接失败并给出原因。需要强隔离时应显式检查

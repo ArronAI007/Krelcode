@@ -22,6 +22,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
+from ..contracts.security_modes import (
+    DEFAULT_PERMISSION_MODES,
+    parse_permission_mode as _parse_permission_mode,
+    permission_mode_rank,
+)
 from ..contracts.tool import PermissionMode
 
 
@@ -33,33 +38,16 @@ class PolicyViolation(EnterprisePolicyError):
     """A requested operation is forbidden by managed policy."""
 
 
-_PERMISSION_RANK = {
-    PermissionMode.READ_ONLY: 0,
-    PermissionMode.PLAN: 1,
-    PermissionMode.DEFAULT: 2,
-    PermissionMode.AUTO_APPROVE: 3,
-}
-_PERMISSION_BY_RANK = {value: key for key, value in _PERMISSION_RANK.items()}
-_PERMISSION_ALIASES = {
-    "readonly": "read-only",
-    "read_only": "read-only",
-    "read-only": "read-only",
-    "plan": "plan",
-    "default": "default",
-    "auto": "auto-approve",
-    "autoapprove": "auto-approve",
-    "auto_approve": "auto-approve",
-    "auto-approve": "auto-approve",
-}
+def _rank(mode: PermissionMode) -> int:
+    """严格度排名来自权限模式表（0 = 最严），与企业上限共用同一张表。"""
+    return permission_mode_rank(mode, DEFAULT_PERMISSION_MODES)
 
 
 def _permission_mode(value: Any, *, field_name: str) -> PermissionMode:
     if isinstance(value, PermissionMode):
         return value
-    normalized = str(value or "").strip().lower()
-    normalized = _PERMISSION_ALIASES.get(normalized, normalized)
     try:
-        return PermissionMode(normalized)
+        return _parse_permission_mode(value)
     except ValueError as exc:
         raise EnterprisePolicyError(
             f"enterprise.{field_name} 不是有效权限模式: {value!r}") from exc
@@ -151,7 +139,10 @@ class EnterprisePolicy:
         allow_auto = _as_bool(raw.get("allow_auto_approve"), False)
         # max_permission_mode=auto-approve is not a license to ignore the
         # separate auto-approve switch.
-        if max_mode is PermissionMode.AUTO_APPROVE and not allow_auto:
+        if (
+            DEFAULT_PERMISSION_MODES.auto_approves_ask(max_mode)
+            and not allow_auto
+        ):
             max_mode = PermissionMode.DEFAULT
         audit = _mapping(raw.get("audit"), field_name="audit")
         sso = _mapping(raw.get("sso"), field_name="sso")
@@ -288,12 +279,15 @@ class EnterprisePolicy:
         return None
 
     def clamp_permission_mode(self, mode: PermissionMode | str) -> PermissionMode:
-        if not self.enabled:
-            return PermissionMode(mode)
         requested = _permission_mode(mode, field_name="permission_mode")
-        if requested is PermissionMode.AUTO_APPROVE and not self.allow_auto_approve:
+        if not self.enabled:
+            return requested
+        if (
+            DEFAULT_PERMISSION_MODES.auto_approves_ask(requested)
+            and not self.allow_auto_approve
+        ):
             requested = PermissionMode.DEFAULT
-        if _PERMISSION_RANK[requested] > _PERMISSION_RANK[self.max_permission_mode]:
+        if _rank(requested) > _rank(self.max_permission_mode):
             return self.max_permission_mode
         return requested
 
@@ -310,7 +304,7 @@ class EnterprisePolicy:
         requested = getattr(args, "permission_mode", None)
         if requested:
             mode = _permission_mode(requested, field_name="permission_mode")
-            if _PERMISSION_RANK[mode] > _PERMISSION_RANK[self.max_permission_mode]:
+            if _rank(mode) > _rank(self.max_permission_mode):
                 raise PolicyViolation(
                     "企业策略不允许权限模式 "
                     f"{mode.value}（上限 {self.max_permission_mode.value}）")

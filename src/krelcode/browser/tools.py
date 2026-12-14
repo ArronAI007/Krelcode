@@ -27,6 +27,8 @@ class _BrowserTool:
     tool_tier = ToolTier.DISCOVERABLE
     prompt_version = "1"
     runtime: BrowserRuntime
+    #: 所有 Browser 工具都会发起网络请求；只读模式必须据此拒绝。
+    network_access = True
 
     def _error(self, prefix: str, exc: Exception) -> ToolResult:
         return ToolResult(

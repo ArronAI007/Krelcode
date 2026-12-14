@@ -120,7 +120,7 @@ class SpyPolicy:
         self.checked = 0
 
     async def check(self, tool_call, ctx):
-        from krelcode.safety.policy import ALLOW
+        from krelcode.safety.decision import ALLOW
         self.checked += 1
         return ALLOW
 

@@ -19,7 +19,8 @@ from krelcode.core.events import (
 )
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.policy import AllowAllPolicy, Decision, deny
+from krelcode.safety.decision import Decision, deny
+from krelcode.safety.policy import AllowAllPolicy
 from krelcode.contracts.tool import ToolResult
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry

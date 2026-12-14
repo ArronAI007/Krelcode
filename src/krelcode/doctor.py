@@ -30,9 +30,9 @@ from typing import Any, Dict, List, Mapping, Optional
 from .agent.pricing import match_context_window
 from .config import DEFAULT_PATHS, ConfigBundle
 from .llm.registry import API_KEY_ENV, PROVIDERS, resolve_settings
-from .safety.appcontainer_sandbox import AppContainerSandbox
 from .safety.sandbox import ExecutionSandbox, SandboxError
-from .safety.sandbox_degradation import degradation_reason, is_degraded
+from .safety.sandbox_degradation import (
+    degradation_reason, is_degraded, removed_backend_reason)
 from .core.process import process_isolation_kwargs
 
 STATUS_OK = "ok"
@@ -448,11 +448,11 @@ def check_sandbox(config: Optional[Dict[str, Any]] = None) -> CheckResult:
     install_paths = section.get("user_install_paths") or section.get("install_paths") or ()
     if isinstance(install_paths, str):
         install_paths = [install_paths]
+    removed = removed_backend_reason(backend)
+    if removed:
+        return CheckResult("运行时 Sandbox", STATUS_FAIL, removed)
     try:
-        sandbox_factory = (
-            AppContainerSandbox if backend == "appcontainer" else ExecutionSandbox
-        )
-        sandbox = sandbox_factory(
+        sandbox = ExecutionSandbox(
             Path.cwd(),
             backend=backend,
             network=network,

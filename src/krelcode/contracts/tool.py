@@ -533,11 +533,23 @@ class ToolSideEffectContract:
             self, "metadata", MappingProxyType(dict(self.metadata)))
 
 
+#: 尚未声明 ``network_access`` 的存量网络工具名。
+#: 新工具必须在类上声明 ``network_access = True``；本清单只允许缩小。
+LEGACY_NETWORK_TOOLS: FrozenSet[str] = frozenset({
+    "web_fetch", "web_search",
+    "browser_open", "browser_click", "browser_snapshot",
+    "browser_download", "browser_close",
+})
+
+
 @dataclass(frozen=True)
 class ToolDescriptor:
     source: ToolSource = ToolSource.BUILTIN
     mcp_server: Optional[str] = None
     read_only: bool = False
+    #: 该工具可以发起网络请求。只读权限模式据此拒绝"只读但联网"的调用：
+    #: readOnlyHint 是展示元数据，不是"没有副作用"的证据。
+    network_access: bool = False
     required_feature: Optional[str] = None
     run_modes: Optional[FrozenSet[RunMode]] = None
     plugin_name: Optional[str] = None
@@ -555,6 +567,7 @@ class ToolDescriptor:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source", ToolSource(self.source))
+        object.__setattr__(self, "network_access", bool(self.network_access))
         object.__setattr__(
             self, "version", str(self.version or "1").strip())
         tier = self.tier
@@ -636,6 +649,7 @@ class ToolDescriptor:
             source=source,
             mcp_server=mcp_server,
             read_only=read_only,
+            network_access=_network_access(tool, side_effect),
             required_feature=getattr(tool, "required_feature", None),
             run_modes=getattr(tool, "run_modes", None),
             plugin_name=getattr(tool, "plugin_name", None),
@@ -651,6 +665,19 @@ class ToolDescriptor:
                 getattr(tool, "implementation_digest", "") or ""),
             side_effect=side_effect,
         )
+
+
+def _network_access(
+    tool: "Tool",
+    side_effect: ToolSideEffectContract,
+) -> bool:
+    """网络可达性的唯一推导点：显式声明 > 副作用契约 > 存量名单。"""
+    declared = getattr(tool, "network_access", None)
+    if declared is not None:
+        return bool(declared)
+    if SideEffectKind(side_effect.kind) is SideEffectKind.NETWORK:
+        return True
+    return str(getattr(tool, "name", "")) in LEGACY_NETWORK_TOOLS
 
 
 def _default_side_effect_contract(
@@ -708,6 +735,7 @@ __all__ = [
     "ToolCatalog",
     "ToolCatalogMatch",
     "ToolContext",
+    "LEGACY_NETWORK_TOOLS",
     "ToolDescriptor",
     "ToolExecutionRuntime",
     "ToolResult",

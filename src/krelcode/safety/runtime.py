@@ -17,33 +17,30 @@ from krelcode.contracts.plan import PlanApprovalStatus, PlanControlMode, PlanNod
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.plan_ops import legacy_plan_control, parse_plan_nodes, plan_snapshot_views, update_plan_control
 from krelcode.contracts.runtime_task import PermissionMode
+from krelcode.contracts.security_modes import (
+    DEFAULT_PERMISSION_MODES,
+    PermissionModeTable,
+    parse_permission_mode as _parse_permission_mode,
+    permission_mode_cycle,
+    permission_mode_label,
+    permission_mode_labels,
+)
 from ..contracts.tool import ToolContext
 
 
-MODE_CYCLE: tuple[PermissionMode, ...] = (
-    PermissionMode.DEFAULT,
-    PermissionMode.PLAN,
-    PermissionMode.READ_ONLY,
-    PermissionMode.AUTO_APPROVE,
-)
+# 模式语义（循环顺序、标签、别名、副作用闸门）全部来自权限模式表，
+# 见 ``contracts/security_modes.py``；这里只是默认表的视图。
+MODE_CYCLE: tuple[PermissionMode, ...] = permission_mode_cycle()
 
-MODE_LABELS = {
-    PermissionMode.DEFAULT: "默认（按规则审批）",
-    PermissionMode.PLAN: "Plan（只读调查并生成计划）",
-    PermissionMode.READ_ONLY: "只读",
-    PermissionMode.AUTO_APPROVE: "全自动批准",
-}
+MODE_LABELS: dict[PermissionMode, str] = permission_mode_labels()
 
 
-def parse_permission_mode(raw: str) -> PermissionMode:
-    """接受 CLI 常见拼写：read-only / read_only / readonly。"""
-    normalized = str(raw or "").strip().lower().replace("_", "-")
-    aliases = {
-        "readonly": "read-only",
-        "auto": "auto-approve",
-        "autoapprove": "auto-approve",
-    }
-    return PermissionMode(aliases.get(normalized, normalized))
+def parse_permission_mode(
+    raw: str,
+    table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
+) -> PermissionMode:
+    """接受 CLI 常见拼写：read-only / read_only / readonly / auto。"""
+    return _parse_permission_mode(raw, table)
 
 
 class RuntimeLoopPort(Protocol):
@@ -68,8 +65,14 @@ class RuntimeLoopPort(Protocol):
 class RuntimePermissionManager:
     """权限模式的唯一写入口，确保下一轮工具池与当前轮策略同时更新。"""
 
-    def __init__(self, loop: RuntimeLoopPort) -> None:
+    def __init__(
+        self,
+        loop: RuntimeLoopPort,
+        *,
+        mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
+    ) -> None:
         self.loop = loop
+        self.mode_table = mode_table
         self._previous_mode = loop.tool_context.runtime.permission_mode
 
     @property
@@ -88,7 +91,7 @@ class RuntimePermissionManager:
     ) -> PermissionMode:
         target = (
             mode if isinstance(mode, PermissionMode)
-            else parse_permission_mode(str(mode))
+            else self.mode_table.parse(str(mode))
         )
         current = self.mode
         if target is current:
@@ -99,16 +102,18 @@ class RuntimePermissionManager:
         return current
 
     def cycle_mode(self, *, reverse: bool = False) -> PermissionMode:
-        index = MODE_CYCLE.index(self.mode)
+        cycle = self.mode_table.cycle
+        index = cycle.index(self.mode)
         step = -1 if reverse else 1
-        target = MODE_CYCLE[(index + step) % len(MODE_CYCLE)]
+        target = cycle[(index + step) % len(cycle)]
         self.set_mode(target)
         return target
 
     def restore_previous_mode(self) -> PermissionMode:
         target = self._previous_mode
-        if target is PermissionMode.PLAN:
-            target = PermissionMode.DEFAULT
+        restore_target = self.mode_table.descriptor(target).restore_target
+        if restore_target is not None:
+            target = restore_target
         self._sync_mode(target)
         return target
 
@@ -142,12 +147,13 @@ class RuntimePermissionManager:
         )
 
     def status_line(self) -> str:
-        return f"权限: {self.mode.value} · {MODE_LABELS[self.mode]}"
+        return f"权限: {self.mode.value} · {permission_mode_label(self.mode, self.mode_table)}"
 
     def mode_lines(self) -> list[str]:
         return [
-            f"  {'*' if mode is self.mode else ' '} {mode.value}: {MODE_LABELS[mode]}"
-            for mode in MODE_CYCLE
+            f"  {'*' if mode is self.mode else ' '} {mode.value}: "
+            f"{permission_mode_label(mode, self.mode_table)}"
+            for mode in self.mode_table.cycle
         ]
 
 

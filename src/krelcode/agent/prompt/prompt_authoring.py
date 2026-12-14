@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Iterable, Sequence, Tuple
 
+from krelcode.contracts.security_modes import DEFAULT_PERMISSION_MODES
 from krelcode.contracts.tool import PermissionMode
 from krelcode.core.evidence import EvidenceSource, InstructionSource, SourceRole
 from krelcode.agent.prompt.fragments import (
@@ -115,14 +116,9 @@ def _role_value(role: object) -> str:
 
 
 def _permission_mode(value: object) -> PermissionMode | None:
-    normalized = str(value or "").strip().lower().replace("_", "-")
-    aliases = {
-        "readonly": "read-only",
-        "auto": "auto-approve",
-        "autoapprove": "auto-approve",
-    }
+    """别名解析交给权限模式表，避免各入口维护第三份别名表。"""
     try:
-        return PermissionMode(aliases.get(normalized, normalized))
+        return DEFAULT_PERMISSION_MODES.parse(value)
     except ValueError:
         return None
 
@@ -553,6 +549,11 @@ class PromptAuthoringValidator:
 
         # 5. Tool and runtime permission design.
         mode = _permission_mode(request.permission_mode)
+        # 模式语义（受限与否、是否自动批准）来自权限模式表。
+        mode_name = "" if mode is None else mode.value
+        table = DEFAULT_PERMISSION_MODES
+        side_effects_restricted = mode is not None and table.restricts_side_effects(mode)
+        auto_approves = mode is not None and table.auto_approves_ask(mode)
         if mode is None:
             add(
                 "invalid-permission-mode",
@@ -591,16 +592,13 @@ class PromptAuthoringValidator:
                     "duplicate-tool", "工具声明不能重复。",
                     field_name="tools", item_id=tool.name)
             seen_tools.add(tool.name)
-            if (
-                mode in {PermissionMode.READ_ONLY, PermissionMode.PLAN}
-                and not tool.read_only
-            ):
+            if side_effects_restricted and not tool.read_only:
                 add(
                     "read-only-declares-mutating-tool",
-                    f"{mode.value} 模式不能声明可写工具。",
+                    f"{mode_name} 模式不能声明可写工具。",
                     field_name="tools", item_id=tool.name)
             if (
-                (mode is PermissionMode.AUTO_APPROVE or tool.wildcard)
+                (auto_approves or tool.wildcard)
                 and not request.sandbox_policy
             ):
                 add(
@@ -608,7 +606,7 @@ class PromptAuthoringValidator:
                     "自动批准或通配符工具必须给出 Sandbox 边界。",
                     field_name="sandbox_policy", item_id=tool.name)
             if (
-                (mode is PermissionMode.AUTO_APPROVE or tool.wildcard)
+                (auto_approves or tool.wildcard)
                 and not has_security_case
             ):
                 add(

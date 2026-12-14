@@ -29,14 +29,10 @@ from .sandbox_install import inferred_user_install_roots
 from .sandbox_runtime import SandboxRuntimePolicy
 from .bubblewrap_binds import bubblewrap_system_binds
 from .sandbox_audit import (
-    SYSTEM_READ_ROOTS,
-    _inside,
-    _is_install_network_command,
-    _validated_user_install_roots,
-    audit_argv_paths,
-    audit_command,
-    detect_user_install_command,
+    _is_install_network_command, _validated_user_install_roots,
+    audit_argv_paths, audit_command, detect_user_install_command,
 )
+from .sandbox_audit_paths import SYSTEM_READ_ROOTS, _inside
 from ..core.process import (
     ProcessIsolationKwargs,
     ProcessPlatform,

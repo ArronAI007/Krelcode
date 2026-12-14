@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, cast
+from typing import Any, Dict, Optional, cast
 
 from krelcode.config import load_managed_config
 from krelcode.contracts.governance import SandboxResourceLimits
+from krelcode.contracts.security_modes import (
+    DEFAULT_PERMISSION_MODES,
+    PermissionModeTable,
+    parse_permission_mode,
+)
 from krelcode.contracts.tool import PermissionMode, RunMode
 from krelcode.core.events import EventBus, SandboxDegraded
 from krelcode.core.layout import WorkspaceLayout
@@ -16,17 +21,17 @@ from krelcode.enterprise.policy import (
     effective_permission_mode,
     load_enterprise_policy,
 )
+from krelcode.safety.approval_execution import Approver
 from krelcode.safety.policy import (
     ApprovalPolicy,
-    Approver,
     EnterpriseGuardPolicy,
     SandboxPolicy,
 )
 from krelcode.safety.sandbox import ExecutionSandbox, SandboxError
-from krelcode.safety.appcontainer_sandbox import AppContainerSandbox
 from krelcode.safety.sandbox_degradation import (
     degradation_reason,
     is_degraded,
+    removed_backend_reason,
 )
 from krelcode.storage.approval_cases import LocalApprovalCaseStore
 from krelcode.storage.approval_consumptions import (
@@ -62,6 +67,7 @@ def build_policy(
     approver: Optional[Approver] = None,
     config: Optional[Dict[str, Any]] = None,
     enterprise_policy: Optional[EnterprisePolicy] = None,
+    mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
 ) -> ApprovalPolicy:
     """Build approval policy while preserving the managed security ceiling."""
     if enterprise_policy is None:
@@ -105,6 +111,7 @@ def build_policy(
         managed_policy=managed if managed.enabled else None,
         approval_case_store=approval_case_store,
         approval_consumption_store=approval_consumption_store,
+        mode_table=mode_table,
     )
     if managed.enabled:
         return cast(ApprovalPolicy, EnterpriseGuardPolicy(base, managed))
@@ -115,16 +122,21 @@ def resolve_permission_mode(
     args: argparse.Namespace,
     config: Dict[str, Any],
     enterprise_policy: Optional[EnterprisePolicy] = None,
+    mode_table: PermissionModeTable = DEFAULT_PERMISSION_MODES,
 ) -> PermissionMode:
-    """Resolve CLI/config mode and clamp it to the managed ceiling."""
+    """Resolve CLI/config mode and clamp it to the managed ceiling.
+
+    拼写别名统一交给权限模式表（消除入口自行 ``PermissionMode(raw)`` 导致的
+    ``--permission-mode read_only`` 直接抛异常的漏洞）。
+    """
     explicit = getattr(args, "permission_mode", None)
     if explicit:
-        selected = PermissionMode(explicit)
+        selected = parse_permission_mode(explicit, mode_table)
     else:
         section = config.get("permissions") or {}
         configured = section.get("mode") if isinstance(section, dict) else None
         if configured:
-            selected = PermissionMode(str(configured))
+            selected = parse_permission_mode(str(configured), mode_table)
         elif getattr(args, "auto_approve", False):
             selected = PermissionMode.AUTO_APPROVE
         else:
@@ -194,11 +206,10 @@ def build_execution_sandbox(
     allowed_domains = section.get("allowed_domains") or ()
     if isinstance(allowed_domains, str):
         allowed_domains = [allowed_domains]
-    factory: Callable[..., ExecutionSandbox] = (
-        AppContainerSandbox if str(backend).strip().lower() == "appcontainer"
-        else ExecutionSandbox
-    )
-    sandbox = factory(
+    removed = removed_backend_reason(backend)
+    if removed:
+        raise SandboxError(removed)
+    sandbox = ExecutionSandbox(
         workspace_root,
         backend=str(backend),
         network=network,
