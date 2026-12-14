@@ -904,10 +904,13 @@ def test_agent_turn_runtime_has_explicit_executor_boundaries():
 def test_tool_batch_executor_delegates_to_execution_runtime():
     path = ROOT / "agent" / "turn" / "tool" / "tool_turn.py"
     source = path.read_text(encoding="utf-8")
+    run_source = (
+        ROOT / "agent" / "turn" / "tool" / "tool_execution_run.py"
+    ).read_text(encoding="utf-8")
 
     assert "ToolRegistry" not in source
     assert "tool.execute(" not in source
-    assert "deps.execution_runtime.execute(intent)" in source
+    assert "dependencies.execution_runtime.execute(intent)" in run_source
 
 
 def test_benchmark_port_boundary_has_no_agent_internals():

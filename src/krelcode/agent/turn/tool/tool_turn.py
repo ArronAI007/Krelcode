@@ -7,55 +7,20 @@ large-output persistence, result events and history/working-context writes.
 from __future__ import annotations
 import time
 from dataclasses import replace
-from typing import Any, Callable, Dict, List, Mapping, Optional, cast
+from typing import Mapping, cast
 
 from krelcode.core.action_context import (
     reset_current_action_id,
     set_current_action_id,
 )
-from krelcode.core.redact import StreamingRedactor
-from krelcode.core.events import (
-    ErrorOccurred,
-    PermissionDenied,
-    PlanUpdated,
-    ActionStateChanged,
-    ToolCallCompleted,
-    ToolCallStarted,
-    ToolOutputDelta,
-    ToolProgress,
-    UserInputRequested,
-    UserInputResolved,
-)
-from krelcode.core.messages import (
-    INVALID_ARGUMENTS_KEY,
-    Message,
-    ToolCall,
-    ToolResultBlock,
-)
+from krelcode.core.events import ErrorOccurred, PermissionDenied
+from krelcode.core.messages import INVALID_ARGUMENTS_KEY, ToolCall
 from krelcode.contracts.governance import (
     GovernanceDecision,
     PolicyVersion,
     SecurityDecisionValue,
 )
-from krelcode.contracts.tool import ToolDescriptor, ToolExecutionRuntime, ToolResult
-from krelcode.contracts.loop import WaitCondition, WaitKind
-from krelcode.contracts.plan_control import PlanControl
-from krelcode.agent.turn.assemble.plan_event import build_plan_control_event
-from krelcode.agent.turn.tool.delegation_context import (
-    build_parent_delegation_context,
-)
-from krelcode.agent.turn.replay.observation import (
-    tool_observation,
-    tool_wait_kind,
-)
-from krelcode.agent.turn.tool.tool_interactions import request_tool_user_input
-from krelcode.agent.turn.tool.tool_support import (
-    build_tool_execution_facts,
-    call_signature,
-    persist_tool_output,
-    persisted_output_path,
-    redact_json,
-)
+from krelcode.contracts.tool import ToolDescriptor
 from krelcode.agent.turn.assemble.budget_control import (
     BudgetControlHost,
     budget_denial_result,
@@ -69,20 +34,17 @@ from krelcode.contracts.tool_execution import (
     ToolExecutionResult,
     ToolIntent,
 )
-from krelcode.agent.turn.tool.action_plane import (
-    build_action_request, commit_action_patch, emit_action_state,
-    execution_fence_result, finalize_action_result,
-)
+from krelcode.agent.turn.tool.action_plane import build_action_request, emit_action_state, execution_fence_result, finalize_action_result
 from krelcode.tools.schema import validate_tool_arguments
 from krelcode.agent.turn.assemble.dependencies import AgentDependencies
 from krelcode.agent.turn.assemble.runtime_ports import ToolTurnHostPort
-from krelcode.agent.turn.assemble.media_turn import ingest_tool_media
-from krelcode.agent.turn.tool.tool_result_redaction import redact_tool_block
 from krelcode.agent.turn.tool.streaming_tools import StreamingToolExecutor
-from krelcode.agent.turn.tool.action_interrupt import execute_with_action_interrupt
+from krelcode.agent.turn.tool.tool_execution_run import run_tool_intent
+from krelcode.agent.turn.tool.tool_execution_setup import (
+    build_tool_run_context,
+    resolve_tool_call,
+)
 from krelcode.agent.turn.tool.tool_pool import TurnToolPool
-from krelcode.agent.turn.tool.tool_result_metadata import build_tool_result_metadata
-from krelcode.safety.tool_definition_trust import tool_definition_identity
 from krelcode.agent.turn.tool.tool_governance import (
     _emit_security_decision,
     _governance_request,
@@ -210,196 +172,25 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
         host = self.host
         deps = self.dependencies
         pool = host._current_tool_pool()
-        descriptor = pool.descriptor(tool_call.name)
-        prompt_spec = pool.prompt_spec(tool_call.name)
-        definition_decision = None
-        if (
-            descriptor is not None
-            and prompt_spec is not None
-            and self.dependencies.tool_definition_trust is not None
-        ):
-            definition_decision = (
-                self.dependencies.tool_definition_trust.evaluate(
-                    tool_definition_identity(descriptor, prompt_spec)))
-            if action is not None:
-                action = replace(
-                    action,
-                    metadata={
-                        **dict(action.metadata),
-                        "tool_definition": definition_decision.to_dict(),
-                    },
-                )
-        unavailable_reason = pool.unavailable_reason(tool_call.name)
-        if unavailable_reason is not None:
-            runtime = (
-                descriptor.resolved_execution_runtime
-                if descriptor is not None else ToolExecutionRuntime.LOCAL
-            )
-            return ToolExecutionResult(
-                content=(
-                    f"工具在本轮不可用: {tool_call.name}"
-                    f"（{unavailable_reason}；当前已暴露工具: "
-                    f"{', '.join(pool.advertised_names()) or '无'}）"
-                ),
-                is_error=True,
-                runtime=runtime,
-                diagnostics={
-                    "source": (
-                        descriptor.source.value
-                        if descriptor is not None else "unknown"),
-                    "runtime": runtime.value,
-                    "error_kind": "tool_unavailable",
-                },
-            )
-        if descriptor is None or prompt_spec is None:
-            return ToolExecutionResult(
-                content=(
-                    f"未知工具: {tool_call.name}（本轮可用工具: "
-                    f"{', '.join(pool.advertised_names()) or '无'}）"
-                ),
-                is_error=True,
-                runtime=ToolExecutionRuntime.LOCAL,
-                diagnostics={"error_kind": "unknown_tool"},
-            )
-        runtime = descriptor.resolved_execution_runtime
-        if not pool.is_executable(tool_call.name):
-            return ToolExecutionResult(
-                content=(
-                    f"工具不可执行: {tool_call.name}（本轮可用工具: "
-                    f"{', '.join(pool.advertised_names()) or '无'}）"
-                ),
-                is_error=True,
-                runtime=runtime,
-                diagnostics={
-                    "source": descriptor.source.value,
-                    "runtime": runtime.value,
-                    "error_kind": "tool_not_executable",
-                },
-            )
-
-        async def emit_progress(
-            message: str, data: Dict[str, object],
-        ) -> None:
-            redactor = deps.redactor
-            safe_message = redactor.redact(message) if redactor else message
-            safe_data = (
-                cast(Dict[str, object], redact_json(data, redactor.redact))
-                if redactor is not None else data)
-            await host._emit(ToolProgress(
-                tool_call.id, tool_call.name, safe_message, safe_data))
-
-        stream_redactor = (
-            StreamingRedactor(deps.redactor)
-            if deps.redactor is not None else None
+        resolved = resolve_tool_call(
+            tool_call,
+            action,
+            pool,
+            self.dependencies,
         )
-
-        async def emit_output(text: str, stream: str) -> None:
-            if not text:
-                return
-            if stream_redactor is not None:
-                safe_text = stream_redactor.feed(text)
-            else:
-                safe_text = text
-            if safe_text:
-                await host._emit(ToolOutputDelta(
-                    tool_call.id, tool_call.name, safe_text, stream))
-
-        async def request_user_input(
-            prompt: str,
-            options: tuple[str, ...],
-            allow_free_text: bool,
-        ) -> Optional[str]:
-            return await request_tool_user_input(
-                host,
-                deps,
-                prompt,
-                options,
-                allow_free_text,
-            )
-
-        async def emit_plan(
-            items: tuple[str, ...],
-            statuses: tuple[str, ...],
-            active_index: int,
-            explanation: str,
-        ) -> None:
-            redactor = deps.redactor
-            if redactor is not None:
-                redact: Callable[[str], str] = redactor.redact
-            else:
-                redact = lambda text: text
-            deps.working_context_store.record_plan(
-                items,
-                statuses,
-                active_index=active_index,
-                explanation=redact(explanation),
-                turn_id=host._current_turn_id,
-            )
-            await host._emit(PlanUpdated(
-                items=tuple(redact(item) for item in items),
-                active_index=active_index,
-                statuses=tuple(redact(status) for status in statuses),
-                explanation=redact(explanation),
-                turn_id=host._current_turn_id,
-            ))
-
-        async def emit_plan_control(control: PlanControl) -> None:
-            event, items, statuses, active_index, explanation = (
-                build_plan_control_event(control, turn_id=host._current_turn_id, redactor=deps.redactor))
-            deps.working_context_store.record_plan(
-                items,
-                statuses,
-                active_index=active_index,
-                explanation=explanation,
-                turn_id=host._current_turn_id,
-            )
-            host._turn_tool_context = replace(
-            host._turn_tool_context, plan_control=control,
-            plan_control_mode=control.mode)
-            await host._emit(event)
-        delegation_parent, usage_recorder = build_parent_delegation_context(
+        if isinstance(resolved, ToolExecutionResult):
+            return resolved
+        action = resolved.action
+        descriptor = resolved.descriptor
+        prompt_spec = resolved.prompt_spec
+        runtime = resolved.runtime
+        definition_decision = resolved.definition_decision
+        intent, execution_ctx = await build_tool_run_context(
             host,
-            tool_call.id,
+            self.dependencies,
+            tool_call,
+            resolved,
         )
-        contract_metadata = (
-            host.agent_contract.metadata
-            if host.agent_contract is not None else {}
-        )
-        principal = host._turn_tool_context.principal
-        principal_digest = (
-            str(getattr(principal, "identity_digest", "") or "")
-            if principal is not None else ""
-        )
-        execution_ctx = replace(
-            host._turn_tool_context,
-            tool_descriptor=descriptor,
-            tool_catalog=pool,
-            progress_emitter=emit_progress,
-            output_emitter=emit_output,
-            input_requester=request_user_input,
-            plan_emitter=emit_plan,
-            plan_control_emitter=emit_plan_control,
-            delegation_parent=delegation_parent,
-            delegation_usage_recorder=usage_recorder,
-            principal_digest=principal_digest,
-            delegation_id=str(
-                contract_metadata.get("delegation_id") or ""),
-            delegation_digest=str(
-                contract_metadata.get("delegation_contract_hash") or ""),
-            waiting_emitter=host._enter_waiting, resume_emitter=host._resume_waiting,
-            durable_operation_recorder=(
-                lambda operation:
-                host._record_durable_tool_operation(tool_call, operation)
-            ),
-        )
-        intent = ToolIntent(
-            call=tool_call,
-            descriptor=descriptor,
-            parameters=prompt_spec.parameters,
-            context=execution_ctx,
-            action=action,
-        )
-
         if tool_call.has_invalid_arguments:
             return ToolExecutionResult(
                 content=(
@@ -751,50 +542,15 @@ class ToolBatchExecutor(ToolResultApplicationMixin):
         await execution_ctx.emit_progress("开始执行")
         if action is not None:
             await emit_action_state(host, action, ActionStatus.RUNNING)
-        wait_kind = tool_wait_kind(tool_call.name)
-        if wait_kind is not None:
-            await host._enter_waiting(WaitCondition(
-                kind=wait_kind,
-                request_id=tool_call.id,
-                reason=f"{tool_call.name} 等待外部完成",
-            ))
-            if action is not None:
-                await emit_action_state(
-                    host, action, ActionStatus.WAITING_RESULT)
-        try:
-            result = await execute_with_action_interrupt(
-                host,
-                lambda: deps.execution_runtime.execute(intent),
-                intent,
-                action_id=(
-                    action.action_id if action is not None else ""),
-                source=descriptor.source.value,
-            )
-        finally:
-            if wait_kind is not None:
-                await host._resume_waiting(tool_call.id)
-        result = replace(
-            result,
-            diagnostics={
-                **dict(result.diagnostics),
-                "security_decision": security_decision.decision_hash,
-            },
+        return await run_tool_intent(
+            host,
+            self.dependencies,
+            tool_call,
+            descriptor,
+            action,
+            execution_ctx,
+            intent,
+            pre_hook,
+            security_decision,
         )
-        if result.diagnostics.get("error_kind") == "runtime_exception":
-            await host._emit(ErrorOccurred(
-                result.content.removeprefix("工具执行出错: "),
-                tool_call.name,
-            ))
-
-        post_hook = await host._after_tool_hook(
-            tool_call, result.to_tool_result())
-        contexts = (*pre_hook.context, *post_hook.context)
-        if contexts:
-            blocks = "\n\n".join(
-                f"<hook_context>\n{item}\n</hook_context>" for item in contexts)
-            result = replace(
-                result,
-                content=(result.content + "\n\n" + blocks).strip(),
-            )
-        return result
 __all__ = ["ToolBatchExecutor"]

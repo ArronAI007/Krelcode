@@ -75,6 +75,8 @@ modules = [
   "streaming_tools",
   "tool_governance",
   "tool_interactions",
+  "tool_execution_run",
+  "tool_execution_setup",
   "tool_pool",
   "tool_result_application",
   "tool_result_metadata",
