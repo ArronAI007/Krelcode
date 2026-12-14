@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Dict, Mapping, Optional, Tuple, TypeVar
+from typing import Dict, Mapping, Optional, Protocol, Tuple, TypeVar
 
 from dataclasses import dataclass
 
@@ -58,6 +58,20 @@ class PriceQuote:
     catalog_id: str = PRICE_CATALOG_ID
     version: str = PRICE_CATALOG_VERSION
     source_digest: str = ""
+
+
+class PriceRates(Protocol):
+    @property
+    def input_per_million(self) -> float: ...
+
+    @property
+    def output_per_million(self) -> float: ...
+
+    @property
+    def cache_read_factor(self) -> float: ...
+
+    @property
+    def cache_creation_factor(self) -> float: ...
 
 # model → 上下文窗口（tokens，近似参考值）
 CONTEXT_WINDOWS: Dict[str, int] = {
@@ -162,7 +176,7 @@ def price_quote(model: Optional[str]) -> Optional[PriceQuote]:
 
 
 def cost_for_usage(
-    version: PriceQuote,
+    version: PriceRates,
     usage: Mapping[str, int],
 ) -> float:
     input_tokens = max(0, int(usage.get("input_tokens", 0) or 0))
@@ -187,6 +201,7 @@ __all__ = [
     "PRICE_CATALOG_ID",
     "PRICE_CATALOG_VERSION",
     "PRICING",
+    "PriceRates",
     "PriceQuote",
     "cost_for_usage",
     "default_budget_for",

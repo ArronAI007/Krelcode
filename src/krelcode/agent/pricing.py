@@ -13,32 +13,13 @@ from ..core.pricing import (
     PRICE_CATALOG_ID,
     PRICE_CATALOG_VERSION,
     PRICING,
+    cost_for_usage,
     default_budget_for,
     estimate_cost,
     match_context_window,
     match_pricing,
     price_quote,
 )
-
-
-def cost_for_usage(
-    version: PriceVersion,
-    usage: Mapping[str, int],
-) -> float:
-    input_tokens = max(0, int(usage.get("input_tokens", 0) or 0))
-    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
-    cache_read = max(0, int(usage.get("cache_read", 0) or 0))
-    cache_creation = max(0, int(usage.get("cache_creation", 0) or 0))
-    return (
-        input_tokens * version.input_per_million
-        + output_tokens * version.output_per_million
-        + cache_read * version.input_per_million
-        * version.cache_read_factor
-        + cache_creation * version.input_per_million
-        * version.cache_creation_factor
-    ) / 1_000_000
-
-
 def price_version(model: Optional[str]) -> Optional[PriceVersion]:
     quote = price_quote(model)
     if quote is None:

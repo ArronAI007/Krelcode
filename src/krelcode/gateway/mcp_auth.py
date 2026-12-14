@@ -6,7 +6,6 @@ import asyncio
 import base64
 import hashlib
 import json
-import secrets
 import time
 import urllib.error
 import urllib.request
@@ -17,6 +16,7 @@ from typing import Any, Callable, Optional, Protocol
 
 from krelcode.contracts.gateway_request import MCPGatewayRequest
 from krelcode.contracts.mcp_context import CallerIdentity
+from krelcode.core.rs256 import verify_rs256
 
 
 class MCPCallerAuthError(RuntimeError):
@@ -220,7 +220,7 @@ class MCPCallerTokenAuthenticator:
             raise MCPCallerAuthError("MCP caller token 只接受 RS256")
         claims = _json_b64(parts[1])
         key = await self._select_key(str(header.get("kid", "") or ""))
-        if not _verify_rs256(
+        if not verify_rs256(
             _b64url_decode(parts[2]),
             f"{parts[0]}.{parts[1]}".encode("ascii"),
             key,
@@ -348,39 +348,6 @@ def _json_b64(value: str) -> Mapping[str, Any]:
     if not isinstance(parsed, Mapping):
         raise MCPCallerAuthError("MCP caller JWT JSON 字段必须是 object")
     return parsed
-
-
-_SHA256_DIGEST_INFO = bytes.fromhex(
-    "3031300d060960864801650304020105000420"
-)
-
-
-def _verify_rs256(
-    signature: bytes,
-    message: bytes,
-    jwk: Mapping[str, str],
-) -> bool:
-    try:
-        modulus_bytes = _b64url_decode(jwk["n"])
-        exponent_bytes = _b64url_decode(jwk["e"])
-        modulus = int.from_bytes(modulus_bytes, "big")
-        exponent = int.from_bytes(exponent_bytes, "big")
-    except (KeyError, ValueError, TypeError):
-        return False
-    if modulus <= 0 or exponent <= 0:
-        return False
-    key_size = (modulus.bit_length() + 7) // 8
-    if key_size <= 0 or len(signature) != key_size:
-        return False
-    decoded = pow(int.from_bytes(signature, "big"), exponent, modulus)
-    encoded = decoded.to_bytes(key_size, "big")
-    digest = hashlib.sha256(message).digest()
-    expected_tail = _SHA256_DIGEST_INFO + digest
-    padding_len = key_size - len(expected_tail) - 3
-    if padding_len < 8:
-        return False
-    expected = b"\x00\x01" + b"\xff" * padding_len + b"\x00" + expected_tail
-    return secrets.compare_digest(encoded, expected)
 
 
 __all__ = [

@@ -45,7 +45,7 @@ max_unlisted_lines = 800
 "agent/context/working_context.py" = 863
 "agent/turn/entry/loop.py" = 786
 "agent/turn/entry/runtime.py" = 1446
-"enterprise/auth.py" = 846
+"enterprise/auth.py" = 814
 "llm/base.py" = 891
 "safety/sandbox_audit.py" = 899
 "safety/sandbox.py" = 826
@@ -64,7 +64,7 @@ max_unlisted_lines = 800
 "tools/builtin/database_migration.py" = 892
 "ui/diff_review.py" = 899
 "gateway/agent.py" = 1131
-"gateway/llm.py" = 3674
+"gateway/llm.py" = 2890
 "gateway/quota.py" = 902
 
 [loop_dynamic_access]

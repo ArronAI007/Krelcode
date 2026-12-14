@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Optional
 from krelcode.contracts.budget import PriceVersion
-from krelcode.core.pricing import price_quote as _price_quote
+from krelcode.core.pricing import (
+    cost_for_usage as _cost_for_usage,
+    price_quote as _price_quote,
+)
+
+__all__ = ["_catalog_price_version", "_cost_for_usage"]
 
 
 def _catalog_price_version(model: str) -> Optional[PriceVersion]:
@@ -22,21 +26,3 @@ def _catalog_price_version(model: str) -> Optional[PriceVersion]:
         cache_creation_factor=quote.cache_creation_factor,
         source_digest=quote.source_digest,
     )
-
-
-def _cost_for_usage(
-    version: PriceVersion,
-    usage: Mapping[str, int],
-) -> float:
-    input_tokens = max(0, int(usage.get("input_tokens", 0) or 0))
-    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
-    cache_read = max(0, int(usage.get("cache_read", 0) or 0))
-    cache_creation = max(0, int(usage.get("cache_creation", 0) or 0))
-    return (
-        input_tokens * version.input_per_million
-        + output_tokens * version.output_per_million
-        + cache_read * version.input_per_million
-        * version.cache_read_factor
-        + cache_creation * version.input_per_million
-        * version.cache_creation_factor
-    ) / 1_000_000

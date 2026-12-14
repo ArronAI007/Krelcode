@@ -9,7 +9,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, Optional, Protocol, runtime_checkable
 
 from krelcode.contracts.application import RiskLevel, TaskBudget
 from krelcode.contracts.budget import (
@@ -113,13 +113,35 @@ from .quota import InMemoryTenantQuota, normalize_quota_decision
 from .llm_budget import LLMGatewayBudgetMixin
 from .llm_recovery import LLMGatewayRecoveryMixin
 
-from .llm_pricing import _catalog_price_version, _cost_for_usage
+from .llm_pricing import _catalog_price_version
 
 
 @dataclass(frozen=True)
 class _AttemptRouting:
     candidate: ModelRouteCandidate
     endpoint: EndpointRouteDecision
+
+
+@runtime_checkable
+class _PreparedStreamProvider(Protocol):
+    def stream_prepared(
+        self,
+        prepared: PreparedLLMRequest,
+    ) -> AsyncIterator[LLMEvent]: ...
+
+
+@dataclass(frozen=True)
+class _StreamExecution:
+    request: LLMGatewayRequest
+    reservation_id: str
+    audit_decision: GatewayDecision
+    candidate_names: Callable[[], Sequence[str]]
+    initial_provider: str
+    initial_model: str
+    model_route: Optional[ModelRouteDecision]
+    open_stream: Callable[[str, LLMProvider], AsyncIterator[LLMEvent]]
+    prepared: Optional[PreparedLLMRequest] = None
+    error_label: str = "LLM"
 
 
 class LLMGateway(
@@ -1394,6 +1416,46 @@ LLMGatewayBudgetMixin):
                 {"provider": route.provider_name, "model": route.model},
             )
             raise LLMGatewayDenied(reserved.reason or "LLM 配额拒绝")
+
+        def candidate_names() -> Sequence[str]:
+            return self._eligible_candidates(
+                route,
+                request,
+                messages=messages,
+                tools=tools,
+                evidence=evidence,
+            )
+
+        def open_stream(
+            _provider_name: str,
+            provider: LLMProvider,
+        ) -> AsyncIterator[LLMEvent]:
+            return (
+                provider.stream(messages, tools, evidence=evidence)
+                if supports_keyword_argument(provider.stream, "evidence")
+                else provider.stream(messages, tools)
+            )
+
+        execution = _StreamExecution(
+            request=request,
+            reservation_id=str(
+                reserved.metadata.get("reservation_id") or ""),
+            audit_decision=decision,
+            candidate_names=candidate_names,
+            initial_provider=route.provider_name,
+            initial_model=route.model,
+            model_route=route.model_route,
+            open_stream=open_stream,
+        )
+        async for event in self._stream_candidates(execution):
+            yield event
+
+    async def _stream_candidates(
+        self,
+        execution: _StreamExecution,
+    ) -> AsyncIterator[LLMEvent]:
+        request = execution.request
+        context = request.context
         started_at = self._now()
         response_headers_at = 0.0
         first_byte_at = 0.0
@@ -1405,42 +1467,31 @@ LLMGatewayBudgetMixin):
             request.budget_guarantee)
         stream_budget_after = stream_budget_guarantee
         stream_max_billable_tokens = request.max_billable_tokens or 0
-        stream_max_billable_cost = (
-            request.max_billable_cost_usd or 0.0)
+        stream_max_billable_cost = request.max_billable_cost_usd or 0.0
         stream_overage_tokens = 0
         stream_overage_cost = 0.0
         stream_unknown_hold = False
-        usage: dict[str, int] = {}
         last_event_at = started_at
         first_event_at = 0.0
         first_token_at = 0.0
         max_idle_ms = 0.0
         emitted_any = False
         fallback_count = 0
-        observed_provider = route.provider_name
-        observed_model = route.model
+        usage: dict[str, int] = {}
+        observed_provider = execution.initial_provider
+        observed_model = execution.initial_model
         outcome = "error"
         error_type = ""
-        request_reservation_id = str(
-            reserved.metadata.get("reservation_id") or "")
+        request_reservation_id = execution.reservation_id
         attempt_reservation_id = ""
         attempt_ids: list[str] = []
-        attempt_index = 0
         usage_source = "missing"
-        settlement_status = ""
         try:
-            candidates = self._eligible_candidates(
-                route,
-                request,
-                messages=messages,
-                tools=tools,
-                evidence=evidence,
-            )
+            candidates = tuple(execution.candidate_names())
             if not candidates:
                 raise LLMGatewayDenied(
                     "没有满足 capability/health 的 LLM provider")
-            budget = request.call_budget or self._call_budget(
-                resolved_context)
+            budget = request.call_budget or self._call_budget(context)
             candidate_index = 0
             candidate_attempts: dict[str, int] = {}
             physical_attempt = 0
@@ -1460,14 +1511,13 @@ LLMGatewayBudgetMixin):
                 budget = self._consume_attempt_budget(budget, request)
                 candidate_attempts[provider_name] = candidate_attempt + 1
                 index = physical_attempt
-                attempt_index = index
                 physical_attempt += 1
                 attempt_id = (
                     f"{budget.call_id}:attempt:{index}:"
                     f"{uuid.uuid4().hex[:8]}")
                 observed_provider = provider_name
                 routing = self._attempt_routing(
-                    route.model_route,
+                    execution.model_route,
                     provider_name,
                     provider,
                     fallback=candidate_index > 0,
@@ -1476,7 +1526,7 @@ LLMGatewayBudgetMixin):
                 observed_model = routing.candidate.model
                 admitted = self._begin_attempt(
                     request_reservation_id,
-                    resolved_context,
+                    context,
                     request,
                     attempt_id=attempt_id,
                     attempt_index=index,
@@ -1488,7 +1538,7 @@ LLMGatewayBudgetMixin):
                     classification = _budget_exhausted(
                         admitted.reason or "attempt 配额拒绝")
                     self._record_attempt(GatewayAttemptMetrics(
-                        correlation=resolved_context.correlation(),
+                        correlation=context.correlation(),
                         request_reservation_id=request_reservation_id,
                         attempt_id=attempt_id,
                         attempt_index=index,
@@ -1510,42 +1560,42 @@ LLMGatewayBudgetMixin):
                         selection_reason=routing.endpoint.selection_reason,
                         signal_source=routing.endpoint.signal_source,
                         model_selection_reason=(
-                            route.model_route.selection_reason
-                            if route.model_route is not None else ""
+                            execution.model_route.selection_reason
+                            if execution.model_route is not None else ""
                         ),
                         routing_plan_id=(
-                            route.model_route.routing_plan_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.routing_plan_id
+                            if execution.model_route is not None else ""),
                         routing_plan_version=(
-                            route.model_route.routing_plan_version
-                            if route.model_route is not None else ""),
+                            execution.model_route.routing_plan_version
+                            if execution.model_route is not None else ""),
                         route_tier=(
-                            route.model_route.route_tier
-                            if route.model_route is not None else ""),
+                            execution.model_route.route_tier
+                            if execution.model_route is not None else ""),
                         route_decision_id=(
-                            route.model_route.route_decision_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.route_decision_id
+                            if execution.model_route is not None else ""),
                         route_epoch_id=(
-                            route.model_route.route_epoch_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.route_epoch_id
+                            if execution.model_route is not None else ""),
                         turn_route_key=(
-                            route.model_route.turn_route_key
-                            if route.model_route is not None else ""),
+                            execution.model_route.turn_route_key
+                            if execution.model_route is not None else ""),
                         cache_epoch=(
-                            route.model_route.cache_epoch
-                            if route.model_route is not None else ""),
+                            execution.model_route.cache_epoch
+                            if execution.model_route is not None else ""),
                         task_family=(
-                            route.model_route.task_family
-                            if route.model_route is not None else ""),
+                            execution.model_route.task_family
+                            if execution.model_route is not None else ""),
                         routing_mode=(
-                            route.model_route.routing_mode
-                            if route.model_route is not None else ""),
+                            execution.model_route.routing_mode
+                            if execution.model_route is not None else ""),
                         switch_reason=(
-                            route.model_route.switch_reason
-                            if route.model_route is not None else ""),
+                            execution.model_route.switch_reason
+                            if execution.model_route is not None else ""),
                         step_id=(
-                            route.model_route.step_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.step_id
+                            if execution.model_route is not None else ""),
                         call_id=budget.call_id,
                         error_kind=self._enum_value(classification.kind),
                         recovery_action=LLMRecoveryAction.FAIL.value,
@@ -1577,8 +1627,7 @@ LLMGatewayBudgetMixin):
                 attempt_max_billable_tokens = self._value_int(
                     admitted.metadata.get("max_billable_tokens"))
                 attempt_max_billable_cost = self._value_float(
-                    admitted.metadata.get(
-                        "max_billable_cost_usd"))
+                    admitted.metadata.get("max_billable_cost_usd"))
                 attempt_price_version = str(
                     admitted.metadata.get("price_version", "") or "")
                 attempt_overage_tokens = 0
@@ -1591,7 +1640,7 @@ LLMGatewayBudgetMixin):
                     attempt_cache_effective_mode,
                     attempt_cache_fallback,
                 ) = self._cache_mode_fields(
-                    provider, resolved_context)
+                    provider, context, execution.prepared)
                 emitted = False
                 attempt_started_at = self._now()
                 attempt_first_event_at = 0.0
@@ -1621,16 +1670,10 @@ LLMGatewayBudgetMixin):
                     self.content_retention_policy)
                 recovery: Optional[LLMRecoveryDecision] = None
                 try:
-                    stream_call = (
-                        provider.stream(
-                            messages, tools, evidence=evidence)
-                        if supports_keyword_argument(
-                            provider.stream, "evidence")
-                        else provider.stream(messages, tools)
-                    )
                     event_stream = _with_idle_timeout(
                         controlled_stream(
-                            stream_call,
+                            execution.open_stream(
+                                provider_name, provider),
                             deadline_at=budget.deadline_at,
                             sse_limits=self.sse_parse_limits,
                             retention=self.content_retention_policy,
@@ -1639,86 +1682,86 @@ LLMGatewayBudgetMixin):
                         deadline_at=budget.deadline_at,
                     )
                     async for event in event_stream:
-                            if isinstance(event, StreamTimingEvent):
-                                if event.phase is (
-                                    StreamTimingPhase.RESPONSE_HEADERS
-                                ):
-                                    attempt_response_headers_at = event.at
-                                    attempt_provider_request_id = (
-                                        event.provider_request_id)
-                                    attempt_upstream_http_status = (
-                                        event.http_status)
-                                    if not response_headers_at:
-                                        response_headers_at = event.at
-                                elif event.phase is StreamTimingPhase.FIRST_BYTE:
-                                    attempt_first_byte_at = event.at
-                                    if not first_byte_at:
-                                        first_byte_at = event.at
-                                continue
-                            observed_at = self._now()
-                            gap_ms = max(
-                                0.0,
-                                (observed_at - last_event_at) * 1000.0,
-                            )
-                            attempt_gap_ms = max(
-                                0.0,
-                                (observed_at - (
-                                    attempt_started_at
-                                    if not attempt_first_event_at
-                                    else last_event_at
-                                )) * 1000.0,
-                            )
-                            max_idle_ms = max(max_idle_ms, gap_ms)
-                            attempt_max_idle_ms = max(
-                                attempt_max_idle_ms, attempt_gap_ms)
-                            last_event_at = observed_at
-                            if not first_event_at:
-                                first_event_at = observed_at
-                            if not first_token_at and _is_first_token(event):
-                                first_token_at = observed_at
-                            if (
-                                not attempt_first_token_at
-                                and _is_first_token(event)
+                        if isinstance(event, StreamTimingEvent):
+                            if event.phase is (
+                                StreamTimingPhase.RESPONSE_HEADERS
                             ):
-                                attempt_first_token_at = observed_at
-                            if (
-                                not attempt_first_generation_at
-                                and _is_first_token(event)
-                            ):
-                                attempt_first_generation_at = observed_at
-                                if not first_generation_at:
-                                    first_generation_at = observed_at
-                            if not attempt_first_event_at:
-                                attempt_first_event_at = observed_at
-                            if hasattr(event, "text"):
-                                attempt_observed_retention.add_text(
-                                    str(getattr(event, "text") or ""))
-                            emitted = True
-                            emitted_any = True
-                            if isinstance(event, StreamFinished):
-                                attempt_saw_finished = True
-                                attempt_result_digest = hashlib.sha256(
-                                    str(event.message.content or "").encode(
-                                        "utf-8")
-                                ).hexdigest()
-                                attempt_normal_finished_at = self._now()
-                                normal_finished_at = (
-                                    attempt_normal_finished_at)
-                                attempt_usage = dict(event.usage)
-                                attempt_termination = self._enum_value(
-                                    event.termination)
-                                attempt_retention = (
-                                    event.retention
-                                    if (
-                                        event.retention.event_count > 0
-                                        or event.retention.content_bytes_seen > 0
-                                        or event.retention.audit_bytes_seen > 0
-                                    )
-                                    else attempt_observed_retention.stats()
+                                attempt_response_headers_at = event.at
+                                attempt_provider_request_id = (
+                                    event.provider_request_id)
+                                attempt_upstream_http_status = (
+                                    event.http_status)
+                                if not response_headers_at:
+                                    response_headers_at = event.at
+                            elif event.phase is StreamTimingPhase.FIRST_BYTE:
+                                attempt_first_byte_at = event.at
+                                if not first_byte_at:
+                                    first_byte_at = event.at
+                            continue
+                        observed_at = self._now()
+                        gap_ms = max(
+                            0.0,
+                            (observed_at - last_event_at) * 1000.0,
+                        )
+                        attempt_gap_ms = max(
+                            0.0,
+                            (observed_at - (
+                                attempt_started_at
+                                if not attempt_first_event_at
+                                else last_event_at
+                            )) * 1000.0,
+                        )
+                        max_idle_ms = max(max_idle_ms, gap_ms)
+                        attempt_max_idle_ms = max(
+                            attempt_max_idle_ms, attempt_gap_ms)
+                        last_event_at = observed_at
+                        if not first_event_at:
+                            first_event_at = observed_at
+                        if not first_token_at and _is_first_token(event):
+                            first_token_at = observed_at
+                        if not attempt_first_event_at:
+                            attempt_first_event_at = observed_at
+                        if (
+                            not attempt_first_token_at
+                            and _is_first_token(event)
+                        ):
+                            attempt_first_token_at = observed_at
+                        if (
+                            not attempt_first_generation_at
+                            and _is_first_token(event)
+                        ):
+                            attempt_first_generation_at = observed_at
+                            if not first_generation_at:
+                                first_generation_at = observed_at
+                        if hasattr(event, "text"):
+                            attempt_observed_retention.add_text(
+                                str(getattr(event, "text") or ""))
+                        emitted = True
+                        emitted_any = True
+                        if isinstance(event, StreamFinished):
+                            attempt_saw_finished = True
+                            attempt_result_digest = hashlib.sha256(
+                                str(event.message.content or "").encode(
+                                    "utf-8")
+                            ).hexdigest()
+                            attempt_normal_finished_at = self._now()
+                            normal_finished_at = (
+                                attempt_normal_finished_at)
+                            attempt_usage = dict(event.usage)
+                            attempt_termination = self._enum_value(
+                                event.termination)
+                            attempt_retention = (
+                                event.retention
+                                if (
+                                    event.retention.event_count > 0
+                                    or event.retention.content_bytes_seen > 0
+                                    or event.retention.audit_bytes_seen > 0
                                 )
-                                termination = attempt_termination
-                                retention = attempt_retention
-                            yield event
+                                else attempt_observed_retention.stats()
+                            )
+                            termination = attempt_termination
+                            retention = attempt_retention
+                        yield event
                     attempt_outcome = "completed"
                     if not attempt_normal_finished_at:
                         attempt_normal_finished_at = self._now()
@@ -1755,7 +1798,6 @@ LLMGatewayBudgetMixin):
                     )
                     usage = attempt_usage
                     usage_source = attempt_usage_source
-                    settlement_status = attempt_settlement_status
                     outcome = "completed"
                     attempt_finished_at = self._now()
                     if self.health is not None:
@@ -1765,35 +1807,36 @@ LLMGatewayBudgetMixin):
                                 attempt_finished_at - attempt_started_at
                             ) * 1000.0,
                         )
+                    audit_metadata: dict[str, object] = {
+                        "execution_status": "succeeded",
+                        "result_digest": attempt_result_digest,
+                        "request_reservation_id": (
+                            request_reservation_id),
+                        "reservation_id": attempt_reservation_id,
+                        "provider": provider_name,
+                        "model": observed_model,
+                        "attempt_id": attempt_id,
+                        "attempt_index": index,
+                        "usage_source": attempt_usage_source,
+                        "fallback_index": candidate_index,
+                        "duration_ms": int(
+                            (attempt_finished_at - attempt_started_at)
+                            * 1000),
+                        "input_tokens": attempt_input_tokens,
+                        "output_tokens": attempt_output_tokens,
+                        "ttft_ms": _ttft_ms(
+                            attempt_started_at, attempt_first_token_at),
+                        "max_stream_idle_ms": round(
+                            attempt_max_idle_ms, 3),
+                    }
+                    if execution.prepared is not None:
+                        audit_metadata["prepared_digest"] = (
+                            execution.prepared.payload_digest)
                     self._audit_after_execution(
-                        resolved_context,
+                        context,
                         "llm.complete",
-                        decision,
-                        {
-                            "execution_status": "succeeded",
-                            "result_digest": attempt_result_digest,
-                            "request_reservation_id": (
-                                request_reservation_id),
-                            "reservation_id": attempt_reservation_id,
-                            "provider": provider_name,
-                            "model": observed_model,
-                            "attempt_id": attempt_id,
-                            "attempt_index": index,
-                            "usage_source": attempt_usage_source,
-                            "fallback_index": candidate_index,
-                            "duration_ms": int(
-                                (attempt_finished_at - attempt_started_at)
-                                * 1000),
-                            "input_tokens": int(
-                                attempt_input_tokens),
-                            "output_tokens": int(
-                                attempt_output_tokens),
-                            "ttft_ms": _ttft_ms(
-                                attempt_started_at,
-                                attempt_first_token_at),
-                            "max_stream_idle_ms": round(
-                                attempt_max_idle_ms, 3),
-                        },
+                        execution.audit_decision,
+                        audit_metadata,
                     )
                     return
                 except (GeneratorExit, asyncio.CancelledError):
@@ -1886,9 +1929,8 @@ LLMGatewayBudgetMixin):
                     )
                     usage = attempt_usage
                     usage_source = attempt_usage_source
-                    settlement_status = attempt_settlement_status
                     self._record_health_failure(
-                        context=resolved_context,
+                        context=context,
                         attempt_id=attempt_id,
                         provider=provider_name,
                         model=observed_model,
@@ -1928,11 +1970,10 @@ LLMGatewayBudgetMixin):
                         LLMRecoveryAction.FAIL,
                         LLMRecoveryAction.COMPACT_CONTEXT,
                     ):
-                        outcome = "error"
                         error_type = type(exc).__name__
                         self._record_recovery(
                             kind=GatewayRecoveryEventKind.TERMINAL_FAILURE,
-                            context=resolved_context,
+                            context=context,
                             attempt_id=attempt_id,
                             provider=provider_name,
                             model=observed_model,
@@ -1942,9 +1983,9 @@ LLMGatewayBudgetMixin):
                             budget=budget,
                         )
                         self._audit_after_execution(
-                            resolved_context,
+                            context,
                             "llm.error",
-                            decision,
+                            execution.audit_decision,
                             {
                                 "execution_status": (
                                     "unknown"
@@ -1965,6 +2006,11 @@ LLMGatewayBudgetMixin):
                                 "emitted_before_error": emitted,
                                 "execution_uncertain": (
                                     attempt_execution_uncertain),
+                                "ttft_ms": _ttft_ms(
+                                    attempt_started_at,
+                                    attempt_first_token_at),
+                                "max_stream_idle_ms": round(
+                                    attempt_max_idle_ms, 3),
                             },
                         )
                         if (
@@ -2006,7 +2052,7 @@ LLMGatewayBudgetMixin):
                                 kind=(
                                     GatewayRecoveryEventKind
                                     .BUDGET_OVERAGE),
-                                context=resolved_context,
+                                context=context,
                                 attempt_id=attempt_id,
                                 provider=provider_name,
                                 model=observed_model,
@@ -2018,7 +2064,7 @@ LLMGatewayBudgetMixin):
                                 kind=(
                                     GatewayRecoveryEventKind
                                     .UNKNOWN_HOLD_RETAINED),
-                                context=resolved_context,
+                                context=context,
                                 attempt_id=attempt_id,
                                 provider=provider_name,
                                 model=observed_model,
@@ -2052,7 +2098,7 @@ LLMGatewayBudgetMixin):
                     ):
                         attempt_cache_effective_mode = "reported"
                     self._record_attempt(GatewayAttemptMetrics(
-                        correlation=resolved_context.correlation(),
+                        correlation=context.correlation(),
                         request_reservation_id=request_reservation_id,
                         attempt_id=attempt_id,
                         attempt_index=index,
@@ -2086,42 +2132,42 @@ LLMGatewayBudgetMixin):
                         selection_reason=routing.endpoint.selection_reason,
                         signal_source=routing.endpoint.signal_source,
                         model_selection_reason=(
-                            route.model_route.selection_reason
-                            if route.model_route is not None else ""
+                            execution.model_route.selection_reason
+                            if execution.model_route is not None else ""
                         ),
                         routing_plan_id=(
-                            route.model_route.routing_plan_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.routing_plan_id
+                            if execution.model_route is not None else ""),
                         routing_plan_version=(
-                            route.model_route.routing_plan_version
-                            if route.model_route is not None else ""),
+                            execution.model_route.routing_plan_version
+                            if execution.model_route is not None else ""),
                         route_tier=(
-                            route.model_route.route_tier
-                            if route.model_route is not None else ""),
+                            execution.model_route.route_tier
+                            if execution.model_route is not None else ""),
                         route_decision_id=(
-                            route.model_route.route_decision_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.route_decision_id
+                            if execution.model_route is not None else ""),
                         route_epoch_id=(
-                            route.model_route.route_epoch_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.route_epoch_id
+                            if execution.model_route is not None else ""),
                         turn_route_key=(
-                            route.model_route.turn_route_key
-                            if route.model_route is not None else ""),
+                            execution.model_route.turn_route_key
+                            if execution.model_route is not None else ""),
                         cache_epoch=(
-                            route.model_route.cache_epoch
-                            if route.model_route is not None else ""),
+                            execution.model_route.cache_epoch
+                            if execution.model_route is not None else ""),
                         task_family=(
-                            route.model_route.task_family
-                            if route.model_route is not None else ""),
+                            execution.model_route.task_family
+                            if execution.model_route is not None else ""),
                         routing_mode=(
-                            route.model_route.routing_mode
-                            if route.model_route is not None else ""),
+                            execution.model_route.routing_mode
+                            if execution.model_route is not None else ""),
                         switch_reason=(
-                            route.model_route.switch_reason
-                            if route.model_route is not None else ""),
+                            execution.model_route.switch_reason
+                            if execution.model_route is not None else ""),
                         step_id=(
-                            route.model_route.step_id
-                            if route.model_route is not None else ""),
+                            execution.model_route.step_id
+                            if execution.model_route is not None else ""),
                         call_id=budget.call_id,
                         error_kind=attempt_error_kind,
                         recovery_action=attempt_recovery_action,
@@ -2186,7 +2232,8 @@ LLMGatewayBudgetMixin):
                     LLMRecoveryAction.FAIL
                 ):
                     raise LLMGatewayError(
-                        "LLM attempt ended without a recovery decision")
+                        f"{execution.error_label} attempt ended without "
+                        "a recovery decision")
                 self._record_recovery(
                     kind=(
                         GatewayRecoveryEventKind.RETRY_SCHEDULED
@@ -2194,7 +2241,7 @@ LLMGatewayBudgetMixin):
                             LLMRecoveryAction.RETRY_SAME_TARGET)
                         else GatewayRecoveryEventKind.FALLBACK_SELECTED
                     ),
-                    context=resolved_context,
+                    context=context,
                     attempt_id=attempt_id,
                     provider=provider_name,
                     model=observed_model,
@@ -2209,22 +2256,21 @@ LLMGatewayBudgetMixin):
                 fallback_count += 1
                 candidate_index += 1
             raise LLMGatewayError(
-                "LLM attempt or candidate budget exhausted")
+                f"{execution.error_label} attempt or candidate budget "
+                "exhausted")
         except LLMGatewayBudgetExhausted as exc:
             outcome = "error"
             error_type = type(exc).__name__
             raise
         finally:
             finished_at = self._now()
-            input_tokens = int(
-                usage.get("input_tokens", 0)
-            )
+            input_tokens = int(usage.get("input_tokens", 0))
             output_tokens = int(usage.get("output_tokens", 0))
             if usage_source != "provider" and input_tokens == 0:
                 input_tokens = max(
                     input_tokens, request.estimated_input_tokens)
             self._settle_request(
-                resolved_context,
+                context,
                 request,
                 request_reservation_id,
                 tokens=self._billable_tokens(usage),
@@ -2237,15 +2283,14 @@ LLMGatewayBudgetMixin):
             request_reservation = self._quota_reservation(
                 request_reservation_id)
             if request_reservation is not None:
-                stream_budget_after = (
-                    self._enum_value(
-                        request_reservation.guarantee_after))
+                stream_budget_after = self._enum_value(
+                    request_reservation.guarantee_after)
                 stream_overage_tokens = request_reservation.overage_tokens
                 stream_overage_cost = request_reservation.overage_cost_usd
                 stream_unknown_hold = request_reservation.unknown_hold
             self.metrics.record_stream(GatewayStreamMetrics(
-                correlation=resolved_context.correlation(
-                    agent_id=resolved_context.agent_id or "",
+                correlation=context.correlation(
+                    agent_id=context.agent_id or "",
                 ),
                 provider=observed_provider,
                 model=observed_model,
@@ -2474,7 +2519,11 @@ LLMGatewayBudgetMixin):
                 tools=source_tools,
                 evidence=source_evidence,
             )
-            if name in ordered
+            if (
+                name in ordered
+                and isinstance(
+                    self.providers.get(name), _PreparedStreamProvider)
+            )
         )
         if not names:
             self._settle_request(
@@ -2486,863 +2535,37 @@ LLMGatewayBudgetMixin):
             )
             raise LLMGatewayDenied(
                 "没有满足 capability/health 的 prepared provider")
-        started_at = self._now()
-        response_headers_at = 0.0
-        first_byte_at = 0.0
-        first_generation_at = 0.0
-        normal_finished_at = 0.0
-        termination = ""
-        retention = self._empty_retention()
-        stream_budget_guarantee = self._enum_value(
-            reserve_request.budget_guarantee)
-        stream_budget_after = stream_budget_guarantee
-        stream_max_billable_tokens = (
-            reserve_request.max_billable_tokens or 0)
-        stream_max_billable_cost = (
-            reserve_request.max_billable_cost_usd or 0.0)
-        stream_overage_tokens = 0
-        stream_overage_cost = 0.0
-        stream_unknown_hold = False
-        last_event_at = started_at
-        first_event_at = 0.0
-        first_token_at = 0.0
-        max_idle_ms = 0.0
-        emitted_any = False
-        fallback_count = 0
-        usage: dict[str, int] = {}
-        observed_provider = names[0]
-        observed_model = ordered[names[0]].model
-        outcome = "error"
-        error_type = ""
-        request_reservation_id = str(
-            reserved.metadata.get("reservation_id") or "")
-        attempt_reservation_id = ""
-        attempt_ids: list[str] = []
-        usage_source = "missing"
+
+        def open_stream(
+            provider_name: str,
+            provider: LLMProvider,
+        ) -> AsyncIterator[LLMEvent]:
+            if not isinstance(provider, _PreparedStreamProvider):
+                raise LLMGatewayError(
+                    "provider 不支持 stream_prepared: "
+                    + provider_name)
+            return provider.stream_prepared(ordered[provider_name])
+
+        execution = _StreamExecution(
+            request=reserve_request,
+            reservation_id=str(
+                reserved.metadata.get("reservation_id") or ""),
+            audit_decision=reserved,
+            candidate_names=lambda: names,
+            initial_provider=names[0],
+            initial_model=ordered[names[0]].model,
+            model_route=model_route,
+            open_stream=open_stream,
+            prepared=prepared,
+            error_label="prepared LLM",
+        )
         try:
-            budget = reserve_request.call_budget or self._call_budget(context)
-            candidate_index = 0
-            candidate_attempts: dict[str, int] = {}
-            physical_attempt = 0
-            while candidate_index < len(names):
-                provider_name = names[candidate_index]
-                provider = self.providers.get(provider_name)
-                candidate = ordered[provider_name]
-                if provider is None:
-                    candidate_index += 1
-                    continue
-                stream_prepared = getattr(
-                    provider, "stream_prepared", None)
-                if not callable(stream_prepared):
-                    candidate_index += 1
-                    continue
-                candidate_attempt = candidate_attempts.get(
-                    provider_name, 0)
-                if candidate_attempt >= self._max_attempts_for(
-                    provider_name
-                ):
-                    candidate_index += 1
-                    continue
-                budget = self._consume_attempt_budget(
-                    budget, reserve_request)
-                candidate_attempts[provider_name] = candidate_attempt + 1
-                index = physical_attempt
-                physical_attempt += 1
-                attempt_id = (
-                    f"{budget.call_id}:attempt:{index}:"
-                    f"{uuid.uuid4().hex[:8]}")
-                observed_provider = provider_name
-                routing = self._attempt_routing(
-                    model_route,
-                    provider_name,
-                    provider,
-                    fallback=candidate_index > 0,
-                    retry=candidate_attempt > 0,
-                )
-                observed_model = routing.candidate.model
-                admitted = self._begin_attempt(
-                    request_reservation_id,
-                    context,
-                    reserve_request,
-                    attempt_id=attempt_id,
-                    attempt_index=index,
-                    provider=provider_name,
-                    model=observed_model,
-                )
-                attempt_ids.append(attempt_id)
-                if not admitted.allowed:
-                    self._record_attempt(GatewayAttemptMetrics(
-                        correlation=context.correlation(),
-                        request_reservation_id=request_reservation_id,
-                        attempt_id=attempt_id,
-                        attempt_index=index,
-                        requested_model=reserve_request.model,
-                        provider=provider_name,
-                        model=observed_model,
-                        adapter_version=_adapter_version(provider),
-                        usage_source="missing",
-                        outcome="denied",
-                        started_at=self._now(),
-                        finished_at=self._now(),
-                        error_type="QuotaDenied",
-                        settlement_status="denied",
-                        logical_model=routing.endpoint.logical_model,
-                        logical_version=routing.endpoint.logical_version,
-                        model_version=routing.candidate.model_version,
-                        endpoint_id=routing.endpoint.endpoint_id,
-                        signal_at=routing.endpoint.signal_at,
-                        selection_reason=routing.endpoint.selection_reason,
-                        signal_source=routing.endpoint.signal_source,
-                        model_selection_reason=(
-                            model_route.selection_reason
-                            if model_route is not None else ""
-                        ),
-                        routing_plan_id=(
-                            model_route.routing_plan_id
-                            if model_route is not None else ""),
-                        routing_plan_version=(
-                            model_route.routing_plan_version
-                            if model_route is not None else ""),
-                        route_tier=(
-                            model_route.route_tier
-                            if model_route is not None else ""),
-                        route_decision_id=(
-                            model_route.route_decision_id
-                            if model_route is not None else ""),
-                        route_epoch_id=(
-                            model_route.route_epoch_id
-                            if model_route is not None else ""),
-                        turn_route_key=(
-                            model_route.turn_route_key
-                            if model_route is not None else ""),
-                        cache_epoch=(
-                            model_route.cache_epoch
-                            if model_route is not None else ""),
-                        task_family=(
-                            model_route.task_family
-                            if model_route is not None else ""),
-                        routing_mode=(
-                            model_route.routing_mode
-                            if model_route is not None else ""),
-                        switch_reason=(
-                            model_route.switch_reason
-                            if model_route is not None else ""),
-                        step_id=(
-                            model_route.step_id
-                            if model_route is not None else ""),
-                        call_id=budget.call_id,
-                        error_kind=LLMErrorKind.BUDGET_EXHAUSTED.value,
-                        recovery_action=LLMRecoveryAction.FAIL.value,
-                        attempts_remaining=budget.attempts_remaining,
-                        cost_remaining_usd=budget.cost_remaining_usd,
-                        deadline_at=budget.deadline_at,
-                    ))
-                    raise LLMGatewayBudgetExhausted(_budget_exhausted(
-                        admitted.reason or "attempt 配额拒绝"))
-                attempt_reservation_id = str(
-                    admitted.metadata.get("reservation_id") or "")
-                attempt_budget_guarantee = (
-                    self._enum_value(admitted.budget_guarantee))
-                attempt_budget_after = attempt_budget_guarantee
-                attempt_max_billable_tokens = self._value_int(
-                    admitted.metadata.get("max_billable_tokens"))
-                attempt_max_billable_cost = self._value_float(
-                    admitted.metadata.get(
-                        "max_billable_cost_usd"))
-                attempt_price_version = str(
-                    admitted.metadata.get("price_version", "") or "")
-                attempt_overage_tokens = 0
-                attempt_overage_cost = 0.0
-                attempt_unknown_hold = False
-                attempt_actual_cost_usd = 0.0
-                attempt_cache_tokens = {}
-                (
-                    attempt_cache_requested_mode,
-                    attempt_cache_effective_mode,
-                    attempt_cache_fallback,
-                ) = self._cache_mode_fields(
-                    provider, context, prepared)
-                emitted = False
-                attempt_started_at = self._now()
-                attempt_first_event_at = 0.0
-                attempt_first_token_at = 0.0
-                attempt_max_idle_ms = 0.0
-                attempt_usage: dict[str, int] = {}
-                attempt_saw_finished = False
-                attempt_outcome = "error"
-                attempt_error_type = ""
-                attempt_error_kind = ""
-                attempt_recovery_action = ""
-                attempt_execution_uncertain = False
-                attempt_usage_source = "missing"
-                attempt_settlement_status = ""
-                attempt_input_tokens = 0
-                attempt_output_tokens = 0
-                attempt_response_headers_at = 0.0
-                attempt_first_byte_at = 0.0
-                attempt_first_generation_at = 0.0
-                attempt_normal_finished_at = 0.0
-                attempt_provider_request_id = ""
-                attempt_upstream_http_status = 0
-                attempt_termination = ""
-                attempt_result_digest = ""
-                attempt_retention = self._empty_retention()
-                attempt_observed_retention = ContentAccumulator(
-                    self.content_retention_policy)
-                recovery: Optional[LLMRecoveryDecision] = None
-                try:
-                    event_stream = _with_idle_timeout(
-                        controlled_stream(
-                            stream_prepared(candidate),
-                            deadline_at=budget.deadline_at,
-                            sse_limits=self.sse_parse_limits,
-                            retention=self.content_retention_policy,
-                        ),
-                        self.stream_idle_timeout_seconds,
-                        deadline_at=budget.deadline_at,
-                    )
-                    async for event in event_stream:
-                            if isinstance(event, StreamTimingEvent):
-                                if event.phase is (
-                                    StreamTimingPhase.RESPONSE_HEADERS
-                                ):
-                                    attempt_response_headers_at = event.at
-                                    attempt_provider_request_id = (
-                                        event.provider_request_id)
-                                    attempt_upstream_http_status = (
-                                        event.http_status)
-                                    if not response_headers_at:
-                                        response_headers_at = event.at
-                                elif event.phase is StreamTimingPhase.FIRST_BYTE:
-                                    attempt_first_byte_at = event.at
-                                    if not first_byte_at:
-                                        first_byte_at = event.at
-                                continue
-                            observed_at = self._now()
-                            gap_ms = max(
-                                0.0,
-                                (observed_at - last_event_at) * 1000.0,
-                            )
-                            attempt_gap_ms = max(
-                                0.0,
-                                (observed_at - (
-                                    attempt_started_at
-                                    if not attempt_first_event_at
-                                    else last_event_at
-                                )) * 1000.0,
-                            )
-                            max_idle_ms = max(max_idle_ms, gap_ms)
-                            attempt_max_idle_ms = max(
-                                attempt_max_idle_ms, attempt_gap_ms)
-                            last_event_at = observed_at
-                            if not first_event_at:
-                                first_event_at = observed_at
-                            if not first_token_at and _is_first_token(event):
-                                first_token_at = observed_at
-                            if not attempt_first_event_at:
-                                attempt_first_event_at = observed_at
-                            if (
-                                not attempt_first_token_at
-                                and _is_first_token(event)
-                            ):
-                                attempt_first_token_at = observed_at
-                            if (
-                                not attempt_first_generation_at
-                                and _is_first_token(event)
-                            ):
-                                attempt_first_generation_at = observed_at
-                                if not first_generation_at:
-                                    first_generation_at = observed_at
-                            if hasattr(event, "text"):
-                                attempt_observed_retention.add_text(
-                                    str(getattr(event, "text") or ""))
-                            emitted = True
-                            emitted_any = True
-                            if isinstance(event, StreamFinished):
-                                attempt_saw_finished = True
-                                attempt_result_digest = hashlib.sha256(
-                                    str(event.message.content or "").encode(
-                                        "utf-8")
-                                ).hexdigest()
-                                attempt_normal_finished_at = self._now()
-                                normal_finished_at = (
-                                    attempt_normal_finished_at)
-                                attempt_usage = dict(event.usage)
-                                attempt_termination = self._enum_value(
-                                    event.termination)
-                                attempt_retention = (
-                                    event.retention
-                                    if (
-                                        event.retention.event_count > 0
-                                        or event.retention.content_bytes_seen > 0
-                                        or event.retention.audit_bytes_seen > 0
-                                    )
-                                    else attempt_observed_retention.stats()
-                                )
-                                termination = attempt_termination
-                                retention = attempt_retention
-                            yield event
-                    attempt_outcome = "completed"
-                    if not attempt_normal_finished_at:
-                        attempt_normal_finished_at = self._now()
-                        normal_finished_at = attempt_normal_finished_at
-                    if not attempt_termination:
-                        attempt_termination = (
-                            StreamTermination.COMPLETED.value)
-                        termination = attempt_termination
-                    attempt_input_tokens = int(attempt_usage.get(
-                        "input_tokens",
-                        prepared.request_body_tokens,
-                    ))
-                    attempt_output_tokens = int(
-                        attempt_usage.get("output_tokens", 0))
-                    attempt_usage_source = self._usage_source(
-                        attempt_usage,
-                        finished=attempt_saw_finished,
-                        estimated=attempt_saw_finished,
-                    )
-                    usage_known = attempt_usage_source == "provider"
-                    attempt_actual_cost = self._attempt_actual_cost(
-                        attempt_reservation_id,
-                        attempt_usage,
-                        reserve_request.estimated_cost_usd,
-                    )
-                    attempt_actual_cost_usd = attempt_actual_cost
-                    attempt_settlement_status = self._settle_attempt(
-                        attempt_reservation_id,
-                        tokens=self._billable_tokens(attempt_usage),
-                        cost_usd=attempt_actual_cost,
-                        usage_known=usage_known,
-                        price_version=self._attempt_price_version(
-                            attempt_reservation_id),
-                    )
-                    usage = attempt_usage
-                    usage_source = attempt_usage_source
-                    outcome = "completed"
-                    attempt_finished_at = self._now()
-                    if self.health is not None:
-                        self.health.record_success(
-                            provider_name,
-                            latency_ms=(
-                                attempt_finished_at - attempt_started_at
-                            ) * 1000.0,
-                        )
-                    self._audit_after_execution(
-                        context,
-                        "llm.complete",
-                        reserved,
-                        {
-                            "execution_status": "succeeded",
-                            "result_digest": attempt_result_digest,
-                            "request_reservation_id": (
-                                request_reservation_id),
-                            "reservation_id": attempt_reservation_id,
-                            "provider": provider_name,
-                            "model": candidate.model,
-                            "attempt_id": attempt_id,
-                            "usage_source": attempt_usage_source,
-                            "fallback_index": candidate_index,
-                            "prepared_digest": candidate.payload_digest,
-                            "input_tokens": attempt_input_tokens,
-                            "output_tokens": attempt_output_tokens,
-                            "ttft_ms": _ttft_ms(
-                                attempt_started_at,
-                                attempt_first_token_at),
-                            "max_stream_idle_ms": round(
-                                attempt_max_idle_ms, 3),
-                        },
-                    )
-                    return
-                except (GeneratorExit, asyncio.CancelledError):
-                    attempt_outcome = "cancelled"
-                    attempt_error_type = "Cancelled"
-                    attempt_termination = StreamTermination.CANCELLED.value
-                    termination = attempt_termination
-                    attempt_execution_uncertain = True
-                    attempt_usage_source = "estimated"
-                    attempt_input_tokens = reserve_request.estimated_input_tokens
-                    attempt_output_tokens = 0
-                    attempt_actual_cost_usd = reserve_request.estimated_cost_usd
-                    attempt_retention = (
-                        attempt_observed_retention.stats())
-                    retention = attempt_retention
-                    attempt_settlement_status = self._settle_attempt(
-                        attempt_reservation_id,
-                        tokens=(
-                            attempt_input_tokens
-                            + reserve_request.estimated_output_tokens
-                        ),
-                        cost_usd=reserve_request.estimated_cost_usd,
-                        usage_known=False,
-                        price_version=self._attempt_price_version(
-                            attempt_reservation_id),
-                    )
-                    raise
-                except LLMGatewayBudgetExhausted as exc:
-                    classification = exc.classification
-                    attempt_outcome = "error"
-                    attempt_error_type = type(exc).__name__
-                    attempt_error_kind = self._enum_value(
-                        classification.kind)
-                    attempt_recovery_action = self._enum_value(
-                        LLMRecoveryAction.FAIL)
-                    recovery = LLMRecoveryDecision(
-                        classification=classification,
-                        action=LLMRecoveryAction.FAIL,
-                        reason=classification.reason,
-                    )
-                    raise
-                except Exception as exc:
-                    classification = _classify_llm_error(
-                        exc, committed=emitted)
-                    if isinstance(exc, StreamIdleTimeout):
-                        attempt_termination = (
-                            StreamTermination.IDLE_TIMEOUT.value)
-                    elif isinstance(exc, StreamDeadlineExceeded):
-                        attempt_termination = (
-                            StreamTermination.DEADLINE_EXCEEDED.value)
-                    elif isinstance(exc, LLMStreamTruncatedError):
-                        attempt_termination = (
-                            StreamTermination
-                            .TRANSPORT_EOF_WITHOUT_TERMINAL.value)
-                    attempt_retention = (
-                        attempt_observed_retention.stats())
-                    retention = attempt_retention
-                    termination = attempt_termination
-                    attempt_error_kind = self._enum_value(
-                        classification.kind)
-                    attempt_outcome = "error"
-                    attempt_error_type = type(exc).__name__
-                    attempt_input_tokens = int(attempt_usage.get(
-                        "input_tokens", 0))
-                    attempt_output_tokens = int(
-                        attempt_usage.get("output_tokens", 0))
-                    attempt_usage_source = self._usage_source(
-                        attempt_usage,
-                        finished=attempt_saw_finished,
-                        estimated=False,
-                    )
-                    attempt_settlement_status = self._settle_attempt(
-                        attempt_reservation_id,
-                        tokens=(
-                            self._billable_tokens(attempt_usage)
-                            if emitted else 0
-                        ),
-                        cost_usd=self._attempt_actual_cost(
-                            attempt_reservation_id,
-                            attempt_usage,
-                            (
-                                reserve_request.estimated_cost_usd
-                                if emitted else 0.0
-                            ),
-                        ),
-                        usage_known=False,
-                        price_version=self._attempt_price_version(
-                            attempt_reservation_id),
-                    )
-                    usage = attempt_usage
-                    usage_source = attempt_usage_source
-                    self._record_health_failure(
-                        context=context,
-                        attempt_id=attempt_id,
-                        provider=provider_name,
-                        model=observed_model,
-                        classification=classification,
-                        budget=budget,
-                        error=exc,
-                    )
-                    recovery = self._recovery_decision(
-                        classification,
-                        committed=emitted,
-                        has_fallback=(
-                            candidate_index + 1 < len(names)),
-                        target_retry_possible=(
-                            candidate_attempts[provider_name]
-                            < self._max_attempts_for(provider_name)
-                            and (
-                                self.health is None
-                                or self.health.is_available(provider_name)
-                            )
-                        ),
-                        budget=budget,
-                        request=reserve_request,
-                        target_attempt=candidate_attempts[provider_name],
-                    )
-                    if (
-                        recovery.classification.kind
-                        is not classification.kind
-                    ):
-                        attempt_error_kind = self._enum_value(
-                            recovery.classification.kind)
-                    attempt_recovery_action = self._enum_value(
-                        recovery.action)
-                    attempt_execution_uncertain = (
-                        self._execution_uncertain(
-                            classification, committed=emitted))
-                    if recovery.action in (
-                        LLMRecoveryAction.FAIL,
-                        LLMRecoveryAction.COMPACT_CONTEXT,
-                    ):
-                        error_type = type(exc).__name__
-                        self._record_recovery(
-                            kind=GatewayRecoveryEventKind.TERMINAL_FAILURE,
-                            context=context,
-                            attempt_id=attempt_id,
-                            provider=provider_name,
-                            model=observed_model,
-                            classification=recovery.classification,
-                            decision=recovery,
-                            committed=emitted,
-                            budget=budget,
-                        )
-                        self._audit_after_execution(
-                            context,
-                            "llm.error",
-                            reserved,
-                            {
-                                "execution_status": (
-                                    "unknown"
-                                    if attempt_execution_uncertain
-                                    else "failed"
-                                ),
-                                "result_digest": attempt_result_digest,
-                                "request_reservation_id": (
-                                    request_reservation_id),
-                                "reservation_id": (
-                                    attempt_reservation_id),
-                                "provider": provider_name,
-                                "model": candidate.model,
-                                "attempt_id": attempt_id,
-                                "error_type": error_type,
-                                "error_kind": self._enum_value(
-                                    recovery.classification.kind),
-                                "emitted_before_error": emitted,
-                                "execution_uncertain": (
-                                    attempt_execution_uncertain),
-                                "ttft_ms": _ttft_ms(
-                                    attempt_started_at,
-                                    attempt_first_token_at),
-                                "max_stream_idle_ms": round(
-                                    attempt_max_idle_ms, 3),
-                            },
-                        )
-                        if (
-                            recovery.classification.kind
-                            is LLMErrorKind.BUDGET_EXHAUSTED
-                        ):
-                            attempt_error_type = (
-                                "LLMGatewayBudgetExhausted")
-                            raise LLMGatewayBudgetExhausted(
-                                recovery.classification) from exc
-                        if recovery.classification.kind is (
-                            LLMErrorKind.CONTEXT_LENGTH
-                        ):
-                            raise LLMGatewayContextLengthError(
-                                recovery.classification) from exc
-                        raise
-                finally:
-                    attempt_finished_at = self._now()
-                    settled_reservation = self._quota_reservation(
-                        attempt_reservation_id)
-                    if settled_reservation is not None:
-                        attempt_budget_after = (
-                            self._enum_value(
-                                settled_reservation.guarantee_after))
-                        attempt_overage_tokens = (
-                            settled_reservation.overage_tokens)
-                        attempt_overage_cost = (
-                            settled_reservation.overage_cost_usd)
-                        attempt_unknown_hold = (
-                            settled_reservation.unknown_hold)
-                        if settled_reservation.price_version is not None:
-                            attempt_price_version = (
-                                settled_reservation.price_version.version)
-                        if (
-                            attempt_overage_tokens > 0
-                            or attempt_overage_cost > 0
-                        ):
-                            self._record_budget_event(
-                                kind=(
-                                    GatewayRecoveryEventKind
-                                    .BUDGET_OVERAGE),
-                                context=context,
-                                attempt_id=attempt_id,
-                                provider=provider_name,
-                                model=observed_model,
-                                reservation=settled_reservation,
-                                committed=emitted,
-                            )
-                        elif attempt_unknown_hold:
-                            self._record_budget_event(
-                                kind=(
-                                    GatewayRecoveryEventKind
-                                    .UNKNOWN_HOLD_RETAINED),
-                                context=context,
-                                attempt_id=attempt_id,
-                                provider=provider_name,
-                                model=observed_model,
-                                reservation=settled_reservation,
-                                committed=emitted,
-                            )
-                    if settled_reservation is not None:
-                        attempt_actual_cost_usd = (
-                            settled_reservation.actual_cost_usd)
-                    attempt_cache_tokens = dict(attempt_usage)
-                    cache_price = (
-                        settled_reservation.price_version
-                        if settled_reservation is not None else None
-                    )
-                    if cache_price is None:
-                        cache_price = _catalog_price_version(observed_model)
-                    (
-                        cache_savings,
-                        cache_overhead,
-                        cache_net_savings,
-                    ) = self._cache_token_economics(
-                        cache_price, attempt_cache_tokens)
-                    if (
-                        not attempt_cache_effective_mode
-                        and (
-                            int(attempt_cache_tokens.get(
-                                "cache_read", 0) or 0)
-                            or int(attempt_cache_tokens.get(
-                                "cache_creation", 0) or 0)
-                        )
-                    ):
-                        attempt_cache_effective_mode = "reported"
-                    self._record_attempt(GatewayAttemptMetrics(
-                        correlation=context.correlation(),
-                        request_reservation_id=request_reservation_id,
-                        attempt_id=attempt_id,
-                        attempt_index=index,
-                        requested_model=reserve_request.model,
-                        provider=provider_name,
-                        model=observed_model,
-                        adapter_version=_adapter_version(provider),
-                        usage_source=attempt_usage_source,
-                        outcome=attempt_outcome,
-                        started_at=attempt_started_at,
-                        first_event_at=attempt_first_event_at,
-                        first_token_at=attempt_first_token_at,
-                        finished_at=attempt_finished_at,
-                        ttft_ms=_ttft_ms(
-                            attempt_started_at, attempt_first_token_at),
-                        max_stream_idle_ms=attempt_max_idle_ms,
-                        total_duration_ms=(
-                            attempt_finished_at - attempt_started_at
-                        ) * 1000.0,
-                        input_tokens=attempt_input_tokens,
-                        output_tokens=attempt_output_tokens,
-                        emitted=emitted,
-                        error_type=attempt_error_type,
-                        attempt_reservation_id=attempt_reservation_id,
-                        settlement_status=attempt_settlement_status,
-                        logical_model=routing.endpoint.logical_model,
-                        logical_version=routing.endpoint.logical_version,
-                        model_version=routing.candidate.model_version,
-                        endpoint_id=routing.endpoint.endpoint_id,
-                        signal_at=routing.endpoint.signal_at,
-                        selection_reason=routing.endpoint.selection_reason,
-                        signal_source=routing.endpoint.signal_source,
-                        model_selection_reason=(
-                            model_route.selection_reason
-                            if model_route is not None else ""
-                        ),
-                        routing_plan_id=(
-                            model_route.routing_plan_id
-                            if model_route is not None else ""),
-                        routing_plan_version=(
-                            model_route.routing_plan_version
-                            if model_route is not None else ""),
-                        route_tier=(
-                            model_route.route_tier
-                            if model_route is not None else ""),
-                        route_decision_id=(
-                            model_route.route_decision_id
-                            if model_route is not None else ""),
-                        route_epoch_id=(
-                            model_route.route_epoch_id
-                            if model_route is not None else ""),
-                        turn_route_key=(
-                            model_route.turn_route_key
-                            if model_route is not None else ""),
-                        cache_epoch=(
-                            model_route.cache_epoch
-                            if model_route is not None else ""),
-                        task_family=(
-                            model_route.task_family
-                            if model_route is not None else ""),
-                        routing_mode=(
-                            model_route.routing_mode
-                            if model_route is not None else ""),
-                        switch_reason=(
-                            model_route.switch_reason
-                            if model_route is not None else ""),
-                        step_id=(
-                            model_route.step_id
-                            if model_route is not None else ""),
-                        call_id=budget.call_id,
-                        error_kind=attempt_error_kind,
-                        recovery_action=attempt_recovery_action,
-                        committed=emitted,
-                        execution_uncertain=attempt_execution_uncertain,
-                        attempts_remaining=budget.attempts_remaining,
-                        cost_remaining_usd=budget.cost_remaining_usd,
-                        deadline_at=budget.deadline_at,
-                        request_started_at=started_at,
-                        response_headers_at=attempt_response_headers_at,
-                        first_byte_at=attempt_first_byte_at,
-                        first_generation_at=(
-                            attempt_first_generation_at),
-                        normal_finished_at=(
-                            attempt_normal_finished_at),
-                        termination=attempt_termination,
-                        retention_mode=attempt_retention.mode,
-                        content_bytes_seen=(
-                            attempt_retention.content_bytes_seen),
-                        retained_content_bytes=(
-                            attempt_retention.retained_content_bytes),
-                        audit_bytes_seen=(
-                            attempt_retention.audit_bytes_seen),
-                        retained_audit_bytes=(
-                            attempt_retention.retained_audit_bytes),
-                        peak_buffer_bytes=(
-                            attempt_retention.peak_buffer_bytes),
-                        content_truncated=(
-                            attempt_retention.content_truncated),
-                        audit_truncated=(
-                            attempt_retention.audit_truncated),
-                        budget_guarantee=attempt_budget_guarantee,
-                        budget_guarantee_after=attempt_budget_after,
-                        max_billable_tokens=(
-                            attempt_max_billable_tokens),
-                        max_billable_cost_usd=(
-                            attempt_max_billable_cost),
-                        overage_tokens=attempt_overage_tokens,
-                        overage_cost_usd=attempt_overage_cost,
-                        unknown_hold=attempt_unknown_hold,
-                        price_version=attempt_price_version,
-                        provider_request_id=attempt_provider_request_id,
-                        upstream_http_status=attempt_upstream_http_status,
-                        actual_cost_usd=attempt_actual_cost_usd,
-                        cache_read_tokens=int(
-                            attempt_cache_tokens.get(
-                                "cache_read", 0) or 0),
-                        cache_creation_tokens=int(
-                            attempt_cache_tokens.get(
-                                "cache_creation", 0) or 0),
-                        cache_requested_mode=(
-                            attempt_cache_requested_mode),
-                        cache_effective_mode=(
-                            attempt_cache_effective_mode),
-                        cache_fallback=attempt_cache_fallback,
-                        token_savings_usd=cache_savings,
-                        creation_overhead_usd=cache_overhead,
-                        net_token_savings_usd=cache_net_savings,
-                    ))
-                if recovery is None or recovery.action is (
-                    LLMRecoveryAction.FAIL
-                ):
-                    raise LLMGatewayError(
-                        "prepared LLM attempt ended without recovery")
-                self._record_recovery(
-                    kind=(
-                        GatewayRecoveryEventKind.RETRY_SCHEDULED
-                        if recovery.action is (
-                            LLMRecoveryAction.RETRY_SAME_TARGET)
-                        else GatewayRecoveryEventKind.FALLBACK_SELECTED
-                    ),
-                    context=context,
-                    attempt_id=attempt_id,
-                    provider=provider_name,
-                    model=observed_model,
-                    classification=recovery.classification,
-                    decision=recovery,
-                    committed=emitted,
-                    budget=budget,
-                )
-                if recovery.action is LLMRecoveryAction.RETRY_SAME_TARGET:
-                    await self._wait_for_retry(recovery, budget)
-                    continue
-                fallback_count += 1
-                candidate_index += 1
-            raise LLMGatewayError(
-                "prepared LLM attempt or candidate budget exhausted")
-        except LLMGatewayBudgetExhausted as exc:
-            outcome = "error"
-            error_type = type(exc).__name__
-            raise
+            async for event in self._stream_candidates(execution):
+                yield event
         finally:
             self._prepared_fallbacks.pop(prepared.payload_digest, None)
             self._prepared_sources.pop(prepared.payload_digest, None)
             self._prepared_model_routes.pop(prepared.payload_digest, None)
-            finished_at = self._now()
-            input_tokens = int(usage.get(
-                "input_tokens", 0))
-            output_tokens = int(usage.get("output_tokens", 0))
-            if usage_source != "provider" and input_tokens == 0:
-                input_tokens = max(
-                    input_tokens, prepared.request_body_tokens)
-            self._settle_request(
-                context,
-                reserve_request,
-                request_reservation_id,
-                tokens=self._billable_tokens(usage),
-                usage=usage,
-                usage_known=(
-                    outcome == "completed"
-                    and usage_source == "provider"
-                ),
-            )
-            request_reservation = self._quota_reservation(
-                request_reservation_id)
-            if request_reservation is not None:
-                stream_budget_after = (
-                    self._enum_value(
-                        request_reservation.guarantee_after))
-                stream_overage_tokens = request_reservation.overage_tokens
-                stream_overage_cost = request_reservation.overage_cost_usd
-                stream_unknown_hold = request_reservation.unknown_hold
-            self.metrics.record_stream(GatewayStreamMetrics(
-                correlation=context.correlation(),
-                provider=observed_provider,
-                model=observed_model,
-                outcome=outcome,
-                started_at=started_at,
-                first_event_at=first_event_at,
-                first_token_at=first_token_at,
-                finished_at=finished_at,
-                ttft_ms=_ttft_ms(started_at, first_token_at),
-                max_stream_idle_ms=max_idle_ms,
-                total_duration_ms=(finished_at - started_at) * 1000.0,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                fallback_count=fallback_count,
-                emitted_before_error=(
-                    outcome == "error" and emitted_any),
-                error_type=error_type,
-                reservation_id=attempt_reservation_id,
-                request_reservation_id=request_reservation_id,
-                attempt_ids=tuple(attempt_ids),
-                request_started_at=started_at,
-                response_headers_at=response_headers_at,
-                first_byte_at=first_byte_at,
-                first_generation_at=first_generation_at,
-                normal_finished_at=normal_finished_at,
-                termination=termination,
-                retention_mode=retention.mode,
-                content_bytes_seen=retention.content_bytes_seen,
-                retained_content_bytes=retention.retained_content_bytes,
-                peak_buffer_bytes=retention.peak_buffer_bytes,
-                content_truncated=retention.content_truncated,
-                budget_guarantee=stream_budget_guarantee,
-                budget_guarantee_after=stream_budget_after,
-                max_billable_tokens=stream_max_billable_tokens,
-                max_billable_cost_usd=stream_max_billable_cost,
-                overage_tokens=stream_overage_tokens,
-                overage_cost_usd=stream_overage_cost,
-                unknown_hold=stream_unknown_hold,
-            ))
 
 
     def _begin_attempt(
@@ -3658,13 +2881,6 @@ LLMGatewayBudgetMixin):
             self.last_execution_audit_error = (
                 f"{type(exc).__name__}: {exc}")
             return
-
-
-
-
-# re-exported from .llm_pricing (public surface preserved)
-from .llm_pricing import _catalog_price_version, _cost_for_usage
-
 
 
 __all__ = [
