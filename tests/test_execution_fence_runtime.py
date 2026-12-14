@@ -260,7 +260,8 @@ def test_storage_failure_enters_waiting_storage_without_execution(
 
     async def scenario() -> None:
         monkeypatch.setattr(
-            "krelcode.runtime.execution.task_runtime.commit_runtime_task_payload",
+            "krelcode.runtime.execution.task_runtime_persistence."
+            "commit_runtime_task_payload",
             lambda *_args, **_kwargs: "disk unavailable",
         )
         runtime = LocalTaskRuntime(state_path=tmp_path / "tasks.json")
