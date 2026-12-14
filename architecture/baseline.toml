@@ -50,7 +50,6 @@ max_unlisted_lines = 800
 "safety/sandbox_audit.py" = 899
 "safety/sandbox.py" = 826
 "runtime/execution/task_runtime.py" = 3313
-"bootstrap/composition/daemon.py" = 971
 "runtime/environment/local.py" = 1127
 "runtime/environment/api.py" = 944
 "storage/project_workspace_store.py" = 1209
