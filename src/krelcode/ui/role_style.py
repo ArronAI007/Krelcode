@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import shutil
+from collections.abc import Collection, Mapping, Sequence
 from typing import Callable, Optional
 
 from .tui.graphemes import display_width, strip_ansi
@@ -76,6 +77,27 @@ def paint_role_line(
 def _terminal_width() -> int:
     columns = shutil.get_terminal_size((80, 24)).columns
     return max(1, columns - 1)
+
+
+def format_exit_transcript(
+    transcript: Sequence[str],
+    *,
+    header_rows: Collection[int],
+    thinking_rows: Collection[int],
+    row_roles: Mapping[int, str],
+) -> str:
+    """Build the post-exit transcript dump without thinking process rows."""
+    kept: list[str] = []
+    for index, line in enumerate(transcript):
+        if index in header_rows:
+            continue
+        if index in thinking_rows or row_roles.get(index) == ROLE_THINKING:
+            continue
+        plain = strip_ansi(line)
+        if not plain.strip() and (not kept or not kept[-1].strip()):
+            continue
+        kept.append(plain)
+    return "\n".join(kept).rstrip()
 
 
 def has_visible_content(text: str) -> bool:
@@ -218,6 +240,7 @@ __all__ = [
     "ROLE_USER",
     "BlockGapTracker",
     "RoleLineWriter",
+    "format_exit_transcript",
     "has_visible_content",
     "paint_role_line",
     "role_prefix",

@@ -368,3 +368,31 @@ def test_banner_shows_full_webui_url_without_ellipsis(tmp_path: Path) -> None:
     text = "\n".join(_banner_lines(tmp_path, webui_url=url))
     assert url in text
     assert "…" not in next(line for line in text.splitlines() if "webui" in line)
+
+
+def test_exit_dump_hides_thinking_process(monkeypatch) -> None:
+    from krelcode.ui import alt_screen as module
+    from krelcode.ui.role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
+
+    written: list[str] = []
+    surface = module.AltScreenSurface(color=True, write=written.append)
+    surface.start()
+    surface.set_transcript_role(ROLE_USER)
+    surface.write_transcript("❯ 问题\n")
+    surface.set_transcript_role("")
+    surface.set_transcript_role(ROLE_THINKING)
+    surface.write_transcript("✻ 模型思考完成 · 点击展开\n")
+    surface.mark_thinking()
+    surface.set_transcript_role("")
+    surface.set_transcript_role(ROLE_ANSWER)
+    surface.write_transcript("⏺ 回答\n")
+
+    written.clear()
+    surface.stop()
+
+    dumped = "".join(written)
+    assert "❯ 问题" in dumped
+    assert "⏺ 回答" in dumped
+    assert "模型思考完成" not in dumped
+    assert "Thinking" not in dumped
+    assert "\n\n\n" not in dumped

@@ -22,7 +22,7 @@ from .clipboard_copy import SelectionClipboardMixin
 from .input_view import InputClickMixin, InputWindow
 from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
-from .role_style import BlockGapTracker, has_visible_content
+from .role_style import BlockGapTracker, format_exit_transcript, has_visible_content
 from .terminal_markdown import render_markdown
 from .tui.components import LineCache, Thinking, Transcript
 from .tui.scrollbar import scrollbar_cell, scrollbar_visible
@@ -199,11 +199,10 @@ class AltScreenSurface(
             self._flush_handle = None
         self._flush_pending()
         self.flush_clipboard(timeout=0.25)
-        final = "\n".join(
-            strip_ansi(line)
-            for index, line in enumerate(self.transcript)
-            if index not in self._header_rows
-        ).rstrip()
+        final = format_exit_transcript(
+            self.transcript, header_rows=self._header_rows,
+            thinking_rows=self._thinking_blocks,
+            row_roles=self._row_roles)
         if self.FINAL_DUMP_MAX_LINES and final.count("\n") + 1 > (
                 self.FINAL_DUMP_MAX_LINES):
             kept = final.split("\n")[-self.FINAL_DUMP_MAX_LINES:]
