@@ -357,3 +357,22 @@ def test_alt_screen_start_resets_selection():
         assert surface.selection.anchor is None
     finally:
         surface.stop(print_final=False)
+
+
+def test_transcript_role_blocks_are_separated_by_blank_rows() -> None:
+    from krelcode.ui.role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
+    from krelcode.ui.tui.graphemes import strip_ansi
+
+    surface = AltScreenSurface(write=lambda _text: None, color=True)
+    surface.set_transcript_role(ROLE_USER)
+    surface.write_transcript("❯ 问题\n")
+    surface.set_transcript_role("")
+    surface.set_transcript_role(ROLE_THINKING)
+    surface.write_transcript("✻ Thinking\n")
+    surface.set_transcript_role("")
+    surface.set_transcript_role(ROLE_ANSWER)
+    surface.write_transcript("回答\n")
+
+    assert [strip_ansi(row) for row in surface.transcript] == [
+        "❯ 问题", "", "✻ Thinking", "", "回答",
+    ]

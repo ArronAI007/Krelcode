@@ -22,7 +22,7 @@ from .clipboard_copy import SelectionClipboardMixin
 from .input_view import InputClickMixin, InputWindow
 from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
-from .role_style import ROLE_STYLES
+from .role_style import BlockGapTracker, has_visible_content
 from .terminal_markdown import render_markdown
 from .tui.components import LineCache, Thinking, Transcript
 from .tui.scrollbar import scrollbar_cell, scrollbar_visible
@@ -112,6 +112,7 @@ class AltScreenSurface(
         self._pending_role = ""
         self._write_role = ""
         self._row_roles: dict[int, str] = {}
+        self._block_gaps = BlockGapTracker()
         self.viewport = Viewport()
         self._viewport_width = 1
         self._clickables: dict[int, tuple[str, str]] = {}
@@ -162,7 +163,6 @@ class AltScreenSurface(
         self.status = ""
         self.panels: tuple[str, ...] = ()
         self.suggestions: tuple[str, ...] = ()
-
     def _write_terminal(self, text: str) -> None:
         self._terminal_stream.write(text)
         self._terminal_stream.flush()
@@ -236,7 +236,14 @@ class AltScreenSurface(
         self._content_revision += 1
 
     def set_transcript_role(self, role: str) -> None:
-        self._write_role = role if role in ROLE_STYLES else ""
+        self._write_role = str(role or "")
+        self._block_gaps.set_role(self._write_role)
+
+    def _insert_block_gap(self) -> None:
+        if self._pending: self._flush_pending()
+        if self.transcript and self.transcript[-1] != "":
+            self.transcript.append("")
+            self._touch_content()
 
     def _render_content(
         self,
@@ -351,6 +358,8 @@ class AltScreenSurface(
         """
         if not text:
             return
+        if (self._write_role and has_visible_content(text)
+                and self._block_gaps.consume()): self._insert_block_gap()
         before_rows = len(self.transcript)
         remaining = text
         while remaining:
@@ -387,6 +396,7 @@ class AltScreenSurface(
         """Replace the last streamed assistant segment with final text."""
         if anchor < 0 or anchor > len(self.transcript):
             return
+        leading_spacer = anchor < len(self.transcript) and self.transcript[anchor] == ""
         self._pending = ""
         self._pending_role = ""
         del self.transcript[anchor:]
@@ -411,6 +421,7 @@ class AltScreenSurface(
             row for row in self._prompt_rows if row < anchor
         ]
         self._latest_thinking_row = next(reversed(self._thinking_blocks), None)
+        if leading_spacer: self.transcript.append("")
         self._touch_content()
         if rendered:
             self.write_transcript(rendered)

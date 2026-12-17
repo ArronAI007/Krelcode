@@ -14,7 +14,7 @@ from typing import Callable, Dict, Mapping, Optional
 from ..core.redact import SecretRedactor
 from ..core.messages import ToolCall
 from .terminal_markdown import MarkdownStream, render_markdown
-from .role_style import ROLE_ANSWER, ROLE_THINKING
+from .role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
 from .stream_format import (
     ToolOutputRecord,
     find_tool_output,
@@ -239,7 +239,7 @@ class StreamRenderer(ToolLineMixin):
             # 否则常见的 "c1" 会错误复用上一轮输出。
             self._tool_by_call_id.clear()
             self._tool_key_by_index.clear()
-            self._set_role("")
+            self._set_role(ROLE_USER)
             return
         if isinstance(event, LLMThinkingDelta):
             if not event.text:
@@ -412,6 +412,7 @@ class StreamRenderer(ToolLineMixin):
         """结束当前流式行（工具活动插入前调用）。"""
         self._end_thinking()
         self._end_stream_only()
+        self._set_role("block")
 
     def _end_stream_only(self) -> None:
         if self._streaming:

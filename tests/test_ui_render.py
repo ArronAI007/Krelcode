@@ -447,3 +447,27 @@ def test_stream_roles_use_distinct_background_bands():
     assert answer_line.startswith(ROLE_STYLES[ROLE_ANSWER][0])
     assert answer_line.endswith(RESET)
     assert display_width(answer_line) == 24
+
+
+def test_stream_blocks_are_separated_by_blank_lines():
+    from krelcode.core.events import LLMThinkingDelta
+    from krelcode.ui.role_style import RoleLineWriter
+    from krelcode.ui.tui.graphemes import strip_ansi
+
+    buf = Buffer()
+    writer = RoleLineWriter(buf.write, color=True, width=lambda: 24)
+    r = StreamRenderer(
+        write=writer.write, color=True, on_role=writer.set_role)
+    buf.write("❯ 问题\n")          # simulate the already-rendered prompt line
+    r(RunStarted("问题"))
+    r(LLMThinkingDelta("先想"))
+    r(LLMStreamDelta("答案"))
+    r(RunFinished("答案"))
+
+    lines = strip_ansi(buf.text).splitlines()
+    assert lines[0] == "❯ 问题"
+    assert "" in lines
+    answer_index = next(
+        index for index, line in enumerate(lines) if line.startswith("⏺ 答案"))
+    assert lines[answer_index - 1] == ""
+    assert lines.count("") == 2

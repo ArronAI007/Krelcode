@@ -78,6 +78,32 @@ def _terminal_width() -> int:
     return max(1, columns - 1)
 
 
+def has_visible_content(text: str) -> bool:
+    return bool(strip_ansi(text).strip())
+
+
+class BlockGapTracker:
+    """Insert one blank line when the transcript moves to a different block."""
+
+    def __init__(self) -> None:
+        self._last_role = ""
+        self._pending = False
+
+    def set_role(self, role: str) -> None:
+        role = str(role or "")
+        if not role:
+            return
+        if self._last_role and role != self._last_role:
+            self._pending = True
+        self._last_role = role
+
+    def consume(self) -> bool:
+        if not self._pending:
+            return False
+        self._pending = False
+        return True
+
+
 class RoleLineWriter:
     """Stream writer that paints native-mode lines with the active role bg."""
 
@@ -94,9 +120,11 @@ class RoleLineWriter:
         self._role = ""
         self._styled = False
         self._column = 0
+        self._at_line_start = True
+        self._gaps = BlockGapTracker()
 
     def set_role(self, role: str) -> None:
-        role = role if role in ROLE_STYLES else ""
+        role = str(role or "")
         if role == self._role:
             return
         if self._styled and self._column > 0:
@@ -106,14 +134,24 @@ class RoleLineWriter:
             self._styled = False
             self._column = 0
         self._role = role
+        self._gaps.set_role(role)
+
+    def _raw(self, text: str) -> None:
+        if not text:
+            return
+        self._write(text)
+        self._at_line_start = text.endswith("\n")
 
     def write(self, text: str) -> None:
         if not text:
             return
-        if not self._color or not self._role:
-            self._write(text)
+        if (self._role and has_visible_content(text)
+                and self._gaps.consume()):
+            self._raw("\n" if self._at_line_start else "\n\n")
+        prefix = role_prefix(self._role) if self._color else ""
+        if not prefix:
+            self._raw(text)
             return
-        prefix = role_prefix(self._role)
         out: list[str] = []
         segments = text.split("\n")
         for index, segment in enumerate(segments):
@@ -122,7 +160,7 @@ class RoleLineWriter:
             if index < len(segments) - 1:
                 self._emit_newline(prefix, out)
         if out:
-            self._write("".join(out))
+            self._raw("".join(out))
 
     def _emit_segment(
         self, segment: str, prefix: str, out: list[str],
@@ -167,7 +205,7 @@ class RoleLineWriter:
         if padding:
             out.append(" " * padding)
         out.append(RESET + "\n")
-        self._write("".join(out))
+        self._raw("".join(out))
         self._styled = False
         self._column = 0
 
@@ -178,7 +216,9 @@ __all__ = [
     "ROLE_STYLES",
     "ROLE_THINKING",
     "ROLE_USER",
+    "BlockGapTracker",
     "RoleLineWriter",
+    "has_visible_content",
     "paint_role_line",
     "role_prefix",
 ]
