@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import shutil
 from collections.abc import Collection, Mapping, Sequence
-from typing import Callable, Optional
+from typing import Callable, Optional, Protocol
 
 from .tui.graphemes import display_width, strip_ansi
 
@@ -79,19 +79,38 @@ def _terminal_width() -> int:
     return max(1, columns - 1)
 
 
+class _ThinkingRow(Protocol):
+    content: str
+
+
+def _append_thinking(kept: list[str], content: str) -> None:
+    body = strip_ansi(content or "").strip("\n")
+    if not body.strip():
+        return
+    if kept and kept[-1].strip():
+        kept.append("")
+    kept.append("✻ Thinking")
+    for line in body.splitlines():
+        kept.append(f"  {line}" if line.strip() else "")
+    kept.append("")
+
+
 def format_exit_transcript(
     transcript: Sequence[str],
     *,
     header_rows: Collection[int],
-    thinking_rows: Collection[int],
+    thinking_rows: Mapping[int, _ThinkingRow],
     row_roles: Mapping[int, str],
 ) -> str:
-    """Build the post-exit transcript dump without thinking process rows."""
+    """Build the post-exit dump: keep every answer, never the click prompt."""
     kept: list[str] = []
     for index, line in enumerate(transcript):
         if index in header_rows:
             continue
-        if index in thinking_rows or row_roles.get(index) == ROLE_THINKING:
+        block = thinking_rows.get(index)
+        if block is not None or row_roles.get(index) == ROLE_THINKING:
+            if block is not None:
+                _append_thinking(kept, block.content)
             continue
         plain = strip_ansi(line)
         if not plain.strip() and (not kept or not kept[-1].strip()):

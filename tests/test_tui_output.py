@@ -380,6 +380,8 @@ def test_exit_dump_hides_thinking_process(monkeypatch) -> None:
     surface.set_transcript_role(ROLE_USER)
     surface.write_transcript("❯ 问题\n")
     surface.set_transcript_role("")
+    surface.begin_thinking_turn()
+    surface.append_thinking_delta("需要先分析文件")
     surface.set_transcript_role(ROLE_THINKING)
     surface.write_transcript("✻ 模型思考完成 · 点击展开\n")
     surface.mark_thinking()
@@ -393,6 +395,8 @@ def test_exit_dump_hides_thinking_process(monkeypatch) -> None:
     dumped = "".join(written)
     assert "❯ 问题" in dumped
     assert "⏺ 回答" in dumped
+    assert "需要先分析文件" in dumped
+    assert "✻ Thinking" in dumped
     assert "模型思考完成" not in dumped
-    assert "Thinking" not in dumped
+    assert "点击展开" not in dumped
     assert "\n\n\n" not in dumped
