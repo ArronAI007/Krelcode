@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Callable, Optional, TypeAlias
 
 from .render import DIM, RESET, auto_color
+from .role_style import ROLE_USER, paint_role_line
 from .tui.editor_layout import layout_text
 from .tui.graphemes import (
     display_width,
@@ -230,6 +231,14 @@ class PromptWriter:
     def _block(self, text: str, suggestions: list[str]) -> list[str]:
         rule = _input_rule(self._color)
         input_lines = text.split("\n")
+        if self._color:
+            width = max(
+                1, shutil.get_terminal_size((80, 24)).columns - 1)
+            input_lines = [
+                paint_role_line(
+                    line, ROLE_USER, color=True, width=width)
+                for line in input_lines
+            ]
         status_rows: list[str] = []
         if self._status:
             status_rows.append(self._status_line())

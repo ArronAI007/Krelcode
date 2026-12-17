@@ -39,3 +39,27 @@ def test_selection_controller_drag_and_order() -> None:
     assert selection.finish(SelectionPoint(1, 1)) is True
     selection.clear()
     assert selection.ordered() is None
+
+
+def test_transcript_role_rows_use_role_background():
+    from krelcode.ui.role_style import (
+        ROLE_ANSWER, ROLE_STYLES, ROLE_THINKING, ROLE_USER,
+    )
+    from krelcode.ui.tui.components import Thinking
+
+    lines, _ = Transcript(
+        ["❯ 问题", "回答"],
+        {},
+        {},
+        roles={0: ROLE_USER, 1: ROLE_ANSWER},
+        color=True,
+    ).render(20)
+    assert ROLE_STYLES[ROLE_USER][0] in lines[0]
+    assert ROLE_STYLES[ROLE_ANSWER][0] in lines[1]
+    assert ROLE_STYLES[ROLE_USER][0] not in lines[1]
+
+    thinking = Thinking(0, "推理正文", True, True).render(20)
+    assert ROLE_STYLES[ROLE_THINKING][0] in thinking[0]
+    assert any(
+        ROLE_STYLES[ROLE_THINKING][0] in line for line in thinking[1:]
+    )

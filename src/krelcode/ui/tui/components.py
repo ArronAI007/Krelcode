@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol, Sequence
 
-from ..render import RESET, THINKING_STYLE
+from ..role_style import ROLE_THINKING, paint_role_line
 from ..terminal_markdown import render_markdown
 from .layout_tree import StackEntry, VStack, render_layout
 from .graphemes import display_width
@@ -65,11 +65,18 @@ class Thinking:
         action = "点击折叠" if self.expanded else "点击展开"
         label = f"{marker} ✻ Thinking · {action}"
         if self.color:
-            label = f"{THINKING_STYLE}{label}{RESET}"
+            label = paint_role_line(
+                label, ROLE_THINKING, color=True, width=width)
         children: list[Component] = [Text((label,))]
         if self.expanded:
             rendered = render_markdown(self.content, self.color)
-            children.append(Text(tuple(f"  {line}" for line in rendered.splitlines())))
+            rows = tuple(
+                paint_role_line(
+                    f"  {line}", ROLE_THINKING,
+                    color=self.color, width=width)
+                for line in rendered.splitlines()
+            )
+            children.append(Text(rows))
         return Container(children).render(width)
 
     def invalidate(self) -> None:
@@ -118,6 +125,8 @@ class Transcript:
     thinking: dict[int, Thinking]
     clickables: dict[int, tuple[str, str]]
     lines: LineCache | None = None
+    roles: dict[int, str] = field(default_factory=dict)
+    color: bool = False
 
     def render(self, width: int) -> tuple[list[str], dict[int, tuple[str, str]]]:
         components: list[tuple[Text, int, tuple[str, str] | None]] = []
@@ -137,6 +146,12 @@ class Transcript:
                 wrapped = tuple(wrap_line(line, width))
             else:
                 wrapped = (line,)
+            role = self.roles.get(row, "")
+            if role and self.color:
+                wrapped = tuple(
+                    paint_role_line(part, role, color=True, width=width)
+                    for part in wrapped
+                )
             target = self.clickables.get(row)
             components.append((Text(wrapped), row, target))
         stack = VStack([

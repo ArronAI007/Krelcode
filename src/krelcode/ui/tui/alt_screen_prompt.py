@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Optional
 from ..input_view import InputClickMixin
 from ..prompt_writer import PromptWriter
 from ..prompt_writer import _display_width
+from ..role_style import ROLE_USER
 from .graphemes import strip_ansi
 from .text import hanging_indent
 
@@ -106,7 +107,9 @@ class AltScreenPrompt(InputClickMixin, PromptWriter):
     def submitted(self, *, raw: bool = True) -> None:
         submitted = self._alt_text.rstrip()
         if raw and submitted:
+            self.surface.set_transcript_role(ROLE_USER)
             self.surface.write_transcript(submitted + "\n")
+            self.surface.set_transcript_role("")
             self.surface.mark_prompt()
         self._alt_text = ""
         self.hide()

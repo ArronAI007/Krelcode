@@ -14,6 +14,7 @@ from typing import Callable, Dict, Mapping, Optional
 from ..core.redact import SecretRedactor
 from ..core.messages import ToolCall
 from .terminal_markdown import MarkdownStream, render_markdown
+from .role_style import ROLE_ANSWER, ROLE_THINKING
 from .stream_format import (
     ToolOutputRecord,
     find_tool_output,
@@ -55,15 +56,10 @@ from .tool_format import (
 )
 
 __all__ = [
-    "ANSWER_STYLE",
-    "ASSISTANT_MARK",
     "RESET",
-    "THINKING_STYLE",
     "TOOL_PANEL_BG",
     "TOOL_PANEL_FG",
     "TOOL_PANEL_WIDTH",
-    "USER_MARK",
-    "USER_STYLE",
     "StreamRenderer",
 ]
 from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThinkingDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunFinished, RunStarted, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
@@ -84,10 +80,7 @@ DIM = "\x1b[2m"
 BOLD = "\x1b[1m"
 RESET = "\x1b[0m"
 
-
-# Claude Code / Hermes 风格的行首标记：⏺ 助手动作、⎿ 工具结果、✻ 思考
-# 用户输入由提示符 ❯ 标示；三类内容的符号与颜色彼此独立：
-#   ❯ 用户输入（bold cyan）、✻ 思考（dim magenta）、⏺ 回答（bold green）
+# 行首标记：❯ 用户输入、✻ 思考、⏺ 回答；颜色与底色由 role_style 统一管理。
 ASSISTANT_MARK = "⏺ "
 RESULT_MARK = "⎿ "
 THINKING_MARK = "✻ "
@@ -105,10 +98,8 @@ TOOL_OUTPUT_EXPANDED_CHARS = 12_000
 #: 工具结果默认内联展示的行数（pi 风格：先给几行，完整看 /tool-output）
 TOOL_INLINE_LINES = 8
 
-
 TOOL_OUTPUT_INDENT = "    "
 REWRITE_LINE = "\r\x1b[2K"
-
 
 def auto_color() -> bool:
     """tty 且未设置 NO_COLOR 时才上色。"""
@@ -160,6 +151,7 @@ class StreamRenderer(ToolLineMixin):
         tool_lines_clickable: bool = False,
         show_thinking: bool = False,
         tool_renderers: Optional[ToolRenderRegistry] = None,
+        on_role: Optional[Callable[[str], None]] = None,
     ) -> None:
         self._raw_write = write or _default_write
         self._redactor = redactor
@@ -174,6 +166,7 @@ class StreamRenderer(ToolLineMixin):
         self._on_thinking_delta = on_thinking_delta
         self._on_stream_start = on_stream_start
         self._on_stream_replace = on_stream_replace
+        self._on_role = on_role
         self._thinking_expander: Optional[Callable[[], bool]] = None
         self._tool_lines_clickable = tool_lines_clickable
         self.tool_renderers = tool_renderers or default_tool_renderers()
@@ -226,6 +219,10 @@ class StreamRenderer(ToolLineMixin):
     def _thinking_text(self, text: str) -> str:
         return self._style(text, THINKING_STYLE)
 
+    def _set_role(self, role: str) -> None:
+        if self._on_role is not None:
+            self._on_role(role)
+
     def __call__(self, event: AgentEvent) -> None:
         if isinstance(event, RunStarted):
             # 新一轮开始前清空缓存；上一轮的 thinking 在 idle 期间仍可展开。
@@ -242,6 +239,7 @@ class StreamRenderer(ToolLineMixin):
             # 否则常见的 "c1" 会错误复用上一轮输出。
             self._tool_by_call_id.clear()
             self._tool_key_by_index.clear()
+            self._set_role("")
             return
         if isinstance(event, LLMThinkingDelta):
             if not event.text:
@@ -251,6 +249,7 @@ class StreamRenderer(ToolLineMixin):
                 if self.thinking_text:
                     self.thinking_text = self.thinking_text.rstrip("\n") + "\n\n"
                 self._thinking = True
+                self._set_role(ROLE_THINKING)
                 if not self._thinking_summary_shown:
                     self._thinking_line_live = True
                     self._write(self._thinking_text(
@@ -291,6 +290,7 @@ class StreamRenderer(ToolLineMixin):
                 self._stream_text = ""
                 if self._on_stream_start is not None:
                     self._stream_anchor = self._on_stream_start()
+                self._set_role(ROLE_ANSWER)
                 self._write(self._answer_mark())
                 self._streaming = True
             self._stream_text += event.text
@@ -395,12 +395,16 @@ class StreamRenderer(ToolLineMixin):
             self._finish_live_tool_line()
             if self._streaming:
                 self._end_stream_only()
+                self._set_role(ROLE_ANSWER)
                 self._reconcile_streamed_text(event.final_text)
+                self._set_role("")
             else:
                 # 未经流式的最终文本（如 max_steps/卡死中止的系统消息）
+                self._set_role(ROLE_ANSWER)
                 rendered = render_markdown(event.final_text, self._color)
                 self._write(f"{self._answer_mark()}{rendered}")
                 self._ensure_newline()
+                self._set_role("")
             self._stream_anchor = None
             self._stream_text = ""
 
@@ -417,6 +421,7 @@ class StreamRenderer(ToolLineMixin):
             self._ensure_newline()
             self._markdown.reset()
             self._streaming = False
+        self._set_role("")
 
     def _reconcile_streamed_text(self, final_text: str) -> None:
         """Replace the last streamed assistant segment with the final snapshot."""
@@ -438,57 +443,64 @@ class StreamRenderer(ToolLineMixin):
         if not self._thinking:
             return
         self._thinking = False
-        live = self._thinking_line_live
-        self._thinking_line_live = False
-        content = self.thinking_text.strip("\n")
-        if not content.strip():
-            return
-        if self._on_thinking_line is not None:
-            # 全屏页：surface 会把这一行替换成可折叠的 Thinking 块
-            if self._thinking_summary_shown:
+        self._set_role(ROLE_THINKING)
+        try:
+            live = self._thinking_line_live
+            self._thinking_line_live = False
+            content = self.thinking_text.strip("\n")
+            if not content.strip():
                 return
-            clickable = self._tool_lines_clickable
-            summary = (
-                THINKING_COLLAPSED_CLICKABLE if clickable else THINKING_COLLAPSED
-            )
-            summary = self._thinking_text(summary)
+            if self._on_thinking_line is not None:
+                # 全屏页：surface 会把这一行替换成可折叠的 Thinking 块
+                if self._thinking_summary_shown:
+                    return
+                clickable = self._tool_lines_clickable
+                summary = (
+                    THINKING_COLLAPSED_CLICKABLE if clickable
+                    else THINKING_COLLAPSED
+                )
+                summary = self._thinking_text(summary)
+                if live:
+                    self._write(REWRITE_LINE + summary + "\n")
+                else:
+                    self._write(summary + "\n")
+                self._thinking_summary_shown = True
+                self._on_thinking_line()
+                return
+            if not self.show_thinking:
+                # 默认折叠：只留一行摘要（Ctrl+T / /thinking 展开）
+                header = self._thinking_text(
+                    f"{THINKING_MARK}Thinking · /thinking 展开")
+                self._write(
+                    (REWRITE_LINE if live else "") + header + "\n")
+                self._thinking_summary_shown = True
+                return
+            # 展开态：直接内联展示推理正文
+            continued = bool(
+                self._thinking_expanded_text
+                and content.startswith(self._thinking_expanded_text))
+            body = (
+                content[len(self._thinking_expanded_text):].lstrip("\n")
+                if continued else content)
+            if not body.strip():
+                return
+            header = f"{THINKING_MARK}Thinking（继续）" if continued else (
+                f"{THINKING_MARK}Thinking")
+            header = self._thinking_text(header)
             if live:
-                self._write(REWRITE_LINE + summary + "\n")
+                self._write(REWRITE_LINE + header + "\n")
             else:
-                self._write(summary + "\n")
+                self._write(header + "\n")
+            rendered = render_markdown(body, self._color)
+            for line in rendered.split("\n"):
+                text = f"    {line}" if line else ""
+                self._write(
+                    f"{DIM}{text}{RESET}\n" if self._color
+                    else f"{text}\n")
             self._thinking_summary_shown = True
-            self._on_thinking_line()
-            return
-        if not self.show_thinking:
-            # 默认折叠：只留一行摘要（Ctrl+T / /thinking 展开）
-            header = self._thinking_text(
-                f"{THINKING_MARK}Thinking · /thinking 展开")
-            self._write(
-                (REWRITE_LINE if live else "") + header + "\n")
-            self._thinking_summary_shown = True
-            return
-        # 展开态：直接内联展示推理正文
-        continued = bool(
-            self._thinking_expanded_text
-            and content.startswith(self._thinking_expanded_text))
-        body = (
-            content[len(self._thinking_expanded_text):].lstrip("\n")
-            if continued else content)
-        if not body.strip():
-            return
-        header = f"{THINKING_MARK}Thinking（继续）" if continued else (
-            f"{THINKING_MARK}Thinking")
-        header = self._thinking_text(header)
-        if live:
-            self._write(REWRITE_LINE + header + "\n")
-        else:
-            self._write(header + "\n")
-        rendered = render_markdown(body, self._color)
-        for line in rendered.split("\n"):
-            text = f"    {line}" if line else ""
-            self._write(f"{DIM}{text}{RESET}\n" if self._color else f"{text}\n")
-        self._thinking_summary_shown = True
-        self._thinking_expanded_text = content
+            self._thinking_expanded_text = content
+        finally:
+            self._set_role("")
 
     def expand_thinking(self) -> bool:
         """把最近一轮 thinking 以多行 Markdown 输出；无内容时返回 False。"""
@@ -509,9 +521,13 @@ class StreamRenderer(ToolLineMixin):
             if not content:
                 return True
         header = "✻ Thinking（继续）" if continued else "✻ Thinking"
-        self._write(self._thinking_text(header) + "\n")
-        self._write(render_markdown(content, self._color))
-        self._ensure_newline()
+        self._set_role(ROLE_THINKING)
+        try:
+            self._write(self._thinking_text(header) + "\n")
+            self._write(render_markdown(content, self._color))
+            self._ensure_newline()
+        finally:
+            self._set_role("")
         self._thinking_expanded_text = self.thinking_text.strip("\n")
         return True
 

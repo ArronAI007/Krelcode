@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Optional, Sequence
 
 from .render import DIM, RESET
+from .role_style import ROLE_USER, paint_role_line
 from .tui.editor_layout import display_width, layout_text
 from .tui.graphemes import render_cursor, strip_ansi, truncate_columns
 from .tui.mouse import MouseEvent
@@ -146,6 +147,12 @@ def build_bottom_lines(
     panel_budget = max(0, max_bottom - fixed_rows - len(menu))
     shown_panels = list(panels[-panel_budget:]) if panel_budget else []
     visible_input = list(window.lines)
+    if color:
+        visible_input = [
+            paint_role_line(
+                line, ROLE_USER, color=True, width=max(1, columns))
+            for line in visible_input
+        ]
     if 0 <= window.cursor_offset < len(visible_input):
         visible_input[window.cursor_offset] = render_cursor(
             visible_input[window.cursor_offset],

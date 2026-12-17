@@ -888,3 +888,27 @@ def test_slash_menu_selection_uses_bold_without_background():
         truncate=lambda text, width: text,
     )
     assert all("\x1b[" not in line for line in plain)
+
+
+def test_user_input_has_background_but_slash_menu_does_not():
+    from krelcode.ui.input_view import build_bottom_lines
+    from krelcode.ui.role_style import ROLE_STYLES, ROLE_USER
+
+    lines, _ = build_bottom_lines(
+        text="❯ /e",
+        cursor_row=0,
+        panels=[],
+        status="",
+        suggestions=["  /exit  退出"],
+        columns=40,
+        rows=20,
+        color=True,
+        visible=True,
+        cursor_column=4,
+    )
+    input_line = lines[1]
+    menu_line = lines[-1]
+    assert ROLE_STYLES[ROLE_USER][0] in input_line
+    assert all(
+        style[0] not in menu_line for style in ROLE_STYLES.values()
+    )

@@ -46,6 +46,7 @@ from .diff_review import (
 from .editor import InputHistory
 from .external_editor import open_external_editor
 from .render import RESET, USER_STYLE, StreamRenderer, auto_color
+from .role_style import RoleLineWriter
 from .repl_primitives import (
     IDLE_PROMPT,
     RUNNING_PROMPT,
@@ -158,12 +159,19 @@ class TerminalPresenter(StatusPresenterMixin, TranscriptMouseMixin):
         self._thinking_click_anchor: Optional[int] = None
         stream_start = self.alt_screen.begin_stream_reconcile if self.alt_screen else None
         stream_replace = self.alt_screen.replace_streamed_since if self.alt_screen else None
+        on_role: Callable[[str], None]
+        render_write: Callable[[str], None]
+        if self.alt_screen is not None:
+            render_write = self.alt_screen.write_transcript
+            on_role = self.alt_screen.set_transcript_role
+        else:
+            role_writer = RoleLineWriter(
+                self._prompt_write, color=self.use_color)
+            render_write = role_writer.write
+            on_role = role_writer.set_role
         self.renderer = StreamRenderer(
-            write=(
-                self.alt_screen.write_transcript
-                if self.alt_screen is not None
-                else self._prompt_write
-            ),
+            write=render_write,
+            on_role=on_role,
             redactor=redactor,
             show_thinking=show_thinking,
             on_tool_line=(

@@ -22,6 +22,7 @@ from .clipboard_copy import SelectionClipboardMixin
 from .input_view import InputClickMixin, InputWindow
 from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
+from .role_style import ROLE_STYLES
 from .terminal_markdown import render_markdown
 from .tui.components import LineCache, Thinking, Transcript
 from .tui.scrollbar import scrollbar_cell, scrollbar_visible
@@ -108,6 +109,9 @@ class AltScreenSurface(
         # 启动横幅所在的行号：退出回填时跳过（见 write_transcript/stop）
         self._header_rows: set[int] = set()
         self._pending = ""
+        self._pending_role = ""
+        self._write_role = ""
+        self._row_roles: dict[int, str] = {}
         self.viewport = Viewport()
         self._viewport_width = 1
         self._clickables: dict[int, tuple[str, str]] = {}
@@ -231,6 +235,9 @@ class AltScreenSurface(
         """内容变了：让渲染缓存失效（滚动时才能 O(可视行)）。"""
         self._content_revision += 1
 
+    def set_transcript_role(self, role: str) -> None:
+        self._write_role = role if role in ROLE_STYLES else ""
+
     def _render_content(
         self,
         columns: int = 0,
@@ -250,9 +257,13 @@ class AltScreenSurface(
             row: Thinking(row, block.content, block.expanded, self._color)
             for row, block in self._thinking_blocks.items()
         }
+        roles = self._row_roles
+        if self._pending and self._pending_role:
+            roles = {**roles, len(self.transcript): self._pending_role}
         self._line_cache.prune(len(source))
         lines, clicks = Transcript(
             source, thinking, self._clickables, lines=self._line_cache,
+            roles=roles, color=self._color,
         ).render(columns)
         self._content_cache = (
             self._content_revision, columns, lines, clicks)
@@ -348,11 +359,13 @@ class AltScreenSurface(
                 before = remaining[:match.start()]
                 self._append_fragment(before, commit=False)
                 self._pending = ""
+                self._pending_role = ""
                 remaining = remaining[match.end():]
                 continue
             if "\r" in remaining and "\n" not in remaining:
                 parts = remaining.split("\r")
                 self._pending = parts[-1]
+                self._pending_role = self._write_role
                 remaining = ""
                 continue
             self._append_fragment(remaining, commit=True)
@@ -375,7 +388,12 @@ class AltScreenSurface(
         if anchor < 0 or anchor > len(self.transcript):
             return
         self._pending = ""
+        self._pending_role = ""
         del self.transcript[anchor:]
+        self._row_roles = {
+            row: role for row, role in self._row_roles.items()
+            if row < anchor
+        }
         self._clickables = {
             row: target
             for row, target in self._clickables.items()
@@ -402,19 +420,31 @@ class AltScreenSurface(
 
     def _append_fragment(self, text: str, *, commit: bool) -> None:
         if not commit:
+            if not self._pending:
+                self._pending_role = self._write_role
             self._pending += text
             return
         combined = self._pending + text
+        role = self._pending_role if self._pending else self._write_role
         parts = combined.split("\n")
         self._pending = parts.pop() if parts else ""
-        for part in parts:
+        for index, part in enumerate(parts):
+            row = len(self.transcript)
             self.transcript.append(part)
+            part_role = role if index == 0 else self._write_role
+            if part_role:
+                self._row_roles[row] = part_role
+        self._pending_role = self._write_role if self._pending else ""
         self._touch_content()
 
     def _flush_pending(self) -> None:
         if self._pending:
+            row = len(self.transcript)
             self.transcript.append(self._pending)
+            if self._pending_role:
+                self._row_roles[row] = self._pending_role
             self._pending = ""
+            self._pending_role = ""
             self._touch_content()
 
     def set_panels(self, lines: tuple[str, ...] | list[str]) -> None:

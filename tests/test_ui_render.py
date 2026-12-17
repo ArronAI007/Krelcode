@@ -416,3 +416,34 @@ def test_user_prompt_uses_bold_cyan_marker():
     presenter = object.__new__(TerminalPresenter)
     presenter.use_color = True
     assert presenter.styled_prompt(False) == f"{USER_STYLE}{USER_MARK}{RESET}"
+
+
+def test_stream_roles_use_distinct_background_bands():
+    from krelcode.core.events import LLMThinkingDelta
+    from krelcode.ui.role_style import (
+        ROLE_ANSWER,
+        ROLE_STYLES,
+        ROLE_THINKING,
+        RoleLineWriter,
+    )
+    from krelcode.ui.tui.graphemes import display_width
+
+    assert len({style[0] for style in ROLE_STYLES.values()}) == 3
+    buf = Buffer()
+    writer = RoleLineWriter(buf.write, color=True, width=lambda: 24)
+    r = StreamRenderer(
+        write=writer.write, color=True, on_role=writer.set_role)
+    r(RunStarted("q"))
+    r(LLMThinkingDelta("先想"))
+    r(LLMStreamDelta("答案"))
+    r(RunFinished("答案"))
+
+    text = buf.text
+    assert ROLE_STYLES[ROLE_THINKING][0] in text
+    assert ROLE_STYLES[ROLE_ANSWER][0] in text
+    answer_line = [
+        line for line in text.splitlines() if "答案" in line
+    ][-1]
+    assert answer_line.startswith(ROLE_STYLES[ROLE_ANSWER][0])
+    assert answer_line.endswith(RESET)
+    assert display_width(answer_line) == 24
