@@ -45,7 +45,7 @@ from .diff_review import (
 )
 from .editor import InputHistory
 from .external_editor import open_external_editor
-from .render import CYAN, RESET, StreamRenderer, auto_color
+from .render import RESET, USER_STYLE, StreamRenderer, auto_color
 from .repl_primitives import (
     IDLE_PROMPT,
     RUNNING_PROMPT,
@@ -259,7 +259,8 @@ class TerminalPresenter(StatusPresenterMixin, TranscriptMouseMixin):
 
     def styled_prompt(self, running: bool) -> str:
         text = RUNNING_PROMPT if running else IDLE_PROMPT
-        return f"{CYAN}{text}{RESET}" if self.use_color else text
+        return (
+            f"{USER_STYLE}{text}{RESET}" if self.use_color else text)
 
     def bind(
         self,

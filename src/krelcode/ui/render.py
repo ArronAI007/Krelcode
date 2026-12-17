@@ -55,10 +55,15 @@ from .tool_format import (
 )
 
 __all__ = [
+    "ANSWER_STYLE",
+    "ASSISTANT_MARK",
     "RESET",
+    "THINKING_STYLE",
     "TOOL_PANEL_BG",
     "TOOL_PANEL_FG",
     "TOOL_PANEL_WIDTH",
+    "USER_MARK",
+    "USER_STYLE",
     "StreamRenderer",
 ]
 from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThinkingDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunFinished, RunStarted, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
@@ -68,6 +73,7 @@ from krelcode.core.context_events import ContextAssembled, ContextCompressed, Co
 GREEN = "\x1b[32m"
 RED = "\x1b[31m"
 CYAN = "\x1b[36m"
+MAGENTA = "\x1b[35m"
 HERMES_GOLD = "\x1b[38;2;255;215;0m"
 HERMES_AMBER = "\x1b[38;2;255;191;0m"
 HERMES_BRONZE = "\x1b[38;2;205;127;50m"
@@ -80,9 +86,15 @@ RESET = "\x1b[0m"
 
 
 # Claude Code / Hermes 风格的行首标记：⏺ 助手动作、⎿ 工具结果、✻ 思考
+# 用户输入由提示符 ❯ 标示；三类内容的符号与颜色彼此独立：
+#   ❯ 用户输入（bold cyan）、✻ 思考（dim magenta）、⏺ 回答（bold green）
 ASSISTANT_MARK = "⏺ "
 RESULT_MARK = "⎿ "
 THINKING_MARK = "✻ "
+USER_MARK = "❯ "
+USER_STYLE = BOLD + CYAN
+THINKING_STYLE = DIM + MAGENTA
+ANSWER_STYLE = BOLD + GREEN
 #: pi 风格：思考中的实时指示是一行暗色 ``Thinking...``
 THINKING_LIVE = "Thinking..."
 THINKING_COLLAPSED = f"{THINKING_MARK}模型思考完成 · /thinking 展开"
@@ -201,8 +213,18 @@ class StreamRenderer(ToolLineMixin):
             self._write("\n")
 
     # EventBus handler（同步即可）
+    def _style(self, text: str, style: str) -> str:
+        return f"{style}{text}{RESET}" if self._color else text
+
     def _mark(self, mark: str) -> str:
-        return f"{CYAN}{mark}{RESET}" if self._color else mark
+        """Tool/result marker (cyan); answer uses its own green marker."""
+        return self._style(mark, CYAN)
+
+    def _answer_mark(self) -> str:
+        return self._style(ASSISTANT_MARK, ANSWER_STYLE)
+
+    def _thinking_text(self, text: str) -> str:
+        return self._style(text, THINKING_STYLE)
 
     def __call__(self, event: AgentEvent) -> None:
         if isinstance(event, RunStarted):
@@ -231,8 +253,8 @@ class StreamRenderer(ToolLineMixin):
                 self._thinking = True
                 if not self._thinking_summary_shown:
                     self._thinking_line_live = True
-                    line = f"{DIM}{THINKING_LIVE}{RESET}" if self._color else THINKING_LIVE
-                    self._write(line)
+                    self._write(self._thinking_text(
+                        f"{THINKING_MARK}{THINKING_LIVE}"))
             # 默认不输出 reasoning 正文；只缓存原始 Markdown，等待 /thinking。
             self.thinking_text += event.text
             if self._on_thinking_delta is not None:
@@ -269,7 +291,7 @@ class StreamRenderer(ToolLineMixin):
                 self._stream_text = ""
                 if self._on_stream_start is not None:
                     self._stream_anchor = self._on_stream_start()
-                self._write(self._mark(ASSISTANT_MARK))
+                self._write(self._answer_mark())
                 self._streaming = True
             self._stream_text += event.text
             rendered = self._markdown.feed(event.text)
@@ -377,7 +399,7 @@ class StreamRenderer(ToolLineMixin):
             else:
                 # 未经流式的最终文本（如 max_steps/卡死中止的系统消息）
                 rendered = render_markdown(event.final_text, self._color)
-                self._write(f"{self._mark(ASSISTANT_MARK)}{rendered}")
+                self._write(f"{self._answer_mark()}{rendered}")
                 self._ensure_newline()
             self._stream_anchor = None
             self._stream_text = ""
@@ -407,7 +429,7 @@ class StreamRenderer(ToolLineMixin):
         rendered = reconcile_stream_text(
             final_text,
             color=self._color,
-            mark=self._mark(ASSISTANT_MARK),
+            mark=self._answer_mark(),
             redactor=self._redactor,
         )
         self._on_stream_replace(self._stream_anchor, rendered)
@@ -429,8 +451,7 @@ class StreamRenderer(ToolLineMixin):
             summary = (
                 THINKING_COLLAPSED_CLICKABLE if clickable else THINKING_COLLAPSED
             )
-            if self._color:
-                summary = f"{DIM}{summary}{RESET}"
+            summary = self._thinking_text(summary)
             if live:
                 self._write(REWRITE_LINE + summary + "\n")
             else:
@@ -440,9 +461,8 @@ class StreamRenderer(ToolLineMixin):
             return
         if not self.show_thinking:
             # 默认折叠：只留一行摘要（Ctrl+T / /thinking 展开）
-            header = f"{THINKING_MARK}Thinking · /thinking 展开"
-            if self._color:
-                header = f"{DIM}{header}{RESET}"
+            header = self._thinking_text(
+                f"{THINKING_MARK}Thinking · /thinking 展开")
             self._write(
                 (REWRITE_LINE if live else "") + header + "\n")
             self._thinking_summary_shown = True
@@ -458,8 +478,7 @@ class StreamRenderer(ToolLineMixin):
             return
         header = f"{THINKING_MARK}Thinking（继续）" if continued else (
             f"{THINKING_MARK}Thinking")
-        if self._color:
-            header = f"{DIM}{header}{RESET}"
+        header = self._thinking_text(header)
         if live:
             self._write(REWRITE_LINE + header + "\n")
         else:
@@ -490,9 +509,7 @@ class StreamRenderer(ToolLineMixin):
             if not content:
                 return True
         header = "✻ Thinking（继续）" if continued else "✻ Thinking"
-        if self._color:
-            header = f"{DIM}{header}{RESET}"
-        self._write(header + "\n")
+        self._write(self._thinking_text(header) + "\n")
         self._write(render_markdown(content, self._color))
         self._ensure_newline()
         self._thinking_expanded_text = self.thinking_text.strip("\n")

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol, Sequence
 
-from ..render import DIM, RESET
+from ..render import RESET, THINKING_STYLE
 from ..terminal_markdown import render_markdown
 from .layout_tree import StackEntry, VStack, render_layout
 from .graphemes import display_width
@@ -65,7 +65,7 @@ class Thinking:
         action = "点击折叠" if self.expanded else "点击展开"
         label = f"{marker} ✻ Thinking · {action}"
         if self.color:
-            label = f"{DIM}{label}{RESET}"
+            label = f"{THINKING_STYLE}{label}{RESET}"
         children: list[Component] = [Text((label,))]
         if self.expanded:
             rendered = render_markdown(self.content, self.color)

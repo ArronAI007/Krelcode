@@ -379,3 +379,40 @@ def test_image_block_uses_terminal_image_renderer_fallback() -> None:
     block = ImageBlock("image/png", "aGVsbG8=", "screen.png")
     r(ToolCallCompleted(tc, "[图片 image/png]", False, blocks=(block,)))
     assert "[图片 image/png · screen.png]" in buf.text
+
+
+def test_stream_roles_use_distinct_symbols_and_colors():
+    from krelcode.core.events import LLMThinkingDelta
+    from krelcode.ui.render import (
+        ANSWER_STYLE,
+        ASSISTANT_MARK,
+        THINKING_LIVE,
+        THINKING_MARK,
+        THINKING_STYLE,
+        USER_MARK,
+    )
+    assert len({
+        USER_MARK.strip(),
+        ASSISTANT_MARK.strip(),
+        THINKING_MARK.strip(),
+    }) == 3
+
+    r, buf = make_renderer(color=True)
+    r(RunStarted("问题"))
+    r(LLMThinkingDelta("先想"))
+    r(LLMStreamDelta("答案"))
+    r(RunFinished("答案"))
+    text = buf.text
+    assert f"{THINKING_STYLE}{THINKING_MARK}{THINKING_LIVE}{RESET}" in text
+    assert f"{ANSWER_STYLE}{ASSISTANT_MARK}{RESET}答案" in text
+
+
+def test_user_prompt_uses_bold_cyan_marker():
+    from krelcode.ui.render import RESET, USER_MARK, USER_STYLE
+    from krelcode.ui.repl_primitives import IDLE_PROMPT
+    from krelcode.ui.terminal_presenter import TerminalPresenter
+
+    assert IDLE_PROMPT == USER_MARK
+    presenter = object.__new__(TerminalPresenter)
+    presenter.use_color = True
+    assert presenter.styled_prompt(False) == f"{USER_STYLE}{USER_MARK}{RESET}"
