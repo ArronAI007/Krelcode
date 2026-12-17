@@ -395,8 +395,8 @@ def test_exit_dump_hides_thinking_process(monkeypatch) -> None:
     dumped = "".join(written)
     assert "❯ 问题" in dumped
     assert "⏺ 回答" in dumped
-    assert "需要先分析文件" in dumped
-    assert "✻ Thinking" in dumped
+    assert "需要先分析文件" not in dumped
+    assert "✻ Thinking" not in dumped
     assert "模型思考完成" not in dumped
     assert "点击展开" not in dumped
     assert "\n\n\n" not in dumped
