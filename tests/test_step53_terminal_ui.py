@@ -854,3 +854,37 @@ def test_line_editor_kill_and_yank_keys(monkeypatch):
         writer.cancel()
         stream.close()
         os.close(master_fd)
+
+
+def test_slash_menu_selection_uses_bold_without_background():
+    from krelcode.ui.tui.suggestion_menu import SuggestionMenu
+
+    menu = SuggestionMenu()
+    matches = [("/extensions", "查看统一扩展目录与来源"),
+               ("/export", "导出当前会话")]
+    menu.sync(matches)
+    lines = menu.render(
+        matches,
+        indent="  ",
+        columns=80,
+        color=True,
+        cyan="\x1b[36m",
+        reset="\x1b[0m",
+        truncate=lambda text, width: text,
+    )
+    selected, other = lines
+    assert "\x1b[1m" in selected and "\x1b[22m" in selected
+    assert "\x1b[7m" not in selected and "\x1b[27m" not in selected
+    assert "\x1b[48;" not in "".join(lines)
+    assert "\x1b[1m" not in other
+
+    plain = menu.render(
+        matches,
+        indent="  ",
+        columns=80,
+        color=False,
+        cyan="\x1b[36m",
+        reset="\x1b[0m",
+        truncate=lambda text, width: text,
+    )
+    assert all("\x1b[" not in line for line in plain)

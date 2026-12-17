@@ -51,17 +51,22 @@ class SuggestionMenu:
         lines: list[str] = []
         for suggestion_index, (name, description) in enumerate(matches):
             spacing = " " * max(2, name_column - len(name) + 2)
-            line = truncate(
-                f"{indent}{name}{spacing}{description}",
-                max(1, columns - 1),
-            )
+            selected = suggestion_index == self.index
             if color:
+                # 选中项只用加粗强调，不使用反显/底色：浅色终端下反显会
+                # 变成整块彩色背景，看起来像被错误高亮。
+                emphasis = "\x1b[1m" if selected else ""
                 line = truncate(
-                    f"{indent}{cyan}{name}{reset}{spacing}{description}",
+                    f"{indent}{emphasis}{cyan}{name}{reset}"
+                    f"{emphasis}{spacing}{description}"
+                    + ("\x1b[22m" if selected else ""),
                     max(1, columns - 1),
                 )
-            if suggestion_index == self.index:
-                line = f"\x1b[7m{line}\x1b[27m"
+            else:
+                line = truncate(
+                    f"{indent}{name}{spacing}{description}",
+                    max(1, columns - 1),
+                )
             lines.append(line)
         return lines
 
