@@ -890,10 +890,11 @@ def test_slash_menu_selection_uses_bold_without_background():
     assert all("\x1b[" not in line for line in plain)
 
 
-def test_user_input_has_background_but_slash_menu_does_not():
+def test_input_box_has_no_background_but_submitted_line_does():
     from krelcode.ui.input_view import build_bottom_lines
     from krelcode.ui.role_style import ROLE_STYLES, ROLE_USER
 
+    backgrounds = [style[0] for style in ROLE_STYLES.values()]
     lines, _ = build_bottom_lines(
         text="❯ /e",
         cursor_row=0,
@@ -908,7 +909,17 @@ def test_user_input_has_background_but_slash_menu_does_not():
     )
     input_line = lines[1]
     menu_line = lines[-1]
-    assert ROLE_STYLES[ROLE_USER][0] in input_line
-    assert all(
-        style[0] not in menu_line for style in ROLE_STYLES.values()
-    )
+    assert all(bg not in input_line for bg in backgrounds)
+    assert all(bg not in menu_line for bg in backgrounds)
+
+    # native 模式：编辑中的输入框无底色，提交后进入输出区才带用户底色。
+    buf = Buf()
+    prompt = PromptWriter(write=buf.write, enabled=True, color=True)
+    prompt.show(IDLE_PROMPT)
+    prompt.update(
+        IDLE_PROMPT + "你好", [], cursor_row=0, cursor_column=3)
+    assert all(bg not in buf.text for bg in backgrounds)
+    before = len(buf.parts)
+    prompt.submitted(raw=True)
+    submitted = "".join(buf.parts[before:])
+    assert ROLE_STYLES[ROLE_USER][0] in submitted

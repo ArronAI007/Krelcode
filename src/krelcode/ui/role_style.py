@@ -19,12 +19,12 @@ ROLE_THINKING = "thinking"
 ROLE_ANSWER = "answer"
 
 ROLE_STYLES: dict[str, tuple[str, str]] = {
-    # deep blue
-    ROLE_USER: ("\x1b[48;5;24m", "\x1b[38;5;231m"),
-    # dark magenta
-    ROLE_THINKING: ("\x1b[48;5;53m", "\x1b[38;5;253m"),
-    # charcoal
-    ROLE_ANSWER: ("\x1b[48;5;235m", "\x1b[38;5;252m"),
+    # 浅蓝底 + 深色字：浅色/深色终端都保持可读
+    ROLE_USER: ("\x1b[48;5;153m", "\x1b[38;5;235m"),
+    # 浅紫灰底 + 柔和深灰字
+    ROLE_THINKING: ("\x1b[48;5;189m", "\x1b[38;5;239m"),
+    # 浅灰底 + 深色字
+    ROLE_ANSWER: ("\x1b[48;5;254m", "\x1b[38;5;235m"),
 }
 
 _SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")

@@ -228,10 +228,13 @@ class PromptWriter:
         lines = text.split("\n")
         return len(lines) - 1, _display_width(lines[-1])
 
-    def _block(self, text: str, suggestions: list[str]) -> list[str]:
+    def _block(
+        self, text: str, suggestions: list[str], *,
+        submitted: bool = False,
+    ) -> list[str]:
         rule = _input_rule(self._color)
         input_lines = text.split("\n")
-        if self._color:
+        if self._color and submitted:
             width = max(
                 1, shutil.get_terminal_size((80, 24)).columns - 1)
             input_lines = [
@@ -287,6 +290,8 @@ class PromptWriter:
         suggestions: list[str],
         cursor_row: int,
         cursor_column: int,
+        *,
+        submitted: bool = False,
     ) -> None:
         columns = shutil.get_terminal_size((80, 24)).columns
         plain_text = strip_ansi(text)
@@ -304,7 +309,8 @@ class PromptWriter:
         if self._visible:
             self._move_to_top()
             self._write(self.CLEAR_BELOW)
-        rows = self._block(visual_text, suggestions)
+        rows = self._block(
+            visual_text, suggestions, submitted=submitted)
         input_start = len(self._panel_lines) + 1
         input_index = input_start + min(
             visual_cursor_row, self._input_rows - 1)
@@ -333,6 +339,11 @@ class PromptWriter:
         with self._lock:
             was_visible = self.enabled and self._visible
             if was_visible:
+                if self._color and self._last is not None:
+                    text, suggestions, row, column = self._last
+                    self._render(
+                        text, list(suggestions), row, column,
+                        submitted=True)
                 self._move_to_top()
                 self._write(self.SAVE_CURSOR)
                 self._write("\r")
