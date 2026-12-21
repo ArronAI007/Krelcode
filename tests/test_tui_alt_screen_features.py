@@ -58,24 +58,6 @@ def test_search_finds_matches_and_scrolls_to_first() -> None:
         surface.stop(print_final=False)
 
 
-
-def test_scroll_hint_sits_below_input_not_after_output() -> None:
-    surface = _surface()
-    surface.start()
-    try:
-        for index in range(30):
-            surface.write_transcript(f"row {index}\n")
-        surface.set_input("❯ hi", suggestions=(), cursor_row=0, cursor_column=4)
-        lines = surface._bottom_lines(40)
-        prompt_row = next(
-            index for index, line in enumerate(lines) if "❯ hi" in line)
-        hint_row = next(
-            index for index, line in enumerate(lines)
-            if "PgUp/PgDn" in line)
-        assert hint_row > prompt_row
-    finally:
-        surface.stop(print_final=False)
-
 def test_search_step_wraps_and_scrolls() -> None:
     surface = _surface()
     surface.start()

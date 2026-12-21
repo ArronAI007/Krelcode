@@ -788,8 +788,5 @@ class AltScreenSurface(
             ),
         )
         bottom = dock.render(columns, rows)
-        if self.input_visible and self._scrollbar_visible(columns):
-            at = len(bottom) - 1 if self.status else len(bottom)
-            bottom.insert(at, "  PgUp/PgDn 滚动 · Home/End · Ctrl+Shift+↑ 跳到提问")
         self._input_window = dock.input.window
         return bottom
