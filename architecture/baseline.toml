@@ -25,12 +25,10 @@ allowed_files = [
 # capped at their current size and may only shrink.
 max_unlisted_lines = 800
 
-# 存量超限文件的下降顺序（只降不升；不修改上限）：
-#   1. agent/turn/entry/runtime.py           1446
-#   2. bootstrap/application_stages/core.py  1331
-#   3. runtime/execution/task_runtime.py     2035
-#   4. 其余 >800 的条目按 [file_size.limits] 中的顺序逐个拆分
-# 每拆完一个文件，在同一次提交里把它的 limits 条目改成新尺寸或删除。
+# 存量超限文件的拆分积压与优先顺序只维护在一处：
+#   docs/architecture-maintenance.md §9.8「存量超限文件拆分待办」
+# 每拆完一个文件，在同一次提交里把它的 limits 条目改成新尺寸或删除，
+# 并同步更新该文档表格（不要在本文件再复制一份待办清单）。
 
 # 纯文件移动（目录重组）不应被当成"新增超限文件"：移动那一批提交时在此登记
 # `[file_size.renames]`（"新路径" = "旧路径"），合并后即可删除——比较逻辑会在旧路径

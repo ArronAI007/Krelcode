@@ -596,6 +596,27 @@ O(n²)。用"偏移 + 尾部解析"替换全量解析，语义完全不变。
 
 ---
 
+## 9.8 存量超限文件拆分待办
+
+`architecture/baseline.toml` 的 `[file_size.limits]` 是机器可读上限；积压的**优先
+拆分顺序只维护在本节**，`baseline.toml` 头部只保留指针，不再复制第二份清单
+（之前的注释把已拆到 762 行的 `bootstrap/application_stages/core.py` 还列在
+第 2 位，已经过期）。
+
+拆分规则（只降不升）：每拆完一个文件，在同一次提交里把 `baseline.toml` 对应条目
+改成新行数或删除，并同步更新下表；超过 800 行的新文件直接会被架构门禁拒绝。
+
+| 顺序 | 文件（相对 `src/krelcode/`） | 当前上限 | 状态 / 拆分方向 |
+|---|---|---|---|
+| 1 | `src/krelcode/agent/turn/entry/runtime.py` | 1446 | 入口 turn 运行时；按装配 / 回放职责拆到子模块 |
+| 2 | `src/krelcode/runtime/execution/task_runtime.py` | 2035 | 任务执行运行时；按排队 / 恢复 / 提交职责拆 |
+| 3 | `[file_size.limits]` 其余条目 | 见基线 | 按基线声明顺序逐个拆分（`gateway/llm.py`、`session/memory_storage.py` 等） |
+
+`tests/test_architecture_ratchet.py` 会检查待办文档与基线指针存在，避免待办再退化回
+只有注释的状态。
+
+---
+
 ## 10. 一页速查
 
 ```text

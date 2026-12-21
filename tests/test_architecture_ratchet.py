@@ -79,6 +79,20 @@ def test_invalid_toml_is_reported():
         ratchet.load_baseline_bytes(b"[broken", "memory")
 
 
+def test_pending_split_queue_is_tracked_in_docs():
+    """拆分待办必须有持久载体：baseline 只留指针，docs 维护优先顺序。"""
+    baseline_text = (ROOT / "architecture" / "baseline.toml").read_text(encoding="utf-8")
+    assert "docs/architecture-maintenance.md" in baseline_text
+    doc = (ROOT / "docs" / "architecture-maintenance.md").read_text(encoding="utf-8")
+    assert "## 9.8 存量超限文件拆分待办" in doc
+    for priority_file in (
+        "src/krelcode/agent/turn/entry/runtime.py",
+        "src/krelcode/runtime/execution/task_runtime.py",
+    ):
+        assert priority_file in doc, priority_file
+        assert (ROOT / priority_file).exists(), priority_file
+
+
 def test_reviewed_rename_keeps_its_budget() -> None:
     """纯移动的文件继承原预算；未登记的"新超限文件"仍然被拒。"""
     ratchet_violations = load_script().ratchet_violations
