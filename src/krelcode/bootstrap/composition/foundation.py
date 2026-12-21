@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...core.settings import Settings
 from ...core.layout import WorkspaceLayout
 import argparse
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
@@ -411,6 +412,36 @@ def _log_extension_issues(
             log(f"[plugins] 跳过问题: {plugin_issue.path}: {plugin_issue.message}")
 
 
+def _deepseek_search_environ(
+    config: Dict[str, Any],
+    options: object,
+) -> Optional[Dict[str, str]]:
+    """Reuse a configured DeepSeek provider API key for DeepSeek Search."""
+    if str(getattr(options, "search_provider", "")).lower() != "deepseek":
+        return None
+    env_key = str(
+        getattr(options, "search_api_key_env", "")
+        or "DEEPSEEK_API_KEY").strip()
+    if not env_key or os.environ.get(env_key):
+        return None
+    providers = config.get("providers")
+    if not isinstance(providers, dict):
+        return None
+    for section in providers.values():
+        if not isinstance(section, dict):
+            continue
+        base_url = str(section.get("base_url") or "").casefold()
+        model = str(section.get("model") or "").casefold()
+        key = str(section.get("api_key") or "").strip()
+        if key and (
+            "api.deepseek.com" in base_url or model.startswith("deepseek")
+        ):
+            env = dict(os.environ)
+            env[env_key] = key
+            return env
+    return None
+
+
 def _build_feature_runtimes(
     args: argparse.Namespace,
     config: Dict[str, Any],
@@ -418,7 +449,10 @@ def _build_feature_runtimes(
     web_options = WebOptions.from_config(config.get("web"), config.get("web_search"))
     if getattr(args, "no_web", False):
         web_options = replace(web_options, enabled=False, search_enabled=False)
-    web_runtime = WebRuntime.from_options(web_options)
+    web_runtime = WebRuntime.from_options(
+        web_options,
+        environ=_deepseek_search_environ(config, web_options),
+    )
     browser_options = BrowserOptions.from_config(config.get("browser"))
     if getattr(args, "no_web", False) or getattr(args, "no_browser", False):
         browser_options = replace(browser_options, enabled=False)

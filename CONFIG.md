@@ -801,9 +801,10 @@ allowed_ports = [80, 443]
 
 [web_search]                         # SearchBackend；密钥只从环境变量读取
 enabled = true
-provider = "brave"
-api_key_env = "BRAVE_SEARCH_API_KEY"
+provider = "brave"                   # brave | deepseek（DeepSeek Search API: POST /v1/tools/search）
+api_key_env = "BRAVE_SEARCH_API_KEY" # deepseek 默认 DEEPSEEK_API_KEY；若未设置会复用 providers 中 DeepSeek api_key
 endpoint = "https://api.search.brave.com/res/v1/web/search"
+                                     # deepseek 默认 https://api.deepseek.com/v1/tools/search
 max_results = 5
 
 [browser]                            # 有界浏览器会话；默认 static 只读快照

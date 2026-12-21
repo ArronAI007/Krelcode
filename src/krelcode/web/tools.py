@@ -28,6 +28,8 @@ from .http import (
 
 MAX_TEXT_CHARS = 100_000
 MAX_SEARCH_RESULTS = 10
+DEEPSEEK_SEARCH_ENDPOINT = "https://api.deepseek.com/v1/tools/search"
+DEEPSEEK_SEARCH_API_KEY_ENV = "DEEPSEEK_API_KEY"
 
 
 class SearchBackend(Protocol):
@@ -58,6 +60,13 @@ class WebOptions:
     ) -> "WebOptions":
         web = web_section if isinstance(web_section, Mapping) else {}
         search = search_section if isinstance(search_section, Mapping) else {}
+        provider = str(search.get("provider") or "brave").lower()
+        default_api_key_env = (
+            DEEPSEEK_SEARCH_API_KEY_ENV if provider == "deepseek"
+            else "BRAVE_SEARCH_API_KEY")
+        default_endpoint = (
+            DEEPSEEK_SEARCH_ENDPOINT if provider == "deepseek"
+            else "https://api.search.brave.com/res/v1/web/search")
         return cls(
             enabled=bool(web.get("enabled", True)),
             max_bytes=_positive_int(web.get("max_bytes"), 2 * 1024 * 1024),
@@ -67,12 +76,11 @@ class WebOptions:
             allowed_ports=_ports(web.get("allowed_ports")),
             allow_private=bool(web.get("allow_private", False)),
             search_enabled=bool(search.get("enabled", True)),
-            search_provider=str(search.get("provider") or "brave").lower(),
+            search_provider=provider,
             search_api_key_env=str(
-                search.get("api_key_env") or "BRAVE_SEARCH_API_KEY"),
+                search.get("api_key_env") or default_api_key_env),
             search_endpoint=str(
-                search.get("endpoint")
-                or "https://api.search.brave.com/res/v1/web/search"),
+                search.get("endpoint") or default_endpoint),
             search_max_results=max(
                 1, min(_positive_int(search.get("max_results"), 5),
                        MAX_SEARCH_RESULTS)),
@@ -139,6 +147,79 @@ class BraveSearchBackend:
                 "url": url_value,
                 "description": _strip_html(
                     str(item.get("description") or item.get("snippet") or "")),
+            })
+        return rows
+
+
+class _JsonHttpClient(Protocol):
+    timeout: float
+
+    async def post_json(
+        self,
+        url: str,
+        payload: Mapping[str, object],
+        *,
+        bearer_token: str = "",
+        timeout: Optional[float] = None,
+    ) -> HttpResponse: ...
+
+
+class DeepSeekSearchBackend:
+    """DeepSeek Search & Fetch API backend (POST /v1/tools/search)."""
+
+    name = "deepseek"
+
+    def __init__(
+        self,
+        http: _JsonHttpClient,
+        *,
+        endpoint: str = DEEPSEEK_SEARCH_ENDPOINT,
+        api_key_env: str = DEEPSEEK_SEARCH_API_KEY_ENV,
+        environ: Optional[Mapping[str, str]] = None,
+    ) -> None:
+        self.http = http
+        self.endpoint = endpoint
+        self.api_key_env = api_key_env
+        self.environ = os.environ if environ is None else environ
+
+    async def search(self, query: str, max_results: int) -> list[dict[str, str]]:
+        key = str(self.environ.get(self.api_key_env, "") or "").strip()
+        if not key:
+            raise WebResponseError(
+                f"WebSearch 未配置 {self.api_key_env}（请设置该环境变量，"
+                "或在 [web_search] 配置 provider = \"deepseek\" 与 api_key_env；"
+                "不需要搜索可设 [web_search] enabled=false）")
+        payload = {
+            "query": query,
+            "count": max(1, min(max_results, 50)),
+        }
+        response = await self.http.post_json(
+            self.endpoint,
+            payload,
+            bearer_token=key,
+            timeout=self.http.timeout,
+        )
+        try:
+            decoded = json.loads(response.text)
+        except json.JSONDecodeError as exc:
+            raise WebResponseError("WebSearch 返回了非 JSON 响应") from exc
+        raw = decoded.get("results") if isinstance(decoded, dict) else None
+        rows: list[dict[str, str]] = []
+        if not isinstance(raw, list):
+            return rows
+        for item in raw[:max_results]:
+            if not isinstance(item, dict):
+                continue
+            url_value = str(item.get("url") or "").strip()
+            if not url_value:
+                continue
+            rows.append({
+                "title": _strip_html(str(item.get("title") or url_value)),
+                "url": url_value,
+                "description": _strip_html(str(
+                    item.get("snippet")
+                    or item.get("summary")
+                    or "")),
             })
         return rows
 
@@ -403,6 +484,13 @@ class WebRuntime:
                     api_key_env=options.search_api_key_env,
                     environ=environ,
                 )
+            elif options.search_provider == "deepseek":
+                backend = DeepSeekSearchBackend(
+                    client,
+                    endpoint=options.search_endpoint,
+                    api_key_env=options.search_api_key_env,
+                    environ=environ,
+                )
             else:
                 # Unknown providers fail closed; callers can inject a custom
                 # SearchBackend through WebSearchService for integrations.
@@ -415,7 +503,7 @@ class WebRuntime:
         env = os.environ if environ is None else environ
         configured = bool(
             options.search_enabled
-            and options.search_provider == "brave"
+            and backend is not None
             and str(env.get(options.search_api_key_env) or "").strip()
         )
         return cls(
@@ -550,6 +638,9 @@ def _strip_html(value: str) -> str:
 
 __all__ = [
     "BraveSearchBackend",
+    "DEEPSEEK_SEARCH_API_KEY_ENV",
+    "DEEPSEEK_SEARCH_ENDPOINT",
+    "DeepSeekSearchBackend",
     "SearchBackend",
     "WebFetchTool",
     "WebOptions",

@@ -229,8 +229,8 @@ api_key_env = "GEMINI_API_KEY"
 #
 # [web_search]
 # enabled = true
-# provider = "brave"                # 或通过自定义 SearchBackend 注入
-# api_key_env = "BRAVE_SEARCH_API_KEY"
+# provider = "brave"                # brave | deepseek
+# api_key_env = "BRAVE_SEARCH_API_KEY"   # deepseek 默认 DEEPSEEK_API_KEY
 # endpoint = "https://api.search.brave.com/res/v1/web/search"
 # max_results = 5
 

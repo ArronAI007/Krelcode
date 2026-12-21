@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import http.client
+import json
 import ipaddress
 import re
 import socket
@@ -143,6 +144,12 @@ class SafeHttpClient:
                 RawHttpResponse | Awaitable[RawHttpResponse],
             ]
         ] = None,
+        json_transport: Optional[
+            Callable[
+                [ValidatedUrl, Mapping[str, str], bytes, int, float],
+                RawHttpResponse | Awaitable[RawHttpResponse],
+            ]
+        ] = None,
     ) -> None:
         if max_bytes < 1 or timeout <= 0 or max_redirects < 0:
             raise ValueError("Web HTTP 限制必须为正数")
@@ -153,6 +160,7 @@ class SafeHttpClient:
         self.allow_private = bool(allow_private)
         self._resolver = resolver
         self._transport = transport
+        self._json_transport = json_transport
 
     async def validate(self, url: str) -> ValidatedUrl:
         text = str(url or "").strip()
@@ -278,6 +286,62 @@ class SafeHttpClient:
             )
         raise WebResponseError("重定向次数超过上限")
 
+    async def post_json(
+        self,
+        url: str,
+        payload: Mapping[str, object],
+        *,
+        bearer_token: str = "",
+        timeout: Optional[float] = None,
+        max_bytes: Optional[int] = None,
+    ) -> HttpResponse:
+        """POST a JSON body to a validated public endpoint (no redirects)."""
+        validated = await self.validate(url)
+        limit = min(self.max_bytes, int(max_bytes or self.max_bytes))
+        deadline = float(timeout or self.timeout)
+        token = str(bearer_token or "").strip()
+        headers = {
+            "User-Agent": "krelcode-web/1.0",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
+            "Connection": "close",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        body = json.dumps(
+            dict(payload), ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")
+        if self._json_transport is not None:
+            result = self._json_transport(
+                validated, headers, body, limit, deadline)
+            raw = result if isinstance(result, RawHttpResponse) else await result
+        else:
+            raw = await asyncio.to_thread(
+                self._post_blocking_transport,
+                validated, headers, body, limit, deadline,
+            )
+        if raw.status in _REDIRECTS:
+            raise WebResponseError("POST 请求不允许重定向")
+        if raw.status < 200 or raw.status >= 300:
+            raise WebStatusError(
+                raw.status, raw.reason, _safe_origin(url))
+        if len(raw.body) > limit:
+            raise WebResponseError("响应体超过大小上限")
+        decoded = _decode_body(raw.body, raw.headers, limit)
+        content_type = str(_header(raw.headers, "content-type"))
+        if content_type and not _CONTENT_TYPE_TEXT.match(content_type):
+            raise WebResponseError(
+                f"不支持的 Content-Type: {content_type.split(';', 1)[0]}")
+        return HttpResponse(
+            status=raw.status,
+            reason=raw.reason,
+            headers={
+                str(k).lower(): str(v) for k, v in raw.headers.items()},
+            body=decoded,
+            url=validated.url,
+        )
+
     async def _invoke_transport(
         self,
         validated: ValidatedUrl,
@@ -305,6 +369,28 @@ class SafeHttpClient:
             try:
                 return _request_pinned(
                     validated, address, headers, max_bytes, timeout)
+            except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+                last_error = exc
+                continue
+        raise WebResponseError(
+            f"无法连接 {validated.hostname}: "
+            f"{type(last_error).__name__ if last_error else 'unknown error'}")
+
+
+    def _post_blocking_transport(
+        self,
+        validated: ValidatedUrl,
+        headers: Mapping[str, str],
+        body: bytes,
+        max_bytes: int,
+        timeout: float,
+    ) -> RawHttpResponse:
+        last_error: Optional[BaseException] = None
+        for address in validated.addresses:
+            try:
+                return _request_pinned(
+                    validated, address, headers, max_bytes, timeout,
+                    method="POST", body=body)
             except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
                 last_error = exc
                 continue
@@ -345,6 +431,9 @@ def _request_pinned(
     headers: Mapping[str, str],
     max_bytes: int,
     timeout: float,
+    *,
+    method: str = "GET",
+    body: Optional[bytes] = None,
 ) -> RawHttpResponse:
     connection = (
         _PinnedHTTPSConnection(validated.hostname, validated.port, address, timeout)
@@ -360,7 +449,8 @@ def _request_pinned(
     request_headers.update({str(k): str(v) for k, v in headers.items()})
     request_headers.pop("Host", None)
     try:
-        connection.request("GET", validated.target, headers=request_headers)
+        connection.request(
+            method, validated.target, body=body, headers=request_headers)
         response = connection.getresponse()
         content_length = response.getheader("Content-Length")
         if content_length:

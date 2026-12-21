@@ -194,3 +194,149 @@ def test_runtime_hides_web_search_without_api_key():
     assert configured.search_configured is True
     assert {tool.name for tool in configured.build_tools()} == {
         "web_fetch", "web_search"}
+
+
+class _FakeJsonHttp:
+    timeout = 15.0
+
+    def __init__(self, payload: dict[str, object]) -> None:
+        self.payload = payload
+        self.calls: list[tuple[str, dict[str, object], str, float | None]] = []
+
+    async def post_json(self, url, payload, *, bearer_token="", timeout=None):
+        from krelcode.web.http import HttpResponse
+        self.calls.append((url, dict(payload), bearer_token, timeout))
+        return HttpResponse(
+            status=200, reason="OK",
+            headers={"content-type": "application/json"},
+            body=json.dumps(self.payload).encode("utf-8"),
+            url=url,
+        )
+
+
+def test_deepseek_search_backend_posts_json_and_parses_results():
+    from krelcode.web.tools import DeepSeekSearchBackend
+
+    http = _FakeJsonHttp({"results": [{
+        "title": "DeepSeek V4",
+        "url": "https://example.com/v4",
+        "snippet": "short snippet",
+        "summary": "longer summary",
+    }]})
+    options = WebOptions.from_config({}, {"provider": "deepseek"})
+    assert options.search_api_key_env == "DEEPSEEK_API_KEY"
+    assert options.search_endpoint == "https://api.deepseek.com/v1/tools/search"
+    backend = DeepSeekSearchBackend(
+        http,
+        endpoint=options.search_endpoint,
+        api_key_env=options.search_api_key_env,
+        environ={"DEEPSEEK_API_KEY": "secret-token"},
+    )
+    results = run(backend.search("agent memory", 3))
+    assert results == [{
+        "title": "DeepSeek V4",
+        "url": "https://example.com/v4",
+        "description": "short snippet",
+    }]
+    url_value, payload, token, _timeout = http.calls[0]
+    assert url_value == "https://api.deepseek.com/v1/tools/search"
+    assert payload == {"query": "agent memory", "count": 3}
+    assert token == "secret-token"
+
+
+def test_deepseek_search_requires_key_and_runtime_exposes_tool():
+    from krelcode.web.tools import DeepSeekSearchBackend, WebRuntime
+    from krelcode.web.http import WebResponseError
+
+    options = WebOptions.from_config({}, {
+        "provider": "deepseek",
+        "api_key_env": "DEEPSEEK_SEARCH_KEY",
+    })
+    with pytest.raises(WebResponseError, match="DEEPSEEK_SEARCH_KEY"):
+        run(DeepSeekSearchBackend(
+            _FakeJsonHttp({}), endpoint=options.search_endpoint,
+            api_key_env=options.search_api_key_env, environ={},
+        ).search("x", 1))
+
+    missing = WebRuntime.from_options(options, environ={})
+    assert missing.search_configured is False
+    assert [tool.name for tool in missing.build_tools()] == ["web_fetch"]
+
+    configured = WebRuntime.from_options(
+        options, environ={"DEEPSEEK_SEARCH_KEY": "k"})
+    assert configured.search_configured is True
+    assert {tool.name for tool in configured.build_tools()} == {
+        "web_fetch", "web_search"}
+
+
+def test_safe_http_post_json_sends_bearer_and_body():
+    from krelcode.web.http import SafeHttpClient
+    from krelcode.web.http import RawHttpResponse
+
+    captured: dict[str, object] = {}
+
+    def transport(validated, headers, body, max_bytes, timeout):
+        captured["url"] = validated.url
+        captured["headers"] = dict(headers)
+        captured["body"] = body
+        return RawHttpResponse(
+            200, "OK", {"Content-Type": "application/json"},
+            b'{"results":[]}', validated.url)
+
+    client = SafeHttpClient(
+        resolver=lambda host, port: ["93.184.216.34"],
+        json_transport=transport,
+    )
+    response = run(client.post_json(
+        "https://api.deepseek.com/v1/tools/search",
+        {"query": "x", "count": 5},
+        bearer_token="secret-key",
+    ))
+    assert response.text == '{"results":[]}'
+    headers = captured["headers"]
+    assert isinstance(headers, dict)
+    assert headers["Authorization"] == "Bearer secret-key"
+    assert headers["Content-Type"] == "application/json"
+    body = captured["body"]
+    assert isinstance(body, bytes)
+    assert json.loads(body.decode()) == {"query": "x", "count": 5}
+
+
+def test_deepseek_search_reuses_provider_api_key_fallback(monkeypatch):
+    from krelcode.bootstrap.composition.foundation import (
+        _deepseek_search_environ,
+    )
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    options = WebOptions.from_config({}, {"provider": "deepseek"})
+    env = _deepseek_search_environ({
+        "providers": {
+            "openai": {
+                "base_url": "https://api.deepseek.com/v1",
+                "model": "deepseek-flash",
+                "api_key": "sk-from-provider",
+            },
+        },
+    }, options)
+    assert env is not None
+    assert env["DEEPSEEK_API_KEY"] == "sk-from-provider"
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-from-env")
+    assert _deepseek_search_environ({"providers": {}}, options) is None
+
+
+def test_safe_http_post_json_rejects_redirects():
+    from krelcode.web.http import RawHttpResponse, SafeHttpClient, WebResponseError
+
+    def redirect_transport(validated, headers, body, max_bytes, timeout):
+        return RawHttpResponse(
+            302, "Found", {"Location": "https://elsewhere.example/"},
+            b"", validated.url)
+
+    client = SafeHttpClient(
+        resolver=lambda host, port: ["93.184.216.34"],
+        json_transport=redirect_transport,
+    )
+    with pytest.raises(WebResponseError, match="POST 请求不允许重定向"):
+        run(client.post_json(
+            "https://api.deepseek.com/v1/tools/search", {"query": "x"}))
