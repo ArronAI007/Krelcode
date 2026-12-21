@@ -763,6 +763,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [Agent 可观测性与 Live Timeline / Trace Tree](docs/agent-observability.md)
 - [Web 观测台（面板 / trace / 导出）](docs/webui-observability.md)
 - [Agent 审计与 Finding](docs/agent-audit.md)
+- [开源 Agent Memory 全景调研](docs/agent-memory-landscape.md)
 - [Agent 路由选择](docs/agent-routing.md)
 - [任务可观测性与成本归属](docs/task-observability.md)
 - [工作流执行契约](docs/workflow-execution.md)
