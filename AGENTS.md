@@ -65,6 +65,9 @@ python -m build
 
 拿不准影响面时，先用 `pytest --collect-only -q -k <关键词>` 确认选择器覆盖了目标，再跑。
 
+多端（TypeScript SDK / `editors/`）不在默认离线门禁内；改动它们或交付前需要时运行
+`bash scripts/check_frontends.sh`（需 Node >= 22.6 / npm，见 BUILD.md §6）。
+
 判断"是不是我弄坏的"：用 `git worktree add /tmp/base <基准提交>` 对照，
 **不要用 `git stash`**（改动已提交时 stash 为空，会误判成"基线也失败"）。
 

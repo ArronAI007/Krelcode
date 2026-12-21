@@ -253,6 +253,18 @@ report/tuning/candidate，不自动提交或替换 accepted baseline。
   `pyproject.toml` 已配置 `pythonpath = ["src"]` 与 `timeout = 180`，不再依赖根目录
   `conftest.py` 手写 `sys.path`。
 
+多端（TypeScript SDK、`editors/` 的 VS Code + shared bridge）不在默认离线门禁内，
+需要 Node >= 22.6 / npm。可选校验已收敛为 `scripts/check_frontends.sh`：
+
+```bash
+bash scripts/check_frontends.sh
+# 脚本等价于依次在 typescript-sdk/ 与 editors/ 里执行：
+#   npm ci --no-audit --no-fund && npm test && npm run typecheck && npm run build
+```
+
+JetBrains 插件需要 JDK 17 与 Gradle（命令见下文 P1-3 节）；它不包含在
+`check_frontends.sh` 内。
+
 本地提交前的最小门禁：权威清单见 [`AGENTS.md`](AGENTS.md) §1。构建产物验证另加：
 
 ```bash
@@ -333,6 +345,9 @@ TypeScript SDK 的 `npm run typecheck` 需要本机已有 `typescript` 与 `@typ
 没有网络依赖时仍可运行上面的 Node type-stripping 测试。
 
 ## P1-3 VS Code / JetBrains 验证
+
+完整多端门禁（npm ci + test + typecheck + build）用 `bash scripts/check_frontends.sh`；
+下面是不安装依赖、仅用 Node type-stripping 与系统工具的快速子集：
 
 ```bash
 # Shared editor bridge + VS Code controller（离线 fake transport）
