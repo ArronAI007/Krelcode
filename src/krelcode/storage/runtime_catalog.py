@@ -375,8 +375,25 @@ def register_artifact(
 
 def _put(catalog: object, manifest: StateObjectManifest) -> None:
     put = getattr(catalog, "put", None)
-    if callable(put):
-        put(manifest)
+    if not callable(put):
+        return
+    get = getattr(catalog, "get", None)
+    try:
+        existing = get(manifest.object_id) if callable(get) else None
+    except Exception:
+        existing = None
+    if existing is not None:
+        left, right = existing.to_dict(), manifest.to_dict()
+        for key in (
+            "created_at", "updated_at", "last_used_at",
+            "access_count", "last_verified_at",
+        ):
+            left.pop(key, None)
+            right.pop(key, None)
+        if left == right:
+            # 启动时重复登记同一对象：跳过整份 catalog 重写和 lineage fsync。
+            return
+    put(manifest)
 
 
 def _agent_id(task: RuntimeTaskState) -> str:

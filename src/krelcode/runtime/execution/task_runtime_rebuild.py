@@ -458,6 +458,10 @@ class TaskRebuildMixin:
                         updated_at=max(
                             projected.updated_at, cursor.updated_at),
                     )
+                if not trailing:
+                    # 没有待回放事件时，开头那次 verify 已校验过同一游标；
+                    # 再跑一遍会对整份任务日志重复做 JSON 规范化 + SHA256。
+                    return projected
                 verified = self.events.verify(
                     task_id,
                     expected_cursor=projected.event_cursor,
