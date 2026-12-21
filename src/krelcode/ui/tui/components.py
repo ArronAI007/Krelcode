@@ -71,13 +71,13 @@ class Thinking:
         children: list[Component] = [Text((label,))]
         if self.expanded:
             rendered = render_markdown(self.content, self.color)
-            rows = tuple(
-                paint_role_line(
-                    f"  {line}", ROLE_THINKING,
-                    color=self.color, width=width)
-                for line in rendered.splitlines()
-            )
-            children.append(Text(rows))
+            rows: list[str] = []
+            for line in rendered.splitlines():
+                for part in wrap_line(line, max(1, width - 2)):
+                    rows.append(paint_role_line(
+                        f"  {part}", ROLE_THINKING,
+                        color=self.color, width=width))
+            children.append(Text(tuple(rows)))
         return Container(children).render(width)
 
     def invalidate(self) -> None:

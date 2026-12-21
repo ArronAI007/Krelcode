@@ -63,3 +63,9 @@ def test_transcript_role_rows_use_role_background():
     assert any(
         ROLE_STYLES[ROLE_THINKING][0] in line for line in thinking[1:]
     )
+
+
+def test_thinking_expanded_wraps_wide_lines() -> None:
+    from krelcode.ui.tui.graphemes import display_width
+    lines = Thinking(0, "x" * 60, True, False).render(30)
+    assert all(display_width(line) <= 30 for line in lines)

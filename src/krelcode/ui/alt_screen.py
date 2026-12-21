@@ -13,6 +13,7 @@ import io
 import re
 import shutil
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional, TextIO
@@ -104,6 +105,7 @@ class AltScreenSurface(
             if terminal_capabilities is None else terminal_capabilities
         )
         self._active = False
+        self._render_lock = threading.RLock()
         self._old_stdout: Optional[TextIO] = None
         self._proxy = _TranscriptWriter(self)
         self.transcript: list[str] = []
@@ -497,9 +499,10 @@ class AltScreenSurface(
     def scroll_by(self, lines: int) -> None:
         self._stop_selection_autoscroll()
         self.selection.clear()
+        before = self.viewport.top
         # 内容由 render() 同步；这里只移视口，滚动是 O(可视行)
         self.viewport.scroll_by(lines)
-        self.render()
+        self.render(force=self.viewport.top != before)
 
     def scroll_to_end(self, *, render: bool = True) -> None:
         self.viewport.scroll_to_end()
@@ -546,10 +549,11 @@ class AltScreenSurface(
             return True
         if key == "home":
             self.viewport.scroll_to_start()
-            self.render()
+            self.render(force=True)
             return True
         if key == "end":
-            self.scroll_to_end()
+            self.viewport.scroll_to_end()
+            self.render(force=True)
             return True
         return False
 
@@ -598,86 +602,88 @@ class AltScreenSurface(
     FRAME_INTERVAL_SECONDS = 1 / 60
 
     def render(self, *, force: bool = False) -> None:
-        if not self._active:
-            return
-        now = time.monotonic()
-        remaining = self.FRAME_INTERVAL_SECONDS - (now - self._last_frame_at)
-        if not force and remaining > 0:
-            # 合并这一帧：登记待画，并在窗口结束时补一帧（尾帧不能丢，
-            # 否则流式文本会停在半行）。
-            self._frame_pending = True
-            self._schedule_flush(remaining)
-            return
-        self._last_frame_at = now
-        self._frame_pending = False
-        columns, rows = shutil.get_terminal_size((80, 24))
-        if columns != self._last_columns:
-            # 终端改列宽后旧帧的行宽都失效：强制整屏重画，避免残留错位
-            self._last_columns = columns
-            self._painted_rows = []
-        with_scrollbar = self._scrollbar_visible(columns)
-        self._viewport_width = max(1, columns - (1 if with_scrollbar else 0))
-        bottom = self._bottom_lines(columns)
-        self._viewport_height = max(1, rows - len(bottom))
-        content, clickables = self._render_content(self._viewport_width)
-        self.viewport.set_content(content)
-        self.viewport.sync()
-        viewport = self.viewport.visible()
-        self._visible_clickables = {
-            row - self.viewport.top: target
-            for row, target in clickables.items()
-            if self.viewport.top <= row < self.viewport.top + self._viewport_height
-        }
-        while len(viewport) < self._viewport_height:
-            viewport.append("")
-        screen = [
-            self._selection_line(
-                line, self.viewport.top + index, self._viewport_width)
-            for index, line in enumerate(viewport)
-        ]
-        if self.search.active and self.search.query:
-            screen = [self.search.highlight(line) for line in screen]
-        if with_scrollbar:
+        with self._render_lock:
+            if not self._active:
+                return
+            now = time.monotonic()
+            remaining = self.FRAME_INTERVAL_SECONDS - (now - self._last_frame_at)
+            if not force and remaining > 0:
+                # 合并这一帧：登记待画，并在窗口结束时补一帧（尾帧不能丢，
+                # 否则流式文本会停在半行）。
+                self._frame_pending = True
+                self._schedule_flush(remaining)
+                return
+            self._last_frame_at = now
+            self._frame_pending = False
+            columns, rows = shutil.get_terminal_size((80, 24))
+            if columns != self._last_columns:
+                # 终端改列宽后旧帧的行宽都失效：强制整屏重画，避免残留错位
+                self._last_columns = columns
+                self._painted_rows = []
+            with_scrollbar = self._scrollbar_visible(columns)
+            self._viewport_width = max(1, columns - (1 if with_scrollbar else 0))
+            bottom = self._bottom_lines(columns)
+            self._viewport_height = max(1, rows - len(bottom))
+            content, clickables = self._render_content(self._viewport_width)
+            self.viewport.set_content(content)
+            self.viewport.sync()
+            viewport = self.viewport.visible()
+            self._visible_clickables = {
+                row - self.viewport.top: target
+                for row, target in clickables.items()
+                if self.viewport.top <= row < self.viewport.top + self._viewport_height
+            }
+            while len(viewport) < self._viewport_height:
+                viewport.append("")
             screen = [
-                line + self._scrollbar_cell(index)
-                for index, line in enumerate(screen)
+                self._selection_line(
+                    line, self.viewport.top + index, self._viewport_width)
+                for index, line in enumerate(viewport)
             ]
-        screen.extend(fit_line(line, columns) for line in bottom)
-        cursor_row = self._viewport_height + self._input_cursor_screen_row()
-        cursor_column = min(
-            columns,
-            self._input_window.cursor_column
-            if self.input_visible
-            else self.input_cursor_column + _display_width(self._prompt_prefix()),
-        )
-        cursor = (
-            f"\x1b[{max(1, cursor_row + 1)};{max(1, cursor_column + 1)}H"
-            + (SHOW_CURSOR if self.input_visible else HIDE_CURSOR)
-        )
-        # 只重画变化的行：整屏 CLEAR + 全量重绘会让流式输出明显闪烁（pi 也做差量）。
-        previous = None if force else self._painted_rows
-        parts: list[str] = []
-        if previous is None or len(previous) != len(screen):
-            parts.append(CLEAR_SCREEN)
-            parts.extend(
-                f"{line}\x1b[K" + ("\r\n" if index < len(screen) - 1 else "")
-                for index, line in enumerate(screen)
+            if self.search.active and self.search.query:
+                screen = [self.search.highlight(line) for line in screen]
+            if with_scrollbar:
+                screen = [
+                    line + self._scrollbar_cell(index)
+                    for index, line in enumerate(screen)
+                ]
+            screen.extend(fit_line(line, columns) for line in bottom)
+            cursor_row = self._viewport_height + self._input_cursor_screen_row()
+            cursor_column = min(
+                columns,
+                self._input_window.cursor_column
+                if self.input_visible
+                else self.input_cursor_column + _display_width(self._prompt_prefix()),
             )
-        else:
-            for index, line in enumerate(screen):
-                if line == previous[index]:
-                    continue
-                parts.append(f"\x1b[{index + 1};1H{line}\x1b[K")
-        self._painted_rows = list(screen)
-        sync_begin = SYNC_BEGIN if self.capabilities.synchronized_output else ""
-        sync_end = SYNC_END if self.capabilities.synchronized_output else ""
-        output = sync_begin + "".join(parts) + cursor + sync_end
-        if not parts and not force:
-            # 画面没变：只把光标放回去，避免整帧重写
-            output = sync_begin + cursor + sync_end
-        if force or output != self._last_render:
-            self._last_render = output
-            self._terminal_write(output)
+            cursor = (
+                f"\x1b[{max(1, cursor_row + 1)};{max(1, cursor_column + 1)}H"
+                + (SHOW_CURSOR if self.input_visible else HIDE_CURSOR)
+            )
+            # 只重画变化的行：整屏 CLEAR + 全量重绘会让流式输出明显闪烁（pi 也做差量）。
+            previous = None if force else self._painted_rows
+            parts: list[str] = []
+            if previous is None or len(previous) != len(screen):
+                parts.append(CLEAR_SCREEN)
+                parts.extend(
+                    f"{line}\x1b[K" + ("\r\n" if index < len(screen) - 1 else "")
+                    for index, line in enumerate(screen)
+                )
+            else:
+                for index, line in enumerate(screen):
+                    if line == previous[index]:
+                        continue
+                    parts.append(f"\x1b[{index + 1};1H{line}\x1b[K")
+            self._painted_rows = list(screen)
+            sync_begin = SYNC_BEGIN if self.capabilities.synchronized_output else ""
+            sync_end = SYNC_END if self.capabilities.synchronized_output else ""
+            output = sync_begin + "".join(parts) + cursor + sync_end
+            if not parts and not force:
+                # 画面没变：只把光标放回去，避免整帧重写
+                output = sync_begin + cursor + sync_end
+            if force or output != self._last_render:
+                self._last_render = output
+                self._terminal_write(output)
+
 
     def _schedule_flush(self, delay: float) -> None:
         if self._flush_handle is not None:

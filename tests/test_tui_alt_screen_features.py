@@ -470,3 +470,23 @@ def test_tool_output_block_expands_and_collapses_by_mouse_click() -> None:
     finally:
         surface.stop(print_final=False)
 
+
+
+def test_mouse_wheel_scroll_keeps_input_and_status_at_bottom() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("❯ hi", visible=True)
+        surface.set_status("状态栏")
+        for index in range(30):
+            surface.write_transcript(f"row {index}\n")
+        surface.render(force=True)
+        for button in (64, 65, 64, 65):
+            assert surface.handle_mouse(
+                MouseEvent(button=button, x=2, y=3, pressed=True))
+            rows = surface._painted_rows or []
+            assert len(rows) == 10
+            assert "状态栏" in rows[-1]
+            assert "❯ hi" in rows[-3]
+    finally:
+        surface.stop(print_final=False)
