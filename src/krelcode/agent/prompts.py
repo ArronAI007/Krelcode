@@ -82,10 +82,14 @@ PROMPT_BASE_SECTIONS: Tuple[PromptSection, ...] = (
             "something unless the corresponding tool result confirms it. Tool-specific "
             "usage, ordering, safety, and permission rules are defined by that tool's "
             "own Prompt and runtime contract; follow them when the tool is available. "
-            "When saving content to a file without an explicit path, use a descriptive "
-            "filename in the current workspace root (current working directory), not a "
-            "subdirectory; only use a subdirectory when the user names it or clearly "
-            "targets that project."
+            "When asked to save or write previously shown content to a file without an "
+            "explicit path, create a NEW file in the current workspace root (current "
+            "working directory) with a suitable descriptive filename and write the "
+            "referenced content verbatim; do not read, edit, overwrite, or append to "
+            "existing unrelated files (even if their names look similar), and choose a "
+            "new filename if a candidate already exists. Only use a subdirectory when "
+            "the user names it or clearly targets that project. Use the fewest tool calls "
+            "needed and keep confirmations brief."
         ),
     ),
     PromptSection(
@@ -139,7 +143,8 @@ PROMPT_BASE_SECTIONS: Tuple[PromptSection, ...] = (
             "greetings, reply briefly and naturally without summarizing the workspace or "
             "listing capabilities. When the user refers to previously shown content "
             "(for example '上面内容' or 'above content'), reuse the relevant previous "
-            "assistant message verbatim instead of re-summarizing it."
+            "assistant message verbatim instead of re-summarizing it. Keep tool-use "
+            "commentary and final confirmations brief; avoid narrating every routine step."
         ),
     ),
     PromptSection(
@@ -292,7 +297,7 @@ PROMPT_PROFILE_BY_NAME = {
     profile.name: profile for profile in PROMPT_PROFILES
 }
 
-CURRENT_PROMPT_RELEASE_ID = "2026.12.22.1"
+CURRENT_PROMPT_RELEASE_ID = "2026.12.22.2"
 CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
     CURRENT_PROMPT_RELEASE_ID,
     PROMPT_BASE_SECTIONS,
@@ -303,7 +308,7 @@ CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
 # in the same review. Runtime can still operate while uncalibrated, but release
 # gates reject missing or stale identity.
 FROZEN_PROMPT_RELEASE_HASH = (
-    "befc51e93c89a15483cbfd15ac688813533f2f90908009a2fcb3369ddf4b02b0"
+    "076382b2f399f1d07c7a86d6ed9854fd14efc564890f1fa9f0ced53e607e62cd"
 )
 if CURRENT_PROMPT_RELEASE.release_hash != FROZEN_PROMPT_RELEASE_HASH:
     raise RuntimeError(

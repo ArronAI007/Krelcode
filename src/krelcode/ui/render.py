@@ -554,11 +554,10 @@ class StreamRenderer(ToolLineMixin):
             collapsed, expanded = tool_block_lines(
                 headers, preview, hidden,
                 self._tool_result_line(
-                    record, inline=inline,
-                    action=f"点击展开或 /tool-output {record.index}"),
+                    record, inline=inline, action="点击展开"),
                 self._tool_result_line(
                     record, inline=inline, expanded=True,
-                    action=f"点击折叠或 /tool-output {record.index}"),
+                    action="点击折叠"),
                 self._tool_expanded_lines(record),
             )
             self._on_tool_block(record.index, collapsed, expanded)

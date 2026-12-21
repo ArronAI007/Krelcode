@@ -233,6 +233,8 @@ def tool_result_line(
         f"{record.tool_call.name} #{record.index} · {summary}"
         if summary else f"{record.tool_call.name} #{record.index}"
     )
+    if action in {"点击展开", "点击折叠"}:
+        return f"  {status} {goal} · {elapsed:.1f}s · {action}"
     if expanded:
         tail = f"完整内容已展开（{action}）"
     elif inline:

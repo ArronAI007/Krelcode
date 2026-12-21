@@ -131,7 +131,7 @@ def tool_block_lines(
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     collapsed = [*headers, *preview]
     if hidden > 0:
-        collapsed.append(f"  │ … 另有 {hidden} 行（点击展开）")
+        collapsed.append(f"  │ … 另有 {hidden} 行")
     collapsed.append(footer_collapsed)
     expanded = [*headers, *expanded_panel, footer_expanded]
     return tuple(collapsed), tuple(expanded)

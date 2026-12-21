@@ -440,7 +440,7 @@ def test_tool_output_block_expands_and_collapses_by_mouse_click() -> None:
         renderer(ToolCallCompleted(call, content, False))
         surface.render(force=True)
         collapsed = "\n".join(surface._content_lines())
-        assert "点击展开" in collapsed
+        assert "点击展开" in "".join(collapsed.split())
         assert "⏺ read_file" not in collapsed
         assert "line 0" in collapsed
         assert "line 11" not in collapsed
@@ -457,14 +457,14 @@ def test_tool_output_block_expands_and_collapses_by_mouse_click() -> None:
         assert surface.handle_mouse(MouseEvent(0, 2, y, True))
         assert surface.handle_mouse(MouseEvent(0, 2, y, False))
         expanded = "\n".join(surface._content_lines())
-        assert "完整内容已展开" in expanded
+        assert "点击折叠" in "".join(expanded.split())
         assert "line 11" in expanded
         assert renderer.tool_outputs[0].expanded is True
 
         assert surface.handle_mouse(MouseEvent(0, 2, y, True))
         assert surface.handle_mouse(MouseEvent(0, 2, y, False))
         collapsed_again = "\n".join(surface._content_lines())
-        assert "点击展开" in collapsed_again
+        assert "点击展开" in "".join(collapsed_again.split())
         assert "line 11" not in collapsed_again
         assert renderer.tool_outputs[0].expanded is False
     finally:
