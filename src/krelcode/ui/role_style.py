@@ -79,6 +79,18 @@ def _terminal_width() -> int:
     return max(1, columns - 1)
 
 
+def _append_thinking(kept: list[str], content: str) -> None:
+    body = strip_ansi(content or "").strip("\n")
+    if not body.strip():
+        return
+    if kept and kept[-1].strip():
+        kept.append("")
+    kept.append("✻ Thinking")
+    for line in body.splitlines():
+        kept.append(f"  {line}" if line.strip() else "")
+    kept.append("")
+
+
 def format_exit_transcript(
     transcript: Sequence[str],
     *,
@@ -86,12 +98,16 @@ def format_exit_transcript(
     thinking_rows: Mapping[int, object],
     row_roles: Mapping[int, str],
 ) -> str:
-    """Build the post-exit dump without any thinking-process rows."""
+    """Build the post-exit dump: keep answers and static thinking content."""
     kept: list[str] = []
     for index, line in enumerate(transcript):
         if index in header_rows:
             continue
-        if index in thinking_rows or row_roles.get(index) == ROLE_THINKING:
+        block = thinking_rows.get(index)
+        if block is not None or row_roles.get(index) == ROLE_THINKING:
+            if block is not None:
+                _append_thinking(
+                    kept, str(getattr(block, "content", "") or ""))
             continue
         plain = strip_ansi(line)
         if not plain.strip() and (not kept or not kept[-1].strip()):

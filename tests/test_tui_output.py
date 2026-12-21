@@ -370,7 +370,7 @@ def test_banner_shows_full_webui_url_without_ellipsis(tmp_path: Path) -> None:
     assert "…" not in next(line for line in text.splitlines() if "webui" in line)
 
 
-def test_exit_dump_hides_thinking_process(monkeypatch) -> None:
+def test_exit_dump_keeps_thinking_content_without_click_prompt(monkeypatch) -> None:
     from krelcode.ui import alt_screen as module
     from krelcode.ui.role_style import ROLE_ANSWER, ROLE_THINKING, ROLE_USER
 
@@ -395,8 +395,8 @@ def test_exit_dump_hides_thinking_process(monkeypatch) -> None:
     dumped = "".join(written)
     assert "❯ 问题" in dumped
     assert "⏺ 回答" in dumped
-    assert "需要先分析文件" not in dumped
-    assert "✻ Thinking" not in dumped
+    assert "需要先分析文件" in dumped
+    assert "✻ Thinking" in dumped
     assert "模型思考完成" not in dumped
     assert "点击展开" not in dumped
     assert "\n\n\n" not in dumped
