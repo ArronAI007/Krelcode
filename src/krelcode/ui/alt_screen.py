@@ -776,6 +776,8 @@ class AltScreenSurface(
     def _bottom_lines(self, columns: int) -> list[str]:
         rows = shutil.get_terminal_size((80, 24)).lines
         panels = self.panels
+        if self._scrollbar_visible(columns):
+            panels = (*panels, "  PgUp/PgDn 滚动 · Home/End · Ctrl+Shift+↑ 跳到提问")
         if self.search.active:
             panels = (*panels, self.search.bar(columns))
         elif self.notice_text:

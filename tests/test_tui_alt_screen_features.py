@@ -268,6 +268,9 @@ def test_editor_routes_fullscreen_keys() -> None:
         )
         # 编辑器里的路由是纯函数式的：直接验证映射表与搜索态判定
         assert editor.viewport_key_for(b"[5~") == "pageup"
+        assert editor.viewport_key_for(b"[H") == "home"
+        assert editor.viewport_key_for(b"[F") == "end"
+        assert editor.viewport_key_for(b"[5;2~") == "pageup"
         assert editor.viewport_key_for(b"[1;6A") == "prompt-prev"
         assert editor.viewport_key_for(b"[1;6B") == "prompt-next"
         assert editor.viewport_key_for(b"[70;6u") == "search"

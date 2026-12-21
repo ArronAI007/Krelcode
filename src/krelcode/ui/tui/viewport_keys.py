@@ -11,6 +11,9 @@ from typing import Callable, Optional
 #: 转写区专用按键（pi 的 tui.altScreen.*）：先于编辑器动作处理。
 VIEWPORT_KEYS: dict[bytes, str] = {
     b"[5~": "pageup", b"[6~": "pagedown",
+    b"[5;2~": "pageup", b"[6;2~": "pagedown",
+    b"[H": "home", b"[1~": "home", b"OH": "home",
+    b"[F": "end", b"[4~": "end", b"OF": "end",
     b"[1;6A": "prompt-prev", b"[1;5A": "prompt-prev",
     b"[1;6B": "prompt-next", b"[1;5B": "prompt-next",
     b"[70;6u": "search", b"[70;5u": "search",
