@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Krelcode 真模型验收脚本（Step 33）。
+"""Krelcode 真模型验收脚本。
 
-配好 API key 后对整机行为做端到端验收：
+配好 API key 后对整机行为做端到端验收（用法与门禁见 scripts/README.md 与 BUILD.md §5）：
 
     export OPENAI_API_KEY=sk-...          # 或 ANTHROPIC_API_KEY / GEMINI_API_KEY
     python scripts/real_acceptance.py
@@ -18,16 +18,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import sys
 import tempfile
 from pathlib import Path
 
-# 允许未安装时直接跑（源码树内）
-_SRC = Path(__file__).resolve().parent.parent / "src"
-if _SRC.is_dir() and str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
+from _bootstrap import ensure_repo_paths
 
-from krelcode.agent.loop import AgentLoop                      # noqa: E402
+# 允许未安装时直接跑（源码树内）
+ensure_repo_paths()
+
+from krelcode.agent.turn.entry.loop import AgentLoop          # noqa: E402
 from krelcode.agent.pricing import default_budget_for          # noqa: E402
 from krelcode.agent.prompts import build_system_prompt         # noqa: E402
 from krelcode.agent.usage import UsageTracker                  # noqa: E402
