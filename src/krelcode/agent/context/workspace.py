@@ -3,7 +3,7 @@
 默认来源（全部失败安全）：
 1. 全局 + 项目规则：``~/.krelcode/AGENTS.md``、``AGENTS.md``/``KRELCODE.md``
 2. git 快照：当前分支 + porcelain 状态
-3. 目录树：剪枝隐藏/依赖目录，限深度与条目数
+3. 目录树（可选，默认关闭，按需让模型用工具探查）
 
 对外保留 ``build_workspace_context() -> str`` 兼容接口；新代码可消费
 ``WorkspaceContext`` 获取来源、估算 token 和逐段预算结果。
@@ -66,7 +66,7 @@ class ContextOptions:
     max_tokens: int = DEFAULT_CONTEXT_MAX_TOKENS
     include_rules: bool = True
     include_git: bool = True
-    include_tree: bool = True
+    include_tree: bool = False
     tree_max_depth: int = TREE_MAX_DEPTH
     tree_max_entries: int = TREE_MAX_ENTRIES
     rules_max_chars: int = AGENTS_MD_MAX_CHARS

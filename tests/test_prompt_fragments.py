@@ -244,6 +244,9 @@ def test_context_commands_list_toggle_cache_and_reset(tmp_path):
 
 
 def test_context_refresh_updates_attachments_without_growing_stable_prefix(tmp_path):
+    import shutil, subprocess
+    if shutil.which("git") is not None:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     skill_dir = tmp_path / ".agents" / "skills" / "demo"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text(

@@ -744,7 +744,7 @@ compact_summary_model = ""           # 压缩摘要专用模型（空 = 用主�
 #   摘要输入超限时走分块 map→reduce（最多 8 块），不再丢最旧消息。
 include_rules = true                 # ~/.krelcode/AGENTS.md + 项目根规则
 include_git = true                   # 分支与 porcelain 状态
-include_tree = true                  # 剪枝后的目录树
+include_tree = false                 # 可选：注入剪枝后的目录树（默认关闭，让模型按需探查）
 tree_max_depth = 3
 tree_max_entries = 150
 rules_max_chars = 8000               # 入口 + @import 展开后的统一字符预算

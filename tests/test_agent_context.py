@@ -131,12 +131,26 @@ def test_build_workspace_context_wraps_sections(ws, tmp_path):
     (ws / "AGENTS.md").write_text("规则A", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    ctx = asyncio.run(build_workspace_context(ws, home=home))
+    from krelcode.agent.context import ContextOptions
+    ctx = asyncio.run(build_workspace_context(
+        ws, home=home, options=ContextOptions(include_tree=True)))
     assert ctx.startswith("<workspace_context>") and ctx.endswith("</workspace_context>")
     assert "工作区目录树" in ctx and "规则A" in ctx
 
 
 # -- Context v2：分层 bundle、token 预算与可观测摘要 ---------------------------------
+
+
+def test_workspace_context_does_not_inject_tree_by_default(ws, tmp_path):
+    from krelcode.agent.context import ContextOptions, build_workspace_context_bundle
+
+    (ws / "AGENTS.md").write_text("规则A", encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    assert ContextOptions().include_tree is False
+    bundle = asyncio.run(build_workspace_context_bundle(ws, home=home))
+    assert [section.name for section in bundle.sections] == ["rules"]
+    assert "工作区目录树" not in bundle.text
 
 def test_context_options_from_config_and_clamping():
     from krelcode.agent.context import ContextOptions
@@ -161,7 +175,9 @@ def test_workspace_context_bundle_exposes_sections_and_summary(ws, tmp_path):
     (ws / "AGENTS.md").write_text("项目规则", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    bundle = asyncio.run(build_workspace_context_bundle(ws, home=home))
+    from krelcode.agent.context import ContextOptions
+    bundle = asyncio.run(build_workspace_context_bundle(
+        ws, home=home, options=ContextOptions(include_tree=True)))
     assert [section.name for section in bundle.sections] == ["rules", "tree"]
     assert bundle.text.startswith("<workspace_context>")
     assert bundle.total_tokens > 0
@@ -181,7 +197,7 @@ def test_context_budget_prioritizes_rules_and_omits_low_priority_tree(ws, tmp_pa
     bundle = asyncio.run(build_workspace_context_bundle(
         ws,
         home=home,
-        options=ContextOptions(max_tokens=400),
+        options=ContextOptions(max_tokens=400, include_tree=True),
     ))
     assert [section.name for section in bundle.sections] == ["rules"]
     assert "tree" in bundle.omitted

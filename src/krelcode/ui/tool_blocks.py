@@ -113,10 +113,15 @@ def expanded_panel_lines(
 ) -> list[str]:
     """Build the full output panel shown when a tool block is expanded."""
     if compact:
-        if not record.content.strip():
+        source = record.content
+        if record.tool_call.name == "write_file" and not record.is_error:
+            written = record.tool_call.arguments.get("content")
+            if isinstance(written, str) and written.strip():
+                source = written
+        if not source.strip():
             return ["  │ （无输出）"]
         content = clip_preview(
-            record.content, limit_lines, limit_chars, "工具输出")
+            source, limit_lines, limit_chars, "工具输出")
         if not record.is_error and record.tool_call.name == "edit_file":
             content = colorize_diff(content, color)
         web_tool = _is_web_tool(record.tool_call.name)
@@ -172,7 +177,10 @@ def tool_block_lines(
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     collapsed = [*headers, *preview]
     if hidden > 0:
-        collapsed.append(f"  │ … 另有 {hidden} 行")
-    collapsed.append(footer_collapsed)
-    expanded = [*headers, *expanded_panel, footer_expanded]
+        collapsed.append(f"  │ … 另有 {hidden} 行（点击展开）")
+    if footer_collapsed:
+        collapsed.append(footer_collapsed)
+    expanded = [*headers, *expanded_panel]
+    if footer_expanded:
+        expanded.append(footer_expanded)
     return tuple(collapsed), tuple(expanded)

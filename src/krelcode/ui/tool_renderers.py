@@ -86,6 +86,45 @@ class BashToolRenderer:
         )
 
 
+class WriteFileToolRenderer:
+    """Pi-like write presentation: path header + file content preview."""
+
+    def render_call(
+        self,
+        record: ToolOutputRecord,
+        context: ToolRenderContext,
+    ) -> Sequence[str] | None:
+        path = record.tool_call.arguments.get("path")
+        if isinstance(path, str) and path.strip():
+            return (_styled(f"  ✎ {path.strip()}", context, BOLD),)
+        return None
+
+    def render_result(
+        self,
+        record: ToolOutputRecord,
+        context: ToolRenderContext,
+    ) -> ToolResultRender | None:
+        if record.is_error:
+            if not record.content.strip():
+                return None
+            lines = record.content.rstrip("\n").splitlines()
+            return ToolResultRender(
+                lines=tuple(f"  │ {line}" for line in lines[:8]),
+                visible_rows=min(len(lines), 8),
+                hidden_rows=max(0, len(lines) - 8),
+            )
+        content = record.tool_call.arguments.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return ToolResultRender()
+        lines = content.rstrip("\n").splitlines()
+        shown = lines[:10]
+        return ToolResultRender(
+            lines=tuple(f"  │ {line}" for line in shown),
+            visible_rows=len(shown),
+            hidden_rows=max(0, len(lines) - len(shown)),
+        )
+
+
 class DiffToolRenderer:
     def render_call(
         self,
@@ -275,8 +314,8 @@ def default_tool_renderers() -> ToolRenderRegistry:
     for name in ("run_command", "bash", "shell", "exec"):
         registry.register(name, bash)
     diff = DiffToolRenderer()
-    for name in ("edit_file", "write_file"):
-        registry.register(name, diff)
+    registry.register("edit_file", diff)
+    registry.register("write_file", WriteFileToolRenderer())
     registry.register("read_file", ReadFileToolRenderer())
     registry.register("view_image", ImageToolRenderer())
     registry.register("render_image", ImageToolRenderer())
@@ -287,6 +326,7 @@ __all__ = [
     "BashToolRenderer",
     "BASH_PREVIEW_LINES",
     "DiffToolRenderer",
+    "WriteFileToolRenderer",
     "ImageToolRenderer",
     "PreviewToolRenderer",
     "ReadFileToolRenderer",

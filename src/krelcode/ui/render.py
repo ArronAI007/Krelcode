@@ -30,9 +30,7 @@ from .stream_format import (
     tool_status,
 )
 from .tool_lines import TOOL_PANEL_BG, ToolLineMixin
-from .tool_blocks import (
-    block_preview_lines, expanded_panel_lines, tool_block_lines,
-)
+from .tool_blocks import block_preview_lines, expanded_panel_lines, tool_block_lines
 from .tool_renderers import (
     ToolRenderContext,
     ToolRenderRegistry,
@@ -549,13 +547,14 @@ class StreamRenderer(ToolLineMixin):
                 self._live_tool_key = None
             elif self._live_tool_key is not None and not self._at_line_start:
                 self._write(REWRITE_LINE)
+            collapsed_footer = (
+                self._tool_result_line(
+                    record, inline=inline, action="点击展开")
+                if record.is_error else ""
+            )
             collapsed, expanded = tool_block_lines(
-                headers, preview, hidden,
-                self._tool_result_line(
-                    record, inline=inline, action="点击展开"),
-                self._tool_result_line(
-                    record, inline=inline, expanded=True,
-                    action="点击折叠"),
+                headers, preview, hidden, collapsed_footer,
+                "  ▾ 点击折叠",
                 self._tool_expanded_lines(record, compact=True),
             )
             self._on_tool_block(record.index, collapsed, expanded)

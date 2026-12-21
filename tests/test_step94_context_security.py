@@ -196,7 +196,7 @@ def test_single_file_explanation_filters_unrelated_workspace_context(tmp_path):
     bundle = asyncio.run(build_workspace_context_bundle(
         tmp_path,
         home=tmp_path / "home",
-        options=ContextOptions(include_git=False),
+        options=ContextOptions(include_git=False, include_tree=True),
     ))
     provider = MockProvider(scripted=["done"])
     loop = make_loop(

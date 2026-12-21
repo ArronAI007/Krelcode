@@ -107,6 +107,21 @@ def test_permission_denied_finishes_live_tool_line_before_message():
     assert any("⎿ ✗ rm 被拒绝: 危险命令" in line for line in lines[1:])
 
 
+
+def test_write_file_renderer_shows_path_and_content_preview():
+    r, buf = make_renderer()
+    tc = ToolCall("c1", "write_file", {
+        "path": "chat.md",
+        "content": "# 对话记录\n\n用户：你好\n助手：你好！",
+    })
+    r(ToolCallCompleted(tc, "已创建 chat.md（38 字节，4 行）", False))
+    text = buf.text
+    assert "✎ chat.md" in text
+    assert "│ # 对话记录" in text
+    assert "│ 用户：你好" in text
+    assert "│ 助手：你好！" in text
+    assert "│ 已创建" not in text
+
 def test_long_tool_content_truncated():
     r, buf = make_renderer()
     tc = ToolCall("c1", "grep", {})
