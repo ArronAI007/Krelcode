@@ -797,7 +797,11 @@ def _capability_grant_violation(
     if any(marker in lowered for marker in network_markers) and (
         not grant.network_domains
     ):
-        return "Task Capability Grant 未允许网络访问"
+        return (
+            "Task Capability Grant 未允许网络访问"
+            "（sandbox network=false；如需子进程联网请使用 --sandbox-network "
+            "或 [sandbox] network=true，或改用 web_search/web_fetch）"
+        )
     if grant.write_roots:
         cwd_resolved = Path(cwd).resolve()
         roots = [

@@ -175,3 +175,22 @@ def test_runtime_fails_search_closed_without_configured_backend():
         {"query": "x"}, ToolContext(Path.cwd(), sandbox_enabled=False)))
     assert result.is_error
     assert "未配置" in result.content
+
+
+def test_runtime_hides_web_search_without_api_key():
+    from krelcode.web.tools import WebRuntime
+
+    missing = WebRuntime.from_options(WebOptions(
+        search_provider="brave", search_enabled=True,
+        search_api_key_env="MISSING_TEST_KEY",
+    ), environ={})
+    assert missing.search_configured is False
+    assert [tool.name for tool in missing.build_tools()] == ["web_fetch"]
+
+    configured = WebRuntime.from_options(WebOptions(
+        search_provider="brave", search_enabled=True,
+        search_api_key_env="TEST_SEARCH_KEY",
+    ), environ={"TEST_SEARCH_KEY": "token"})
+    assert configured.search_configured is True
+    assert {tool.name for tool in configured.build_tools()} == {
+        "web_fetch", "web_search"}

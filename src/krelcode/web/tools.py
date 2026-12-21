@@ -387,6 +387,7 @@ class WebRuntime:
     options: WebOptions
     http: SafeHttpClient
     search: WebSearchService
+    search_configured: bool = False
 
     @classmethod
     def from_options(cls, options: WebOptions,
@@ -411,21 +412,38 @@ class WebRuntime:
             provider=options.search_provider,
             enabled=options.search_enabled,
         )
-        return cls(options=options, http=client, search=service)
+        env = os.environ if environ is None else environ
+        configured = bool(
+            options.search_enabled
+            and options.search_provider == "brave"
+            and str(env.get(options.search_api_key_env) or "").strip()
+        )
+        return cls(
+            options=options, http=client, search=service,
+            search_configured=configured,
+        )
 
     def build_tools(self) -> list[Any]:
-        return [
+        tools: list[Any] = [
             WebFetchTool(
                 self.http,
                 enabled=self.options.enabled,
                 default_max_chars=self.options.max_chars,
             ),
-            WebSearchTool(
-                self.search,
-                enabled=self.options.enabled and self.options.search_enabled,
-                default_max_results=self.options.search_max_results,
-            ),
         ]
+        # Do not advertise an unusable search tool (missing API key/backend):
+        # models otherwise retry it until the repeat-failure breaker trips.
+        if (
+            self.options.enabled
+            and self.options.search_enabled
+            and self.search_configured
+        ):
+            tools.append(WebSearchTool(
+                self.search,
+                enabled=True,
+                default_max_results=self.options.search_max_results,
+            ))
+        return tools
 
 
 class _HTMLTextExtractor(HTMLParser):

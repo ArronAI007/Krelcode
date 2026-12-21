@@ -316,6 +316,16 @@ async def build_runtime_foundation(
     web_runtime, browser_runtime, notebook_options, migration_options = (
         _build_feature_runtimes(args, config)
     )
+    if (
+        web_runtime.options.enabled
+        and web_runtime.options.search_enabled
+        and not web_runtime.search_configured
+    ):
+        log(
+            f"[web] web_search 未配置 {web_runtime.options.search_api_key_env}，"
+            "已从工具目录隐藏；设置该环境变量或 [web_search] provider/api_key_env "
+            "后重启启用（不需要搜索可设 [web_search] enabled=false）"
+        )
     return RuntimeFoundation(
         workspace_root=workspace_root,
         enterprise_policy=policy,
