@@ -507,6 +507,21 @@ def test_stream_blocks_are_separated_by_blank_lines():
     assert lines.count("") == 2
 
 
+
+def test_ask_user_prompt_does_not_emit_tool_result_footer():
+    from krelcode.core.events import UserInputRequested
+
+    parts: list[str] = []
+    r = StreamRenderer(write=parts.append, color=False)
+    r(RunStarted("q"))
+    tc = ToolCall("c1", "ask_user", {"question": "要保存哪段？"})
+    r(ToolCallStarted(tc))
+    r(UserInputRequested("req-1", "要保存哪段？", ("对话记录", "自定义"), True))
+    text = "".join(parts)
+    assert "要保存哪段？" in text
+    assert "无输出" not in text
+    assert "\r\x1b[2K" in text
+
 def test_parallel_tool_stream_preview_and_start_use_single_live_line():
     parts: list[str] = []
     renderer = StreamRenderer(write=parts.append, color=False)

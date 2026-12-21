@@ -242,7 +242,7 @@ def tool_result_line(
     elif record.content.strip():
         tail = f"输出已折叠（{action}）"
     else:
-        tail = "无输出"
+        return f"  {status} {goal} · {elapsed:.1f}s · 无输出"
     return (
         f"  {status} {goal}"
         f" · {elapsed:.1f}s · {detail} · {tail}"

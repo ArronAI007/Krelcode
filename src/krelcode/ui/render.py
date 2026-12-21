@@ -771,8 +771,7 @@ class StreamRenderer(ToolLineMixin):
         )
 
     def _finish_live_tool_line(self) -> None:
-        if self._live_tool_key is None:
-            return
+        if self._live_tool_key is None: return
         record = next(
             (
                 item for item in self.tool_outputs
@@ -781,6 +780,7 @@ class StreamRenderer(ToolLineMixin):
             None,
         )
         if record is not None:
+            if record.tool_call.name == "ask_user": self._write(REWRITE_LINE); self._live_tool_key = None; return
             if not record.execution_started:
                 self._ensure_newline()
                 self._live_tool_key = None

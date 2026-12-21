@@ -87,11 +87,15 @@ PROMPT_BASE_SECTIONS: Tuple[PromptSection, ...] = (
             "working directory) with a suitable descriptive filename and write the "
             "referenced content verbatim; do not read, edit, overwrite, or append to "
             "existing unrelated files (even if their names look similar), and choose a "
-            "new filename if a candidate already exists. Only use a subdirectory when "
-            "the user names it or clearly targets that project. Do not call "
-            "glob/read_file/ls to inspect existing files for a simple save request; "
-            "create the new file directly. Use the fewest tool calls needed and keep "
-            "confirmations brief."
+            "new filename if a candidate already exists. Requests like '上面内容' / "
+            "'上述内容' / 'above content' refer to the preceding conversation turn(s) "
+            "(user prompt and assistant reply); write them as a readable Markdown record "
+            "verbatim, even when the exchange is short or conversational. Do not reject "
+            "short content as non-substantive and do not ask the user to confirm or "
+            "paste it again. Only use a subdirectory when the user names it or clearly "
+            "targets that project. Do not inspect existing files with search or read "
+            "tools for a simple save request; create the new file directly. Use the "
+            "fewest tool calls needed and keep confirmations brief."
         ),
     ),
     PromptSection(
@@ -299,7 +303,7 @@ PROMPT_PROFILE_BY_NAME = {
     profile.name: profile for profile in PROMPT_PROFILES
 }
 
-CURRENT_PROMPT_RELEASE_ID = "2026.12.22.3"
+CURRENT_PROMPT_RELEASE_ID = "2026.12.22.5"
 CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
     CURRENT_PROMPT_RELEASE_ID,
     PROMPT_BASE_SECTIONS,
@@ -310,7 +314,7 @@ CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
 # in the same review. Runtime can still operate while uncalibrated, but release
 # gates reject missing or stale identity.
 FROZEN_PROMPT_RELEASE_HASH = (
-    "66fe420d691792d42e0e9d7750070b15a46f05dc574280fc2fdfc93ea8ab17f0"
+    "db2baba670ebd3c685ac76df412adb511a1b0bd8e0af0d8aee9baddd6fb1b64e"
 )
 if CURRENT_PROMPT_RELEASE.release_hash != FROZEN_PROMPT_RELEASE_HASH:
     raise RuntimeError(
