@@ -26,6 +26,7 @@
       <div class="sidebar-foot">
         <span class="dot" id="server-dot"></span>
         <span id="server-status">连接中…</span>
+        <span id="server-workspace" class="workspace-hint"></span>
       </div>
     </aside>
 
@@ -52,6 +53,7 @@
 
       <nav class="tabs">
         <button class="tab" data-tab="trace">Semantic Trace</button>
+        <button class="tab" data-tab="trace-tree">Trace Tree</button>
         <button class="tab" data-tab="health">Execution Health</button>
         <button class="tab active" data-tab="timeline">Live Timeline</button>
         <button class="tab" data-tab="channel">Channel</button>
@@ -199,29 +201,35 @@
       <section id="panel-tools" class="panel">
         <article class="card">
           <div class="card-title">Tool Catalogue · Team Profile</div>
-          <div class="kv">
-            <label>tenant <select id="tenant-select"></select></label>
+          <div class="control-form">
+            <label class="field">tenant
+              <select id="tenant-select"></select>
+            </label>
             <button id="refresh-tenants" class="icon-button" title="刷新 tenant">↻</button>
             <input id="new-tenant-name" type="text" placeholder="新 tenant 名称">
             <button id="create-tenant" class="primary-button">创建 tenant</button>
-            <button id="rotate-tenant" class="icon-button">rotate tenant</button>
-            <select id="role-select">
-              <option value="admin">admin</option>
-              <option value="operator">operator</option>
-              <option value="viewer">viewer</option>
-            </select>
-            <button id="rotate-role" class="icon-button">rotate role</button>
-            <button id="load-control-audit" class="icon-button">审计</button>
-            <button id="export-control-audit" class="icon-button">导出审计</button>
-            <span id="tenant-status" class="muted"></span>
           </div>
-          <div id="tool-policy-form" class="kv">
-            <label>profile <input id="tool-profile" type="text" placeholder="team"></label>
-            <label>packs <input id="tool-packs" type="text" placeholder="delegation,web-browser"></label>
-            <label>allowlist <input id="tool-allowlist" type="text" placeholder="read_*,grep"></label>
-            <label>denylist <input id="tool-denylist" type="text" placeholder="write_*"></label>
+          <div class="control-form">
+            <button id="rotate-tenant" class="ghost-button">rotate tenant</button>
+            <label class="field">role
+              <select id="role-select">
+                <option value="admin">admin</option>
+                <option value="operator">operator</option>
+                <option value="viewer">viewer</option>
+              </select>
+            </label>
+            <button id="rotate-role" class="ghost-button">rotate role</button>
+            <button id="load-control-audit" class="ghost-button">审计</button>
+            <button id="export-control-audit" class="ghost-button">导出审计</button>
+          </div>
+          <p id="tenant-status" class="muted control-status"></p>
+          <div id="tool-policy-form" class="control-form">
+            <label class="field">profile <input id="tool-profile" type="text" placeholder="team"></label>
+            <label class="field">packs <input id="tool-packs" type="text" placeholder="delegation,web-browser"></label>
+            <label class="field">allowlist <input id="tool-allowlist" type="text" placeholder="read_*,grep"></label>
+            <label class="field">denylist <input id="tool-denylist" type="text" placeholder="write_*"></label>
             <button id="save-tool-policy" class="primary-button">保存策略</button>
-            <span id="tool-policy-status" class="muted">策略修改在下次 Registry 构建生效</span>
+            <span id="tool-policy-status" class="muted control-status">策略修改在下次 Registry 构建生效</span>
           </div>
           <div id="control-audit" class="mini-events empty">暂无控制面审计</div>
           <div id="tool-catalog" class="kv empty">打开 Tools 加载 catalog</div>

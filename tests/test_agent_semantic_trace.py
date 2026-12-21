@@ -364,3 +364,100 @@ def test_compaction_attempt_capture_uses_new_gateway_attempt() -> None:
     assert captured["call_id"] == "compact-call"
     assert captured["attempt_id"] == "attempt-2"
     assert captured["output_tokens"] == 5
+
+
+# -- span id 唯一性与建树健壮性 -----------------------------------------------------
+#
+# 真实现场：`security_decision_recorded` 事件由投影器打上了"当前工具 span"的
+# span_id；语义层把 event.span_id 直接当成语义 span 的 id，于是安全决策 span 与
+# 工具 span 撞 id，且它的 parent 正是那个工具 span → parent == self 的自环。
+# `AgentSemanticTrace.to_dict()` 建树时无限递归，Web UI 的 Semantic Trace 接口 500。
+
+
+def test_shared_event_span_id_does_not_self_cycle_the_tree() -> None:
+    shared = "8b49a3323ec0f180"
+    events = [
+        event(1, "run_started", timestamp=1.0, kind="run", payload={
+            "task_id": "task-1",
+        }),
+        event(2, "step_started", timestamp=1.1, kind="step", payload={"step": 1}),
+        event(3, "tool_call_started", timestamp=1.2, kind="tool", payload={
+            "tool_call": {"id": "tool-1", "name": "get_time", "arguments": {}},
+        }, span_id=shared),
+        event(4, "security_decision_recorded", timestamp=1.25, kind="permission",
+              payload={
+                  "tool_call_id": "tool-1",
+                  "security": {"decision": "allow", "trace_id": TRACE_ID},
+              }, span_id=shared),
+        event(5, "tool_call_completed", timestamp=1.3, kind="tool", payload={
+            "tool_call": {"id": "tool-1", "name": "get_time"},
+            "is_error": False,
+        }, span_id=shared),
+        event(6, "run_finished", timestamp=1.4, kind="run", payload={}),
+    ]
+
+    trace = build_semantic_trace(events)
+
+    ids = [span.span_id for span in trace.spans]
+    assert len(ids) == len(set(ids)), f"语义 span id 重复: {ids}"
+    assert all(span.parent_span_id != span.span_id for span in trace.spans)
+
+    tool = by_kind(trace, "TOOL")[0]
+    guardrail = by_kind(trace, "GUARDRAIL")[0]
+    assert guardrail.parent_span_id == tool.span_id
+    assert guardrail.span_id != tool.span_id
+
+    payload = trace.to_dict()
+    assert payload["span_count"] == len(trace.spans)
+    tool_node = _find_node(payload["tree"], tool.span_id)
+    assert tool_node is not None
+    assert [child["span_id"] for child in tool_node["children"]] == [
+        guardrail.span_id]
+
+
+def _find_node(nodes, span_id):
+    for node in nodes:
+        if node["span_id"] == span_id:
+            return node
+        found = _find_node(node.get("children", []), span_id)
+        if found is not None:
+            return found
+    return None
+
+
+def test_contract_tree_render_terminates_on_cyclic_spans() -> None:
+    """契约层自身必须免疫脏数据：自环与 A→B→A 都不能把建树拖死。"""
+    from krelcode.contracts.agent_semantics import (
+        AgentSemanticSpan,
+        AgentSemanticTrace,
+    )
+
+    def span(span_id: str, parent: str) -> AgentSemanticSpan:
+        return AgentSemanticSpan(
+            span_id=span_id,
+            parent_span_id=parent,
+            trace_id=TRACE_ID,
+            kind="GUARDRAIL",
+            name="x",
+            status="succeeded",
+            started_at=1.0,
+            ended_at=2.0,
+        )
+
+    trace = AgentSemanticTrace(
+        trace_id=TRACE_ID,
+        spans=(
+            span("self", "self"),   # 自环
+            span("a", "b"),         # 2 环
+            span("b", "a"),
+            span("orphan", "ghost"),  # 悬空父节点
+        ),
+    )
+
+    payload = trace.to_dict()
+
+    assert payload["span_count"] == 4
+    assert [item["span_id"] for item in payload["spans"]] == [
+        "self", "a", "b", "orphan"]
+    root_ids = {item["span_id"] for item in payload["tree"]}
+    assert {"self", "orphan"} <= root_ids

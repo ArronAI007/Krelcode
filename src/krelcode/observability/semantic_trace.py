@@ -52,6 +52,8 @@ class _Builder:
         self.sub_tools: dict[str, _Draft] = {}
         self.latest_llm: dict[str, _Draft] = {}
         self.terminal = ""
+        # 语义 span 的 id 必须唯一且不等于父 id，否则 to_dict() 建树时会自环。
+        self._used_span_ids: set[str] = set()
 
     def build(self) -> AgentSemanticTrace:
         if not self.events:
@@ -684,6 +686,33 @@ class _Builder:
         span.close(at, status, source_event_id=event.event_id)
         return span
 
+    def _unique_span_id(
+        self,
+        span_id: str,
+        parent_span_id: str,
+        *,
+        fallback: str,
+    ) -> str:
+        """分配唯一的语义 span id。
+
+        事件自带的 ``span_id`` 表示"这条事件发生在哪个 trace span 里"。把它直接
+        当成语义 span 的 id，会让同一上下文里的多条事件（例如一次工具调用和它
+        期间的安全决策）撞成同一个 id；而安全决策的父节点正是那个工具 span，
+        于是出现 parent == self 的自环，``AgentSemanticTrace.to_dict()`` 建树时
+        无限递归（Web UI 的 Semantic Trace 直接 500）。
+        """
+        if span_id and span_id != parent_span_id and span_id not in self._used_span_ids:
+            self._used_span_ids.add(span_id)
+            return span_id
+        base = fallback or span_id or parent_span_id or "span"
+        candidate = base
+        index = 1
+        while candidate in self._used_span_ids or candidate == parent_span_id:
+            candidate = f"{base}~{index}"
+            index += 1
+        self._used_span_ids.add(candidate)
+        return candidate
+
     def _add(
         self,
         span_id: str,
@@ -700,6 +729,11 @@ class _Builder:
         output_summary: str = "",
         error: str = "",
     ) -> _Draft:
+        span_id = self._unique_span_id(
+            span_id,
+            parent_span_id,
+            fallback=self._span_id(kind.value.lower(), event.event_id),
+        )
         draft = _Draft(
             span_id=span_id,
             parent_span_id=parent_span_id,

@@ -230,7 +230,15 @@ ENTRY
 - **控制台头部**：工作目录（末两段，完整路径在 `title` 提示）+ 权限模式 +
   `provider/model`（任一侧缺失时自动退化，不会出现 `/model`），与 TUI 状态栏
   的信息口径一致；侧边栏 run 列表显示同样的 `provider/model`；
-- **Live Timeline**：模型、工具、Context、Memory、MCP、Subagent、错误事件；
+- **Live Timeline**：模型、工具、Context、Memory、MCP、Subagent、错误事件。
+  它的数据只来自磁盘 journal（`run` 的 `events.jsonl`），所以空态必须说清原因：
+  没有 run（并显示 Web Gateway 当前观察的 workspace，侧栏底部可见）、会话空闲
+  （`live_status=idle`）、会话正在运行但还没有事件、run 已超出空闲宽限期且无事件、
+  run 有事件但读不回来，或请求失败（错误同时留在面板里，不只弹 toast）。
+  状态词来自 `webui/store.py` 的 `metrics.status`，由
+  `tests/test_webui_live_empty_state.py` 钉住两端一致；
+- **Trace Tree**：独立标签页（也可从 Semantic Trace 点 span 跳入），展示
+  run → trace → turn → step → span 的折叠链路；支持导出 JSON 与只含错误的失败快照；
 - **Execution Health**：Span 健康分布、首次失败与传播路径、最终运行/业务结果、
   用户可见首输出、TPOT/吞吐、Run/Agent/Session Token 与成本、重复工具和失败等
   可行动效率信号；

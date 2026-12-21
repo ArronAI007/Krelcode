@@ -21,6 +21,12 @@ const state = {
   knownSequences: new Set(),
   refreshTimer: null,
   tenantId: "",
+  // 服务端观察的 workspace 与最近一次失败原因：Live Timeline 的空态要靠它们
+  // 区分"没有 run"/"会话空闲"/"run 没事件"/"请求失败"四种情况。
+  workspace: "",
+  runStatus: "",
+  runHasEvents: null,
+  lastError: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -100,7 +106,13 @@ async function fetchJSON(path, options = {}) {
 async function checkServer() {
   try {
     const status = await fetchJSON("/api/v1/status");
+    state.workspace = String(status.workspace || "");
     $("server-status").textContent = `local · v${status.schema_version}`;
+    const workspaceNode = $("server-workspace");
+    if (workspaceNode) {
+      workspaceNode.textContent = formatCwd(state.workspace);
+      workspaceNode.title = state.workspace;
+    }
     $("server-dot").classList.add("online");
   } catch (error) {
     $("server-status").textContent = "disconnected";
@@ -111,11 +123,22 @@ async function checkServer() {
 
 async function loadTraceTree() {
   const runId = state.currentRunId;
-  if (!runId) return;
-  const payload = await fetchJSON(
-    `/api/v1/runs/${encodeURIComponent(runId)}/trace-tree`);
-  state.traceTree = payload;
-  renderTraceTree(payload);
+  if (!runId) {
+    // 作为独立标签页打开时还没有选中 run：给出与 Live Timeline 一致的说明。
+    state.traceTree = null;
+    renderTraceTree(null);
+    return;
+  }
+  try {
+    const payload = await fetchJSON(
+      `/api/v1/runs/${encodeURIComponent(runId)}/trace-tree`);
+    state.traceTree = payload;
+    renderTraceTree(payload);
+  } catch (error) {
+    state.lastError = `Trace 树加载失败：${error.message}`;
+    showError(state.lastError);
+    renderTraceTree(null);
+  }
 }
 
 function renderTraceTreeFromCache() {
@@ -126,12 +149,19 @@ async function loadRuns() {
   try {
     const payload = await fetchJSON("/api/v1/runs");
     state.runs = payload.runs || [];
+    state.lastError = "";
     renderRuns();
     if (!state.currentRunId && state.runs.length) {
       await selectRun(state.runs[0].run_id);
+    } else if (!state.currentRunId) {
+      // 没有 run 可选中：空态文案要说明"这个 workspace 一条都没有"。
+      renderTimeline();
     }
   } catch (error) {
-    showError(`Run 列表加载失败：${error.message}`);
+    state.lastError = `Run 列表加载失败：${error.message}`;
+    showError(state.lastError);
+    renderRuns();
+    renderTimeline();
   }
 }
 
@@ -431,7 +461,12 @@ function renderRuns() {
   const root = $("run-list");
   root.replaceChildren();
   if (!state.runs.length) {
-    root.append(make("div", "empty", "暂无 Agent run\n启动 krelcode 后刷新"));
+    const hint = state.lastError
+      ? state.lastError
+      : (state.workspace
+        ? `暂无 Agent run\n${formatCwd(state.workspace)}`
+        : "暂无 Agent run\n启动 krelcode 后刷新");
+    root.append(make("div", "empty", hint));
     return;
   }
   for (const run of state.runs) {
@@ -460,6 +495,9 @@ function renderRuns() {
 async function selectRun(runId, target = {}) {
   if (!runId) return;
   state.currentRunId = runId;
+  state.lastError = "";
+  state.runStatus = "";
+  state.runHasEvents = null;
   state.events = [];
   state.knownSequences.clear();
   state.visibilitySent.clear();
@@ -490,7 +528,7 @@ async function selectRun(runId, target = {}) {
     ]);
     renderRunHeader(runPayload);
     if (document.getElementById("panel-trace-tree").classList.contains("active")) {
-      loadTraceTree().catch((error) => showError(error.message));
+      await loadTraceTree();
     }
     state.semanticTrace = tracePayload;
     renderSemanticTrace(tracePayload);
@@ -501,7 +539,9 @@ async function selectRun(runId, target = {}) {
     renderContext();
     connectStream(runId);
   } catch (error) {
-    showError(`Run 加载失败：${error.message}`);
+    state.lastError = `Run 加载失败：${error.message}`;
+    showError(state.lastError);
+    renderTimeline();
   }
 }
 
@@ -548,6 +588,8 @@ function renderRunHeader(payload) {
     $("m-status").title = `CLI 正在运行 · ${live.messages || 0} 条消息 · `
       + `${live.events || 0} 事件 · 丢弃 ${live.dropped_events || 0}`;
   }
+  state.runStatus = status;
+  state.runHasEvents = metrics.has_events !== false;
   $("m-duration").textContent = metrics.has_events === false
     ? "—"
     : formatDuration(metrics.duration_ms);
@@ -828,6 +870,7 @@ function scheduleMetricsRefresh() {
       state.semanticTrace = trace;
       renderSemanticTrace(trace);
       state.health = health;
+      if (!state.events.length) renderTimeline();
       renderHealth(health);
     } catch (error) {
       console.warn(error);
@@ -1016,7 +1059,8 @@ function renderTraceTree(payload) {
     (trace) => !filterSelect || !filterSelect.value
       || (trace.trace_id || "") === filterSelect.value);
   if (!visible.length) {
-    root.append(make("div", "empty", traces.length ? "当前 trace 无事件" : "等待 Agent 事件…"));
+    root.append(make(
+      "div", "empty", traces.length ? "当前 trace 无事件" : timelineEmptyText()));
     return;
   }
   for (const trace of visible) {
@@ -1053,13 +1097,47 @@ function renderTraceTree(payload) {
   }
 }
 
+/**
+ * Live Timeline 空态文案的时间线数据只来自磁盘 journal（run 的 events.jsonl），
+ * 所以"没有 run"、"会话空闲"、"run 一条事件都没有"、"请求失败"看起来都像卡住。
+ * 这里按已知状态给出可操作的说明，而不是一律"等待 Agent 事件…"。
+ */
+function timelineEmptyText() {
+  if (state.lastError) return state.lastError;
+  if (!state.currentRunId) {
+    if (!state.runs.length) {
+      return state.workspace
+        ? `该工作区还没有 Agent run：\n${state.workspace}\n`
+          + "（用 --no-observability 启动、或页面连着别的 workspace 都会是空的）"
+        : "该工作区还没有 Agent run（等待 Web Gateway 返回 workspace 信息）";
+    }
+    return "请在左侧选择一个 Run";
+  }
+  const status = state.runStatus;
+  if (status === "idle") {
+    return "会话空闲：事件只在下一轮开始时才会出现";
+  }
+  if (status === "running" || status === "starting") {
+    return "会话正在运行，等待首个事件落盘…";
+  }
+  if (status === "stale") {
+    return "该 run 没有事件，且已超过空闲宽限期（可能启动后未发送消息）";
+  }
+  if (state.runHasEvents === true) {
+    // 磁盘上有事件却没读回来：接口/权限/上限问题，不能谎称"没有事件"。
+    return "该 run 有事件，但未能加载到时间线（检查 events.jsonl 权限或 Web Gateway 日志）";
+  }
+  return "该 run 没有事件（可能未发送消息，或进程已退出）";
+}
+
 function renderTimeline() {
   const root = $("timeline");
   root.replaceChildren();
   refreshTraceOptions();
   const filtered = state.events.filter(eventMatchesFilters);
   if (!filtered.length) {
-    root.append(make("div", "empty", state.events.length ? "当前筛选无事件" : "等待 Agent 事件…"));
+    root.append(make(
+      "div", "empty", state.events.length ? "当前筛选无事件" : timelineEmptyText()));
     return;
   }
   let highlightRow = null;
@@ -1187,12 +1265,15 @@ function renderSourceBars(sources) {
   const max = Math.max(...entries.map(([, value]) => Number(value || 0)), 1);
   for (const [name, value] of entries) {
     const row = make("div", "source-row");
-    row.append(make("span", "", name));
+    // 来源名可能很长（如 tool_playbook:tool:list_skill_resources）：省略号截断，
+    // 全文放 title，避免文字溢出压到进度条上。
+    const label = make("span", "source-name", name);
+    label.title = name;
     const track = make("div", "source-track");
     const fill = make("div", "source-fill");
     fill.style.width = `${Math.max(1, (Number(value) / max) * 100)}%`;
     track.append(fill);
-    row.append(track, make("span", "value", `${formatNumber(value)}`));
+    row.append(label, track, make("span", "value", `${formatNumber(value)}`));
     root.append(row);
   }
 }
@@ -1374,8 +1455,12 @@ function switchTab(name) {
     loadToolCatalog();
   }
   if (name === "trace-tree") {
-    if (state.traceTree) renderTraceTreeFromCache();
-    loadTraceTree().catch((error) => showError(error.message));
+    if (state.traceTree) {
+      renderTraceTreeFromCache();
+    } else if (!state.currentRunId) {
+      renderTraceTree(null);
+    }
+    loadTraceTree();
   }
   if (name === "timeline" && state.highlightSpan) {
     renderTimeline();

@@ -156,28 +156,46 @@ class AgentSemanticTrace:
     spans: tuple[AgentSemanticSpan, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
+        """序列化；``tree`` 对自环/重复 span id 免疫。
+
+        历史数据里出现过「语义 span 复用了事件的 span_id」，导致某个 span 的
+        parent 指向自己（或形成 A→B→A）。建树时这种结构会无限递归，把 Web UI
+        的 Semantic Trace 接口变成 500。这里把它们降级为根节点 / 跳过重复 id，
+        语义上仍然保留在扁平的 ``spans`` 列表里。
+        """
+        known_ids = {span.span_id for span in self.spans}
         by_parent: dict[str, list[AgentSemanticSpan]] = {}
         for span in self.spans:
-            by_parent.setdefault(span.parent_span_id, []).append(span)
+            parent = span.parent_span_id
+            if not parent or parent == span.span_id or parent not in known_ids:
+                parent = ""
+            by_parent.setdefault(parent, []).append(span)
         for children in by_parent.values():
             children.sort(key=lambda item: (item.started_at, item.span_id))
 
+        rendered: set[str] = set()
+
         def render(span: AgentSemanticSpan) -> dict[str, object]:
+            rendered.add(span.span_id)
             value = span.to_dict()
             value["children"] = [
                 render(child)
                 for child in by_parent.get(span.span_id, ())
+                if child.span_id not in rendered
             ]
             return value
 
+        tree: list[dict[str, object]] = []
+        for item in by_parent.get("", ()):
+            if item.span_id in rendered:
+                continue
+            tree.append(render(item))
         return {
             "trace_id": self.trace_id,
             "session_id": self.session_id,
             "span_count": len(self.spans),
             "spans": [item.to_dict() for item in self.spans],
-            "tree": [
-                render(item) for item in by_parent.get("", ())
-            ],
+            "tree": tree,
         }
 
 
