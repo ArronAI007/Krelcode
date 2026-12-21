@@ -74,6 +74,7 @@ from .memory_models import (
 )
 from .memory_storage import MemoryStoreStorageMixin
 from .memory_retrieval import MemoryScoreBreakdown, MemorySearchHit
+from .memory_temporal import MemoryStoreTemporalMixin
 from .memory_utils import (
     _ASSERTION_MARKERS,
     _NEGATION_MARKERS,
@@ -109,6 +110,7 @@ class _MemoryPromptHostPort(Protocol):
 
 class MemoryStore(
     MemoryStoreStorageMixin,
+    MemoryStoreTemporalMixin,
     MemoryStoreViewMixin,
     MemoryStoreContextMixin,
     MemoryStoreLifecycleMixin,

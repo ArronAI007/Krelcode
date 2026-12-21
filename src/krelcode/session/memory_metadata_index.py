@@ -534,6 +534,8 @@ def _entry_from_payload(payload: object) -> MemoryEntry | None:
             metadata=(
                 dict(metadata) if isinstance(metadata, Mapping) else {}),
             pinned=bool(raw.get("pinned", False)),
+            valid_from=str(raw.get("valid_from") or ""),
+            valid_to=str(raw.get("valid_to") or ""),
             memory_type=str(raw.get("memory_type") or "reference"),
             origin=str(raw.get("origin") or "unspecified"),
             stability_layer=str(

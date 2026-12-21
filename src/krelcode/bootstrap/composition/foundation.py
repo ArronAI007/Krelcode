@@ -48,7 +48,7 @@ from krelcode.session.memory_lineage import MemoryLineageRecorder
 from krelcode.session.memory_retrieval import (
     LocalBm25MemoryAdapter,
     LocalEntityRelationMemoryAdapter,
-    LocalTokenVectorMemoryAdapter,
+    LocalHashingEmbeddingMemoryAdapter,
     MemoryRetrievalAdapters,
 )
 from krelcode.skills import build_skill_runtime_tools, build_skill_tools
@@ -188,7 +188,7 @@ async def build_runtime_foundation(
                 if memory_settings.bm25_enabled else None
             ),
             vector=(
-                LocalTokenVectorMemoryAdapter()
+                LocalHashingEmbeddingMemoryAdapter()
                 if memory_settings.vector_enabled else None
             ),
             relation=(

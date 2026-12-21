@@ -109,6 +109,8 @@ class MemoryStoreRecordMixin(MemoryStoreBase):
                     updated_at=str(payload.get("updated_at") or created_at),
                     metadata=metadata,
                     pinned=bool(payload.get("pinned", False)),
+                    valid_from=str(payload.get("valid_from") or metadata.get("valid_from") or ""),
+                    valid_to=str(payload.get("valid_to") or metadata.get("valid_to") or ""),
                     memory_type=memory_type,
                     origin=str(
                         payload.get("origin")

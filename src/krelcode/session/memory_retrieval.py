@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections import Counter
@@ -127,26 +128,84 @@ class LocalTokenVectorMemoryAdapter:
 
 
 class LocalEntityRelationMemoryAdapter:
-    """Boost explicit topic/tag/relation matches without a graph database."""
+    """Boost topic/tag/code-entity matches without a graph database."""
 
     def score(
         self,
         query: str,
         entries: Sequence[MemoryEntry],
     ) -> Mapping[str, float]:
-        terms = set(_tokens(query))
+        terms = _entity_terms(query)
         if not terms:
             return {}
         output: dict[str, float] = {}
         for entry in entries:
-            values = {
-                *_tokens(entry.topic),
-                *(tag.casefold() for tag in entry.tags),
-            }
+            values = _entity_terms(" ".join((entry.topic, *entry.tags)))
+            values.update(_entry_entity_tokens(entry))
             overlap = len(terms & values)
             if overlap:
                 output[entry.id] = min(1.0, overlap / max(1, len(terms)))
         return output
+
+
+class LocalHashingEmbeddingMemoryAdapter:
+    """Deterministic offline character n-gram embedding cosine adapter."""
+
+    def __init__(self, *, dimensions: int = 256, ngram: int = 3) -> None:
+        self.dimensions = max(32, int(dimensions))
+        self.ngram = max(2, int(ngram))
+
+    def score(
+        self,
+        query: str,
+        entries: Sequence[MemoryEntry],
+    ) -> Mapping[str, float]:
+        query_vector = self._embed(query)
+        if not any(query_vector):
+            return {}
+        output: dict[str, float] = {}
+        for entry in entries:
+            document = self._embed(_entry_search_text(entry))
+            dot = sum(a * b for a, b in zip(query_vector, document))
+            qn = math.sqrt(sum(a * a for a in query_vector)) or 1.0
+            dn = math.sqrt(sum(b * b for b in document)) or 1.0
+            score = dot / (qn * dn)
+            if score > 0:
+                output[entry.id] = min(1.0, score)
+        return output
+
+    def _embed(self, text: str) -> list[float]:
+        vector = [0.0] * self.dimensions
+        normalized = normalize_memory_text(text)
+        if not normalized:
+            return vector
+        size = min(self.ngram, len(normalized))
+        for index in range(0, max(0, len(normalized) - size + 1)):
+            gram = normalized[index:index + size]
+            digest = hashlib.blake2b(gram.encode("utf-8"), digest_size=4).digest()
+            vector[int.from_bytes(digest, "big") % self.dimensions] += 1.0
+        return vector
+
+
+def reciprocal_rank_fusion(
+    rankings: Sequence[Mapping[str, float]],
+    *,
+    k: float = 60.0,
+) -> dict[str, float]:
+    """Fuse independent score maps by rank (RRF), normalized to [0, 1]."""
+    fused: dict[str, float] = {}
+    offset = max(0.0, float(k))
+    for scores in rankings:
+        ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+        for rank, (entry_id, _value) in enumerate(ordered, 1):
+            fused[entry_id] = fused.get(entry_id, 0.0) + 1.0 / (offset + rank)
+    maximum = max(fused.values(), default=0.0)
+    if maximum <= 0:
+        return {}
+    return {
+        entry_id: round(value / maximum, 6)
+        for entry_id, value in fused.items()
+    }
 
 
 class ProjectSemanticGraphMemoryAdapter:
@@ -213,6 +272,7 @@ class MemoryScoreBreakdown:
     decay_score: float = 0.0
     lifecycle_score: float = 0.0
     review_penalty: float = 0.0
+    rrf_score: float = 0.0
     final_score: float = 0.0
     reasons: tuple[str, ...] = ()
 
@@ -226,6 +286,7 @@ class MemoryScoreBreakdown:
             "decay_score": self.decay_score,
             "lifecycle_score": self.lifecycle_score,
             "review_penalty": self.review_penalty,
+            "rrf_score": self.rrf_score,
             "final_score": self.final_score,
             "reasons": list(self.reasons),
         }
@@ -253,6 +314,7 @@ def score_memory_entry(
     bm25_score: float = 0.0,
     vector_score: float = 0.0,
     relation_score: float = 0.0,
+    rrf_score: float = 0.0,
     now: float | None = None,
 ) -> MemoryScoreBreakdown:
     normalized_query = normalize_memory_text(query)
@@ -306,6 +368,7 @@ def score_memory_entry(
         + stability
         + decay * 0.1
         + (lifecycle / 5.0) * 0.1
+        + float(rrf_score) * 0.1
         + origin_bonus
         - review_penalty
     )
@@ -318,6 +381,8 @@ def score_memory_entry(
         reasons.append("vector")
     if relation_score:
         reasons.append("relation")
+    if rrf_score:
+        reasons.append("rrf")
     return MemoryScoreBreakdown(
         lexical_score=round(lexical, 6),
         bm25_score=round(float(bm25_score), 6),
@@ -327,6 +392,7 @@ def score_memory_entry(
         decay_score=round(decay, 6),
         lifecycle_score=round(lifecycle, 6),
         review_penalty=round(review_penalty, 6),
+        rrf_score=round(float(rrf_score), 6),
         final_score=round(final, 6),
         reasons=tuple(reasons),
     )
@@ -343,6 +409,7 @@ def _entry_search_text(entry: MemoryEntry) -> str:
         entry.why,
         entry.how_to_apply,
         entry.applicability,
+        *(str(anchor.entity_id) for anchor in entry.code_entities),
     ))
 
 
@@ -381,10 +448,55 @@ def _layer_decay(
     return math.exp(-age_days / tau)
 
 
+def _entity_terms(value: str) -> set[str]:
+    return {
+        token for token in re.findall(
+            r"[a-z0-9\u4e00-\u9fff]{2,}",
+            normalize_memory_text(value).casefold(),
+        )
+    }
+
+
+def _entry_entity_tokens(entry: MemoryEntry) -> set[str]:
+    tokens: set[str] = set()
+    for anchor in entry.code_entities:
+        tokens.update(_entity_terms(anchor.entity_id))
+        tokens.update(_entity_terms(anchor.entity_type))
+    for key in ("entities", "aliases"):
+        raw = entry.metadata.get(key)
+        if isinstance(raw, (list, tuple, set, frozenset)):
+            for item in raw:
+                tokens.update(_entity_terms(str(item)))
+    return tokens
+
+
+def adapter_scores(
+    adapter: object | None,
+    query: str,
+    entries: tuple[MemoryEntry, ...],
+) -> Mapping[str, float]:
+    score = getattr(adapter, "score", None)
+    if not callable(score):
+        return {}
+    try:
+        result = score(query, entries)
+    except Exception:
+        return {}
+    if not isinstance(result, Mapping):
+        return {}
+    return {
+        str(key): max(0.0, min(1.0, float(value)))
+        for key, value in result.items()
+    }
+
+
 __all__ = [
     "LocalBm25MemoryAdapter",
     "LocalEntityRelationMemoryAdapter",
+    "LocalHashingEmbeddingMemoryAdapter",
     "LocalTokenVectorMemoryAdapter",
+    "adapter_scores",
+    "reciprocal_rank_fusion",
     "ProjectSemanticGraphMemoryAdapter",
     "MemoryBm25Port",
     "MemoryRelationPort",

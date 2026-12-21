@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 from ..core.layout import WorkspaceLayout
+from .memory_time_utils import (
+    iso_timestamp as _iso_timestamp,
+    memory_temporally_active,
+    optional_float as _optional_float,
+    string_tuple as _string_tuple,
+)
 import re
 import hashlib
 from dataclasses import dataclass, field
@@ -418,6 +424,8 @@ class MemoryEntry:
     updated_at: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
     pinned: bool = False
+    valid_from: str = ""
+    valid_to: str = ""
     memory_type: MemoryType | str = MemoryType.REFERENCE
     origin: MemoryOrigin | str = MemoryOrigin.UNSPECIFIED
     stability_layer: MemoryStabilityLayer | str = (
@@ -487,6 +495,8 @@ class MemoryEntry:
         object.__setattr__(self, "tags", tuple(tags[:MAX_TAGS]))
         object.__setattr__(self, "metadata", metadata)
         object.__setattr__(self, "pinned", bool(self.pinned))
+        object.__setattr__(self, "valid_from", str(self.valid_from or metadata.get("valid_from") or "").strip())
+        object.__setattr__(self, "valid_to", str(self.valid_to or metadata.get("valid_to") or "").strip())
         object.__setattr__(self, "memory_type", memory_type)
         object.__setattr__(
             self,
@@ -675,6 +685,8 @@ class MemoryEntry:
                 item.to_dict() for item in self.code_entities
             ],
             "pinned": self.pinned,
+            "valid_from": self.valid_from,
+            "valid_to": self.valid_to,
             "memory_type": self.memory_type_value,
             "origin": MemoryOrigin(self.origin).value,
             "stability_layer": MemoryStabilityLayer(
@@ -766,38 +778,6 @@ class MemoryDeletionReport:
     tombstone_ids: tuple[str, ...] = ()
 
 
-def _optional_float(value: object) -> float | None:
-    if value in (None, ""):
-        return None
-    try:
-        return float(str(value))
-    except (TypeError, ValueError):
-        return None
-
-
-def _string_tuple(value: object) -> tuple[str, ...]:
-    values: tuple[object, ...]
-    if isinstance(value, str):
-        values = (value,)
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        values = tuple(value)
-    else:
-        values = ()
-    return tuple(
-        text for item in values
-        if (text := str(item).strip())
-    )
-
-
-def _iso_timestamp(value: str) -> float:
-    if not value:
-        return 0.0
-    try:
-        return datetime.fromisoformat(value).timestamp()
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def memory_lifecycle_score(
     entry: MemoryEntry,
     *,
@@ -862,7 +842,7 @@ def memory_asset_active(entry: MemoryEntry, *, now: float | None = None) -> bool
         return False
     current = now if now is not None else datetime.now(
         timezone.utc).timestamp()
-    return asset.expires_at is None or asset.expires_at > current
+    return (asset.expires_at is None or asset.expires_at > current) and memory_temporally_active(entry, at=current)
 
 
 def memory_asset_allowed(

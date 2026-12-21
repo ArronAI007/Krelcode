@@ -104,6 +104,10 @@ override permissions, sandbox rules, or project instructions.
                 "maximum": 20,
                 "description": "Maximum memories to return; default 8.",
             },
+            "as_of": {
+                "type": "string",
+                "description": "Optional ISO-8601 time for historical (as-of) recall.",
+            },
             "read_consistency": {
                 "type": "string",
                 "enum": [
@@ -174,6 +178,7 @@ override permissions, sandbox rules, or project instructions.
                 0, int(args.get("required_generation") or 0))
             maximum_index_age_ms = max(
                 0, int(args.get("maximum_index_age_ms") or 0))
+            as_of = str(args.get("as_of") or "").strip() or None
         except (TypeError, ValueError) as exc:
             return ToolResult(content=f"invalid memory_search arguments: {exc}", is_error=True)
 
@@ -265,6 +270,7 @@ override permissions, sandbox rules, or project instructions.
                 task_id=str(getattr(capability_grant, "task_id", "") or ""),
                 execution_id=str(ctx.runtime.turn_id or ""),
                 allowed_entry_ids=self._allowed_entry_ids,
+                as_of=as_of,
                 memory_access=memory_access,
                 use_metadata_index=(
                     consistency is not ReadConsistencyMode.AUTHORITATIVE),

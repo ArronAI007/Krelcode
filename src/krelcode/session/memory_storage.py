@@ -25,8 +25,12 @@ from .memory_retrieval import (
     MemoryRetrievalAdapters,
     MemoryScoreBreakdown,
     MemorySearchHit,
+    adapter_scores,
+    reciprocal_rank_fusion,
     score_memory_entry,
 )
+from .memory_time_utils import parse_memory_timestamp
+from .memory_temporal import search_entry_allowed
 from .memory_models import (
     INJECT_ENTRIES,
     MAX_ENTRIES,
@@ -44,11 +48,9 @@ from .memory_models import (
     MemoryOrigin,
     MemoryClass,
     MemoryReviewState,
-    MemoryReviewState,
     MemoryRevisionConflict,
     MemoryScope,
     MemoryStabilityLayer,
-    MemoryType,
     MemoryType,
     coerce_memory_kind,
     coerce_memory_class,
@@ -72,25 +74,6 @@ from .memory_store_guards import (
     memory_is_tombstoned,
 )
 from .memory_tombstones import LocalMemoryTombstoneRegistry
-def _adapter_scores(
-    adapter: object | None,
-    query: str,
-    entries: tuple[MemoryEntry, ...],
-) -> Mapping[str, float]:
-    score = getattr(adapter, "score", None)
-    if not callable(score):
-        return {}
-    try:
-        result = score(query, entries)
-    except Exception:
-        return {}
-    if not isinstance(result, Mapping):
-        return {}
-    return {
-        str(key): max(0.0, min(1.0, float(value)))
-        for key, value in result.items()
-    }
-
 class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
     """Manage user/project/session memory with common bounds and redaction."""
 
@@ -499,6 +482,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         source: str = "manual",
         metadata: Optional[Mapping[str, object]] = None,
         pinned: bool = False,
+        valid_from: str = "",
+        valid_to: str = "",
         deduplicate: bool = False,
         expected_revision: Optional[int] = None,
         memory_class: MemoryClass | str = MemoryClass.SEMANTIC,
@@ -579,6 +564,8 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
             tags=tuple(self._sanitize_tag(tag) for tag in tags),
             metadata=safe_metadata if isinstance(safe_metadata, dict) else {},
             pinned=pinned,
+            valid_from=valid_from,
+            valid_to=valid_to,
             writer_id=self.writer_id,
             memory_class=normalized_class,
             confidence=confidence,
@@ -940,6 +927,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         execution_id: str = "",
         allowed_entry_ids: Iterable[str] | None = None,
         now: float | None = None,
+        as_of: Optional[str | float] = None,
         memory_access: MemoryAccessGrant | None = None,
         use_metadata_index: bool = True,
     ) -> tuple[MemoryEntry, ...]:
@@ -962,6 +950,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 execution_id=execution_id,
                 allowed_entry_ids=allowed_entry_ids,
                 now=now,
+                as_of=as_of,
                 memory_access=memory_access,
                 use_metadata_index=use_metadata_index,
             )
@@ -987,6 +976,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         execution_id: str = "",
         allowed_entry_ids: Iterable[str] | None = None,
         now: float | None = None,
+        as_of: Optional[str | float] = None,
         memory_access: MemoryAccessGrant | None = None,
         use_metadata_index: bool = True,
     ) -> tuple[MemorySearchHit, ...]:
@@ -1038,16 +1028,16 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 not raw_types
                 or coerce_memory_type(entry.memory_type) in raw_types
             )
-            and (
-                memory_asset_allowed(
-                    entry,
-                    principal_id=principal_id,
-                    tenant_id=tenant_id,
-                    organization_id=organization_id,
-                    project_id=project_id,
-                    session_id=session_id,
-                    task_id=task_id,
-                ) if identity_filter else memory_asset_active(entry)
+            and search_entry_allowed(
+                entry,
+                as_of=(parse_memory_timestamp(as_of) if as_of is not None else None),
+                identity_filter=identity_filter,
+                principal_id=principal_id,
+                tenant_id=tenant_id,
+                organization_id=organization_id,
+                project_id=project_id,
+                session_id=session_id,
+                task_id=task_id,
             )
             and (
                 memory_access is None
@@ -1066,10 +1056,12 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
         if self.revalidate_on_search:
             entries = self._revalidate_search_entries(entries)
         adapters = self.retrieval_adapters
-        bm25_scores = _adapter_scores(adapters.bm25, query, entries)
-        vector_scores = _adapter_scores(adapters.vector, query, entries)
-        relation_scores = _adapter_scores(
+        bm25_scores = adapter_scores(adapters.bm25, query, entries)
+        vector_scores = adapter_scores(adapters.vector, query, entries)
+        relation_scores = adapter_scores(
             adapters.relation, query, entries)
+        rrf_scores = reciprocal_rank_fusion(
+            (bm25_scores, vector_scores, relation_scores))
         ranked: list[MemorySearchHit] = []
         for entry in entries:
             score = score_memory_entry(
@@ -1078,6 +1070,7 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 bm25_score=bm25_scores.get(entry.id, 0.0),
                 vector_score=vector_scores.get(entry.id, 0.0),
                 relation_score=relation_scores.get(entry.id, 0.0),
+                rrf_score=rrf_scores.get(entry.id, 0.0),
                 now=now,
             )
             if query:
