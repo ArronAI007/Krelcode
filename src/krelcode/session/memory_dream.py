@@ -18,6 +18,11 @@ from typing import Iterable, Optional, Sequence, cast
 from ..core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import MemoryCandidateObserved
+from krelcode.contracts.derived_view import (
+    DerivedJobStatus,
+    DerivedViewJob,
+    DerivedViewKind,
+)
 from krelcode.contracts.state_objects import DeletionMode
 from .memory import MemoryStore
 from .memory_models import (
@@ -30,6 +35,9 @@ from .memory_models import (
 from .memory_utils import memory_digest, memory_texts_conflict
 from .memory_tombstones import MemoryTombstoneBlocked
 from ..core.file_lock import InterProcessFileLock
+from ..storage.derived_view_runtime import LocalDerivedViewRuntimeStore
+
+DREAM_VIEW_ID = "memory:auto-dream"
 
 
 class DreamKind(str, Enum):
@@ -327,15 +335,99 @@ class MemoryDreamStore:
 class MemoryDreamCoordinator:
     """Run AutoDream and apply only explicitly accepted safe proposals."""
 
-    def __init__(self, store: MemoryStore, dream_store: MemoryDreamStore) -> None:
+    def __init__(
+        self,
+        store: MemoryStore,
+        dream_store: MemoryDreamStore,
+        *,
+        outbox: LocalDerivedViewRuntimeStore | None = None,
+    ) -> None:
         self.store = store
         self.dream_store = dream_store
         self.planner = MemoryDreamPlanner()
+        metadata_index = getattr(store, "metadata_index", None)
+        derived_runtime = getattr(metadata_index, "runtime_store", None)
+        if outbox is not None:
+            self.outbox: LocalDerivedViewRuntimeStore | None = outbox
+        elif isinstance(derived_runtime, LocalDerivedViewRuntimeStore):
+            self.outbox = derived_runtime
+        else:
+            self.outbox = None
 
     def run(self) -> tuple[MemoryDreamProposal, ...]:
         entries = self.store.list(
             limit=0, scopes=(MemoryScope.PROJECT,))
         return self.dream_store.merge(self.planner.plan(entries))
+
+    def memory_watermark(self) -> str:
+        """Content-independent digest of reviewed project memory state."""
+        entries = self.store.list(
+            limit=0, scopes=(MemoryScope.PROJECT,), include_inactive=True)
+        payload = [
+            [entry.id, entry.revision, entry.updated_at, memory_digest(entry.text)]
+            for entry in sorted(entries, key=lambda item: item.id)
+        ]
+        return hashlib.sha256(json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+
+    def enqueue_auto_dream(
+        self,
+        *,
+        available_at: float = 0.0,
+    ) -> DerivedViewJob | None:
+        """Persist one idempotent AutoDream job into the derived-view outbox."""
+        if self.outbox is None:
+            return None
+        watermark = self.memory_watermark()
+        return self.outbox.enqueue(
+            view_id=DREAM_VIEW_ID,
+            kind=DerivedViewKind.CUSTOM,
+            source_watermark=f"memory:{watermark}",
+            idempotency_key=f"memory-dream:{watermark}",
+            payload={"job": "auto_dream_plan", "watermark": watermark},
+            available_at=available_at,
+        )
+
+    def process_pending(
+        self,
+        *,
+        limit: int = 1,
+        retry_delay_ms: int = 1_000,
+        max_attempts: int = 5,
+    ) -> tuple[MemoryDreamProposal, ...]:
+        """Claim and execute queued AutoDream jobs (lease/retry/dead-letter)."""
+        if self.outbox is None:
+            return self.run()
+        pending = self.outbox.jobs(
+            view_id=DREAM_VIEW_ID,
+            statuses=(DerivedJobStatus.PENDING,),
+            limit=max(1, int(limit)),
+        )
+        created: list[MemoryDreamProposal] = []
+        for job in pending:
+            claimed = self.outbox.claim(limit=1, job_id=job.job_id)
+            if not claimed:
+                continue
+            try:
+                entries = self.store.list(
+                    limit=0, scopes=(MemoryScope.PROJECT,))
+                merged = self.dream_store.merge(self.planner.plan(entries))
+                self.outbox.complete(job.job_id)
+                created.extend(merged)
+            except Exception as exc:
+                self.outbox.fail(
+                    job.job_id,
+                    f"{type(exc).__name__}: {exc}",
+                    retry_delay_ms=retry_delay_ms,
+                    max_attempts=max_attempts,
+                )
+        return tuple(created)
+
+    def queue_metrics(self) -> dict[str, object]:
+        if self.outbox is None:
+            return {}
+        return self.outbox.metrics(view_id=DREAM_VIEW_ID).to_dict()
 
     def accept(
         self,
@@ -454,7 +546,12 @@ class MemoryDreamScheduler:
     async def _run_after_idle(self) -> None:
         try:
             await asyncio.sleep(self.idle_seconds)
-            created = await asyncio.to_thread(self.coordinator.run)
+            if self.coordinator.outbox is not None:
+                await asyncio.to_thread(self.coordinator.enqueue_auto_dream)
+                created = await asyncio.to_thread(
+                    self.coordinator.process_pending, limit=4)
+            else:
+                created = await asyncio.to_thread(self.coordinator.run)
             for proposal in created:
                 await self.bus.emit(MemoryCandidateObserved(
                     candidate_id=proposal.id,
@@ -484,6 +581,7 @@ def _absolute_paths(text: str) -> tuple[str, ...]:
 
 
 __all__ = [
+    "DREAM_VIEW_ID",
     "DreamKind",
     "DreamStatus",
     "MemoryDreamCoordinator",

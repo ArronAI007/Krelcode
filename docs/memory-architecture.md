@@ -456,6 +456,7 @@ ID 支持完整值或唯一后缀。`add` 的默认值是 `project` 作用域与
 `memory_dream.py` 在 `[memory].dream_mode="suggest"` 且 Auto Memory 非 off 时启用：
 
 - 调度：`MemoryDreamScheduler` 在 `RunFinished` 后等待 `dream_idle_seconds`（默认 30s），期间有新 turn 则取消本次；
+- 后台任务：复用 `LocalDerivedViewRuntimeStore`（`memory-index.sqlite3.runtime.sqlite3`）的持久化 outbox，以项目记忆状态摘要生成幂等键入队 `memory:auto-dream` 任务，worker 经 claim/lease/attempts/retry/dead-letter 处理；失败只记录任务错误，不阻塞前台；
 - 作用范围：只扫描 **project scope**，避免一个项目治理跨项目 user 私有记忆；
 - 四类提案：
   1. `merge_duplicates`：规范化文本完全重复的记忆合并；

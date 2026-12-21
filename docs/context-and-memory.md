@@ -610,6 +610,9 @@ Compact。提交前会比较 history digest；如果用户已经开启下一轮�
 提案保存在 `.krelcode/memory/dream.jsonl`，不会直接改写长期记忆。使用
 `/memory dream run|review|accept <id>|reject <id>` 审核。当前只有重复 Memory 合并可以在
 接受后自动执行；冲突、Topic 整理和路径重新验证只标记审核结果，后续修改仍需显式操作。
+后台调度复用 `LocalDerivedViewRuntimeStore` 的持久化 outbox：空闲后把项目记忆状态摘要
+作为幂等键入队 `memory:auto-dream` 任务，带 lease、attempts、重试退避与 dead-letter；
+失败不会阻塞前台 turn，同一记忆状态不会重复生成任务，事件仍只回传内容轻量元数据。
 AutoDream 不扫描 `user` scope，避免一个项目治理跨项目私有记忆。
 
 专用 L5 `memory:lifecycle-contract` Prompt 明确区分四种状态：Task 保存当前步骤与阻塞，
