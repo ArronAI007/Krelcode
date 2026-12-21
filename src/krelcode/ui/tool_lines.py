@@ -66,16 +66,9 @@ class ToolLineMixin:
         return max(TOOL_PANEL_MIN_WIDTH, min(TOOL_PANEL_MAX_WIDTH, columns - 4))
 
     def _panel_line(self, text: str) -> None:
-        if self._color:
-            self._write(f"{TOOL_PANEL_BG}{TOOL_PANEL_FG}{text}")
-            padding = max(0, self._panel_width() - visible_width(text))
-            if padding:
-                if RESET in text:
-                    self._write(f"{RESET}{TOOL_PANEL_BG}{TOOL_PANEL_FG}")
-                self._write(" " * padding)
-            self._write(RESET + "\n")
-        else:
-            self._write(text + "\n")
+        # Keep a clean, theme-adaptive transcript: vertical bar + normal text,
+        # no full-width dark background band (which clashes on light themes).
+        self._write(text + "\n")
 
     def _tool_inline_block(
         self, index: int, content: str, max_lines: int,

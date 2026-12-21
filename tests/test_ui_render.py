@@ -163,7 +163,7 @@ def test_edit_file_diff_colorized():
     assert r.expand_tool_output("1")
     assert GREEN in buf.text and RED in buf.text and RESET in buf.text
     assert "edit_file #1" in buf.text and "✓" in buf.text
-    assert TOOL_PANEL_BG in buf.text
+    assert TOOL_PANEL_BG not in buf.text
 
 
 def test_edit_file_error_not_treated_as_diff():
@@ -301,14 +301,14 @@ def test_transcript_click_expands_thinking_summary():
     assert presenter._thinking_click_anchor is None
 
 
-def test_tool_output_panel_has_gray_background():
+def test_tool_output_panel_uses_vertical_bar_without_heavy_background():
     r, buf = make_renderer(color=True)
     tc = ToolCall("c1", "run_command", {"command": "pwd"})
     r(ToolCallCompleted(tc, "exit_code: 0\n/tmp", False))
     assert r.expand_tool_output("1")
-    assert TOOL_PANEL_BG in buf.text
-    assert f"│ exit_code: 0" in buf.text
-    assert f"│ /tmp" in buf.text
+    assert TOOL_PANEL_BG not in buf.text
+    assert "  │ exit_code: 0" in buf.text
+    assert "  │ /tmp" in buf.text
 
 
 def test_colorize_diff_pure_function():
