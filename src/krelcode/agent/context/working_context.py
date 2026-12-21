@@ -845,7 +845,7 @@ __all__ = [
     "WorkingContext",
     "WorkingContextEntry",
     "WorkingContextSnapshot",
-    "WorkingContextSource",
+    "WorkingContextSource",  # noqa: F822 - 由模块 __getattr__ 惰性导出
     "WorkingContextStore",
     "WorkingEntry",
     "compact_tool_metadata",

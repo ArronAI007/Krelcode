@@ -19,10 +19,26 @@ def test_runtime_stays_dependency_free_and_dev_extra_is_explicit():
     assert {
         re.split(r"[<>=!~]", requirement, maxsplit=1)[0]
         for requirement in dev_requirements
-    } == {"pytest", "pytest-timeout", "mypy"}
+    } == {"pytest", "pytest-timeout", "mypy", "ruff"}
     mypy = pyproject["tool"]["mypy"]
     assert mypy["strict"] is True
     assert mypy["files"] == ["src/krelcode"]
+    ruff = pyproject["tool"]["ruff"]
+    assert ruff["line-length"] == 100
+    assert ruff["target-version"] == "py311"
+    # 只启用语法/未定义名称这类致命规则；存量 unused-import 清理后再扩大。
+    assert pyproject["tool"]["ruff"]["lint"]["select"] == [
+        "E9", "F63", "F7", "F82"]
+
+
+def test_pytest_config_provides_src_and_default_timeout():
+    pytest_config = tomllib.loads(
+        (ROOT / "pyproject.toml").read_text()
+    )["tool"]["pytest"]["ini_options"]
+    # conftest.py 不再手写 sys.path；源码路径由 pytest 配置提供。
+    assert pytest_config["pythonpath"] == ["src"]
+    assert not (ROOT / "conftest.py").exists()
+    assert int(pytest_config["timeout"]) == 180
 
 
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"

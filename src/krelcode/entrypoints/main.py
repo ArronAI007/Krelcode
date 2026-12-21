@@ -777,8 +777,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Preserve the historical test/embedding seam when the compatibility
         # facade is already loaded, but do not create a static dependency back
         # to ``krelcode.app`` from the process entrypoint.
-        import sys
-
         app_module = sys.modules.get("krelcode.app")
         if app_module is not None:
             async_main = app_module.async_main

@@ -185,7 +185,7 @@ def test_wait_timeout_executor_handles_all_actions(tmp_path: Path) -> None:
 
 
 def test_wake_inbox_delivers_event_and_resolves_wait(tmp_path: Path) -> None:
-    async def scenario() -> tuple[_Handler, WaitEvent]:
+    async def scenario() -> tuple[_Handler, WakeEvent]:
         store = LocalWaitRecordStore(tmp_path / "waits.json")
         inbox = LocalWakeInbox(tmp_path / "wakes.json")
         handler = _Handler()

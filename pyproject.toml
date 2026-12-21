@@ -25,6 +25,7 @@ dev = [
     "pytest",
     "pytest-timeout>=2.3",
     "mypy==2.4.1",
+    "ruff>=0.6",
 ]
 syntax = [
     "tree-sitter>=0.22",
@@ -55,6 +56,19 @@ krelcode = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
+# 与 CI 的 --timeout=180 一致：单个用例卡死即失败，而不是让整轮挂住。
+timeout = 180
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["editors", "specs", "dist", "build"]
+
+[tool.ruff.lint]
+# 存量代码尚有约 2k 处 unused-import / import 排序未清理，门禁先只保留
+# "语法与未定义名称"这类致命规则；扩大规则集前必须先清存量。
+select = ["E9", "F63", "F7", "F82"]
 
 [tool.mypy]
 python_version = "3.11"

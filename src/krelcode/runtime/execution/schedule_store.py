@@ -695,7 +695,6 @@ def _definition_from_mapping(
 
 
 __all__ = [
-    "LocalScheduleLeaseStore",
     "LocalScheduleStore",
     "ScheduleStoreCorrupt",
     "ScheduleStoreError",
