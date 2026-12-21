@@ -90,7 +90,6 @@ wheels = [
 
 [[package]]
 name = "krelcode"
-version = "0.81.0"
 source = { editable = "." }
 
 [package.optional-dependencies]

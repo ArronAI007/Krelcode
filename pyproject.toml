@@ -1,6 +1,6 @@
 [project]
 name = "krelcode"
-version = "0.81.0"
+dynamic = ["version"]
 description = "A coding agent built step by step — layered, decoupled, zero third-party runtime dependencies"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -39,6 +39,9 @@ krelcode = "krelcode.entrypoints.cli:main"
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = {attr = "krelcode.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

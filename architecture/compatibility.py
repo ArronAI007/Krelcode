@@ -55,11 +55,29 @@ def version_tuple(value: str) -> tuple[int, int, int]:
 
 
 def project_version(root: Path = PROJECT_ROOT) -> str:
-    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    value = data.get("project", {}).get("version")
-    if not isinstance(value, str) or not value:
-        raise CompatibilityPolicyError("pyproject.toml 缺少 project.version")
-    return value
+    """版本单一来源：``src/krelcode/__init__.py`` 的 ``__version__``。
+
+    ``pyproject.toml`` 通过 setuptools dynamic attr 读取同一常量，不再复制副本。
+    """
+    init_path = root / SOURCE_ROOT / "__init__.py"
+    try:
+        source = init_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CompatibilityPolicyError(
+            f"缺少 {SOURCE_ROOT / '__init__.py'}（版本单一来源）"
+        ) from exc
+    for node in ast.parse(source).body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "__version__"
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            and node.value.value.strip()
+        ):
+            return node.value.value
+    raise CompatibilityPolicyError("src/krelcode/__init__.py 缺少 __version__")
 
 
 def module_name(path: Path, source_root: Path = SOURCE_ROOT) -> str:

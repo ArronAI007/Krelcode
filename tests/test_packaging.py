@@ -26,9 +26,13 @@ def test_pyproject_metadata():
     assert any(item.startswith("tree-sitter-typescript>=") for item in syntax_extra)
     # 控制台入口
     assert project["scripts"]["krelcode"] == "krelcode.entrypoints.cli:main"
-    # 版本与包内 __version__ 一致
+    # 版本单一来源：src/krelcode/__init__.py 是唯一 owner，pyproject 动态读取。
     import krelcode
-    assert project["version"] == krelcode.__version__
+    assert "version" not in project
+    assert "version" in project["dynamic"]
+    dynamic_version = data["tool"]["setuptools"]["dynamic"]["version"]
+    assert dynamic_version == {"attr": "krelcode.__version__"}
+    assert __import__("re").fullmatch(r"\d+\.\d+\.\d+", krelcode.__version__)
 
 
 def test_entry_point_callable():
