@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from krelcode.agent.turn.assemble.runtime_environment_query import EnvironmentQueryMixin
+from krelcode.agent.turn.assemble.runtime_environment_start import EnvironmentStartMixin
 from krelcode.agent.turn.assemble.runtime_environment_support import _restore_expectation
 from krelcode.contracts.environment import (
     EnvironmentCapabilities,
@@ -39,7 +41,14 @@ from krelcode.storage.workspace_retention import (
     WorkspaceRetentionReaper,
 )
 from krelcode.safety.sandbox import ExecutionSandbox
-from krelcode.storage.project_workspace_store import LocalProjectWorkspaceStore
+from krelcode.storage.project_workspace_store import (
+    LocalPartitionedProjectWorkspaceStore,
+    LocalProjectWorkspaceStore,
+)
+from krelcode.contracts.workspace_runtime import (
+    WorkspaceLeaseAcquireMode,
+    WorkspaceLeaseConflict,
+)
 from krelcode.storage.session_affinity_store import LocalSessionAffinityStore
 from krelcode.storage.artifact_store import LocalArtifactStore
 from krelcode.contracts.waiting import WaitExecutionPolicy
@@ -411,3 +420,77 @@ def test_workspace_retention_archives_idle_task_workspace(
     workspace = store.get("workspace-retention")
     assert workspace is not None
     assert workspace.status.value == "archived"
+
+
+def test_new_session_preempts_orphaned_workspace_lease(tmp_path: Path) -> None:
+    store = LocalPartitionedProjectWorkspaceStore(tmp_path / "workspaces")
+    store.get_or_create("workspace-orphan", principal_id="user-1")
+    expires = 10**12
+    store.acquire_lease(WorkspaceLease(
+        lease_id="lease-old",
+        workspace_id="workspace-orphan",
+        task_id="task-old",
+        session_id="session-old",
+        principal_id="user-1",
+        environment_id="env-old",
+        expires_at=expires,
+    ))
+    workspace = store.get("workspace-orphan")
+    assert workspace is not None
+
+    old_state = SimpleNamespace(lease=None, status="interrupted")
+    host = SimpleNamespace(
+        workspace_store=store,
+        task_runtime=SimpleNamespace(
+            inspect=lambda task_id: old_state if task_id == "task-old" else None),
+        environment_pool=SimpleNamespace(),
+    )
+    env_lease = SimpleNamespace(
+        instance=SimpleNamespace(instance_id="env-new"),
+        expires_at=expires,
+    )
+    acquisition = asyncio.run(
+        EnvironmentStartMixin._acquire_workspace_lease(
+            host,
+            workspace,
+            task_id="task-new",
+            session_id="session-new",
+            principal_id="user-1",
+            environment_lease=env_lease,
+        )
+    )
+    assert acquisition.takeover
+    assert acquisition.lease.acquire_mode is WorkspaceLeaseAcquireMode.FORCE_PREEMPT
+    assert acquisition.workspace.lease_task_id == "task-new"
+
+    # 上一个任务仍持有 active lease 时不允许静默抢占
+    store2 = LocalPartitionedProjectWorkspaceStore(tmp_path / "workspaces2")
+    store2.get_or_create("workspace-active", principal_id="user-1")
+    store2.acquire_lease(WorkspaceLease(
+        lease_id="lease-active",
+        workspace_id="workspace-active",
+        task_id="task-active",
+        session_id="session-active",
+        principal_id="user-1",
+        environment_id="env-active",
+        expires_at=expires,
+    ))
+    active = store2.get("workspace-active")
+    assert active is not None
+    host2 = SimpleNamespace(
+        workspace_store=store2,
+        task_runtime=SimpleNamespace(
+            inspect=lambda task_id: (
+                SimpleNamespace(lease=object(), status="running")
+                if task_id == "task-active" else None)),
+        environment_pool=SimpleNamespace(),
+    )
+    with pytest.raises(WorkspaceLeaseConflict):
+        asyncio.run(EnvironmentStartMixin._acquire_workspace_lease(
+            host2,
+            active,
+            task_id="task-new",
+            session_id="session-new",
+            principal_id="user-1",
+            environment_lease=env_lease,
+        ))

@@ -390,6 +390,24 @@ class EnvironmentStartMixin:
                 if current_lease_id
                 else WorkspaceLeaseAcquireMode.INITIAL
             )
+            previous_task_id = str(
+                getattr(workspace, "lease_task_id", "") or "")
+            if (
+                mode is WorkspaceLeaseAcquireMode.HANDOFF
+                and previous_task_id
+                and previous_task_id != task_id
+            ):
+                # 上一个本地进程被中断/崩溃后，任务状态已终态且 lease 已释放，
+                # 但 workspace.json 里的 ProjectWorkspace lease 可能残留；
+                # 此时新会话应能强制接管，而不是直接报 Handoff 冲突。
+                old_state = None
+                if callable(inspect):
+                    try:
+                        old_state = inspect(previous_task_id)
+                    except (KeyError, RuntimeError):
+                        old_state = None
+                if old_state is not None and getattr(old_state, "lease", None) is None:
+                    mode = WorkspaceLeaseAcquireMode.FORCE_PREEMPT
             state_lease = getattr(state, "lease", None)
             state_expires_at = float(
                 getattr(state_lease, "expires_at", 0.0) or 0.0
