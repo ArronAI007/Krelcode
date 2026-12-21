@@ -333,6 +333,12 @@ class PromptWriter:
         self._suggestions = tuple(suggestions[:MENU_ROWS])
         self._last = (text, tuple(suggestions), cursor_row, cursor_column)
         self._last_status = self._status
+        if not submitted:
+            # Any fresh render (typing, resume, status refresh) invalidates a
+            # previous submit marker; otherwise finishing later would jump to a
+            # stale ESC[s position and leave the current prompt box on screen.
+            self._submitted = False
+            self._submitted_offset = 0
 
     def submitted(self, *, raw: bool = True) -> None:
         """Keep the submitted input, clear the menu, and return to its end."""
@@ -372,6 +378,8 @@ class PromptWriter:
             self._last = None
             self._last_status = ""
             self._cursor_row = 0
+            self._submitted = False
+            self._submitted_offset = 0
 
     def _hard_clear(self, lines: int = 5) -> None:
         # 终端对 ESC[s/u 支持不一；退出时再向上清固定行数兜底，

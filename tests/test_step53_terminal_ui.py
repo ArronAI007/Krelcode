@@ -82,6 +82,23 @@ def test_prompt_writer_show_hide_submitted():
     assert buf.text.endswith("\r" + p.CURSOR_UP + p.CLEAR_BELOW)
 
 
+def test_prompt_writer_finish_clears_fresh_prompt_after_earlier_submit():
+    buf = Buf()
+    p = PromptWriter(write=buf.write, enabled=True, color=False)
+    p.show(IDLE_PROMPT)
+    p.update(IDLE_PROMPT + "first", [])
+    p.submitted(raw=True)                    # previous turn submitted
+    p.show(RUNNING_PROMPT)
+    p.update(RUNNING_PROMPT + "/exit", [])   # typing a new command
+    p.set_status("status")
+    before_finish = buf.text
+    p.finish()
+    tail = buf.text[len(before_finish):]
+    assert p.RESTORE_CURSOR not in tail      # not the stale saved cursor
+    assert p.CLEAR_BELOW in tail             # visible prompt block removed
+    assert p.CLEAR_LINE in tail
+
+
 def test_prompt_writer_disabled_is_silent():
     buf = Buf()
     p = PromptWriter(write=buf.write, enabled=False)
