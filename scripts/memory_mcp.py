@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -35,6 +36,10 @@ from krelcode.session.memory_candidate_queue import (  # noqa: E402
 from krelcode.session.memory_tool import MemorySearchTool  # noqa: E402
 
 PROTOCOL_VERSION = "2025-06-18"
+MAX_PROPOSAL_CHARS = 1_000
+MAX_PROPOSAL_WHY_CHARS = 600
+PROPOSAL_RATE_LIMIT = 30
+PROPOSAL_RATE_WINDOW_SECONDS = 60.0
 
 
 class MemoryMCPServer:
@@ -44,6 +49,7 @@ class MemoryMCPServer:
         self.store = MemoryStore(self.workspace)
         self.search_tool = MemorySearchTool(self.store)
         self.context = ToolContext(workspace_root=self.workspace)
+        self._proposal_times: list[float] = []
 
     # -- JSON-RPC dispatch -------------------------------------------------
     def handle(self, request: Mapping[str, Any]) -> Optional[dict[str, Any]]:
@@ -145,6 +151,20 @@ class MemoryMCPServer:
         text = str(args.get("text") or "").strip()
         if not text:
             raise ValueError("memory_propose 需要非空 text")
+        why = str(args.get("why") or "").strip()
+        how = str(args.get("how_to_apply") or "").strip()
+        if len(text) > MAX_PROPOSAL_CHARS:
+            raise ValueError(f"text 超过 {MAX_PROPOSAL_CHARS} 字符上限")
+        if len(why) > MAX_PROPOSAL_WHY_CHARS or len(how) > MAX_PROPOSAL_WHY_CHARS:
+            raise ValueError(f"why/how_to_apply 超过 {MAX_PROPOSAL_WHY_CHARS} 字符上限")
+        now = time.time()
+        self._proposal_times = [
+            stamp for stamp in self._proposal_times
+            if now - stamp < PROPOSAL_RATE_WINDOW_SECONDS
+        ]
+        if len(self._proposal_times) >= PROPOSAL_RATE_LIMIT:
+            raise ValueError("memory_propose 频率超过限制，请稍后重试")
+        self._proposal_times.append(now)
         queue = MemoryCandidateQueue(self.workspace)
         draft = MemoryCandidateDraft(
             text=text,
@@ -152,9 +172,14 @@ class MemoryMCPServer:
             confidence=0.6,
             topic=str(args.get("topic") or "general"),
             memory_type=str(args.get("memory_type") or "reference"),
-            why=str(args.get("why") or ""),
-            how_to_apply=str(args.get("how_to_apply") or ""),
-            evidence=(MemoryEvidence(kind="external_mcp"),),
+            why=why,
+            how_to_apply=how,
+            source_event_id="mcp:memory_propose",
+            evidence=(MemoryEvidence(
+                kind="external_mcp",
+                tool_name="memory_propose",
+                excerpt=text[:200],
+            ),),
         )
         candidate, created = queue.merge(draft)
         if candidate is None:

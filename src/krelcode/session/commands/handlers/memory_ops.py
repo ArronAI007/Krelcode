@@ -30,6 +30,7 @@ from ....session.memory_candidate_models import (
     MemoryCandidateTrigger,
 )
 from ....session.memory_candidate_queue import MemoryCandidateQueue
+from ....session.memory_time_utils import parse_memory_timestamp
 from ....session.memory_dream import (
     DreamKind,
     DreamStatus,
@@ -46,6 +47,7 @@ from ....governance.change_pipeline import DefaultAdmissionGate
 from ....governance.control_plane.helpers import governance_for_change
 from ..context import CommandContext
 from ..types import CommandResult
+from .memory_temporal_ops import invalidate_result, search_result
 from .memory_governance_ops import (
     access_result,
     entry_lines as _entry_lines,
@@ -200,6 +202,8 @@ def _parse_add(rest: str) -> tuple[str, MemoryScope, dict[str, str]]:
         "how": "",
         "topic": "",
         "sensitivity": "",
+        "valid_from": "",
+        "valid_to": "",
     }
     index = 0
     while index < len(tokens):
@@ -218,6 +222,8 @@ def _parse_add(rest: str) -> tuple[str, MemoryScope, dict[str, str]]:
             "--how": "how",
             "--topic": "topic",
             "--sensitivity": "sensitivity",
+            "--valid-from": "valid_from",
+            "--valid-to": "valid_to",
         }
         if token in option_aliases and index + 1 < len(tokens):
             options[option_aliases[token]] = tokens[index + 1]
@@ -336,6 +342,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
             f"  topic: {entry.topic or '(entry-specific)'}"
             f" · structured: {str(entry.is_structured).lower()}",
             f"  created: {entry.created_at} · updated: {entry.updated_at}",
+            f"  validity: from={entry.valid_from or '(unset)'}"
+            f" · to={entry.valid_to or '(open)'}",
             f"  tags: {', '.join(entry.tags) or '(none)'}"
             f" · tokens: {estimate_text_tokens(entry.text)}",
             *([f"  Why: {entry.why}"] if entry.why else []),
@@ -366,6 +374,8 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
                 topic=options.get("topic") or "",
                 why=options.get("why") or "",
                 how_to_apply=options.get("how") or "",
+                valid_from=options.get("valid_from") or "",
+                valid_to=options.get("valid_to") or "",
                 metadata=(
                     {"sensitivity": options["sensitivity"]}
                     if options.get("sensitivity") else None
@@ -500,6 +510,9 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         state = "已撤权" if operation == "revoke" else "已恢复"
         return _ok(f"  [memory] {state}: {updated.id}")
 
+    if operation == "invalidate":
+        return await invalidate_result(ctx, store, rest)
+
     if operation in {"remove", "forget"}:
         entry_id = rest.split(maxsplit=1)[0] if rest else ""
         if not entry_id:
@@ -569,29 +582,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         return _ok(f"  [memory] 已{state}: {entry.id}")
 
     if operation == "search":
-        query = rest.strip()
-        if not query:
-            return _ok("  用法: /memory search <关键词> [--scope <scope>]")
-        tokens = _parts(query)
-        scopes = None
-        if "--scope" in tokens:
-            index = tokens.index("--scope")
-            if index + 1 >= len(tokens):
-                return _ok("  用法: /memory search <关键词> [--scope <scope>]")
-            try:
-                scopes = (coerce_memory_scope(tokens[index + 1]),)
-            except ValueError as exc:
-                return _ok(f"  [memory] {exc}")
-            tokens = tokens[:index] + tokens[index + 2:]
-        query = " ".join(tokens).strip()
-        if not query:
-            return _ok("  用法: /memory search <关键词> [--scope <scope>]")
-        entries = store.search(query, limit=10, scopes=scopes)
-        if not entries:
-            return _ok(f"  [memory] 没有匹配: {query}")
-        lines = [f"  [memory search] {len(entries)} 条"]
-        lines.extend(_entry_lines(entries))
-        return _ok(*lines)
+        return await search_result(ctx, store, rest)
 
     if operation == "mode":
         if auto_memory is None:
@@ -786,6 +777,7 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
 
     return _ok(
         "  用法: /memory [list [scope]|scopes|show|trace|access|metrics|add|correct|classify|"
-        "remove|forget|revoke|restore|pin|unpin|search|mode|review|"
+        "remove|forget|revoke|restore|invalidate|pin|unpin|search|mode|review|"
         "migrate|dream]",
-        "  add 支持 --type、--why、--how、--topic、--sensitivity")
+        "  add 支持 --type、--why、--how、--topic、--sensitivity、"
+        "--valid-from、--valid-to；search 支持 --scope、--as-of")

@@ -890,7 +890,8 @@ revalidate_on_search = true
 | `src/krelcode/session/memory_views.py` | `MEMORY.md` 索引与 `topics/*.md` 派生视图 |
 | `src/krelcode/session/memory_context.py` | Evidence 投影、index_view、旧版注入视图 |
 | `src/krelcode/session/memory_migration.py` | 幂等迁移与备份 |
-| `src/krelcode/session/memory_retrieval.py` | 打分模型、可解释 breakdown、本地 BM25/向量/关系适配器 |
+| `src/krelcode/session/memory_retrieval.py` | 打分模型、可解释 breakdown、本地 BM25/哈希嵌入/实体关系适配器、RRF |
+| `src/krelcode/session/memory_time_utils.py` / `memory_temporal.py` | 时序解析、`memory_temporally_active`、`invalidate()` mixin 与 `search_entry_allowed` |
 | `src/krelcode/session/memory_tool.py` | 只读 `memory_search` 工具 |
 | `src/krelcode/session/memory_candidate_*.py` | 候选提取、队列、协调、模型与审核 |
 | `src/krelcode/session/memory_dream.py` | AutoDream 离线治理 |
@@ -906,6 +907,7 @@ revalidate_on_search = true
 | `src/krelcode/core/evidence.py` | Evidence/Instruction 分权与统一 envelope |
 | `src/krelcode/core/context_events.py` | Memory 事件类型 |
 | `src/krelcode/session/stream_json_memory.py` | stream-json 事件映射 |
+| `scripts/memory_mcp.py` | 只读 MCP stdio 桥（index/topics/search + 候选提案） |
 | `src/krelcode/session/commands/handlers/memory_ops.py` | `/memory` 命令处理 |
 | `src/krelcode/bootstrap/composition/foundation.py` / `runtime.py` / `tools.py` | 生产装配（store/适配器/lineage/AutoMemory/Dream/工具注册） |
 | `src/krelcode/agent/context/working_context.py` / `working_context_source.py` | Working Context 存储与动态 runtime ContextLayer |

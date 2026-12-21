@@ -306,10 +306,12 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
              [--type user|feedback|project|reference]
              [--why <原因>] [--how <应用方式>] [--topic <主题>]
              [--sensitivity public|internal|confidential|restricted]
+             [--valid-from <ISO|epoch>] [--valid-to <ISO|epoch>]
+/memory invalidate <id> [--at <ISO|epoch>] [--reason <说明>]
 /memory correct <id> <text> [--why <原因>] [--how <应用方式>] [--reason <说明>]
 /memory classify <id> <public|internal|confidential|restricted>
 /memory add <user|project|session> <text>       # 旧语法仍兼容
-/memory search <query> [--scope <scope>]
+/memory search <query> [--scope <scope>] [--as-of <ISO|epoch>]
 /memory pin <id>
 /memory unpin <id>
 /memory forget <id>
@@ -356,7 +358,12 @@ Markdown 视图完成刷新为止。撤权、删除和隔离使用同一指标�
 报告可通过 `MemoryABComparisonReport.write(path)` 原子生成 JSON。评测不能只报告
 Memory 命中数量或“记住了更多内容”，必须以任务成功和污染/成本变化作为结论依据。
 
-`add` 默认写入 `project`、语义类型 `reference`。ID 可填写完整值或唯一后缀；`show`、`pin`、`unpin`、
+`add` 默认写入 `project`、语义类型 `reference`，可用 `--valid-from/--valid-to` 声明事实有效期；
+`/memory invalidate <id>` 关闭有效期（保留 revision 与审计，不物理删除）。`/memory search --as-of`
+与只读工具 `memory_search(as_of=...)` 支持按历史时点召回，默认只返回当前有效事实。
+`/memory add` 与 Auto Memory 候选写入前都会沿用 `MemoryAccessGrant`、脱敏和审核规则；
+Memory 检索的 RRF/实体链接/本地哈希嵌入与 `scripts/memory_mcp.py` 只读 MCP 桥见
+`docs/memory-architecture.md`。ID 可填写完整值或唯一后缀；`show`、`pin`、`unpin`、
 `forget` 和 `remove` 都支持唯一后缀。`search` 只检索已审核的 MemoryEntry，不搜索待审核
 候选。
 

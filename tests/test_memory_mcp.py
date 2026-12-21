@@ -112,3 +112,56 @@ def test_mcp_read_only_rejects_proposals(tmp_path: Path) -> None:
     by_id = {item["id"]: item for item in responses if "id" in item}
     assert {tool["name"] for tool in by_id[2]["result"]["tools"]} == {"memory_search"}
     assert "error" in by_id[3]
+
+
+def test_repo_mcp_client_can_use_memory_server(tmp_path: Path) -> None:
+    import asyncio
+
+    from krelcode.mcp.client import MCPClient
+    from krelcode.mcp.server_config import MCPServerConfig
+    from krelcode.session.memory import MemoryStore
+
+    store = MemoryStore(tmp_path, user_path=tmp_path / "user-memory.jsonl")
+    store.add(
+        "project release verification uses pytest -q",
+        topic="tests", memory_type="project",
+        why="release gate", how_to_apply="run before release",
+    )
+
+    async def scenario() -> None:
+        config = MCPServerConfig(
+            name="krelcode-memory",
+            command=sys.executable,
+            args=[str(SCRIPT), "--workspace", str(tmp_path)],
+            env={"HOME": str(tmp_path)},
+            timeout=20.0,
+        )
+        client = MCPClient(config)
+        await client.start()
+        try:
+            assert client.server_info.get("name") == "krelcode-memory"
+            tools = await client.list_tools()
+            assert {str(tool.get("name")) for tool in tools} >= {
+                "memory_search", "memory_propose"}
+            resources = await client.list_resources()
+            assert {str(item.get("uri")) for item in resources} >= {
+                "memory://index", "memory://topics"}
+            index = await client.read_resource("memory://index")
+            contents = index.get("contents")
+            assert isinstance(contents, list) and contents
+            assert "MEMORY.md" in str(contents[0].get("text"))
+            result = await client.call_tool(
+                "memory_search", {"query": "pytest release", "limit": 5})
+            assert not result.get("isError")
+            assert "requires_validation: true" in str(result)
+            proposed = await client.call_tool(
+                "memory_propose",
+                {"text": "project uses pytest -q for release checks",
+                 "why": "stable gate", "how_to_apply": "run before release"},
+            )
+            assert not proposed.get("isError")
+            assert (tmp_path / ".krelcode" / "memory" / "candidates.jsonl").is_file()
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())
