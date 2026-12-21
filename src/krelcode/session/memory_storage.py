@@ -25,9 +25,7 @@ from .memory_retrieval import (
     MemoryRetrievalAdapters,
     MemoryScoreBreakdown,
     MemorySearchHit,
-    adapter_scores,
-    reciprocal_rank_fusion,
-    score_memory_entry,
+    rank_memory_entries,
 )
 from .memory_time_utils import parse_memory_timestamp
 from .memory_temporal import search_entry_allowed
@@ -1055,41 +1053,12 @@ class MemoryStoreStorageMixin(MemoryStoreRecordMixin):
                 entry for entry in entries if entry.id in allowed)
         if self.revalidate_on_search:
             entries = self._revalidate_search_entries(entries)
-        adapters = self.retrieval_adapters
-        bm25_scores = adapter_scores(adapters.bm25, query, entries)
-        vector_scores = adapter_scores(adapters.vector, query, entries)
-        relation_scores = adapter_scores(
-            adapters.relation, query, entries)
-        rrf_scores = reciprocal_rank_fusion(
-            (bm25_scores, vector_scores, relation_scores))
-        ranked: list[MemorySearchHit] = []
-        for entry in entries:
-            score = score_memory_entry(
-                entry,
-                query=query,
-                bm25_score=bm25_scores.get(entry.id, 0.0),
-                vector_score=vector_scores.get(entry.id, 0.0),
-                relation_score=relation_scores.get(entry.id, 0.0),
-                rrf_score=rrf_scores.get(entry.id, 0.0),
-                now=now,
-            )
-            if query:
-                relevance = (
-                    score.lexical_score
-                    + score.bm25_score
-                    + score.vector_score
-                    + score.relation_score
-                )
-                if relevance <= 0:
-                    continue
-            ranked.append(MemorySearchHit(entry=entry, score=score))
-        ranked.sort(
-            key=lambda hit: (
-                hit.score.final_score,
-                hit.entry.updated_at,
-            ),
-            reverse=True,
-        )
+        ranked = list(rank_memory_entries(
+            entries,
+            query=query,
+            adapters=self.retrieval_adapters,
+            now=now,
+        ))
         limited = ranked
         if limit > 0:
             limited = limited[:limit]

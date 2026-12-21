@@ -51,23 +51,6 @@ __all__ = [
 # coercion helpers
 # ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ---------------------------------------------------------------------------
 # sections
 # ---------------------------------------------------------------------------
@@ -161,6 +144,10 @@ class MemorySettings:
     bm25_enabled: bool = True
     vector_enabled: bool = False
     relation_enabled: bool = False
+    embedding_model: str = ""
+    embedding_base_url: str = ""
+    embedding_api_key_env: str = ""
+    embedding_dimensions: int = 0
     auto_threshold: int = 0
     suggest_threshold: int = 0
     dream_mode: str = "off"
@@ -177,6 +164,10 @@ class MemorySettings:
             bm25_enabled=r.flag("bm25_enabled", True),
             vector_enabled=r.flag("vector_enabled", False),
             relation_enabled=r.flag("relation_enabled", False),
+            embedding_model=r.text("embedding_model"),
+            embedding_base_url=r.text("embedding_base_url"),
+            embedding_api_key_env=r.text("embedding_api_key_env"),
+            embedding_dimensions=r.number("embedding_dimensions", 0),
             auto_threshold=r.number("auto_threshold", 0),
             suggest_threshold=r.number("suggest_threshold", 0),
             dream_mode=r.text("dream_mode", "off"),

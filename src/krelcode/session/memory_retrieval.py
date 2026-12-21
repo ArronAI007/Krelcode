@@ -187,6 +187,88 @@ class LocalHashingEmbeddingMemoryAdapter:
         return vector
 
 
+class MemoryEmbeddingPort(Protocol):
+    @property
+    def model_version(self) -> str: ...
+
+    def embed_texts(
+        self,
+        texts: Sequence[str],
+    ) -> tuple[tuple[float, ...], ...]: ...
+
+
+class RemoteEmbeddingMemoryAdapter:
+    """Optional remote embedding adapter with bounded cache and fallback."""
+
+    def __init__(
+        self,
+        embedder: MemoryEmbeddingPort,
+        *,
+        max_cache_entries: int = 512,
+    ) -> None:
+        self.embedder = embedder
+        self.max_cache_entries = max(32, int(max_cache_entries))
+        self._cache: dict[str, tuple[float, ...]] = {}
+
+    def score(
+        self,
+        query: str,
+        entries: Sequence[MemoryEntry],
+    ) -> Mapping[str, float]:
+        normalized_query = str(query or "").strip()
+        if not normalized_query or not entries:
+            return {}
+        keys: list[str] = []
+        missing_texts: list[str] = []
+        missing_keys: list[str] = []
+        for entry in entries:
+            text = _entry_search_text(entry)
+            key = f"{entry.id}:{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}"
+            keys.append(key)
+            if key not in self._cache:
+                missing_keys.append(key)
+                missing_texts.append(text)
+        try:
+            if missing_keys:
+                vectors = self.embedder.embed_texts(missing_texts)
+                if len(vectors) != len(missing_keys):
+                    return {}
+                for key, vector in zip(missing_keys, vectors):
+                    if not vector:
+                        return {}
+                    self._cache[key] = tuple(float(value) for value in vector)
+                self._trim_cache()
+            query_vectors = self.embedder.embed_texts([normalized_query])
+        except Exception:
+            return {}
+        if not query_vectors or not query_vectors[0]:
+            return {}
+        query_vector = query_vectors[0]
+        output: dict[str, float] = {}
+        for entry, key in zip(entries, keys):
+            document = self._cache.get(key)
+            if document is None or len(document) != len(query_vector):
+                continue
+            similarity = _cosine_similarity(query_vector, document)
+            if similarity > 0:
+                output[entry.id] = min(1.0, similarity)
+        return output
+
+    def _trim_cache(self) -> None:
+        while len(self._cache) > self.max_cache_entries:
+            self._cache.pop(next(iter(self._cache)))
+
+
+def _cosine_similarity(
+    left: Sequence[float],
+    right: Sequence[float],
+) -> float:
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = math.sqrt(sum(a * a for a in left)) or 1.0
+    right_norm = math.sqrt(sum(b * b for b in right)) or 1.0
+    return dot / (left_norm * right_norm)
+
+
 def reciprocal_rank_fusion(
     rankings: Sequence[Mapping[str, float]],
     *,
@@ -273,6 +355,7 @@ class MemoryScoreBreakdown:
     lifecycle_score: float = 0.0
     review_penalty: float = 0.0
     rrf_score: float = 0.0
+    rerank_score: float = 0.0
     final_score: float = 0.0
     reasons: tuple[str, ...] = ()
 
@@ -287,6 +370,7 @@ class MemoryScoreBreakdown:
             "lifecycle_score": self.lifecycle_score,
             "review_penalty": self.review_penalty,
             "rrf_score": self.rrf_score,
+            "rerank_score": self.rerank_score,
             "final_score": self.final_score,
             "reasons": list(self.reasons),
         }
@@ -298,6 +382,69 @@ class MemorySearchHit:
     score: MemoryScoreBreakdown
 
 
+class MemoryRerankerPort(Protocol):
+    def rerank(
+        self,
+        query: str,
+        entries: Sequence[MemoryEntry],
+        scores: Mapping[str, "MemoryScoreBreakdown"],
+        *,
+        now: float | None = None,
+    ) -> Mapping[str, float]: ...
+
+
+@dataclass(frozen=True)
+class DeterministicMemoryReranker:
+    """Explainable deterministic reranker over attention/freshness/authority."""
+
+    def rerank(
+        self,
+        query: str,
+        entries: Sequence[MemoryEntry],
+        scores: Mapping[str, "MemoryScoreBreakdown"],
+        *,
+        now: float | None = None,
+    ) -> Mapping[str, float]:
+        if not query.strip():
+            return {}
+        output: dict[str, float] = {}
+        for entry in entries:
+            score = scores.get(entry.id)
+            if score is None:
+                continue
+            relevance = min(1.0, max(0.0, (
+                score.lexical_score * 0.35
+                + score.bm25_score * 0.20
+                + score.vector_score * 0.15
+                + score.relation_score * 0.10
+                + score.rrf_score * 0.10
+            ) / 0.90))
+            confidence = max(0.0, min(1.0, float(entry.confidence)))
+            freshness = max(0.0, min(1.0, float(score.decay_score)))
+            lifecycle = max(0.0, min(1.0, float(score.lifecycle_score) / 3.0))
+            origin = {
+                MemoryOrigin.USER_EXPLICIT: 1.0,
+                MemoryOrigin.BUSINESS_FACT: 0.8,
+                MemoryOrigin.AGENT_INFERRED: 0.6,
+            }.get(MemoryOrigin(entry.origin), 0.5)
+            verification = 1.0 if entry.last_verified_at else 0.0
+            penalty = (
+                0.15 if MemoryReviewState(entry.review_state)
+                is MemoryReviewState.NEEDS_REVIEW else 0.0
+            )
+            value = (
+                relevance * 0.45
+                + confidence * 0.15
+                + freshness * 0.15
+                + lifecycle * 0.10
+                + origin * 0.08
+                + verification * 0.07
+                - penalty
+            )
+            output[entry.id] = round(max(0.0, min(1.0, value)), 6)
+        return output
+
+
 @dataclass(frozen=True)
 class MemoryRetrievalAdapters:
     bm25: MemoryBm25Port | None = field(
@@ -305,6 +452,8 @@ class MemoryRetrievalAdapters:
     vector: MemoryVectorPort | None = None
     relation: MemoryRelationPort | None = field(
         default_factory=LocalEntityRelationMemoryAdapter)
+    reranker: MemoryRerankerPort | None = field(
+        default_factory=DeterministicMemoryReranker)
 
 
 def score_memory_entry(
@@ -315,6 +464,7 @@ def score_memory_entry(
     vector_score: float = 0.0,
     relation_score: float = 0.0,
     rrf_score: float = 0.0,
+    rerank_score: float = 0.0,
     now: float | None = None,
 ) -> MemoryScoreBreakdown:
     normalized_query = normalize_memory_text(query)
@@ -369,6 +519,7 @@ def score_memory_entry(
         + decay * 0.1
         + (lifecycle / 5.0) * 0.1
         + float(rrf_score) * 0.1
+        + float(rerank_score) * 0.05
         + origin_bonus
         - review_penalty
     )
@@ -383,6 +534,8 @@ def score_memory_entry(
         reasons.append("relation")
     if rrf_score:
         reasons.append("rrf")
+    if rerank_score:
+        reasons.append("rerank")
     return MemoryScoreBreakdown(
         lexical_score=round(lexical, 6),
         bm25_score=round(float(bm25_score), 6),
@@ -393,9 +546,73 @@ def score_memory_entry(
         lifecycle_score=round(lifecycle, 6),
         review_penalty=round(review_penalty, 6),
         rrf_score=round(float(rrf_score), 6),
+        rerank_score=round(float(rerank_score), 6),
         final_score=round(final, 6),
         reasons=tuple(reasons),
     )
+
+
+def rank_memory_entries(
+    entries: Sequence[MemoryEntry],
+    *,
+    query: str,
+    adapters: MemoryRetrievalAdapters,
+    now: float | None = None,
+) -> tuple[MemorySearchHit, ...]:
+    bm25_scores = adapter_scores(adapters.bm25, query, entries)
+    vector_scores = adapter_scores(adapters.vector, query, entries)
+    relation_scores = adapter_scores(adapters.relation, query, entries)
+    rrf_scores = reciprocal_rank_fusion(
+        (bm25_scores, vector_scores, relation_scores))
+    preliminary: list[tuple[MemoryEntry, MemoryScoreBreakdown]] = []
+    for entry in entries:
+        score = score_memory_entry(
+            entry,
+            query=query,
+            bm25_score=bm25_scores.get(entry.id, 0.0),
+            vector_score=vector_scores.get(entry.id, 0.0),
+            relation_score=relation_scores.get(entry.id, 0.0),
+            rrf_score=rrf_scores.get(entry.id, 0.0),
+            now=now,
+        )
+        if query:
+            relevance = (
+                score.lexical_score + score.bm25_score
+                + score.vector_score + score.relation_score
+            )
+            if relevance <= 0:
+                continue
+        preliminary.append((entry, score))
+    rerank_scores: Mapping[str, float] = {}
+    rerank = getattr(adapters.reranker, "rerank", None)
+    if callable(rerank) and preliminary and query:
+        try:
+            rerank_scores = rerank(
+                query,
+                [entry for entry, _score in preliminary],
+                {entry.id: score for entry, score in preliminary},
+                now=now,
+            )
+        except Exception:
+            rerank_scores = {}
+    ranked: list[MemorySearchHit] = []
+    for entry, _preliminary in preliminary:
+        score = score_memory_entry(
+            entry,
+            query=query,
+            bm25_score=bm25_scores.get(entry.id, 0.0),
+            vector_score=vector_scores.get(entry.id, 0.0),
+            relation_score=relation_scores.get(entry.id, 0.0),
+            rrf_score=rrf_scores.get(entry.id, 0.0),
+            rerank_score=float(rerank_scores.get(entry.id, 0.0)),
+            now=now,
+        )
+        ranked.append(MemorySearchHit(entry=entry, score=score))
+    ranked.sort(
+        key=lambda hit: (hit.score.final_score, hit.entry.updated_at),
+        reverse=True,
+    )
+    return tuple(ranked)
 
 
 def _entry_search_text(entry: MemoryEntry) -> str:
@@ -473,7 +690,7 @@ def _entry_entity_tokens(entry: MemoryEntry) -> set[str]:
 def adapter_scores(
     adapter: object | None,
     query: str,
-    entries: tuple[MemoryEntry, ...],
+    entries: Sequence[MemoryEntry],
 ) -> Mapping[str, float]:
     score = getattr(adapter, "score", None)
     if not callable(score):
@@ -495,6 +712,10 @@ __all__ = [
     "LocalEntityRelationMemoryAdapter",
     "LocalHashingEmbeddingMemoryAdapter",
     "LocalTokenVectorMemoryAdapter",
+    "DeterministicMemoryReranker",
+    "MemoryEmbeddingPort",
+    "MemoryRerankerPort",
+    "RemoteEmbeddingMemoryAdapter",
     "adapter_scores",
     "reciprocal_rank_fusion",
     "ProjectSemanticGraphMemoryAdapter",
@@ -504,5 +725,6 @@ __all__ = [
     "MemoryScoreBreakdown",
     "MemorySearchHit",
     "MemoryVectorPort",
+    "rank_memory_entries",
     "score_memory_entry",
 ]

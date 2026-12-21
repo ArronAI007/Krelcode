@@ -45,10 +45,13 @@ from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.session.commands.custom import CustomCommandManager
 from krelcode.session.memory import MemoryStore
 from krelcode.session.memory_lineage import MemoryLineageRecorder
+from krelcode.knowledge.embeddings import openai_embedding_from_config
 from krelcode.session.memory_retrieval import (
     LocalBm25MemoryAdapter,
     LocalEntityRelationMemoryAdapter,
     LocalHashingEmbeddingMemoryAdapter,
+    MemoryVectorPort,
+    RemoteEmbeddingMemoryAdapter,
     MemoryRetrievalAdapters,
 )
 from krelcode.skills import build_skill_runtime_tools, build_skill_tools
@@ -179,6 +182,19 @@ async def build_runtime_foundation(
     for issue in settings.issue_texts():
         log(f"[config] {issue}")
     memory_settings = settings.memory
+    memory_vector_adapter: MemoryVectorPort | None = None
+    if memory_settings.vector_enabled:
+        remote_model = openai_embedding_from_config({
+            "embedding_model": memory_settings.embedding_model,
+            "embedding_base_url": memory_settings.embedding_base_url,
+            "embedding_api_key_env": memory_settings.embedding_api_key_env,
+            "embedding_dimensions": memory_settings.embedding_dimensions,
+        }) if memory_settings.embedding_model else None
+        memory_vector_adapter = (
+            RemoteEmbeddingMemoryAdapter(remote_model)
+            if remote_model is not None
+            else LocalHashingEmbeddingMemoryAdapter()
+        )
     memory_store = MemoryStore(
         workspace_root,
         redactor=redactor,
@@ -187,10 +203,7 @@ async def build_runtime_foundation(
                 LocalBm25MemoryAdapter()
                 if memory_settings.bm25_enabled else None
             ),
-            vector=(
-                LocalHashingEmbeddingMemoryAdapter()
-                if memory_settings.vector_enabled else None
-            ),
+            vector=memory_vector_adapter,
             relation=(
                 LocalEntityRelationMemoryAdapter()
                 if memory_settings.relation_enabled else None
