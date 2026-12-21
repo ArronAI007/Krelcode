@@ -753,6 +753,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 
 ## 文档
 
+- [项目介绍（原理、用法与架构，万字长文）](docs/introduction.md)
 - [完整配置参考](CONFIG.md)
 - [架构总览](ARCHITECTURE.md)
 - [设计说明](DESIGN.md)
