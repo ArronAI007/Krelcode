@@ -106,7 +106,10 @@ def test_separatorless_search_snippets_render_as_tables(monkeypatch) -> None:
     assert raw == lines
 
     _width(monkeypatch, 140)
-    content = "\n".join(lines)
+    content = "\n".join(lines + [
+        "## Research Highlights",
+        "- 92.5 on LoCoMo -- +21 points",
+    ])
     record = ToolOutputRecord(
         index=1,
         tool_call=ToolCall("c1", "web_search", {"query": "mem0"}),
@@ -117,6 +120,8 @@ def test_separatorless_search_snippets_render_as_tables(monkeypatch) -> None:
         limit_lines=120, limit_chars=12_000,
     ))
     assert "┌" in expanded and "LoCoMo" in expanded
+    assert "▌ Research Highlights" in expanded
+    assert "• 92.5 on LoCoMo" in expanded
 
     other = ToolOutputRecord(
         index=2,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable, Sequence
 
 from .stream_format import ToolOutputRecord
-from .terminal_markdown import render_inline
+from .terminal_markdown import render_inline, render_markdown
 from .tool_format import (
     TOOL_ARGUMENT_PREVIEW_CHARS,
     TOOL_ARGUMENT_PREVIEW_LINES,
@@ -24,20 +24,25 @@ def _is_web_tool(tool_name: str) -> bool:
     return any(part in lowered for part in ("search", "fetch", "browser"))
 
 
-def _render_tables(
+def _render_content(
     lines: list[str],
     *,
     width: int,
     enabled: bool,
     allow_separatorless: bool = False,
+    markdown: bool = False,
 ) -> list[str]:
-    return render_text_tables(
+    rendered = render_text_tables(
         lines,
         inline=lambda cell: render_inline(cell, enabled),
         enabled=enabled,
         max_width=max(20, width - 4),
         allow_separatorless=allow_separatorless,
     )
+    if markdown:
+        rendered = render_markdown(
+            "\n".join(rendered), enabled=enabled).splitlines()
+    return rendered
 
 
 def _table_cut(lines: list[str]) -> bool:
@@ -58,9 +63,10 @@ def preview_lines(
     if not content.strip():
         return [], 0, 0
     limit = max(20, width - 4)
-    rendered = _render_tables(
+    web_tool = _is_web_tool(tool_name)
+    rendered = _render_content(
         content.splitlines(), width=width, enabled=enabled,
-        allow_separatorless=_is_web_tool(tool_name))
+        allow_separatorless=web_tool, markdown=web_tool)
     lines = wrap_tool_content("\n".join(rendered), limit)
     shown = lines[:max_lines]
     if _table_cut(shown):
@@ -103,9 +109,10 @@ def expanded_panel_lines(
             record.content, limit_lines, limit_chars, "工具输出")
     if not record.is_error and record.tool_call.name == "edit_file":
         content = colorize_diff(content, color)
-    rendered = _render_tables(
+    web_tool = _is_web_tool(record.tool_call.name)
+    rendered = _render_content(
         content.splitlines(), width=width, enabled=color,
-        allow_separatorless=_is_web_tool(record.tool_call.name))
+        allow_separatorless=web_tool, markdown=web_tool)
     for line in wrap_tool_content(
         "\n".join(rendered), max(1, width - 4)
     ):
