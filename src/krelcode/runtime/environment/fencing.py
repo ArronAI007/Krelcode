@@ -9,6 +9,7 @@ from ...contracts.workspace_control import (
     WorkspaceFencingEventType,
 )
 from krelcode.contracts.workspace_ports import ProjectWorkspaceStorePort
+from krelcode.contracts.runtime_ports import ExecutionFenceValidatorPort
 
 
 class LocalWorkspaceFenceValidator:
@@ -16,8 +17,7 @@ class LocalWorkspaceFenceValidator:
         self,
         workspace_store: ProjectWorkspaceStorePort,
         *,
-        execution_fence_validator: Callable[
-            [str, int, str, str], bool] | None = None,
+        execution_fence_validator: ExecutionFenceValidatorPort | None = None,
         task_state_lookup: Callable[[str], object] | None = None,
         metrics_store: object | None = None,
     ) -> None:
@@ -59,9 +59,9 @@ class LocalWorkspaceFenceValidator:
         try:
             allowed = bool(validator(
                 task_id,
-                execution_epoch,
-                fence_token,
-                workspace_id,
+                execution_epoch=execution_epoch,
+                fence_token=fence_token,
+                workspace_id=workspace_id,
             ))
         except Exception:
             allowed = False

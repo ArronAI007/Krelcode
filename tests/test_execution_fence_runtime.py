@@ -183,20 +183,25 @@ def test_mutating_action_requires_a_live_execution_fence() -> None:
         side_effect=SideEffectKind.FILE_MUTATION,
         reversibility=ActionReversibility.COMPENSABLE,
     )
+    def fence(valid: bool):
+        def validate(task_id, *, execution_epoch, fence_token, workspace_id=""):
+            return valid
+        return validate
+
     stale = ToolContext(
         workspace_root=Path("."),
         runtime=RuntimeSnapshot(
             workspace_id="workspace-1",
             execution_epoch=2,
             fence_token="fence-old",
-            execution_fence_validator=lambda *_args: False,
+            execution_fence_validator=fence(False),
         ),
     )
     live = replace(
         stale,
         runtime=replace(
             stale.runtime,
-            execution_fence_validator=lambda *_args: True,
+            execution_fence_validator=fence(True),
         ),
     )
 

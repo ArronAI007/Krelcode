@@ -171,9 +171,9 @@ def execution_fence_violation(
     try:
         allowed = validator(
             action.task_id,
-            int(snapshot.execution_epoch),
-            fence_token,
-            str(snapshot.workspace_id or ""),
+            execution_epoch=int(snapshot.execution_epoch),
+            fence_token=fence_token,
+            workspace_id=str(snapshot.workspace_id or ""),
         )
     except Exception as exc:
         return f"execution fence validation failed: {type(exc).__name__}: {exc}"

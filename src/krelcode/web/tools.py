@@ -108,7 +108,9 @@ class BraveSearchBackend:
         key = str(self.environ.get(self.api_key_env, "") or "").strip()
         if not key:
             raise WebResponseError(
-                f"WebSearch 未配置 {self.api_key_env}")
+                f"WebSearch 未配置 {self.api_key_env}（请设置该环境变量，"
+                "或在 [web_search] 配置 provider / api_key_env；"
+                "不需要搜索可设 [web] enabled=false 或 [web_search] enabled=false）")
         params = urlencode({"q": query, "count": max(1, min(max_results, 10))})
         url = self.endpoint + ("&" if "?" in self.endpoint else "?") + params
         response = await self.http.fetch(

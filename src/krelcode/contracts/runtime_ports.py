@@ -442,6 +442,19 @@ class HarnessTurnControlPort(Protocol):
     async def close_runtime_resources(self) -> None: ...
 
 
+class ExecutionFenceValidatorPort(Protocol):
+    """Host contract for validating a live execution fence before side effects."""
+
+    def __call__(
+        self,
+        task_id: str,
+        *,
+        execution_epoch: int,
+        fence_token: str,
+        workspace_id: str = "",
+    ) -> bool: ...
+
+
 @dataclass(frozen=True)
 class RuntimeSnapshot:
     """一轮查询的不可变运行时快照（AppState 的窄化替代）。"""
@@ -472,7 +485,7 @@ class RuntimeSnapshot:
     reset_generation: int = 0
     capability_grant: Optional[TaskCapabilityGrant] = None
     execution_fence_validator: Optional[
-        Callable[[str, int, str, str], bool]
+        ExecutionFenceValidatorPort
     ] = dataclass_field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

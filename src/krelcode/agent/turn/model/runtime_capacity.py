@@ -7,7 +7,10 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Callable, Mapping, cast
 from krelcode.contracts.capacity import CapacityResourceSnapshot, CapacitySnapshot
-from krelcode.contracts.runtime_ports import RuntimeSnapshot
+from krelcode.contracts.runtime_ports import (
+    ExecutionFenceValidatorPort,
+    RuntimeSnapshot,
+)
 from krelcode.contracts.task_phase import TaskPhaseDescriptor, TaskPhaseStatus
 from krelcode.contracts.tool_invocation import ModelToolDispatch, ToolInvocationStatus
 from krelcode.contracts.side_effects import SideEffectStatus, SideEffectSubmissionCertainty
@@ -435,7 +438,7 @@ class RuntimeCapacityAndMetricsMixin:
                 fence_token=state.fence_token,
                 capability_grant=state.capability_grant,
                 execution_fence_validator=(
-                    cast(Callable[[str, int, str, str], bool], validator)
+                    cast(ExecutionFenceValidatorPort, validator)
                     if callable(validator) else None
                 ),
             )
