@@ -24,5 +24,6 @@
 | `capture_tui.py` | 用真实 pty 抓取 TUI 渲染帧，支持前后 diff（见 docs/architecture-maintenance.md §9.4） | 无（POSIX pty） |
 | `real_acceptance.py` | 真模型端到端验收，7 个阶段各自 PASS/FAIL（见 BUILD.md §5） | 需要 Provider API key |
 | `check_frontends.sh` | 可选门禁：TypeScript SDK 与 editors（VS Code/shared）的 npm ci + test + typecheck + build（见 BUILD.md §6） | Node >= 22.6 / npm / 安装依赖网络 |
+| `memory_mcp.py` | 只读 MCP stdio server：暴露 MEMORY.md 索引/主题/`memory_search` 资源与工具；`memory_propose` 仅写候选队列（`--read-only` 禁用） | 无 |
 
 `_bootstrap.py` 不是入口脚本，仅提供共享的 `ensure_repo_paths()`。

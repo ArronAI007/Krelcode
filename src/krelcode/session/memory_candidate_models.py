@@ -76,6 +76,7 @@ class MemoryCandidateTrigger(str, Enum):
     SUCCESSFUL_TEST_REUSE = "successful_test_reuse"
     ARCHITECTURE_PATTERN = "architecture_pattern"
     TASK_COMPLETION = "task_completion"
+    EXTERNAL_PROPOSAL = "external_proposal"
 
 
 TRIGGER_LABELS = {
@@ -84,6 +85,7 @@ TRIGGER_LABELS = {
     MemoryCandidateTrigger.SUCCESSFUL_TEST_REUSE: "成功测试命令复用",
     MemoryCandidateTrigger.ARCHITECTURE_PATTERN: "架构模式重复确认",
     MemoryCandidateTrigger.TASK_COMPLETION: "任务完成后的高价值事实",
+    MemoryCandidateTrigger.EXTERNAL_PROPOSAL: "外部工具提交的待审核提案",
 }
 
 
