@@ -31,6 +31,7 @@ from ....core.events import ActionStateChanged, ArtifactLifecycleChanged
 from krelcode.core.events import AgentEvent
 from ....contracts.approvals import arguments_digest as approval_arguments_digest
 from ....safety.approval_context import action_id_for, verify_action_effect
+from ....safety.commands import RISK_ALLOW, classify_command
 from ....safety.security_flow import build_security_provenance, sinks_for_tool
 
 
@@ -86,7 +87,7 @@ def build_action_request(
     context: ToolContext,
 ) -> ActionRequest:
     side_effect = SideEffectKind(descriptor.side_effect.kind)
-    risk = _risk_for_side_effect(side_effect, descriptor.read_only)
+    risk = _action_risk(tool_call, descriptor, context, side_effect)
     reversibility = _reversibility(descriptor)
     goal = str(getattr(host.application_request, "goal", "") or "")
     actor = (
@@ -130,6 +131,7 @@ def build_action_request(
         timeout_seconds=descriptor.timeout_seconds,
         requires_approval=(
             side_effect is not SideEffectKind.NONE
+            and risk is not RiskLevel.LOW
             and not descriptor.side_effect.idempotent
         ),
         audit_required=True,
@@ -392,6 +394,29 @@ def _idempotency_key(tool_call: ToolCall) -> str:
         "name": tool_call.name,
         "arguments": tool_call.arguments,
     })[:16]
+
+
+def _action_risk(
+    tool_call: ToolCall,
+    descriptor: ToolDescriptor,
+    context: ToolContext,
+    side_effect: SideEffectKind,
+) -> RiskLevel:
+    risk = _risk_for_side_effect(side_effect, descriptor.read_only)
+    if risk is not RiskLevel.HIGH:
+        return risk
+    if tool_call.name in {"run_command", "bash", "shell", "exec"}:
+        command = str(tool_call.arguments.get("command") or "")
+        if command.strip():
+            dialect = getattr(
+                getattr(context.sandbox, "process_platform", None),
+                "shell_dialect", "posix",
+            )
+            command_risk, _ = classify_command(
+                command, shell_dialect=str(dialect or "posix"))
+            if command_risk == RISK_ALLOW:
+                return RiskLevel.LOW
+    return risk
 
 
 def _risk_for_side_effect(

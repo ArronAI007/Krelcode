@@ -454,3 +454,35 @@ def test_security_decision_passes_through_real_trace_id() -> None:
     )
 
     assert decision.trace_id == trace_id
+
+
+def test_readonly_shell_command_action_risk_is_low(tmp_path: Path) -> None:
+    descriptor = ToolDescriptor(
+        source=ToolSource.BUILTIN,
+        side_effect=ToolSideEffectContract(kind=SideEffectKind.PROCESS),
+    )
+    host = SimpleNamespace(
+        current_task_id="task-1",
+        current_call_id="call-1",
+        _current_turn_id="turn-1",
+        application_request=SimpleNamespace(goal="list files"),
+        agent_contract=None,
+        last_context_manifest=None,
+    )
+    context = ToolContext(workspace_root=tmp_path, sandbox_enabled=False)
+    action = build_action_request(
+        host,
+        ToolCall("tool-1", "run_command", {"command": "ls -la"}),
+        descriptor,
+        context,
+    )
+    assert action.risk.value == "low"
+    assert action.requires_approval is False
+
+    risky = build_action_request(
+        host,
+        ToolCall("tool-2", "run_command", {"command": "rm -rf build"}),
+        descriptor,
+        context,
+    )
+    assert risky.risk.value == "high"

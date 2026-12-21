@@ -88,8 +88,10 @@ PROMPT_BASE_SECTIONS: Tuple[PromptSection, ...] = (
             "referenced content verbatim; do not read, edit, overwrite, or append to "
             "existing unrelated files (even if their names look similar), and choose a "
             "new filename if a candidate already exists. Only use a subdirectory when "
-            "the user names it or clearly targets that project. Use the fewest tool calls "
-            "needed and keep confirmations brief."
+            "the user names it or clearly targets that project. Do not call "
+            "glob/read_file/ls to inspect existing files for a simple save request; "
+            "create the new file directly. Use the fewest tool calls needed and keep "
+            "confirmations brief."
         ),
     ),
     PromptSection(
@@ -297,7 +299,7 @@ PROMPT_PROFILE_BY_NAME = {
     profile.name: profile for profile in PROMPT_PROFILES
 }
 
-CURRENT_PROMPT_RELEASE_ID = "2026.12.22.2"
+CURRENT_PROMPT_RELEASE_ID = "2026.12.22.3"
 CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
     CURRENT_PROMPT_RELEASE_ID,
     PROMPT_BASE_SECTIONS,
@@ -308,7 +310,7 @@ CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
 # in the same review. Runtime can still operate while uncalibrated, but release
 # gates reject missing or stale identity.
 FROZEN_PROMPT_RELEASE_HASH = (
-    "076382b2f399f1d07c7a86d6ed9854fd14efc564890f1fa9f0ced53e607e62cd"
+    "66fe420d691792d42e0e9d7750070b15a46f05dc574280fc2fdfc93ea8ab17f0"
 )
 if CURRENT_PROMPT_RELEASE.release_hash != FROZEN_PROMPT_RELEASE_HASH:
     raise RuntimeError(
