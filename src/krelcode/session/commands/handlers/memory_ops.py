@@ -360,7 +360,10 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
         return access_result(ctx)
 
     if operation == "metrics":
-        return metrics_result(store)
+        return metrics_result(
+            store,
+            dream=cast(Optional[MemoryDreamCoordinator], ctx.loop.memory_dream),
+        )
 
     if operation == "add":
         try:

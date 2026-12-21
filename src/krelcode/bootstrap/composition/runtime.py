@@ -602,6 +602,7 @@ async def build_loop(
             idle_seconds=dream_idle_seconds,
         )
         loop.memory_dream_scheduler = dream_scheduler
+        dream_scheduler.start_startup_drain()
 
     extension_registry = ExtensionRegistry()
     loop.extension_registry = extension_registry

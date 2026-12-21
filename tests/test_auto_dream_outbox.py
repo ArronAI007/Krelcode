@@ -98,3 +98,90 @@ def test_auto_dream_scheduler_enqueues_and_processes_outbox_job(
             await scheduler.close()
 
     asyncio.run(scenario())
+
+
+def test_auto_dream_scheduler_startup_drain_processes_orphan_job(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        store = _store(tmp_path)
+        store.add("项目使用 pytest")
+        store.add("项目使用 pytest")
+        coordinator = MemoryDreamCoordinator(store, MemoryDreamStore(tmp_path))
+        orphan = coordinator.enqueue_auto_dream()
+        assert orphan is not None
+        bus = EventBus()
+        scheduler = MemoryDreamScheduler(coordinator, bus=bus, idle_seconds=30.0)
+        try:
+            scheduler.start_startup_drain(limit=2)
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                jobs = coordinator.outbox.jobs(view_id=DREAM_VIEW_ID)
+                if jobs and jobs[0].status is DerivedJobStatus.SUCCEEDED:
+                    break
+            jobs = coordinator.outbox.jobs(view_id=DREAM_VIEW_ID)
+            assert jobs[0].job_id == orphan.job_id
+            assert jobs[0].status is DerivedJobStatus.SUCCEEDED
+            assert coordinator.dream_store.list()
+        finally:
+            await scheduler.close()
+
+    asyncio.run(scenario())
+
+
+def test_auto_dream_failure_emits_governance_event_and_metrics(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from krelcode.core.context_events import MemoryGovernanceChanged
+    from krelcode.session.commands.handlers.memory_governance_ops import (
+        metrics_result,
+    )
+
+    async def scenario() -> None:
+        store = _store(tmp_path)
+        store.add("项目使用 pytest")
+        coordinator = MemoryDreamCoordinator(store, MemoryDreamStore(tmp_path))
+
+        def broken_plan(_entries):
+            raise RuntimeError("planner exploded")
+
+        monkeypatch.setattr(coordinator.planner, "plan", broken_plan)
+        coordinator.enqueue_auto_dream()
+        events: list[object] = []
+
+        async def capture(event: object) -> None:
+            events.append(event)
+
+        bus = EventBus()
+        bus.subscribe(capture)
+        scheduler = MemoryDreamScheduler(coordinator, bus=bus, idle_seconds=30.0)
+        try:
+            scheduler.start_startup_drain()
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if any(
+                    isinstance(event, MemoryGovernanceChanged)
+                    and event.action == "dream_job_retry"
+                    for event in events
+                ):
+                    break
+            failures = [
+                event for event in events
+                if isinstance(event, MemoryGovernanceChanged)
+                and event.kind == "dream_job"
+            ]
+            assert failures
+            assert failures[0].action == "dream_job_retry"
+            assert "planner exploded" in failures[0].reason
+            assert failures[0].memory_id == failures[0].affected_ids[0]
+        finally:
+            await scheduler.close()
+
+    asyncio.run(scenario())
+    metrics = metrics_result(
+        _store(tmp_path),
+        dream=MemoryDreamCoordinator(_store(tmp_path), MemoryDreamStore(tmp_path)),
+    )
+    rendered = "\n".join(metrics.output)
+    assert "auto-dream outbox" in rendered
+    assert "pending=" in rendered

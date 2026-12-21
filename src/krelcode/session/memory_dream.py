@@ -17,7 +17,10 @@ from typing import Iterable, Optional, Sequence, cast
 
 from ..core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.events import AgentEvent
-from krelcode.core.context_events import MemoryCandidateObserved
+from krelcode.core.context_events import (
+    MemoryCandidateObserved,
+    MemoryGovernanceChanged,
+)
 from krelcode.contracts.derived_view import (
     DerivedJobStatus,
     DerivedViewJob,
@@ -345,6 +348,7 @@ class MemoryDreamCoordinator:
         self.store = store
         self.dream_store = dream_store
         self.planner = MemoryDreamPlanner()
+        self.last_failed_jobs: tuple[DerivedViewJob, ...] = ()
         metadata_index = getattr(store, "metadata_index", None)
         derived_runtime = getattr(metadata_index, "runtime_store", None)
         if outbox is not None:
@@ -405,6 +409,7 @@ class MemoryDreamCoordinator:
             limit=max(1, int(limit)),
         )
         created: list[MemoryDreamProposal] = []
+        failed: list[DerivedViewJob] = []
         for job in pending:
             claimed = self.outbox.claim(limit=1, job_id=job.job_id)
             if not claimed:
@@ -416,12 +421,13 @@ class MemoryDreamCoordinator:
                 self.outbox.complete(job.job_id)
                 created.extend(merged)
             except Exception as exc:
-                self.outbox.fail(
+                failed.append(self.outbox.fail(
                     job.job_id,
                     f"{type(exc).__name__}: {exc}",
                     retry_delay_ms=retry_delay_ms,
                     max_attempts=max_attempts,
-                )
+                ))
+        self.last_failed_jobs = tuple(failed)
         return tuple(created)
 
     def queue_metrics(self) -> dict[str, object]:
@@ -522,8 +528,59 @@ class MemoryDreamScheduler:
         self.bus = bus
         self.idle_seconds = max(1.0, float(idle_seconds))
         self._task: Optional[asyncio.Task[object]] = None
+        self._startup_task: Optional[asyncio.Task[object]] = None
         self._unsubscribe = bus.subscribe(self.on_event)
         self._closed = False
+
+    def start_startup_drain(self, *, limit: int = 4) -> None:
+        """Drain pending outbox jobs left by a previous process on startup."""
+        if self._closed:
+            return
+        task = self._startup_task
+        if task is not None and not task.done():
+            return
+        self._startup_task = asyncio.create_task(
+            self._drain_startup(limit),
+            name="krelcode-auto-dream-startup",
+        )
+
+    async def _drain_startup(self, limit: int) -> None:
+        try:
+            created = await asyncio.to_thread(
+                self.coordinator.process_pending, limit=limit)
+            await self._emit_outcomes(created)
+        except asyncio.CancelledError:
+            raise
+
+    async def _emit_outcomes(
+        self,
+        created: Iterable[MemoryDreamProposal],
+    ) -> None:
+        for proposal in created:
+            await self.bus.emit(MemoryCandidateObserved(
+                candidate_id=proposal.id,
+                status=DreamStatus(proposal.status).value,
+                trigger=DreamKind(proposal.kind).value,
+                confidence=proposal.confidence,
+                conflict_count=0,
+                digest=proposal.fingerprint,
+            ))
+        for job in self.coordinator.last_failed_jobs:
+            status = DerivedJobStatus(job.status)
+            await self.bus.emit(MemoryGovernanceChanged(
+                memory_id=job.job_id,
+                action=(
+                    "dream_job_dead"
+                    if status is DerivedJobStatus.DEAD
+                    else "dream_job_retry"
+                ),
+                scope=MemoryScope.PROJECT.value,
+                kind="dream_job",
+                previous_revision=max(0, job.attempts - 1),
+                revision=job.attempts,
+                affected_ids=(job.job_id,),
+                reason=job.last_error[:240],
+            ))
 
     async def on_event(self, event: AgentEvent) -> None:
         if isinstance(event, RunStarted):
@@ -552,26 +609,19 @@ class MemoryDreamScheduler:
                     self.coordinator.process_pending, limit=4)
             else:
                 created = await asyncio.to_thread(self.coordinator.run)
-            for proposal in created:
-                await self.bus.emit(MemoryCandidateObserved(
-                    candidate_id=proposal.id,
-                    status=DreamStatus(proposal.status).value,
-                    trigger=DreamKind(proposal.kind).value,
-                    confidence=proposal.confidence,
-                    conflict_count=0,
-                    digest=proposal.fingerprint,
-                ))
+            await self._emit_outcomes(created)
         except asyncio.CancelledError:
             raise
 
     async def close(self) -> None:
         self._closed = True
         self._unsubscribe()
-        task = self._task
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        for task in (self._task, self._startup_task):
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         self._task = None
+        self._startup_task = None
 
 
 def _absolute_paths(text: str) -> tuple[str, ...]:

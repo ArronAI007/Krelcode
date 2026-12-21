@@ -456,7 +456,7 @@ ID 支持完整值或唯一后缀。`add` 的默认值是 `project` 作用域与
 `memory_dream.py` 在 `[memory].dream_mode="suggest"` 且 Auto Memory 非 off 时启用：
 
 - 调度：`MemoryDreamScheduler` 在 `RunFinished` 后等待 `dream_idle_seconds`（默认 30s），期间有新 turn 则取消本次；
-- 后台任务：复用 `LocalDerivedViewRuntimeStore`（`memory-index.sqlite3.runtime.sqlite3`）的持久化 outbox，以项目记忆状态摘要生成幂等键入队 `memory:auto-dream` 任务，worker 经 claim/lease/attempts/retry/dead-letter 处理；失败只记录任务错误，不阻塞前台；
+- 后台任务：复用 `LocalDerivedViewRuntimeStore`（`memory-index.sqlite3.runtime.sqlite3`）的持久化 outbox，以项目记忆状态摘要生成幂等键入队 `memory:auto-dream` 任务，worker 经 claim/lease/attempts/retry/dead-letter 处理；失败只记录任务错误，不阻塞前台；启动装配时 `start_startup_drain()` 会处理上次进程遗留的 pending 任务；失败/重试以 `MemoryGovernanceChanged(action=dream_job_retry|dream_job_dead, kind=dream_job)` 事件暴露，`/memory metrics` 汇总 outbox pending/failed 与传播延迟；
 - 作用范围：只扫描 **project scope**，避免一个项目治理跨项目 user 私有记忆；
 - 四类提案：
   1. `merge_duplicates`：规范化文本完全重复的记忆合并；
@@ -909,6 +909,7 @@ revalidate_on_search = true
 | `src/krelcode/session/stream_json_memory.py` | stream-json 事件映射 |
 | `scripts/memory_mcp.py` | 只读 MCP stdio 桥（index/topics/search + 候选提案） |
 | `src/krelcode/session/commands/handlers/memory_ops.py` | `/memory` 命令处理 |
+| `src/krelcode/session/commands/handlers/memory_temporal_ops.py` | `/memory invalidate` 与 `--as-of` 搜索命令 |
 | `src/krelcode/bootstrap/composition/foundation.py` / `runtime.py` / `tools.py` | 生产装配（store/适配器/lineage/AutoMemory/Dream/工具注册） |
 | `src/krelcode/agent/context/working_context.py` / `working_context_source.py` | Working Context 存储与动态 runtime ContextLayer |
 | `src/krelcode/agent/context/compression.py` / `compact_summary.py` / `summary_chunking.py` | Tool Microcompact、Structured Compact v2 与分块摘要 |

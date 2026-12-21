@@ -161,6 +161,9 @@ rules_import_max_files = 32
 mode = "suggest"            # off / suggest / auto
 suggest_threshold = 0.55
 auto_threshold = 0.80
+vector_enabled = false      # 启用向量召回；默认用本地字符 n-gram 哈希嵌入
+# embedding_model = "text-embedding-3-small"  # 配置后使用 OpenAI-compatible embedding；
+# embedding_base_url / embedding_api_key_env / embedding_dimensions 可选
 ```
 
 - `engine=v3`：默认装配路径；非 system 来源都带 `trust/origin`，Memory、Working Context

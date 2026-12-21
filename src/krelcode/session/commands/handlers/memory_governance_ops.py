@@ -158,14 +158,18 @@ def access_result(ctx: CommandContext) -> CommandResult:
         f" · ids={len(access.memory_ids)}")
 
 
-def metrics_result(store: MemoryStore) -> CommandResult:
+def metrics_result(
+    store: MemoryStore,
+    *,
+    dream: object | None = None,
+) -> CommandResult:
     lineage_summary = MemoryLineageStore(
         store.memory_dir / "lineage.jsonl").latency_summary()
     write = lineage_summary["write_index_latency_ms"]
     revoke = lineage_summary["revocation_propagation_ms"]
     assert isinstance(write, Mapping)
     assert isinstance(revoke, Mapping)
-    return ok(
+    lines = [
         "  [memory metrics] propagation latency (ms)",
         f"  write index · n={lineage_summary['diagnostic_write_samples']}"
         f" · P50={write['p50']:.3f} · P95={write['p95']:.3f}"
@@ -174,7 +178,18 @@ def metrics_result(store: MemoryStore) -> CommandResult:
         f" · P50={revoke['p50']:.3f} · P95={revoke['p95']:.3f}"
         f" · P99={revoke['p99']:.3f} · max={revoke['max']:.3f}",
         "  数据来自本地 lineage；样本为显式 Memory 变更，不是外部索引副本",
-    )
+    ]
+    queue_metrics = getattr(dream, "queue_metrics", None)
+    if callable(queue_metrics):
+        data = queue_metrics()
+        if isinstance(data, Mapping):
+            lines.append(
+                "  auto-dream outbox · "
+                f"pending={int(str(data.get('pending_jobs') or 0))}"
+                f" · failed={int(str(data.get('failed_jobs') or 0))}"
+                f" · p95={float(str(data.get('propagation_p95_ms') or 0.0)):.3f}ms"
+            )
+    return ok(*lines)
 
 
 async def _emit(ctx: CommandContext, event: AgentEvent) -> None:
