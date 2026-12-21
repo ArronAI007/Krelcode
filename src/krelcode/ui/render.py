@@ -30,7 +30,9 @@ from .stream_format import (
     tool_status,
 )
 from .tool_lines import TOOL_PANEL_BG, ToolLineMixin
-from .tool_blocks import expanded_panel_lines, preview_lines, tool_block_lines
+from .tool_blocks import (
+    block_preview_lines, expanded_panel_lines, tool_block_lines,
+)
 from .tool_renderers import (
     ToolRenderContext,
     ToolRenderRegistry,
@@ -539,13 +541,9 @@ class StreamRenderer(ToolLineMixin):
         rendered_result = self.tool_renderers.render_result(record, context)
         key = self._tool_key(event.tool_call)
         if self._on_tool_block is not None:
-            if rendered_result is None:
-                preview, inline, hidden = preview_lines(
-                    record.content, TOOL_INLINE_LINES, width=self._panel_width(), enabled=self._color, tool_name=record.tool_call.name)
-            else:
-                preview = list(rendered_result.lines)
-                inline = rendered_result.visible_rows
-                hidden = rendered_result.hidden_rows
+            preview, inline, hidden = block_preview_lines(
+                record, rendered_result, inline_lines=TOOL_INLINE_LINES,
+                width=self._panel_width(), enabled=self._color)
             if self._live_tool_key == key:
                 self._write(REWRITE_LINE)
                 self._live_tool_key = None
@@ -558,7 +556,7 @@ class StreamRenderer(ToolLineMixin):
                 self._tool_result_line(
                     record, inline=inline, expanded=True,
                     action="点击折叠"),
-                self._tool_expanded_lines(record),
+                self._tool_expanded_lines(record, compact=True),
             )
             self._on_tool_block(record.index, collapsed, expanded)
             self._at_line_start = True
@@ -697,7 +695,9 @@ class StreamRenderer(ToolLineMixin):
     ) -> None:
         self._tool_output_toggler = callback
 
-    def _tool_expanded_lines(self, record: ToolOutputRecord) -> list[str]:
+    def _tool_expanded_lines(
+        self, record: ToolOutputRecord, *, compact: bool = False,
+    ) -> list[str]:
         return expanded_panel_lines(
             record,
             width=self._panel_width(),
@@ -705,6 +705,7 @@ class StreamRenderer(ToolLineMixin):
             colorize_diff=colorize_diff,
             limit_lines=TOOL_OUTPUT_EXPANDED_LINES,
             limit_chars=TOOL_OUTPUT_EXPANDED_CHARS,
+            compact=compact,
         )
 
     def clear_tool_outputs(self) -> None:

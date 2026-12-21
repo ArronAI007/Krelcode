@@ -118,7 +118,7 @@ def tool_running_line(
     truncate: Callable[[str, int], str],
 ) -> str:
     details = [tool_goal(record, format_arguments, truncate)]
-    if record.progress:
+    if record.progress and record.progress != "开始执行":
         details.append(record.progress)
     if record.last_output:
         details.append(record.last_output)

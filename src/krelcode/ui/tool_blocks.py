@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Sequence
+from typing import Callable, Optional, Sequence
 
 from .stream_format import ToolOutputRecord
 from .terminal_markdown import render_inline, render_markdown
@@ -13,10 +13,14 @@ from .tool_format import (
     format_tool_arguments,
 )
 from .tool_lines import wrap_tool_content
+from .tool_renderers import ToolResultRender
 from .tui.graphemes import strip_ansi
 from .tui.markdown_table import render_text_tables
 
-__all__ = ["preview_lines", "expanded_panel_lines", "tool_block_lines"]
+__all__ = [
+    "preview_lines", "block_preview_lines",
+    "expanded_panel_lines", "tool_block_lines",
+]
 
 
 def _is_web_tool(tool_name: str) -> bool:
@@ -76,6 +80,27 @@ def preview_lines(
         0, len(lines) - len(shown))
 
 
+def block_preview_lines(
+    record: ToolOutputRecord,
+    rendered_result: Optional[ToolResultRender],
+    *,
+    inline_lines: int,
+    width: int,
+    enabled: bool,
+) -> tuple[list[str], int, int]:
+    if record.tool_call.name == "read_file":
+        return [], 0, len(record.content.splitlines())
+    if rendered_result is None:
+        return preview_lines(
+            record.content, inline_lines,
+            width=width, enabled=enabled, tool_name=record.tool_call.name)
+    return (
+        list(rendered_result.lines),
+        rendered_result.visible_rows,
+        rendered_result.hidden_rows,
+    )
+
+
 def expanded_panel_lines(
     record: ToolOutputRecord,
     *,
@@ -84,8 +109,24 @@ def expanded_panel_lines(
     colorize_diff: Callable[[str, bool], str],
     limit_lines: int,
     limit_chars: int,
+    compact: bool = False,
 ) -> list[str]:
     """Build the full output panel shown when a tool block is expanded."""
+    if compact:
+        if not record.content.strip():
+            return ["  │ （无输出）"]
+        content = clip_preview(
+            record.content, limit_lines, limit_chars, "工具输出")
+        if not record.is_error and record.tool_call.name == "edit_file":
+            content = colorize_diff(content, color)
+        web_tool = _is_web_tool(record.tool_call.name)
+        rendered = _render_content(
+            content.splitlines(), width=width, enabled=color,
+            allow_separatorless=web_tool, markdown=web_tool)
+        return [
+            f"  │ {line}" for line in wrap_tool_content(
+                "\n".join(rendered), max(1, width - 4))
+        ]
     lines: list[str] = []
     header_prefix = (
         f"  ┌─ Tool output #{record.index} · {record.tool_call.name} ")
