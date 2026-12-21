@@ -332,10 +332,10 @@ def test_exit_dump_keeps_print_final_false_silent(monkeypatch) -> None:
     assert "❯ 问题" not in "".join(written)
 
 
-def test_exit_dump_is_capped(monkeypatch) -> None:
+def test_exit_dump_is_capped_keeping_head_and_tail(monkeypatch) -> None:
     from krelcode.ui import alt_screen as module
 
-    monkeypatch.setattr(module.AltScreenSurface, "FINAL_DUMP_MAX_LINES", 5)
+    monkeypatch.setattr(module.AltScreenSurface, "FINAL_DUMP_MAX_LINES", 8)
     written: list[str] = []
     surface = module.AltScreenSurface(color=False, write=written.append)
     surface.start()
@@ -345,9 +345,10 @@ def test_exit_dump_is_capped(monkeypatch) -> None:
     surface.stop()
 
     dumped = "".join(written)
-    assert "更早的内容已省略" in dumped
+    assert "中间省略" in dumped
+    assert "line-0" in dumped          # 用户问题/思考所在头部必须保留
     assert "line-19" in dumped
-    assert "line-0" not in dumped
+    assert "line-10" not in dumped
 
 
 def test_presenter_banner_is_marked_as_header(monkeypatch) -> None:

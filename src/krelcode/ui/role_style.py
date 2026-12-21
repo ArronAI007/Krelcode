@@ -116,6 +116,28 @@ def format_exit_transcript(
     return "\n".join(kept).rstrip()
 
 
+def cap_exit_transcript(
+    text: str,
+    *,
+    max_lines: int,
+    head_lines: int = 60,
+) -> str:
+    """Cap a very long exit transcript while keeping the question/thinking head."""
+    if max_lines <= 0:
+        return text
+    lines = text.split("\n")
+    if len(lines) <= max_lines:
+        return text
+    head_count = min(max(1, head_lines), max(1, max_lines // 4))
+    tail_count = max(0, max_lines - head_count - 1)
+    omitted = len(lines) - head_count - tail_count
+    kept = list(lines[:head_count])
+    kept.append(f"…（中间省略 {omitted} 行）…")
+    if tail_count:
+        kept.extend(lines[len(lines) - tail_count:])
+    return "\n".join(kept)
+
+
 def has_visible_content(text: str) -> bool:
     return bool(strip_ansi(text).strip())
 
@@ -255,6 +277,7 @@ __all__ = [
     "ROLE_THINKING",
     "ROLE_USER",
     "BlockGapTracker",
+    "cap_exit_transcript",
     "RoleLineWriter",
     "format_exit_transcript",
     "has_visible_content",

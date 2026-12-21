@@ -22,7 +22,7 @@ from .clipboard_copy import SelectionClipboardMixin
 from .input_view import InputClickMixin, InputWindow
 from .tui.dock import BottomDock, InputDock, PanelDock, Status
 from .render import DIM, RESET, auto_color
-from .role_style import BlockGapTracker, format_exit_transcript, has_visible_content
+from .role_style import BlockGapTracker, cap_exit_transcript, format_exit_transcript, has_visible_content
 from .terminal_markdown import render_markdown
 from .tui.components import LineCache, Thinking, Transcript
 from .tui.scrollbar import scrollbar_cell, scrollbar_visible
@@ -80,8 +80,8 @@ class AltScreenSurface(
 ):
     """Fullscreen viewport with application-owned scrolling and selection."""
 
-    # 退出时回填到主屏幕的最大行数；更早的内容省略，避免刷屏整屏历史。
-    FINAL_DUMP_MAX_LINES = 200
+    # 退出回填上限：保留用户问题/思考等头部与最终答案尾部，避免截断成半段。
+    FINAL_DUMP_MAX_LINES = 2000
     def __init__(
         self,
         *,
@@ -203,10 +203,8 @@ class AltScreenSurface(
             self.transcript, header_rows=self._header_rows,
             thinking_rows=self._thinking_blocks,
             row_roles=self._row_roles)
-        if self.FINAL_DUMP_MAX_LINES and final.count("\n") + 1 > (
-                self.FINAL_DUMP_MAX_LINES):
-            kept = final.split("\n")[-self.FINAL_DUMP_MAX_LINES:]
-            final = "…（更早的内容已省略）\n" + "\n".join(kept)
+        final = cap_exit_transcript(
+            final, max_lines=self.FINAL_DUMP_MAX_LINES)
         if print_final and self.exit_output == "resume-hint":
             final = self.exit_hint or "会话已保存 · 用 krelcode --resume 继续"
         restore_hooks.mark_alt_screen(False)
