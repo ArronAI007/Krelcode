@@ -49,6 +49,7 @@ tests/                      pytest；架构与纯度闸门也在其中
 # 常用（受影响的模块）
 python -m pytest -q tests/test_<模块>.py
 python -m mypy
+python -m ruff check src scripts tests
 
 # 结构性改动
 python -m pytest --collect-only -q
@@ -93,6 +94,10 @@ python -m build
   mixin 依赖宿主属性时用文件顶部 `# mypy: disable-error-code="..."` 并在 docstring 写明宿主。
 - **异常不许静默吞掉**：输入源、后台线程、事件泵的失败必须终止前台；
   "等待外部输入/事件"的循环必须能因上游死亡而退出（否则 CI 挂起而不是失败）。
+- **风格与 lint**：UTF-8/LF、Python 4 空格与双引号、JS/JSON/TOML 2 空格（见
+  `.editorconfig`）；行宽目标 100，`E501` 不强制。门禁只跑 `python -m ruff check`
+  （`E9/F63/F7/F82` 致命规则，覆盖 `src/ scripts/ tests/`）；`ruff format` 与
+  `E/F/I` 全量清理是独立任务，不要顺手 reformat 无关文件。
 - **子进程输出用 `text=True, errors="replace"`**，避免解码异常掩盖真正的报错。
 - **shell 脚本里全角标点不要紧贴 `$var`**（`$profile（` 会被 bash 并入变量名，`set -u` 直接中止）。
 - **测试替身要满足被替换的契约**（`get_terminal_size` 的替身必须接受 `*args, **kwargs`）。
@@ -107,10 +112,11 @@ python -m build
 ## 5. 提交前自检清单
 
 ```text
-[ ] 改动的模块测试通过，mypy 0 error
+[ ] 改动的模块测试通过，mypy 0 error，ruff 致命规则通过
 [ ] 结构性改动：pytest --collect-only 0 error
 [ ] 没有抬体积基线、没有新增跨阶段边、没有新增契约层 IO
 [ ] 新模块已在 turn_phases.toml / 依赖白名单中声明
 [ ] 异常路径不会把失败变成挂起
 [ ] 文档（CONFIG.md / ARCHITECTURE.md / docs/*）与行为同步
+[ ] 新增 docs/*.md 已从 README.md「文档」列表可达
 ```

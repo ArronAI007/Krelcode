@@ -230,28 +230,33 @@ report/tuning/candidate，不自动提交或替换 accepted baseline。
 
 ## 6. 工程保障与 CI
 
-主 CI 位于 `.github/workflows/ci.yml`，面向每次 push、pull request 和手动触发运行：
+> `.github/` 按仓库约定作为本机材料不入库（见 `.gitignore`），下面的 workflow 描述
+> 记录的是本地参考配置；远端不会自动跑 CI，**验证以 [`AGENTS.md`](AGENTS.md) §1 的
+> 本地命令为准**。
 
-- Python 作业使用 3.11 / 3.12 × Linux / macOS / Windows 六格矩阵，依次执行
-  architecture tests、全量 pytest、sdist/wheel 构建和 wheel metadata 校验。
-  metadata 校验会拒绝意外进入普通安装的第三方运行时依赖。
+本地 workflow 参考（`.github/workflows/ci.yml`）：
+
+- Python 作业使用 3.11 / 3.12 × Linux / macOS 矩阵，依次执行 architecture tests、
+  全量 pytest、sdist/wheel 构建和 wheel metadata 校验。metadata 校验会拒绝意外进入
+  普通安装的第三方运行时依赖。Windows 已不在支持范围。
 - Architecture gate 同时覆盖顶层包与根级模块依赖策略、精确模块循环基线、超大文件上限，
   以及 `loop.xxx = ...` / `getattr(loop, ...)` / `setattr(loop, ...)` 动态访问基线。
   现有债务冻结在 `architecture/baseline.toml`，只能缩小，不能继续增长。
-- `core` 与 `contracts` 通过 mypy strict 门禁；CI 在 architecture tests 后执行
-  `python -m mypy`。
+- `core` 与 `contracts` 通过 mypy strict 门禁；workflow 在 architecture tests 后执行
+  `python -m mypy`。ruff 只启用 `E9/F63/F7/F82` 致命规则（覆盖 `src/ scripts/ tests/`），
+  存量 unused-import / import 排序清理后再扩规则。
 - 安装器作业在 Linux/macOS 上执行 `bash -n`、`install.sh --dry-run` 与安装器集成测试。
 - TypeScript SDK 与 VS Code extension 使用独立作业，按 `npm ci` 安装锁定依赖，并执行
   test、typecheck、build；VS Code 作业会先构建 SDK 作为 workspace 依赖。
-- `pytest` 与 `mypy` 只声明在 `dev` optional dependency 中：
+- `pytest`、`pytest-timeout`、`mypy`、`ruff` 只声明在 `dev` optional dependency 中：
   `python -m pip install -e ".[dev]"`。`project.dependencies` 继续为空。
+  `pyproject.toml` 已配置 `pythonpath = ["src"]` 与 `timeout = 180`，不再依赖根目录
+  `conftest.py` 手写 `sys.path`。
 
-本地提交前的最小门禁：
+本地提交前的最小门禁：权威清单见 [`AGENTS.md`](AGENTS.md) §1。构建产物验证另加：
 
 ```bash
-PYTHONPATH=src python -m pytest -q tests/test_architecture.py tests/test_engineering_ci.py
-PYTHONPATH=src python -m mypy
-PYTHONPATH=src python -m pytest -q
+python -m build --outdir dist
 python -m compileall -q src/krelcode
 git diff --check
 ```

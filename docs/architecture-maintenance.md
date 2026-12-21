@@ -12,13 +12,15 @@
 
 ## 0. 闸门优先：先让闸门变绿，再加新特性
 
-CI 的关键步骤顺序（`.github/workflows/ci.yml`）：
+关键门禁步骤顺序（权威定义与按改动范围的子集见 [`AGENTS.md`](../AGENTS.md) §1；
+`.github/workflows/ci.yml` 属本机材料、不入库，仅本地参考）：
 
 ```bash
 python scripts/check_architecture_ratchet.py --base-ref <base>
 python scripts/check_compatibility_facades.py
 python -m pytest -q tests/test_architecture.py tests/test_compatibility_facades.py
 python -m mypy
+python -m ruff check src scripts tests
 python -m pytest -q                     # 全量
 python -m build
 ```
@@ -398,28 +400,19 @@ sleep 300; tail -3 /tmp/full.log
 
 ### 8.4 按改动范围选择验证强度
 
-日常改动只跑**受影响的测试**，不要每次全量（全量约 8–9 分钟，收益只体现在交付前）：
+按改动范围选择子集与交付门禁的**唯一权威清单**是 [`AGENTS.md`](../AGENTS.md) §1，
+此处不再复制表格以免漂移。架构工作额外注意：
 
-| 改动 | 跑什么 |
-|---|---|
-| 单文件功能/UI 文案 | 该模块的测试文件 + `python -m mypy` |
-| 新增/移动模块、改 import | `pytest --collect-only -q` + 架构测试 + mypy |
-| 触碰 `contracts/`、`agent/turn`、facade 清单 | 架构测试 + 契约纯度 + 门面审计 + 相关子集 |
-| 交付/发版/大规模重构 | 下面的完整门禁 |
-
-拿不准影响面时，用 `pytest --collect-only -q -k <关键词>` 先确认选择器覆盖了目标，再跑。
+- 触碰 `contracts/`、`agent/turn`、facade 清单或 `architecture/*.toml` 时，
+  架构测试 + 契约纯度 + 门面审计 + `check_architecture_ratchet.py` 必须全跑。
+- 拿不准影响面时，用 `pytest --collect-only -q -k <关键词>` 先确认选择器覆盖了目标。
 
 ### 8.5 交付前的最小门禁
 
-```bash
-python -m pytest -q tests/test_architecture.py tests/test_contracts_purity.py \
-    tests/test_compatibility_facades.py tests/test_target_architecture.py
-python -m mypy
-python scripts/check_architecture_ratchet.py --base-ref HEAD
-python scripts/check_compatibility_facades.py
-python -m pytest -q          # 全量
-python -m build --outdir dist
-```
+以 [`AGENTS.md`](../AGENTS.md) §1 的「交付 / 发版 / 大重构」命令为准；架构类改动
+不要漏掉 `check_architecture_ratchet.py --base-ref HEAD` 与
+`check_compatibility_facades.py`。本仓库的 `.github/` 不入库，远端不会自动跑
+CI，交付前必须本地把命令跑完。
 
 ---
 

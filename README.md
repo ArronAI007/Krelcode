@@ -760,14 +760,24 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [开发与验收记录](BUILD.md)
 - [路线图](PLAN.md)
 - [上下文与记忆](docs/context-and-memory.md)
-- [Agent 可观测性](docs/agent-observability.md)
+- [Agent 可观测性与 Live Timeline / Trace Tree](docs/agent-observability.md)
 - [Web 观测台（面板 / trace / 导出）](docs/webui-observability.md)
 - [Agent 审计与 Finding](docs/agent-audit.md)
+- [Agent 路由选择](docs/agent-routing.md)
+- [任务可观测性与成本归属](docs/task-observability.md)
+- [工作流执行契约](docs/workflow-execution.md)
+- [工具目录控制面](docs/tool-catalog-control.md)
+- [MCP 企业安全边界](docs/mcp-security.md)
+- [流程完整性基线](docs/flow-integrity-baseline.md)
+- [Windows 支持移除说明](docs/windows-test-portability.md)
 - [兼容层说明](docs/compatibility-facades.md)
 - [一次请求的生命周期](docs/request-lifecycle.md)
 - [审批与授权链路](docs/approval-chain.md)
 - [架构维护手册](docs/architecture-maintenance.md)
 - [AGENTS.md（仓库工作规则）](AGENTS.md)
+
+新增 `docs/*.md` 必须从上面的列表可达（`tests/test_docs_index.py` 会检查）；
+脚本用途见 [`scripts/README.md`](scripts/README.md)。
 
 ## 开发
 
@@ -775,7 +785,10 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 python -m pip install -e ".[dev]"
 pytest -q
 mypy
+ruff check src scripts tests
 ```
+
+按改动范围选择验证强度的权威门禁见 [`AGENTS.md`](AGENTS.md) §1。
 
 语法增强：
 
