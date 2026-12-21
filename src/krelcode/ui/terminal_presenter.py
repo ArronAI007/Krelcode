@@ -179,6 +179,10 @@ class TerminalPresenter(StatusPresenterMixin, TranscriptMouseMixin):
                 if self.alt_screen is not None
                 else self._register_tool_click_anchor
             ),
+            on_tool_block=(
+                self.alt_screen.add_tool_block
+                if self.alt_screen is not None else None
+            ),
             on_thinking_line=(
                 self.alt_screen.mark_thinking
                 if self.alt_screen is not None
@@ -193,6 +197,8 @@ class TerminalPresenter(StatusPresenterMixin, TranscriptMouseMixin):
         if self.alt_screen is not None:
             self.renderer.set_thinking_expander(
                 self.alt_screen.toggle_latest_thinking)
+            self.renderer.set_tool_output_toggler(
+                self.alt_screen.toggle_tool_output)
         self.input_ready = threading.Event()
 
         explicit_history_path = history_path is not None

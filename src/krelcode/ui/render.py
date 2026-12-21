@@ -29,11 +29,8 @@ from .stream_format import (
     tool_running_line,
     tool_status,
 )
-from .tool_lines import (
-    TOOL_PANEL_BG,
-    ToolLineMixin,
-    wrap_tool_content,
-)
+from .tool_lines import TOOL_PANEL_BG, ToolLineMixin
+from .tool_blocks import expanded_panel_lines, preview_lines, tool_block_lines
 from .tool_renderers import (
     ToolRenderContext,
     ToolRenderRegistry,
@@ -43,9 +40,6 @@ from .tool_renderers import (
 from .tui.terminal_caps import get_capabilities
 from .tui.graphemes import truncate_columns
 from .tool_format import (
-    TOOL_ARGUMENT_PREVIEW_CHARS,
-    TOOL_ARGUMENT_PREVIEW_LINES,
-    clip_preview as _clip_preview,
     format_tool_arguments as _format_tool_arguments,
     truncate_text as _truncate_text,
 )
@@ -58,9 +52,10 @@ from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThink
 from krelcode.core.events import AgentEvent
 from krelcode.core.context_events import ContextAssembled, ContextCompressed, ContextMicrocompacted
 
-GREEN = "\x1b[32m"
-RED = "\x1b[31m"
-CYAN = "\x1b[36m"
+from .tool_color import (  # noqa: E402 - re-exported terminal color helpers
+    BOLD as BOLD, CYAN as CYAN, DIM as DIM, GREEN as GREEN, RED as RED, RESET as RESET,
+    colorize_diff as colorize_diff, colorize_markdown as colorize_markdown,
+)
 MAGENTA = "\x1b[35m"
 HERMES_GOLD = "\x1b[38;2;255;215;0m"
 HERMES_AMBER = "\x1b[38;2;255;191;0m"
@@ -68,10 +63,6 @@ HERMES_BRONZE = "\x1b[38;2;205;127;50m"
 HERMES_GOLD_256 = "\x1b[38;5;220m"
 HERMES_AMBER_256 = "\x1b[38;5;214m"
 HERMES_BRONZE_256 = "\x1b[38;5;173m"
-DIM = "\x1b[2m"
-BOLD = "\x1b[1m"
-RESET = "\x1b[0m"
-
 # 行首标记：❯ 用户输入、✻ 思考、⏺ 回答；颜色与底色由 role_style 统一管理。
 ASSISTANT_MARK = "⏺ "
 RESULT_MARK = "⎿ "
@@ -91,35 +82,9 @@ TOOL_OUTPUT_EXPANDED_CHARS = 12_000
 TOOL_INLINE_LINES = 3
 
 REWRITE_LINE = "\r\x1b[2K"
-
 def auto_color() -> bool:
     """tty 且未设置 NO_COLOR 时才上色。"""
     return bool(sys.stdout.isatty()) and not os.environ.get("NO_COLOR")
-
-
-def colorize_diff(text: str, enabled: bool = True) -> str:
-    """unified diff 上色：+绿 -红 @@青。"""
-    if not enabled:
-        return text
-    out = []
-    for line in text.splitlines():
-        if line.startswith("+++") or line.startswith("---"):
-            out.append(DIM + line + RESET)
-        elif line.startswith("+"):
-            out.append(GREEN + line + RESET)
-        elif line.startswith("-"):
-            out.append(RED + line + RESET)
-        elif line.startswith("@@"):
-            out.append(CYAN + line + RESET)
-        else:
-            out.append(line)
-    return "\n".join(out)
-
-
-def colorize_markdown(text: str, enabled: bool = True) -> str:
-    """Compatibility wrapper around the terminal Markdown renderer."""
-    return render_markdown(text, enabled)
-
 
 def _default_write(s: str) -> None:
     sys.stdout.write(s)
@@ -143,6 +108,8 @@ class StreamRenderer(ToolLineMixin):
         show_thinking: bool = False,
         tool_renderers: Optional[ToolRenderRegistry] = None,
         on_role: Optional[Callable[[str], None]] = None,
+        on_tool_block: Optional[Callable[
+            [int, tuple[str, ...], tuple[str, ...]], None]] = None,
     ) -> None:
         self._raw_write = write or _default_write
         self._redactor = redactor
@@ -153,6 +120,8 @@ class StreamRenderer(ToolLineMixin):
         self._thinking_line_live = False
         self._at_line_start = True
         self._on_tool_line = on_tool_line
+        self._on_tool_block = on_tool_block
+        self._tool_output_toggler: Optional[Callable[[str], bool | None]] = None
         self._on_thinking_line = on_thinking_line
         self._on_thinking_delta = on_thinking_delta
         self._on_stream_start = on_stream_start
@@ -567,7 +536,34 @@ class StreamRenderer(ToolLineMixin):
                 truncate=_truncate_text,
             ),
         )
+        rendered_result = self.tool_renderers.render_result(record, context)
         key = self._tool_key(event.tool_call)
+        if self._on_tool_block is not None:
+            if rendered_result is None:
+                preview, inline, hidden = preview_lines(
+                    record.content, TOOL_INLINE_LINES)
+            else:
+                preview = list(rendered_result.lines)
+                inline = rendered_result.visible_rows
+                hidden = rendered_result.hidden_rows
+            if self._live_tool_key == key:
+                self._write(REWRITE_LINE)
+                self._live_tool_key = None
+            elif self._live_tool_key is not None and not self._at_line_start:
+                self._write(REWRITE_LINE)
+            collapsed, expanded = tool_block_lines(
+                headers, preview, hidden,
+                self._tool_result_line(
+                    record, inline=inline,
+                    action=f"点击展开或 /tool-output {record.index}"),
+                self._tool_result_line(
+                    record, inline=inline, expanded=True,
+                    action=f"点击折叠或 /tool-output {record.index}"),
+                self._tool_expanded_lines(record),
+            )
+            self._on_tool_block(record.index, collapsed, expanded)
+            self._at_line_start = True
+            return
         if self._live_tool_key == key:
             self._write(REWRITE_LINE + headers[0] + "\n")
             self._live_tool_key = None
@@ -578,7 +574,6 @@ class StreamRenderer(ToolLineMixin):
         for header in headers[1:]:
             self._write(header + "\n")
         # pi 风格：结果先在阴影块里内联展示前几行，完整内容用 /tool-output
-        rendered_result = self.tool_renderers.render_result(record, context)
         if rendered_result is None:
             inline = self._tool_inline_block(
                 record.index, record.content, TOOL_INLINE_LINES)
@@ -675,7 +670,15 @@ class StreamRenderer(ToolLineMixin):
         return True
 
     def expand_tool_output(self, selector: str = "last") -> bool:
-        """展开指定工具输出；selector 支持编号、#编号、last。"""
+        """展开/折叠指定工具输出；selector 支持编号、#编号、last。"""
+        if self._tool_output_toggler is not None:
+            state = self._tool_output_toggler(selector)
+            if state is None:
+                return False
+            record = self._find_tool_output(selector)
+            if record is not None:
+                record.expanded = bool(state)
+            return True
         record = self._find_tool_output(selector)
         if record is None:
             return False
@@ -685,35 +688,25 @@ class StreamRenderer(ToolLineMixin):
         self._write(
             f"  {self._mark(RESULT_MARK)}{status} {record.tool_call.name} "
             f"#{record.index} · 工具输出\n")
-        header_prefix = f"  ┌─ Tool output #{record.index} · {record.tool_call.name} "
-        header = header_prefix + "─" * max(3, self._panel_width() - len(header_prefix))
-        self._panel_line(header)
-        if record.tool_call.arguments:
-            self._panel_line("  │ Arguments")
-            arguments = _clip_preview(
-                _format_tool_arguments(record.tool_call.arguments),
-                TOOL_ARGUMENT_PREVIEW_LINES,
-                TOOL_ARGUMENT_PREVIEW_CHARS,
-                "参数",
-            )
-            for line in wrap_tool_content(arguments):
-                self._panel_line(f"  │ {line}")
-            self._panel_line("  ├" + "─" * (self._panel_width() - 3))
-        if not record.content.strip():
-            content = "（无输出）"
-        else:
-            content = _clip_preview(
-                record.content,
-                TOOL_OUTPUT_EXPANDED_LINES,
-                TOOL_OUTPUT_EXPANDED_CHARS,
-                "工具输出",
-            )
-        if not record.is_error and record.tool_call.name == "edit_file":
-            content = colorize_diff(content, self._color)
-        for line in wrap_tool_content(content):
-            self._panel_line(f"  │ {line}")
-        self._panel_line("  └" + "─" * (self._panel_width() - 3))
+        for line in self._tool_expanded_lines(record):
+            self._panel_line(line)
         return True
+
+    def set_tool_output_toggler(
+        self,
+        callback: Optional[Callable[[str], bool | None]],
+    ) -> None:
+        self._tool_output_toggler = callback
+
+    def _tool_expanded_lines(self, record: ToolOutputRecord) -> list[str]:
+        return expanded_panel_lines(
+            record,
+            width=self._panel_width(),
+            color=self._color,
+            colorize_diff=colorize_diff,
+            limit_lines=TOOL_OUTPUT_EXPANDED_LINES,
+            limit_chars=TOOL_OUTPUT_EXPANDED_CHARS,
+        )
 
     def clear_tool_outputs(self) -> None:
         self.tool_outputs.clear()
@@ -722,19 +715,26 @@ class StreamRenderer(ToolLineMixin):
         self._live_tool_key = None
 
     def _tool_result_line(
-        self, record: ToolOutputRecord, *, inline: int = 0,
+        self,
+        record: ToolOutputRecord,
+        *,
+        inline: int = 0,
+        action: Optional[str] = None,
+        expanded: bool = False,
     ) -> str:
         status = self._tool_status(record)
-        action = (
-            f"点击或 /tool-output {record.index} 展开"
-            if self._tool_lines_clickable
-            else f"/tool-output {record.index} 展开"
-        )
+        if action is None:
+            action = (
+                f"点击或 /tool-output {record.index} 展开"
+                if self._tool_lines_clickable
+                else f"/tool-output {record.index} 展开"
+            )
         return tool_result_line(
             record,
             status=f"{self._mark(RESULT_MARK)}{status}",
             action=action,
             inline=inline,
+            expanded=expanded,
             now=time.monotonic(),
             format_arguments=_format_tool_arguments,
             truncate=_truncate_text,

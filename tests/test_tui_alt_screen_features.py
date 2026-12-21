@@ -6,7 +6,11 @@ import os
 
 import pytest
 
+from krelcode.core.events import ToolCallCompleted, ToolCallStarted
+from krelcode.core.messages import ToolCall
 from krelcode.ui.alt_screen import AltScreenSurface, strip_ansi
+from krelcode.ui.render import StreamRenderer
+from krelcode.ui.tui.mouse import MouseEvent
 
 
 @pytest.fixture(autouse=True)
@@ -432,3 +436,55 @@ def test_resize_forces_a_full_repaint(monkeypatch) -> None:
         assert surface._last_columns == 20
     finally:
         surface.stop(print_final=False)
+
+def test_tool_output_block_expands_and_collapses_by_mouse_click() -> None:
+    surface = _surface()
+    surface.start()
+    try:
+        surface.set_input("❯ ", visible=True)
+        renderer = StreamRenderer(
+            write=surface.write_transcript,
+            color=False,
+            on_tool_block=surface.add_tool_block,
+            tool_lines_clickable=True,
+        )
+        renderer.set_tool_output_toggler(surface.toggle_tool_output)
+        surface.set_click_handler(
+            lambda kind, value: (
+                kind == "tool" and renderer.expand_tool_output(value)))
+        call = ToolCall("c1", "read_file", {"path": "a.py"})
+        content = "\n".join(f"line {index}" for index in range(12))
+        renderer(ToolCallStarted(call))
+        renderer(ToolCallCompleted(call, content, False))
+        surface.render(force=True)
+        collapsed = "\n".join(surface._content_lines())
+        assert "点击展开" in collapsed
+        assert "⏺ read_file" not in collapsed
+        assert "line 0" in collapsed
+        assert "line 11" not in collapsed
+        assert renderer.tool_outputs[0].expanded is False
+
+        # 点击块的任意一行都应切换展开并保留可再次点击
+        lines, clicks = surface._render_content(40)
+        top = surface.scroll_top
+        click_row = next(
+            row for row, target in clicks.items()
+            if target == ("tool", "1")
+            and top <= row < top + surface._viewport_height)
+        y = click_row - top + 1
+        assert surface.handle_mouse(MouseEvent(0, 2, y, True))
+        assert surface.handle_mouse(MouseEvent(0, 2, y, False))
+        expanded = "\n".join(surface._content_lines())
+        assert "完整内容已展开" in expanded
+        assert "line 11" in expanded
+        assert renderer.tool_outputs[0].expanded is True
+
+        assert surface.handle_mouse(MouseEvent(0, 2, y, True))
+        assert surface.handle_mouse(MouseEvent(0, 2, y, False))
+        collapsed_again = "\n".join(surface._content_lines())
+        assert "点击展开" in collapsed_again
+        assert "line 11" not in collapsed_again
+        assert renderer.tool_outputs[0].expanded is False
+    finally:
+        surface.stop(print_final=False)
+

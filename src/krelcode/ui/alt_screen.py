@@ -36,6 +36,7 @@ from .tui.mouse import (
 from .tui.selection import MouseController, SelectionController, SelectionPoint
 from .tui.selection_autoscroll import SelectionAutoScrollMixin
 from .tui.thinking_view import ThinkingBlock, ThinkingViewMixin
+from .tui.tool_view import ToolOutputBlock, ToolViewMixin
 from .tui.text import (
     apply_selection_highlight,
     split_ansi_columns,
@@ -76,7 +77,7 @@ class _TranscriptWriter(io.TextIOBase):
 
 class AltScreenSurface(
     SelectionClipboardMixin, SelectionAutoScrollMixin,
-    ThinkingViewMixin, ViewportFieldsMixin,
+    ToolViewMixin, ThinkingViewMixin, ViewportFieldsMixin,
 ):
     """Fullscreen viewport with application-owned scrolling and selection."""
 
@@ -117,6 +118,7 @@ class AltScreenSurface(
         self._viewport_width = 1
         self._clickables: dict[int, tuple[str, str]] = {}
         self._thinking_blocks: dict[int, ThinkingBlock] = {}
+        self._tool_blocks: dict[int, ToolOutputBlock] = {}
         self._thinking_turn_text = ""
         self._latest_thinking_row: Optional[int] = None
         self._thinking_segment_active = False
@@ -267,7 +269,7 @@ class AltScreenSurface(
         self._line_cache.prune(len(source))
         lines, clicks = Transcript(
             source, thinking, self._clickables, lines=self._line_cache,
-            roles=roles, color=self._color,
+            roles=roles, color=self._color, tools=self._tool_blocks,
         ).render(columns)
         self._content_cache = (
             self._content_revision, columns, lines, clicks)
@@ -407,10 +409,10 @@ class AltScreenSurface(
             if row < anchor
         }
         self._thinking_blocks = {
-            row: block
-            for row, block in self._thinking_blocks.items()
+            row: block for row, block in self._thinking_blocks.items()
             if row < anchor
         }
+        self.trim_tool_blocks(anchor)
         self._header_rows = {
             row for row in self._header_rows if row < anchor
         }
@@ -590,13 +592,6 @@ class AltScreenSurface(
         target = self._visible_clickables.get(screen_row)
         if target and self._on_click is not None:
             self._on_click(target[0], target[1])
-            if target[0] == "tool":
-                for row, value in tuple(self._clickables.items()):
-                    if value == target:
-                        self._clickables.pop(row, None)
-                # 点击目标已消费：让下一帧重新计算可见命中区
-                self._touch_content()
-                self.render()
 
     #: 流式帧率上限（pi 用合并渲染请求达到同样效果）。未 force 的渲染在这个
     #: 窗口内只记一个"待画"标记，由下一帧或 flush() 落盘。

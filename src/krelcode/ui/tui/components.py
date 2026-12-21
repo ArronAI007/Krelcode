@@ -14,6 +14,7 @@ from ..terminal_markdown import render_markdown
 from .layout_tree import StackEntry, VStack, render_layout
 from .graphemes import display_width
 from .text import wrap_line
+from .tool_view import ToolOutputBlock
 
 
 class Component(Protocol):
@@ -127,11 +128,21 @@ class Transcript:
     lines: LineCache | None = None
     roles: dict[int, str] = field(default_factory=dict)
     color: bool = False
+    tools: dict[int, ToolOutputBlock] = field(default_factory=dict)
 
     def render(self, width: int) -> tuple[list[str], dict[int, tuple[str, str]]]:
-        components: list[tuple[Text, int, tuple[str, str] | None]] = []
+        components: list[tuple[Component, int, tuple[str, str] | None]] = []
         clicks: dict[int, tuple[str, str]] = {}
+        skip_until = -1
         for row, line in enumerate(self.rows):
+            if row <= skip_until:
+                continue
+            tool_block = self.tools.get(row)
+            if tool_block is not None:
+                components.append((
+                    tool_block, row, self.clickables.get(row)))
+                skip_until = tool_block.end_row
+                continue
             block = self.thinking.get(row)
             if block is not None:
                 components.append((
@@ -162,7 +173,7 @@ class Transcript:
             + [
                 display_width(line)
                 for component, _row, _target in components
-                for line in component.lines
+                for line in component.render(width)
             ]
         )
         frame = render_layout(stack, content_width)
@@ -171,7 +182,8 @@ class Transcript:
                 continue
             box = frame.locate(component)
             if box is not None:
-                clicks[box.rect.y] = target
+                for line_row in range(box.rect.y, box.rect.bottom):
+                    clicks[line_row] = target
         return list(frame.lines), clicks
 
     def invalidate(self) -> None:

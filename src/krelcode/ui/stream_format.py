@@ -190,6 +190,7 @@ def tool_result_line(
     now: float,
     format_arguments: Callable[[Mapping[str, object]], str],
     truncate: Callable[[str, int], str],
+    expanded: bool = False,
 ) -> str:
     line_count = len(record.content.splitlines()) if record.content else 0
     char_count = len(record.content)
@@ -200,7 +201,9 @@ def tool_result_line(
         f"{record.tool_call.name} #{record.index} · {summary}"
         if summary else f"{record.tool_call.name} #{record.index}"
     )
-    if inline:
+    if expanded:
+        tail = f"完整内容已展开（{action}）"
+    elif inline:
         tail = f"内联 {inline} 行 · 完整内容 {action}"
     elif record.content.strip():
         tail = f"输出已折叠（{action}）"
