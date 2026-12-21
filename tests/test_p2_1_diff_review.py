@@ -149,12 +149,14 @@ def test_diff_review_policy_is_enabled_only_for_interactive_default_mode(tmp_pat
         )
         return getattr(policy, "review_writes", False)
 
-    assert review_enabled([])
+    assert not review_enabled([])
+    assert review_enabled([], config={"ui": {"diff_review": True}})
     assert not review_enabled([], with_approver=False)
     assert not review_enabled(["--no-diff-review"])
     assert not review_enabled(["--auto-approve"])
     assert not review_enabled(["-m", "headless"])
-    assert not review_enabled([], config={"ui": {"diff_review": False}})
+    assert not review_enabled(
+        [], config={"ui": {"diff_review": False}})
 
 
 def test_collect_git_review_staged_excludes_worktree_and_untracked(tmp_path):

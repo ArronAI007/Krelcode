@@ -279,13 +279,12 @@ Live Model Behavior Benchmark 使用独立 CLI：
 
 ### Diff 审阅
 
-REPL 默认对 `write_file` / `edit_file` 在真正写盘前生成并展示 unified diff。审批中可用
+当 `[ui].diff_review=true`（可选）时，REPL 对 `write_file` / `edit_file` 在真正写盘前生成并展示 unified diff。审批中可用
 `y` 允许、`n` 拒绝、`q`/`Esc` 关闭；`j/k` 或上下键滚动，`PgUp/PgDn` 翻页，`[/]`
 或左右键切换文件，`#` 切换行号。普通状态执行 `/diff` 审阅当前 Git 工作区，
 `/diff staged` 只审阅暂存区，`/diff refresh` 重新采集。审阅内容会限制文件/hunk/字符
 数量并统一脱敏；敏感文件、二进制和超大文件不会展示正文。只有“是”会继续执行写入。
-该能力默认只在带前台 approver 的 REPL 的 default 模式启用；headless、SDK、
-`--auto-approve`、无前台审批和 `[ui].diff_review=false` 时不会额外弹出。
+该能力默认关闭；仅在带前台 approver 的 REPL 的 default 模式且 `[ui].diff_review=true` 时启用。headless、SDK、`--auto-approve` 或无前台审批时不会弹出。
 
 ### Custom / Plugin CommandSource
 
@@ -379,7 +378,7 @@ default_provider = "openai"          # openai / anthropic / gemini / mock
 
 [prompt]
 profile = "auto"                     # auto / default / claude / deepseek / openai / gemini
-release = "2026.11.21.1"             # 当前内置的不可变 Prompt Release
+release = "2026.12.22.1"             # 当前内置的不可变 Prompt Release
 calibration_baselines = []           # live baseline 路径；用于模型 Profile 校准
 
 [prompt.authoring]                   # 可选；默认不存在即关闭
@@ -414,7 +413,7 @@ haiku = "anthropic/claude-haiku-4-5"
 # DeepSeek 示例：haiku = "openai/deepseek-flash"
 
 [ui]
-diff_review = true                  # REPL 的 write_file/edit_file 写前显示 unified diff
+diff_review = false                 # 可选：REPL 的 write_file/edit_file 写前显示 unified diff 并审批
 mouse = false                       # native 模式：原生复制/滚轮全交给终端
                                     # fullscreen 模式：接管鼠标（拖动=选中并自动复制，
                                     # Shift+拖动交还终端）；true 额外启用面板/工具行点击
@@ -1544,7 +1543,7 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 |------|------|
 | 只读工具（get_time/read_file/grep/glob/find_refs/repo_map/check_syntax/memory_search/ask_user/update_plan，以及 list/load/read Skill） | 放行；显式 `deny/ask` 路径或工具规则优先；`ask_user` 无交互前台时工具结果 fail-closed |
 | read-only/plan 的网络工具（web_fetch/web_search/browser_*） | **拒绝**；只读模式只允许本地只读工具，需要网络请切回 default |
-| write_file/edit_file（普通路径） | REPL 默认 ASK 并显示 unified diff；显式 allow、headless、`--auto-approve` 或 `[ui].diff_review=false` 时按策略放行（受保护路径仍 ASK） |
+| write_file/edit_file（普通路径） | 默认放行；显式 ask 规则或 `[ui].diff_review=true` 时在 REPL 写前 ASK 并显示 unified diff（受保护路径仍 ASK） |
 | write/edit 受保护路径：`.git/`、`.krelcode/`、`krelcode.toml`、`.env*`、`*.pem/*.key/*.p12/*.pfx`、`id_rsa*`、`secrets.*`、`credentials*`、`.npmrc/.netrc/.pgpass/.htpasswd` | ASK（非交互拒绝） |
 | run_command 只读命令（ls/cat/grep/git status·log·diff…） | 放行 |
 | run_command 常规测试/格式化/类型检查/常见项目构建（pytest、ruff、mypy、npm test、cargo test、go test、make test…） | 放行 |

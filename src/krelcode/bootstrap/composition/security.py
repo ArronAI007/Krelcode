@@ -82,9 +82,9 @@ def build_policy(
     # otherwise a shell launched with --no-sandbox silently becomes AllowAll.
     ui_section = (config or {}).get("ui") or {}
     configured_review = (
-        bool(ui_section.get("diff_review", True))
+        bool(ui_section.get("diff_review", False))
         if isinstance(ui_section, dict)
-        else True
+        else False
     )
     layout = WorkspaceLayout.for_workspace(workspace_root)
     approval_case_store = LocalApprovalCaseStore(

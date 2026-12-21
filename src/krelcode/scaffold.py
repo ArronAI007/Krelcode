@@ -93,7 +93,7 @@ api_key_env = "GEMINI_API_KEY"
 
 # ---- TUI ----
 # [ui]
-# diff_review = true
+# diff_review = true   # 可选：写文件前先做 diff 审阅
 # mouse = false           # 默认保留原生复制和滚轮；true 启用面板/工具行点击
 # mode = "fullscreen"     # fullscreen（Alt Screen 视口）/ native（终端 scrollback）
 

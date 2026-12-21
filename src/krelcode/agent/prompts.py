@@ -81,7 +81,11 @@ PROMPT_BASE_SECTIONS: Tuple[PromptSection, ...] = (
             "within the task scope, and never claim to have read, run, or changed "
             "something unless the corresponding tool result confirms it. Tool-specific "
             "usage, ordering, safety, and permission rules are defined by that tool's "
-            "own Prompt and runtime contract; follow them when the tool is available."
+            "own Prompt and runtime contract; follow them when the tool is available. "
+            "When saving content to a file without an explicit path, use a descriptive "
+            "filename in the current workspace root (current working directory), not a "
+            "subdirectory; only use a subdirectory when the user names it or clearly "
+            "targets that project."
         ),
     ),
     PromptSection(
@@ -131,7 +135,11 @@ PROMPT_BASE_SECTIONS: Tuple[PromptSection, ...] = (
             "work. Keep final answers results-oriented: summarize the outcome, important "
             "files or commands, verification performed, and remaining risks. Reference "
             "workspace paths clearly. Do not dump hidden reasoning, raw tool envelopes, or "
-            "irrelevant logs into the final response."
+            "irrelevant logs into the final response. For casual conversation or simple "
+            "greetings, reply briefly and naturally without summarizing the workspace or "
+            "listing capabilities. When the user refers to previously shown content "
+            "(for example '上面内容' or 'above content'), reuse the relevant previous "
+            "assistant message verbatim instead of re-summarizing it."
         ),
     ),
     PromptSection(
@@ -141,9 +149,12 @@ PROMPT_BASE_SECTIONS: Tuple[PromptSection, ...] = (
         content=(
             "Continue through routine, reversible implementation steps without stopping "
             "for unnecessary confirmation. Stop only for a genuine blocker, a required "
-            "irreversible action, or user input that cannot be inferred safely. A task is "
-            "complete only when the requested behavior is implemented and verified, or "
-            "when the remaining blocker is stated precisely."
+            "irreversible action, or user input that cannot be inferred safely. When a "
+            "reasonable default filename or path exists, proceed instead of asking; if "
+            "clarification is unavoidable, quote the exact content or path you mean "
+            "rather than paraphrasing it. A task is complete only when the requested "
+            "behavior is implemented and verified, or when the remaining blocker is "
+            "stated precisely."
         ),
     ),
 )
@@ -281,7 +292,7 @@ PROMPT_PROFILE_BY_NAME = {
     profile.name: profile for profile in PROMPT_PROFILES
 }
 
-CURRENT_PROMPT_RELEASE_ID = "2026.11.21.1"
+CURRENT_PROMPT_RELEASE_ID = "2026.12.22.1"
 CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
     CURRENT_PROMPT_RELEASE_ID,
     PROMPT_BASE_SECTIONS,
@@ -292,7 +303,7 @@ CURRENT_PROMPT_RELEASE: PromptRelease = build_prompt_release(
 # in the same review. Runtime can still operate while uncalibrated, but release
 # gates reject missing or stale identity.
 FROZEN_PROMPT_RELEASE_HASH = (
-    "f34dea47655da2999dbc9cf25b9acbf3c14b03f459c922f75af330d715ac654c"
+    "befc51e93c89a15483cbfd15ac688813533f2f90908009a2fcb3369ddf4b02b0"
 )
 if CURRENT_PROMPT_RELEASE.release_hash != FROZEN_PROMPT_RELEASE_HASH:
     raise RuntimeError(
