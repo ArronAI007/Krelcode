@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+import shutil
+from dataclasses import dataclass, field
 
+from .tui.markdown_table import (
+    is_table_row,
+    is_table_separator,
+    render_table_block,
+)
 from .tui.terminal_caps import format_hyperlink, get_capabilities
 
 _BOLD = "\x1b[1m"
@@ -31,15 +37,44 @@ _STRIKE_RE = re.compile(r"~~([^~\n]+)~~")
 class MarkdownState:
     in_fence: bool = False
     fence_label: str = ""
+    table_lines: list[str] = field(default_factory=list)
+    table_confirmed: bool = False
+
+
+def _table_width() -> int:
+    columns = shutil.get_terminal_size((80, 24)).columns
+    return max(20, columns - 1)
 
 
 def render_markdown(text: str, enabled: bool = True) -> str:
     """Render Markdown to terminal-oriented text while preserving structure."""
     state = MarkdownState()
-    rendered = [
-        render_markdown_line(line, state, enabled)
-        for line in text.split("\n")
-    ]
+    source = text.split("\n")
+    rendered: list[str] = []
+    index = 0
+    while index < len(source):
+        line = source[index]
+        if (
+            not state.in_fence
+            and is_table_row(line)
+            and index + 1 < len(source)
+            and is_table_separator(source[index + 1])
+        ):
+            end = index + 2
+            while end < len(source) and is_table_row(source[end]):
+                end += 1
+            block = render_table_block(
+                source[index:end],
+                inline=lambda cell: _inline(cell, enabled),
+                enabled=enabled,
+                max_width=_table_width(),
+            )
+            if block is not None:
+                rendered.extend(block)
+                index = end
+                continue
+        rendered.append(render_markdown_line(line, state, enabled))
+        index += 1
     return "\n".join(rendered)
 
 
@@ -184,25 +219,104 @@ class MarkdownStream:
         output: list[str] = []
         while "\n" in self._pending:
             line, self._pending = self._pending.split("\n", 1)
-            output.append(render_markdown_line(
-                line, self.state, self.enabled))
-            output.append("\n")
+            output.append(self._feed_line(line))
         if (
             self._pending
             and not self.state.in_fence
+            and not self.state.table_lines
             and not self._looks_markdown_block(self._pending)
         ):
             output.append(render_inline(self._pending, self.enabled))
             self._pending = ""
             self._passthrough_line = True
-        elif len(self._pending) >= self.soft_limit and not self.state.in_fence:
+        elif (
+            len(self._pending) >= self.soft_limit
+            and not self.state.in_fence
+            and not self.state.table_lines
+        ):
             output.append(render_markdown_line(
                 self._pending, self.state, self.enabled))
             self._pending = ""
             self._passthrough_line = True
         return "".join(output)
 
+    def _feed_line(self, line: str) -> str:
+        state = self.state
+        if state.in_fence:
+            return render_markdown_line(line, state, self.enabled) + "\n"
+        if state.table_confirmed:
+            if is_table_row(line):
+                state.table_lines.append(line)
+                return ""
+            return self._flush_table() + self._feed_line(line)
+        if len(state.table_lines) == 1:
+            if is_table_separator(line):
+                state.table_lines.append(line)
+                state.table_confirmed = True
+                return ""
+            previous = state.table_lines.pop()
+            rendered = render_markdown_line(previous, state, self.enabled)
+            return rendered + "\n" + self._feed_line(line)
+        if is_table_row(line):
+            state.table_lines = [line]
+            return ""
+        return render_markdown_line(line, state, self.enabled) + "\n"
+
+    def _flush_table(self, *, final: bool = False) -> str:
+        state = self.state
+        lines = state.table_lines
+        confirmed = state.table_confirmed
+        state.table_lines = []
+        state.table_confirmed = False
+        if not lines:
+            return ""
+        if confirmed:
+            block = render_table_block(
+                lines,
+                inline=lambda cell: _inline(cell, self.enabled),
+                enabled=self.enabled,
+                max_width=_table_width(),
+            )
+            rendered = block if block is not None else [
+                render_markdown_line(line, state, self.enabled)
+                for line in lines
+            ]
+        else:
+            rendered = [
+                render_markdown_line(line, state, self.enabled)
+                for line in lines
+            ]
+        if final:
+            return "\n".join(rendered)
+        return "".join(line + "\n" for line in rendered)
+
     def finish(self) -> str:
+        state = self.state
+        if state.table_lines:
+            pending = self._pending
+            self._pending = ""
+            if pending:
+                if state.table_confirmed and is_table_row(pending):
+                    state.table_lines.append(pending)
+                elif (
+                    len(state.table_lines) == 1
+                    and is_table_separator(pending)
+                ):
+                    state.table_lines.append(pending)
+                    state.table_confirmed = True
+                else:
+                    table_text = self._flush_table(final=True)
+                    was_passthrough = self._passthrough_line
+                    self._passthrough_line = False
+                    pending_text = (
+                        render_inline(pending, self.enabled)
+                        if was_passthrough
+                        else render_markdown_line(
+                            pending, state, self.enabled)
+                    )
+                    return table_text + (
+                        "\n" if table_text else "") + pending_text
+            return self._flush_table(final=True)
         if not self._pending:
             return ""
         pending = self._pending
@@ -227,6 +341,7 @@ class MarkdownStream:
             stripped.startswith(("#", ">", "|", "```", "~~~"))
             or re.match(r"^(?:[-*+]\s+|\d+\.\s+)", stripped)
             or "**" in text
+            or "|" in text
             or "`" in text
             or "~~" in text
             or re.search(r"\[[^\]\n]+\]\(", text)
