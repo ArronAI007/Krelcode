@@ -1,6 +1,4 @@
-# Krelcode Memory 技术架构
-
-> 本文基于 Krelcode 当前仓库实现整理（版本 `0.81.0`），覆盖 `src/krelcode/session/memory*.py`、`agent/context/context_source.py`、`agent/prompt/memory_contract.py`、`contracts/memory_governance.py`、`core/evidence.py`、`bootstrap/composition/*` 等模块。文档聚焦“长期 Agent Memory”，不包括短期对话历史、Working Context 与 Knowledge（它们分别有独立设计，但会在注入层汇合）。
+> 本文基于 Krelcode 当前仓库实现整理（版本 `0.81.0`），以**长期 Agent Memory**（`src/krelcode/session/memory*.py`）为核心，同时覆盖与它同属“广义记忆/上下文”家族的 Working Context、对话历史与 Structured Compact、Knowledge / Code Graph、Media Memory、Checkpoint/Resume/Fork/Rewind 以及统一 Prompt 注入与缓存机制，因为它们共享同一个 Evidence 边界与注入通道。产品语义的命令/配置速查见 [`docs/context-and-memory.md`](context-and-memory.md)。
 
 ---
 
@@ -21,6 +19,14 @@
 13. 配置、命令与运维
 14. 扩展点与架构约束
 15. 术语与代码索引
+16. 广义记忆家族：全栈视图
+17. Working Context 架构
+18. 对话历史、Tool Microcompact 与 Structured Compact
+19. Knowledge 与 Code Graph
+20. Media Memory（多模态记忆）
+21. Checkpoint、Resume、Fork 与 Rewind
+22. 统一上下文装配、证据通道与缓存边界
+23. 与开源方案的简要对照
 
 ---
 
@@ -901,10 +907,246 @@ revalidate_on_search = true
 | `src/krelcode/session/stream_json_memory.py` | stream-json 事件映射 |
 | `src/krelcode/session/commands/handlers/memory_ops.py` | `/memory` 命令处理 |
 | `src/krelcode/bootstrap/composition/foundation.py` / `runtime.py` / `tools.py` | 生产装配（store/适配器/lineage/AutoMemory/Dream/工具注册） |
+| `src/krelcode/agent/context/working_context.py` / `working_context_source.py` | Working Context 存储与动态 runtime ContextLayer |
+| `src/krelcode/agent/context/compression.py` / `compact_summary.py` / `summary_chunking.py` | Tool Microcompact、Structured Compact v2 与分块摘要 |
+| `src/krelcode/agent/context/compact_scheduler.py` / `session/compact_checkpoint.py` | 后台压缩与压缩前现场 checkpoint |
+| `src/krelcode/knowledge/*.py` / `agent/context/knowledge_context_source.py` | 版本化 Knowledge 索引、混合检索与 L7 Evidence 注入 |
+| `src/krelcode/session/media_memory.py` / `media_memory_tool.py` / `contracts/media_memory.py` | 多模态 Artifact + 文本投影记忆与 `media_memory_ingest` 工具 |
+| `src/krelcode/agent/context/context_checkpoint*.py` / `contracts/state.py` / `storage/state_store.py` | Context/Compact/State checkpoint 与恢复事务边界 |
+| `src/krelcode/session/rewind.py` / `restore.py` | Resume/Fork/Rewind 现场恢复协调 |
 
 ---
 
-## 16. 与开源方案的简要对照
+## 16. 广义记忆家族：全栈视图
+
+Krelcode 没有把所有“记住的东西”都塞进长期 Memory Store，而是按生命周期与信任等级拆成多个家族，并在 Prompt 装配层统一隔离：
+
+| 家族 | 主要代码 | 存储 / 生命周期 | 注入位置与角色 |
+|---|---|---|---|
+| **Working Context** | `agent/context/working_context*.py` | 会话内内存快照 + checkpoint 记录；有界、脱敏、可重建 | 动态 runtime 层 `runtime:working-context`，untrusted data，不进长期 Memory |
+| **长期 Memory** | `session/memory*.py` | JSONL 权威 + revision/lock + 视图；跨会话持久 | L7 Evidence（`memory:scoped` / `memory:retrieval`），untrusted |
+| **对话 History / Tool Results** | `core/messages.py`、`session/recorder.py`、`session/session_files.py` | 会话 JSONL；超预算时先微压缩再结构化压缩 | provider messages 历史，非指令/非证据结构 |
+| **Structured Compact** | `agent/context/compact_summary.py`、`compression.py`、`session/compact_checkpoint.py` | 会话交接摘要；checkpoint 可恢复压缩前现场 | 作为 compact summary message 进入 history |
+| **Knowledge** | `knowledge/*.py`、`agent/context/knowledge_context_source.py` | 文档源 + 派生索引（chunk/embedding/watermark） | L7 Evidence（`EvidenceSource.KNOWLEDGE`）+ `knowledge_search` 工具 |
+| **Media Memory** | `session/media_memory.py`、`media_memory_tool.py`、`contracts/media_memory.py` | 不可变 Artifact + 投影为长期 Memory 文本（默认 session scope） | 与 Memory 共享 Evidence 通道，原件可回查 |
+| **Checkpoint / State** | `context_checkpoint*`、`compact_checkpoint.py`、`contracts/state.py`、`storage/state_store.py` | `context-checkpoints/`、`compact-checkpoints/`、`state/checkpoints/` | 不直接进入请求，仅供 resume/fork/rewind 恢复现场 |
+
+```mermaid
+flowchart LR
+  subgraph LTM["持久记忆家族"]
+    MEM["长期 Memory<br/>JSONL+revision"]
+    MEDIA["Media Memory<br/>Artifact+Memory"]
+    KNOW["Knowledge<br/>文档+代码图索引"]
+  end
+  subgraph SES["会话记忆家族"]
+    WC["Working Context<br/>goal/plan/files/errors"]
+    HIS["History / Tool Results"]
+    SUM["Structured Compact<br/>8 字段交接摘要"]
+  end
+  subgraph CKPT["连续性基础设施"]
+    CC["ContextCheckpoint<br/>context-checkpoints/"]
+    CP["CompactCheckpoint<br/>compact-checkpoints/"]
+    SC["StateCheckpointBundle<br/>state/checkpoints/"]
+  end
+  WC --> CC
+  HIS --> CP
+  MEM --> CC
+  MEM --> SC
+  CP --> SC
+  CC --> SC
+  MEDIA --> MEM
+  MEM -->|L7 Evidence| ASM["PromptAssembler + EvidenceChannel"]
+  MEDIA -->|L7 Evidence| ASM
+  KNOW -->|L7 Evidence| ASM
+  WC -->|runtime layer| ASM
+  HIS -->|messages| ASM
+  SUM -->|summary message| ASM
+```
+
+这张图揭示了两条正交边界：**生命周期边界**（会话内 vs 跨会话）与**信任边界**（Instruction vs Evidence vs 普通消息）。Memory 家族跨会话但只能是 Evidence；Working Context 与 History 是会话内材料但也不能伪装成系统指令；Compact 只负责会话交接，不能自动升级为长期记忆。
+
+---
+
+## 17. Working Context 架构
+
+### 17.1 定位
+
+`agent/context/working_context.py` 的模块 docstring 直接写明：Working Context **intentionally not long-term memory**。它是当前任务的“工作台”：
+
+- **会话级**：不跨会话持久化；
+- **有界**：默认最多 24 条条目（`max_entries=24`），超出按优先级淘汰并记录 `dropped_entries` 与 `sequence`；
+- **脱敏**：所有文本经 `_bounded_text`（可选 `SecretRedactor` + 内置密钥键值回退正则），metadata 经 `_safe_metadata_value` 限制长度与列表/字典规模；
+- **可重建**：可从历史重建（`rebuild_from_history`），也可从 checkpoint 恢复（`restore_snapshot`）。
+
+### 17.2 数据模型
+
+`WORKING_CONTEXT_KINDS` 定义了 11 类条目：`goal / plan / decision / critical_constraint / file / command / error / verification_gap / observation / open_issue / task_directive`，并支持 `task→goal`、`todo→plan`、`files→file` 等别名。每类有固定展示优先级（`open_issue/error/verification_gap` 最高，`observation` 最低），渲染时按优先级组织。
+
+核心对象：
+
+- `WorkingEntry`：`id/kind/content/metadata/sequence/timestamp` 等，支持 `as_record()`；
+- `WorkingContextSnapshot`：`text`（渲染后的可注入文本）、`entries`、`sequence`、`count`、`token_count`、`char_count`、`counts_by_kind`、`dropped_entries` 等；
+- `WorkingContextStore`：可克隆、可清空、可重建的内存存储。
+
+### 17.3 写入与失效语义
+
+Working Context 的写入来自 turn 生命周期与工具结果，而非外部用户命令：
+
+- `begin_turn(turn_id, user_input)`：记录当前目标（goal）；
+- `record_plan / record_decision / record_error / record_tool_result / record_tool_message`：从计划、决策、错误与工具结果中提取或更新条目；工具 metadata 经 `compact_tool_metadata()` 压缩；
+- `upsert / remove / clear`：显式维护；
+- `invalidate_files()`：当文件被修改/回滚时移除陈旧的文件事实（记录 `invalidated_entries`）；`rewind` 后若文件 Hash 变化也会调用该逻辑；
+- `rebuild_from_history()`：在压缩降级或恢复时从历史重建工作现场。
+
+### 17.4 注入与恢复
+
+`working_context_source.py::WorkingContextSource` 把快照投影为 `ContextLayer`：
+
+- `id="runtime:working-context"`，`category=CATEGORY_RUNTIME`，`trust=untrusted`；
+- 如果当前 Working Context 只有一条与最新 user 消息完全相同的 goal，则不注入，避免重复消耗 token；
+- 它只依赖快照协议（duck-typed protocol），不反向 import store，保持 context 装配层与 store 解耦；
+- 通过 `ContextRequest.working_context` 或 store 获取快照；
+- `context_checkpoint` 与 `StateCheckpointBundle.working_context_sequence` 记录其版本序号，用于恢复与缓存失效判断。
+
+Working Context 与长期 Memory 的边界由存储层硬性约束：`MemoryStore.add(..., memory_class="working")` 会直接抛错，拒绝把临时工作状态写入长期记忆。
+
+---
+
+## 18. 对话历史、Tool Microcompact 与 Structured Compact
+
+### 18.1 历史持久化
+
+对话历史由 `core/messages.py` 的统一 `Message` 模型表示，`session/recorder.py` 订阅事件把消息以 JSONL 形式写入会话文件（`sessions/<id>.jsonl`），`session/session_files.py` 提供 `new_session_path()` 与 `load_history()` 恢复历史。`session/entry_store.py` / `entry_tree.py` / `entry_recorder.py` 则提供更细粒度的入口树与投影视图，支持会话分支、回放与 entry 级游标。
+
+### 18.2 两级压缩
+
+`agent/context/compression.py` 的 docstring 概括了压缩策略：
+
+1. **Tool Microcompact（零 LLM、确定性、幂等）**：
+   - 先做无损去重：同工具 + 同内容 sha256 的重复结果，保留最新一条原文，其余替换为一行标记；
+   - 再做有损驱逐：保护当前 turn、最近工具、错误、写/编辑确认、plan 与 ask_user 结果，把较旧的大输出替换为结构化摘要或一行引用；
+   - **不删消息**，只改内容，assistant/tool 配对永远完整；
+   - 报告 `deduped_count` / `deduped_saved_tokens` / `evicted` 等，标记结果不再重复计数。
+2. **Structured Compact v2（必要时调用模型）**：
+   - 只在 turn 边界切割，且切点不会落在 assistant(tool_calls) 与其 tool 结果之间；
+   - 输出严格 JSON schema，固定八字段：`goal / completed / decisions / files / tests / open_issues / next_steps / critical_constraints`，`additionalProperties=false`；
+   - 可配置更便宜的摘要模型（`[context].compact_summary_model`），失败语义显式：配置错误 `configured_failed`、调用失败回退主模型 `fallback`、解析失败重试后降级；
+   - 模型调用失败或 Schema 不合法时，从 **Working Context + 结构化工具元数据** 生成降级摘要，已有摘要始终参与合并；
+   - 分块摘要（`summary_chunking.py`）保证片段不漏消息，失败块降级为原文渲染并标记 `degraded`，覆盖事实通过 `ContextCompacted` 事件暴露；
+   - 后台压缩（`compact_scheduler.py`）在 `RunFinished` 后按水位比例对深拷贝历史执行，提交前比对 history digest，状态变化则丢弃结果。
+
+### 18.3 Compact Checkpoint 与恢复
+
+`session/compact_checkpoint.py` 把压缩前现场持久化到 `.krelcode/compact-checkpoints/<checkpoint_id>.json`：包含完整脱敏 history、结构化摘要、精确 Working Context 与任务文件 SHA-256。`restore_compact_checkpoint()` 供 `/rewind` 恢复；若工作区文件已变化，会移除陈旧文件事实并记录 open issue。
+
+重要边界：Compact 摘要只属于当前会话交接，**不是长期记忆**，不应自动晋升为 `MemoryEntry`；它通过 history message 参与下一轮请求，而长期 Memory 通过 L7 Evidence 参与，两者不会互相替代。
+
+---
+
+## 19. Knowledge 与 Code Graph
+
+### 19.1 独立于 Memory 的版本化知识
+
+Knowledge 回答“外部既有文档/组织知识写了什么”，与“模型运行中学到的长期记忆”不同，实现在 `src/krelcode/knowledge/`：
+
+- 默认扫描 `<workspace>/.krelcode/knowledge/**/*.md|txt|rst` 与 `~/.krelcode/knowledge/**`，可通过 `[knowledge].organization_path` 增加组织目录；
+- 同名 `*.meta.json` sidecar 声明 `title/version/tags/acl/expires_at/updated_at` 等元数据；检索前执行 scope、ACL、tag、freshness 过滤，过期默认不注入；
+- `chunking.py` 保留标题路径、父级上下文、源码行号、代码块语言与表格标记；
+- 派生索引用 `DerivedViewWatermark` 管理，支持 `authoritative/snapshot/derived_ok/latest_available` 读取一致性；parser/chunker/embedding 版本变化会使对应派生索引失效；
+- 检索：本地 BM25 词法召回 + 可选 OpenAI-compatible 向量（`embeddings.py`）通过 RRF 融合，再由 `DeterministicKnowledgeReranker` 按 authority/freshness/scope/标题路径/代码块/提示注入风险等特征确定性重排并给出 breakdown；
+- 派生构建任务通过 Outbox 记录 claim/retry/lease/死信，Metrics 汇总索引年龄、outbox 深度与 stale-hit rate。
+
+### 19.2 Code Graph 与实体锚点
+
+`tools/code_graph.py` 与相关模块提供 `code_impact` 只读分析：Python AST / JS-TS tree-sitter 抽取模块、符号、导入、引用、测试关系，配置 LSP 时补充引用；图可见性可在 `.krelcode/semantics/visibility.json` 按 principal 过滤；Ontology Schema 与 extractor 版本独立持久化并支持受控 schema-migrate/rollback。
+
+Knowledge/Memory/Code Graph 三者共享稳定实体 ID（`code_entities` 锚点），但权威与生命周期相互独立：Knowledge 随文档版本变化，Code Graph 随代码与 schema 版本重建，Memory 跨会话且需审核/生命周期治理。
+
+### 19.3 注入与工具
+
+- `agent/context/knowledge_context_source.py::KnowledgeContextSource` 根据请求文本构造 `KnowledgeQuery`（默认 `limit=4`、`max_tokens=1400`、`include_expired=False`），执行身份过滤后把命中包装为 `EvidenceRecord(source=KNOWLEDGE)`，注入 L7；metadata 只含 hit/document/source/scope/version/权限与分数，不含正文；
+- `knowledge_search` 为只读工具，供模型按需查询；
+- 与 Memory 共享统一 `<evidence_set role="non-instruction">` envelope，因此同一套注入安全规则同时覆盖两者。
+
+---
+
+## 20. Media Memory（多模态记忆）
+
+`session/media_memory.py::MediaMemoryService` 把多模态资产接入长期 Memory 体系，采用“**不可变 Artifact + 可检索文本投影**”双存储：
+
+- **Artifact**：图片/音频/视频原件写入 `ArtifactStore`（带 provenance、状态、保留策略与内容摘要），保持可回查与可验证；
+- **文本投影**：OCR、caption、alt text、transcript、frame summary、filename、user note、metadata 等 `MediaRepresentation`（`contracts/media_memory.py`）经 `MemoryStore.add()` 写入长期记忆，默认 `scope=session`（可指定 user/project），并获得同样的脱敏、结构化校验、验证上下文（`capture_memory_validation_context`）与 revision 语义；
+- **关联**：支持 `file_refs`、`symbol_refs`、`code_entities`、任务/会话/工具调用来源与时间信息，可与 Knowledge/Code Graph 锚点关联；
+- **分析器**：`default_media_analyzer()` 提供可插拔 `MediaAnalyzerPort`；可注入 `MediaEmbeddingIndexPort` 做多模态检索索引；
+- **工具**：`media_memory_ingest`（`session/media_memory_tool.py`）是 discoverable 的读写工具，支持 `path/media_type/name/caption/ocr_text/transcript/frame_summaries/file_refs/symbol_refs/scope` 等参数，校验路径在工作区内并遵守写权限；
+- **读取**：摄入后的文本投影会出现在 `MEMORY.md` 索引/主题与 `memory_search` 中，原件通过 Artifact 引用回查，形成“文本可检索、原件可验证”的证据链。
+
+因此 Media Memory 不是独立的第二条 Memory 存储，而是长期 Memory 的多模态入口与 Artifact 联动层。
+
+---
+
+## 21. Checkpoint、Resume、Fork 与 Rewind
+
+Krelcode 用三类 checkpoint 把不同记忆家族绑定到可恢复的语义现场：
+
+### 21.1 ContextCheckpoint（`context-checkpoints/`）
+
+由 `agent/context/context_checkpoint*.py` 维护，记录最近一次真实请求的：
+
+- PromptPlanSnapshot / ContextPlanSnapshot（Fragment 来源、layer、stability、token、裁剪原因、hash）；
+- ContextCacheLedger（stable/dynamic/instruction/evidence/tool catalog/history hash、cache-miss 归因）；
+- Working Context 序号、history digest、Memory evidence IDs、compact checkpoint 引用；
+- Resume 后的 `restored_from_checkpoint_id` 与 invalidation 原因。
+
+`/resume` 恢复 history 与最近 checkpoint，校验文件 hash、刷新 Git/目录/rules，重建 Working Context 并重新检索相关 Memory（`resume_invalidations` 明确记录哪些现场需要刷新），不沿用旧 Git 状态。
+
+### 21.2 CompactCheckpoint（`compact-checkpoints/`）
+
+保存压缩前完整脱敏 history、Structured Compact 摘要、精确 Working Context 与任务文件 SHA-256，供 `/rewind` 恢复；恢复后若文件变化会失效陈旧文件事实。
+
+### 21.3 StateCheckpointBundle（`contracts/state.py`）
+
+统一的任务/会话恢复点，字段包括：
+
+- `bundle_id / session_id / turn_id / task_id`；
+- `context_checkpoint_id / compact_checkpoint_id / working_context_sequence`；
+- `history_digest`、`plan`、`todos`、`runtime_state`；
+- 事务性字段：`components / component_digests`、`transaction_id`、`snapshot_digest`、`status(draft/staged/committed)`、`sequence`、`parent_snapshot_id`、`event_sequence/event_digest`。
+
+存储路径在 `.krelcode/state/checkpoints/`（`storage/state_store.py`），可通过 `/state` 查看最近 bundle。它把 Context/Compact/Working/Task 状态统一引用到一个可提交、可恢复的事务边界，避免各家族恢复时版本错配。
+
+### 21.4 Resume / Fork / Rewind 对 Memory 的影响
+
+- **Resume**：重新检索相关 Memory 并以 `RetrievedMemoryContextSource` 注入；保留 cache ledger 身份，`resume_invalidations` 标明 workspace/文件/Memory/Working Context 哪些需要刷新；
+- **Fork**：复制 checkpoint 引用与 session scope 的独立记忆副本（`MemoryStore.copy_session`），不共享可变状态，后续写入互不影响；
+- **Rewind**：`session/rewind.py::RewindCoordinator` 与 `TurnTimeline` 按 turn 恢复 history、compact 前现场、文件 checkpoint、plan/审批/权限，并调用 Working Context 失效逻辑，保证恢复后的 `ContextPlan` 与 history 一致。
+
+---
+
+## 22. 统一上下文装配、证据通道与缓存边界
+
+所有这些“记忆家族”最终在 `PromptAssembler` 与 `EvidenceChannel` 汇合，但位置与信任级别严格固定：
+
+| 家族 | 所在层级/通道 | trust | cacheable | compactable | 说明 |
+|---|---|---|---|---|---|
+| 规则/基础 Prompt | L0-L4 instructions | trusted/managed | 是 | 否 | 稳定前缀 |
+| memory:lifecycle-contract | L5 mode contract | managed | 是 | 否 | 写入/状态边界规则 |
+| Skill / Tool Playbooks | L6 | managed | 视内容 | 否 | 契约说明 |
+| Memory / Knowledge / Web / MCP | L7 EvidenceChannel | untrusted | 否 | 是 | `<evidence_set>` envelope，绑定 user-turn anchor |
+| Working Context | runtime 动态层 | untrusted | 否 | 是 | 仅会话内任务现场 |
+| History / Tool Results | provider messages | — | 按前缀 | 先微压缩再摘要 | 会话历史 |
+| Structured Compact | history 中的 summary message | — | 按前缀 | 否 | 会话交接，不升级为 Memory |
+| Reminder | L12 turn reminder | untrusted/managed 按来源 | 否 | 是 | 每 turn 选择一次 |
+
+缓存与可观测层的三个关键性质：
+
+1. `ProviderMessages` 区分 `stable_system_blocks` 与 `dynamic_system_blocks`，分别计算 `stable_hash/dynamic_hash`；Anthropic 由自适应断点规划器在 tools → stable system → messages 前缀上选 `cache_control`，OpenAI-compatible 在 wire 合并但保留元数据边界；
+2. Memory/Knowledge 属于动态 Evidence，不进入 stable prefix；变化只改变 `evidence_hash` 与最终请求 digest，不影响 `instruction_hash/stable_hash`，`/context ledger` 可精确归因 cache miss；
+3. `ContextPlanSnapshot` 持久化到 ContextCheckpoint，`/context plan|why|sources|cache|ledger` 可直接解释最近真实请求的来源、裁剪原因、命中 ID/token/hash 与恢复现场，且不含正文。
+
+---
+
+## 23. 与开源方案的简要对照
 
 更完整的开源生态调研见 [`docs/agent-memory-landscape.md`](agent-memory-landscape.md)。与主流开源方案相比，Krelcode Memory 的差异化优势与待补点如下：
 
