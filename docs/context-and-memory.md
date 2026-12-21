@@ -364,6 +364,152 @@ Memory 命中数量或“记住了更多内容”，必须以任务成功和污�
 
 ## 6. Memory 数据模型与作用域
 
+### 6.0 Memory 架构总览
+
+```mermaid
+flowchart TB
+  subgraph ENTRY["① 入口层"]
+    CMD["/memory 命令<br/>session/commands/handlers/memory_ops.py"]
+    AGENT["Agent turn<br/>assemble → model → tool → replay"]
+    TOOL["memory_search（只读工具）<br/>session/memory_tool.py"]
+  end
+
+  subgraph WRITE["② 写入管线（控制面）"]
+    EXTRACT["候选提取<br/>memory_candidate_extractor.py<br/>记住/纠正/测试命令复用/架构确认/任务事实"]
+    COORD["协调 + 审核<br/>memory_candidate_coordinator.py"]
+    CQ[("candidates.jsonl<br/>project-local 审核队列")]
+    DREAM["AutoDream 离线治理<br/>memory_dream.py<br/>重复/冲突/碎片/失效路径"]
+    DQ[("dream.jsonl 提案")]
+  end
+
+  subgraph STORE["③ MemoryStore 门面与能力（core）"]
+    FACADE["memory.py — MemoryStore<br/>单一入口"]
+    STORAGE["memory_storage.py<br/>读写 / flock / revision / 原子写"]
+    VIEWS["memory_views.py<br/>MEMORY.md + topics/*.md 派生重建"]
+    MMIG["memory_migration.py<br/>迁移与备份"]
+    MCTX["memory_context.py<br/>Evidence 投影"]
+    MLIFE["memory_lifecycle.py + tombstones + revalidation<br/>生命周期 / 墓碑 / 再验证"]
+    MLIN["memory_lineage.py<br/>lineage.jsonl（无正文审计）"]
+  end
+
+  subgraph DATA["④ 存储：JSONL 为权威，视图为派生"]
+    U[("user 作用域<br/>~/.krelcode/memory/entries.jsonl")]
+    P[("project 作用域<br/>workspace/.krelcode/memory/entries.jsonl")]
+    S[("session 作用域<br/>memory/sessions/session-id.jsonl")]
+    LOCK[("*.lock + *.revision")]
+    IDX[("MEMORY.md<br/>200 主题 / 24k 字符上限")]
+    TOP[("topics/*.md<br/>按需读取正文")]
+  end
+
+  subgraph RECALL["⑤ 召回与注入（证据面）"]
+    RETR["memory_retrieval.py<br/>可解释打分：lexical/BM25/vector/relation<br/>+ stability/decay/lifecycle/pinned"]
+    GUARD["治理过滤<br/>memory_asset_allowed + MemoryAccessGrant<br/>scope/type/sensitivity/id fail-closed"]
+    SRC["MemoryContextSource / RetrievedMemoryContextSource<br/>agent/context/context_source.py"]
+    FRAG["L7 Evidence Fragment（untrusted, requires_validation）<br/>memory:scoped / subagent:inherited-memory"]
+  end
+
+  subgraph OBS["⑥ 观测与评测"]
+    EVT["事件：memory_loaded / memory_written / memory_candidate"]
+    MET["memory_metadata_index.py<br/>index_latency_ms / metrics"]
+    AB["memory_recall_eval.py / memory_ab_eval.py"]
+  end
+
+  CMD --> FACADE
+  EXTRACT --> COORD
+  COORD --> CQ
+  COORD --> FACADE
+  DREAM --> DQ
+  DQ --> CMD
+  CQ --> CMD
+
+  FACADE --> STORAGE
+  STORAGE --> U
+  STORAGE --> P
+  STORAGE --> S
+  STORAGE --> LOCK
+  STORAGE --> MLIN
+  STORAGE --> MLIFE
+  STORAGE --> VIEWS
+  VIEWS --> IDX
+  VIEWS --> TOP
+  FACADE --> MMIG
+  FACADE --> MCTX
+
+  FACADE --> RETR
+  RETR --> GUARD
+  GUARD --> SRC
+  IDX -.->|每轮常驻索引（只有标题/hook）| SRC
+  TOP -.->|memory_search(id 或 topic) 按需读正文| TOOL
+  SRC --> FRAG
+  FRAG --> AGENT
+  AGENT --> TOOL
+  TOOL --> GUARD
+  TOOL --> RETR
+
+  RETR --> EVT
+  STORAGE --> EVT
+  EVT --> MET
+  RETR --> AB
+```
+
+**请求期注入位置（一次 turn 内）**
+
+```text
+PromptAssembler
+ ├─ L0-L4  Instruction（managed/user/project/agent rules）  ← trusted, cacheable
+ ├─ L5     memory:lifecycle-contract（写入边界规则）
+ ├─ L6     Skill / Tool Playbooks
+ ├─ L7     Memory Evidence（动态 block，不缓存）
+ │          ├─ MEMORY.md 有界索引（常驻，仅标题/hook）
+ │          └─ RetrievedMemory（按 query/scope/pinned 召回）
+ │          统一包成 <evidence_set role="non-instruction">，走 EvidenceChannel
+ ├─ L8-L11 Working/History/Tool Results
+ └─ L12    Reminder / 动态附件
+```
+
+**写入链路（两条入口）**
+
+```text
+路径 A：显式命令
+  /memory add|correct|pin|forget|revoke|restore
+        └─> MemoryStore（memory.py）
+              ├─ 脱敏 SecretRedactor + 密钥过滤
+              ├─ 结构校验（feedback/project 必须有 Why + How）
+              ├─ 取 *.lock → 比对 expected_revision
+              ├─ 原子重写 entries.jsonl + 推进 *.revision
+              └─ 重建 MEMORY.md / topics/*.md，记 metadata index 与 lineage
+
+路径 B：Auto Memory 候选
+  turn 结束 / 消息事件
+        └─> extractor 提取候选（含触发源、证据摘要、Why/How 补全）
+              └─> coordinator 脱敏 + 规范化去重 + 保守冲突检测
+                    └─> candidates.jsonl（revision 语义独立）
+                          ├─ mode=suggest（默认）：等待 /memory review accept|reject
+                          └─ mode=auto：置信度≥阈值、无冲突、结构完整才写入
+```
+
+**召回与读取链路**
+
+```text
+scope/identity/sensitivity/id 白名单（MemoryAccessGrant，fail-closed）
+  └─> score_memory_entry
+        lexical 0.35 + bm25 0.20 + vector 0.15 + relation 0.10
+        + stability + 0.1*decay + 0.1*lifecycle + origin_bonus
+        - review_penalty + pinned(+1.0)
+  └─> 命中渲染为 L7 Evidence Fragment
+模型按需调用 memory_search(query | id | topic) 才展开 topics/*.md 正文
+```
+
+关键硬约束：
+
+| 原则 | 实现位置 |
+|---|---|
+| Memory 永远只是 Evidence，不是 Instruction | `contracts/` 来源角色 + `core/evidence.py` envelope + L7 动态 block |
+| JSONL 是唯一权威，Markdown 只是可重建视图 | `memory_storage.py`（写）+ `memory_views.py`（派生重建） |
+| 多写者并发不静默覆盖 | 每 scope 独立 `*.lock` + `*.revision`，`MemoryRevisionConflict` |
+| 跨作用域不泄漏 | `user` scope 视图只写 `~/.krelcode/memory/`；AutoDream 只治理 project |
+| 敏感内容不落盘 | 写前 `SecretRedactor`，事件与 lineage 只带 ID/token/hash，不带正文 |
+
 每条记忆结构固定为：
 
 ```json
