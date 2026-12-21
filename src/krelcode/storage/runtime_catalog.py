@@ -386,7 +386,7 @@ def _put(catalog: object, manifest: StateObjectManifest) -> None:
         left, right = existing.to_dict(), manifest.to_dict()
         for key in (
             "created_at", "updated_at", "last_used_at",
-            "access_count", "last_verified_at",
+            "access_count", "last_verified_at", "manifest_digest",
         ):
             left.pop(key, None)
             right.pop(key, None)
