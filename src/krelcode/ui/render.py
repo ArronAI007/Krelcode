@@ -541,7 +541,7 @@ class StreamRenderer(ToolLineMixin):
         if self._on_tool_block is not None:
             if rendered_result is None:
                 preview, inline, hidden = preview_lines(
-                    record.content, TOOL_INLINE_LINES)
+                    record.content, TOOL_INLINE_LINES, width=self._panel_width(), enabled=self._color, tool_name=record.tool_call.name)
             else:
                 preview = list(rendered_result.lines)
                 inline = rendered_result.visible_rows

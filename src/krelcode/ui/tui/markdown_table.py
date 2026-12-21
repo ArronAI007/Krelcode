@@ -12,6 +12,7 @@ __all__ = [
     "is_table_separator",
     "parse_cells",
     "render_table_block",
+    "render_text_tables",
 ]
 
 _DIM = "\x1b[2m"
@@ -119,8 +120,28 @@ def render_table_block(
     aligns = _alignments(lines[1])
     if aligns is None:
         return None
-    header = parse_cells(lines[0])
-    rows = [parse_cells(line) for line in lines[2:]]
+    return _render_table_data(
+        parse_cells(lines[0]),
+        aligns,
+        [parse_cells(line) for line in lines[2:]],
+        inline=inline,
+        enabled=enabled,
+        max_width=max_width,
+    )
+
+
+def _render_table_data(
+    raw_header: Sequence[str],
+    raw_aligns: Sequence[str],
+    raw_rows: Sequence[Sequence[str]],
+    *,
+    inline: Callable[[str], str],
+    enabled: bool,
+    max_width: int,
+) -> Optional[list[str]]:
+    header = list(raw_header)
+    aligns = list(raw_aligns)
+    rows = [list(row) for row in raw_rows]
     columns = max(
         [len(header), len(aligns)]
         + [len(row) for row in rows]
@@ -219,4 +240,91 @@ def render_table_block(
         for row in rendered_rows:
             output.extend(render_row(row))
     output.append(_border("└", "┴", "┘", widths, enabled))
+    return output
+
+
+def _is_pipe_text_row(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or "|" not in line:
+        return False
+    if stripped.startswith(("#", ">", "```", "~~~")):
+        return False
+    cells = parse_cells(line)
+    return len(cells) >= 2 and any(cell.strip() for cell in cells)
+
+
+def render_text_tables(
+    lines: Sequence[str],
+    *,
+    inline: Callable[[str], str],
+    enabled: bool,
+    max_width: int,
+    allow_separatorless: bool = True,
+) -> list[str]:
+    """Render pipe tables embedded in plain tool output text.
+
+    Search tool snippets often contain table rows without a Markdown
+    separator row (e.g. ``Benchmark | Old | New`` followed by a data row),
+    so repeated pipe rows with matching column counts are treated as a
+    table; a standalone pipe header with three or more columns is rendered
+    as a single-row header table.
+    """
+    output: list[str] = []
+    index = 0
+    total = len(lines)
+    while index < total:
+        line = lines[index]
+        if (
+            is_table_row(line)
+            and index + 1 < total
+            and is_table_separator(lines[index + 1])
+        ):
+            end = index + 2
+            while end < total and is_table_row(lines[end]):
+                end += 1
+            block = render_table_block(
+                lines[index:end],
+                inline=inline,
+                enabled=enabled,
+                max_width=max_width,
+            )
+            if block is not None:
+                output.extend(block)
+                index = end
+                continue
+        if allow_separatorless and _is_pipe_text_row(line):
+            end = index
+            rows: list[list[str]] = []
+            while end < total and _is_pipe_text_row(lines[end]):
+                rows.append(parse_cells(lines[end]))
+                end += 1
+            columns = len(rows[0])
+            same_shape = (
+                len(rows) >= 2
+                and columns >= 2
+                and all(len(row) == columns for row in rows)
+            )
+            standalone_header = (
+                len(rows) == 1
+                and columns >= 3
+                and (
+                    line.strip().startswith("|")
+                    or line.strip().endswith("|")
+                )
+            )
+            if same_shape or standalone_header:
+                block = _render_table_data(
+                    rows[0],
+                    ["left"] * columns,
+                    rows[1:] if same_shape else [],
+                    inline=inline,
+                    enabled=enabled,
+                    max_width=max_width,
+                )
+                if block is not None:
+                    output.extend(block)
+                    index = end
+                    continue
+        output.append(line)
+        index += 1
     return output
