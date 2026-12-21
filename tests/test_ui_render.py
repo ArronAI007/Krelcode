@@ -116,7 +116,7 @@ def test_write_file_renderer_shows_path_and_content_preview():
     })
     r(ToolCallCompleted(tc, "已创建 chat.md（38 字节，4 行）", False))
     text = buf.text
-    assert "✎ chat.md" in text
+    assert "write chat.md" in text
     assert "│ # 对话记录" in text
     assert "│ 用户：你好" in text
     assert "│ 助手：你好！" in text
@@ -368,7 +368,7 @@ def test_read_file_renderer_surfaces_path_before_content() -> None:
     r, buf = make_renderer()
     tc = ToolCall("c1", "read_file", {"path": "src/app.py"})
     r(ToolCallCompleted(tc, "     1→print('ok')", False))
-    assert "  ▤ src/app.py" in buf.text
+    assert "  read src/app.py" in buf.text
     assert "│      1→print('ok')" in buf.text
 
 
@@ -462,7 +462,7 @@ def test_stream_roles_use_distinct_background_bands():
     )
     from krelcode.ui.tui.graphemes import display_width
 
-    assert len({style[0] for style in ROLE_STYLES.values()}) == 3
+    assert len({style[0] for style in ROLE_STYLES.values()}) == 4
     buf = Buffer()
     writer = RoleLineWriter(buf.write, color=True, width=lambda: 24)
     r = StreamRenderer(

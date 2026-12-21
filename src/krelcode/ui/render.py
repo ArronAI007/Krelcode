@@ -30,7 +30,7 @@ from .stream_format import (
     tool_status,
 )
 from .tool_lines import TOOL_PANEL_BG, ToolLineMixin
-from .tool_blocks import block_preview_lines, expanded_panel_lines, tool_block_lines
+from .tool_blocks import block_preview_lines, expanded_panel_lines, tool_block_lines, with_shell_timing
 from .tool_renderers import (
     ToolRenderContext,
     ToolRenderRegistry,
@@ -557,6 +557,7 @@ class StreamRenderer(ToolLineMixin):
                 "  ▾ 点击折叠",
                 self._tool_expanded_lines(record, compact=True),
             )
+            collapsed, expanded = with_shell_timing(record, collapsed, expanded)
             self._on_tool_block(record.index, collapsed, expanded)
             self._at_line_start = True
             return

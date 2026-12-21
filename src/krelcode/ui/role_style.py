@@ -18,6 +18,7 @@ RESET = "\x1b[0m"
 ROLE_USER = "user"
 ROLE_THINKING = "thinking"
 ROLE_ANSWER = "answer"
+ROLE_TOOL = "tool"
 
 ROLE_STYLES: dict[str, tuple[str, str]] = {
     # 浅蓝底 + 深色字：浅色/深色终端都保持可读
@@ -26,6 +27,8 @@ ROLE_STYLES: dict[str, tuple[str, str]] = {
     ROLE_THINKING: ("\x1b[48;5;189m", "\x1b[38;5;239m"),
     # 浅灰底 + 深色字
     ROLE_ANSWER: ("\x1b[48;5;254m", "\x1b[38;5;235m"),
+    # 工具调用/输出：pi 风格的浅灰底块
+    ROLE_TOOL: ("\x1b[48;5;253m", "\x1b[38;5;235m"),
 }
 
 _SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")

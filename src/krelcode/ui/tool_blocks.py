@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from typing import Callable, Optional, Sequence
 
 from .stream_format import ToolOutputRecord
@@ -18,7 +20,7 @@ from .tui.graphemes import strip_ansi
 from .tui.markdown_table import render_text_tables
 
 __all__ = [
-    "preview_lines", "block_preview_lines",
+    "preview_lines", "block_preview_lines", "with_shell_timing",
     "expanded_panel_lines", "tool_block_lines",
 ]
 
@@ -167,6 +169,21 @@ def expanded_panel_lines(
     return lines
 
 
+def with_shell_timing(
+    record: ToolOutputRecord,
+    collapsed: Sequence[str],
+    expanded: Sequence[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if record.tool_call.name not in {"run_command", "bash", "shell", "exec"}:
+        return tuple(collapsed), tuple(expanded)
+    elapsed = max(
+        0.0,
+        (record.finished_at or time.monotonic()) - record.started_at,
+    )
+    timing = f"  Took {elapsed:.1f}s"
+    return (*collapsed, timing), (*expanded, timing)
+
+
 def tool_block_lines(
     headers: Sequence[str],
     preview: Sequence[str],
@@ -175,12 +192,15 @@ def tool_block_lines(
     footer_expanded: str,
     expanded_panel: Sequence[str],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    collapsed = [*headers, *preview]
+    def clean(line: str) -> str:
+        return ("  " + line[4:]) if line.startswith("  │ ") else line
+
+    collapsed = [clean(line) for line in [*headers, *preview]]
     if hidden > 0:
-        collapsed.append(f"  │ … 另有 {hidden} 行（点击展开）")
+        collapsed.append(f"  … 另有 {hidden} 行（点击展开）")
     if footer_collapsed:
-        collapsed.append(footer_collapsed)
-    expanded = [*headers, *expanded_panel]
+        collapsed.append(clean(footer_collapsed))
+    expanded = [clean(line) for line in [*headers, *expanded_panel]]
     if footer_expanded:
         expanded.append(footer_expanded)
     return tuple(collapsed), tuple(expanded)

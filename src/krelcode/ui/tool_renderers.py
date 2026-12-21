@@ -96,7 +96,7 @@ class WriteFileToolRenderer:
     ) -> Sequence[str] | None:
         path = record.tool_call.arguments.get("path")
         if isinstance(path, str) and path.strip():
-            return (_styled(f"  ✎ {path.strip()}", context, BOLD),)
+            return (_styled(f"  write {path.strip()}", context, BOLD),)
         return None
 
     def render_result(
@@ -133,7 +133,7 @@ class DiffToolRenderer:
     ) -> Sequence[str] | None:
         path = record.tool_call.arguments.get("path")
         if isinstance(path, str) and path.strip():
-            return (_styled(f"  ✎ {path.strip()}", context, BOLD),)
+            return (_styled(f"  write {path.strip()}", context, BOLD),)
         return None
 
     def render_result(
@@ -175,7 +175,7 @@ class ReadFileToolRenderer:
     ) -> Sequence[str] | None:
         path = record.tool_call.arguments.get("path")
         if isinstance(path, str) and path.strip():
-            return (_styled(f"  ▤ {path.strip()}", context, BOLD),)
+            return (_styled(f"  read {path.strip()}", context, BOLD),)
         return None
 
     def render_result(

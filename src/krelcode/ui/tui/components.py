@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol, Sequence
 
-from ..role_style import ROLE_THINKING, paint_role_line
+from ..role_style import ROLE_THINKING, ROLE_TOOL, paint_role_line
 from ..terminal_markdown import render_markdown
 from .layout_tree import StackEntry, VStack, render_layout
 from .graphemes import display_width
@@ -139,8 +139,15 @@ class Transcript:
                 continue
             tool_block = self.tools.get(row)
             if tool_block is not None:
+                tool_lines = tuple(tool_block.render(width))
+                if self.color:
+                    tool_lines = tuple(
+                        paint_role_line(
+                            line, ROLE_TOOL, color=True, width=width)
+                        for line in tool_lines
+                    )
                 components.append((
-                    tool_block, row, self.clickables.get(row)))
+                    Text(tool_lines), row, self.clickables.get(row)))
                 skip_until = tool_block.end_row
                 continue
             block = self.thinking.get(row)
