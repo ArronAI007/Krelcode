@@ -79,14 +79,19 @@ def parent_authority_envelope(
     mcp_servers = (
         tuple(mcp_allowlist) if mcp_allowlist is not None else tuple(offered_mcp)
     )
+    effective_network = bool(
+        network_allowed
+        or any(tool.name in NETWORK_TOOL_NAMES for tool in tools)
+    )
     return AuthorityEnvelope(
         allowed_systems=authority_systems(
-            tools, mcp_servers=mcp_servers, network_allowed=network_allowed),
+            tools, mcp_servers=mcp_servers,
+            network_allowed=effective_network),
         allowed_tools=(
             tuple(tool_allowlist) if tool_allowlist is not None else None),
         allowed_mcp_servers=(
             tuple(mcp_allowlist) if mcp_allowlist is not None else None),
-        network_allowed=network_allowed,
+        network_allowed=effective_network,
     )
 
 
@@ -125,18 +130,22 @@ def build_subagent_authority(
     mcp_servers: Sequence[str],
     network_allowed: bool,
 ) -> AuthorityEnvelope:
+    effective_network = bool(
+        network_allowed
+        or any(tool.name in NETWORK_TOOL_NAMES for tool in tools)
+    )
     systems = (
         tuple(contract.scope.systems)
         if contract.scope.systems
         else authority_systems(
             tools, mcp_servers=mcp_servers,
-            network_allowed=network_allowed)
+            network_allowed=effective_network)
     )
     return AuthorityEnvelope(
         allowed_systems=tuple(systems),
         allowed_tools=tuple(tool.name for tool in tools),
         allowed_mcp_servers=tuple(mcp_servers),
-        network_allowed=network_allowed,
+        network_allowed=effective_network,
         write_scope=",".join(contract.scope.write_paths) or "workspace",
         allowed_read_paths=contract.scope.read_paths,
         allowed_write_paths=contract.scope.write_paths,

@@ -576,13 +576,23 @@ class AgentContractFactory:
     ) -> AgentContract:
         resolved_sandbox = sandbox or RuntimeSandboxBinding()
         if authority is None:
+            network_tools = {"web_fetch", "web_search"}
+            names = set(tool_allowlist) if tool_allowlist is not None else set()
+            # The contract "network" system describes host-side web tools.
+            # Sandbox.network only gates sandboxed subprocess networking, so
+            # web tools must not be denied just because sandbox networking is
+            # off. Explicit allowlists without network tools still deny them.
+            network_tools_allowed = bool(
+                resolved_sandbox.network
+                or tool_allowlist is None
+                or names.intersection(network_tools)
+            )
             systems = ["workspace"]
-            if resolved_sandbox.network:
+            if network_tools_allowed:
                 systems.append("network")
             if tool_allowlist is None:
                 systems.extend(("shell", "mcp"))
             else:
-                names = set(tool_allowlist)
                 if names.intersection({
                     "run_command", "job_start", "job_output", "job_kill",
                 }):
@@ -597,7 +607,7 @@ class AgentContractFactory:
                 allowed_mcp_servers=(
                     tuple(mcp_allowlist)
                     if mcp_allowlist is not None else None),
-                network_allowed=resolved_sandbox.network,
+                network_allowed=network_tools_allowed,
                 write_scope=resolved_sandbox.write_scope,
             )
         return AgentContract(
