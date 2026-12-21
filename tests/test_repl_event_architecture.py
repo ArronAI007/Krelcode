@@ -34,6 +34,7 @@ from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.run_command import RunCommandTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.approval import ApprovalBroker
+from krelcode.ui.presenter_status import StatusPresenterMixin
 from krelcode.ui.render import StreamRenderer
 from krelcode.ui.repl import IDLE_PROMPT, PromptWriter
 from krelcode.ui.terminal_presenter import TerminalPresenter
@@ -241,6 +242,38 @@ def test_terminal_status_does_not_restore_dock_during_live_output():
     presenter.refresh_status(presenter.state, force=True)
     assert presenter.prompt.resumes == 1
 
+
+
+def test_restore_prompt_retargets_stale_running_draft_to_idle():
+    events: list[tuple[str, object]] = []
+
+    class Prompt:
+        def set_status(self, _status: str) -> None:
+            return
+
+        def retarget_prompt(self, old: str, new: str) -> None:
+            events.append(("retarget", (old, new)))
+
+        def resume_or_show(self, fallback: str) -> None:
+            events.append(("resume", fallback))
+
+    fake = SimpleNamespace(
+        state=SimpleNamespace(is_running=False),
+        runner=SimpleNamespace(queue=[]),
+        prompt=Prompt(),
+        prompt_text="❯ ",
+        styled_prompt=lambda running: "↳ " if running else "❯ ",
+        refresh_panels=lambda **_kwargs: None,
+        render_status=lambda _state: "status",
+        status_cache="",
+        last_status_draw=0.0,
+        input_ready=SimpleNamespace(set=lambda: None),
+    )
+    StatusPresenterMixin.restore_prompt(fake)
+    assert ("retarget", ("↳ ", "❯ ")) in events
+    assert ("resume", "❯ ") in events
+    assert events.index(("retarget", ("↳ ", "❯ "))) < events.index(
+        ("resume", "❯ "))
 
 def test_prompt_writer_status_and_suspend_preserve_draft(monkeypatch):
     import krelcode.ui.repl as repl

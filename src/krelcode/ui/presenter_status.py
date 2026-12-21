@@ -182,6 +182,11 @@ class StatusPresenterMixin:
         self.refresh_panels(queue_size=len(self.runner.queue))
         self.status_cache = self.render_status(self.state)
         self.prompt.set_status(self.status_cache)
+        if not self.state.is_running:
+            # 输入框在流式输出期间被 suspend 时保留的草稿仍带运行态提示符；
+            # 恢复前先换回空闲提示符，避免回答结束后残留 ↳ / 已提交草稿。
+            self.prompt.retarget_prompt(
+                self.styled_prompt(True), self.styled_prompt(False))
         self.prompt.resume_or_show(self.prompt_text)
         self.last_status_draw = time.monotonic()
         self.input_ready.set()
