@@ -125,12 +125,44 @@ def tool_running_line(
     return f"  {mark}" + " · ".join(details)
 
 
+def _partial_string_arg(raw: str, key: str) -> str:
+    marker = f'"{key}"'
+    start = raw.find(marker)
+    if start < 0:
+        return ""
+    colon = raw.find(":", start + len(marker))
+    if colon < 0:
+        return ""
+    quote = raw.find('"', colon + 1)
+    if quote < 0:
+        return ""
+    end = raw.find('"', quote + 1)
+    if end < 0:
+        end = min(len(raw), quote + 1 + 120)
+    return raw[quote + 1:end]
+
+
 def tool_preview_line(
     record: ToolOutputRecord,
     mark: str,
     truncate: Callable[[str, int], str],
 ) -> str:
-    preview = " ".join(record.argument_stream.split())
+    raw = record.argument_stream
+    if record.tool_call.name in {"write_file", "edit_file"} and raw:
+        path = _partial_string_arg(raw[:4000], "path") or "文件"
+        tail = raw[-240:]
+        tail = (
+            tail.replace("\\n", " ")
+            .replace("\\r", " ")
+            .replace('\\"', '"')
+            .replace("\\\\", "\\")
+        )
+        tail = " ".join(tail.split())
+        detail = f"{path} · 已生成 {len(raw)} 字符"
+        if tail:
+            detail += f" · {truncate(tail[-80:], 80)}"
+        return f"  {mark}{record.tool_call.name} · {detail}"
+    preview = " ".join(raw[:300].split())
     detail = f"参数 {truncate(preview, 100)}" if preview else "参数生成中"
     return f"  {mark}{record.tool_call.name} · {detail}"
 

@@ -224,6 +224,25 @@ def test_live_tool_line_updates_in_place_and_registers_click_target():
     assert clicked == [1]
 
 
+
+def test_write_file_argument_stream_shows_progress_tail():
+    parts: list[str] = []
+    renderer = StreamRenderer(write=parts.append, color=False)
+    renderer(RunStarted("写文件"))
+    renderer(LLMToolCallStartedDelta(0, "c1", "write_file"))
+    renderer(LLMToolCallArgumentsDelta(
+        0, '{"path":"docs/survey.md","content":"# Agent Memory\\n'))
+    first = "".join(parts).rsplit("\r\x1b[2K", 1)[-1]
+    assert "docs/survey.md" in first
+    assert "已生成" in first and "字符" in first
+    assert "# Agent Memory" in first
+
+    renderer(LLMToolCallArgumentsDelta(0, "第二段正在写入的内容"))
+    second = "".join(parts).rsplit("\r\x1b[2K", 1)[-1]
+    assert "第二段正在写入的内容" in second
+    assert second != first
+    assert len(second) < 300
+
 def test_tool_arguments_stream_before_execution_starts():
     parts: list[str] = []
     renderer = StreamRenderer(write=parts.append, color=False)

@@ -9,11 +9,14 @@ from krelcode.agent.turn.entry.query_stream import (
     REBUILDABLE_EVENT_TYPES,
     StreamDegradation,
     is_rebuildable,
+    should_journal_event,
 )
 from krelcode.core.events import (
     ApprovalRequested,
     ErrorClassified,
     LLMStreamDelta,
+    LLMToolCallArgumentsDelta,
+    LLMToolCallStartedDelta,
     RunFinished,
     RunStarted,
     StepStarted,
@@ -35,6 +38,14 @@ def test_stream_event_class_single_source() -> None:
     assert is_rebuildable(ToolOutputDelta(
         tool_call_id="c", tool_name="bash", text="x", stream="stdout"))
     assert is_rebuildable(ToolProgress(
+        tool_call_id="c", tool_name="bash", message="m"))
+    assert is_rebuildable(LLMToolCallStartedDelta(
+        index=0, call_id="c", name="write_file"))
+    assert is_rebuildable(LLMToolCallArgumentsDelta(
+        index=0, partial_json='{"path":"a.md"}'))
+    assert not should_journal_event(LLMToolCallArgumentsDelta(
+        index=0, partial_json='{"path":"a.md"}'))
+    assert should_journal_event(ToolProgress(
         tool_call_id="c", tool_name="bash", message="m"))
     for durable in (
         RunStarted(user_input="hi"),

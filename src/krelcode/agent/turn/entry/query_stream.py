@@ -22,6 +22,8 @@ from krelcode.core.events import (
     AgentEvent,
     LLMStreamDelta,
     LLMThinkingDelta,
+    LLMToolCallArgumentsDelta,
+    LLMToolCallStartedDelta,
     ToolOutputDelta,
     ToolProgress,
 )
@@ -31,12 +33,15 @@ __all__ = [
     "REBUILDABLE_EVENT_TYPES",
     "StreamDegradation",
     "is_rebuildable",
+    "should_journal_event",
 ]
 
 # 与 journal 过滤保持同一份定义：流式增量与进度是可重绘的，其余都是证据。
 REBUILDABLE_EVENT_TYPES: tuple[type[AgentEvent], ...] = (
     LLMStreamDelta,
     LLMThinkingDelta,
+    LLMToolCallStartedDelta,
+    LLMToolCallArgumentsDelta,
     ToolOutputDelta,
     ToolProgress,
 )
@@ -44,6 +49,11 @@ REBUILDABLE_EVENT_TYPES: tuple[type[AgentEvent], ...] = (
 
 def is_rebuildable(event: AgentEvent) -> bool:
     return isinstance(event, REBUILDABLE_EVENT_TYPES)
+
+
+def should_journal_event(event: AgentEvent) -> bool:
+    """Streaming deltas are transient UI state; ToolProgress is coalesced."""
+    return not is_rebuildable(event) or isinstance(event, ToolProgress)
 
 
 @dataclass

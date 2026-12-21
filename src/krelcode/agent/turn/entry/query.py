@@ -37,6 +37,7 @@ from krelcode.agent.turn.entry.query_session import DetachControl, QuerySession
 from krelcode.agent.turn.entry.query_stream import (
     StreamDegradation,
     is_rebuildable,
+    should_journal_event,
 )
 from krelcode.core.settings import EventDeliverySettings
 from krelcode.core.stream_events import EventStreamDegraded
@@ -236,9 +237,7 @@ class QueryEngine:
         pending_journal: list[tuple[int, QueryEvent]] = []
 
         def journal_event(task_id: str, item: QueryEvent) -> None:
-            if isinstance(item.event, (
-                LLMStreamDelta, LLMThinkingDelta, ToolOutputDelta,
-            )):
+            if not should_journal_event(item.event):
                 return
             payload = {
                 "session_event": _jsonable(item.event),
@@ -437,9 +436,7 @@ class QueryEngine:
                 session_id=session_id,
                 call_id=recovered_call.call_id,
             )
-            if not isinstance(item.event, (
-                LLMStreamDelta, LLMThinkingDelta, ToolOutputDelta,
-            )):
+            if should_journal_event(item.event):
                 payload = {
                     "session_event": _jsonable(item.event),
                     "session_id": item.session_id,
