@@ -760,6 +760,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [开发与验收记录](BUILD.md)
 - [路线图](PLAN.md)
 - [上下文与记忆](docs/context-and-memory.md)
+- [Memory 技术架构](docs/memory-architecture.md)
 - [Agent 可观测性与 Live Timeline / Trace Tree](docs/agent-observability.md)
 - [Web 观测台（面板 / trace / 导出）](docs/webui-observability.md)
 - [Agent 审计与 Finding](docs/agent-audit.md)
