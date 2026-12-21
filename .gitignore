@@ -5,6 +5,9 @@ __pycache__/
 dist/
 build/
 
+# 操作系统产物
+.DS_Store
+
 # 测试与工具缓存
 .pytest_cache/
 
@@ -31,5 +34,5 @@ npm-debug.log*
 # 不要在下面加 !specs/... 例外；需要查阅请在本机读取。
 specs/
 
-# GitHub 配置（workflows / issue 模板等）：本地材料，不入库
+# GitHub 配置（workflows / issue 模板等）：本地材料，不入库；不要加例外
 .github/

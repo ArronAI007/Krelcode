@@ -30,6 +30,9 @@ tests/                      pytest；架构与纯度闸门也在其中
 - 受支持：macOS、Linux。Windows 已移除支持：不进入 CI、不接受 Windows-only 修复、
   新增测试不得引入 `pty`/`fcntl`/`AF_UNIX` 等 POSIX-only 导入而不做平台守卫。
 - `entrypoints` 在 Windows 上会直接返回 2 并给出提示；库层不再承诺 Windows 行为。
+- CI 配置属于本机材料：`.github/` 被 `.gitignore` 排除，workflows 不入库、
+  GitHub 上不会自动运行；依赖 workflow 文件的测试在文件缺失时 skip。
+  验证一律以 §1 的本地命令为准，不要假设远端 CI 会兜底。
 
 ## 1. 验证策略（按改动范围，默认不要全量）
 
