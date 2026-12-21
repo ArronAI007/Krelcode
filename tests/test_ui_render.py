@@ -471,3 +471,47 @@ def test_stream_blocks_are_separated_by_blank_lines():
         index for index, line in enumerate(lines) if line.startswith("⏺ 答案"))
     assert lines[answer_index - 1] == ""
     assert lines.count("") == 2
+
+
+def test_parallel_tool_stream_preview_and_start_use_single_live_line():
+    parts: list[str] = []
+    renderer = StreamRenderer(write=parts.append, color=False)
+    renderer(RunStarted("q"))
+    renderer(LLMToolCallStartedDelta(0, "c1", "web_search"))
+    renderer(LLMToolCallArgumentsDelta(0, '{"query":"a"}'))
+    renderer(LLMToolCallStartedDelta(1, "c2", "web_search"))
+    renderer(LLMToolCallArgumentsDelta(1, '{"query":"b"}'))
+    latest = "".join(parts).rsplit("\r\x1b[2K", 1)[-1]
+    assert 'web_search · 参数 {"query":"b"}' in latest
+    assert "参数生成中" not in latest
+
+    first = ToolCall("c1", "web_search", {"query": "a"})
+    second = ToolCall("c2", "web_search", {"query": "b"})
+    renderer(ToolCallStarted(first))
+    renderer(ToolCallStarted(second))
+    before_completion = "".join(parts)
+    # Starting a parallel tool must not print a fake completed footer for #1.
+    assert "web_search #1" not in before_completion
+    assert "✓" not in before_completion
+
+    renderer(ToolCallCompleted(second, "second output", False))
+    renderer(ToolCallCompleted(first, "first output", False))
+    text = "".join(parts)
+    assert text.count("⏺ web_search #2 · b") == 1
+    assert text.count("⏺ web_search #1 · a") == 1
+    assert "first output" in text and "second output" in text
+
+
+def test_tool_inline_output_is_compact_by_default():
+    from krelcode.ui.render import TOOL_INLINE_LINES
+
+    assert TOOL_INLINE_LINES == 3
+    parts: list[str] = []
+    renderer = StreamRenderer(write=parts.append, color=False)
+    tc = ToolCall("c1", "web_search", {"query": "x"})
+    content = "\n".join(f"line-{index}" for index in range(10))
+    renderer(ToolCallCompleted(tc, content, False))
+    text = "".join(parts)
+    assert "line-2" in text and "line-3" not in text
+    assert "另有 7 行" in text
+    assert "内联 3 行" in text

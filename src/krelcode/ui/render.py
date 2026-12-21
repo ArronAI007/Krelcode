@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import sys
 import time
-from typing import Callable, Dict, Mapping, Optional
+from typing import Callable, Dict, Optional
 
 from ..core.redact import SecretRedactor
 from ..core.messages import ToolCall
@@ -30,12 +30,8 @@ from .stream_format import (
     tool_status,
 )
 from .tool_lines import (
-    RESET,
     TOOL_PANEL_BG,
-    TOOL_PANEL_FG,
-    TOOL_PANEL_WIDTH,
     ToolLineMixin,
-    visible_width as _visible_width,
     wrap_tool_content,
 )
 from .tool_renderers import (
@@ -47,19 +43,15 @@ from .tool_renderers import (
 from .tui.terminal_caps import get_capabilities
 from .tui.graphemes import truncate_columns
 from .tool_format import (
-    TOOL_ARGUMENT_INLINE_LIMIT,
     TOOL_ARGUMENT_PREVIEW_CHARS,
     TOOL_ARGUMENT_PREVIEW_LINES,
     clip_preview as _clip_preview,
     format_tool_arguments as _format_tool_arguments,
     truncate_text as _truncate_text,
 )
-
 __all__ = [
     "RESET",
     "TOOL_PANEL_BG",
-    "TOOL_PANEL_FG",
-    "TOOL_PANEL_WIDTH",
     "StreamRenderer",
 ]
 from ..core.events import ErrorOccurred, HookTriggered, LLMStreamDelta, LLMThinkingDelta, LLMToolCallArgumentsDelta, LLMToolCallStartedDelta, PermissionDenied, PlanUpdated, QueryPhaseChanged, RunFinished, RunStarted, SubagentFinished, SubagentSpawned, SubagentStateChanged, ToolCallCompleted, ToolCallStarted, ToolOutputDelta, ToolProgress, UserInputRequested, UserInputResolved, UserSteered
@@ -96,9 +88,8 @@ THINKING_COLLAPSED_CLICKABLE = f"{THINKING_MARK}模型思考完成 · 点击展�
 TOOL_OUTPUT_EXPANDED_LINES = 120
 TOOL_OUTPUT_EXPANDED_CHARS = 12_000
 #: 工具结果默认内联展示的行数（pi 风格：先给几行，完整看 /tool-output）
-TOOL_INLINE_LINES = 8
+TOOL_INLINE_LINES = 3
 
-TOOL_OUTPUT_INDENT = "    "
 REWRITE_LINE = "\r\x1b[2K"
 
 def auto_color() -> bool:
@@ -267,6 +258,12 @@ class StreamRenderer(ToolLineMixin):
                 event.index, event.call_id, event.name)
             key = self._tool_key(record.tool_call)
             if self._live_tool_key != key:
+                live_record = self._tool_by_call_id.get(self._live_tool_key or "")
+                if live_record is not None and not live_record.execution_started:
+                    self._live_tool_key = key
+                    self._write(REWRITE_LINE + tool_preview_line(
+                        record, self._mark(ASSISTANT_MARK), _truncate_text))
+                    return
                 self._pause_live_tool_line()
                 self._live_tool_key = key
                 self._write(tool_preview_line(
@@ -570,10 +567,13 @@ class StreamRenderer(ToolLineMixin):
                 truncate=_truncate_text,
             ),
         )
-        if self._live_tool_key == self._tool_key(event.tool_call):
+        key = self._tool_key(event.tool_call)
+        if self._live_tool_key == key:
             self._write(REWRITE_LINE + headers[0] + "\n")
             self._live_tool_key = None
         else:
+            if self._live_tool_key is not None and not self._at_line_start:
+                self._write(REWRITE_LINE)
             self._write(headers[0] + "\n")
         for header in headers[1:]:
             self._write(header + "\n")
@@ -748,10 +748,10 @@ class StreamRenderer(ToolLineMixin):
             self._write(self._running_line(record))
             return
         if self._live_tool_key != key:
-            self._finish_live_tool_line()
             self._live_tool_key = key
             record.execution_started = True
-            self._write(self._running_line(record))
+            prefix = REWRITE_LINE if not self._at_line_start else ""
+            self._write(prefix + self._running_line(record))
             return
         record.execution_started = True
         self._live_tool_key = self._tool_key(record.tool_call)
