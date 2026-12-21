@@ -46,6 +46,9 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             if self.path is not None else None
         )
         self._observed_size = -1
+        self._observed_mtime_ns = -1
+        self._physical_error = ""
+        self._records_by_task: dict[str, list[dict[str, object]]] = {}
         # 已解析的记录：read() 之前每次都要 _read_file()（整文件 JSON 解析），
         # 而一次 turn 里 read 会被调用多次、文件还在增长 → O(n²)。
         self._records: list[dict[str, object]] = []
@@ -114,7 +117,7 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             }
             started = time.perf_counter()
             try:
-                self._write(record)
+                created = self._write(record)
             finally:
                 self._write_latencies_ms.append(
                     (time.perf_counter() - started) * 1000.0)
@@ -130,10 +133,10 @@ class LocalTaskEventJournal(TaskEventJournalPort):
             self._event_ids[(identifier, resolved_event_id)] = cursor
             if self.path is not None:
                 self._records.append(record)
-                try:
-                    self._observed_size = self.path.stat().st_size
-                except OSError:
-                    self._observed_size = -1
+                self._records_by_task.setdefault(
+                    identifier, []).append(record)
+                if created:
+                    self._physical_error = ""
             return cursor
 
     def read(
@@ -185,10 +188,14 @@ class LocalTaskEventJournal(TaskEventJournalPort):
     ) -> EventLogIntegrityResult:
         identifier = str(task_id or "").strip()
         with self._lock, self._file_lock():
+            self._reload_if_changed()
             if self.path is not None:
-                records, physical_error = self._read_file_strict()
+                records = self._records_by_task.get(identifier, ())
+                physical_error = self._physical_error
             else:
-                records = [dict(item) for item in self._memory]
+                records = [
+                    item for item in self._memory
+                    if str(item.get("task_id") or "") == identifier]
                 physical_error = ""
             if physical_error:
                 return EventLogIntegrityResult(
@@ -499,10 +506,10 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 "append_samples": float(len(values)),
             }
 
-    def _write(self, record: Mapping[str, object]) -> None:
+    def _write(self, record: Mapping[str, object]) -> bool:
         if self.path is None:
             self._memory.append(dict(record))
-            return
+            return False
         # 目录项只在文件创建时变化；对已存在文件的 append 只需 fsync 文件本身。
         # 之前每条事件都 fsync 目录：一次 turn ~65 次多余的目录同步。
         created = not self.path.exists()
@@ -518,7 +525,10 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 os.fsync(handle.fileno())
             if created:
                 fsync_directory(self.path.parent)
-            self._observed_size = self.path.stat().st_size
+            stat = self.path.stat()
+            self._observed_size = stat.st_size
+            self._observed_mtime_ns = stat.st_mtime_ns
+            return created
         except OSError as exc:
             raise RuntimeError(f"task event journal 写入失败: {exc}") from exc
 
@@ -526,15 +536,24 @@ class LocalTaskEventJournal(TaskEventJournalPort):
         if self.path is None:
             return
         try:
-            size = self.path.stat().st_size
+            stat = self.path.stat()
+            size, mtime_ns = stat.st_size, stat.st_mtime_ns
         except OSError:
-            size = 0
-        if size != self._observed_size:
+            size, mtime_ns = 0, -1
+        if size != self._observed_size or mtime_ns != self._observed_mtime_ns:
             self._reload()
 
     def _reload(self) -> None:
         self._load_snapshots()
-        records = self._read_file() if self.path is not None else self._memory
+        if self.path is not None:
+            records, physical_error = self._read_file_strict()
+            if physical_error:
+                records = self._read_file()
+        else:
+            records = self._memory
+            physical_error = ""
+        self._physical_error = physical_error
+        by_task: dict[str, list[dict[str, object]]] = {}
         latest: dict[str, TaskEventCursor] = {}
         event_ids: dict[tuple[str, str], TaskEventCursor] = {}
         for task_id, snapshot in self._snapshots.items():
@@ -554,17 +573,21 @@ class LocalTaskEventJournal(TaskEventJournalPort):
                 digest=str(record.get("digest") or ""),
                 updated_at=_float_value(record.get("timestamp")),
             )
+            by_task.setdefault(task_id, []).append(record)
             event_id = str(record.get("event_id") or "")
             if event_id:
                 event_ids[(task_id, event_id)] = latest[task_id]
         self._records = list(records)
+        self._records_by_task = by_task
         self._latest = latest
         self._event_ids = event_ids
         try:
-            self._observed_size = (
-                self.path.stat().st_size if self.path is not None else 0)
+            stat = self.path.stat() if self.path is not None else None
+            self._observed_size = stat.st_size if stat else 0
+            self._observed_mtime_ns = stat.st_mtime_ns if stat else -1
         except OSError:
             self._observed_size = 0
+            self._observed_mtime_ns = -1
 
     def _read_file(self) -> list[dict[str, object]]:
         assert self.path is not None

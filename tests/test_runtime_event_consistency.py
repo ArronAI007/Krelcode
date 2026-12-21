@@ -325,6 +325,32 @@ def test_read_reuses_parsed_records(tmp_path: Path, monkeypatch) -> None:
     assert calls == []                    # 没有变化 → 完全不读文件
 
 
+
+def test_verify_reuses_parsed_records_and_detects_corruption(
+    tmp_path: Path, monkeypatch
+) -> None:
+    path = tmp_path / "events.jsonl"
+    journal = LocalTaskEventJournal(path)
+    journal.append("task-1", {"index": 0}, event_type="step")
+    journal.append("task-1", {"index": 1}, event_type="step")
+
+    calls: list[int] = []
+    original = journal._read_file_strict
+
+    def counting() -> tuple[list[dict[str, object]], str]:
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(journal, "_read_file_strict", counting)
+    assert journal.verify("task-1").valid
+    assert journal.verify("task-1").valid
+    assert calls == []                    # 文件未变 → 不重读整份日志
+
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write("{broken\n")
+    assert not journal.verify("task-1").valid
+    assert calls == [1]
+
 def test_own_append_does_not_trigger_a_reload(tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "events.jsonl"
     journal = LocalTaskEventJournal(path)
