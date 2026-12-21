@@ -58,6 +58,7 @@ class DefaultControlPlane:
             "agent_identity_lifecycle",
         ]
         approval_required = False
+        approval_reasons: list[str] = []
 
         identity = request.identity
         subject = str(getattr(identity, "subject", "") or "")
@@ -162,14 +163,18 @@ class DefaultControlPlane:
         reversibility = request.reversibility.lower()
         if risk in {"high", "critical"}:
             approval_required = True
-            constraints.append(f"Action 风险等级要求人工审批: {risk}")
+            reason = f"Action 风险等级要求人工审批: {risk}"
+            constraints.append(reason)
+            approval_reasons.append(reason)
         if data_sensitivity in {"restricted", "secret"} and side_effect != "none":
             approval_required = True
-            constraints.append(
-                f"敏感数据 Action 要求人工审批: {data_sensitivity}")
+            reason = f"敏感数据 Action 要求人工审批: {data_sensitivity}"
+            constraints.append(reason)
+            approval_reasons.append(reason)
         if reversibility == "irreversible" and side_effect != "none":
             approval_required = True
             constraints.append("不可逆 Action 要求人工审批")
+            approval_reasons.append("不可逆 Action 要求人工审批")
         budget_state = dict(request.budget_state)
         if bool(budget_state.get("hard_exhausted", False)):
             denials.append("Action 预算已耗尽")
@@ -194,8 +199,9 @@ class DefaultControlPlane:
                 require_process_or_write=local_step_up,
             ):
                 approval_required = True
-                constraints.append(
-                    "不可信来源触达高风险 Action sink，要求人工确认")
+                step_up_reason = "不可信来源触达高风险 Action sink，要求人工确认"
+                constraints.append(step_up_reason)
+                approval_reasons.append(step_up_reason)
             if _policy_bool(
                 policy, "deny_untrusted_external_actions"
             ) and bool(set(provenance.sinks) & {
@@ -216,8 +222,12 @@ class DefaultControlPlane:
                 denials.append("Tool definition trust 已撤销")
             else:
                 approval_required = True
-                constraints.append(
-                    "Tool definition 发生变化，要求重新授权")
+                definition_reason = (
+                    "Tool definition 发生变化，要求重新授权: "
+                    f"{definition.get('reason') or definition_status or 'changed'}"
+                )
+                constraints.append(definition_reason)
+                approval_reasons.append(definition_reason)
 
         authority_decision = None
         if request.authority is not None and request.tool_name:
@@ -234,13 +244,20 @@ class DefaultControlPlane:
                 is ApprovalDecision.REQUIRE_APPROVAL
             ):
                 approval_required = True
-                constraints.append(
+                authority_reason = (
                     authority_decision.reason
-                    or "AgentContract 要求人工审批")
+                    or "AgentContract 要求人工审批"
+                )
+                constraints.append(authority_reason)
+                approval_reasons.append(authority_reason)
 
         audit = _normalized_audit(request.audit)
         policy_version = _policy_version(policy, request.policy_version)
         denied_reason = "; ".join(dict.fromkeys(denials))
+        approval_reason = (
+            "; ".join(dict.fromkeys(approval_reasons))
+            if approval_required else ""
+        )
         security_decision = SecurityDecision(
             policy_id=policy_version.label,
             policy_version=policy_version.version,
@@ -254,11 +271,7 @@ class DefaultControlPlane:
                     else SecurityDecisionValue.ALLOW
                 )
             ),
-            reason=denied_reason or (
-                authority_decision.reason
-                if approval_required and authority_decision is not None
-                else ""
-            ),
+            reason=denied_reason or approval_reason,
             sandbox_profile=sandbox,
             trace_id=audit.trace_id or audit.correlation_id,
             evidence={
