@@ -776,8 +776,6 @@ class AltScreenSurface(
     def _bottom_lines(self, columns: int) -> list[str]:
         rows = shutil.get_terminal_size((80, 24)).lines
         panels = self.panels
-        if self._scrollbar_visible(columns):
-            panels = (*panels, "  PgUp/PgDn 滚动 · Home/End · Ctrl+Shift+↑ 跳到提问")
         if self.search.active:
             panels = (*panels, self.search.bar(columns))
         elif self.notice_text:
@@ -795,5 +793,8 @@ class AltScreenSurface(
             ),
         )
         bottom = dock.render(columns, rows)
+        if self.input_visible and self._scrollbar_visible(columns):
+            at = len(bottom) - 1 if self.status else len(bottom)
+            bottom.insert(at, "  PgUp/PgDn 滚动 · Home/End · Ctrl+Shift+↑ 跳到提问")
         self._input_window = dock.input.window
         return bottom
