@@ -3,6 +3,12 @@
 The registry may know many capabilities; a profile decides which ones are
 allowed to reach the model by default. Unknown/dynamic MCP and plugin tools are
 left untouched because their ownership is external to these built-in packs.
+
+`CORE_TOOLS` 的取舍准则：工具带来**结构化参数（可审批）**或**结构化结果
+（可渲染/可回放）**时才预加载；其余一律进 pack，由模型用 `tool_search`
+按需发现。profile 只决定预加载集合，`TurnToolPool` 的候选集始终是整份
+registry，所以收敛默认暴露面不削弱任何可执行边界。按此准则，纯封装型
+只读工具（glob / repo_map / find_refs / check_syntax）不预加载。
 """
 
 from __future__ import annotations
@@ -12,13 +18,13 @@ from fnmatch import fnmatchcase
 from typing import Iterable, Optional
 
 CORE_TOOLS: frozenset[str] = frozenset({
-    "ask_user", "edit_file", "get_time", "glob", "grep",
-    "read_file", "run_command", "tool_search", "update_plan", "write_file",
+    "ask_user", "edit_file", "grep", "read_file",
+    "run_command", "tool_search", "update_plan", "write_file",
 })
 
 TOOL_PACKS: dict[str, frozenset[str]] = {
     "code-intelligence": frozenset({
-        "code_impact", "find_refs", "repo_map", "check_syntax",
+        "check_syntax", "code_impact", "find_refs", "glob", "repo_map",
     }),
     "memory-assets": frozenset({
         "memory_search", "media_memory_ingest", "asset_catalog",
@@ -38,7 +44,7 @@ TOOL_PACKS: dict[str, frozenset[str]] = {
 }
 
 _STANDARD_EXTRAS = frozenset({
-    "find_refs", "repo_map", "check_syntax", "memory_search",
+    "memory_search",
     # The read-only `skill` surface is part of the normal workflow:
     # resource lookup must work without an extra tool_search hop.  Bundled
     # run_skill_script remains discoverable because it is mutating/high-risk.

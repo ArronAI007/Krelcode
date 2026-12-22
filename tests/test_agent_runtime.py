@@ -12,14 +12,14 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.runtime.execution import LocalTaskRuntime
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.time_tool import GetTimeTool
+from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.registry import ToolRegistry
 
 
 def make_loop(tmp_path: Path) -> AgentLoop:
     return AgentLoop(
         llm=MockProvider(scripted=["完成"]),
-        registry=ToolRegistry([GetTimeTool()]),
+        registry=ToolRegistry([ReadFileTool()]),
         tool_context=ToolContext(workspace_root=tmp_path),
         policy=AllowAllPolicy(),
         system_prompt="SYS",

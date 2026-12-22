@@ -67,13 +67,13 @@ class DenyApprover:
 def exposure() -> ToolExposureSnapshot:
     return ToolExposureSnapshot(
         total_count=3,
-        eligible_names=("read_file", "get_time"),
+        eligible_names=("read_file", "grep"),
         excluded_names=("write_file",),
         excluded_by_category={"permission": ("write_file",)},
-        read_only_names=("get_time", "read_file"),
+        read_only_names=("read_file", "grep"),
         mutating_names=(),
-        loaded_names=("get_time", "read_file"),
-        advertised_names=("get_time", "read_file"),
+        loaded_names=("read_file", "grep"),
+        advertised_names=("read_file", "grep"),
         allowlist_active=True,
         mcp_allowlist_active=True,
     )

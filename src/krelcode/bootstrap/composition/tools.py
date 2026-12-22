@@ -30,7 +30,6 @@ from krelcode.tools.builtin.notebook import NotebookOptions, build_notebook_tool
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.repo_map import RepoMapTool
 from krelcode.tools.builtin.run_command import RunCommandTool
-from krelcode.tools.builtin.time_tool import GetTimeTool
 from krelcode.tools.builtin.tool_search import ToolSearchTool
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.extension.ask_user import AskUserTool
@@ -49,11 +48,14 @@ def default_tools(
     media_memory: Optional[MediaMemoryService] = None,
     derived_view_runtime: Optional[object] = None,
 ) -> List[Tool]:
-    """内置工具集（17 个；子代理工具在 build_loop 按需注册）。
+    """内置工具集（15 个；子代理工具在 build_loop 按需注册）。
+
+    注意：这里只是 registry 的装配清单，不等于模型默认看到的工具。
+    默认暴露面由 `tools/catalog_profiles.py` 的 `CORE_TOOLS` 决定（8 个），
+    其余内置工具经 `tool_search` 按需发现。
     MCP 远程工具在运行时追加注册；Memory、Web、Browser、Notebook 与数据库
     迁移能力只在对应运行时/配置显式传入时装配，保持基础工具集向后兼容。"""
     tools: List[Tool] = [
-        GetTimeTool(),
         ReadFileTool(),
         WriteFileTool(),
         EditFileTool(),

@@ -55,13 +55,16 @@ async def stage_chat(loop: AgentLoop, ws: Path):
 
 
 async def stage_tool_call(loop: AgentLoop, ws: Path):
-    await loop.run("请用 get_time 工具查询 UTC 时区的当前时间，然后告诉我结果。")
+    probe = ws / "probe.txt"
+    probe.write_text("hello krelcode\n", encoding="utf-8")
+    await loop.run(
+        "请用 read_file 工具读取工作区里的 probe.txt，并告诉我它的内容。")
     called = any(
         m.role == "assistant" and m.tool_calls
-        and any(tc.name == "get_time" for tc in m.tool_calls)
+        and any(tc.name == "read_file" for tc in m.tool_calls)
         for m in loop.history
     )
-    return called, "get_time 已被调用" if called else "模型未调用 get_time 工具"
+    return called, "read_file 已被调用" if called else "模型未调用 read_file 工具"
 
 
 async def stage_file_ops(loop: AgentLoop, ws: Path):
@@ -105,7 +108,7 @@ def stage_usage(usage: UsageTracker):
 
 STAGES = [
     ("基础对话", stage_chat),
-    ("工具调用 get_time", stage_tool_call),
+    ("工具调用 read_file", stage_tool_call),
     ("文件写入与读回", stage_file_ops),
     ("命令执行", stage_run_command),
     ("上下文注入", stage_context_injection),

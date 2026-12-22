@@ -12,7 +12,7 @@ from krelcode.llm import collect
 from krelcode.llm.base import FINISH_STOP, FINISH_TOOLS, StreamFinished, TextDelta
 from krelcode.llm.providers.openai import OpenAIProvider, to_openai_messages
 
-TOOLS = [{"name": "get_time", "description": "查时间", "parameters": {"type": "object"}}]
+TOOLS = [{"name": "read_file", "description": "读文件", "parameters": {"type": "object"}}]
 
 
 def make_provider(body: bytes, status: int = 200, **kw):
@@ -52,7 +52,7 @@ def test_text_streaming_deltas_and_finish():
 def test_tool_call_arguments_assembled_across_chunks():
     body = sse(
         {"choices": [{"delta": {"tool_calls": [
-            {"index": 0, "id": "c1", "function": {"name": "get_time", "arguments": ""}}]}}]},
+            {"index": 0, "id": "c1", "function": {"name": "read_file", "arguments": ""}}]}}]},
         {"choices": [{"delta": {"tool_calls": [
             {"index": 0, "function": {"arguments": '{"time'}}]}}]},
         {"choices": [{"delta": {"tool_calls": [
@@ -64,7 +64,7 @@ def test_tool_call_arguments_assembled_across_chunks():
 
     assert finished.finish_reason == FINISH_TOOLS
     assert finished.message.tool_calls == [
-        ToolCall(id="c1", name="get_time", arguments={"timezone": "UTC"})
+        ToolCall(id="c1", name="read_file", arguments={"timezone": "UTC"})
     ]
 
 
@@ -100,7 +100,7 @@ def test_request_shape_and_message_conversion():
     history = [
         Message.system("SYS"),
         Message.user("hi"),
-        Message.assistant(tool_calls=[ToolCall("c1", "get_time", {"tz": "UTC"})]),
+        Message.assistant(tool_calls=[ToolCall("c1", "read_file", {"tz": "UTC"})]),
         Message.tool_result("c1", "12:00"),
     ]
     asyncio.run(collect(provider, history, TOOLS))
@@ -115,12 +115,12 @@ def test_request_shape_and_message_conversion():
         {"role": "user", "content": "hi"},
         {"role": "assistant", "content": None, "tool_calls": [
             {"id": "c1", "type": "function",
-             "function": {"name": "get_time", "arguments": '{"tz": "UTC"}'}}]},
+             "function": {"name": "read_file", "arguments": '{"tz": "UTC"}'}}]},
         {"role": "tool", "content": "12:00", "tool_call_id": "c1"},
     ]
     assert payload["tools"] == [{
         "type": "function",
-        "function": {"name": "get_time", "description": "查时间",
+        "function": {"name": "read_file", "description": "读文件",
                      "parameters": {"type": "object"}},
     }]
 

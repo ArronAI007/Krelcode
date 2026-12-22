@@ -20,7 +20,7 @@ from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, To
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.repo_map import RepoMapTool
-from krelcode.tools.builtin.time_tool import GetTimeTool
+from krelcode.tools.builtin.glob import GlobTool
 from krelcode.tools.builtin.tool_search import ToolSearchTool
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
@@ -62,7 +62,7 @@ def test_registry_preserves_and_clears_tool_provenance():
 
 
 def test_turn_pool_filters_tools_and_keeps_registry_source():
-    registry = ToolRegistry([GetTimeTool()])
+    registry = ToolRegistry([GlobTool()])
     read_tool = ReadFileTool()
     registry.register(
         read_tool,
@@ -77,8 +77,8 @@ def test_turn_pool_filters_tools_and_keeps_registry_source():
 
     assert pool.names() == ["read_file"]
     assert [spec["name"] for spec in pool.tool_specs()] == ["read_file"]
-    assert pool.get("get_time") is None
-    assert pool.excluded_reason("get_time") == "本轮请求意图限制了可用工具"
+    assert pool.get("glob") is None
+    assert pool.excluded_reason("glob") == "本轮请求意图限制了可用工具"
     assert pool.descriptor("read_file").source is ToolSource.SKILL
 
 
@@ -121,7 +121,7 @@ def test_permission_mode_read_only_and_plan_exclude_mutating_tools():
 
 
 def test_disabled_allowlist_feature_and_run_mode_filters_are_enforced():
-    registry = ToolRegistry([ReadFileTool(), GetTimeTool()])
+    registry = ToolRegistry([ReadFileTool(), GlobTool()])
     registry.register(
         FeatureTool(),
         ToolDescriptor(
@@ -131,13 +131,13 @@ def test_disabled_allowlist_feature_and_run_mode_filters_are_enforced():
     )
     runtime = RuntimeSnapshot(
         run_mode=RunMode.REPL,
-        disabled_tools=frozenset({"get_time"}),
+        disabled_tools=frozenset({"glob"}),
         tool_allowlist=frozenset({"Read", "feature_tool"}),
     )
     pool = TurnToolPool(registry, runtime=runtime)
 
     assert pool.names() == ["read_file"]
-    assert "配置" in pool.excluded_reason("get_time")
+    assert "配置" in pool.excluded_reason("glob")
     assert "功能开关" in pool.excluded_reason("feature_tool")
 
 
@@ -522,7 +522,7 @@ def test_default_builtin_core_surface_stays_focused():
         if ToolDescriptor.from_tool(tool).tier is ToolTier.CORE
     }
     assert core == {
-        "ask_user", "edit_file", "get_time", "glob", "grep",
+        "ask_user", "edit_file", "glob", "grep",
         "read_file", "run_command", "tool_search", "update_plan",
         "write_file",
     }
@@ -530,11 +530,11 @@ def test_default_builtin_core_surface_stays_focused():
 
 def test_skill_allowed_tools_restrict_active_pool():
     registry = ToolRegistry([
-        GetTimeTool(), ReadFileTool(), WriteFileTool(), ToolSearchTool()])
+        GlobTool(), ReadFileTool(), WriteFileTool(), ToolSearchTool()])
     pool = TurnToolPool(registry)
     assert pool.get("write_file") is not None
     pool.restrict_to(["read_file", "Read"])
     assert pool.get("read_file") is not None
     assert pool.get("write_file") is None
-    assert pool.get("get_time") is None
+    assert pool.get("glob") is None
     assert pool.get("tool_search") is not None

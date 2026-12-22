@@ -14,7 +14,7 @@ from krelcode.llm.providers.anthropic import (
     ANTHROPIC_VERSION, AnthropicProvider, to_anthropic_request_messages,
 )
 
-TOOLS = [{"name": "get_time", "description": "查时间", "parameters": {"type": "object"}}]
+TOOLS = [{"name": "read_file", "description": "读文件", "parameters": {"type": "object"}}]
 
 
 def make_provider(body: bytes, status: int = 200, **kw):
@@ -32,7 +32,7 @@ def test_history_conversion():
         Message.system("S2"),
         Message.user("hi"),
         Message.assistant(tool_calls=[
-            ToolCall("t1", "get_time", {"tz": "UTC"}),
+            ToolCall("t1", "read_file", {"tz": "UTC"}),
             ToolCall("t2", "echo", {"m": "x"}),
         ]),
         Message.tool_result("t1", "12:00"),
@@ -45,7 +45,7 @@ def test_history_conversion():
     assert wire == [
         {"role": "user", "content": "hi"},
         {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "t1", "name": "get_time", "input": {"tz": "UTC"}},
+            {"type": "tool_use", "id": "t1", "name": "read_file", "input": {"tz": "UTC"}},
             {"type": "tool_use", "id": "t2", "name": "echo", "input": {"m": "x"}},
         ]},
         # 两个连续 tool 结果合并进同一条 user 消息
@@ -76,7 +76,7 @@ def test_request_shape():
     assert payload["stream"] is True
     assert payload["messages"] == [{"role": "user", "content": "hi"}]
     assert payload["tools"] == [
-        {"name": "get_time", "description": "查时间", "input_schema": {"type": "object"}}
+        {"name": "read_file", "description": "读文件", "input_schema": {"type": "object"}}
     ]
 
 
@@ -108,7 +108,7 @@ def test_tool_use_streaming_with_partial_json():
     body = sse(
         {"type": "message_start", "message": {"usage": {"input_tokens": 2}}},
         {"type": "content_block_start", "index": 0,
-         "content_block": {"type": "tool_use", "id": "tu1", "name": "get_time", "input": {}}},
+         "content_block": {"type": "tool_use", "id": "tu1", "name": "read_file", "input": {}}},
         {"type": "content_block_delta", "index": 0,
          "delta": {"type": "input_json_delta", "partial_json": '{"time'}},
         {"type": "content_block_delta", "index": 0,
@@ -122,7 +122,7 @@ def test_tool_use_streaming_with_partial_json():
 
     assert finished.finish_reason == FINISH_TOOLS
     assert finished.message.tool_calls == [
-        ToolCall(id="tu1", name="get_time", arguments={"timezone": "UTC"})
+        ToolCall(id="tu1", name="read_file", arguments={"timezone": "UTC"})
     ]
     assert finished.usage["input_tokens"] == 2
 
@@ -134,14 +134,14 @@ def test_text_and_tool_use_blocks_combined():
         {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "让我查一下"}},
         {"type": "content_block_stop", "index": 0},
         {"type": "content_block_start", "index": 1,
-         "content_block": {"type": "tool_use", "id": "tu1", "name": "get_time", "input": {}}},
+         "content_block": {"type": "tool_use", "id": "tu1", "name": "read_file", "input": {}}},
         {"type": "content_block_stop", "index": 1},
         {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
     )
     provider, _ = make_provider(body)
     finished = asyncio.run(collect(provider, [Message.user("几点")], TOOLS))
     assert finished.message.content == "让我查一下"
-    assert finished.message.tool_calls[0].name == "get_time"
+    assert finished.message.tool_calls[0].name == "read_file"
 
 
 # -- 错误路径 ---------------------------------------------------------------------
@@ -190,7 +190,7 @@ def test_prompt_cache_marks_last_block_of_tool_result_message():
     provider = AnthropicProvider(model="claude-x", api_key="k", cache_min_tokens=0)
     history = [
         Message.user("几点"),
-        Message.assistant(tool_calls=[ToolCall("t1", "get_time", {})]),
+        Message.assistant(tool_calls=[ToolCall("t1", "read_file", {})]),
         Message.tool_result("t1", "12:00"),
         Message.tool_result("t2", "13:00"),
     ]
@@ -255,7 +255,7 @@ def _thinking_sse(with_tool_use=True):
     if with_tool_use:
         events += [
             {"type": "content_block_start", "index": 2,
-             "content_block": {"type": "tool_use", "id": "tu9", "name": "get_time", "input": {}}},
+             "content_block": {"type": "tool_use", "id": "tu9", "name": "read_file", "input": {}}},
             {"type": "content_block_delta", "index": 2,
              "delta": {"type": "input_json_delta", "partial_json": '{"tz": "UTC"}'}},
             {"type": "content_block_stop", "index": 2},
@@ -278,14 +278,14 @@ def test_thinking_captured_into_provider_meta():
                          "signature": "sig-abc"}]
     # 正文与工具调用不受影响
     assert finished.message.content == "结论来了"
-    assert finished.message.tool_calls[0].name == "get_time"
+    assert finished.message.tool_calls[0].name == "read_file"
 
 
 def test_thinking_meta_roundtrips_into_next_request():
     """带 thinking meta 的 assistant 消息回传时，thinking 块必须在 content 最前。"""
     assistant_msg = Message.assistant(
         content="结论来了",
-        tool_calls=[ToolCall("tu9", "get_time", {"tz": "UTC"})])
+        tool_calls=[ToolCall("tu9", "read_file", {"tz": "UTC"})])
     assistant_msg.provider_meta = {"anthropic_thinking": [
         {"type": "thinking", "thinking": "先想第一步，再想第二步。", "signature": "sig-abc"}]}
     history = [
@@ -361,7 +361,7 @@ def test_thinking_budget_via_config_registry(monkeypatch):
 
 def test_session_codec_roundtrips_provider_meta():
     from krelcode.core.codec import history_from_dicts, history_to_dicts
-    msg = Message.assistant("结论", tool_calls=[ToolCall("t1", "get_time", {})])
+    msg = Message.assistant("结论", tool_calls=[ToolCall("t1", "read_file", {})])
     msg.provider_meta = {"anthropic_thinking": [
         {"type": "thinking", "thinking": "嗯…", "signature": "s1"}]}
     history = [Message.user("q"), msg]

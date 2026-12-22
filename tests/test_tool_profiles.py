@@ -22,11 +22,28 @@ def _selection(**values):
 def test_standard_profile_keeps_its_default_tools():
     names = _selection().selected_names()
     assert names is not None
-    assert len(names) == 16
-    assert {"read_file", "write_file", "run_command", "find_refs",
-            "memory_search", "load_skill", "skill"} <= names
+    # 默认预加载面：8 个 CORE_TOOLS + memory/skill 三个标准附加项。
+    assert len(names) == 11
+    assert names == frozenset({
+        "ask_user", "edit_file", "grep", "read_file",
+        "run_command", "tool_search", "update_plan", "write_file",
+        "memory_search", "load_skill", "skill",
+    })
     assert "browser_open" not in names
     assert "spawn_agent" not in names
+
+
+def test_discoverable_readonly_tools_are_not_preloaded():
+    """可被 run_command 覆盖的封装型只读工具进 pack，默认靠 tool_search 发现。"""
+    names = _selection().selected_names()
+    assert names is not None
+    for name in ("glob", "repo_map", "find_refs", "check_syntax"):
+        assert name not in names
+        assert name in TOOL_PACKS["code-intelligence"]
+
+    with_pack = _selection(packs=("code-intelligence",)).selected_names()
+    assert with_pack is not None
+    assert {"glob", "repo_map", "find_refs", "check_syntax"} <= with_pack
 
 
 def test_packs_include_and_exclude_are_composable():

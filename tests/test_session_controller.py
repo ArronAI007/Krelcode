@@ -13,7 +13,7 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.session.controller import SessionController
 from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.time_tool import GetTimeTool
+from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.registry import ToolRegistry
 
 ROOT = Path(__file__).parent.parent
@@ -22,7 +22,7 @@ ROOT = Path(__file__).parent.parent
 def make_loop(tmp_path):
     return AgentLoop(
         llm=MockProvider(),
-        registry=ToolRegistry([GetTimeTool()]),
+        registry=ToolRegistry([ReadFileTool()]),
         tool_context=ToolContext(workspace_root=tmp_path),
         policy=AllowAllPolicy(),
         system_prompt="SYS",

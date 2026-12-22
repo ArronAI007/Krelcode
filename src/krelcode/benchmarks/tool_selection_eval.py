@@ -43,7 +43,12 @@ from .coding_eval import (
     run_suite,
 )
 
-DEFAULT_PROFILES = ("minimal", "standard", "full")
+DEFAULT_PROFILES = (
+    "minimal",
+    "standard",
+    "standard+code-intelligence",
+    "full",
+)
 
 
 @dataclass(frozen=True)
@@ -102,9 +107,26 @@ def _all_tools() -> list[Tool]:
     return list(unique.values())
 
 
-def build_profile_registry(profile: str) -> ToolRegistry:
+def parse_profile_spec(spec: str) -> tuple[str, tuple[str, ...]]:
+    """解析 `profile[+pack...]` 形式的选择器。
+
+    `standard` 只预加载 CORE_TOOLS + 标准附加项；code-intelligence 类能力
+    （glob / repo_map / find_refs / check_syntax）必须靠 pack 显式开或由模型
+    经 tool_search 发现，因此基准需要能表达 `standard+code-intelligence`。
+    """
+    profile, _, packs = str(spec).partition("+")
+    pack_names = tuple(name for name in packs.split("+") if name)
+    return profile or "standard", pack_names
+
+
+def build_profile_registry(profile: str, packs: Sequence[str] = ()) -> ToolRegistry:
+    parsed_profile, spec_packs = parse_profile_spec(profile)
     selection = ToolProfileSelection(
-        profile=profile, packs=(), include=(), exclude=())
+        profile=parsed_profile,
+        packs=tuple(packs) or spec_packs,
+        include=(),
+        exclude=(),
+    )
     names = selection.selected_names()
     tools = _all_tools()
     if names is not None:
@@ -263,7 +285,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"selection_errors={report.tool_selection_errors} "
                 f"tool_errors={report.tool_errors}"
             )
-    required = set(args.require_profile or ("standard", "full"))
+    required = set(
+        args.require_profile or ("standard+code-intelligence", "full"))
     failed = [
         report.profile for report in reports
         if report.profile in required

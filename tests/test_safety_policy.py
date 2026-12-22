@@ -41,7 +41,7 @@ class ScriptedApprover:
 # -- 工具分级 --------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", [
-    "get_time", "read_file", "grep", "glob", "find_refs", "repo_map",
+    "read_file", "grep", "glob", "find_refs", "repo_map",
     "check_syntax",
 ])
 def test_readonly_tools_always_allowed(ctx, name):

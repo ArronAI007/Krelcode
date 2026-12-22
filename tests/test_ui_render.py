@@ -69,7 +69,7 @@ def test_unstreamed_final_text_with_newline_has_single_terminator():
 
 def test_tool_activity_interrupts_stream():
     r, buf = make_renderer()
-    tc = ToolCall("c1", "get_time", {})
+    tc = ToolCall("c1", "grep", {})
     r(LLMStreamDelta("让我想想"))
     r(ToolCallStarted(tc))
     r(ToolCallCompleted(tc, "12:00", False))
@@ -77,10 +77,10 @@ def test_tool_activity_interrupts_stream():
     r(RunFinished("让我想现在是12点"))
     lines = buf.text.splitlines()
     assert lines[0] == "⏺ 让我想想"
-    assert "⏺ get_time" in lines[1]
+    assert "⏺ grep" in lines[1]
     # pi 风格：结果先内联前几行，再给一行汇总
     assert any("│ 12:00" in line for line in lines[1:])
-    footer = [line for line in lines if "⎿ ✓ get_time #1" in line][0]
+    footer = [line for line in lines if "⎿ ✓ grep #1" in line][0]
     assert "内联 1 行" in footer and "/tool-output 1 展开" in footer
     assert lines[-1] == "⏺ 现在是12点"
 
@@ -209,7 +209,7 @@ def test_tool_call_ids_can_repeat_across_runs():
     r, buf = make_renderer()
     for value in ("first", "second"):
         r(RunStarted("q"))
-        tc = ToolCall("c1", "get_time", {})
+        tc = ToolCall("c1", "grep", {})
         r(ToolCallStarted(tc))
         r(ToolCallCompleted(tc, value, False))
     assert len(r.tool_outputs) == 2

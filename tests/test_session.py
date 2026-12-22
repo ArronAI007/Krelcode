@@ -29,7 +29,7 @@ def test_codec_roundtrip_all_roles():
     history = [
         Message.system("sys"),
         Message.user("你好"),
-        Message.assistant(tool_calls=[ToolCall("c1", "get_time", {"tz": "UTC"})]),
+        Message.assistant(tool_calls=[ToolCall("c1", "read_file", {"tz": "UTC"})]),
         Message.tool_result("c1", "12:00"),
         Message.assistant("中午了"),
     ]
@@ -51,14 +51,14 @@ def test_recorder_writes_events_and_history_snapshot(tmp_path):
     recorder = SessionRecorder(path, lambda: history)
     recorder.attach(bus)
 
-    tc = ToolCall("c1", "get_time", {"tz": "UTC"})
+    tc = ToolCall("c1", "read_file", {"tz": "UTC"})
     async def go():
         await bus.emit(RunStarted("u"))
         await bus.emit(ToolCallStarted(tc))
         await bus.emit(ToolCallCompleted(tc, "x" * 900, False))
         await bus.emit(PermissionDenied(tc, "危险"))
         await bus.emit(HookTriggered(
-            "pre_tool_use", True, True, "get_time", "blocked",
+            "pre_tool_use", True, True, "read_file", "blocked",
             "policy notice"))
         await bus.emit(RunFinished("a"))
     asyncio.run(go())

@@ -50,7 +50,7 @@ def test_renderer_redacts_secret_in_tool_result():
     redactor = SecretRedactor(["sk-secret-123"])
     buf = Buffer()
     renderer = StreamRenderer(write=buf.write, color=False, redactor=redactor)
-    tc = ToolCall("c1", "get_time", {"tz": "UTC"})
+    tc = ToolCall("c1", "read_file", {"tz": "UTC"})
     renderer(ToolCallCompleted(tc, "result sk-secret-123 here", False))
     assert "sk-secret-123" not in buf.text
     assert "/tool-output 1 展开" in buf.text
@@ -80,7 +80,7 @@ def test_recorder_redacts_secret_in_tool_result(tmp_path):
     bus = EventBus()
     recorder.attach(bus)
 
-    tc = ToolCall("c1", "get_time", {"tz": "UTC"})
+    tc = ToolCall("c1", "read_file", {"tz": "UTC"})
     async def go():
         await bus.emit(ToolCallCompleted(tc, "sk-secret-123 leaked", False))
     asyncio.run(go())

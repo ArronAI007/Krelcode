@@ -382,7 +382,7 @@ def test_shared_event_span_id_does_not_self_cycle_the_tree() -> None:
         }),
         event(2, "step_started", timestamp=1.1, kind="step", payload={"step": 1}),
         event(3, "tool_call_started", timestamp=1.2, kind="tool", payload={
-            "tool_call": {"id": "tool-1", "name": "get_time", "arguments": {}},
+            "tool_call": {"id": "tool-1", "name": "read_file", "arguments": {}},
         }, span_id=shared),
         event(4, "security_decision_recorded", timestamp=1.25, kind="permission",
               payload={
@@ -390,7 +390,7 @@ def test_shared_event_span_id_does_not_self_cycle_the_tree() -> None:
                   "security": {"decision": "allow", "trace_id": TRACE_ID},
               }, span_id=shared),
         event(5, "tool_call_completed", timestamp=1.3, kind="tool", payload={
-            "tool_call": {"id": "tool-1", "name": "get_time"},
+            "tool_call": {"id": "tool-1", "name": "read_file"},
             "is_error": False,
         }, span_id=shared),
         event(6, "run_finished", timestamp=1.4, kind="run", payload={}),

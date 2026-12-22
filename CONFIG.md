@@ -699,6 +699,12 @@ failure_bundle_keys = []             # 失败快照额外放行的 payload 字�
 enabled = []                         # 启用的功能开关名；工具池可按开关过滤
 
 [tools]
+# profile 只决定“预加载（直接进模型 schema）”的工具集合；其余已注册工具仍可
+# 被 tool_search 发现并加载，可执行边界不因 profile 而变宽或变窄。
+# standard 预加载 11 个：CORE_TOOLS 8（read_file / write_file / edit_file /
+#   run_command / grep / ask_user / update_plan / tool_search）+ memory_search /
+#   load_skill / skill。glob / repo_map / find_refs / check_syntax 在
+#   code-intelligence 包里，均由 tool_search 按需发现。
 profile = "standard"                  # full / standard / delegation / research / data / ops / minimal
 packs = []                           # 额外能力包：code-intelligence / memory-assets / delegation /
                                      # skills / web-browser / notebook / database / jobs
@@ -1541,7 +1547,7 @@ subject/issuer/授权方式。`KRELCODE_SSO_ACCESS_TOKEN` 仅用于无法交互�
 
 | 操作 | 处置 |
 |------|------|
-| 只读工具（get_time/read_file/grep/glob/find_refs/repo_map/check_syntax/memory_search/ask_user/update_plan，以及 list/load/read Skill） | 放行；显式 `deny/ask` 路径或工具规则优先；`ask_user` 无交互前台时工具结果 fail-closed |
+| 只读工具（read_file/grep/glob/find_refs/repo_map/check_syntax/memory_search/ask_user/update_plan，以及 list/load/read Skill） | 放行；显式 `deny/ask` 路径或工具规则优先；`ask_user` 无交互前台时工具结果 fail-closed |
 | read-only/plan 的网络工具（web_fetch/web_search/browser_*） | **拒绝**；只读模式只允许本地只读工具，需要网络请切回 default |
 | write_file/edit_file（普通路径） | 默认放行；显式 ask 规则或 `[ui].diff_review=true` 时在 REPL 写前 ASK 并显示 unified diff（受保护路径仍 ASK） |
 | write/edit 受保护路径：`.git/`、`.krelcode/`、`krelcode.toml`、`.env*`、`*.pem/*.key/*.p12/*.pfx`、`id_rsa*`、`secrets.*`、`credentials*`、`.npmrc/.netrc/.pgpass/.htpasswd` | ASK（非交互拒绝） |
@@ -1776,7 +1782,7 @@ history，可重启后审计，但当前进程不会自动接管或复活旧子�
 
 ```json
 {"ok": true, "reply": "...", "usage": {"calls": 2, "input": 0, "output": 0, "total": 0},
- "tools_used": ["get_time"], "denied": 0, "cost_usd": null, "session": null}
+ "tools_used": ["grep"], "denied": 0, "cost_usd": null, "session": null}
 ```
 失败：`{"ok": false, "error": "LLMHTTPError: ..."}`，退出码 1。启动提示走 stderr。
 `krelcode review --output-format json` 同构（`review` 字段替代 `reply`）。

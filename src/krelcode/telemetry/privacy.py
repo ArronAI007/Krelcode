@@ -87,7 +87,7 @@ def tool_category(name: str) -> str:
     normalized = str(name or "").strip()
     if normalized in {
         "read_file", "glob", "grep", "find_refs", "repo_map",
-        "check_syntax", "get_time", "list_dir",
+        "check_syntax", "list_dir",
     }:
         return "filesystem_read"
     if normalized in {"write_file", "edit_file"}:

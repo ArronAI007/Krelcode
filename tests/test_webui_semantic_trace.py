@@ -188,7 +188,7 @@ def test_semantic_trace_survives_events_sharing_a_tool_span_id(
         envelope(1, 1.0, "run_started", "run", {"task_id": "task-1"}),
         envelope(2, 1.1, "step_started", "step", {"step": 1}),
         envelope(3, 1.2, "tool_call_started", "tool", {
-            "tool_call": {"id": "tool-1", "name": "get_time"},
+            "tool_call": {"id": "tool-1", "name": "read_file"},
         }),
         envelope(4, 1.25, "security_decision_recorded", "permission", {
             "tool_call_id": "tool-1",

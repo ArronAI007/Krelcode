@@ -595,7 +595,7 @@ def test_banner_contains_key_info(tmp_path):
         tool_context=SimpleNamespace(workspace_root=tmp_path),
     )
     lines = []
-    print_banner(loop, ["get_time", "run_command"],
+    print_banner(loop, ["grep", "run_command"],
                  session_path="/tmp/demo-session.jsonl",
                  webui_url="http://127.0.0.1:8765/?token=demo",
                  write=lines.append, color=False)
@@ -626,7 +626,7 @@ def test_banner_uses_compact_title_on_narrow_terminal(tmp_path, monkeypatch):
     lines = []
     print_banner(
         loop,
-        ["get_time"],
+        ["grep"],
         session_path="/tmp/demo-session.jsonl",
         write=lines.append,
         color=False,
@@ -651,7 +651,7 @@ def test_banner_uses_hermes_logo_gradient_for_wordmark_only(
     lines = []
     print_banner(
         loop,
-        ["get_time"],
+        ["grep"],
         session_path="/tmp/demo-session.jsonl",
         write=lines.append,
         color=True,
@@ -679,7 +679,7 @@ def test_banner_uses_ansi256_gradient_on_limited_color_terminals(
     lines = []
     print_banner(
         loop,
-        ["get_time"],
+        ["grep"],
         session_path="/tmp/demo-session.jsonl",
         write=lines.append,
         color=True,

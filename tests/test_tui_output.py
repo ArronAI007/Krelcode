@@ -37,7 +37,7 @@ def _banner_lines(
     ):
         print_banner(
             _loop(workspace),
-            ["get_time", "run_command"],
+            ["grep", "run_command"],
             session_path="/tmp/demo-session.jsonl",
             webui_url=webui_url,
             write=lines.append,
@@ -110,7 +110,7 @@ def _fake_presenter(module):
         tool_context=SimpleNamespace(
             workspace_root=workspace, sandbox=SimpleNamespace(backend="static", network=False)),
     )
-    presenter.tool_names = ["get_time"]
+    presenter.tool_names = ["grep"]
     presenter.session_path = "/tmp/demo-session.jsonl"
     presenter.webui_url = None
     presenter.use_color = False

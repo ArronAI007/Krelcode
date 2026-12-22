@@ -15,10 +15,10 @@ from krelcode.llm.providers.gemini import GeminiProvider, to_gemini_contents
 from krelcode.llm.registry import PROVIDERS, create_provider, resolve_settings
 from krelcode.safety.policy import AllowAllPolicy
 from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.time_tool import GetTimeTool
+from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.registry import ToolRegistry
 
-TOOLS = [{"name": "get_time", "description": "查时间", "parameters": {"type": "object"}}]
+TOOLS = [{"name": "read_file", "description": "查时间", "parameters": {"type": "object"}}]
 
 
 def make_provider(body, status: int = 200, **kw):
@@ -35,7 +35,7 @@ def test_history_conversion_all_shapes():
         Message.system("S1"),
         Message.system("S2"),
         Message.user("几点"),
-        Message.assistant("我查一下", tool_calls=[ToolCall("gem-1", "get_time", {"tz": "UTC"})]),
+        Message.assistant("我查一下", tool_calls=[ToolCall("gem-1", "read_file", {"tz": "UTC"})]),
         Message.tool_result("gem-1", "12:00"),
         Message.tool_result("gem-2", "第二个结果"),      # 连续 tool → 合并
         Message.assistant("中午了"),
@@ -47,12 +47,12 @@ def test_history_conversion_all_shapes():
         {"role": "user", "parts": [{"text": "几点"}]},
         {"role": "model", "parts": [
             {"text": "我查一下"},
-            {"functionCall": {"name": "get_time", "args": {"tz": "UTC"}}},
+            {"functionCall": {"name": "read_file", "args": {"tz": "UTC"}}},
         ]},
         # 两个 tool 结果合并进一条 user 消息；name 由 id→name 映射还原，
         # 映射不到的（gem-2）落到 unknown_function
         {"role": "user", "parts": [
-            {"functionResponse": {"name": "get_time", "response": {"content": "12:00"}}},
+            {"functionResponse": {"name": "read_file", "response": {"content": "12:00"}}},
             {"functionResponse": {"name": "unknown_function", "response": {"content": "第二个结果"}}},
         ]},
         {"role": "model", "parts": [{"text": "中午了"}]},
@@ -81,7 +81,7 @@ def test_request_shape():
     assert payload["systemInstruction"] == {"parts": [{"text": "S"}]}
     assert payload["contents"] == [{"role": "user", "parts": [{"text": "hi"}]}]
     assert payload["tools"] == [{"functionDeclarations": [
-        {"name": "get_time", "description": "查时间", "parameters": {"type": "object"}}]}]
+        {"name": "read_file", "description": "查时间", "parameters": {"type": "object"}}]}]
 
 
 def test_no_tools_key_when_empty():
@@ -117,7 +117,7 @@ def test_text_streaming_and_usage_normalization():
 def test_function_call_stream_synthetic_ids():
     body = sse(
         {"candidates": [{"content": {"parts": [
-            {"functionCall": {"name": "get_time", "args": {"tz": "UTC"}}},
+                {"functionCall": {"name": "read_file", "args": {"tz": "UTC"}}},
             {"functionCall": {"name": "echo", "args": {}}},
         ]}, "finishReason": "STOP"}]},
     )
@@ -127,7 +127,7 @@ def test_function_call_stream_synthetic_ids():
     # Gemini 无 id → 合成 gem-N；有调用时 finishReason 规范化为 tool_calls
     assert finished.finish_reason == FINISH_TOOLS
     assert finished.message.tool_calls == [
-        ToolCall("gem-1", "get_time", {"tz": "UTC"}),
+        ToolCall("gem-1", "read_file", {"tz": "UTC"}),
         ToolCall("gem-2", "echo", {}),
     ]
 
@@ -195,22 +195,23 @@ def test_registry_gemini(monkeypatch):
 # -- 与 AgentLoop 全链路集成（两轮：functionCall → 工具执行 → functionResponse → 文本）----------------
 
 def test_loop_integration_full_wire_roundtrip(tmp_path):
+    (tmp_path / "probe.txt").write_text("now UTC\n", encoding="utf-8")
     call_body = sse({"candidates": [{"content": {"parts": [
-        {"functionCall": {"name": "get_time", "args": {"timezone": "UTC"}}}]},
+        {"functionCall": {"name": "read_file", "args": {"path": "probe.txt"}}}]},
         "finishReason": "STOP"}]})
-    text_body = sse({"candidates": [{"content": {"parts": [{"text": "现在是 UTC 时间。"}]},
+    text_body = sse({"candidates": [{"content": {"parts": [{"text": "文件里写着 now UTC。"}]},
                                       "finishReason": "STOP"}]})
     transport = FakeTransport([call_body, text_body])
     provider = GeminiProvider(model="m", api_key="k", transport=transport)
 
     loop = AgentLoop(
-        llm=provider, registry=ToolRegistry([GetTimeTool()]),
+        llm=provider, registry=ToolRegistry([ReadFileTool()]),
         tool_context=ToolContext(workspace_root=tmp_path),
         policy=AllowAllPolicy(), system_prompt="SYS",
     )
-    reply = asyncio.run(loop.run("现在 UTC 几点？"))
+    reply = asyncio.run(loop.run("probe.txt 里写了什么？"))
 
-    assert reply == "现在是 UTC 时间。"
+    assert reply == "文件里写着 now UTC。"
     # 历史：system, user, model(functionCall), tool(result), model(final)
     assert [m.role for m in loop.history] == \
         ["system", "user", "assistant", "tool", "assistant"]
@@ -219,5 +220,5 @@ def test_loop_integration_full_wire_roundtrip(tmp_path):
     # 第二次请求的 wire：functionResponse 用 name 配对（id→name 映射生效）
     second_payload = transport.requests[1].json
     fn_resp_part = second_payload["contents"][2]["parts"][0]
-    assert fn_resp_part["functionResponse"]["name"] == "get_time"
-    assert "T" in fn_resp_part["functionResponse"]["response"]["content"]  # ISO 时间结果
+    assert fn_resp_part["functionResponse"]["name"] == "read_file"
+    assert "now UTC" in fn_resp_part["functionResponse"]["response"]["content"]

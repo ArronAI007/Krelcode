@@ -41,15 +41,18 @@ def build_llm(
         Callable[..., LLMProvider], LLMGateway),
 ) -> LLMProvider:
     if args.provider == "mock" or args.mock:
-        # 演示脚本：第一轮 LLM 决定调用 get_time，拿到结果后给出最终回复
+        # 演示脚本：第一轮 LLM 决定调用 grep，拿到结果后给出最终回复
         return MockProvider(
             scripted=[
                 Message.assistant(
                     tool_calls=[
-                        ToolCall(id="call_demo_1", name="get_time", arguments={})
+                        ToolCall(
+                            id="call_demo_1", name="grep",
+                            arguments={"pattern": "krelcode"},
+                        )
                     ]
                 ),
-                "（mock 演示）我刚通过 get_time 工具查到了当前时间——这就是完整的 "
+                "（mock 演示）我刚通过 grep 工具搜索了工作区——这就是完整的 "
                 "tool-call 循环：LLM 请求调用 → 审批 → 执行 → 结果回填 → LLM 总结。",
             ],
             fallback="[mock] 脚本已用完，但历史与工具循环依然正常工作。",

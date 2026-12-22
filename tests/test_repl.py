@@ -19,7 +19,7 @@ from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.session.checkpoint import CheckpointManager
 from krelcode.core.codec import history_to_dicts
 from krelcode.safety.tool_context import ToolContext
-from krelcode.tools.builtin.time_tool import GetTimeTool
+from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.registry import ToolRegistry
 from krelcode.ui.approval import ApprovalBroker
 from krelcode.ui.repl import (
@@ -50,7 +50,7 @@ class ScriptedInput:
 def make_loop(tmp_path, scripted=None, fallback="[fallback]", **provider_kw):
     llm = MockProvider(scripted=scripted or [], fallback=fallback, **provider_kw)
     return AgentLoop(
-        llm=llm, registry=ToolRegistry([GetTimeTool()]),
+        llm=llm, registry=ToolRegistry([ReadFileTool()]),
         tool_context=ToolContext(workspace_root=tmp_path),
         policy=AllowAllPolicy(), system_prompt="SYS",
     )
@@ -73,7 +73,7 @@ def test_help_and_tools(tmp_path, capsys):
     drive(loop, ["/help", "/tools", "/exit"])
     out = capsys.readouterr().out
     assert "可用命令" in out and "/export" in out
-    assert "get_time:" in out
+    assert "read_file:" in out
 
 
 def test_version_command_is_local_and_does_not_call_model(tmp_path, capsys):
@@ -351,7 +351,7 @@ class EchoTool:
 def make_loop_with(tmp_path, provider, tools=None):
     return AgentLoop(
         llm=provider,
-        registry=ToolRegistry(tools if tools is not None else [EchoTool(), GetTimeTool()]),
+        registry=ToolRegistry(tools if tools is not None else [EchoTool(), ReadFileTool()]),
         tool_context=ToolContext(workspace_root=tmp_path),
         policy=AllowAllPolicy(),
         system_prompt="SYS",

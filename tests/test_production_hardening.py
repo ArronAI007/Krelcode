@@ -145,7 +145,7 @@ def test_json_output_mode(tmp_path, capsys):
     # stdout 必须是纯净的单行 JSON（启动提示走 stderr）
     payload = json.loads(captured.out.strip())
     assert payload["ok"] is True
-    assert payload["tools_used"] == ["get_time"]     # mock 演示脚本调用 get_time
+    assert payload["tools_used"] == ["grep"]          # mock 演示脚本调用 grep
     assert payload["denied"] == 0
     assert payload["session"] is None                # --no-session
     assert set(payload["usage"]) == {"calls", "input", "output", "total"}
