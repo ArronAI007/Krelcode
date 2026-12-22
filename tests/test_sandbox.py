@@ -999,3 +999,27 @@ def test_probe_uses_an_existing_true_binary(monkeypatch):
     assert Path(captured[0][-1]).exists()
     assert sandbox_module._probe_bubblewrap("/usr/bin/bwrap") is True
     assert Path(captured[1][-1]).exists()
+
+
+def test_resource_limits_are_clamped_to_system_hard_limits(monkeypatch):
+    from krelcode.safety.sandbox_runtime import (
+        SandboxRuntimePolicy,
+        _clamp_to_hard,
+    )
+
+    assert _clamp_to_hard(10, None) == (10, False)
+    assert _clamp_to_hard(10, -1) == (10, False)
+    assert _clamp_to_hard(10, 50) == (10, False)
+    assert _clamp_to_hard(90, 50) == (50, True)
+
+    import resource
+
+    monkeypatch.setattr(
+        resource, "getrlimit", lambda which: (resource.RLIM_INFINITY, 1000))
+    policy = SandboxRuntimePolicy(
+        SandboxResourceLimits(process_limit=4096))
+    effective, warnings = policy._resolve_limits()
+    assert ("RLIMIT_NPROC", 1000) in effective
+    assert len(warnings) == 1
+    assert "RLIMIT_NPROC 4096 > 系统硬限 1000" == warnings[0]
+    assert policy.limit_warnings == warnings

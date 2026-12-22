@@ -159,18 +159,64 @@ class SandboxRuntimePolicy:
         out += [self.container_image, *argv]
         return out
 
+    def _limit_specs(self) -> List[Tuple[str, int]]:
+        limits = self.resource_limits
+        specs: List[Tuple[str, int]] = []
+        if limits.cpu_seconds is not None:
+            specs.append(("RLIMIT_CPU", limits.cpu_seconds))
+        if limits.memory_mb is not None:
+            specs.append(("RLIMIT_AS", limits.memory_mb * 1024 * 1024))
+        file_limit_mb = self.file_limit_mb
+        if file_limit_mb is not None:
+            specs.append(("RLIMIT_FSIZE", file_limit_mb * 1024 * 1024))
+        if limits.process_limit is not None:
+            specs.append(("RLIMIT_NPROC", limits.process_limit))
+        return specs
+
+    def _resolve_limits(self) -> Tuple[List[Tuple[str, int]], Tuple[str, ...]]:
+        """在父进程按系统硬限裁剪请求上限，返回 (生效值, 裁剪说明)。"""
+        specs = self._limit_specs()
+        if not specs:
+            return [], ()
+        try:
+            import resource
+        except ImportError:  # pragma: no cover - non-POSIX
+            return specs, ()
+        effective: List[Tuple[str, int]] = []
+        warnings: List[str] = []
+        for name, requested in specs:
+            if not hasattr(resource, name):
+                continue
+            hard: Optional[int] = None
+            getter = getattr(resource, "getrlimit", None)
+            if callable(getter):
+                try:
+                    _soft, hard = getter(getattr(resource, name))
+                except (OSError, ValueError):
+                    hard = None
+            value, clamped = _clamp_to_hard(requested, hard)
+            if clamped:
+                warnings.append(f"{name} {requested} > 系统硬限 {value}")
+            effective.append((name, value))
+        return effective, tuple(warnings)
+
+    @property
+    def limit_warnings(self) -> Tuple[str, ...]:
+        """被系统硬限裁剪的资源上限说明（空表示请求值都生效）。"""
+        return self._resolve_limits()[1]
+
     def _resource_preexec(
         self,
         platform: ProcessPlatform,
     ) -> Optional[Callable[[], None]]:
-        limits = self.resource_limits
-        if platform.windows or not any((
-            limits.cpu_seconds,
-            limits.memory_mb,
-            limits.storage_mb,
-            limits.process_limit,
-            limits.max_file_mb,
-        )):
+        # preexec_fn 在 fork 之后、exec 之前执行；Python 文档提示多线程父进程
+        # 下不安全，但 asyncio 宿主以单事件循环为主，且没有等价的 stdlib
+        # 设置 rlimit 的通道。上限已在父进程按硬限裁剪（_resolve_limits），
+        # 子进程只在系统仍拒绝时静默失败（如 macOS RLIMIT_NPROC）。
+        if platform.windows:
+            return None
+        effective, _warnings = self._resolve_limits()
+        if not effective:
             return None
 
         def apply_limits() -> None:
@@ -178,26 +224,18 @@ class SandboxRuntimePolicy:
                 import resource
             except ImportError:  # pragma: no cover
                 return
-            _set_limit(
-                resource,
-                "RLIMIT_CPU",
-                limits.cpu_seconds,
-            )
-            _set_limit(
-                resource,
-                "RLIMIT_AS",
-                limits.memory_mb * 1024 * 1024
-                if limits.memory_mb is not None else None,
-            )
-            _set_limit(
-                resource,
-                "RLIMIT_FSIZE",
-                self.file_limit_mb * 1024 * 1024
-                if self.file_limit_mb is not None else None,
-            )
-            _set_limit(resource, "RLIMIT_NPROC", limits.process_limit)
+            for name, value in effective:
+                _set_limit(resource, name, value)
 
         return apply_limits
+
+
+def _clamp_to_hard(requested: int, hard: Optional[int]) -> Tuple[int, bool]:
+    if hard is None or hard < 0:
+        return requested, False
+    if requested > hard:
+        return hard, True
+    return requested, False
 
 
 def _set_limit(resource: object, name: str, value: Optional[int]) -> None:
