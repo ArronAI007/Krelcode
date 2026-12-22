@@ -914,3 +914,18 @@ def test_run_command_reports_os_isolation_metadata(tmp_path):
     assert result.data["sandbox_backend"] == "bubblewrap"
     assert result.data["sandbox_isolated"] is True
     assert result.data["sandbox_isolation_level"] == "os"
+
+
+def test_scrub_environment_covers_embedded_credential_shapes():
+    out = scrub_environment({
+        "DATABASE_URL": "postgres://u:pw@db/x",
+        "PIP_INDEX_URL": "https://user:token@pypi/simple",
+        "NPM_CONFIG__AUTHTOKEN": "npm-token",
+        "PGPASSWORD": "pg-pw",
+        "MYSQL_PWD": "mysql-pw",
+        "SERVICE_DSN": "dsn-value",
+        "DEPLOY_PASS": "pass-value",
+        "NORMAL_URL": "https://example.com",
+        "PATH": "/usr/bin",
+    })
+    assert out == {"NORMAL_URL": "https://example.com", "PATH": "/usr/bin"}

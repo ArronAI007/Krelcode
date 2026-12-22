@@ -8,13 +8,26 @@ from typing import Dict
 
 SENSITIVE_ENV_PATTERNS: Sequence[str] = (
     "*_API_KEY", "*_API_TOKEN", "*_TOKEN", "*_SECRET", "*_SECRETS",
-    "*_PASSWORD", "*_PASSWD", "*_CREDENTIAL", "*_CREDENTIALS",
+    "*_PASSWORD", "*_PASSWD", "*_PASS", "*_CREDENTIAL", "*_CREDENTIALS",
     "*_PRIVATE_KEY", "*_ACCESS_KEY", "*_SESSION_TOKEN", "*_PROXY",
+    "*_DSN",
 )
 
 SENSITIVE_ENV_NAMES: frozenset[str] = frozenset({
     "AWS_ACCESS_KEY_ID",
     "GOOGLE_APPLICATION_CREDENTIALS",
+    # 连接串/包管理器配置常内嵌凭据，且名字不带明显的 secret 后缀。
+    "DATABASE_URL",
+    "REDIS_URL",
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "NPM_CONFIG_REGISTRY",
+    "NPM_CONFIG__AUTH",
+    "NPM_CONFIG__AUTHTOKEN",
+    "PGPASSWORD",
+    "MYSQL_PWD",
+    "REDISCLI_AUTH",
+    "DOCKER_AUTH_CONFIG",
     "SSH_AUTH_SOCK",
     "GPG_AGENT_INFO",
     "SSH_ASKPASS",
