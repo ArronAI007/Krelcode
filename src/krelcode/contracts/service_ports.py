@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional, Protocol, Sequence, Tuple, runtime_checkable
 
+from .isolation import TaskCapabilityGrant
 from .safety import SandboxPort
 from krelcode.contracts.runtime_task import PermissionMode
 
@@ -74,6 +75,7 @@ class ShellJobManagerPort(Protocol):
         cwd: Path,
         sandbox: Optional[SandboxPort] = None,
         permission_profile: str | None = None,
+        capability_grant: Optional[TaskCapabilityGrant] = None,
     ) -> ShellJobPort: ...
 
     async def output(

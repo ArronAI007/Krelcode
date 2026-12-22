@@ -39,7 +39,11 @@ from ..prompt import ToolPromptExample
 from ...safety.environment import (
     SENSITIVE_ENV_NAMES, SENSITIVE_ENV_PATTERNS, scrub_environment,
 )
-from ...safety.sandbox import SandboxError
+from ...safety.command_execution import (
+    SandboxCommandDenied,
+    audit_shell_command,
+    wrap_shell_command,
+)
 
 MAX_OUTPUT_CHARS = 30_000
 DEFAULT_TIMEOUT = 60.0
@@ -177,67 +181,32 @@ Sandbox and safety:
         credential_grant: CredentialGrant | None = None
         credential_env: Dict[str, str] = {}
         auto_user_install = False
+        prepared = None
         if sandbox is not None:
             capability_grant = ctx.runtime.capability_grant
-            grant_kwargs = (
-                {"capability_grant": capability_grant}
-                if capability_grant is not None else {}
-            )
-            violation = (
-                sandbox.audit_command(
-                    command,
-                    cwd,
-                    **grant_kwargs,
+
+            async def _announce_auto_user_install() -> None:
+                await ctx.emit_progress(
+                    "检测到用户级安装，自动切换到 user-install（仅限用户目录）",
+                    {"sandbox_permission_profile": "user-install"},
                 )
-                if permission_profile_arg is None
-                else sandbox.audit_command(
+
+            try:
+                audited = await audit_shell_command(
+                    sandbox,
                     command,
                     cwd,
                     permission_profile=permission_profile_arg,
-                    **grant_kwargs,
+                    capability_grant=capability_grant,
+                    on_auto_user_install=_announce_auto_user_install,
                 )
-            )
-            if (
-                violation
-                and permission_profile == "auto"
-                and "网络已禁用" in violation
-                and getattr(sandbox, "allow_user_install", False)
-                and _looks_like_user_install(command)
-            ):
-                retry_violation = sandbox.audit_command(
-                    command,
-                    cwd,
-                    permission_profile="user-install",
-                    **grant_kwargs,
-                )
-                if retry_violation is None:
-                    permission_profile = "user-install"
-                    permission_profile_arg = "user-install"
-                    violation = None
-                    auto_user_install = True
-                    await ctx.emit_progress(
-                        "检测到用户级安装，自动切换到 user-install（仅限用户目录）",
-                        {"sandbox_permission_profile": "user-install"},
-                    )
-            if violation:
-                if (
-                    permission_profile_arg is None
-                    and "网络已禁用" in violation
-                    and any(marker in command.lower() for marker in (
-                        "install", "setup", "bootstrap", "update", "upgrade",
-                    ))
-                ):
-                    violation += (
-                        "；如果这是用户级安装，请重试并设置 "
-                        "sandbox_permission=\"user-install\""
-                    )
-                return ToolResult(
-                    content=f"Sandbox 拒绝命令: {violation}", is_error=True,
-                    data={
-                        "sandbox_denied": True,
-                        "suggested_sandbox_permission": "user-install",
-                    } if "user-install" in violation else {"sandbox_denied": True},
-                )
+            except SandboxCommandDenied as e:
+                data: Dict[str, Any] = {"sandbox_denied": True}
+                if e.suggested_permission is not None:
+                    data["suggested_sandbox_permission"] = (
+                        e.suggested_permission)
+                return ToolResult(content=e.render(), is_error=True, data=data)
+
             refs = credential_references_for_tool(
                 ctx.environment.secrets if ctx.environment is not None else (),
                 self.name,
@@ -297,37 +266,23 @@ Sandbox and safety:
                         is_error=True,
                         data={"credential_broker_error": True},
                     )
+
             try:
-                prepared = (
-                    sandbox.prepare_shell(
-                        command,
-                        cwd,
-                        **grant_kwargs,
-                        **((
-                            {"extra_env": credential_env}
-                        ) if credential_env else {}))
-                    if permission_profile_arg is None
-                    else sandbox.prepare_shell(
-                        command,
-                        cwd,
-                        permission_profile=permission_profile_arg,
-                        **grant_kwargs,
-                        **((
-                            {"extra_env": credential_env}
-                        ) if credential_env else {}),
-                    )
-                )
-            except SandboxError as e:
+                prepared = wrap_shell_command(
+                    sandbox, audited, extra_env=credential_env or None)
+            except SandboxCommandDenied as e:
                 if credential_broker is not None and credential_grant is not None:
                     await credential_broker.revoke(credential_grant.grant_id)
                 return ToolResult(
-                    content=f"Sandbox 准备失败: {e}", is_error=True,
+                    content=e.render(),
+                    is_error=True,
                     data={"sandbox_denied": True},
                 )
             except BaseException:
                 if credential_broker is not None and credential_grant is not None:
                     await credential_broker.revoke(credential_grant.grant_id)
                 raise
+            auto_user_install = audited.auto_user_install
             argv = prepared.argv
             env = prepared.env
             process_kwargs = prepared.process_kwargs
@@ -588,15 +543,6 @@ def _command_data(
         "cancelled": False,
         "termination": facts,
     }
-
-
-def _looks_like_user_install(command: str) -> bool:
-    lowered = command.casefold()
-    return any(marker in lowered for marker in (
-        "install", "installer", "setup", "bootstrap", "postinstall",
-        "pip install", "pip3 install", "uv tool install", "uv pip install",
-        "npm install", "pnpm add", "yarn add", "git clone",
-    ))
 
 
 def _terminate_process_tree(proc: asyncio.subprocess.Process) -> None:

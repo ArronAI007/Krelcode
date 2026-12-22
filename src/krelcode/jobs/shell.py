@@ -26,8 +26,13 @@ from typing import BinaryIO, Deque, Dict, List, Optional
 from ..core.events import EventBus, ShellJobFinished, ShellJobOutput, ShellJobStarted
 from krelcode.core.events import AgentEvent
 from ..core.redact import SecretRedactor
+from ..safety.command_execution import (
+    SandboxCommandDenied,
+    prepare_checked_shell,
+)
 from ..safety.environment import scrub_environment
-from ..safety.sandbox import ExecutionSandbox, SandboxError
+from ..safety.sandbox import ExecutionSandbox
+from ..contracts.isolation import TaskCapabilityGrant
 from ..core.process import (
     process_isolation_kwargs,
     shell_argv,
@@ -170,6 +175,7 @@ class ShellJobManager:
         cwd: Path,
         sandbox: Optional[ExecutionSandbox] = None,
         permission_profile: str | None = None,
+        capability_grant: Optional[TaskCapabilityGrant] = None,
     ) -> ShellJobInfo:
         if self._closed:
             raise ShellJobError("Shell job manager 已关闭")
@@ -178,29 +184,17 @@ class ShellJobManager:
             raise ShellJobError("command 不能为空")
         resolved_cwd = self._validate_cwd(Path(cwd))
         if sandbox is not None:
-            violation = (
-                sandbox.audit_command(text, resolved_cwd)
-                if permission_profile is None
-                else sandbox.audit_command(
+            try:
+                checked = await prepare_checked_shell(
+                    sandbox,
                     text,
                     resolved_cwd,
                     permission_profile=permission_profile,
+                    capability_grant=capability_grant,
                 )
-            )
-            if violation:
-                raise ShellJobError(f"Sandbox 拒绝命令: {violation}")
-            try:
-                prepared = (
-                    sandbox.prepare_shell(text, resolved_cwd)
-                    if permission_profile is None
-                    else sandbox.prepare_shell(
-                        text,
-                        resolved_cwd,
-                        permission_profile=permission_profile,
-                    )
-                )
-            except SandboxError as exc:
-                raise ShellJobError(f"Sandbox 准备失败: {exc}") from exc
+            except SandboxCommandDenied as exc:
+                raise ShellJobError(exc.render()) from exc
+            prepared = checked.prepared
             argv, env = prepared.argv, prepared.env
             process_kwargs = prepared.process_kwargs
         else:

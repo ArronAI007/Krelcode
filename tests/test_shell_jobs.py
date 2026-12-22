@@ -225,13 +225,15 @@ def test_sandbox_audit_and_prepare_are_enforced(tmp_path):
             self.audit_calls = 0
             self.prepare_calls = 0
 
-        def audit_command(self, command, cwd):
+        def audit_command(self, command, cwd, **kwargs):
+            del kwargs
             self.audit_calls += 1
             if command == "deny":
                 return "blocked by test"
             return None
 
-        def prepare_shell(self, command, cwd):
+        def prepare_shell(self, command, cwd, **kwargs):
+            del kwargs
             self.prepare_calls += 1
             return SandboxedCommand(
                 [sys.executable, "-c", "print('sandboxed', end='')"],

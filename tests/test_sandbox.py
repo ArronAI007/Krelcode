@@ -382,8 +382,9 @@ def test_run_command_auto_escalates_install_to_user_profile(
             cwd: Path,
             *,
             permission_profile: str | None = None,
+            capability_grant=None,
         ) -> str | None:
-            del command, cwd
+            del command, cwd, capability_grant
             if permission_profile == "user-install":
                 return None
             return "网络已禁用，拒绝执行 curl"
@@ -394,8 +395,10 @@ def test_run_command_auto_escalates_install_to_user_profile(
             cwd: Path,
             *,
             permission_profile: str | None = None,
+            capability_grant=None,
+            extra_env=None,
         ) -> SandboxedCommand:
-            del command, cwd
+            del command, cwd, capability_grant, extra_env
             assert permission_profile == "user-install"
             return SandboxedCommand(
                 argv=[sys.executable, "-c", "print('installed')"],

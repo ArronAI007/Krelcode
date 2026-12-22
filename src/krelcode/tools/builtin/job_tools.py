@@ -111,6 +111,7 @@ cannot be bypassed.
                 permission_profile=(
                     None if permission_profile == "auto" else permission_profile
                 ),
+                capability_grant=ctx.runtime.capability_grant,
             )
         except Exception as exc:
             return ToolResult(
