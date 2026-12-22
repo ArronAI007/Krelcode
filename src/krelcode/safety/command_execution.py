@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable, Mapping, Optional
 
-from ..contracts.isolation import TaskCapabilityGrant
+from .capability_grant import CapabilityGrantLike
 from .sandbox import (
     ExecutionSandbox,
     SandboxError,
@@ -44,7 +44,7 @@ class AuditedShellCommand:
     command: str
     cwd: Path
     permission_profile: Optional[str]
-    capability_grant: Optional[TaskCapabilityGrant] = None
+    capability_grant: Optional[CapabilityGrantLike] = None
     auto_user_install: bool = False
 
 
@@ -102,7 +102,7 @@ async def audit_shell_command(
     cwd: Path,
     *,
     permission_profile: Optional[str] = None,
-    capability_grant: Optional[TaskCapabilityGrant] = None,
+    capability_grant: Optional[CapabilityGrantLike] = None,
     auto_user_install: bool = True,
     on_auto_user_install: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> AuditedShellCommand:
@@ -202,7 +202,7 @@ async def prepare_checked_shell(
     cwd: Path,
     *,
     permission_profile: Optional[str] = None,
-    capability_grant: Optional[TaskCapabilityGrant] = None,
+    capability_grant: Optional[CapabilityGrantLike] = None,
     extra_env: Optional[Mapping[str, str]] = None,
     auto_user_install: bool = True,
     on_auto_user_install: Optional[Callable[[], Awaitable[None]]] = None,

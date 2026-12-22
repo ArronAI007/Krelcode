@@ -30,9 +30,9 @@ from ..safety.command_execution import (
     SandboxCommandDenied,
     prepare_checked_shell,
 )
+from ..safety.capability_grant import CapabilityGrantLike
 from ..safety.environment import scrub_environment
 from ..safety.sandbox import ExecutionSandbox
-from ..contracts.isolation import TaskCapabilityGrant
 from ..core.process import (
     process_isolation_kwargs,
     shell_argv,
@@ -175,7 +175,7 @@ class ShellJobManager:
         cwd: Path,
         sandbox: Optional[ExecutionSandbox] = None,
         permission_profile: str | None = None,
-        capability_grant: Optional[TaskCapabilityGrant] = None,
+        capability_grant: Optional[CapabilityGrantLike] = None,
     ) -> ShellJobInfo:
         if self._closed:
             raise ShellJobError("Shell job manager 已关闭")

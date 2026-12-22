@@ -19,7 +19,7 @@ from typing import Iterable, List, Mapping, Optional, Sequence, cast
 
 from ..contracts.governance import SandboxResourceLimits
 from ..contracts.environment import EnvironmentCapabilities, EnvironmentContract
-from ..contracts.isolation import TaskCapabilityGrant
+from .capability_grant import CapabilityGrantLike
 from .environment import scrub_environment
 from .sandbox_environment import (
     sandbox_environment_capabilities,
@@ -231,14 +231,9 @@ class ExecutionSandbox:
         cwd: Path,
         *,
         permission_profile: SandboxPermissionProfile | str | None = None,
-        capability_grant: TaskCapabilityGrant | None = None,
+        capability_grant: CapabilityGrantLike | None = None,
     ) -> Optional[str]:
-        """返回硬性违规原因；None 表示可交给隔离后端执行。
-
-        注意：`static` 后端没有 OS 级隔离，静态审计看不到解释器内部行为
-        （如 `python -c` / 脚本内容里的路径）；需要真实边界请使用 seatbelt /
-        bubblewrap / container 后端，并用 `capabilities.isolation_level` 区分。
-        """
+        """返回硬性违规原因；None 表示可交给隔离后端执行（static 后端无 OS 隔离）。"""
         try:
             profile = self.resolve_permission_profile(
                 command, permission_profile)
@@ -303,7 +298,7 @@ class ExecutionSandbox:
         *,
         permission_profile: SandboxPermissionProfile | str | None = None,
         extra_env: Optional[Mapping[str, str]] = None,
-        capability_grant: TaskCapabilityGrant | None = None,
+        capability_grant: CapabilityGrantLike | None = None,
     ) -> SandboxedCommand:
         profile = self.resolve_permission_profile(command, permission_profile)
         grant_violation = _capability_grant_violation(
@@ -779,7 +774,7 @@ def _seatbelt_quote(value: str) -> str:
 def _capability_grant_violation(
     command: str,
     cwd: Path,
-    grant: TaskCapabilityGrant | None,
+    grant: CapabilityGrantLike | None,
 ) -> str:
     if grant is None:
         return ""
