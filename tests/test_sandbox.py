@@ -828,3 +828,58 @@ def test_build_execution_sandbox_secure_defaults(tmp_path):
     assert sandbox is not None
     assert sandbox.allow_user_install is False
     assert sandbox.install_network is False
+
+
+def test_storage_scan_is_cached_within_ttl_and_rescans_on_expiry(
+    tmp_path, monkeypatch,
+):
+    from krelcode.safety import sandbox_runtime as runtime_module
+
+    sandbox = ExecutionSandbox(
+        tmp_path,
+        backend="static",
+        resource_limits=SandboxResourceLimits(storage_mb=1),
+    )
+    runtime = tmp_path / ".krelcode" / "sandbox"
+    runtime.mkdir(parents=True)
+    (runtime / "small.bin").write_bytes(b"x" * 1024)
+
+    calls = []
+    original = runtime_module._bounded_directory_size
+
+    def counting(root, *, limit_bytes):
+        calls.append(root)
+        return original(root, limit_bytes=limit_bytes)
+
+    monkeypatch.setattr(runtime_module, "_bounded_directory_size", counting)
+    policy = sandbox.runtime_policy
+    policy.ensure_storage(tmp_path)
+    policy.ensure_storage(tmp_path)
+    assert len(calls) == 1
+
+    (runtime / "large.bin").write_bytes(b"x" * (1024 * 1024 + 1))
+    # TTL 内不重扫（配额是资源上限，允许短时滞后）
+    policy.ensure_storage(tmp_path)
+    assert len(calls) == 1
+
+    policy.storage_scan_ttl_seconds = 0.0
+    with pytest.raises(ValueError, match="存储已超过配额"):
+        policy.ensure_storage(tmp_path)
+    assert len(calls) == 2
+
+
+def test_bounded_directory_size_counts_files_skips_symlinks(tmp_path):
+    from krelcode.safety.sandbox_runtime import _bounded_directory_size
+
+    root = tmp_path / "root"
+    nested = root / "a" / "b"
+    nested.mkdir(parents=True)
+    (root / "top.bin").write_bytes(b"x" * 100)
+    (nested / "deep.bin").write_bytes(b"y" * 250)
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"z" * 1000)
+    (root / "link.bin").symlink_to(outside)
+
+    assert _bounded_directory_size(root, limit_bytes=10_000) == 350
+    assert _bounded_directory_size(root, limit_bytes=200) == 350
+    assert _bounded_directory_size(tmp_path / "missing", limit_bytes=10) == 0

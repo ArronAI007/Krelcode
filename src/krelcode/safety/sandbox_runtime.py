@@ -6,8 +6,11 @@ from ..core.layout import WorkspaceLayout
 import os
 import re
 import shutil
+import time
 from pathlib import Path
-from typing import Callable, Iterable, List, Optional, Sequence, cast
+from typing import (
+    Callable, Iterable, List, Optional, Sequence, Tuple, cast,
+)
 
 from ..contracts.governance import SandboxResourceLimits
 from ..core.process import ProcessIsolationKwargs, ProcessPlatform
@@ -15,6 +18,11 @@ from ..core.process import ProcessIsolationKwargs, ProcessPlatform
 
 class SandboxRuntimePolicy:
     """Translate Sandbox policy into process/container launch controls."""
+
+    # 临时存储配额扫描的复用窗口：配额是资源上限而非安全边界，允许最多
+    # 滞后这么久（秒）。目录树大（pip/npm/go cache 上万文件）时避免每条命令
+    # 都做全量 stat；超限结果永不缓存。
+    storage_scan_ttl_seconds: float = 1.0
 
     def __init__(
         self,
@@ -30,6 +38,7 @@ class SandboxRuntimePolicy:
             if str(item).strip()
         ))
         self.container_image = str(container_image or "python:3.12-slim")
+        self._storage_scan: Optional[Tuple[Path, float, int]] = None
 
     def process_kwargs(
         self,
@@ -62,13 +71,21 @@ class SandboxRuntimePolicy:
         if limit_mb is None:
             return
         limit_bytes = limit_mb * 1024 * 1024
-        used = _bounded_directory_size(
-            _layout(workspace_root).sandbox,
-            limit_bytes=limit_bytes,
-        )
+        sandbox_dir = _layout(workspace_root).sandbox
+        now = time.monotonic()
+        cached = self._storage_scan
+        if (
+            cached is not None
+            and cached[0] == sandbox_dir
+            and now - cached[1] < self.storage_scan_ttl_seconds
+        ):
+            return
+        used = _bounded_directory_size(sandbox_dir, limit_bytes=limit_bytes)
         if used > limit_bytes:
+            self._storage_scan = None
             raise ValueError(
                 f"Sandbox 临时存储已超过配额: {used} > {limit_bytes} bytes")
+        self._storage_scan = (sandbox_dir, now, used)
 
     def container_argv(
         self,
@@ -177,18 +194,36 @@ def _set_limit(resource: object, name: str, value: Optional[int]) -> None:
 
 
 def _bounded_directory_size(root: Path, *, limit_bytes: int) -> int:
+    """迭代统计目录内普通文件字节数，超过 limit 立即返回。
+
+    用 ``os.scandir`` 递归而不是 ``Path.rglob`` + ``stat()``：每次调用都落在
+    prepare 热路径上，scandir 直接复用 dirent，避免上万次额外 stat。
+    不跟随符号链接；不可读子目录跳过。
+    """
     if not root.is_dir():
         return 0
     total = 0
-    try:
-        for path in root.rglob("*"):
-            if path.is_symlink() or not path.is_file():
-                continue
-            total += path.stat().st_size
-            if total > limit_bytes:
-                return total
-    except OSError:
-        return total
+    stack: List[str] = [str(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                        continue
+                    if entry.is_symlink() or not entry.is_file(
+                            follow_symlinks=False):
+                        continue
+                    total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+                if total > limit_bytes:
+                    return total
     return total
 
 
