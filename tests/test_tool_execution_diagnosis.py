@@ -309,3 +309,49 @@ def test_infrastructure_span_is_only_added_for_real_boundary() -> None:
         item.kind is AgentSemanticKind.INFRASTRUCTURE
         for item in local_trace.spans
     )
+
+
+def test_sandbox_command_metric_reports_backend_and_isolation() -> None:
+    exporter = InMemoryMetricExporter()
+    recorder = ToolSandboxMetricRecorder(exporter)
+    recorder.record(event(
+        1,
+        "tool_call_completed",
+        1.0,
+        payload={
+            "tool_call": {"id": "c1", "name": "run_command", "arguments": {}},
+            "execution": {"runtime": "sandbox", "status": "success"},
+            "data": {
+                "sandbox_backend": "static",
+                "sandbox_isolated": False,
+                "sandbox_isolation_level": "static",
+                "sandbox_permission_profile": "workspace",
+                "sandbox_auto_user_install": False,
+            },
+        },
+    ))
+    assert exporter.counter_value("krelcode.tool.sandbox.commands", {
+        "tool_name": "run_command",
+        "backend": "static",
+        "isolation": "static",
+        "permission_profile": "workspace",
+        "auto_user_install": "no",
+        "isolated": "no",
+    }) == 1
+
+
+def test_sandbox_command_metric_skipped_when_no_sandbox_data() -> None:
+    exporter = InMemoryMetricExporter()
+    recorder = ToolSandboxMetricRecorder(exporter)
+    recorder.record(event(
+        1,
+        "tool_call_completed",
+        1.0,
+        payload={
+            "tool_call": {"id": "c1", "name": "read_file", "arguments": {}},
+            "execution": {"runtime": "local", "status": "success"},
+            "data": {},
+        },
+    ))
+    names = {item.name for item in exporter.observations}
+    assert "krelcode.tool.sandbox.commands" not in names

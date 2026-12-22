@@ -89,6 +89,14 @@ _COMMAND_LABELS = (
     "termination",
     "exit_class",
 )
+_SANDBOX_COMMAND_LABELS = (
+    "tool_name",
+    "backend",
+    "isolation",
+    "permission_profile",
+    "auto_user_install",
+    "isolated",
+)
 _ENVIRONMENT_LABELS = (
     "backend",
     "action",
@@ -223,6 +231,12 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         MetricKind.COUNTER,
         unit="1",
         allowed_labels=_COMMAND_LABELS,
+    ),
+    "krelcode.tool.sandbox.commands": MetricDefinition(
+        "krelcode.tool.sandbox.commands",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=_SANDBOX_COMMAND_LABELS,
     ),
     "krelcode.tool.command.peak_memory": MetricDefinition(
         "krelcode.tool.command.peak_memory",

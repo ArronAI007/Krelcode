@@ -78,6 +78,24 @@ class ToolSandboxMetricRecorder:
             self._record(
                 "krelcode.tool.cancellations", 1.0, failure_labels)
 
+        sandbox_backend = str(data.get("sandbox_backend") or "").strip().lower()
+        if sandbox_backend and sandbox_backend != "none":
+            isolation = str(
+                data.get("sandbox_isolation_level")
+                or ("static" if sandbox_backend == "static" else "os"))
+            self._record("krelcode.tool.sandbox.commands", 1.0, {
+                "tool_name": labels["tool_name"],
+                "backend": _bounded(sandbox_backend),
+                "isolation": _bounded(isolation),
+                "permission_profile": _bounded(str(
+                    data.get("sandbox_permission_profile") or "workspace")),
+                "auto_user_install": (
+                    "yes" if bool(data.get("sandbox_auto_user_install"))
+                    else "no"),
+                "isolated": (
+                    "yes" if bool(data.get("sandbox_isolated")) else "no"),
+            })
+
         termination = data.get("termination")
         if isinstance(termination, Mapping):
             command_duration = _number(termination.get("duration_ms"))
