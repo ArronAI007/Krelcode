@@ -208,6 +208,7 @@ def test_container_backend_argv_applies_resource_limits(tmp_path, monkeypatch):
     assert "--memory 256m" in text
     assert "--pids-limit 20" in text
     assert "--ulimit cpu=3" in text
+    assert "--read-only" in text and "--tmpfs /run:rw" in text
 
 
 def test_user_install_profile_allows_only_user_owned_command_locations(tmp_path):
@@ -549,6 +550,10 @@ def test_seatbelt_profile_is_workspace_scoped_and_network_denied(tmp_path):
     sandbox = static_sandbox(tmp_path)
     profile = sandbox._seatbelt_profile([skill.resolve()])
     assert "(deny default)" in profile
+    # 收紧：只允许 fork/exec，不用通配的 process*
+    assert "(allow process*)" not in profile
+    assert "(allow process-fork)" in profile
+    assert "(allow process-exec)" in profile
     assert f'(subpath "{tmp_path.resolve()}")' in profile
     assert f'(subpath "{skill.resolve()}")' in profile
     assert "network-outbound" not in profile
@@ -976,3 +981,21 @@ def test_max_file_mb_overrides_single_file_limit_but_not_storage_quota(
     (runtime / "big.bin").write_bytes(b"x" * (1024 * 1024 + 1))
     with pytest.raises(ValueError, match="存储已超过配额"):
         sandbox3.runtime_policy.ensure_storage(tmp_path)
+
+
+def test_probe_uses_an_existing_true_binary(monkeypatch):
+    """macOS 新版本没有 /bin/true，探测不能因此把 auto 静默降级成 static。"""
+    captured = []
+
+    class Completed:
+        returncode = 0
+
+    def fake_run(argv, **kwargs):
+        captured.append(list(argv))
+        return Completed()
+
+    monkeypatch.setattr(sandbox_module.subprocess, "run", fake_run)
+    assert sandbox_module._probe_seatbelt("/usr/bin/sandbox-exec") is True
+    assert Path(captured[0][-1]).exists()
+    assert sandbox_module._probe_bubblewrap("/usr/bin/bwrap") is True
+    assert Path(captured[1][-1]).exists()
