@@ -285,4 +285,9 @@ flowchart TD
 - `static` 后端只做第 ⑧ 步的静态审计，不能抵御解释器代码里的动态绕过
   （例如 `python -c` 自己拼路径）；需要强隔离请使用 macOS Seatbelt 或 Linux
   bubblewrap / container，并可用 `[sandbox].require_os_isolation = true` 让降级启动失败。
+  `run_command` 的结果 `data` 会带 `sandbox_backend` / `sandbox_isolated` /
+  `sandbox_isolation_level`，可用于事后核对当时是否真有 OS 级隔离。
+- `allowed_domains` 只是命令文本级的 best-effort 检查（正则匹配命令行里的
+  URL 主机名），不阻止解释器或脚本内发起的网络；真实网络边界依赖后端的
+  `network=false` 断网（container 用 `--network none`）。
 - 只有 macOS / Linux 受支持；Windows 已不在支持范围。

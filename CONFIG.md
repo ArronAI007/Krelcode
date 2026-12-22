@@ -481,11 +481,15 @@ reuse_require_cleanup_evidence_for_medium = true
 
 [sandbox]
 backend = "auto"                     # auto/static/seatbelt/bubblewrap/container
+                                     # auto 探测失败降级 static；显式 static 无 OS 级隔离
+                                     # （仅静态命令审计，见 krelcode doctor 的 WARN）
 network = false                      # 默认禁止子进程联网；CLI --sandbox-network 可开启
 user_install = false                 # 允许用户级全局安装（~/.local/bin 等）
 install_network = false              # 仅安装类命令可绕过 network=false
 user_install_paths = [".hermes"]     # 可选的额外用户安装目录，必须位于 HOME 下
-# allowed_domains = ["docs.example.com"]  # network=true 时的显式域名 allowlist
+# allowed_domains = ["docs.example.com"]  # 仅命令文本级 best-effort 检查：只在命令行
+                                     # 文本里匹配 URL 主机名，不阻止解释器/脚本内发起的
+                                     # 网络；需要强边界请用 network=false 或后端断网
 # container_image = "python:3.12-slim"
 require_os_isolation = false         # true 时 auto 降级到 static 直接启动失败
 

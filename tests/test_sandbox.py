@@ -504,6 +504,8 @@ def test_run_command_uses_sandbox_env_and_hard_denies_escape(tmp_path, monkeypat
     env_result = run(RunCommandTool().execute({"command": "env"}, ctx))
     assert not env_result.is_error
     assert env_result.data["sandbox_backend"] == "static"
+    assert env_result.data["sandbox_isolated"] is False
+    assert env_result.data["sandbox_isolation_level"] == "static"
     assert str((tmp_path / ".krelcode" / "sandbox" / "home").resolve()) in env_result.content
     assert "must-not-leak" not in env_result.content
 
@@ -883,3 +885,32 @@ def test_bounded_directory_size_counts_files_skips_symlinks(tmp_path):
     assert _bounded_directory_size(root, limit_bytes=10_000) == 350
     assert _bounded_directory_size(root, limit_bytes=200) == 350
     assert _bounded_directory_size(tmp_path / "missing", limit_bytes=10) == 0
+
+
+def test_run_command_reports_os_isolation_metadata(tmp_path):
+    class OsBackendSandbox:
+        backend = "bubblewrap"
+        network = False
+
+        def audit_command(self, command, cwd, **kwargs):
+            del command, cwd, kwargs
+            return None
+
+        def prepare_shell(self, command, cwd, **kwargs):
+            del command, cwd, kwargs
+            return SandboxedCommand(
+                argv=[sys.executable, "-c", "print('ok')"],
+                env=dict(os.environ),
+                backend="bubblewrap",
+            )
+
+    ctx = ToolContext(
+        workspace_root=tmp_path,
+        sandbox=OsBackendSandbox(),  # type: ignore[arg-type]
+    )
+    result = run(RunCommandTool().execute({"command": "true"}, ctx))
+
+    assert not result.is_error
+    assert result.data["sandbox_backend"] == "bubblewrap"
+    assert result.data["sandbox_isolated"] is True
+    assert result.data["sandbox_isolation_level"] == "os"

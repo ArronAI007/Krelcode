@@ -300,6 +300,17 @@ Sandbox and safety:
             process_kwargs = process_isolation_kwargs()
         profile = getattr(prepared, "permission_profile", None) if sandbox is not None else None
         profile_value = getattr(profile, "value", "workspace")
+        backend_name = (
+            str(getattr(sandbox, "backend", "static") or "static")
+            if sandbox is not None else "none")
+        sandbox_isolated = backend_name in {
+            "seatbelt", "bubblewrap", "container"}
+        isolation_level = (
+            "container" if backend_name == "container"
+            else "os" if sandbox_isolated
+            else "static" if sandbox is not None
+            else "none"
+        )
 
         command_started = time.perf_counter()
         try:
@@ -465,7 +476,9 @@ Sandbox and safety:
                 output_bytes=total_bytes,
                 output_truncated=truncated,
             ) | {
-                "sandbox_backend": getattr(sandbox, "backend", "none"),
+                "sandbox_backend": backend_name,
+                "sandbox_isolated": sandbox_isolated,
+                "sandbox_isolation_level": isolation_level,
                 "sandbox_permission_profile": profile_value,
                 "sandbox_auto_user_install": auto_user_install,
             },

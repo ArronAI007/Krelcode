@@ -233,7 +233,12 @@ class ExecutionSandbox:
         permission_profile: SandboxPermissionProfile | str | None = None,
         capability_grant: TaskCapabilityGrant | None = None,
     ) -> Optional[str]:
-        """返回硬性违规原因；None 表示可交给隔离后端执行。"""
+        """返回硬性违规原因；None 表示可交给隔离后端执行。
+
+        注意：`static` 后端没有 OS 级隔离，静态审计看不到解释器内部行为
+        （如 `python -c` / 脚本内容里的路径）；需要真实边界请使用 seatbelt /
+        bubblewrap / container 后端，并用 `capabilities.isolation_level` 区分。
+        """
         try:
             profile = self.resolve_permission_profile(
                 command, permission_profile)

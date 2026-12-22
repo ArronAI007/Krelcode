@@ -51,6 +51,12 @@ class SandboxRuntimePolicy:
         return cast(ProcessIsolationKwargs, kwargs)
 
     def egress_violation(self, command: str) -> Optional[str]:
+        """命令文本级 best-effort 域名检查（不是强制 egress 边界）。
+
+        只在命令行文本里正则提取 http(s) URL 做 allowlist 匹配；变量拼接、
+        解释器内发起的网络都绕得过。真实网络边界依赖后端：`network=false`
+        时 seatbelt/bubblewrap 断网、container `--network none`。
+        """
         if not self.allowed_domains:
             return None
         urls = re.findall(r"https?://[^\s\"'`;|&)]+", command, re.IGNORECASE)
