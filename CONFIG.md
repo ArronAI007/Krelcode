@@ -496,7 +496,9 @@ require_os_isolation = false         # true 时 auto 降级到 static 直接启�
 [sandbox.resources]                   # 默认已在生产 composition 中启用
 cpu_seconds = 3600
 memory_mb = 4096
-storage_mb = 10240                   # RLIMIT_FSIZE / 容器 tmpfs+fsize
+storage_mb = 10240                   # .krelcode/sandbox 临时目录配额 + 容器 /tmp tmpfs
+# max_file_mb = 10240                # 单文件写入上限（RLIMIT_FSIZE / 容器 fsize）；
+                                     # 缺省回退 storage_mb；工作区总写入量不限额
 process_limit = 512                  # RLIMIT_NPROC / 容器 pids-limit
 
 [daemon]                             # 持久化后台 Job / 子代理

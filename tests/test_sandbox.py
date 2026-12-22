@@ -929,3 +929,50 @@ def test_scrub_environment_covers_embedded_credential_shapes():
         "PATH": "/usr/bin",
     })
     assert out == {"NORMAL_URL": "https://example.com", "PATH": "/usr/bin"}
+
+
+def test_max_file_mb_overrides_single_file_limit_but_not_storage_quota(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setattr(
+        "krelcode.safety.sandbox_runtime.shutil.which",
+        lambda name: "/usr/bin/docker" if name == "docker" else None,
+    )
+    limits = SandboxResourceLimits(
+        storage_mb=10,
+        max_file_mb=3,
+        process_limit=20,
+    )
+    assert limits.as_dict()["max_file_mb"] == 3
+    sandbox = ExecutionSandbox(
+        tmp_path, backend="static", resource_limits=limits)
+    argv = sandbox.runtime_policy.container_argv(
+        ["/bin/true"],
+        tmp_path,
+        workspace_root=tmp_path,
+        permission_profile="workspace",
+        network_allowed=False,
+        platform=sandbox.process_platform,
+    )
+    text = " ".join(argv)
+    assert f"fsize={3 * 1024 * 1024}" in text
+    assert "--tmpfs /tmp:rw,size=10m" in text
+
+    # 缺省（未设 max_file_mb）回退 storage_mb，行为不变
+    fallback = SandboxResourceLimits(storage_mb=2)
+    assert fallback.max_file_mb is None
+    sandbox2 = ExecutionSandbox(
+        tmp_path, backend="static", resource_limits=fallback)
+    assert sandbox2.runtime_policy.file_limit_mb == 2
+
+    # storage_mb 仍然是 .krelcode/sandbox 临时目录配额
+    sandbox3 = ExecutionSandbox(
+        tmp_path,
+        backend="static",
+        resource_limits=SandboxResourceLimits(storage_mb=1, max_file_mb=100),
+    )
+    runtime = tmp_path / ".krelcode" / "sandbox"
+    runtime.mkdir(parents=True, exist_ok=True)
+    (runtime / "big.bin").write_bytes(b"x" * (1024 * 1024 + 1))
+    with pytest.raises(ValueError, match="存储已超过配额"):
+        sandbox3.runtime_policy.ensure_storage(tmp_path)

@@ -40,6 +40,15 @@ class SandboxRuntimePolicy:
         self.container_image = str(container_image or "python:3.12-slim")
         self._storage_scan: Optional[Tuple[Path, float, int]] = None
 
+    @property
+    def file_limit_mb(self) -> Optional[int]:
+        """单文件写入上限：max_file_mb 优先，缺省回退 storage_mb。"""
+        return (
+            self.resource_limits.max_file_mb
+            if self.resource_limits.max_file_mb is not None
+            else self.resource_limits.storage_mb
+        )
+
     def process_kwargs(
         self,
         platform: ProcessPlatform,
@@ -137,12 +146,10 @@ class SandboxRuntimePolicy:
         if limits.cpu_seconds is not None:
             out += ["--ulimit", f"cpu={limits.cpu_seconds}"]
         if limits.storage_mb is not None:
-            out += [
-                "--tmpfs",
-                f"/tmp:rw,size={limits.storage_mb}m",
-                "--ulimit",
-                f"fsize={limits.storage_mb * 1024 * 1024}",
-            ]
+            out += ["--tmpfs", f"/tmp:rw,size={limits.storage_mb}m"]
+        file_limit_mb = self.file_limit_mb
+        if file_limit_mb is not None:
+            out += ["--ulimit", f"fsize={file_limit_mb * 1024 * 1024}"]
         if permission_profile == "user-install":
             for root in install_roots:
                 out += ["--volume", f"{root}:{root}:rw"]
@@ -159,6 +166,7 @@ class SandboxRuntimePolicy:
             limits.memory_mb,
             limits.storage_mb,
             limits.process_limit,
+            limits.max_file_mb,
         )):
             return None
 
@@ -181,8 +189,8 @@ class SandboxRuntimePolicy:
             _set_limit(
                 resource,
                 "RLIMIT_FSIZE",
-                limits.storage_mb * 1024 * 1024
-                if limits.storage_mb is not None else None,
+                self.file_limit_mb * 1024 * 1024
+                if self.file_limit_mb is not None else None,
             )
             _set_limit(resource, "RLIMIT_NPROC", limits.process_limit)
 

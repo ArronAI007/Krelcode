@@ -93,9 +93,14 @@ class SandboxResourceLimits:
     memory_mb: Optional[int] = None
     storage_mb: Optional[int] = None
     process_limit: Optional[int] = None
+    # 单文件写入上限（RLIMIT_FSIZE / 容器 fsize）；缺省回退 storage_mb。
+    max_file_mb: Optional[int] = None
 
     def __post_init__(self) -> None:
-        for name in ("cpu_seconds", "memory_mb", "storage_mb", "process_limit"):
+        for name in (
+            "cpu_seconds", "memory_mb", "storage_mb", "process_limit",
+            "max_file_mb",
+        ):
             value = getattr(self, name)
             object.__setattr__(
                 self, name, max(1, int(value)) if value is not None else None)
@@ -106,6 +111,7 @@ class SandboxResourceLimits:
             "memory_mb": self.memory_mb,
             "storage_mb": self.storage_mb,
             "process_limit": self.process_limit,
+            "max_file_mb": self.max_file_mb,
         }
 
 

@@ -344,8 +344,6 @@ def _powershell_encoded_command(command: str) -> bool:
     ))
 
 
-
-
 def audit_argv_paths(
     tokens: Sequence[str],
     cwd: Path,
@@ -478,48 +476,6 @@ def _network_violation(tokens: Sequence[str]) -> Optional[str]:
             if violation:
                 return violation
     return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 __all__ = [

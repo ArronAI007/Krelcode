@@ -225,6 +225,8 @@ def build_execution_sandbox(
                 resources.get("storage_mb", 10240)),
             process_limit=_optional_positive_int(
                 resources.get("process_limit", 512)),
+            max_file_mb=_optional_positive_int(
+                resources.get("max_file_mb")),
         ),
         allowed_domains=tuple(str(item) for item in allowed_domains),
         container_image=str(
