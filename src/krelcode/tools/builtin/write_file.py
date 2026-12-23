@@ -16,6 +16,7 @@ from ..paths import (
     resolve_in_workspace,
 )
 from ..prompt import ToolPromptExample
+from .post_write_verification import python_syntax_feedback
 
 
 class WriteFileTool:
@@ -115,7 +116,19 @@ file when the full final content is known.
 
         verb = "覆盖" if existed else "创建"
         n_lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
-        return ToolResult(
-            content=f"已{verb} {path}（{len(content.encode('utf-8'))} 字节，{n_lines} 行）",
-            data={"path": str(path), "created": not existed, "bytes": len(content.encode("utf-8"))},
-        )
+        message = (
+            f"已{verb} {path}（{len(content.encode('utf-8'))} 字节，{n_lines} 行）")
+        data: Dict[str, Any] = {
+            "path": str(path),
+            "created": not existed,
+            "bytes": len(content.encode("utf-8")),
+        }
+        feedback = python_syntax_feedback(path, ctx)
+        if feedback is not None:
+            data["syntax_error"] = True
+            return ToolResult(
+                content=f"{message}\n{feedback}",
+                is_error=True,
+                data=data,
+            )
+        return ToolResult(content=message, data=data)

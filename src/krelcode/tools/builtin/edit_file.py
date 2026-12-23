@@ -24,6 +24,7 @@ from ..paths import (
     resolve_in_workspace,
 )
 from ..prompt import ToolPromptExample
+from .post_write_verification import python_syntax_feedback
 
 MAX_DIFF_LINES = 100
 
@@ -176,10 +177,21 @@ expand the context. Do not guess whitespace or force an ambiguous replacement.
                 str(path), hashlib.sha256(updated.encode("utf-8")).hexdigest())
 
         diff = _unified_diff(text, updated, str(path))
-        return ToolResult(
-            content=f"已编辑 {path}（替换 {count if replace_all else 1} 处）\n{diff}",
-            data={"path": str(path), "replacements": count if replace_all else 1, "diff": diff},
-        )
+        message = f"已编辑 {path}（替换 {count if replace_all else 1} 处）\n{diff}"
+        data: Dict[str, Any] = {
+            "path": str(path),
+            "replacements": count if replace_all else 1,
+            "diff": diff,
+        }
+        feedback = python_syntax_feedback(path, ctx)
+        if feedback is not None:
+            data["syntax_error"] = True
+            return ToolResult(
+                content=f"{message}\n{feedback}",
+                is_error=True,
+                data=data,
+            )
+        return ToolResult(content=message, data=data)
 
 
 def _occurrence_lines(text: str, old: str, limit: int = 10) -> str:
