@@ -119,11 +119,14 @@
 
 ## 6. 实施阶段与验收
 
+> **路线修订（2026-12-23 实证）**：方案 A「批量注解导入搬迁」已实测无收益并回退，
+> 见 §9。P0 改为"按配置跳过/延迟导入可选子系统"的可测量单点改造。
+
 | 阶段 | 内容 | 验收门槛 |
 |---|---|---|
-| P0-a | 审计 `contracts/**` 与 `agent/turn/**` 的注解专用导入并移入 `TYPE_CHECKING` | `loaded_modules` 920 → ≤780；`full_cli_import_ms` 不升；架构/纯度/全量相关测试通过 |
+| P0 | 在 `bootstrap/application_stages/*` 选 1–2 个可选子系统（候选：knowledge、browser、daemon/channel）按配置跳过导入与构造；单点验证后再推广 | 单个子系统让 `loaded_modules` 实质下降（如 920 → ≤900），`full_cli_import_ms` 不升；`/status` 降级语义不变 |
 | P0-b | 合并冗余契约枢纽，下调 `[complexity]` 基线 | 计数 ≤ 新基线；`check_architecture_ratchet.py` 无增长 |
-| P1 | `bootstrap` 组合阶段按配置惰性导入可选子系统 | `loaded_modules` ≤640；`full_cli_import_ms` 下降 ≥25%；`/status` 降级语义不变 |
+| P1 | `bootstrap` 组合阶段全面按配置惰性导入可选子系统 | `loaded_modules` ≤640；`full_cli_import_ms` 下降 ≥25% |
 | 持续 | 每次改动跑 `krelcode benchmark latency --gate ...` | 门禁通过，基线只降不升 |
 
 每次提交的验证最小集（见 `AGENTS.md` §1）：受影响测试 +
@@ -144,3 +147,23 @@
 - 不改变默认工具面、权限/审批/Sandbox 行为与 turn 语义；
 - 不为了让指标下降而删除能力或把失败静默降级；
 - 不新增常驻生产模块（受 `[complexity]` 棘轮约束）。
+
+
+## 9. 实证记录（方案 A 首轮试验，已回退）
+
+- **试验**：用一次性 AST 脚本筛选 `contracts/**` 中"仅用于注解、未被 `__all__` 导出、
+  且未被其他 `src/` 模块从本模块导入"的项目导入，共命中 **270 处 / 71 个文件**，
+  批量移入 `if TYPE_CHECKING:`。
+- **结果 1（零收益）**：`loaded_modules` 仍为 **920**，`full_cli_import_ms` 无变化。
+  原因：这些被移走的目标模块仍被启动路径上的其他运行期导入直接加载，
+  减少的只是契约模块之间的传递边，不是装载集合。
+- **结果 2（误伤再导出）**：`tests/test_action_approvals.py` 仍从
+  `krelcode.contracts.acceptance` 导入 `AcceptanceContract`，而审计只扫了 `src/`，
+  没有把 `tests/`、`scripts/`、`benchmarks/` 的再导出使用纳入检查，导致收集期
+  `ImportError`。全部改动已 `git checkout` 回退。
+- **结论与修正**：
+  1. 不以"批量搬迁注解导入"作为冷启动手段——先测收益，再决定是否推广；
+  2. 真正有效的是**减少启动路径的装载集合**：按配置跳过/延迟可选子系统的导入与构造
+     （P0 新路线），或合并/删除模块（同时下调 `[complexity]`）；
+  3. 若日后仍要做注解导入审计，必须把 `tests/`、`scripts/`、`benchmarks/` 的
+     `from X import name` 纳入"是否被再导出"检查，并逐文件跑全量收集与测试。
