@@ -40,7 +40,7 @@ __all__ = [
     "ensure_compatible",
 ]
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: 必需段：三入口都必须具备；新增段要同步这里，否则门禁会红。
 REQUIRED_SECTIONS: Tuple[str, ...] = (
@@ -182,6 +182,10 @@ class PendingReconcile:
 class ReconcileSection:
     pending: Sequence[PendingReconcile] = ()
     pending_count: int = 0
+    #: 本进程内权威副作用对账的累计计数
+    queries: int = 0
+    failures: int = 0
+    recovered: int = 0
 
 
 @dataclass(frozen=True)
@@ -357,6 +361,9 @@ def _reconcile_dict(section: ReconcileSection | None) -> dict[str, object] | Non
             for item in section.pending
         ],
         "pending_count": int(section.pending_count),
+        "queries": int(section.queries),
+        "failures": int(section.failures),
+        "recovered": int(section.recovered),
     }
 
 

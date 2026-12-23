@@ -196,6 +196,9 @@ class LocalTaskRuntime(
         self.recovery_verifier = recovery_verifier
         self.fence_store = fence_store
         self.authoritative_query = authoritative_query
+        self.side_effect_reconcile_queries = 0
+        self.side_effect_reconcile_failures = 0
+        self.side_effect_reconcile_recovered = 0
         self.recovery_probe = recovery_probe
         self.notification_sink = notification_sink
         self.last_notification_error = ""
@@ -268,6 +271,14 @@ class LocalTaskRuntime(
         if autoload:
             self._load()
             self.recover_pending_commits()
+
+    def record_side_effect_reconcile(self, outcome: str) -> None:
+        """累计权威副作用对账结果：ok / recovered / failure（只读指标）。"""
+        self.side_effect_reconcile_queries += 1
+        if outcome == "failure":
+            self.side_effect_reconcile_failures += 1
+        elif outcome == "recovered":
+            self.side_effect_reconcile_recovered += 1
 
     @property
     def active_task_id(self) -> str:

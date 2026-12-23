@@ -66,6 +66,9 @@ class TaskRuntimeSnapshot:
         environment_metrics_provider: (
             Callable[[], Mapping[str, float] | None] | None
         ) = None,
+        reconcile_metrics_provider: (
+            Callable[[], Mapping[str, int] | None] | None
+        ) = None,
     ) -> None:
         self.runtime = runtime
         self._clock = clock
@@ -76,6 +79,7 @@ class TaskRuntimeSnapshot:
         self._limit = limit_provider
         self._orchestration = orchestration_snapshot_provider
         self._environment = environment_metrics_provider
+        self._reconcile = reconcile_metrics_provider
 
     # -- 端口 --------------------------------------------------------------
     def snapshot(self) -> RuntimeSnapshot:
@@ -375,7 +379,24 @@ class TaskRuntimeSnapshot:
                 residual_state=residual,
                 since_ms=since_ms,
             ))
-        return ReconcileSection(pending=tuple(rows), pending_count=len(rows))
+        queries = failures = recovered = 0
+        reconcile_provider = self._reconcile
+        if reconcile_provider is not None:
+            try:
+                values = reconcile_provider()
+            except Exception:
+                values = None
+            if isinstance(values, Mapping):
+                queries = _as_int(values.get("queries"))
+                failures = _as_int(values.get("failures"))
+                recovered = _as_int(values.get("recovered"))
+        return ReconcileSection(
+            pending=tuple(rows),
+            pending_count=len(rows),
+            queries=queries,
+            failures=failures,
+            recovered=recovered,
+        )
 
 
 def persisted_snapshot(

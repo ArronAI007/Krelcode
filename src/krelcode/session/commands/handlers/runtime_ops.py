@@ -179,7 +179,13 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
                 lines.append("  环境/容量指标: " + " · ".join(parts))
     reconcile = snapshot.reconcile
     if reconcile is not None:
-        lines.append(f"  待对账: {reconcile.pending_count} 个")
+        counters = ""
+        if reconcile.queries or reconcile.failures or reconcile.recovered:
+            counters = (
+                f" · 查询 {reconcile.queries} · 失败 {reconcile.failures}"
+                f" · 已确认 {reconcile.recovered}")
+        lines.append(
+            f"  待对账: {reconcile.pending_count} 个{counters}")
         for item in reconcile.pending:
             since = f"{item.since_ms}ms" if item.since_ms is not None else "-"
             lines.append(

@@ -675,3 +675,57 @@ def test_explicit_operation_id_argument_overrides_path_and_call_id() -> None:
         assert "operation_id" in WriteFileTool.parameters["properties"]
 
     asyncio.run(scenario())
+
+
+def test_reconcile_authoritative_effects_records_runtime_counters() -> None:
+    class AppliedQuery:
+        async def query(self, ref: ExternalObjectRef) -> ExternalObjectObservation:
+            return ExternalObjectObservation(
+                ref=ref,
+                state=ExternalObjectState.APPLIED,
+                authoritative=True,
+                version="1",
+                evidence={
+                    "provider_receipt_id": "receipt-1",
+                    "provider_receipt_digest": "e" * 64,
+                },
+            )
+
+    class FailingQuery:
+        async def query(self, ref: ExternalObjectRef) -> ExternalObjectObservation:
+            raise RuntimeError("authority down")
+
+    async def scenario() -> None:
+        for query, expected_recovered, expected_failures in (
+            (AppliedQuery(), 1, 0),
+            (FailingQuery(), 0, 1),
+        ):
+            runtime = LocalTaskRuntime(authoritative_query=query)
+            handle = runtime.submit(_task("reconcile-counters"), _Executor())
+            await handle.wait()
+            runtime.record_side_effect(
+                handle.task_id,
+                TaskSideEffectRecord(
+                    effect_id="effect-counter",
+                    task_id=handle.task_id,
+                    kind="external_state",
+                    resource="release-1",
+                    status=SideEffectStatus.UNKNOWN,
+                    idempotency_key="action-counter",
+                    idempotency_capability=(
+                        SideEffectIdempotencyCapability.REQUEST_KEY),
+                    idempotency_scope=f"task:{handle.task_id}",
+                    capability_verified_at=1.0,
+                    external_object_id="release-1",
+                    external_system="release-service",
+                    authoritative_query={"operation": "get_release"},
+                ),
+            )
+            state = runtime.inspect(handle.task_id)
+            await reconcile_authoritative_side_effects(
+                runtime, handle.task_id, state)
+            assert runtime.side_effect_reconcile_queries == 1
+            assert runtime.side_effect_reconcile_recovered == expected_recovered
+            assert runtime.side_effect_reconcile_failures == expected_failures
+
+    asyncio.run(scenario())

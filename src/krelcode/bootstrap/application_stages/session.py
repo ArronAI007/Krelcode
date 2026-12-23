@@ -142,6 +142,7 @@ def _build_runtime_snapshot(
         limit_provider=_limit_provider(context),
         orchestration_snapshot_provider=_orchestration_snapshot_provider(core),
         environment_metrics_provider=_environment_metrics_provider(core),
+        reconcile_metrics_provider=_reconcile_metrics_provider(task_runtime),
     )
 
 
@@ -181,6 +182,25 @@ def _environment_metrics_provider(
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 result[str(key)] = float(value)
         return result
+
+    return _metrics
+
+
+def _reconcile_metrics_provider(
+    task_runtime: object,
+) -> Callable[[], Mapping[str, int] | None]:
+    """副作用对账累计计数（本进程内）；属性缺失时返回 None。"""
+    def _metrics() -> Mapping[str, int] | None:
+        queries = getattr(task_runtime, "side_effect_reconcile_queries", None)
+        if queries is None:
+            return None
+        return {
+            "queries": int(queries),
+            "failures": int(getattr(
+                task_runtime, "side_effect_reconcile_failures", 0) or 0),
+            "recovered": int(getattr(
+                task_runtime, "side_effect_reconcile_recovered", 0) or 0),
+        }
 
     return _metrics
 

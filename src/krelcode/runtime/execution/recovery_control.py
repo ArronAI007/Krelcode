@@ -214,6 +214,14 @@ async def reconcile_authoritative_side_effects(
             ExternalObjectState.NOT_APPLIED: SideEffectStatus.NOT_APPLIED,
             ExternalObjectState.UNKNOWN: SideEffectStatus.UNKNOWN,
         }[observation.state]
+        recorder = getattr(runtime, "record_side_effect_reconcile", None)
+        if callable(recorder):
+            if observation.query_error:
+                recorder("failure")
+            elif observation.authoritative and observation.state.terminal:
+                recorder("recovered")
+            else:
+                recorder("query")
         receipt_id, receipt_digest = _reconciled_receipt(
             effect, observation)
         certainty = (

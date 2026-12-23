@@ -412,3 +412,43 @@ def test_status_text_renders_environment_capacity_metrics(tmp_path: Path) -> Non
     assert "环境/容量指标:" in text
     assert "warm_hit_rate=0.5" in text
     assert "reuse_hits=3" in text
+
+
+def test_reconcile_section_projects_query_counters_and_status_line(tmp_path: Path) -> None:
+    from krelcode.session.commands.context import CommandContext
+    from krelcode.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.session.commands.registry import CommandRegistry
+    from krelcode.session.commands.types import CommandRequest
+
+    class _Loop:
+        services = object()
+
+    runtime = _runtime(tmp_path)
+    snapshot = TaskRuntimeSnapshot(
+        runtime,
+        reconcile_metrics_provider=lambda: {
+            "queries": 3, "failures": 1, "recovered": 2},
+    ).snapshot()
+    reconcile = snapshot.reconcile
+    assert reconcile is not None
+    assert reconcile.queries == 3
+    assert reconcile.failures == 1
+    assert reconcile.recovered == 2
+    payload = snapshot.as_dict()["reconcile"]
+    assert isinstance(payload, dict)
+    assert payload["queries"] == 3
+
+    port = TaskRuntimeSnapshot(
+        runtime, reconcile_metrics_provider=lambda: {
+            "queries": 3, "failures": 1, "recovered": 2})
+    ctx = CommandContext(
+        request=CommandRequest(name="status", arguments=""),
+        loop=_Loop(),
+        command_registry=CommandRegistry(()),
+        workspace_root=tmp_path,
+        runtime_snapshot=port,
+    )
+    text = "\n".join(asyncio.run(handle_status(ctx)).output)
+    assert "查询 3" in text
+    assert "失败 1" in text
+    assert "已确认 2" in text
