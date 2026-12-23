@@ -22,12 +22,11 @@ def _selection(**values):
 def test_standard_profile_keeps_its_default_tools():
     names = _selection().selected_names()
     assert names is not None
-    # 默认预加载面：8 个 CORE_TOOLS + memory/skill 三个标准附加项。
-    assert len(names) == 11
+    # 默认预加载面收敛为 8 个 CORE_TOOLS（对齐 Claude Code 的精简默认面）。
+    assert len(names) == 8
     assert names == frozenset({
         "ask_user", "edit_file", "grep", "read_file",
         "run_command", "tool_search", "update_plan", "write_file",
-        "memory_search", "load_skill", "skill",
     })
     assert "browser_open" not in names
     assert "spawn_agent" not in names
@@ -54,6 +53,10 @@ def test_packs_include_and_exclude_are_composable():
     ).selected_names()
     assert {"spawn_agent", "agent_read", "browser_open", "code_impact"} <= names
     assert "memory_search" not in names
+
+    with_packs = _selection(packs=("memory-assets", "skills")).selected_names()
+    assert with_packs is not None
+    assert {"memory_search", "load_skill", "skill"} <= with_packs
 
 
 def test_full_profile_returns_all_registered_names():

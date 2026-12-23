@@ -20,8 +20,8 @@ def test_standard_profile_beats_minimal_on_code_intelligence_tasks():
     # code-intelligence 需显式开 pack（或模型 tool_search）才能预加载
     # glob / repo_map / find_refs / check_syntax。
     assert (minimal.selected_tools, minimal.passed) == (8, 0)
-    assert (standard.selected_tools, standard.passed) == (11, 0)
-    assert (coded.selected_tools, coded.passed) == (15, 3)
+    assert (standard.selected_tools, standard.passed) == (8, 0)
+    assert (coded.selected_tools, coded.passed) == (12, 3)
     assert (full.selected_tools, full.passed) == (32, 3)
     assert minimal.tool_errors == 3
     assert standard.tool_errors == 3
@@ -36,7 +36,8 @@ def test_report_exposes_schema_cost_and_task_metrics():
     assert [item["profile"] for item in payload] == [
         "minimal", "standard", "standard+code-intelligence", "full",
     ]
-    assert payload[0]["schema_tokens"] < payload[1]["schema_tokens"]
+    # standard 与 minimal 预加载面相同（8 个 CORE_TOOLS），显式开包才增长。
+    assert payload[0]["schema_tokens"] == payload[1]["schema_tokens"]
     assert payload[1]["schema_tokens"] < payload[2]["schema_tokens"]
     assert payload[2]["schema_tokens"] < payload[3]["schema_tokens"]
     assert all(item["total"] == 3 for item in payload)

@@ -9,6 +9,8 @@ left untouched because their ownership is external to these built-in packs.
 按需发现。profile 只决定预加载集合，`TurnToolPool` 的候选集始终是整份
 registry，所以收敛默认暴露面不削弱任何可执行边界。按此准则，纯封装型
 只读工具（glob / repo_map / find_refs / check_syntax）不预加载。
+`standard` 与 `minimal` 的默认预加载面都是 8 个 CORE_TOOLS；memory_search 在
+memory-assets 包、load_skill/skill 在 skills 包，需要时显式开包或 tool_search。
 """
 
 from __future__ import annotations
@@ -43,14 +45,6 @@ TOOL_PACKS: dict[str, frozenset[str]] = {
     "jobs": frozenset({"job_start", "job_output", "job_kill"}),
 }
 
-_STANDARD_EXTRAS = frozenset({
-    "memory_search",
-    # The read-only `skill` surface is part of the normal workflow:
-    # resource lookup must work without an extra tool_search hop.  Bundled
-    # run_skill_script remains discoverable because it is mutating/high-risk.
-    "load_skill", "skill",
-})
-
 PROFILE_PACKS: dict[str, tuple[str, ...]] = {
     "minimal": (),
     "standard": (),
@@ -76,8 +70,6 @@ class ToolProfileSelection:
         if self.profile == "full":
             return None
         selected = set(CORE_TOOLS)
-        if self.profile != "minimal":
-            selected.update(_STANDARD_EXTRAS)
         for pack in (*PROFILE_PACKS.get(self.profile, ()), *self.packs):
             selected.update(TOOL_PACKS.get(pack, ()))
         selected.update(self.include)

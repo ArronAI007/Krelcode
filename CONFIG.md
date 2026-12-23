@@ -707,10 +707,10 @@ enabled = []                         # 启用的功能开关名；工具池可�
 [tools]
 # profile 只决定“预加载（直接进模型 schema）”的工具集合；其余已注册工具仍可
 # 被 tool_search 发现并加载，可执行边界不因 profile 而变宽或变窄。
-# standard 预加载 11 个：CORE_TOOLS 8（read_file / write_file / edit_file /
-#   run_command / grep / ask_user / update_plan / tool_search）+ memory_search /
-#   load_skill / skill。glob / repo_map / find_refs / check_syntax 在
-#   code-intelligence 包里，均由 tool_search 按需发现。
+# standard 预加载 8 个：CORE_TOOLS（read_file / write_file / edit_file /
+#   run_command / grep / ask_user / update_plan / tool_search）。memory_search 在
+#   memory-assets 包，load_skill / skill 在 skills 包，glob / repo_map / find_refs /
+#   check_syntax 在 code-intelligence 包，均由 tool_search 按需发现。
 profile = "standard"                  # full / standard / delegation / research / data / ops / minimal
 packs = []                           # 额外能力包：code-intelligence / memory-assets / delegation /
                                      # skills / web-browser / notebook / database / jobs
