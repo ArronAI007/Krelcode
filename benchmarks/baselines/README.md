@@ -88,7 +88,9 @@ baseline (freeze mode) for 30 days.
 `interaction_latency.py` measures the harness cost paid before/without model
 latency, offline with `MockProvider`:
 
-- `cli_import_ms`: cold subprocess import of the CLI app module (median);
+- `fast_path_ms`: cold subprocess import of `krelcode.entrypoints.cli` (`--version` fast path);
+- `app_facade_import_ms`: cold subprocess import of `krelcode.app` (currently pulls the composition graph);
+- `full_cli_import_ms`: cold subprocess import of `krelcode.bootstrap.main` (conversation path);
 - `turn_ms`: one scripted `AgentLoop.run_turn` (median, after one warm-up call);
 - `command_ms`: one slash-command round trip (`/help`, median, after warm-up);
 - `default_tool_count`: tools preloaded by the `standard` profile (must stay ≤ 8);
@@ -111,3 +113,9 @@ PYTHONPATH=src python -m krelcode benchmark latency \
   --samples 1 --import-samples 1 \
   --gate benchmarks/baselines/interaction_latency.json --json
 ```
+
+Known startup debt: `krelcode.app` is a compatibility facade with an enforced
+static re-export policy (see `architecture/compatibility_facades.toml`), so it
+still pulls the whole composition graph on import (~5s locally). `fast_path_ms`
+(`--version` path) stays ~50ms. Future cold-start work must make the
+composition stages lazy rather than re-exporting lazily in the facade.

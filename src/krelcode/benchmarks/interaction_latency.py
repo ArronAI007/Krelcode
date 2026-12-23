@@ -2,7 +2,12 @@
 
 Measures the *harness* cost a user pays before/without model latency:
 
-- ``cli_import_ms``: cold subprocess import of the CLI app module;
+- ``fast_path_ms``: cold subprocess import of ``krelcode.entrypoints.cli``
+  (the ``--version`` fast path);
+- ``app_facade_import_ms``: cold subprocess import of the ``krelcode.app``
+  compatibility facade (currently re-exports the whole composition graph);
+- ``full_cli_import_ms``: cold subprocess import of ``krelcode.bootstrap.main``
+  (the conversation composition path);
 - ``turn_ms``: one scripted ``AgentLoop.run_turn`` (prepare → model → replay);
 - ``command_ms``: one slash-command round trip (``/help``);
 - ``default_tool_count``: number of tools preloaded by the ``standard`` profile;
@@ -44,7 +49,10 @@ DEFAULT_BASELINE = (
     Path(__file__).resolve().parents[3]
     / "benchmarks" / "baselines" / "interaction_latency.json"
 )
-LATENCY_KEYS = ("cli_import_ms", "turn_ms", "command_ms")
+LATENCY_KEYS = (
+    "fast_path_ms", "app_facade_import_ms", "full_cli_import_ms",
+    "turn_ms", "command_ms",
+)
 TOKEN_KEYS = ("default_prompt_tokens",)
 DEFAULT_MAX_RATIO = 2.0
 DEFAULT_MAX_DEFAULT_TOOLS = 8
@@ -84,7 +92,7 @@ def _measure_command_once() -> float:
         return (time.perf_counter() - started) * 1000.0
 
 
-def _measure_cli_import_once() -> float:
+def _measure_module_import_once(module: str) -> float:
     repo_root = Path(__file__).resolve().parents[3]
     env = dict(os.environ)
     src = str(repo_root / "src")
@@ -93,7 +101,7 @@ def _measure_cli_import_once() -> float:
     )
     started = time.perf_counter()
     completed = subprocess.run(
-        [sys.executable, "-c", "import krelcode.app"],
+        [sys.executable, "-c", f"import {module}"],
         capture_output=True,
         text=True,
         errors="replace",
@@ -103,8 +111,20 @@ def _measure_cli_import_once() -> float:
     elapsed = (time.perf_counter() - started) * 1000.0
     if completed.returncode != 0:
         raise RuntimeError(
-            f"cli import failed: {completed.stderr.strip()[:200]}")
+            f"{module} import failed: {completed.stderr.strip()[:200]}")
     return elapsed
+
+
+def _measure_fast_path_once() -> float:
+    return _measure_module_import_once("krelcode.entrypoints.cli")
+
+
+def _measure_app_facade_once() -> float:
+    return _measure_module_import_once("krelcode.app")
+
+
+def _measure_full_cli_once() -> float:
+    return _measure_module_import_once("krelcode.bootstrap.main")
 
 
 def default_tool_names() -> frozenset[str]:
@@ -117,21 +137,27 @@ def default_tool_names() -> frozenset[str]:
 def collect_metrics(
     *,
     samples: int = 3,
-    cli_import_samples: int = 1,
+    import_samples: int = 1,
     warmup: bool = True,
-    cli_import_sampler: Sampler = _measure_cli_import_once,
+    fast_path_sampler: Sampler = _measure_fast_path_once,
+    app_facade_sampler: Sampler = _measure_app_facade_once,
+    full_cli_sampler: Sampler = _measure_full_cli_once,
     turn_sampler: Sampler = _measure_turn_once,
     command_sampler: Sampler = _measure_command_once,
 ) -> dict[str, MetricValue]:
-    cli_samples = max(1, int(cli_import_samples))
+    import_count = max(1, int(import_samples))
     turn_samples = max(1, int(samples))
     if warmup:
         # 首次调用含一次性惰性导入/缓存预热，不计入门槛样本。
         turn_sampler()
         command_sampler()
     return {
-        "cli_import_ms": round(_median(
-            [cli_import_sampler() for _ in range(cli_samples)]), 3),
+        "fast_path_ms": round(_median(
+            [fast_path_sampler() for _ in range(import_count)]), 3),
+        "app_facade_import_ms": round(_median(
+            [app_facade_sampler() for _ in range(import_count)]), 3),
+        "full_cli_import_ms": round(_median(
+            [full_cli_sampler() for _ in range(import_count)]), 3),
         "turn_ms": round(_median(
             [turn_sampler() for _ in range(turn_samples)]), 3),
         "command_ms": round(_median(
@@ -209,7 +235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     metrics = collect_metrics(
-        samples=args.samples, cli_import_samples=args.import_samples)
+        samples=args.samples, import_samples=args.import_samples)
     baseline_path = Path(args.gate) if args.gate else None
     baseline: dict[str, object] | None = None
     if baseline_path is not None:

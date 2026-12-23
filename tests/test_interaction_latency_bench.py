@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from krelcode.benchmarks.interaction_latency import (
     DEFAULT_BASELINE,
@@ -17,7 +16,9 @@ from krelcode.benchmarks.interaction_latency import (
 
 def _baseline(**overrides: object) -> dict[str, object]:
     metrics: dict[str, object] = {
-        "cli_import_ms": 100.0,
+        "fast_path_ms": 100.0,
+        "app_facade_import_ms": 100.0,
+        "full_cli_import_ms": 1000.0,
         "turn_ms": 10.0,
         "command_ms": 1.0,
         "default_prompt_tokens": 1000,
@@ -32,16 +33,34 @@ def _baseline(**overrides: object) -> dict[str, object]:
     return base
 
 
+def _metrics(**overrides: object) -> dict[str, object]:
+    values: dict[str, object] = {
+        "fast_path_ms": 100.0,
+        "app_facade_import_ms": 100.0,
+        "full_cli_import_ms": 1000.0,
+        "turn_ms": 10.0,
+        "command_ms": 1.0,
+        "default_tool_count": 8,
+        "default_prompt_tokens": 1000,
+    }
+    values.update(overrides)
+    return values
+
+
 def test_collect_metrics_uses_median_and_default_surface():
     metrics = collect_metrics(
         samples=3,
-        cli_import_samples=2,
+        import_samples=2,
         warmup=False,
-        cli_import_sampler=lambda: 100.0,
+        fast_path_sampler=lambda: 50.0,
+        app_facade_sampler=lambda: 40.0,
+        full_cli_sampler=lambda: 800.0,
         turn_sampler=iter([1.0, 2.0, 5.0]).__next__,
         command_sampler=iter([0.5, 0.7, 0.9]).__next__,
     )
-    assert metrics["cli_import_ms"] == 100.0
+    assert metrics["fast_path_ms"] == 50.0
+    assert metrics["app_facade_import_ms"] == 40.0
+    assert metrics["full_cli_import_ms"] == 800.0
     assert metrics["turn_ms"] == 2.0
     assert metrics["command_ms"] == 0.7
     assert metrics["default_tool_count"] == 8
@@ -56,36 +75,19 @@ def test_default_surface_is_the_eight_core_tools():
 
 
 def test_gate_passes_within_baseline_envelope():
-    metrics = {
-        "cli_import_ms": 120.0,
-        "turn_ms": 12.0,
-        "command_ms": 1.5,
-        "default_tool_count": 8,
-        "default_prompt_tokens": 1200,
-    }
-    result = evaluate_gate(metrics, _baseline())
+    result = evaluate_gate(_metrics(), _baseline())
     assert result.ok
     assert result.violations == ()
 
 
 def test_gate_fails_closed_on_regression_and_missing_metrics():
-    regressed = {
-        "cli_import_ms": 250.0,
-        "turn_ms": 10.0,
-        "command_ms": 1.0,
-        "default_tool_count": 8,
-        "default_prompt_tokens": 1000,
-    }
+    regressed = _metrics(full_cli_import_ms=2500.0)
     result = evaluate_gate(regressed, _baseline())
     assert not result.ok
-    assert any("cli_import_ms" in item for item in result.violations)
+    assert any("full_cli_import_ms" in item for item in result.violations)
 
-    missing = {
-        "cli_import_ms": 100.0,
-        "turn_ms": 10.0,
-        "command_ms": 1.0,
-        "default_tool_count": 8,
-    }
+    missing = _metrics()
+    del missing["default_prompt_tokens"]
     missing_result = evaluate_gate(missing, _baseline())
     assert not missing_result.ok
     assert any("default_prompt_tokens" in item for item in missing_result.violations)
@@ -96,14 +98,7 @@ def test_gate_fails_closed_on_regression_and_missing_metrics():
 
 
 def test_gate_fails_when_default_tool_surface_grows():
-    metrics = {
-        "cli_import_ms": 100.0,
-        "turn_ms": 10.0,
-        "command_ms": 1.0,
-        "default_tool_count": 9,
-        "default_prompt_tokens": 1000,
-    }
-    result = evaluate_gate(metrics, _baseline())
+    result = evaluate_gate(_metrics(default_tool_count=9), _baseline())
     assert not result.ok
     assert any("default_tool_count" in item for item in result.violations)
 

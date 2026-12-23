@@ -65,6 +65,18 @@ enabled = true
 - 失败、超时、输出过大都不会中断主循环；只有显式 `block` 决策或 Unix 退出码 `2` 会阻断对应工具调用。
 - 模板变量值来自模型工具参数或用户输入，替换前按平台 shell 规则引用。
 
+### 默认工具面
+
+`standard` profile 默认只预加载 8 个 `CORE_TOOLS`（`ask_user`、`edit_file`、`grep`、
+`read_file`、`run_command`、`tool_search`、`update_plan`、`write_file`）。其余工具的
+发现路径：
+
+- 模型可调用 `tool_search(query=..., load=true)` 按需发现并加载 schema；
+- 或显式开包：`[tooling].profile = "delegation"`（`spawn_agent`、`agent_read`、
+  `agent_control`）、`"research"`（浏览器/web）、`"data"`（notebook/迁移）、
+  `"ops"`（后台作业/记忆资产）、`"full"`（全部）；
+- `/tools` 会列出 deferred/已加载状态；`/agents` 查看子代理及其与任务的共享并发占用。
+
 ## 4. Skills（文件系统型 Agent Skills）
 
 - 发现位置：项目 `.agents/skills/`、`.krelcode/skills/`；全局 `~/.agents/skills/`、

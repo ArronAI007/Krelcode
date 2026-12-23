@@ -1,9 +1,11 @@
 {
   "version": 1,
   "metrics": {
-    "cli_import_ms": 5208.831,
-    "turn_ms": 17.089,
-    "command_ms": 2.443,
+    "fast_path_ms": 48.85,
+    "app_facade_import_ms": 4991.046,
+    "full_cli_import_ms": 4868.993,
+    "turn_ms": 26.065,
+    "command_ms": 0.804,
     "default_prompt_tokens": 1144
   },
   "max_default_tools": 8,
