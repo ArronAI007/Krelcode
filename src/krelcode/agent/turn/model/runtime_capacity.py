@@ -18,6 +18,10 @@ from krelcode.contracts.model_phase import ModelAttemptLimitExceeded, ModelPhase
 from krelcode.contracts.hitl_metrics import HITLMetricsSnapshot, build_hitl_metrics
 from krelcode.contracts.tool import DurableToolOperation
 from krelcode.contracts.tool_execution import ToolExecutionResult
+from krelcode.contracts.workspace_storage import (
+    WorkspaceMaterializationResult,
+    WorkspaceView,
+)
 
 
 from .capacity_values import _active_count, _float_value, _int_value, _ratio
@@ -442,3 +446,100 @@ class RuntimeCapacityAndMetricsMixin:
                     if callable(validator) else None
                 ),
             )
+
+        def resolve_workspace_view(
+            self,
+            workspace_id: str,
+            *,
+            generation: int = 0,
+        ) -> WorkspaceView:
+            resolver = self.workspace_view_resolver
+            resolve = getattr(resolver, "resolve", None)
+            if not callable(resolve):
+                raise RuntimeError("Workspace View Resolver unavailable")
+            return cast(WorkspaceView, resolve(
+                workspace_id,
+                generation=generation,
+            ))
+
+        async def materialize_workspace_view(
+            self,
+            view: WorkspaceView,
+            destination: str,
+        ) -> WorkspaceMaterializationResult:
+            materializer = self.workspace_materializer
+            materialize = getattr(materializer, "materialize", None)
+            if not callable(materialize):
+                raise RuntimeError("Workspace Materializer unavailable")
+            return cast(
+                WorkspaceMaterializationResult,
+                await materialize(
+                    view,
+                    destination,
+                    cache=self.shared_workspace_cache,
+                ),
+            )
+
+
+        def request_branch_publication(
+            self,
+            proposal: object,
+        ) -> object:
+            service = self.workspace_publication_service
+            request = getattr(service, "request", None)
+            if not callable(request):
+                raise RuntimeError("Workspace Publication Service unavailable")
+            return request(proposal)
+
+        def approve_branch_publication(
+            self,
+            proposal_id: str,
+            *,
+            approved_by: str,
+            reason: str = "",
+        ) -> object:
+            service = self.workspace_publication_service
+            approve = getattr(service, "approve", None)
+            if not callable(approve):
+                raise RuntimeError("Workspace Publication Service unavailable")
+            return approve(
+                proposal_id,
+                approved_by=approved_by,
+                reason=reason,
+            )
+
+        def publish_branch_publication(self, proposal_id: str) -> object:
+            service = self.workspace_publication_service
+            publish = getattr(service, "publish", None)
+            if not callable(publish):
+                raise RuntimeError("Workspace Publication Service unavailable")
+            return publish(proposal_id)
+
+        def workspace_fencing_metrics(
+            self,
+            *,
+            task_id: str = "",
+            workspace_id: str = "",
+        ) -> Mapping[str, object]:
+            store = self.workspace_fencing_metrics_store
+            summary = getattr(store, "summary", None)
+            if not callable(summary):
+                return {}
+            return cast(Mapping[str, object], summary(
+                task_id=task_id,
+                workspace_id=workspace_id,
+            ).to_dict())
+
+        def storage_lifecycle_metrics(
+            self,
+            *,
+            tenant_id: str = "",
+        ) -> Mapping[str, object]:
+            store = self.storage_lifecycle_metrics_store
+            summary = getattr(store, "summary", None)
+            if not callable(summary):
+                return {}
+            return cast(Mapping[str, object], summary(
+                tenant_id=tenant_id,
+            ).to_dict())
+

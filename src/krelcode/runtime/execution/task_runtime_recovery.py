@@ -10,7 +10,7 @@ import uuid
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
-from typing import Mapping, cast
+from typing import Callable, Mapping, Optional, cast
 from krelcode.contracts.runtime_state import RuntimeTaskStatus, TaskRecoveryBundle
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskState
 from krelcode.contracts.runtime_task import RuntimeTask
@@ -19,9 +19,12 @@ from krelcode.contracts.checkpoint import CheckpointMetrics, CheckpointTrigger
 from krelcode.contracts.execution_fence import ExecutionFence, ExecutionFenceAcquireMode, FenceConflictError
 from krelcode.contracts.loop import WaitCondition, WaitKind
 from krelcode.contracts.task_lifecycle import RuntimeStateCommit, TaskEventCursor, TaskRecoveryCheck, TaskRecoveryDecision
+from krelcode.contracts.durable_commit import DurableCommitRecord
+from krelcode.contracts.state_objects import StatePointer
+from ..state_consistency import DurableCrossStoreCommitCoordinator
 from krelcode.contracts.side_effects import SideEffectStatus
 from krelcode.contracts.side_effects_derivation import evaluate_side_effect_replay
-from krelcode.contracts.waiting import WakeEvent
+from krelcode.contracts.waiting import WaitRecord, WakeEvent
 from .task_state_store import RuntimeStateStoreCorrupted, load_runtime_task_records, state_from_mapping, state_to_mapping, task_from_mapping, task_to_mapping
 from .wait_gate import PendingWaitGateAction, evaluate_pending_wait_gate
 from .task_rebuild import TaskRebuildAction, TaskSchedulableRebuildResult, TaskSchedulingRebuildPolicy
@@ -445,6 +448,131 @@ class TaskRecoveryMixin(TaskRebuildMixin):
                 updated_at=time.time(),
             )
 
+        async def recover_latest(
+            self,
+            executor: RuntimeTaskExecutorPort,
+        ) -> Optional[RuntimeTaskHandle]:
+            interrupted = [
+                state for state in self._states.values()
+                if state.status in {
+                    RuntimeTaskStatus.INTERRUPTED,
+                    RuntimeTaskStatus.WAITING_STORAGE,
+                }
+            ]
+            if not interrupted:
+                return None
+            latest = max(interrupted, key=lambda item: item.updated_at)
+            return await self.recover(latest.task_id, executor)
 
 
+        async def recover_latest_from_bundle(
+            self,
+            task_id: str,
+            executor: RuntimeTaskExecutorPort,
+            *,
+            fence: ExecutionFence | None = None,
+        ) -> RuntimeTaskHandle:
+            latest_for_task = getattr(
+                self.recovery_bundle_store, "latest_for_task", None)
+            if not callable(latest_for_task):
+                raise RuntimeError("Recovery Bundle Store 不支持最近 Bundle 查询")
+            bundle = latest_for_task(task_id)
+            if bundle is None:
+                raise KeyError(f"任务没有可用 Recovery Bundle: {task_id}")
+            return await self.recover_from_bundle(
+                bundle.bundle_id, executor, fence=fence)
+
+        def _restore_bundle_children(self, bundle: TaskRecoveryBundle) -> None:
+            for item in bundle.child_tasks:
+                raw_task = item.get("task")
+                raw_state = item.get("state")
+                if not isinstance(raw_task, Mapping) or not isinstance(
+                    raw_state, Mapping
+                ):
+                    continue
+                try:
+                    task = task_from_mapping(raw_task)
+                    state = state_from_mapping(raw_state)
+                except (TypeError, ValueError, KeyError):
+                    continue
+                if state.task_id in self._task_specs:
+                    continue
+                self._task_specs[task.task_id] = task
+                self._states[state.task_id] = state
+                self._handles[state.task_id] = LocalRuntimeTaskHandle(
+                    self, state.task_id, state.turn_id)
+
+        def _restore_bundle_waits(self, bundle: TaskRecoveryBundle) -> None:
+            store = self.wait_store
+            create = getattr(store, "create", None)
+            if not callable(create):
+                return
+            for item in bundle.wait_records:
+                try:
+                    record = WaitRecord.from_mapping(item)
+                    create(record)
+                except (TypeError, ValueError, KeyError):
+                    continue
+
+        def _backup_corrupt_state_store(self, task_id: str = "") -> None:
+            quarantine = getattr(self.partition_store, "quarantine", None)
+            if callable(quarantine) and task_id:
+                quarantine(task_id)
+                return
+            if self.state_path is None or not self.state_path.is_file():
+                return
+            backup = self.state_path.with_suffix(
+                self.state_path.suffix
+                + f".corrupt-{int(time.time())}")
+            try:
+                self.state_path.replace(backup)
+            except OSError:
+                pass
+
+        def recover_pending_commits(self) -> tuple[str, ...]:
+            coordinator = self.commit_coordinator
+            if (
+                not isinstance(
+                    coordinator, DurableCrossStoreCommitCoordinator)
+                or self.state_pointer_store is None
+            ):
+                return ()
+
+            def operation(
+                record: DurableCommitRecord,
+                component: str,
+            ) -> Callable[[], object] | None:
+                if component != "state_pointer":
+                    return None
+                manifests = getattr(record, "component_manifests", {})
+                manifest = (
+                    manifests.get(component)
+                    if isinstance(manifests, Mapping) else None)
+                task_ids = getattr(record, "task_ids", ())
+                task_id = str(
+                    manifest.get("task_id")
+                    if isinstance(manifest, Mapping) else ""
+                    or (task_ids[0] if task_ids else "")
+                )
+                if not task_id:
+                    return None
+                return lambda: self.update_state_pointer(task_id)
+
+            def owns(record: DurableCommitRecord) -> bool:
+                return (
+                    str(record.metadata.get("commit_kind") or "")
+                    != "session_changes"
+                    and "state_pointer" in record.atomic_components
+                )
+
+            results = coordinator.recover_pending(
+                record_filter=owns,
+                atomic_operation_factory=operation,
+            )
+            self.recovered_commit_ids = tuple(
+                str(result.metadata.get("transaction_id") or "")
+                for result in results
+                if result.metadata.get("transaction_id")
+            )
+            return self.recovered_commit_ids
 

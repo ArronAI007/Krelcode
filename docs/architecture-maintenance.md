@@ -615,8 +615,8 @@ O(n²)。用"偏移 + 尾部解析"替换全量解析，语义完全不变。
 
 | 顺序 | 文件（相对 `src/krelcode/`） | 当前上限 | 状态 / 拆分方向 |
 |---|---|---|---|
-| 1 | `src/krelcode/agent/turn/entry/runtime.py` | 1446 | 入口 turn 运行时；按装配 / 回放职责拆到子模块 |
-| 2 | `src/krelcode/runtime/execution/task_runtime.py` | 2035 | 任务执行运行时；按排队 / 恢复 / 提交职责拆 |
+| 1 | `src/krelcode/agent/turn/entry/runtime.py` | 1208 | 入口 turn 运行时；会话绑定/文档提交已移至 `runtime_session_validation.py`，工作区/发布块已移至 `model/runtime_capacity.py`，继续按装配 / 回放职责拆 |
+| 2 | `src/krelcode/runtime/execution/task_runtime.py` | 1530 | 任务执行运行时；恢复/提交/事件投影已移至 `task_runtime_recovery.py` 与 `task_runtime_persistence.py`，继续按排队 / 生命周期职责拆 |
 | 3 | `[file_size.limits]` 其余条目 | 见基线 | 按基线声明顺序逐个拆分（`gateway/llm.py`、`session/memory_storage.py` 等） |
 
 `tests/test_architecture_ratchet.py` 会检查待办文档与基线指针存在，避免待办再退化回
