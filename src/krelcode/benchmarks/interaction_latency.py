@@ -10,6 +10,7 @@ Measures the *harness* cost a user pays before/without model latency:
   (the conversation composition path);
 - ``turn_ms``: one scripted ``AgentLoop.run_turn`` (prepare → model → replay);
 - ``command_ms``: one slash-command round trip (``/help``);
+- ``loaded_modules``: number of ``krelcode`` modules imported by the full CLI path;
 - ``default_tool_count``: number of tools preloaded by the ``standard`` profile;
 - ``default_prompt_tokens``: estimated tokens of the default system prompt.
 
@@ -53,7 +54,9 @@ LATENCY_KEYS = (
     "fast_path_ms", "app_facade_import_ms", "full_cli_import_ms",
     "turn_ms", "command_ms",
 )
-TOKEN_KEYS = ("default_prompt_tokens",)
+RATIO_KEYS = ("default_prompt_tokens", "loaded_modules")
+#: Backwards-compatible alias for callers that imported the old name.
+TOKEN_KEYS = RATIO_KEYS
 DEFAULT_MAX_RATIO = 2.0
 DEFAULT_MAX_DEFAULT_TOOLS = 8
 
@@ -92,27 +95,45 @@ def _measure_command_once() -> float:
         return (time.perf_counter() - started) * 1000.0
 
 
-def _measure_module_import_once(module: str) -> float:
+def _run_python(code: str, *, timeout: float = 60) -> subprocess.CompletedProcess[str]:
     repo_root = Path(__file__).resolve().parents[3]
     env = dict(os.environ)
     src = str(repo_root / "src")
     env["PYTHONPATH"] = (
         f"{src}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src
     )
-    started = time.perf_counter()
-    completed = subprocess.run(
-        [sys.executable, "-c", f"import {module}"],
+    return subprocess.run(
+        [sys.executable, "-c", code],
         capture_output=True,
         text=True,
         errors="replace",
         env=env,
-        timeout=60,
+        timeout=timeout,
     )
+
+
+def _measure_module_import_once(module: str) -> float:
+    started = time.perf_counter()
+    completed = _run_python(f"import {module}")
     elapsed = (time.perf_counter() - started) * 1000.0
     if completed.returncode != 0:
         raise RuntimeError(
             f"{module} import failed: {completed.stderr.strip()[:200]}")
     return elapsed
+
+
+def _measure_loaded_modules_once() -> float:
+    code = (
+        "import sys; import krelcode.bootstrap.main; "
+        "print(sum(1 for name in sys.modules if name.startswith('krelcode')))"
+    )
+    completed = _run_python(code)
+    if completed.returncode != 0:
+        raise RuntimeError(
+            "loaded_modules probe failed: "
+            f"{completed.stderr.strip()[:200]}")
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    return float(lines[-1].strip()) if lines else 0.0
 
 
 def _measure_fast_path_once() -> float:
@@ -144,6 +165,7 @@ def collect_metrics(
     full_cli_sampler: Sampler = _measure_full_cli_once,
     turn_sampler: Sampler = _measure_turn_once,
     command_sampler: Sampler = _measure_command_once,
+    loaded_modules_sampler: Sampler = _measure_loaded_modules_once,
 ) -> dict[str, MetricValue]:
     import_count = max(1, int(import_samples))
     turn_samples = max(1, int(samples))
@@ -162,6 +184,8 @@ def collect_metrics(
             [turn_sampler() for _ in range(turn_samples)]), 3),
         "command_ms": round(_median(
             [command_sampler() for _ in range(turn_samples)]), 3),
+        "loaded_modules": int(round(_median(
+            [loaded_modules_sampler() for _ in range(import_count)]))),
         "default_tool_count": len(default_tool_names()),
         "default_prompt_tokens": int(
             estimate_text_tokens(build_system_prompt())),
@@ -195,7 +219,7 @@ def evaluate_gate(
     if not isinstance(base_metrics, Mapping):
         return GateResult(ok=False, violations=("baseline: metrics missing",))
     violations: list[str] = []
-    for key in (*LATENCY_KEYS, *TOKEN_KEYS):
+    for key in (*LATENCY_KEYS, *RATIO_KEYS):
         if key not in metrics:
             violations.append(f"{key}: missing measured metric")
             continue
@@ -268,7 +292,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "version": SUITE_VERSION,
-            "metrics": {k: metrics[k] for k in (*LATENCY_KEYS, *TOKEN_KEYS)},
+            "metrics": {k: metrics[k] for k in (*LATENCY_KEYS, *RATIO_KEYS)},
             "max_default_tools": len(CORE_TOOLS),
             "max_ratio": report["max_ratio"],
         }

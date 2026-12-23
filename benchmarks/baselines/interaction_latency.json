@@ -1,12 +1,13 @@
 {
   "version": 1,
   "metrics": {
-    "fast_path_ms": 48.85,
-    "app_facade_import_ms": 4991.046,
-    "full_cli_import_ms": 4868.993,
-    "turn_ms": 26.065,
-    "command_ms": 0.804,
-    "default_prompt_tokens": 1144
+    "fast_path_ms": 72.087,
+    "app_facade_import_ms": 4990.537,
+    "full_cli_import_ms": 6236.277,
+    "turn_ms": 17.555,
+    "command_ms": 1.411,
+    "default_prompt_tokens": 1144,
+    "loaded_modules": 920
   },
   "max_default_tools": 8,
   "max_ratio": 2.0

@@ -7,7 +7,7 @@ import json
 from krelcode.benchmarks.interaction_latency import (
     DEFAULT_BASELINE,
     LATENCY_KEYS,
-    TOKEN_KEYS,
+    RATIO_KEYS,
     collect_metrics,
     default_tool_names,
     evaluate_gate,
@@ -21,6 +21,7 @@ def _baseline(**overrides: object) -> dict[str, object]:
         "full_cli_import_ms": 1000.0,
         "turn_ms": 10.0,
         "command_ms": 1.0,
+        "loaded_modules": 900,
         "default_prompt_tokens": 1000,
     }
     base: dict[str, object] = {
@@ -41,6 +42,7 @@ def _metrics(**overrides: object) -> dict[str, object]:
         "turn_ms": 10.0,
         "command_ms": 1.0,
         "default_tool_count": 8,
+        "loaded_modules": 920,
         "default_prompt_tokens": 1000,
     }
     values.update(overrides)
@@ -57,6 +59,7 @@ def test_collect_metrics_uses_median_and_default_surface():
         full_cli_sampler=lambda: 800.0,
         turn_sampler=iter([1.0, 2.0, 5.0]).__next__,
         command_sampler=iter([0.5, 0.7, 0.9]).__next__,
+        loaded_modules_sampler=lambda: 900.0,
     )
     assert metrics["fast_path_ms"] == 50.0
     assert metrics["app_facade_import_ms"] == 40.0
@@ -64,6 +67,7 @@ def test_collect_metrics_uses_median_and_default_surface():
     assert metrics["turn_ms"] == 2.0
     assert metrics["command_ms"] == 0.7
     assert metrics["default_tool_count"] == 8
+    assert metrics["loaded_modules"] == 900
     assert int(metrics["default_prompt_tokens"]) > 0
 
 
@@ -107,7 +111,7 @@ def test_checked_in_baseline_is_content_light_and_well_formed():
     payload = json.loads(DEFAULT_BASELINE.read_text(encoding="utf-8"))
     assert payload["version"] == 1
     assert set(payload) == {"version", "metrics", "max_default_tools", "max_ratio"}
-    assert set(payload["metrics"]) == {*LATENCY_KEYS, *TOKEN_KEYS}
+    assert set(payload["metrics"]) == {*LATENCY_KEYS, *RATIO_KEYS}
     for key, value in payload["metrics"].items():
         assert isinstance(value, (int, float)), key
         assert value > 0, key
@@ -115,3 +119,9 @@ def test_checked_in_baseline_is_content_light_and_well_formed():
     text = DEFAULT_BASELINE.read_text(encoding="utf-8")
     for forbidden in ("sys.path", "/Users/", "SYS"):
         assert forbidden not in text
+
+
+def test_gate_fails_when_loaded_module_count_grows():
+    result = evaluate_gate(_metrics(loaded_modules=1900), _baseline())
+    assert not result.ok
+    assert any("loaded_modules" in item for item in result.violations)
