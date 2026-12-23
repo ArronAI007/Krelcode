@@ -7,7 +7,12 @@ from typing import Any, Dict, Optional
 
 from ...contracts.service_ports import ShellJobManagerPort
 from ...contracts.tool import ToolContext, ToolExecutionRuntime
-from krelcode.contracts.tool import ToolResult, ToolTier
+from krelcode.contracts.tool import (
+    SideEffectKind,
+    ToolResult,
+    ToolSideEffectContract,
+    ToolTier,
+)
 from ..paths import PathOutsideWorkspaceError, resolve_in_workspace
 from ..prompt import ToolPromptExample
 
@@ -300,6 +305,20 @@ process.
 class JobKillTool:
     name = "job_kill"
     tool_tier = ToolTier.DISCOVERABLE
+    # 终止同一 job 是一次逻辑操作：job_id 作为逻辑操作 ID 稳定 effect 身份，
+    # 供跨重试去重与权威状态对账（job_output 查询）。
+    side_effect_contract = ToolSideEffectContract(
+        kind=SideEffectKind.PROCESS,
+        replay_safe=False,
+        idempotent=False,
+        preflight_check="inspect prior process/job result",
+        compensation="stop or reverse the process side-effect if possible",
+        operation_id_argument="job_id",
+        operation_id_result_field="job_id",
+        authoritative_system="local-jobs",
+        authoritative_object_type="shell_job",
+        authoritative_query={"operation": "job_output", "arguments": {}},
+    )
     description = "终止一个由 job_start 启动的后台任务及其整个进程组。"
     prompt = """\
 Use job_kill when a background job is no longer needed, duplicate, hung, or

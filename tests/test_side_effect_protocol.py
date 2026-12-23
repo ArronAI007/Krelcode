@@ -476,3 +476,105 @@ def test_side_effect_submission_stops_without_pre_effect_checkpoint() -> None:
         assert effect.pre_effect_checkpoint_id == ""
 
     asyncio.run(scenario())
+
+
+def test_logical_operation_id_stabilizes_effect_identity_across_call_ids() -> None:
+    class Registry:
+        def descriptor(self, name: str) -> ToolDescriptor | None:
+            if name != "job_kill":
+                return None
+            return ToolDescriptor(
+                side_effect=ToolSideEffectContract(
+                    kind=SideEffectKind.PROCESS,
+                    replay_safe=False,
+                    idempotent=False,
+                    operation_id_argument="job_id",
+                ),
+            )
+
+    class TaskRuntime:
+        def __init__(self) -> None:
+            self.state = SimpleNamespace(side_effects=())
+            self.checkpoints = 0
+
+        def inspect(self, task_id: str) -> object:
+            return self.state
+
+        def record_side_effect(self, task_id: str, effect: TaskSideEffectRecord) -> None:
+            self.state = SimpleNamespace(side_effects=tuple(self.state.side_effects) + (effect,))
+
+        def update_side_effect(
+            self,
+            task_id: str,
+            effect_id: str,
+            status: SideEffectStatus | str,
+            **updates: object,
+        ) -> None:
+            effect = next(
+                item for item in self.state.side_effects
+                if item.effect_id == effect_id)
+            updated = replace(effect, status=SideEffectStatus(status), **updates)
+            self.state = SimpleNamespace(side_effects=tuple(
+                updated if item.effect_id == effect_id else item
+                for item in self.state.side_effects))
+
+        def request_checkpoint(self, task_id: str, trigger: object, **kwargs: object) -> RuntimeCheckpointRef:
+            self.checkpoints += 1
+            return RuntimeCheckpointRef(
+                checkpoint_id=f"checkpoint-{self.checkpoints}",
+                kind="runtime",
+                task_id=task_id,
+            )
+
+    async def scenario() -> None:
+        task_runtime = TaskRuntime()
+        runtime = SimpleNamespace(
+            _query=SimpleNamespace(task_id="task-1", turn_id="turn-1"),
+            task_runtime=task_runtime,
+            bus=SimpleNamespace(),
+        )
+        loop = SimpleNamespace(
+            services=SimpleNamespace(core=SimpleNamespace(registry=Registry())))
+        first = ToolCall(id="call-1", name="job_kill", arguments={"job_id": "job_42"})
+        retry = ToolCall(id="call-2", name="job_kill", arguments={"job_id": "job_42"})
+        await record_side_effect_event(runtime, ToolCallStarted(first), loop)
+        await record_side_effect_event(runtime, ToolCallStarted(retry), loop)
+        effects = task_runtime.state.side_effects
+        assert len(effects) == 1, "同一逻辑操作（同一 job_id）不应重复登记 effect"
+        assert task_runtime.checkpoints == 1
+        expected = SideEffectIdentity.derive(
+            task_id="task-1",
+            turn_id="turn-1",
+            tool_name="job_kill",
+            tool_call_id="call-1",
+            arguments={"job_id": "job_42"},
+            logical_operation_id="job_42",
+        )
+        assert effects[0].idempotency_key == expected.idempotency_key
+        assert effects[0].effect_id == expected.effect_id
+
+    asyncio.run(scenario())
+
+
+def test_builtin_tools_declare_side_effect_contracts() -> None:
+    from krelcode.tools.builtin.edit_file import EditFileTool
+    from krelcode.tools.builtin.job_tools import JobKillTool
+    from krelcode.tools.builtin.write_file import WriteFileTool
+
+    write = ToolDescriptor.from_tool(WriteFileTool()).side_effect
+    assert write.kind is SideEffectKind.FILE_MUTATION
+    assert write.idempotent is True
+    assert write.idempotency_capability == "request_key"
+    assert write.operation_id_argument == "path"
+
+    edit = ToolDescriptor.from_tool(EditFileTool()).side_effect
+    assert edit.kind is SideEffectKind.FILE_MUTATION
+    assert edit.replay_safe is False
+    assert edit.idempotent is False
+    assert edit.operation_id_argument == "path"
+
+    kill = ToolDescriptor.from_tool(JobKillTool()).side_effect
+    assert kill.kind is SideEffectKind.PROCESS
+    assert kill.replay_safe is False
+    assert kill.operation_id_argument == "job_id"
+    assert kill.authoritative_object_type == "shell_job"

@@ -47,7 +47,7 @@ def _begin_side_effect_attempt(
     if descriptor is None:
         return
     contract = descriptor.side_effect
-    identity = _side_effect_identity(runtime, tool_call)
+    identity = _side_effect_identity(runtime, tool_call, contract)
     state = runtime.task_runtime.inspect(runtime._query.task_id)
     if any(item.effect_id == identity.effect_id for item in state.side_effects):
         return
@@ -151,7 +151,7 @@ async def _complete_side_effect_attempt(
     if descriptor is None:
         return
     contract = descriptor.side_effect
-    identity = _side_effect_identity(runtime, tool_call)
+    identity = _side_effect_identity(runtime, tool_call, contract)
     error_kind = str(event.diagnostics.get("error_kind") or "")
     not_applied = {
         "tool_unavailable",
@@ -408,14 +408,23 @@ def _side_effect_descriptor(
 def _side_effect_identity(
     runtime: Any,
     tool_call: object,
+    contract: object | None = None,
 ) -> SideEffectIdentity:
     arguments = getattr(tool_call, "arguments", {})
+    values = arguments if isinstance(arguments, Mapping) else {}
+    # 逻辑操作 ID：工具声明了 operation_id_argument 时用它（跨重试稳定），
+    # 未声明或参数缺失时回退到 tool_call_id。
+    logical_operation_id = (
+        _configured_argument_value(contract, values, "operation_id_argument")
+        if contract is not None else ""
+    )
     return SideEffectIdentity.derive(
         task_id=runtime._query.task_id if runtime._query is not None else "",
         turn_id=runtime._query.turn_id if runtime._query is not None else "",
         tool_name=str(getattr(tool_call, "name", "") or ""),
         tool_call_id=str(getattr(tool_call, "id", "") or ""),
-        arguments=arguments if isinstance(arguments, Mapping) else {},
+        arguments=values,
+        logical_operation_id=logical_operation_id,
     )
 
 

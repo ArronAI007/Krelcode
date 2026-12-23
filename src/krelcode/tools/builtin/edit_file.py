@@ -14,7 +14,11 @@ import hashlib
 from typing import Any, Dict, List
 
 from ...contracts.tool import ToolContext
-from krelcode.contracts.tool import ToolResult
+from krelcode.contracts.tool import (
+    SideEffectKind,
+    ToolResult,
+    ToolSideEffectContract,
+)
 from ..paths import (
     FileChangedError,
     PathOutsideWorkspaceError,
@@ -31,6 +35,16 @@ MAX_DIFF_LINES = 100
 
 class EditFileTool:
     name = "edit_file"
+    # 精确 old→new 唯一匹配：重放不一定成功，因此保持非 replay-safe / 非幂等，
+    # 但用 path 作逻辑操作 ID，让同一编辑重试映射到同一 effect 记录。
+    side_effect_contract = ToolSideEffectContract(
+        kind=SideEffectKind.FILE_MUTATION,
+        replay_safe=False,
+        idempotent=False,
+        preflight_check="inspect current file content",
+        compensation="restore checkpoint or version-control content",
+        operation_id_argument="path",
+    )
     description = (
         "对工作区内文本文件做精确替换：把 old_string 替换为 new_string。"
         "old_string 必须与文件内容逐字符一致（含缩进/空行）且默认要求唯一匹配；"

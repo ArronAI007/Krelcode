@@ -6,7 +6,11 @@ import hashlib
 from typing import Any, Dict
 
 from ...contracts.tool import ToolContext
-from krelcode.contracts.tool import ToolResult
+from krelcode.contracts.tool import (
+    SideEffectKind,
+    ToolResult,
+    ToolSideEffectContract,
+)
 from ..paths import (
     FileChangedError,
     PathOutsideWorkspaceError,
@@ -21,6 +25,17 @@ from .post_write_verification import python_syntax_feedback
 
 class WriteFileTool:
     name = "write_file"
+    # 同路径 + 同内容（request_digest 已含 content）重放不改变状态；逻辑操作 ID
+    # 用 path，使模型重试同一写入（tool_call_id 变化）仍映射到同一 effect。
+    side_effect_contract = ToolSideEffectContract(
+        kind=SideEffectKind.FILE_MUTATION,
+        replay_safe=True,
+        idempotent=True,
+        preflight_check="inspect current file content",
+        compensation="restore checkpoint or version-control content",
+        idempotency_capability="request_key",
+        operation_id_argument="path",
+    )
     description = (
         "把工作区内文件覆盖写为给定内容（文件不存在则创建，自动建父目录）。"
         "局部修改请优先用 edit_file，避免整文件重写。"
