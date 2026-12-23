@@ -68,6 +68,8 @@ def wire_orchestration(
     setattr(subagents, "orchestration_limiter", OrchestrationLimiter(
         total=resolution.total or 0,
         task_active=lambda: len(getattr(task_runtime, "active_task_ids", ())),
+        source=resolution.source.value,
+        basis=resolution.basis,
     ))
     setattr(subagents, "runtime_task_port", task_runtime)
     # 启动时不打印"总上限 4 (derived)"这类装配细节：它是正常默认值，不是事件。

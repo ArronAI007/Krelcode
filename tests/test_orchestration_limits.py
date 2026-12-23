@@ -69,6 +69,10 @@ def test_snapshot_reports_both_sides() -> None:
         "active_subagents": 1,
         "active": 3,
         "saturated": False,
+        "waiting": 0,
+        "observation_error": "",
+        "source": "",
+        "basis": "",
     }
 
 
@@ -86,3 +90,42 @@ def test_limiter_satisfies_the_port() -> None:
     limiter: OrchestrationLimiterPort = OrchestrationLimiter(total=1)
     assert hasattr(limiter, "acquire_subagent")
     assert hasattr(limiter, "release_subagent")
+
+
+def test_release_wakes_waiter_without_waiting_for_poll() -> None:
+    """事件唤醒：release 立即叫醒等待者，不必等轮询兜底间隔。"""
+    limiter = OrchestrationLimiter(
+        total=1, task_active=lambda: 0, poll_interval=5.0)
+
+    async def run() -> None:
+        await limiter.acquire_subagent()
+        pending = asyncio.ensure_future(limiter.acquire_subagent())
+        await asyncio.sleep(0.02)
+        assert not pending.done()
+        assert limiter.snapshot().waiting == 1
+        limiter.release_subagent()
+        await asyncio.wait_for(pending, timeout=0.5)
+        assert limiter.active_subagents == 1
+        assert limiter.snapshot().waiting == 0
+
+    asyncio.run(run())
+
+
+def test_observation_failure_is_reported_not_swallowed() -> None:
+    def broken() -> int:
+        raise RuntimeError("runtime gone")
+
+    limiter = OrchestrationLimiter(total=2, task_active=broken)
+    snapshot = limiter.snapshot()
+    assert snapshot.active_tasks == 0
+    assert "RuntimeError: runtime gone" in snapshot.observation_error
+    assert "runtime gone" in str(snapshot.as_dict()["observation_error"])
+
+
+def test_snapshot_carries_source_and_basis() -> None:
+    limiter = OrchestrationLimiter(
+        total=4, task_active=lambda: 0, source="derived",
+        basis="max_concurrency+2=4")
+    data = limiter.snapshot().as_dict()
+    assert data["source"] == "derived"
+    assert data["basis"] == "max_concurrency+2=4"

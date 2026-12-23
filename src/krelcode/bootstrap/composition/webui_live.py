@@ -30,6 +30,7 @@ def build_live_status(loop: Any, observability: Any = None) -> Optional[Any]:
         manifest = getattr(observability, "manifest", None)
         mode = runtime.permission_mode
         permission_mode = mode.value if hasattr(mode, "value") else str(mode)
+        orchestration = _orchestration_status(core)
         return {
             "run_id": str(manifest.run_id if manifest is not None else ""),
             "status": "running" if loop._turn_prepared else "idle",
@@ -45,6 +46,19 @@ def build_live_status(loop: Any, observability: Any = None) -> Optional[Any]:
             "dropped_events": int(
                 getattr(observability, "dropped_events", 0) or 0),
             "updated_at": time.time(),
+            "orchestration": orchestration,
         }
 
     return snapshot
+
+
+def _orchestration_status(core: Any) -> Mapping[str, object] | None:
+    subagents = getattr(core, "subagents", None)
+    limiter = getattr(subagents, "orchestration_limiter", None)
+    snapshot = getattr(limiter, "snapshot", None)
+    if not callable(snapshot):
+        return None
+    try:
+        return dict(snapshot().as_dict())
+    except Exception as exc:  # 观测失败不能中断 live status，但要让前端看见
+        return {"observation_error": f"{type(exc).__name__}: {exc}"}

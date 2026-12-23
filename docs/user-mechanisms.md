@@ -99,6 +99,7 @@ enabled = true
 
 要点：
 
+- `/agents list` 首行显示编排占用（活动/上限、任务数、子代理数、等待数，以及上限来源）；观测失败会输出告警行而不是静默按 0。
 - 子代理最多**一层**：定义里声明 `spawn_agent` 会被装配期校验拒绝（`assert_no_nesting`）。
 - 多个子代理并行写文件时传 `isolated=true`，各自在独立 git worktree 分支（`krelcode/agent-<id>`）工作。
 - 并发上限：`runtime.max_concurrency`（默认 2）、`max_subagents`（默认 8）、

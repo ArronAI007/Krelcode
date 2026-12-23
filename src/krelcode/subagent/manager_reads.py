@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
+from ..contracts.orchestration_limiter import OrchestrationLimiterPort
 from ..core.messages import Message, sanitize_history
 from .contracts import STATUS_RUNNING
 from .definition import AgentDefinitionManager
@@ -109,11 +110,58 @@ class SubagentReadMixin:
     def status_lines(self) -> List[str]:
         return format_status_lines(self._handles.values())
 
+    def orchestration_lines(self) -> List[str]:
+        """编排上限与占用的一行摘要；未注入 limiter 时返回空列表。"""
+        limiter: Optional[OrchestrationLimiterPort] = getattr(
+            self, "orchestration_limiter", None)
+        if limiter is None:
+            return []
+        data = limiter.snapshot().as_dict()
+        total = _as_count(data.get("total"))
+        active_tasks = _as_count(data.get("active_tasks"))
+        active_subagents = _as_count(data.get("active_subagents"))
+        waiting = _as_count(data.get("waiting"))
+        active = active_tasks + active_subagents
+        if total > 0:
+            ceiling = f"{active}/{total}"
+            if active >= total:
+                ceiling += " 已达上限"
+        else:
+            ceiling = f"{active}（未设总上限）"
+        detail = [f"任务 {active_tasks}", f"子代理 {active_subagents}"]
+        if waiting:
+            detail.append(f"等待 {waiting}")
+        source = str(data.get("source") or "")
+        basis = str(data.get("basis") or "")
+        origin = source + (f"，{basis}" if basis else "") if source else ""
+        line = (
+            f"编排: 活动 {ceiling} · " + " · ".join(detail)
+            + (f"（{origin}）" if origin else "")
+        )
+        lines = [line]
+        error = str(data.get("observation_error") or "")
+        if error:
+            lines.append(f"编排告警: 任务占用观测失败（{error}），按 0 计")
+        return lines
+
     def active_ids(self) -> Tuple[str, ...]:
         return tuple(sorted(
             agent_id for agent_id, handle in self._handles.items()
             if handle.status == STATUS_RUNNING
         ))
+
+
+def _as_count(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
 
 
 __all__ = [

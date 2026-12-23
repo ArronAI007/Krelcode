@@ -169,3 +169,54 @@ def test_agents_command_states_the_recovery_semantics() -> None:
     rendered = "\n".join(getattr(result, "lines", ()) or ()) or str(result)
 
     assert "不参与任务恢复" in rendered
+
+
+def test_agents_command_shows_orchestration_snapshot() -> None:
+    """`/agents` 必须让用户看到编排上限/占用，而不只是每代理一行状态。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from krelcode.session.commands.handlers.command_ops import handle_agents
+
+    manager = SimpleNamespace(
+        status_lines=lambda: ["sub-1 running · task"],
+        definition_lines=lambda: [],
+        orchestration_lines=lambda: [
+            "编排: 活动 2/4 · 任务 1 · 子代理 1（derived，max_concurrency+2=4）"],
+    )
+    ctx = SimpleNamespace(
+        subagents=manager,
+        request=SimpleNamespace(arguments="list"),
+    )
+    result = asyncio.run(handle_agents(ctx))
+    rendered = "\n".join(getattr(result, "lines", ()) or ()) or str(result)
+    assert "编排: 活动 2/4" in rendered
+    assert "sub-1 running" in rendered
+
+
+def test_webui_live_status_includes_orchestration_snapshot() -> None:
+    from types import SimpleNamespace
+
+    from krelcode.bootstrap.composition.webui_live import _orchestration_status
+
+    class _Snapshot:
+        def as_dict(self) -> dict[str, object]:
+            return {"total": 4, "active_tasks": 1, "active_subagents": 1}
+
+    core = SimpleNamespace(
+        subagents=SimpleNamespace(
+            orchestration_limiter=SimpleNamespace(snapshot=lambda: _Snapshot())))
+    status = _orchestration_status(core)
+    assert status is not None
+    assert status["total"] == 4
+    assert _orchestration_status(SimpleNamespace(subagents=None)) is None
+
+    class _Broken:
+        def snapshot(self) -> object:
+            raise RuntimeError("limiter gone")
+
+    broken = SimpleNamespace(
+        subagents=SimpleNamespace(orchestration_limiter=_Broken()))
+    broken_status = _orchestration_status(broken)
+    assert broken_status is not None
+    assert "limiter gone" in str(broken_status.get("observation_error"))

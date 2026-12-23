@@ -195,12 +195,16 @@ async def handle_agents(ctx: CommandContext) -> CommandResult:
     operation = parts[0].lower() if parts else "list"
 
     if operation == "list":
+        orchestration = _orchestration_lines(manager)
         lines = manager.status_lines()
         if not lines:
-            return _ok("  （暂无子代理）",
-                       "  用法: /agents feed <id> [after] | pause/resume/kill <id>",
-                       "  /agents definitions | sidechains | sidechain <id>")
+            return _ok(
+                *[f"  {line}" for line in orchestration],
+                "  （暂无子代理）",
+                "  用法: /agents feed <id> [after] | pause/resume/kill <id>",
+                "  /agents definitions | sidechains | sidechain <id>")
         return _ok(
+            *[f"  {line}" for line in orchestration],
             "\n".join(f"  {line}" for line in lines),
             "  注：子代理是尽力而为的执行单元，不参与任务恢复——进程崩溃后可从 "
             "sidechain 回看，不能 resume；需要可恢复请用 workflow",
@@ -374,3 +378,14 @@ async def handle_jobs(ctx: CommandContext) -> CommandResult:
         "  用法: /jobs | /jobs list | /jobs output <id> [after] [--wait 秒] "
         "| /jobs kill <id>")
 
+
+
+def _orchestration_lines(manager: object) -> tuple[str, ...]:
+    """编排摘要（同一上限下的任务/子代理占用）；端口不支持时返回空。"""
+    reader = getattr(manager, "orchestration_lines", None)
+    if not callable(reader):
+        return ()
+    try:
+        return tuple(str(line) for line in reader())
+    except Exception as exc:  # 观测失败不能中断命令，但必须可见
+        return (f"编排告警: 摘要不可用（{type(exc).__name__}: {exc}）",)
