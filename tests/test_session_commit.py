@@ -469,3 +469,63 @@ def test_session_envelope_sequence_and_frozen_request(tmp_path: Path) -> None:
         item.session_sequence for item in restored.list_all("session-1")
     ] == [1, 2]
     assert prepared_second.session_sequence == 2
+
+
+def test_session_task_update_normalizes_and_roundtrips_side_effect_ids() -> None:
+    update = SessionTaskUpdate(
+        task_id="parent-task",
+        expected_sequence=3,
+        side_effect_ids=("effect-1", "effect-1", " "),
+    )
+    assert update.side_effect_ids == ("effect-1",)
+    restored = SessionTaskUpdate.from_dict(update.to_dict())
+    assert restored.side_effect_ids == ("effect-1",)
+    assert SessionTaskUpdate(
+        task_id="parent-task", expected_sequence=3).side_effect_ids == ()
+
+
+def test_session_commit_records_side_effect_ids_in_task_event(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(
+            state_path=tmp_path / "runtime" / "tasks.json")
+        parent = runtime.submit(
+            _task("parent-task"), ImmediateExecutor())
+        await parent.wait()
+        documents = _document_store(
+            tmp_path / "runtime" / "documents.json")
+        journal = LocalDurableCommitStore(
+            tmp_path / "runtime" / "commits.json")
+        envelopes = LocalSessionCommitStore(
+            tmp_path / "runtime" / "session-commits.json")
+        harness = _agent_runtime(
+            tmp_path,
+            runtime,
+            documents,
+            SessionCommitService(
+                DurableCrossStoreCommitCoordinator(journal),
+                documents,
+                runtime,
+                envelopes,
+            ),
+        )
+        state = runtime.inspect("parent-task")
+        request = SessionCommitRequest(
+            request_id="commit-effects-1",
+            session_id="session-1",
+            task_updates=(SessionTaskUpdate(
+                task_id="parent-task",
+                expected_sequence=state.sequence,
+                side_effect_ids=("effect-a", "effect-b"),
+            ),),
+        )
+        result = harness.commit_session_changes(request)
+        assert result.committed
+        commit_event = next(
+            event for event in runtime.read_events("parent-task")
+            if event.get("event_id") == "commit-effects-1:task:parent-task")
+        assert commit_event["payload"]["side_effect_ids"] == [
+            "effect-a", "effect-b"]
+
+    asyncio.run(scenario())

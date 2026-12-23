@@ -45,6 +45,8 @@ class SessionTaskUpdate:
     require_terminal: bool = False
     event_id: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
+    #: 与本次 Task 提交相关的副作用 effect_id（恢复时一条链查到底）
+    side_effect_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -63,6 +65,8 @@ class SessionTaskUpdate:
         )
         object.__setattr__(self, "payload", _mapping(self.payload))
         object.__setattr__(self, "metadata", _mapping(self.metadata))
+        object.__setattr__(
+            self, "side_effect_ids", _strings(self.side_effect_ids))
         if not self.task_id:
             raise ValueError("SessionTaskUpdate.task_id 不能为空")
 
@@ -81,6 +85,7 @@ class SessionTaskUpdate:
             "require_terminal": self.require_terminal,
             "event_id": self.event_id,
             "metadata": dict(self.metadata),
+            "side_effect_ids": list(self.side_effect_ids),
         }
 
     @classmethod
@@ -94,6 +99,7 @@ class SessionTaskUpdate:
             require_terminal=bool(raw.get("require_terminal", False)),
             event_id=str(raw.get("event_id") or ""),
             metadata=_mapping(raw.get("metadata")),
+            side_effect_ids=_strings(raw.get("side_effect_ids")),
         )
 
 

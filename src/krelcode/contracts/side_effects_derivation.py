@@ -11,6 +11,13 @@ __all__ = [
     "evaluate_side_effect_replay",
 ]
 
+def _idempotency_scope_valid(scope: str, task_id: str) -> bool:
+    """接受任务作用域或工具显式声明的稳定作用域（``scope:<label>``）。"""
+    if scope in {"*", task_id, f"task:{task_id}"}:
+        return True
+    return scope.startswith("scope:") and len(scope) > len("scope:")
+
+
 def evaluate_side_effect_replay(
     side_effects: Sequence[TaskSideEffectRecord],
 ) -> SideEffectReplayDecision:
@@ -28,9 +35,7 @@ def evaluate_side_effect_replay(
             capability = SideEffectIdempotencyCapability(
                 effect.idempotency_capability)
             scope = effect.idempotency_scope
-            scope_valid = scope in {
-                "*", effect.task_id, f"task:{effect.task_id}",
-            }
+            scope_valid = _idempotency_scope_valid(scope, effect.task_id)
             phase = SideEffectCommitPhase(effect.commit_phase)
             receipt_proven = bool(
                 capability is not SideEffectIdempotencyCapability.NONE

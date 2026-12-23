@@ -19,7 +19,12 @@ from ..core.messages import (
     ToolResultBlock,
 )
 from ..contracts.json import JsonObject, JsonValue, ensure_json_object
-from ..contracts.tool import ToolContext, ToolResult
+from ..contracts.tool import (
+    SideEffectKind,
+    ToolContext,
+    ToolResult,
+    ToolSideEffectContract,
+)
 from ..tools.schema import validate_tool_arguments
 from ..safety.security_flow import (
     evaluate_outbound,
@@ -164,6 +169,27 @@ class MCPTool:
             annotations.get("readOnlyHint", False)
             if isinstance(annotations, dict) else False
         )
+        idempotent_hint = bool(
+            annotations.get("idempotentHint", False)
+            if isinstance(annotations, dict) else False
+        )
+        self.idempotent_hint = idempotent_hint
+        if not self.read_only:
+            # 远端 schema 的注解是外部声明，只作为未验证线索（capability_verified_at=0），
+            # 不因此解锁自动重放；重放仍要求 receipt 与验证证据。
+            self.side_effect_contract = ToolSideEffectContract(
+                kind=SideEffectKind.EXTERNAL_STATE,
+                replay_safe=False,
+                idempotent=idempotent_hint,
+                preflight_check="query authoritative external state before replay",
+                compensation="apply domain-specific compensating action",
+                idempotency_capability=(
+                    "request_key" if idempotent_hint else "none"),
+                metadata={
+                    "mcp_server": client.name,
+                    "mcp_idempotent_hint": idempotent_hint,
+                },
+            )
 
     def security_record(self) -> JsonObject:
         """Content-light observation for Prompt Surface and diagnostics."""

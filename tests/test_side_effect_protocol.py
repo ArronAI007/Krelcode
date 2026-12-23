@@ -578,3 +578,31 @@ def test_builtin_tools_declare_side_effect_contracts() -> None:
     assert kill.replay_safe is False
     assert kill.operation_id_argument == "job_id"
     assert kill.authoritative_object_type == "shell_job"
+
+
+def test_declared_scope_label_is_accepted_only_with_proof() -> None:
+    def committed(scope: str) -> TaskSideEffectRecord:
+        return TaskSideEffectRecord(
+            effect_id="effect-scope",
+            task_id="task-1",
+            kind="external_state",
+            resource="release-1",
+            status=SideEffectStatus.COMMITTED,
+            idempotency_key="action-scope",
+            idempotency_capability=SideEffectIdempotencyCapability.REQUEST_KEY,
+            idempotency_scope=scope,
+            capability_verified_at=1.0,
+            submission_certainty=SideEffectSubmissionCertainty.CONFIRMED,
+            commit_phase=SideEffectCommitPhase.STATE_COMMITTED,
+            pre_effect_checkpoint_id="checkpoint-1",
+            post_effect_checkpoint_id="checkpoint-2",
+            provider_receipt_id="receipt-1",
+            provider_receipt_digest="d" * 64,
+        )
+
+    assert evaluate_side_effect_replay(
+        (committed("scope:account:42"),)).allowed
+    assert not evaluate_side_effect_replay(
+        (committed("scope:"),)).allowed
+    assert not evaluate_side_effect_replay(
+        (committed("unscoped"),)).allowed

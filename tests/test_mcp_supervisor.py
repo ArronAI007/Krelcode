@@ -329,3 +329,37 @@ def test_mcp_tool_honors_read_only_annotation():
 
     assert readonly.read_only is True
     assert mutating.read_only is False
+
+
+def test_mcp_tool_passes_idempotent_hint_as_unverified_capability():
+    from krelcode.contracts.tool import SideEffectKind, ToolDescriptor
+    from krelcode.mcp.tools import MCPTool
+
+    class DummyClient:
+        name = "srv"
+
+    hinted = MCPTool(DummyClient(), {
+        "name": "create_ticket",
+        "annotations": {"idempotentHint": True},
+    })
+    plain = MCPTool(DummyClient(), {"name": "create_ticket"})
+    readonly = MCPTool(DummyClient(), {
+        "name": "lookup",
+        "annotations": {"readOnlyHint": True, "idempotentHint": True},
+    })
+
+    hinted_contract = ToolDescriptor.from_tool(hinted).side_effect
+    assert hinted_contract.kind is SideEffectKind.EXTERNAL_STATE
+    assert hinted_contract.replay_safe is False
+    assert hinted_contract.idempotent is True
+    assert hinted_contract.idempotency_capability == "request_key"
+    # 外部注解不作为已验证能力：未提供 verified_at，重放仍要求 receipt 证据
+    assert hinted_contract.capability_verified_at == 0.0
+    assert hinted_contract.metadata.get("mcp_idempotent_hint") is True
+
+    plain_contract = ToolDescriptor.from_tool(plain).side_effect
+    assert plain_contract.idempotent is False
+    assert plain_contract.idempotency_capability == "none"
+
+    readonly_contract = ToolDescriptor.from_tool(readonly).side_effect
+    assert readonly_contract.kind is SideEffectKind.NONE

@@ -422,6 +422,8 @@ class SessionCommitService(SessionCommitPort):
                 "session_id": request.session_id,
                 "task_update_metadata": dict(update.metadata),
             })
+            if update.side_effect_ids:
+                payload["side_effect_ids"] = list(update.side_effect_ids)
             if request.document_patch is not None:
                 document = self._require_document(
                     request, request.document_patch.document_id)
