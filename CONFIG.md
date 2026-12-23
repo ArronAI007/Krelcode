@@ -83,6 +83,7 @@ krelcode [子命令] [选项]
 | `--repeat-failure-limit` | 3 | 同签名调用连续失败 N 次判定卡死中止 |
 | `--token-budget` | 不限 | 单轮 token 预算，超限优雅中止 |
 | `--retries` | 2 | LLM 瞬态失败（429/5xx/网络）重试次数，尊重 Retry-After，0 关闭 |
+| `--runtime-durability` | 按模式 | 任务状态持久化：`strict`/`balanced`/`ephemeral`；一次性运行默认 `ephemeral`，REPL 默认 `balanced` |
 | `--context-tokens` | 窗口×75% | 压缩预算；未知模型回退 100000 |
 | `--no-compress` | — | 关闭上下文压缩（驱逐+摘要） |
 | `--no-context` | — | 跳过启动时工作区上下文注入 |
@@ -425,7 +426,9 @@ fullscreen_exit_output = "transcript"  # transcript（退出后回填会话）| 
 [runtime]
 max_concurrency = 2                  # 本地 Runtime 并发槽
 durability_profile = "balanced"      # strict（每次状态转换落盘）/ balanced（同序列合并）
-                                     # / ephemeral（不落盘，进程崩溃丢任务；仅交互使用）
+                                     # / ephemeral（不落盘，进程崩溃丢任务）
+                                     # 未显式配置时：一次性运行（-m/json/stream-json）
+                                     # 默认 ephemeral，交互式 REPL 默认 balanced
 # max_orchestration_concurrency = 0  # 全局编排上限（任务 + 子代理）；0 = 不限制
                                      # 配置后子代理会让路给正在运行的任务
 max_queue_size = 100                 # 排队上限；0 表示只接受空闲槽任务

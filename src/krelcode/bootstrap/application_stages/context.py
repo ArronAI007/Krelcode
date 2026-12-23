@@ -6,7 +6,7 @@ from ...core.settings import Settings
 import argparse
 import copy
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, cast
 
@@ -171,6 +171,8 @@ async def build_application_context(
         raise BuildStageError(f"实验 profile 错误: {exc}") from exc
 
     settings = Settings.from_config(config)
+    run_mode = resolve_run_mode(args)
+    settings = _apply_runtime_durability(args, config, settings, run_mode)
     for issue in settings.issue_texts():
         note(f"[config] {issue}")
     if getattr(args, "tui_mouse", None) is None:
@@ -204,9 +206,43 @@ async def build_application_context(
         enterprise_policy=enterprise_policy,
         principal=principal,
         sso_client=sso_client,
-        run_mode=resolve_run_mode(args),
+        run_mode=run_mode,
         settings=settings,
         experiment=experiment,
+    )
+
+
+def _apply_runtime_durability(
+    args: argparse.Namespace,
+    config: Dict[str, Any],
+    settings: Settings,
+    run_mode: RunMode,
+) -> Settings:
+    """一次性运行默认不落盘任务状态（ephemeral）；显式配置/CLI 优先。
+
+    交互式 REPL 保留 balanced；配置里显式写 `[runtime].durability_profile`
+    或 CLI `--runtime-durability` 时以显式值为准。
+    """
+    runtime_section = config.get("runtime")
+    explicit_config = (
+        isinstance(runtime_section, dict)
+        and "durability_profile" in runtime_section
+    )
+    cli_value = getattr(args, "runtime_durability", None)
+    if cli_value:
+        profile = str(cli_value)
+    elif explicit_config:
+        profile = settings.runtime.durability_profile
+    elif run_mode is RunMode.REPL:
+        profile = "balanced"
+    else:
+        profile = "ephemeral"
+    if profile == settings.runtime.durability_profile:
+        return settings
+    return replace(
+        settings,
+        runtime=replace(
+            settings.runtime, durability_profile=profile),
     )
 
 

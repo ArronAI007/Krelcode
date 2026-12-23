@@ -124,6 +124,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="单轮任务的 token 预算，超限中止（默认不限）")
     p.add_argument("--retries", type=int, default=2,
                    help="LLM 瞬态失败（429/5xx/网络）自动重试次数，指数退避（默认 2，0 关闭）")
+    p.add_argument(
+        "--runtime-durability",
+        choices=("strict", "balanced", "ephemeral"),
+        default=None,
+        help=(
+            "运行时任务状态持久化档位：strict / balanced / ephemeral；"
+            "未显式配置时一次性运行（-m/json/stream-json）默认 ephemeral，"
+            "交互式 REPL 默认 balanced"))
     p.add_argument("--no-context", action="store_true",
                    help="跳过启动时的工作区上下文注入（目录树/git/AGENTS.md）")
     p.add_argument("--no-skills", action="store_true",

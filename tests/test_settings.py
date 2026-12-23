@@ -234,3 +234,53 @@ def test_context_model_overrides_resolve_by_specificity() -> None:
     assert exact.recent_window_messages == 4
     assert exact.recent_window_tokens == 2000
     assert exact.max_tokens == 32000
+
+
+# -- 一次性运行默认 ephemeral（durability_profile 按运行模式解析） ----------------------------
+
+def test_one_shot_run_defaults_to_ephemeral_durability() -> None:
+    from types import SimpleNamespace
+
+    from krelcode.bootstrap.application_stages.context import (
+        _apply_runtime_durability,
+    )
+    from krelcode.contracts.tool import RunMode
+
+    settings = Settings.from_config({})
+    args = SimpleNamespace()
+    resolved = _apply_runtime_durability(
+        args, {}, settings, RunMode.PRINT)
+    assert resolved.runtime.durability_profile == "ephemeral"
+    assert settings.runtime.durability_profile == "balanced"
+
+    repl = _apply_runtime_durability(args, {}, settings, RunMode.REPL)
+    assert repl.runtime.durability_profile == "balanced"
+
+
+def test_explicit_durability_config_and_cli_override_mode_default() -> None:
+    from types import SimpleNamespace
+
+    from krelcode.bootstrap.application_stages.context import (
+        _apply_runtime_durability,
+    )
+    from krelcode.contracts.tool import RunMode
+
+    explicit = Settings.from_config(
+        {"runtime": {"durability_profile": "balanced"}})
+    configured = _apply_runtime_durability(
+        SimpleNamespace(), {"runtime": {"durability_profile": "balanced"}},
+        explicit, RunMode.PRINT)
+    assert configured.runtime.durability_profile == "balanced"
+
+    cli = _apply_runtime_durability(
+        SimpleNamespace(runtime_durability="strict"), {}, explicit, RunMode.REPL)
+    assert cli.runtime.durability_profile == "strict"
+
+
+def test_parser_accepts_runtime_durability_flag() -> None:
+    from krelcode.bootstrap.parser import build_parser
+
+    parser = build_parser()
+    args = parser.parse_args(["--runtime-durability", "ephemeral"])
+    assert args.runtime_durability == "ephemeral"
+    assert parser.parse_args([]).runtime_durability is None
