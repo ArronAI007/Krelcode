@@ -140,7 +140,26 @@ def _build_runtime_snapshot(
         stream_state_provider=_stream_state_provider(core.runtime),
         subagent_utilization_provider=_subagent_provider(core),
         limit_provider=_limit_provider(context),
+        orchestration_snapshot_provider=_orchestration_snapshot_provider(core),
     )
+
+
+def _orchestration_snapshot_provider(
+    core: "CoreServices",
+) -> Callable[[], Mapping[str, object] | None]:
+    """编排 limiter 快照（等待数/观测告警）；未注入时返回 None。"""
+    subagents = getattr(core, "subagents", None)
+    if subagents is None:
+        return lambda: None
+
+    def _snapshot() -> Mapping[str, object] | None:
+        limiter = getattr(subagents, "orchestration_limiter", None)
+        take = getattr(limiter, "snapshot", None)
+        if not callable(take):
+            return None
+        return dict(take().as_dict())
+
+    return _snapshot
 
 
 def _limit_provider(context: ApplicationBuildContext) -> Callable[[], Tuple[Optional[int], str, str]]:

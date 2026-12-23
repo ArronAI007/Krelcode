@@ -24,6 +24,7 @@ from krelcode.contracts.runtime_snapshot import (
     DeliverySection,
     FairnessSection,
     LeaseSection,
+    OrchestrationSection,
     PendingReconcile,
     ReconcileSection,
     RuntimeSnapshot,
@@ -59,6 +60,9 @@ class TaskRuntimeSnapshot:
         stream_state_provider: StreamStateProvider | None = None,
         subagent_utilization_provider: SubagentUtilizationProvider | None = None,
         limit_provider: "LimitProvider | None" = None,
+        orchestration_snapshot_provider: (
+            Callable[[], Mapping[str, object] | None] | None
+        ) = None,
     ) -> None:
         self.runtime = runtime
         self._clock = clock
@@ -67,6 +71,7 @@ class TaskRuntimeSnapshot:
         self._stream = stream_state_provider
         self._subagents = subagent_utilization_provider
         self._limit = limit_provider
+        self._orchestration = orchestration_snapshot_provider
 
     # -- 端口 --------------------------------------------------------------
     def snapshot(self) -> RuntimeSnapshot:
@@ -85,6 +90,7 @@ class TaskRuntimeSnapshot:
             stream=self._stream_section(),
             capacity=capacity,
             reconcile=self._reconcile_section(now),
+            orchestration=self._orchestration_section(),
         )
 
     # -- 段 ----------------------------------------------------------------
@@ -149,6 +155,21 @@ class TaskRuntimeSnapshot:
             if str(getattr(state, "parent_task_id", "") or "")
             and not bool(getattr(state.status, "terminal", False))
         )
+        retries = sum(
+            max(0, int(getattr(state, "attempts", 1) or 1) - 1)
+            for state in states)
+        effects_pending = 0
+        effects_unknown = 0
+        for state in states:
+            for effect in getattr(state, "side_effects", ()) or ():
+                status_value = getattr(effect, "status", "")
+                raw = str(
+                    getattr(status_value, "value", status_value) or ""
+                ).lower()
+                if raw == "pending":
+                    effects_pending += 1
+                elif raw == "unknown":
+                    effects_unknown += 1
         tasks = TaskSection(
             active=active,
             queued=queued,
@@ -157,6 +178,9 @@ class TaskRuntimeSnapshot:
             by_status=by_status,
             children_pending=len(pending_ids),
             children_pending_ids=pending_ids,
+            retries=retries,
+            side_effects_pending=effects_pending,
+            side_effects_unknown=effects_unknown,
         )
         fairness = FairnessSection(
             tenants=self._tenant_queues(
@@ -214,6 +238,54 @@ class TaskRuntimeSnapshot:
             total=total, active_tasks=tasks, active_subagents=subagents,
             queued=queued, source=source, default_basis=basis,
             effective_total=effective,
+        )
+
+    def _orchestration_section(self) -> OrchestrationSection:
+        """编排上限 + 等待/观测告警（limiter 快照可选；缺失时显式留空）。"""
+        try:
+            view = self.limit_view()
+        except Exception as exc:  # 观测失败可见：带回 observation_error，不伪造上限
+            states = tuple(self.runtime.list_tasks())
+            active = sum(
+                1 for state in states
+                if str(getattr(state.status, "value", state.status))
+                in {"running", "retrying"}
+            )
+            queued = sum(
+                1 for state in states
+                if str(getattr(state.status, "value", state.status)) == "queued"
+            )
+            return OrchestrationSection(
+                total=None,
+                active_tasks=active,
+                queued=queued,
+                source="unavailable",
+                observation_error=f"{type(exc).__name__}: {exc}",
+            )
+        waiting = 0
+        observation_error = ""
+        provider = self._orchestration
+        if provider is not None:
+            try:
+                data = provider()
+            except Exception as exc:  # 观测失败可见，不静默当 0
+                data = None
+                observation_error = f"{type(exc).__name__}: {exc}"
+            if isinstance(data, Mapping):
+                waiting = _as_int(data.get("waiting"))
+                observation_error = str(
+                    data.get("observation_error") or observation_error)
+        return OrchestrationSection(
+            total=view.total,
+            active_tasks=view.active_tasks,
+            active_subagents=view.active_subagents,
+            queued=view.queued,
+            waiting=waiting,
+            saturated=view.saturated,
+            source=LimitSource(view.source).value,
+            default_basis=view.default_basis,
+            effective_total=view.effective_total,
+            observation_error=observation_error,
         )
 
     def _subagent_section(self) -> SubagentSection:

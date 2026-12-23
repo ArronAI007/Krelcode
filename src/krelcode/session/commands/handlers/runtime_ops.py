@@ -98,7 +98,7 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
             f" · 老化 {fairness.priority_aging_seconds:g}s"
             f" · background 预留 {fairness.background_reserved_slots}"
         )
-    limit = _limit_view()
+    limit = _snapshot_orchestration(snapshot) or _limit_view()
     if limit is not None:
         if limit["total"] is None:
             effective = limit.get("effective_total")
@@ -107,12 +107,18 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
                 if effective is not None else "不设总上限")
         else:
             total = str(limit["total"])
+        waiting = _int_value(limit.get("waiting"))
         lines.append(
             f"  编排上限: {total}（{limit['source']}"
             + (f"，{limit['default_basis']}" if limit.get("default_basis") else "")
             + f"）· 任务 {limit['active_tasks']} · 子代理 {limit['active_subagents']}"
             f" · 排队 {limit['queued']}"
+            + (f" · 等待 {waiting}" if waiting else "")
+            + (" · 已达上限" if bool(limit.get("saturated", False)) else "")
         )
+        error = str(limit.get("observation_error", "") or "")
+        if error:
+            lines.append(f"  编排告警: 任务占用观测失败（{error}）")
     subagents = snapshot.subagents
     if subagents is not None:
         if subagents.slots_total is None:
@@ -160,6 +166,31 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
     return tuple(lines)
 
 
+def _snapshot_orchestration(
+    snapshot: object,
+) -> Mapping[str, object] | None:
+    """优先用契约内的 orchestration 段；旧快照对象没有该字段时回退 contextvar。"""
+    section = getattr(snapshot, "orchestration", None)
+    if section is None:
+        return None
+    raw = getattr(section, "as_dict", None)
+    if callable(raw):
+        data = raw()
+        return data if isinstance(data, Mapping) else None
+    return {
+        "total": getattr(section, "total", None),
+        "active_tasks": getattr(section, "active_tasks", 0),
+        "active_subagents": getattr(section, "active_subagents", 0),
+        "queued": getattr(section, "queued", 0),
+        "waiting": getattr(section, "waiting", 0),
+        "saturated": getattr(section, "saturated", False),
+        "source": getattr(section, "source", ""),
+        "default_basis": getattr(section, "default_basis", ""),
+        "effective_total": getattr(section, "effective_total", None),
+        "observation_error": getattr(section, "observation_error", ""),
+    }
+
+
 def _limit_view() -> Mapping[str, object] | None:
     """当前命令上下文里若有编排上限投影就取出来（没有就跳过这一行）。"""
     port = _ACTIVE_PORT.get()
@@ -169,6 +200,17 @@ def _limit_view() -> Mapping[str, object] | None:
     view = take()
     as_dict = getattr(view, "as_dict", None)
     return as_dict() if callable(as_dict) else None
+
+
+def _int_value(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _by_status(by_status: Mapping[str, int]) -> str:

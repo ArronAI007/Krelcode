@@ -25,6 +25,7 @@ __all__ = [
     "DeliverySection",
     "FairnessSection",
     "LeaseSection",
+    "OrchestrationSection",
     "PendingReconcile",
     "ReconcileSection",
     "RuntimeSnapshot",
@@ -39,7 +40,7 @@ __all__ = [
     "ensure_compatible",
 ]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 #: 必需段：三入口都必须具备；新增段要同步这里，否则门禁会红。
 REQUIRED_SECTIONS: Tuple[str, ...] = (
@@ -55,6 +56,7 @@ REQUIRED_SECTIONS: Tuple[str, ...] = (
     "stream",
     "capacity",
     "reconcile",
+    "orchestration",
 )
 
 
@@ -94,6 +96,11 @@ class TaskSection:
     #: 未回收的子代理（派生值：按 parent_task_id 聚合未终态子任务）
     children_pending: int = 0
     children_pending_ids: Sequence[str] = ()
+    #: 已发生过的重试次数（attempts - 1 之和）
+    retries: int = 0
+    #: 待对账的副作用计数（PENDING / UNKNOWN）
+    side_effects_pending: int = 0
+    side_effects_unknown: int = 0
 
 
 @dataclass(frozen=True)
@@ -108,6 +115,22 @@ class FairnessSection:
     tenants: Sequence[TenantQueue] = ()
     priority_aging_seconds: float = 0.0
     background_reserved_slots: int = 0
+
+
+@dataclass(frozen=True)
+class OrchestrationSection:
+    """编排上限与占用（任务 + 子代理共享上限）的只读投影。"""
+
+    total: int | None = None
+    active_tasks: int = 0
+    active_subagents: int = 0
+    queued: int = 0
+    waiting: int = 0
+    saturated: bool = False
+    source: str = ""
+    default_basis: str = ""
+    effective_total: int | None = None
+    observation_error: str = ""
 
 
 @dataclass(frozen=True)
@@ -182,6 +205,7 @@ class RuntimeSnapshot:
     stream: StreamSection | None = None
     capacity: CapacitySection | None = None
     reconcile: ReconcileSection | None = None
+    orchestration: OrchestrationSection | None = None
     unavailable_reason: str = ""
 
     def section_names(self) -> Tuple[str, ...]:
@@ -189,7 +213,7 @@ class RuntimeSnapshot:
         names = ["schema_version", "source", "generated_at", "durable"]
         for name in (
             "tasks", "leases", "fairness", "subagents",
-            "delivery", "stream", "capacity", "reconcile",
+            "delivery", "stream", "capacity", "reconcile", "orchestration",
         ):
             if getattr(self, name) is not None:
                 names.append(name)
@@ -212,6 +236,7 @@ class RuntimeSnapshot:
         payload["stream"] = _stream_dict(self.stream)
         payload["capacity"] = _capacity_dict(self.capacity)
         payload["reconcile"] = _reconcile_dict(self.reconcile)
+        payload["orchestration"] = _orchestration_dict(self.orchestration)
         return payload
 
 
@@ -232,6 +257,9 @@ def _tasks_dict(section: TaskSection | None) -> dict[str, object] | None:
             str(key): int(value) for key, value in section.by_status.items()},
         "children_pending": int(section.children_pending),
         "children_pending_ids": [str(item) for item in section.children_pending_ids],
+        "retries": int(section.retries),
+        "side_effects_pending": int(section.side_effects_pending),
+        "side_effects_unknown": int(section.side_effects_unknown),
     }
 
 
@@ -323,6 +351,25 @@ def _reconcile_dict(section: ReconcileSection | None) -> dict[str, object] | Non
             for item in section.pending
         ],
         "pending_count": int(section.pending_count),
+    }
+
+
+def _orchestration_dict(
+    section: OrchestrationSection | None,
+) -> dict[str, object] | None:
+    if section is None:
+        return None
+    return {
+        "total": _opt_int(section.total),
+        "active_tasks": int(section.active_tasks),
+        "active_subagents": int(section.active_subagents),
+        "queued": int(section.queued),
+        "waiting": int(section.waiting),
+        "saturated": bool(section.saturated),
+        "source": str(section.source),
+        "default_basis": str(section.default_basis),
+        "effective_total": _opt_int(section.effective_total),
+        "observation_error": str(section.observation_error),
     }
 
 

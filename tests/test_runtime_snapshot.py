@@ -246,3 +246,122 @@ def test_persisted_snapshot_reports_pending_reconcile(tmp_path: Path) -> None:
     assert row.task_id == "task-1"
     assert row.residual_state == "task_reap"
     assert row.since_ms == 5000
+
+
+def test_orchestration_section_projects_limit_waiting_and_error(tmp_path: Path) -> None:
+    runtime = _runtime(tmp_path)
+    snapshot = TaskRuntimeSnapshot(
+        runtime,
+        limit_provider=lambda: (4, "derived", "max_concurrency+2=4"),
+        orchestration_snapshot_provider=lambda: {
+            "waiting": 2,
+            "observation_error": "limiter gone",
+        },
+    ).snapshot()
+    section = snapshot.orchestration
+    assert section is not None
+    assert section.total == 4
+    assert section.source == "derived"
+    assert section.default_basis == "max_concurrency+2=4"
+    assert section.waiting == 2
+    assert section.observation_error == "limiter gone"
+    payload = snapshot.as_dict()["orchestration"]
+    assert isinstance(payload, dict)
+    assert payload["total"] == 4
+    assert payload["waiting"] == 2
+    assert payload["observation_error"] == "limiter gone"
+
+
+def test_tasks_section_counts_retries_and_side_effect_backlog(tmp_path: Path) -> None:
+    from krelcode.contracts.side_effects import SideEffectStatus, TaskSideEffectRecord
+    from krelcode.contracts.runtime_task import RuntimeRetryPolicy
+
+    class FlakyExecutor(RuntimeTaskExecutorPort):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def execute(self, task: RuntimeTask) -> str:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("transient")
+            return "ok"
+
+    async def scenario() -> tuple[int, int, int]:
+        runtime = _runtime(tmp_path)
+        flaky = RuntimeTask(
+            turn_id="turn-retry",
+            message="retry",
+            application=ApplicationRequestFactory.from_input_source(
+                "headless", goal="retry"),
+            retry_policy=RuntimeRetryPolicy(
+                max_attempts=2, retry_on_failure=True),
+        )
+        handle = runtime.submit(flaky, FlakyExecutor())
+        await handle.wait()
+        running = runtime.submit(_task("t2"), _IdleExecutor())
+        await asyncio.sleep(0.01)
+        runtime.record_side_effect(
+            running.task_id,
+            TaskSideEffectRecord(
+                effect_id="effect-unknown",
+                task_id=running.task_id,
+                kind="external_state",
+                resource="r1",
+                status=SideEffectStatus.UNKNOWN,
+            ),
+        )
+        runtime.record_side_effect(
+            running.task_id,
+            TaskSideEffectRecord(
+                effect_id="effect-pending",
+                task_id=running.task_id,
+                kind="external_state",
+                resource="r2",
+                status=SideEffectStatus.PENDING,
+            ),
+        )
+        section = TaskRuntimeSnapshot(runtime).snapshot().tasks
+        await runtime.cancel(running.task_id)
+        assert section is not None
+        return (
+            section.retries,
+            section.side_effects_unknown,
+            section.side_effects_pending,
+        )
+
+    retries, unknown, pending = asyncio.run(scenario())
+    assert retries >= 1
+    assert unknown == 1
+    assert pending == 1
+
+
+def test_status_text_prefers_snapshot_orchestration(tmp_path: Path) -> None:
+    async def scenario() -> str:
+        runtime = _runtime(tmp_path)
+        port = TaskRuntimeSnapshot(
+            runtime,
+            limit_provider=lambda: (4, "derived", "max_concurrency+2=4"),
+            orchestration_snapshot_provider=lambda: {
+                "waiting": 1, "observation_error": ""},
+        )
+        from krelcode.session.commands.handlers.runtime_ops import handle_status
+        from krelcode.session.commands.context import CommandContext
+        from krelcode.session.commands.registry import CommandRegistry
+        from krelcode.session.commands.types import CommandKind, CommandRequest
+
+        class _Loop:
+            services = object()
+
+        ctx = CommandContext(
+            request=CommandRequest(name="status", arguments=""),
+            loop=_Loop(),
+            command_registry=CommandRegistry(()),
+            workspace_root=tmp_path,
+            runtime_snapshot=port,
+        )
+        result = await handle_status(ctx)
+        return "\n".join(result.output)
+
+    text = asyncio.run(scenario())
+    assert "编排上限: 4（derived，max_concurrency+2=4）" in text
+    assert "等待 1" in text
