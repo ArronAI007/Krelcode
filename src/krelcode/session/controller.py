@@ -23,7 +23,6 @@ from krelcode.contracts.runtime_task import PermissionMode
 from ..safety.runtime import PlanApprovalCoordinator, RuntimePermissionManager
 from ..contracts.tool import CommandDescriptor, ToolResult, ToolServices
 from ..core.messages import ImageRef, SteeringInput
-from .compact_checkpoint import CompactCheckpointStore
 from .continuation import SessionContinuationAdapter
 from .recovery_resources import RuntimeResourceInventory
 from .lifecycle import SessionLifecycle
@@ -111,7 +110,6 @@ class SessionController:
             else SessionContinuationAdapter(
                 cast(CheckpointLoopPort, self.loop),
                 context_checkpoints=self.loop.services.context.checkpoint,
-                compact_checkpoints=self.loop.services.context.compact_checkpoint,
                 memory_store=self.loop.services.session.memory,
                 task_runtime=self.runtime.task_runtime,
             )
@@ -172,10 +170,6 @@ class SessionController:
                 session_lifecycle=self.session_lifecycle,
                 plan_manager=self.plan_manager,
                 checkpoints=self.checkpoints,
-                compact_checkpoints=cast(
-                    Optional[CompactCheckpointStore],
-                    self.loop.services.context.compact_checkpoint,
-                ),
                 context_checkpoints=self.loop.services.context.checkpoint,
                 context_coordinator=(
                     self.loop.services.context.checkpoint_coordinator),

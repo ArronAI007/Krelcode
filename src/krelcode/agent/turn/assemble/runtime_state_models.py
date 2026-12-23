@@ -26,7 +26,6 @@ from typing import (
 from ....core.hooks import HookPort
 from .runtime_ports import (
     CompactCheckpointResultPort,
-    CompactCheckpointStorePort,
     ContextAssemblerPort,
     ContextManagerPort,
     PromptAssemblerPort,

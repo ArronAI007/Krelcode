@@ -25,7 +25,6 @@ from typing import (
 from ....core.hooks import HookPort
 from .runtime_ports import (
     CompactCheckpointResultPort,
-    CompactCheckpointStorePort,
     ContextAssemblerPort,
     ContextManagerPort,
     PromptAssemblerPort,
@@ -250,23 +249,13 @@ class RuntimeServiceView:
         self.dependencies.reminder_catalog = value
 
     @property
-    def compact_checkpoint_store(self) -> Optional[CompactCheckpointStorePort]:
-        return self.services.context.compact_checkpoint
-
-    @compact_checkpoint_store.setter
-    def compact_checkpoint_store(
-        self, value: Optional[CompactCheckpointStorePort]
-    ) -> None:
-        self.services.context.compact_checkpoint = value
-        self.dependencies.compact_checkpoint_store = value
-
-    @property
     def context_checkpoint_store(self) -> Optional[ContextCheckpointStore]:
         return self.services.context.checkpoint
 
     @context_checkpoint_store.setter
     def context_checkpoint_store(self, value: Optional[ContextCheckpointStore]) -> None:
         self.services.context.checkpoint = value
+        self.dependencies.context_checkpoint_store = value
 
     @property
     def context_checkpoint_coordinator(self) -> Optional[ContextCheckpointCoordinator]:

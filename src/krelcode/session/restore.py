@@ -132,7 +132,7 @@ def restore_session(
         result = restore_context_checkpoint(
             loop,
             checkpoint,
-            compact_store=services.context.compact_checkpoint,
+            context_store=services.context.checkpoint,
             memory_store=memory_store,
             history_override=checkpoint.history or history,
         )

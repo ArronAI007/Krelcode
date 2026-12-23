@@ -16,7 +16,6 @@ from ..agent.context.context_checkpoint import (
 from ..agent.context.context_plan import history_digest
 from ..agent.context.context_checkpoint_ports import (
     CheckpointLoopPort,
-    CompactStorePort,
     MemoryStorePort,
 )
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeTaskState
@@ -47,7 +46,6 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         loop: CheckpointLoopPort,
         *,
         context_checkpoints: Optional[ContextCheckpointStore] = None,
-        compact_checkpoints: Optional[CompactStorePort] = None,
         memory_store: Optional[MemoryStorePort] = None,
         task_runtime: Optional[RuntimeTaskRuntimePort] = None,
         state_checkpoints: Optional[StateCheckpointStorePort] = None,
@@ -59,8 +57,6 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         services = loop.services
         self.context_checkpoints = (
             context_checkpoints or services.context.checkpoint)
-        self.compact_checkpoints = (
-            compact_checkpoints or services.context.compact_checkpoint)
         self.memory_store = memory_store or services.session.memory
         self.task_runtime = task_runtime
         self.active_resource_provider = active_resource_provider
@@ -86,7 +82,7 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
         result = restore_context_checkpoint(
             self.loop,
             restored_checkpoint,
-            compact_store=self.compact_checkpoints,
+            context_store=self.context_checkpoints,
             memory_store=self.memory_store,
         )
         if refresh_skills:

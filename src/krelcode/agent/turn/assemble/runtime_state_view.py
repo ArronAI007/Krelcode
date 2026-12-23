@@ -28,7 +28,6 @@ from ....core.hooks import HookPort
 from krelcode.agent.turn.assemble.runtime_service_view import RuntimeServiceView
 from .runtime_ports import (
     CompactCheckpointResultPort,
-    CompactCheckpointStorePort,
     ContextAssemblerPort,
     ContextManagerPort,
     PromptAssemblerPort,

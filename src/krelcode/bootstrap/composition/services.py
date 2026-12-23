@@ -32,7 +32,6 @@ from krelcode.contracts.service_ports import PrincipalPort, ShellJobManagerPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.policy import EnterprisePolicy
 from krelcode.safety.policy import ApprovalPolicy
-from krelcode.session.compact_checkpoint import CompactCheckpointStore
 from krelcode.session.memory import MemoryStore, sync_memory_fragment
 from krelcode.session.memory_candidate_coordinator import AutoMemoryCoordinator
 
@@ -45,7 +44,6 @@ class PersistenceServices:
 
     memory_store: MemoryStore
     working_context_store: WorkingContextStore
-    compact_checkpoint_store: Optional[CompactCheckpointStore]
     context_checkpoint_store: Optional[ContextCheckpointStore]
     context_checkpoint_coordinator: Optional[ContextCheckpointCoordinator]
     sidechains: Optional[SidechainStore]
@@ -109,7 +107,6 @@ class RuntimeServiceBinder:
         loop.context_checkpoint_store = persistence.context_checkpoint_store
         loop.context_checkpoint_coordinator = persistence.context_checkpoint_coordinator
         loop.working_context_store = persistence.working_context_store
-        loop.compact_checkpoint_store = persistence.compact_checkpoint_store
         loop.tool_context.shell_jobs = cast(
             Optional[ShellJobManagerPort], persistence.shell_jobs
         )
@@ -129,8 +126,6 @@ class RuntimeServiceBinder:
 
         persistence = self.services.persistence
         persistence.memory_store.redactor = redactor
-        if persistence.compact_checkpoint_store is not None:
-            persistence.compact_checkpoint_store.redactor = redactor
         if persistence.context_checkpoint_store is not None:
             persistence.context_checkpoint_store.redactor = redactor
         if persistence.context_checkpoint_coordinator is not None:

@@ -46,7 +46,7 @@ from ..llm.base import (
 )
 from ..safety.policy import AllowAllPolicy
 from ..sdk import KrelcodeClient, KrelcodeOptions
-from ..session.compact_checkpoint import CompactCheckpointStore
+from ..agent.context.context_checkpoint_store import ContextCheckpointStore
 from ..agent.context.context_checkpoint import ContextCheckpointCoordinator, ContextCheckpointStore, WorkspaceFingerprint, hash_tracked_files, restore_context_checkpoint
 from ..session.controller import SessionController
 from ..session.lifecycle import SessionLifecycle
@@ -691,7 +691,7 @@ def _compact_summary_json() -> str:
 
 async def _run_compact(root: Path) -> _ScenarioOutcome:
     provider = _BenchmarkProvider(responses=[_compact_summary_json()])
-    compact_store = CompactCheckpointStore(root)
+    compact_store = ContextCheckpointStore(root)
     manager = ContextManager(
         provider,
         max_tokens=600,
@@ -700,7 +700,7 @@ async def _run_compact(root: Path) -> _ScenarioOutcome:
     )
     fixture = _BenchmarkFixture(
         root, provider=provider, context_manager=manager,
-        compact_store=compact_store,
+        context_store=compact_store,
     )
     loop = fixture.loop
     for index in range(8):
@@ -732,11 +732,12 @@ async def _run_compact(root: Path) -> _ScenarioOutcome:
     assert restore_point is not None
     restored_manager = ContextManager(
         provider, max_tokens=600, keep_recent=2, low_watermark_ratio=0.45)
-    restored_loop = fixture.make_loop(context_manager=restored_manager)
+    restored_loop = fixture.make_loop(
+        context_manager=restored_manager, context_store=compact_store)
     restored = restore_context_checkpoint(
         restored_loop,
         restore_point,
-        compact_store=compact_store,
+        context_store=compact_store,
         memory_store=fixture.memory,
     )
     summary = checkpoint.summary

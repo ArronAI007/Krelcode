@@ -57,7 +57,6 @@ from krelcode.knowledge import (
 from krelcode.llm.base import LLMProvider
 from krelcode.output_styles import OutputStyleConfig, OutputStyleManager
 from krelcode.safety.approval_execution import Approver
-from krelcode.session.compact_checkpoint import CompactCheckpointStore
 from krelcode.session.media_memory import MediaMemoryService
 from krelcode.session.memory import sync_memory_fragment
 from krelcode.session.memory_candidate_coordinator import AutoMemoryCoordinator
@@ -438,11 +437,6 @@ async def build_loop(
     working_context_store = WorkingContextStore(
         workspace_root, redactor=redactor.redact
     )
-    compact_checkpoint_store = (
-        None
-        if args.no_checkpoint
-        else CompactCheckpointStore(workspace_root, redactor=redactor)
-    )
     context_checkpoint_store = (
         None
         if args.no_checkpoint
@@ -478,7 +472,7 @@ async def build_loop(
         context_assembler=context_assembler,
         user_input_port=user_input_port,
         working_context_store=working_context_store,
-        compact_checkpoint_store=compact_checkpoint_store,
+        context_checkpoint_store=context_checkpoint_store,
         knowledge=knowledge_base,
         artifact_store=artifact_store,
         media_memory=media_memory,
@@ -532,7 +526,6 @@ async def build_loop(
         context_coordinator = ContextCheckpointCoordinator(
             loop=loop,
             store=context_checkpoint_store,
-            compact_store=compact_checkpoint_store,
             memory_store=memory_store,
             redactor=redactor,
             log=log,
@@ -654,7 +647,6 @@ async def build_loop(
         persistence=PersistenceServices(
             memory_store=memory_store,
             working_context_store=working_context_store,
-            compact_checkpoint_store=compact_checkpoint_store,
             context_checkpoint_store=context_checkpoint_store,
             context_checkpoint_coordinator=context_coordinator,
             sidechains=cast(

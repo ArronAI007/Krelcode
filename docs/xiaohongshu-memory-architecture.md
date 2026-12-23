@@ -681,7 +681,7 @@ goal / completed / decisions / files / tests / open_issues / next_steps / critic
 - 分块摘要不丢消息，失败块降级为原文并标记
 - 后台压缩提交前比对 history digest，历史变了直接丢弃
 
-压缩前现场存到 `.krelcode/compact-checkpoints/`，包含压缩前历史、摘要、Working Context 和文件 SHA-256，供 `/rewind` 恢复。
+压缩前现场以 `kind="compact"` 的 ContextCheckpoint 存到 `.krelcode/context-checkpoints/`，包含压缩前历史、摘要、Working Context 和文件 SHA-256，供 `/rewind` 恢复。
 
 ⚠️ Compact 只是会话交接，不会自动变成长期 Memory。
 
@@ -742,7 +742,7 @@ resume 时会校验文件 hash、刷新 Git/目录/规则、重建 Working Conte
 
 ### ② CompactCheckpoint
 
-在 `.krelcode/compact-checkpoints/`，保存压缩前现场，供 rewind 恢复；如果文件变化会失效陈旧文件事实。
+与 ContextCheckpoint 同一 store（`.krelcode/context-checkpoints/`，kind="compact"），保存压缩前现场，供 rewind 恢复；如果文件变化会失效陈旧文件事实。
 
 ### ③ StateCheckpointBundle
 

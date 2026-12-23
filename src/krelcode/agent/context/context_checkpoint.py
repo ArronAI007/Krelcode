@@ -22,7 +22,10 @@ from krelcode.agent.context.context_checkpoint_models import (
     hash_tracked_files,
     verify_file_hashes,
 )
-from krelcode.agent.context.context_checkpoint_restore import restore_context_checkpoint
+from krelcode.agent.context.context_checkpoint_restore import (
+    restore_compact_checkpoint,
+    restore_context_checkpoint,
+)
 from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
 from krelcode.agent.context.context_checkpoint_workspace import workspace_fingerprint
 from krelcode.agent.context.memory_context_render import render_memory_context
@@ -42,6 +45,7 @@ __all__ = [
     "collect_tracked_files",
     "hash_tracked_files",
     "render_memory_context",
+    "restore_compact_checkpoint",
     "restore_context_checkpoint",
     "verify_file_hashes",
     "workspace_fingerprint",

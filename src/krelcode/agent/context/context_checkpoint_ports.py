@@ -89,10 +89,6 @@ class CompactCheckpointPort(Protocol):
     def summary(self) -> CompactSummaryPort: ...
 
 
-class CompactStorePort(Protocol):
-    def load(self, checkpoint_id: str) -> Any: ...
-
-
 class MemoryStorePort(Protocol):
     def bind_session(self, session_id: str) -> None: ...
 
@@ -144,9 +140,6 @@ class CheckpointContextServicesPort(Protocol):
 
     @property
     def checkpoint(self) -> Optional[ContextCheckpointStorePort]: ...
-
-    @property
-    def compact_checkpoint(self) -> Optional[CompactStorePort]: ...
 
     @property
     def rule_loader(self) -> Optional[RuleLoaderPort]: ...
@@ -303,7 +296,6 @@ __all__ = [
     "CheckpointRuntimeServicesPort",
     "CheckpointSessionServicesPort",
     "CompactCheckpointPort",
-    "CompactStorePort",
     "CompactSummaryPort",
     "ContextCheckpointStorePort",
     "ContextManagerRestorePort",

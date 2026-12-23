@@ -38,8 +38,7 @@ from .checkpoint import (
     CheckpointRestoreError,
     RestoreTurnsResult,
 )
-from .compact_checkpoint import restore_compact_checkpoint
-from .compact_checkpoint import CompactCheckpointStore
+from ..agent.context.context_checkpoint_restore import restore_compact_checkpoint
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef
 from .continuation import SessionContinuationAdapter
 from .lifecycle import SessionLifecycle
@@ -299,7 +298,6 @@ class RewindCoordinator:
         session_lifecycle: SessionLifecycle,
         plan_manager: PlanApprovalCoordinator,
         checkpoints: Optional[CheckpointPort] = None,
-        compact_checkpoints: Optional[CompactCheckpointStore] = None,
         context_checkpoints: Optional[ContextCheckpointStore] = None,
         context_coordinator: Optional[object] = None,
         timeline: Optional[TurnTimeline] = None,
@@ -310,13 +308,11 @@ class RewindCoordinator:
         self.session_lifecycle = session_lifecycle
         self.plan_manager = plan_manager
         self.checkpoints = checkpoints
-        self.compact_checkpoints = compact_checkpoints
         self.context_checkpoints = context_checkpoints
         self.context_coordinator = context_coordinator
         self.continuation = continuation or SessionContinuationAdapter(
             loop,
             context_checkpoints=context_checkpoints,
-            compact_checkpoints=compact_checkpoints,
             memory_store=loop.services.session.memory,
             task_runtime=runtime.task_runtime,
         )
@@ -360,11 +356,13 @@ class RewindCoordinator:
             if context_before is not None and context_before.history:
                 history_before = context_before.history
         restored_compact = None
-        if self.compact_checkpoints is not None:
-            restored_compact = self.compact_checkpoints.find_matching_before(
-                history_before,
-                session_id=entry.session_id,
-                created_at=entry.started_at,
+        if self.context_checkpoints is not None:
+            restored_compact = (
+                self.context_checkpoints.find_matching_compact_before(
+                    history_before,
+                    session_id=entry.session_id,
+                    created_at=entry.started_at,
+                )
             )
             if context_before is not None:
                 history_before = context_before.history or history_before

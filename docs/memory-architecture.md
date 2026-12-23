@@ -242,8 +242,7 @@ INJECT_CHARS = 4_000           # 旧版整体注入字符上限
 │   ├── MEMORY.md                # 派生有界索引
 │   ├── topics/<scope>-<type>-<slug>.md   # 派生主题正文
 │   └── sessions/<session-id>.jsonl       # session 权威数据
-├── context-checkpoints/
-└── compact-checkpoints/
+└── context-checkpoints/   kind=context|compact 统一存储（旧 compact-checkpoints/ 只读兼容）
 ```
 
 用户作用域目录：
@@ -913,7 +912,7 @@ revalidate_on_search = true
 | `src/krelcode/bootstrap/composition/foundation.py` / `runtime.py` / `tools.py` | 生产装配（store/适配器/lineage/AutoMemory/Dream/工具注册） |
 | `src/krelcode/agent/context/working_context.py` / `working_context_source.py` | Working Context 存储与动态 runtime ContextLayer |
 | `src/krelcode/agent/context/compression.py` / `compact_summary.py` / `summary_chunking.py` | Tool Microcompact、Structured Compact v2 与分块摘要 |
-| `src/krelcode/agent/context/compact_scheduler.py` / `session/compact_checkpoint.py` | 后台压缩与压缩前现场 checkpoint |
+| `src/krelcode/agent/context/compact_scheduler.py` / `context_checkpoint_store.py` | 后台压缩与压缩前现场 checkpoint（kind=compact） |
 | `src/krelcode/knowledge/*.py` / `agent/context/knowledge_context_source.py` | 版本化 Knowledge 索引、混合检索与 L7 Evidence 注入 |
 | `src/krelcode/session/media_memory.py` / `media_memory_tool.py` / `contracts/media_memory.py` | 多模态 Artifact + 文本投影记忆与 `media_memory_ingest` 工具 |
 | `src/krelcode/agent/context/context_checkpoint*.py` / `contracts/state.py` / `storage/state_store.py` | Context/Compact/State checkpoint 与恢复事务边界 |
@@ -930,10 +929,10 @@ Krelcode 没有把所有“记住的东西”都塞进长期 Memory Store，而�
 | **Working Context** | `agent/context/working_context*.py` | 会话内内存快照 + checkpoint 记录；有界、脱敏、可重建 | 动态 runtime 层 `runtime:working-context`，untrusted data，不进长期 Memory |
 | **长期 Memory** | `session/memory*.py` | JSONL 权威 + revision/lock + 视图；跨会话持久 | L7 Evidence（`memory:scoped` / `memory:retrieval`），untrusted |
 | **对话 History / Tool Results** | `core/messages.py`、`session/recorder.py`、`session/session_files.py` | 会话 JSONL；超预算时先微压缩再结构化压缩 | provider messages 历史，非指令/非证据结构 |
-| **Structured Compact** | `agent/context/compact_summary.py`、`compression.py`、`session/compact_checkpoint.py` | 会话交接摘要；checkpoint 可恢复压缩前现场 | 作为 compact summary message 进入 history |
+| **Structured Compact** | `agent/context/compact_summary.py`、`compression.py`、`context_checkpoint_store.py` | 会话交接摘要；`kind=compact` checkpoint 可恢复压缩前现场 | 作为 compact summary message 进入 history |
 | **Knowledge** | `knowledge/*.py`、`agent/context/knowledge_context_source.py` | 文档源 + 派生索引（chunk/embedding/watermark） | L7 Evidence（`EvidenceSource.KNOWLEDGE`）+ `knowledge_search` 工具 |
 | **Media Memory** | `session/media_memory.py`、`media_memory_tool.py`、`contracts/media_memory.py` | 不可变 Artifact + 投影为长期 Memory 文本（默认 session scope） | 与 Memory 共享 Evidence 通道，原件可回查 |
-| **Checkpoint / State** | `context_checkpoint*`、`compact_checkpoint.py`、`contracts/state.py`、`storage/state_store.py` | `context-checkpoints/`、`compact-checkpoints/`、`state/checkpoints/` | 不直接进入请求，仅供 resume/fork/rewind 恢复现场 |
+| **Checkpoint / State** | `context_checkpoint*`、`contracts/state.py`、`storage/state_store.py` | `context-checkpoints/`（context+compact）、`state/checkpoints/` | 不直接进入请求，仅供 resume/fork/rewind 恢复现场 |
 
 ```mermaid
 flowchart LR
@@ -948,8 +947,8 @@ flowchart LR
     SUM["Structured Compact<br/>8 字段交接摘要"]
   end
   subgraph CKPT["连续性基础设施"]
-    CC["ContextCheckpoint<br/>context-checkpoints/"]
-    CP["CompactCheckpoint<br/>compact-checkpoints/"]
+    CC["ContextCheckpoint<br/>kind=context|compact<br/>context-checkpoints/"]
+    CP["CompactCheckpoint<br/>kind=compact"]
     SC["StateCheckpointBundle<br/>state/checkpoints/"]
   end
   WC --> CC
@@ -1041,7 +1040,7 @@ Working Context 与长期 Memory 的边界由存储层硬性约束：`MemoryStor
 
 ### 18.3 Compact Checkpoint 与恢复
 
-`session/compact_checkpoint.py` 把压缩前现场持久化到 `.krelcode/compact-checkpoints/<checkpoint_id>.json`：包含完整脱敏 history、结构化摘要、精确 Working Context 与任务文件 SHA-256。`restore_compact_checkpoint()` 供 `/rewind` 恢复；若工作区文件已变化，会移除陈旧文件事实并记录 open issue。
+压缩前现场以 `kind="compact"` 的 `ContextCheckpoint` 持久化到 `.krelcode/context-checkpoints/<checkpoint_id>.json`（`ContextCheckpointStore.record_compact()`）：包含完整脱敏 history、结构化摘要、压缩元数据（trigger/before/after/boundary/source_savings/rehydration/quality）、精确 Working Context 与任务文件 SHA-256。`restore_compact_checkpoint()` 供 `/rewind` 恢复；若工作区文件已变化，会移除陈旧文件事实并记录 open issue。旧 `.krelcode/compact-checkpoints/` 仅只读兼容。
 
 重要边界：Compact 摘要只属于当前会话交接，**不是长期记忆**，不应自动晋升为 `MemoryEntry`；它通过 history message 参与下一轮请求，而长期 Memory 通过 L7 Evidence 参与，两者不会互相替代。
 
@@ -1104,9 +1103,9 @@ Krelcode 用三类 checkpoint 把不同记忆家族绑定到可恢复的语义�
 
 `/resume` 恢复 history 与最近 checkpoint，校验文件 hash、刷新 Git/目录/rules，重建 Working Context 并重新检索相关 Memory（`resume_invalidations` 明确记录哪些现场需要刷新），不沿用旧 Git 状态。
 
-### 21.2 CompactCheckpoint（`compact-checkpoints/`）
+### 21.2 CompactCheckpoint（`context-checkpoints/`，`kind="compact"`）
 
-保存压缩前完整脱敏 history、Structured Compact 摘要、精确 Working Context 与任务文件 SHA-256，供 `/rewind` 恢复；恢复后若文件变化会失效陈旧文件事实。
+与 `ContextCheckpoint` 同一类对象与同一 store：保存压缩前完整脱敏 history、Structured Compact 摘要、压缩元数据、精确 Working Context 与任务文件 SHA-256，供 `/rewind` 恢复；恢复后若文件变化会失效陈旧文件事实。旧 `compact-checkpoints/` 目录只读兼容。
 
 ### 21.3 StateCheckpointBundle（`contracts/state.py`）
 

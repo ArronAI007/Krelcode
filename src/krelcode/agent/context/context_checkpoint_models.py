@@ -8,15 +8,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Mapping, Optional, Sequence, cast
 
+from typing import TYPE_CHECKING
+
 from krelcode.agent.context.context_ports import WorkingContextPort
 from krelcode.agent.context.context_plan import ContextPlanSnapshot, history_digest
 from krelcode.agent.value_utils import nonnegative_float, nonnegative_int
 from krelcode.core.codec import history_from_dicts, history_to_dicts
 from krelcode.core.messages import Message
 
+if TYPE_CHECKING:
+    from .compact_summary import CompactSummary
+
 
 CONTEXT_CHECKPOINT_DIRNAME = Path(WORKSPACE_DIRNAME) / CONTEXT_CHECKPOINTS_SUBDIR
-CONTEXT_CHECKPOINT_VERSION = 1
+CONTEXT_CHECKPOINT_VERSION = 2
+# v1（只有 context 种类）仍可读；v2 起 compact checkpoint 作为 kind="compact" 存在同一 store。
+SUPPORTED_CONTEXT_CHECKPOINT_VERSIONS = frozenset({1, CONTEXT_CHECKPOINT_VERSION})
 MAX_TRACKED_FILES = 256
 MAX_TREE_ENTRIES = 5_000
 
@@ -167,10 +174,69 @@ class ContextCheckpoint:
     plan: dict[str, object] = field(default_factory=dict)
     copied_from: str = ""
     parent_checkpoint_id: str = ""
+    kind: str = "context"
+    compact_meta: dict[str, object] = field(default_factory=dict)
 
     @property
     def history_hash(self) -> str:
         return history_digest(self.history)
+
+    @property
+    def pre_compact_history(self) -> tuple[Message, ...]:
+        """兼容旧 CompactCheckpoint 读取方：压缩前 history 就是 history。"""
+        return self.history
+
+    @property
+    def summary(self) -> "CompactSummary":
+        from .compact_summary import CompactSummary
+
+        return CompactSummary.from_dict(self.compact_summary)
+
+    @property
+    def trigger(self) -> str:
+        return str(self.compact_meta.get("trigger") or "manual")
+
+    @property
+    def before_tokens(self) -> int:
+        return nonnegative_int(self.compact_meta.get("before_tokens", 0))
+
+    @property
+    def after_tokens(self) -> int:
+        return nonnegative_int(self.compact_meta.get("after_tokens", 0))
+
+    @property
+    def boundary(self) -> dict[str, object]:
+        raw = self.compact_meta.get("boundary")
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
+    @property
+    def source_savings(self) -> dict[str, int]:
+        raw = self.compact_meta.get("source_savings")
+        if not isinstance(raw, Mapping):
+            return {}
+        return {
+            str(key): nonnegative_int(value)
+            for key, value in raw.items()
+        }
+
+    @property
+    def rehydration(self) -> dict[str, object]:
+        raw = self.compact_meta.get("rehydration")
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
+    @property
+    def quality(self) -> dict[str, object]:
+        raw = self.compact_meta.get("quality")
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
+    def matches_compact_history(self, history: Sequence[Message]) -> bool:
+        """压缩前 history 的摘要 digest 是否与给定 history 的摘要一致。"""
+        from .compact_summary import summary_from_history
+
+        if self.kind != "compact":
+            return False
+        current = summary_from_history(history)
+        return current is not None and current.digest == self.summary.digest
 
     def metadata_record(self) -> dict[str, object]:
         """Content-free record suitable for the session JSONL audit stream."""
@@ -211,6 +277,8 @@ class ContextCheckpoint:
             "plan": dict(self.plan),
             "copied_from": self.copied_from,
             "parent_checkpoint_id": self.parent_checkpoint_id,
+            "kind": self.kind,
+            "compact_meta": dict(self.compact_meta),
         }
 
     def as_payload(self) -> dict[str, object]:
@@ -222,6 +290,7 @@ class ContextCheckpoint:
             "history": history_to_dicts(self.history),
             "file_hashes": [item.as_dict() for item in self.file_hashes],
             "compact_summary": dict(self.compact_summary),
+            "compact_meta": dict(self.compact_meta),
             "memory_refs": [item.as_dict() for item in self.memory_refs],
         }
 
@@ -251,6 +320,7 @@ class ContextCheckpoint:
         plan_raw = raw.get("plan")
         workspace_raw = raw.get("workspace")
         context_plan_raw = raw.get("context_plan")
+        compact_meta_raw = raw.get("compact_meta")
         if isinstance(raw_refs, list):
             for item in raw_refs:
                 if not isinstance(item, Mapping):
@@ -289,6 +359,10 @@ class ContextCheckpoint:
                 if isinstance(plan_raw, Mapping) else {}),
             copied_from=str(raw.get("copied_from", "") or ""),
             parent_checkpoint_id=str(raw.get("parent_checkpoint_id", "") or ""),
+            kind=str(raw.get("kind", "context") or "context"),
+            compact_meta=(
+                dict(cast(Mapping[str, object], compact_meta_raw))
+                if isinstance(compact_meta_raw, Mapping) else {}),
         )
 
 
@@ -409,6 +483,7 @@ def _resolve_workspace_path(root: Path, raw: str) -> Optional[Path]:
 __all__ = [
     "CONTEXT_CHECKPOINT_DIRNAME",
     "CONTEXT_CHECKPOINT_VERSION",
+    "SUPPORTED_CONTEXT_CHECKPOINT_VERSIONS",
     "MAX_TRACKED_FILES",
     "MAX_TREE_ENTRIES",
     "ContextCheckpoint",

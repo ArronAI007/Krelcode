@@ -687,8 +687,8 @@ Hook 可通过 `compact_proposal` 提供合法的 JSON 摘要，未通过 schema
 │   ├── MEMORY.md
 │   ├── topics/<scope>-<type>-<topic>.md
 │   └── sessions/<session-id>.jsonl
-├── context-checkpoints/
-└── compact-checkpoints/
+└── context-checkpoints/   context 与 compact（kind=context|compact）统一存储
+    （旧 compact-checkpoints/ 只读兼容）
 ```
 
 Memory 使用逐行 JSON，采用临时文件加原子替换；读取时以文件路径决定作用域。Markdown

@@ -551,6 +551,7 @@ JOBS_SUBDIR = "jobs"
 DAEMON_SUBDIR = "daemon"
 SIDECHAINS_SUBDIR = "sidechains"
 CHECKPOINTS_SUBDIR = "checkpoints"
+# 旧 compact checkpoint 目录：只读兼容（新写入进 context-checkpoints/）
 COMPACT_CHECKPOINTS_SUBDIR = "compact-checkpoints"
 CONTEXT_CHECKPOINTS_SUBDIR = "context-checkpoints"
 MANAGED_SUBDIR = "managed"

@@ -20,7 +20,7 @@ from krelcode.core.events import EventBus, RunFinished, RunStarted
 from krelcode.core.messages import Message
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.compact_checkpoint import CompactCheckpointStore
+from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
 from krelcode.agent.context.context_checkpoint import ContextCheckpointCoordinator, ContextCheckpointStore, hash_tracked_files, restore_context_checkpoint, workspace_fingerprint
 from krelcode.session.controller import SessionController
 from krelcode.session.lifecycle import SessionLifecycle
@@ -198,8 +198,8 @@ def test_restore_loads_compact_summary_and_plan(tmp_path):
         Message.assistant("old result"),
     ]
     summary = CompactSummary.from_model_json_text(summary_json())
-    compact_store = CompactCheckpointStore(tmp_path)
-    compact = compact_store.record(
+    compact_store = ContextCheckpointStore(tmp_path)
+    compact = compact_store.record_compact(
         pre_compact_history=pre_compact,
         summary=summary,
         trigger="manual",
@@ -227,7 +227,7 @@ def test_restore_loads_compact_summary_and_plan(tmp_path):
     loop = make_loop(tmp_path)
     loop.context_checkpoint_store = store
     result = restore_context_checkpoint(
-        loop, checkpoint, compact_store=compact_store)
+        loop, checkpoint, context_store=compact_store)
 
     assert result.compact_checkpoint_id == compact.id
     assert loop.last_compact_checkpoint is not None

@@ -20,7 +20,7 @@ from krelcode.core.redact import SecretRedactor
 from krelcode.core.tokens import estimate_history_tokens
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.compact_checkpoint import CompactCheckpointStore
+from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
 from krelcode.session.controller import SessionController
 from krelcode.session.recorder import SessionRecorder
 from krelcode.session.state import SessionEventReducer, SessionViewState
@@ -396,7 +396,7 @@ def test_recent_window_protects_message_and_token_budget():
 
 def test_compact_checkpoint_round_trip_is_redacted_and_matchable(tmp_path):
     redactor = SecretRedactor(["sk-step90-checkpoint-secret"])
-    store = CompactCheckpointStore(tmp_path, redactor=redactor)
+    store = ContextCheckpointStore(tmp_path, redactor=redactor)
     summary = CompactSummary.from_model_json_text(model_json())
     pre_compact = [
         Message.system("SYS"),
@@ -404,7 +404,7 @@ def test_compact_checkpoint_round_trip_is_redacted_and_matchable(tmp_path):
         Message.assistant("ok"),
     ]
 
-    checkpoint = store.record(
+    checkpoint = store.record_compact(
         pre_compact_history=pre_compact,
         summary=summary,
         trigger="auto",
@@ -417,7 +417,7 @@ def test_compact_checkpoint_round_trip_is_redacted_and_matchable(tmp_path):
     )
 
     assert checkpoint is not None
-    raw = (tmp_path / ".krelcode" / "compact-checkpoints" /
+    raw = (tmp_path / ".krelcode" / "context-checkpoints" /
            f"{checkpoint.id}.json").read_text(encoding="utf-8")
     assert "sk-step90-checkpoint-secret" not in raw
     assert "***" in raw
@@ -426,9 +426,9 @@ def test_compact_checkpoint_round_trip_is_redacted_and_matchable(tmp_path):
     assert loaded.summary.digest == summary.digest
     assert loaded.pre_compact_history[1].content.endswith("***")
     assert loaded.source_savings["total"] == 80
-    assert store.find_before(
+    assert store.latest_compact_before(
         session_id="session-90", created_at=101.0).id == checkpoint.id
-    assert store.find_matching_before(
+    assert store.find_matching_compact_before(
         [Message.user(summary.render())],
         session_id="session-90",
         created_at=101.0,
@@ -438,7 +438,7 @@ def test_compact_checkpoint_round_trip_is_redacted_and_matchable(tmp_path):
 def test_agent_loop_persists_checkpoint_and_emits_auditable_metadata(tmp_path):
     provider = MockProvider(scripted=[model_json()])
     bus = EventBus()
-    store = CompactCheckpointStore(tmp_path)
+    store = ContextCheckpointStore(tmp_path)
     loop = AgentLoop(
         llm=provider,
         registry=ToolRegistry(),
@@ -448,7 +448,7 @@ def test_agent_loop_persists_checkpoint_and_emits_auditable_metadata(tmp_path):
         system_prompt="SYS",
         context_manager=ContextManager(
             provider, max_tokens=10**9, keep_recent=2),
-        compact_checkpoint_store=store,
+        context_checkpoint_store=store,
     )
     loop.history.extend(turn_history(count=5, size=300)[1:])
     events = []
@@ -479,7 +479,7 @@ def test_rewind_restores_pre_compact_history_from_checkpoint(tmp_path):
         system_prompt="SYS",
         context_manager=ContextManager(provider, max_tokens=10_000),
     )
-    loop.compact_checkpoint_store = CompactCheckpointStore(tmp_path)
+    loop.context_checkpoint_store = ContextCheckpointStore(tmp_path)
     controller = SessionController(
         AgentRuntime(loop), loop=loop, checkpoints=None)
 
@@ -498,7 +498,7 @@ def test_rewind_restores_pre_compact_history_from_checkpoint(tmp_path):
 
     asyncio.run(first_turn())
     summary = CompactSummary.from_model_json_text(model_json())
-    loop.compact_checkpoint_store.record(
+    loop.context_checkpoint_store.record_compact(
         pre_compact_history=loop.history,
         summary=summary,
         trigger="auto",
@@ -548,8 +548,8 @@ def test_rewind_restores_working_context_and_invalidates_changed_compact_file(
         context_manager=ContextManager(provider, max_tokens=10_000),
         working_context_store=working,
     )
-    store = CompactCheckpointStore(tmp_path)
-    loop.compact_checkpoint_store = store
+    store = ContextCheckpointStore(tmp_path)
+    loop.context_checkpoint_store = store
     controller = SessionController(
         AgentRuntime(loop), loop=loop, checkpoints=None)
     loop.history = [
@@ -566,7 +566,7 @@ def test_rewind_restores_working_context_and_invalidates_changed_compact_file(
 
     asyncio.run(first_turn())
     summary = CompactSummary.from_model_json_text(model_json())
-    checkpoint = store.record(
+    checkpoint = store.record_compact(
         pre_compact_history=loop.history,
         summary=summary,
         trigger="auto",

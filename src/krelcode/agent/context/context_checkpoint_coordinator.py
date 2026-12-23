@@ -18,7 +18,6 @@ from krelcode.agent.context.context_checkpoint_models import (
 )
 from krelcode.agent.context.context_checkpoint_ports import (
     CheckpointLoopPort,
-    CompactStorePort,
     MemoryStorePort,
     WorkingContextPort,
 )
@@ -41,7 +40,6 @@ class ContextCheckpointCoordinator:
         *,
         loop: CheckpointLoopPort,
         store: ContextCheckpointStore,
-        compact_store: Optional[CompactStorePort] = None,
         memory_store: Optional[MemoryStorePort] = None,
         redactor: Optional[SecretRedactor] = None,
         log: Optional[Callable[[str], None]] = None,
@@ -50,7 +48,6 @@ class ContextCheckpointCoordinator:
     ) -> None:
         self.loop = loop
         self.store = store
-        self.compact_store = compact_store
         self.memory_store = memory_store
         self.redactor = redactor
         self.log = log

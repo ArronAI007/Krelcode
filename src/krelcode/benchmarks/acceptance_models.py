@@ -206,7 +206,7 @@ _FINAL_ACCEPTANCE_REQUIREMENTS: tuple[AcceptanceRequirement, ...] = (
         evidence_kind=AcceptanceEvidenceKind.OFFLINE,
         artifacts=(
             "src/krelcode/agent/compression.py",
-            "src/krelcode/session/compact_checkpoint.py",
+            "src/krelcode/agent/context/context_checkpoint_store.py",
         ),
         test_refs=(
             "tests/test_step90_structured_compact.py",
@@ -451,7 +451,7 @@ FINAL_ACCEPTANCE_CONTRACT = FinalAcceptanceContract(
 
 
 FROZEN_FINAL_ACCEPTANCE_CONTRACT_HASH = (
-    "0a9f92394b6159cdc61f30d6268c384da30dbf84fd9f699dc046b52be4c3443f"
+    "f822cac6ed2fc4c050079400c2277e08699512719896f18ce090648e874dbc67"
 )
 
 

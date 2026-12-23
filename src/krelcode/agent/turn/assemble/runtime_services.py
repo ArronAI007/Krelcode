@@ -31,7 +31,6 @@ from typing import (
 )
 
 from .runtime_ports import (
-    CompactCheckpointStorePort,
     ContextAssemblerPort,
     PromptAssemblerPort,
     ReminderCatalogPort,
@@ -396,7 +395,6 @@ class ContextRuntimeServices:
     working_context: WorkingContextPort
     tool_microcompactor: ToolMicrocompactorPort
     reminder_catalog: ReminderCatalogPort
-    compact_checkpoint: Optional[CompactCheckpointStorePort] = None
     checkpoint: Optional["ContextCheckpointStore"] = None
     checkpoint_coordinator: Optional["ContextCheckpointCoordinator"] = None
     rule_loader: Optional["RuleLoader"] = None
@@ -521,7 +519,7 @@ def build_agent_services(
     prompt_assembler: Optional["PromptAssembler"],
     working_context_store: Optional["WorkingContextStore"],
     tool_microcompactor: Optional["ToolMicrocompactor"],
-    compact_checkpoint_store: Optional[CompactCheckpointStorePort],
+    context_checkpoint_store: Optional["ContextCheckpointStore"],
     reminder_catalog: Optional["ReminderCatalog"],
     registry_provider: Callable[[], Optional["PromptFragmentRegistry"]],
     execution_runtime: Optional["ExecutionRuntimePort"] = None,
@@ -634,7 +632,7 @@ def build_agent_services(
             working_context=working_context,
             tool_microcompactor=microcompactor,
             reminder_catalog=reminder_catalog or default_reminder_catalog(),
-            compact_checkpoint=compact_checkpoint_store,
+            checkpoint=context_checkpoint_store,
             knowledge=knowledge,
         ),
         prompt=PromptRuntimeServices(

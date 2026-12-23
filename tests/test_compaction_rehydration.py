@@ -19,7 +19,7 @@ from krelcode.core.context_events import CompactionRehydrated, CompactionValidat
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.providers.mock import MockProvider
 from krelcode.safety.policy import AllowAllPolicy
-from krelcode.session.compact_checkpoint import CompactCheckpointStore
+from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
 from krelcode.session.stream_json import StreamJsonEncoder, StreamJsonMetadata
 from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.registry import ToolRegistry
@@ -128,7 +128,7 @@ def test_agent_loop_rehydrates_and_persists_report(tmp_path: Path) -> None:
     recent.write_text("AFTER_COMPACT = 1\n", encoding="utf-8")
     provider = MockProvider(scripted=[_summary_json()])
     bus = EventBus()
-    checkpoint_store = CompactCheckpointStore(tmp_path)
+    checkpoint_store = ContextCheckpointStore(tmp_path)
     loop = AgentLoop(
         llm=provider,
         registry=ToolRegistry(),
@@ -139,7 +139,7 @@ def test_agent_loop_rehydrates_and_persists_report(tmp_path: Path) -> None:
         system_prompt="SYS",
         context_manager=ContextManager(
             provider, max_tokens=10**9, keep_recent=2),
-        compact_checkpoint_store=checkpoint_store,
+        context_checkpoint_store=checkpoint_store,
     )
     loop.history = _tool_history(recent, skill_body="REVIEW_SKILL_BODY")
     events = []

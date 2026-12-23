@@ -1211,7 +1211,9 @@ fail-open，不中断主循环。`pre_compact`/`post_compact` 注入的上下文
 ├── audit/             企业合规审计 JSONL（独立于 sessions，hash-chain/HMAC，0600）
 │   └── .archive/      /delete 的可恢复归档
 ├── checkpoints/       文件快照（/undo、/rewind 数据源；meta 带 session/turn 身份）
-├── compact-checkpoints/  compact 前完整脱敏 history + Structured Compact 摘要（/rewind 数据源）
+├── context-checkpoints/  统一 checkpoint 存储：kind=context（resume/rewind）与
+│                       kind=compact（压缩前完整脱敏 history + 摘要）
+├── compact-checkpoints/  旧 compact 目录（只读兼容；新写入进 context-checkpoints/）
 ├── tool_outputs/      超长工具输出全文（历史里留截断+路径引用）
 ├── memory/            # entries.jsonl + candidates.jsonl + MEMORY.md + topics/ + sessions/
 ├── jobs/              后台 Shell 任务脱敏日志（每任务 output.log，默认 10 MiB 上限）

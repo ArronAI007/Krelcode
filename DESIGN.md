@@ -421,7 +421,7 @@ version、commands、errors、handoff notes 或其他扩展字段。缺少字段
 - 高低水位是触发与目标而非两个阈值循环：高水位判断完整请求预算，低水位用于选择
   更激进的合法切点；若无法达到低水位，选择最激进的合法 turn 边界。
 - compact 前完整 history、摘要、边界、水位、来源节省量、精确 Working Context 快照和
-  任务文件 SHA-256 写入 `.krelcode/compact-checkpoints/`，原子替换、fail-open、
+  任务文件 SHA-256 以 kind="compact" 的 ContextCheckpoint 写入 `.krelcode/context-checkpoints/`（旧 compact-checkpoints/ 只读兼容），原子替换、fail-open、
   SecretRedactor 脱敏。
 - `/compact preview` 展示按来源（tool results/conversation/total）的预计节省量与
   low-watermark 是否可达；正式 `/compact` 展示 checkpoint ID。

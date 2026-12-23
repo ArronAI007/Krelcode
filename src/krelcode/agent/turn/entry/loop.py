@@ -52,7 +52,6 @@ from krelcode.agent.context.tool_microcompact import MicrocompactReport, ToolMic
 from krelcode.agent.turn.tool.tool_interactions import request_tool_user_input
 from krelcode.agent.turn.entry.steering_runtime import consume_steering_queue
 from krelcode.agent.turn.assemble.runtime_ports import (
-    CompactCheckpointStorePort,
     ContextManagerPort,
     ContextTurnHostPort,
     LoopRunnerHostPort,
@@ -63,6 +62,7 @@ from krelcode.agent.turn.assemble.runtime_ports import (
 from krelcode.agent.turn.assemble.runtime_state_models import AgentRuntimeState
 from krelcode.agent.turn.assemble.runtime_state_view import RuntimeStateHost
 from krelcode.agent.turn.assemble.runtime_services import build_agent_services
+from krelcode.agent.context.context_checkpoint_store import ContextCheckpointStore
 from krelcode.agent.turn.model.routing import HarnessRoutingTracker, task_family_key
 from krelcode.agent.turn.assemble.runtime_services import MediaMemoryServicePort
 from krelcode.agent.turn.assemble.limits import max_steps_reached_text
@@ -117,7 +117,7 @@ class AgentLoop(
         "llm", "execution_runtime", "tool_context", "policy", "bus", "max_steps",
         "repeat_failure_limit", "context_manager", "tool_output_inline_limit",
         "token_budget", "redactor", "working_context_store", "tool_microcompactor", "context_assembler", "prompt_assembler",
-        "reminder_catalog", "compact_checkpoint_store",
+        "reminder_catalog", "context_checkpoint_store",
         "runtime_snapshot_provider", "hook_port", "user_input_port",
         "step_gate",
     })
@@ -146,7 +146,7 @@ class AgentLoop(
         step_gate: Optional[Callable[[], Awaitable[None]]] = None,
         working_context_store: Optional[WorkingContextStore] = None,
         tool_microcompactor: Optional[ToolMicrocompactor] = None,
-        compact_checkpoint_store: Optional[CompactCheckpointStorePort] = None,
+        context_checkpoint_store: Optional[ContextCheckpointStore] = None,
         knowledge: Optional[KnowledgeServicePort] = None,
         today_provider: Optional[Callable[[], str]] = None,
         reminder_catalog: Optional[ReminderCatalog] = None,
@@ -187,7 +187,7 @@ class AgentLoop(
             prompt_assembler=prompt_assembler,
             working_context_store=working_context_store,
             tool_microcompactor=tool_microcompactor,
-            compact_checkpoint_store=compact_checkpoint_store,
+            context_checkpoint_store=context_checkpoint_store,
             reminder_catalog=reminder_catalog,
             knowledge=knowledge,
             registry_provider=lambda: self.services.prompt.registry,
@@ -264,7 +264,7 @@ class AgentLoop(
             prompt_assembler=self.services.prompt.assembler,
             working_context_store=self.services.context.working_context,
             tool_microcompactor=self.services.context.tool_microcompactor,
-            compact_checkpoint_store=self.services.context.compact_checkpoint,
+            context_checkpoint_store=self.services.context.checkpoint,
             reminder_catalog=self.services.context.reminder_catalog,
             policy=self.services.core.policy,
             redactor=self.services.core.redactor,

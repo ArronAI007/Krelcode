@@ -67,7 +67,6 @@ class SessionLifecycle:
         self.continuation = continuation or SessionContinuationAdapter(
             loop,
             context_checkpoints=self.context_checkpoints,
-            compact_checkpoints=loop.services.context.compact_checkpoint,
             memory_store=loop.services.session.memory,
             task_runtime=(
                 runtime.task_runtime if runtime is not None else None),

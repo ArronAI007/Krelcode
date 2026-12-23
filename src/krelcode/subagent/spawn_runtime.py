@@ -210,7 +210,6 @@ class SubagentSpawnRuntimeMixin:
         child_context_coordinator = ContextCheckpointCoordinator(
             loop=loop,
             store=child_context_store,
-            compact_store=None,
             memory_store=self.memory_store,
             capture_start=False,
             capture_workspace=False,

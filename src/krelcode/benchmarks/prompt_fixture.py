@@ -35,7 +35,7 @@ from ..llm.base import (
     resolve_system_prompt_blocks,
 )
 from ..safety.policy import AllowAllPolicy
-from ..session.compact_checkpoint import CompactCheckpointStore
+from ..agent.context.context_checkpoint_store import ContextCheckpointStore
 from ..session.memory import MemoryStore
 from ..session.memory_models import MemoryKind, MemoryScope
 from ..contracts.tool import ToolContext
@@ -146,14 +146,14 @@ class _BenchmarkFixture:
         *,
         provider: _BenchmarkProvider | None = None,
         context_manager: ContextManager | None = None,
-        compact_store: CompactCheckpointStore | None = None,
+        context_store: ContextCheckpointStore | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.home = self.root / "home"
         self.target = self.root / "src" / "a.py"
         self.provider = provider or _BenchmarkProvider()
         self.context_manager = context_manager
-        self.compact_store = compact_store
+        self.context_store = context_store
         self._create_workspace()
         self.memory = MemoryStore(
             self.root,
@@ -185,7 +185,7 @@ class _BenchmarkFixture:
         sync_rule_fragments(self.registry, self.workspace)
         self.loop = self.make_loop(
             context_manager=context_manager,
-            compact_store=compact_store,
+            context_store=context_store,
         )
 
     def _create_workspace(self) -> None:
@@ -242,7 +242,7 @@ class _BenchmarkFixture:
         self,
         *,
         context_manager: ContextManager | None = None,
-        compact_store: CompactCheckpointStore | None = None,
+        context_store: ContextCheckpointStore | None = None,
     ) -> AgentLoop:
         working = WorkingContextStore(self.root)
         sources = default_context_sources(
@@ -265,7 +265,7 @@ class _BenchmarkFixture:
             system_prompt=snapshot.text,
             context_manager=context_manager,
             context_assembler=ContextAssembler(sources, engine="v3"),
-            compact_checkpoint_store=compact_store,
+            context_checkpoint_store=context_store,
             working_context_store=working,
         )
         loop.prompt_registry = registry

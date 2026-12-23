@@ -320,12 +320,12 @@ class CompactCheckpointResultPort(Protocol):
     def after_tokens(self) -> int: ...
 
 
-class CompactCheckpointStorePort(Protocol):
-    """Persistence boundary for pre-compact history checkpoints."""
+class ContextCheckpointStorePort(Protocol):
+    """Persistence boundary for context/compact checkpoints (merged store)."""
 
     def load(self, checkpoint_id: str) -> object: ...
 
-    def record(
+    def record_compact(
         self,
         *,
         pre_compact_history: Sequence["Message"],
@@ -584,7 +584,7 @@ class LLMTurnResultPort(Protocol):
 
 __all__ = [
     "CompactCheckpointResultPort",
-    "CompactCheckpointStorePort",
+    "ContextCheckpointStorePort",
     "CompactSummaryResultPort",
     "ContextAssemblerPort",
     "ContextManagerPort",

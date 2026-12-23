@@ -27,7 +27,6 @@ def test_runtime_service_binder_reaches_all_sensitive_boundaries(tmp_path):
                 loop.context_manager,
                 loop.rule_loader,
                 loop.memory_store,
-                loop.compact_checkpoint_store,
                 loop.context_checkpoint_store,
                 loop.context_checkpoint_coordinator,
                 manager,
@@ -43,8 +42,6 @@ def test_runtime_service_binder_reaches_all_sensitive_boundaries(tmp_path):
             assert loop.memory_store is services.persistence.memory_store
             assert loop.working_context_store is (
                 services.persistence.working_context_store)
-            assert loop.compact_checkpoint_store is (
-                services.persistence.compact_checkpoint_store)
             assert loop.context_checkpoint_store is (
                 services.persistence.context_checkpoint_store)
             assert loop.context_checkpoint_coordinator is (

@@ -28,7 +28,7 @@ from krelcode.llm.base import LLMProvider
 from krelcode.safety.policy import ApprovalPolicy
 from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.assemble.runtime_ports import (
-    CompactCheckpointStorePort,
+    ContextCheckpointStorePort,
     ContextAssemblerPort,
     ContextManagerPort,
     PromptAssemblerPort,
@@ -54,7 +54,7 @@ class AgentDependencies:
     tool_microcompactor: ToolMicrocompactorPort
     reminder_catalog: ReminderCatalogPort
     context_manager: Optional[ContextManagerPort] = None
-    compact_checkpoint_store: Optional[CompactCheckpointStorePort] = None
+    context_checkpoint_store: Optional[ContextCheckpointStorePort] = None
     policy: Optional[ApprovalPolicy] = None
     redactor: Optional[SecretRedactor] = None
     runtime_snapshot_provider: Optional[

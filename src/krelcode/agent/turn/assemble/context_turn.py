@@ -308,10 +308,10 @@ class ContextTurnCoordinator(ContextWorkspaceSyncMixin):
         rehydration = await apply_compaction_rehydration(host, workspace_root=self.dependencies.workspace_root, history=pre_compact_history, working_context=working_snapshot, trigger=result.trigger, generation=result.generation, policy=self.dependencies.compaction_rehydration_policy, redactor=self.dependencies.redactor.redact if self.dependencies.redactor is not None else None) if result is not None else None
         after = self.history_metrics.measure(host.history).tokens + extra_tokens
         quality = await complete_compaction_lifecycle(host, commit=commit, summary=result.summary, pre_compact_history=pre_compact_history, head_end=result.boundary.head_end, middle_end=result.boundary.middle_end, before_tokens=before, after_tokens=after, rehydration_tokens=rehydration.total_tokens if rehydration is not None else 0, workspace_root=self.dependencies.workspace_root) if result is not None else None
-        checkpoint, store = None, self.dependencies.compact_checkpoint_store
+        checkpoint, store = None, self.dependencies.context_checkpoint_store
         if result is not None and store is not None:
             working = working_snapshot.as_checkpoint_record()
-            checkpoint = store.record(
+            checkpoint = store.record_compact(
                 pre_compact_history=pre_compact_history,
                 summary=result.summary,
                 trigger=result.trigger,
