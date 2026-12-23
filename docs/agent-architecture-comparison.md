@@ -131,3 +131,43 @@
 |---|---|---|
 | `AGENTS.md` §0 导览："一次 turn 的四阶段（装配 → 模型 → 工具 → 回填）" | 将 `replay` 简化为"回填" | `replay` 阶段含结果应用、中间件提交、验收、进度与停滞恢复（`architecture/turn_phases.toml`、`docs/request-lifecycle.md` §3） |
 | `ARCHITECTURE.md` §8 表头为"Claude Code REPL 六步对齐" | 为二手对照，非 Claude Code 官方文档引用 | 本报告中相应条目按二手来源降级为置信度 `中` |
+
+## 附录：对照 Claude Code 的优化建议（优先级与取舍）
+
+> 结论：Krelcode 需要优化，但重点不在“补齐 Claude Code 的能力面”，而在“把已有能力
+> 更好地递给用户，并盯住复杂度增长”。以下按“应补 / 不该照搬 / 真正的风险”三类给出。
+
+### A. 应补的（相对 Claude Code 的用户可见短板）
+
+| 优先级 | 优化点 | 证据 | 性质 |
+|---|---|---|---|
+| P0 | 面向用户的公开文档层：5 分钟上手、权限模式一览、hooks 事件表、skills 用法 | `docs/` 已有 20+ 篇，但多为内部机制/契约说明；Claude Code 文档面向用户（`证据：公开资料 \| 置信度：高`）。可对照 `src/krelcode/contracts/security_modes.py`（模式表）、`src/krelcode/hooks.py`（事件表）已有可文档化的定义 | 应补 |
+| P0 | 记忆“文件可读可导出”：把结构化记忆/auto memory 输出为可读 Markdown，支持跨工具共享 | 现有记忆经 `src/krelcode/agent/context/memory_context_render.py` 的 Evidence 通道渲染，缺面向用户的文件化出口；`docs/agent-memory-landscape.md` 指出本地 Markdown 共享是趋势 | 应补 |
+| P1 | 默认体验收敛：默认角色/工具面/提示词保持克制，减轻“框架感” | 内置工具 24 个（`src/krelcode/tools/builtin/`），预加载已收窄到 8 个 `CORE_TOOLS`（`src/krelcode/tools/catalog_profiles.py`）；子代理内置 7 类（`src/krelcode/subagent/builtin_agents.py`），默认路径应保持简单 | 应补 |
+| P1 | 可量化门槛：把用户端到端延迟/开启成本纳入现有 `benchmarks/` | `benchmarks/` 现有 `coding_tasks.toml`、`deepseek-live.toml` 等离线任务 | 应补 |
+| P2 | 扩展分发生态（市场/一键安装） | `src/krelcode/plugins/` 有签名、依赖、完整性与 manifest，但缺 Claude Code marketplace 式分发渠道（`证据：公开资料 \| 置信度：高`） | 看定位，非必须 |
+
+### B. 不该照搬的（Krelcode 的刻意分歧）
+
+| 差异 | 为什么保留 |
+|---|---|
+| 不合并 `agent`（harness）与 `runtime`（执行器） | 宪法原则 I/III；Claude Code 无需承担多前端与持久化恢复 |
+| 不放弃显式四/五阶段 turn 与阶段棘轮 | 换来可审计、可观测、可测试（`architecture/turn_phases.toml`、`docs/request-lifecycle.md` §3） |
+| 不放开子代理嵌套 | `src/krelcode/subagent/limits.py::assert_no_nesting` 是防失控护栏 |
+| 不简化审批链/单次授权消费 | 宪法原则 V“失败可见”，`src/krelcode/safety/approval_consumption.py` 是安全不变量 |
+
+### C. 真正的风险：复杂度本身
+
+- 现状：`src/krelcode` 约 **1179 个 Python 文件、33 万行**，`tests/` 约 **435 个测试文件**；
+  单文件 800 行硬上限已逼出“`manager.py` 到 823 行登记上限，新逻辑必须落新模块”的
+  注释（`src/krelcode/subagent/orchestration.py`）。
+- 对照：Claude Code 走“少量通用原语 + shell/MCP 补能力”的路线（`证据：公开资料 | 置信度：高`），
+  维护面小得多。
+- 建议：把“**模块数/抽象层数的增长率**”当作与文件行数同级的棘轮来盯；
+  新增能力先回答“是否必须新包/新端口层”，而不是继续加模块。
+
+### D. 建议执行顺序
+
+1. **P0**：用户文档层 + 记忆文件化出口（成本低、收益直观、不触碰架构棘轮）。
+2. **P1**：把交互延迟/开启成本纳入 `benchmarks/`，再收敛默认工具面与默认子代理路径。
+3. **P2**：视产品定位再考虑扩展分发生态；复杂度增长率先行治理。
