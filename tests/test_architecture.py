@@ -1090,3 +1090,44 @@ def test_agent_domain_compatibility_facades_reexport_public_classes():
     assert ContextOptions is ContextOptionsImpl
     assert PromptFragmentRegistry is RegistryImpl
     assert AgentLoop is AgentLoopImpl
+
+
+# ---------------------------------------------------------------------------
+# Complexity growth ratchet
+# ---------------------------------------------------------------------------
+
+def _complexity_counts() -> dict[str, int]:
+    root = ROOT / "src" / "krelcode"
+    modules = [
+        path for path in root.rglob("*.py")
+        if "__pycache__" not in path.parts and path.name != "__init__.py"
+    ]
+    packages = [
+        path for path in root.rglob("*")
+        if path.is_dir() and "__pycache__" not in path.parts
+        and (path / "__init__.py").is_file()
+    ]
+    contracts = [
+        path for path in (root / "contracts").rglob("*.py")
+        if "__pycache__" not in path.parts and path.name != "__init__.py"
+    ]
+    return {
+        "modules": len(modules),
+        "packages": len(packages),
+        "contract_modules": len(contracts),
+    }
+
+
+def test_production_complexity_stays_within_baseline() -> None:
+    budget = architecture_baseline().get("complexity", {})
+    assert isinstance(budget, dict), "baseline.toml 缺少 [complexity] 棘轮"
+    counts = _complexity_counts()
+    violations = {
+        key: {"current": value, "limit": int(budget.get(key, 0))}
+        for key, value in counts.items()
+        if value > int(budget.get(key, 0))
+    }
+    assert not violations, (
+        "生产模块/包/契约数量超过复杂度棘轮基线（只降不升）："
+        f"{violations}。新增能力先合并或删除旧模块，而不是继续加文件；"
+        "确需新增时必须走架构评审并在提交说明中解释。")

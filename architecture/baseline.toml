@@ -63,3 +63,11 @@ max_unlisted_lines = 800
 
 [loop_dynamic_access]
 limits = {}
+
+[complexity]
+# 模块/包/契约数量的复杂度棘轮：只降不升（`check_architecture_ratchet.py` 守护）。
+# 新增能力先回答"是否必须新模块/新包/新 contracts 文件"；需要新增时先合并或删除
+# 旧模块腾出额度。计数口径与复核方法见 docs/architecture-maintenance.md §1。
+modules = 1122
+packages = 61
+contract_modules = 188

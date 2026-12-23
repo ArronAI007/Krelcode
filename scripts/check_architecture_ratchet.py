@@ -60,6 +60,32 @@ def _file_budget(
     return default, limits, renames
 
 
+def _complexity_budget(value: Mapping[str, Any]) -> dict[str, int]:
+    complexity = value.get("complexity", {})
+    if not isinstance(complexity, dict):
+        raise RatchetError("complexity 必须是 TOML table")
+    budget: dict[str, int] = {}
+    for key in ("modules", "packages", "contract_modules"):
+        if key in complexity:
+            budget[key] = int(complexity[key])
+    return budget
+
+
+def complexity_violations(
+    previous: Mapping[str, Any],
+    current: Mapping[str, Any],
+) -> list[str]:
+    """Module/package/contract module counts may only shrink."""
+    prev = _complexity_budget(previous)
+    curr = _complexity_budget(current)
+    violations: list[str] = []
+    for key, value in curr.items():
+        old = prev.get(key)
+        if old is not None and value > old:
+            violations.append(f"complexity.{key} 从 {old} 提高到 {value}")
+    return violations
+
+
 def ratchet_violations(
     previous: Mapping[str, Any],
     current: Mapping[str, Any],
@@ -83,6 +109,7 @@ def ratchet_violations(
         elif old_limit is None and limit > current_default:
             violations.append(
                 f"新基线文件 {path} 的上限 {limit} 超过默认值 {current_default}")
+    violations.extend(complexity_violations(previous, current))
     return violations
 
 

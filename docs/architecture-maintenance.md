@@ -26,8 +26,15 @@ python -m build
 ```
 
 闸门变红时所有边界投资停止产生收益。**修闸门而不是抬基线**：
-`baseline.toml` 的体积上限只允许下调或删除，新增/上调会被
+`baseline.toml` 的体积上限与复杂度计数（`[complexity]` 的 `modules` /
+`packages` / `contract_modules`）都只允许下调或删除，新增/上调会被
 `check_architecture_ratchet.py` 直接拒绝（这是设计，不是障碍）。
+
+`[complexity]` 的计数口径：`modules` = `src/krelcode/**/*.py`（不含 `__init__.py`），
+`packages` = `src/krelcode` 下含 `__init__.py` 的目录数，`contract_modules` =
+`src/krelcode/contracts/**/*.py`（不含 `__init__.py`）。加新能力前先问
+"是否需要新模块/新包/新契约文件"；需要时优先合并或删除旧模块腾出额度，
+少开新包与新增 contracts 文件本身就是减复杂度。
 
 ---
 

@@ -139,3 +139,35 @@ def test_stale_rename_entry_does_not_create_a_false_violation() -> None:
         "limits": {"agent/turn/entry/loop.py": 803},
     }}
     assert ratchet_violations(previous, current) == []
+
+
+def test_complexity_budget_cannot_increase():
+    previous = {"complexity": {
+        "modules": 1000, "packages": 60, "contract_modules": 150}}
+    current = {"complexity": {
+        "modules": 1001, "packages": 60, "contract_modules": 150}}
+    assert ratchet.complexity_violations(previous, current) == [
+        "complexity.modules 从 1000 提高到 1001"]
+
+
+def test_complexity_budget_may_shrink_or_disappear():
+    previous = {"complexity": {
+        "modules": 1000, "packages": 60, "contract_modules": 150}}
+    current = {"complexity": {
+        "modules": 950, "packages": 59, "contract_modules": 140}}
+    assert ratchet.complexity_violations(previous, current) == []
+    assert ratchet.complexity_violations(previous, {}) == []
+
+
+def test_ratchet_violations_includes_complexity_growth():
+    previous = {"complexity": {"modules": 100, "packages": 5, "contract_modules": 10}}
+    current = {"complexity": {"modules": 101, "packages": 5, "contract_modules": 10}}
+    violations = ratchet.ratchet_violations(previous, current)
+    assert any("complexity.modules" in item for item in violations)
+
+
+def test_checked_in_baseline_declares_complexity_ratchet():
+    baseline_text = (ROOT / "architecture" / "baseline.toml").read_text(encoding="utf-8")
+    assert "[complexity]" in baseline_text
+    for key in ("modules =", "packages =", "contract_modules ="):
+        assert key in baseline_text, key
