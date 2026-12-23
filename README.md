@@ -758,6 +758,7 @@ Krelcode 的运行数据保存在工作区和用户目录中：
 - [架构总览](ARCHITECTURE.md)
 - [Krelcode 与 Claude Code Agent 架构差异对比](docs/agent-architecture-comparison.md)
 - [用户机制速查：权限模式 / Hooks / Skills / 子代理 / MCP / 记忆](docs/user-mechanisms.md)
+- [平坦多代理协作评估](docs/flat-multi-agent-evaluation.md)
 - [设计说明](DESIGN.md)
 - [开发与验收记录](BUILD.md)
 - [路线图](PLAN.md)
