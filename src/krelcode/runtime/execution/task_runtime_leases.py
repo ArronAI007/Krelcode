@@ -1,6 +1,6 @@
 """Lease, fencing, and heartbeat mechanics for LocalTaskRuntime."""
 
-# mypy: disable-error-code="attr-defined,assignment,has-type,no-any-return"
+# mypy: disable-error-code="arg-type,attr-defined,assignment,has-type,no-any-return"
 
 from __future__ import annotations
 
@@ -25,7 +25,21 @@ from krelcode.contracts.runtime_state import (
 )
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.task_lifecycle import TaskErrorClass, TaskErrorInfo
-from krelcode.contracts.task_errors import RuntimeTaskConflict, RuntimeTaskTimeout
+from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort
+from krelcode.contracts.side_effects import SideEffectStatus
+from krelcode.contracts.task_errors import (
+    RuntimeTaskConflict,
+    RuntimeTaskRecoveryBlocked,
+    RuntimeTaskTimeout,
+)
+from krelcode.contracts.task_lifecycle_derivation import classify_task_error
+from krelcode.contracts.waiting import WakeEvent
+from .recovery_control import (
+    commit_recovery_continuation,
+    prepare_and_verify_recovery,
+)
+from .task_cancel_budget import mark_pending_cancel, reap_with_budget
+from .task_handle import LocalRuntimeTaskHandle
 from krelcode.contracts.workspace_control import (
     WorkspaceFencingEvent,
     WorkspaceFencingEventType,
@@ -488,6 +502,251 @@ class TaskLeaseMixin:
                 self._sync_state_pointer(task_id, cursor)
         except Exception:
             return
+
+
+
+    async def resume_waiting_task(
+        self,
+        task_id: str,
+        wake_event: WakeEvent,
+        executor: RuntimeTaskExecutorPort | None = None,
+    ) -> bool:
+        """Resume one durable wait only after a verified matching wake."""
+        selected = executor or self._executors.get(task_id)
+        if selected is None:
+            return False
+        try:
+            await self.recover(
+                task_id,
+                selected,
+                resume_pending_wait=True,
+                wake_event=wake_event,
+            )
+        except (KeyError, RuntimeError, RuntimeTaskRecoveryBlocked):
+            return False
+        return True
+
+    async def pause(self, task_id: str) -> bool:
+        state = self.inspect(task_id)
+        if state.status in {
+            RuntimeTaskStatus.PAUSED,
+            RuntimeTaskStatus.CANCELLING,
+        } or state.status.terminal:
+            return False
+        self._transition(
+            task_id,
+            RuntimeTaskStatus.PAUSED,
+            lease=None,
+            paused_at=time.time(),
+        )
+        self._revoke_fence(task_id, self.inspect(task_id))
+        task = self._tasks.get(task_id)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return True
+
+    async def resume(self, task_id: str) -> bool:
+        state = self.inspect(task_id)
+        if state.status not in {
+            RuntimeTaskStatus.PAUSED,
+            RuntimeTaskStatus.WAITING_STORAGE,
+        }:
+            return False
+        if state.status is RuntimeTaskStatus.WAITING_STORAGE:
+            task_spec = self._task_specs.get(task_id)
+            executor = self._executors.get(task_id)
+            if (
+                task_spec is None or executor is None
+                or not self._storage_available()
+            ):
+                return False
+        else:
+            task_spec = self._task_specs.get(task_id)
+            executor = self._executors.get(task_id)
+            if task_spec is None or executor is None:
+                return False
+        state = self._acquire_recovery_fence(task_id, task_spec, state)
+        self._states[task_id] = state
+        if not self._persist(force=True):
+            self._mark_waiting_storage(task_id, self.last_persist_error)
+            return False
+        self._trace_runtime_event(
+            task_id,
+            "recovery_fence_acquired",
+            self._fence_trace_payload(state),
+        )
+        self._notify_fence_acquired(state)
+        decision = await prepare_and_verify_recovery(
+            self,
+            task_id, task_spec, state, executor)
+        state = self.inspect(task_id)
+        if not decision.allowed:
+            state = commit_recovery_continuation(
+                self,
+                task_id, state, decision.continuation)
+            self._states[task_id] = replace(
+                state,
+                recovery_decision=decision,
+                sequence=state.sequence + 1,
+                updated_at=time.time(),
+            )
+            self._persist(force=True)
+            return False
+        state = commit_recovery_continuation(
+            self,
+            task_id, state, decision.continuation)
+        handle = self._handles.get(task_id)
+        if handle is None:
+            handle = LocalRuntimeTaskHandle(self, task_id, task_spec.turn_id)
+            self._handles[task_id] = handle
+        self._ensure_completion(task_id)
+        previous_state = state
+        resumed_state = replace(
+            state,
+            status=RuntimeTaskStatus.QUEUED,
+            lease=state.lease,
+            sequence=state.sequence + 1,
+            paused_at=None,
+            updated_at=time.time(),
+            resume_from_checkpoint_id=(
+                state.checkpoint.checkpoint_id if state.checkpoint else ""),
+            continuation=decision.continuation or state.continuation,
+            recovery_decision=decision,
+        )
+        self._record_direct_transition(
+            previous_state,
+            resumed_state,
+            reason="resume preflight passed",
+        )
+        self._states[task_id] = resumed_state
+        if not self._persist(force=True):
+            self._mark_waiting_storage(task_id, self.last_persist_error)
+            return False
+        self._trace_runtime_event(
+            task_id,
+            "recovery_resumed",
+            self._fence_trace_payload(self._states[task_id]),
+        )
+        self._ensure_heartbeat()
+        self._schedule(handle, task_spec)
+        return True
+
+    async def cancel(self, task_id: str) -> bool:
+        state = self.inspect(task_id)
+        if state.status.terminal:
+            return False
+        self._states[task_id] = replace(
+            state,
+            cancel_requested=True,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+        children = [
+            child.task_id for child in self._states.values()
+            if child.parent_task_id == task_id
+            and not child.status.terminal
+        ]
+        for child_id in children:
+            await self.cancel(child_id)
+        self._transition(task_id, RuntimeTaskStatus.CANCELLING)
+        if not await reap_with_budget(
+                self._tasks.get(task_id),
+                float(getattr(self, "cancel_finish_budget_seconds", 10.0) or 0.0)):
+            # 收尾超预算：停在 CANCELLING 并留下待对账证据，绝不假装已取消。
+            self._states[task_id] = mark_pending_cancel(self.inspect(task_id))
+            self._persist(force=True)
+            return True
+        self._transition(
+            task_id,
+            RuntimeTaskStatus.CANCELLED,
+            lease=None,
+        )
+        cancelled = self._states[task_id]
+        self._states[task_id] = replace(
+            cancelled,
+            error_info=TaskErrorInfo(
+                category=TaskErrorClass.CANCELLED,
+                message="task cancelled",
+                details={
+                    "propagated_children": children,
+                    "side_effect_ids": [
+                        item.effect_id for item in cancelled.side_effects
+                    ],
+                    "compensation_required": any(
+                        SideEffectStatus(item.status)
+                        is SideEffectStatus.COMMITTED
+                        for item in cancelled.side_effects
+                    ),
+                },
+            ),
+            sequence=cancelled.sequence + 1,
+            updated_at=time.time(),
+        )
+        self._persist(force=True)
+        self._cancel_completion(task_id)
+        self._finalize_execution(task_id)
+        return True
+
+    async def preserve_for_restart(self) -> tuple[str, ...]:
+        """Interrupt active tasks without treating process shutdown as user cancel."""
+        interrupted: list[str] = []
+        self._preserve_on_cancel = True
+        try:
+            for task_id, task in list(self._tasks.items()):
+                if task.done():
+                    continue
+                interrupted.append(task_id)
+                task.cancel()
+            if interrupted:
+                await asyncio.gather(
+                    *[
+                        task for task in self._tasks.values()
+                        if not task.done()
+                    ],
+                    return_exceptions=True,
+                )
+        finally:
+            self._preserve_on_cancel = False
+            self._persist(force=True)
+            for task_id in interrupted:
+                state = self._states.get(task_id)
+                if state is not None:
+                    self._revoke_fence(task_id, state)
+        return tuple(sorted(interrupted))
+
+    def _mark_waiting_storage(self, task_id: str, error: str) -> None:
+        state = self._states.get(task_id)
+        if state is None or state.status.terminal:
+            return
+        info = classify_task_error(
+            error or "runtime storage unavailable")
+        updated = replace(
+            state,
+            status=RuntimeTaskStatus.WAITING_STORAGE,
+            error=info.message,
+            error_info=info,
+            sequence=state.sequence + 1,
+            updated_at=time.time(),
+        )
+        self._states[task_id] = updated
+        transition = (
+            self._record_direct_transition(
+                state, updated, reason=info.message)
+            if updated.status is not state.status else None
+        )
+        self._append_trace(
+            task_id,
+            "waiting_storage",
+            {
+                "error": info.message,
+                "retryable": info.retryable,
+                "execution_epoch": state.execution_epoch,
+                "fence_token": state.fence_token,
+                "transition_event_id": (
+                    transition.event_id if transition is not None else ""),
+            },
+        )
 
 
 __all__ = ["TaskLeaseMixin"]

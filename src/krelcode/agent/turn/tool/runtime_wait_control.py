@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 from typing import Mapping, Optional, Sequence, cast
+from krelcode.core.events import TaskStateChanged
 from krelcode.core.messages import ImageRef
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
@@ -334,3 +335,83 @@ class RuntimeWaitControlMixin:
         async for _ in query.events:
             pass
         return await query.wait()
+
+    async def submit_wait_wake(
+        self,
+        *,
+        task_id: str,
+        source: str = "external_message",
+        wait_id: str = "",
+        resume_token: str = "",
+        event_type: str = "",
+        payload: Mapping[str, object] | None = None,
+    ) -> WakeEvent:
+        if self.wake_inbox is None:
+            raise RuntimeError("Wake Inbox 未配置")
+        return self.wake_inbox.enqueue(WakeEvent(
+            event_id="",
+            task_id=task_id,
+            session_id=self._session_id,
+            source=source,
+            wait_id=wait_id,
+            resume_token=resume_token,
+            event_type=event_type,
+            payload=payload or {},
+        ))
+
+
+    async def resume_wait(self, record: WaitRecord) -> bool:
+        if (
+            self._query is None
+            or self._query.task_id != record.task_id
+        ):
+            return False
+        return await self._wake_loop_waiter(
+            record.resume_token or record.wait_id)
+
+
+    async def escalate_wait(self, record: WaitRecord) -> bool:
+        await self.bus.emit(TaskStateChanged(
+            task_id=record.task_id,
+            state="waiting",
+            previous_state="waiting",
+            reason="wait deadline escalated",
+            resume_token=record.resume_token,
+        ))
+        return True
+
+    async def fail_wait(self, record: WaitRecord) -> bool:
+        if record.approval_case_id and self.approval_case_store is not None:
+            expire = getattr(self.approval_case_store, "expire", None)
+            if callable(expire):
+                try:
+                    expire(record.approval_case_id)
+                except KeyError:
+                    pass
+        if self.task_runtime is None:
+            return False
+        return await self.task_runtime.cancel(record.task_id)
+
+
+    async def _wake_loop_waiter(self, request_id: str) -> bool:
+        resume = getattr(self._turn, "_resume_waiting", None)
+        if not callable(resume):
+            return False
+        await resume(request_id)
+        return True
+
+    def _record_approval_resume_failure(
+        self,
+        record: WaitRecord,
+    ) -> None:
+        self._record_hitl_failure("approval_resume")
+        case_id = str(record.approval_case_id or "")
+        if not case_id or self.approval_case_store is None:
+            return
+        record_failure = getattr(
+            self.approval_case_store, "record_resume_failure", None)
+        if callable(record_failure):
+            record_failure(case_id)
+
+
+

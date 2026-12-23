@@ -6,7 +6,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import Callable, Mapping, cast
-from krelcode.contracts.capacity import CapacityResourceSnapshot, CapacitySnapshot
+from krelcode.contracts.capacity import (
+    CapacityResourceSnapshot,
+    CapacitySnapshot,
+    TaskReadyTimeline,
+)
 from krelcode.contracts.runtime_ports import (
     ExecutionFenceValidatorPort,
     RuntimeSnapshot,
@@ -543,3 +547,37 @@ class RuntimeCapacityAndMetricsMixin:
                 tenant_id=tenant_id,
             ).to_dict())
 
+        def task_ready_timeline(
+            self,
+            task_id: str,
+        ) -> TaskReadyTimeline | None:
+            if self.task_runtime is None:
+                return None
+            getter = getattr(self.task_runtime, "task_ready_timeline", None)
+            return getter(task_id) if callable(getter) else None
+
+
+        def begin_drain(self) -> None:
+            begin = getattr(self.task_runtime, "begin_drain", None)
+            if callable(begin):
+                begin()
+
+        async def drain(self, timeout_seconds: float = 30.0) -> tuple[str, ...]:
+            drain = getattr(self.task_runtime, "drain", None)
+            interrupted = (
+                tuple(await drain(timeout_seconds))
+                if callable(drain) else ()
+            )
+            close = getattr(self.environment_pool, "close", None)
+            if callable(close):
+                await close()
+            clear_all = getattr(
+                self.affinity_store, "clear_all_active", None)
+            if callable(clear_all):
+                clear_all()
+            else:
+                clear_active = getattr(
+                    self.affinity_store, "clear_active", None)
+                if callable(clear_active) and self._session_id:
+                    clear_active(self._session_id)
+            return interrupted
