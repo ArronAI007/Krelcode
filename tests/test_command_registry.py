@@ -105,3 +105,24 @@ def test_help_is_generated_from_live_registry():
     assert "/review-plan [路径]" in text
     assert "/help" in text
     assert "Ctrl-D" in text
+
+
+def test_builtin_help_texts_cover_argument_hints():
+    """默认体验自检：每个内置命令都有描述，argument_hint 的每个子操作都在帮助里出现。"""
+    from krelcode.session.commands.builtin import builtin_command_specs
+
+    specs = builtin_command_specs()
+    assert specs
+    for spec in specs:
+        assert spec.description.strip(), spec.name
+        assert spec.help.strip(), spec.name
+        hint = spec.argument_hint or ""
+        if hint.startswith("[") and hint.endswith("]"):
+            text = " ".join((spec.name, spec.description, spec.help, hint))
+            for part in hint[1:-1].replace("|", " ").split():
+                token = part.strip("[]<>")
+                if token:
+                    assert token in text, f"{spec.name}: {token!r} 未在帮助文案中出现"
+    memory = next(spec for spec in specs if spec.name == "memory")
+    assert "export" in (memory.argument_hint or "")
+    assert "/memory export" in memory.help

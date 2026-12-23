@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "metrics": {
+    "cli_import_ms": 5208.831,
+    "turn_ms": 17.089,
+    "command_ms": 2.443,
+    "default_prompt_tokens": 1144
+  },
+  "max_default_tools": 8,
+  "max_ratio": 2.0
+}

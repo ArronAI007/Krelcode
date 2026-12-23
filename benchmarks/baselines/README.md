@@ -82,3 +82,32 @@ suite hash, runner/provider fingerprint, case manifest, minimum trial count,
 pass@k, stability or runtime error requirements do not match the accepted
 baseline. The workflow uploads the report, tuning candidates and candidate
 baseline (freeze mode) for 30 days.
+
+## Interaction latency freeze (offline)
+
+`interaction_latency.py` measures the harness cost paid before/without model
+latency, offline with `MockProvider`:
+
+- `cli_import_ms`: cold subprocess import of the CLI app module (median);
+- `turn_ms`: one scripted `AgentLoop.run_turn` (median, after one warm-up call);
+- `command_ms`: one slash-command round trip (`/help`, median, after warm-up);
+- `default_tool_count`: tools preloaded by the `standard` profile (must stay ≤ 8);
+- `default_prompt_tokens`: estimated tokens of the default system prompt.
+
+The report stays content-light (metric names/ms/counts only). Refresh the
+accepted baseline after a deliberate change and review the diff:
+
+```bash
+PYTHONPATH=src python -m krelcode.benchmarks.interaction_latency \
+  --samples 5 --import-samples 2 \
+  --save-baseline benchmarks/baselines/interaction_latency.json --json
+```
+
+Local gate (fails closed when a metric exceeds `baseline × max_ratio`, when a
+baseline metric is missing, or when `default_tool_count > max_default_tools`):
+
+```bash
+PYTHONPATH=src python -m krelcode benchmark latency \
+  --samples 1 --import-samples 1 \
+  --gate benchmarks/baselines/interaction_latency.json --json
+```

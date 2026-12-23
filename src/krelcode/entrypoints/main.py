@@ -733,12 +733,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     raw_args = list(argv) if argv is not None else None
     effective = raw_args if raw_args is not None else list(sys.argv[1:])
     if effective and effective[0] == "benchmark":
-        from krelcode.benchmarks.prompt import main as benchmark_main
+        from krelcode.benchmarks.cli_dispatch import dispatch
 
-        benchmark_args = effective[1:]
-        if benchmark_args and benchmark_args[0] == "prompt":
-            benchmark_args = benchmark_args[1:]
-        return benchmark_main(benchmark_args)
+        return dispatch(effective[1:])
 
     args = build_parser().parse_args(raw_args)
     if args.command == "doctor":

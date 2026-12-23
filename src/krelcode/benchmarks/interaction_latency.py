@@ -1,0 +1,263 @@
+"""Offline interaction-latency benchmark.
+
+Measures the *harness* cost a user pays before/without model latency:
+
+- ``cli_import_ms``: cold subprocess import of the CLI app module;
+- ``turn_ms``: one scripted ``AgentLoop.run_turn`` (prepare → model → replay);
+- ``command_ms``: one slash-command round trip (``/help``);
+- ``default_tool_count``: number of tools preloaded by the ``standard`` profile;
+- ``default_prompt_tokens``: estimated tokens of the default system prompt.
+
+The report is content-light: metric names, milliseconds and counts only — no
+prompt bodies, file contents or paths. ``--gate`` fails closed when a latency
+metric exceeds ``baseline * ratio``, when a baseline metric is missing, or when
+the default tool surface grows beyond ``max_default_tools``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Mapping, Sequence
+
+from ..agent.prompts import build_system_prompt
+from ..agent.turn.entry.loop import AgentLoop
+from ..core.tokens import estimate_text_tokens
+from ..llm.providers.mock import MockProvider
+from ..safety.policy import AllowAllPolicy
+from ..safety.tool_context import ToolContext
+from ..session.controller import SessionController
+from ..tools.catalog_profiles import CORE_TOOLS, ToolProfileSelection
+from ..tools.registry import ToolRegistry
+
+SUITE_VERSION = 1
+DEFAULT_BASELINE = (
+    Path(__file__).resolve().parents[3]
+    / "benchmarks" / "baselines" / "interaction_latency.json"
+)
+LATENCY_KEYS = ("cli_import_ms", "turn_ms", "command_ms")
+TOKEN_KEYS = ("default_prompt_tokens",)
+DEFAULT_MAX_RATIO = 2.0
+DEFAULT_MAX_DEFAULT_TOOLS = 8
+
+MetricValue = float | int
+Sampler = Callable[[], float]
+
+
+def _median(samples: Sequence[float]) -> float:
+    return float(statistics.median(samples)) if samples else 0.0
+
+
+def _make_loop(root: Path) -> tuple[AgentLoop, SessionController]:
+    loop = AgentLoop(
+        llm=MockProvider(scripted=["ok"]),
+        registry=ToolRegistry(),
+        tool_context=ToolContext(workspace_root=root, sandbox_enabled=False),
+        policy=AllowAllPolicy(),
+        system_prompt="SYS",
+    )
+    return loop, SessionController(loop)
+
+
+def _measure_turn_once() -> float:
+    with tempfile.TemporaryDirectory() as raw:
+        loop, _ = _make_loop(Path(raw))
+        started = time.perf_counter()
+        asyncio.run(loop.run_turn("ping"))
+        return (time.perf_counter() - started) * 1000.0
+
+
+def _measure_command_once() -> float:
+    with tempfile.TemporaryDirectory() as raw:
+        _, controller = _make_loop(Path(raw))
+        started = time.perf_counter()
+        asyncio.run(controller.execute_command("/help"))
+        return (time.perf_counter() - started) * 1000.0
+
+
+def _measure_cli_import_once() -> float:
+    repo_root = Path(__file__).resolve().parents[3]
+    env = dict(os.environ)
+    src = str(repo_root / "src")
+    env["PYTHONPATH"] = (
+        f"{src}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src
+    )
+    started = time.perf_counter()
+    completed = subprocess.run(
+        [sys.executable, "-c", "import krelcode.app"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        env=env,
+        timeout=60,
+    )
+    elapsed = (time.perf_counter() - started) * 1000.0
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"cli import failed: {completed.stderr.strip()[:200]}")
+    return elapsed
+
+
+def default_tool_names() -> frozenset[str]:
+    selection = ToolProfileSelection(
+        profile="standard", packs=(), include=(), exclude=())
+    names = selection.selected_names()
+    return CORE_TOOLS if names is None else names
+
+
+def collect_metrics(
+    *,
+    samples: int = 3,
+    cli_import_samples: int = 1,
+    warmup: bool = True,
+    cli_import_sampler: Sampler = _measure_cli_import_once,
+    turn_sampler: Sampler = _measure_turn_once,
+    command_sampler: Sampler = _measure_command_once,
+) -> dict[str, MetricValue]:
+    cli_samples = max(1, int(cli_import_samples))
+    turn_samples = max(1, int(samples))
+    if warmup:
+        # 首次调用含一次性惰性导入/缓存预热，不计入门槛样本。
+        turn_sampler()
+        command_sampler()
+    return {
+        "cli_import_ms": round(_median(
+            [cli_import_sampler() for _ in range(cli_samples)]), 3),
+        "turn_ms": round(_median(
+            [turn_sampler() for _ in range(turn_samples)]), 3),
+        "command_ms": round(_median(
+            [command_sampler() for _ in range(turn_samples)]), 3),
+        "default_tool_count": len(default_tool_names()),
+        "default_prompt_tokens": int(
+            estimate_text_tokens(build_system_prompt())),
+    }
+
+
+@dataclass(frozen=True)
+class GateResult:
+    ok: bool
+    violations: tuple[str, ...]
+
+
+def evaluate_gate(
+    metrics: Mapping[str, MetricValue],
+    baseline: Mapping[str, object],
+    *,
+    max_ratio: float | None = None,
+) -> GateResult:
+    """Fail closed when metrics regress past the accepted baseline envelope."""
+    raw_ratio = (
+        max_ratio if max_ratio is not None
+        else baseline.get("max_ratio", DEFAULT_MAX_RATIO)
+    )
+    ratio = (
+        float(raw_ratio)
+        if isinstance(raw_ratio, (int, float)) else DEFAULT_MAX_RATIO
+    )
+    if ratio <= 0:
+        ratio = DEFAULT_MAX_RATIO
+    base_metrics = baseline.get("metrics")
+    if not isinstance(base_metrics, Mapping):
+        return GateResult(ok=False, violations=("baseline: metrics missing",))
+    violations: list[str] = []
+    for key in (*LATENCY_KEYS, *TOKEN_KEYS):
+        if key not in metrics:
+            violations.append(f"{key}: missing measured metric")
+            continue
+        if key not in base_metrics:
+            violations.append(f"{key}: missing baseline metric")
+            continue
+        raw_baseline = base_metrics[key]
+        if not isinstance(raw_baseline, (int, float)):
+            violations.append(f"{key}: non-numeric baseline metric")
+            continue
+        limit = float(raw_baseline) * ratio
+        measured = float(metrics[key])
+        if measured > limit:
+            violations.append(
+                f"{key}: {measured:.3f} > {limit:.3f} (baseline {base_metrics[key]} × {ratio:g})")
+    max_tools = baseline.get("max_default_tools")
+    if isinstance(max_tools, int) and not isinstance(max_tools, bool):
+        count = int(metrics.get("default_tool_count", 0))
+        if count > max_tools:
+            violations.append(
+                f"default_tool_count: {count} > max_default_tools {max_tools}")
+    return GateResult(ok=not violations, violations=tuple(violations))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m krelcode.benchmarks.interaction_latency",
+        description="Offline interaction-latency benchmark (content-light).",
+    )
+    parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--import-samples", type=int, default=1)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--gate", default=None,
+                        help="基线 JSON 路径；超限或缺失指标即失败（fail closed）")
+    parser.add_argument("--max-ratio", type=float, default=None)
+    parser.add_argument("--save-baseline", default=None)
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    metrics = collect_metrics(
+        samples=args.samples, cli_import_samples=args.import_samples)
+    baseline_path = Path(args.gate) if args.gate else None
+    baseline: dict[str, object] | None = None
+    if baseline_path is not None:
+        try:
+            loaded = json.loads(baseline_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"latency gate 读取失败: {exc}", file=sys.stderr)
+            return 1
+        baseline = dict(loaded) if isinstance(loaded, Mapping) else None
+        if baseline is None:
+            print("latency gate 失败: 基线不是 JSON 对象", file=sys.stderr)
+            return 1
+
+    report: dict[str, object] = {
+        "version": SUITE_VERSION,
+        "metrics": metrics,
+        "max_default_tools": len(CORE_TOOLS),
+        "max_ratio": (
+            args.max_ratio if args.max_ratio is not None else DEFAULT_MAX_RATIO
+        ),
+    }
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    else:
+        for key, value in metrics.items():
+            print(f"{key}: {value}")
+
+    if args.save_baseline:
+        target = Path(args.save_baseline)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": SUITE_VERSION,
+            "metrics": {k: metrics[k] for k in (*LATENCY_KEYS, *TOKEN_KEYS)},
+            "max_default_tools": len(CORE_TOOLS),
+            "max_ratio": report["max_ratio"],
+        }
+        target.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")
+
+    if baseline is not None:
+        result = evaluate_gate(metrics, baseline, max_ratio=args.max_ratio)
+        if not result.ok:
+            for violation in result.violations:
+                print(f"latency gate 失败: {violation}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
