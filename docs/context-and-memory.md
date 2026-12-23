@@ -325,8 +325,13 @@ attachment。它不会重写持久 history；下一真实模型请求会使用�
 /memory review [pending|accepted|rejected|superseded|all]
 /memory review accept|reject <id>
 /memory migrate [user|project|session]
+/memory export [user|project|session] [<path>]
 ```
 
+`/memory export` 把所选作用域的已确认记忆渲染成一份自包含 Markdown（按
+user → project → session 分组，保留 `Why` / `How to apply`，超过 200,000 字符时
+截断并说明），默认写到 `.krelcode/exports/memory-<ts>.md`。它面向审阅与跨工具
+共享；JSONL（`entries.jsonl`）仍是唯一权威，删改导出文件不会丢数据。
 `/memory trace` 读取 `.krelcode/memory/lineage.jsonl` 的内容无关生命周期记录，
 串起 candidate、写入、召回注入、固定和后续治理动作。记录只包含 memory/candidate ID、
 scope、kind、revision、principal、request hash 和 action，不包含记忆正文；candidate
