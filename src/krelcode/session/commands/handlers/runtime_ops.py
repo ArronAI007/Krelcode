@@ -155,6 +155,28 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
             f" · 准入上限 {capacity.admission_limit}"
             f" · {'draining' if capacity.draining else 'serving'}"
         )
+        metrics = capacity.metrics
+        if metrics:
+            parts = []
+            for key in (
+                "warm_hit_rate",
+                "reuse_hits",
+                "reuse_attempts",
+                "ready",
+                "warm",
+                "idle",
+                "leased",
+                "environment_ready_ratio",
+                "environment_metrics_error",
+            ):
+                if key in metrics:
+                    value = metrics[key]
+                    parts.append(
+                        f"{key}={value:g}" if isinstance(value, float)
+                        else f"{key}={value}"
+                    )
+            if parts:
+                lines.append("  环境/容量指标: " + " · ".join(parts))
     reconcile = snapshot.reconcile
     if reconcile is not None:
         lines.append(f"  待对账: {reconcile.pending_count} 个")

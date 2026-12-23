@@ -1,11 +1,13 @@
 {
   "version": 1,
   "metrics": {
-    "fast_path_ms": 72.087,
-    "app_facade_import_ms": 4990.537,
-    "full_cli_import_ms": 6236.277,
-    "turn_ms": 17.555,
-    "command_ms": 1.411,
+    "fast_path_ms": 66.869,
+    "app_facade_import_ms": 5197.86,
+    "full_cli_import_ms": 4999.732,
+    "turn_ms": 16.523,
+    "command_ms": 0.929,
+    "runtime_task_persist_ms": 29.989,
+    "runtime_task_ephemeral_ms": 20.21,
     "default_prompt_tokens": 1144,
     "loaded_modules": 920
   },

@@ -141,6 +141,7 @@ def _build_runtime_snapshot(
         subagent_utilization_provider=_subagent_provider(core),
         limit_provider=_limit_provider(context),
         orchestration_snapshot_provider=_orchestration_snapshot_provider(core),
+        environment_metrics_provider=_environment_metrics_provider(core),
     )
 
 
@@ -160,6 +161,28 @@ def _orchestration_snapshot_provider(
         return dict(take().as_dict())
 
     return _snapshot
+
+
+def _environment_metrics_provider(
+    core: "CoreServices",
+) -> Callable[[], Mapping[str, float] | None]:
+    """环境池复用/预热指标（数值化）；缺环境池时返回 None。"""
+    pool = getattr(core, "environment_pool", None)
+    counts = getattr(pool, "capacity_counts", None)
+    if not callable(counts):
+        return lambda: None
+
+    def _metrics() -> Mapping[str, float] | None:
+        raw = counts()
+        if not isinstance(raw, Mapping):
+            return None
+        result: dict[str, float] = {}
+        for key, value in raw.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                result[str(key)] = float(value)
+        return result
+
+    return _metrics
 
 
 def _limit_provider(context: ApplicationBuildContext) -> Callable[[], Tuple[Optional[int], str, str]]:

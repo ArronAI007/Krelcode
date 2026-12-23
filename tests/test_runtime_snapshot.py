@@ -365,3 +365,50 @@ def test_status_text_prefers_snapshot_orchestration(tmp_path: Path) -> None:
     text = asyncio.run(scenario())
     assert "编排上限: 4（derived，max_concurrency+2=4）" in text
     assert "等待 1" in text
+
+
+def test_capacity_section_includes_environment_pool_metrics(tmp_path: Path) -> None:
+    runtime = _runtime(tmp_path)
+    snapshot = TaskRuntimeSnapshot(
+        runtime,
+        environment_metrics_provider=lambda: {
+            "ready": 2, "warm": 1, "reuse_hits": 3, "warm_hit_rate": 0.5,
+        },
+    ).snapshot()
+    capacity = snapshot.capacity
+    assert capacity is not None
+    assert capacity.metrics["ready"] == 2.0
+    assert capacity.metrics["reuse_hits"] == 3.0
+    assert capacity.metrics["warm_hit_rate"] == 0.5
+    payload = snapshot.as_dict()["capacity"]
+    assert isinstance(payload, dict)
+    assert payload["metrics"]["reuse_hits"] == 3.0
+
+
+def test_status_text_renders_environment_capacity_metrics(tmp_path: Path) -> None:
+    from krelcode.session.commands.context import CommandContext
+    from krelcode.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.session.commands.registry import CommandRegistry
+    from krelcode.session.commands.types import CommandRequest
+
+    class _Loop:
+        services = object()
+
+    runtime = _runtime(tmp_path)
+    port = TaskRuntimeSnapshot(
+        runtime,
+        environment_metrics_provider=lambda: {
+            "ready": 2, "reuse_hits": 3, "warm_hit_rate": 0.5,
+        },
+    )
+    ctx = CommandContext(
+        request=CommandRequest(name="status", arguments=""),
+        loop=_Loop(),
+        command_registry=CommandRegistry(()),
+        workspace_root=tmp_path,
+        runtime_snapshot=port,
+    )
+    text = "\n".join(asyncio.run(handle_status(ctx)).output)
+    assert "环境/容量指标:" in text
+    assert "warm_hit_rate=0.5" in text
+    assert "reuse_hits=3" in text

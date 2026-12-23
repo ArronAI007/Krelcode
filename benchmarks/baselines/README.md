@@ -93,6 +93,8 @@ latency, offline with `MockProvider`:
 - `full_cli_import_ms`: cold subprocess import of `krelcode.bootstrap.main` (conversation path);
 - `turn_ms`: one scripted `AgentLoop.run_turn` (median, after one warm-up call);
 - `command_ms`: one slash-command round trip (`/help`, median, after warm-up);
+- `runtime_task_persist_ms` / `runtime_task_ephemeral_ms`: one trivial `LocalTaskRuntime`
+  submit+wait under `balanced` vs `ephemeral` (persistence overhead);
 - `loaded_modules`: number of `krelcode` modules imported by the full CLI path;
 - `default_tool_count`: tools preloaded by the `standard` profile (must stay ≤ 8);
 - `default_prompt_tokens`: estimated tokens of the default system prompt.

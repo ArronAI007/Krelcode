@@ -21,6 +21,8 @@ def _baseline(**overrides: object) -> dict[str, object]:
         "full_cli_import_ms": 1000.0,
         "turn_ms": 10.0,
         "command_ms": 1.0,
+        "runtime_task_persist_ms": 5.0,
+        "runtime_task_ephemeral_ms": 3.0,
         "loaded_modules": 900,
         "default_prompt_tokens": 1000,
     }
@@ -41,6 +43,8 @@ def _metrics(**overrides: object) -> dict[str, object]:
         "full_cli_import_ms": 1000.0,
         "turn_ms": 10.0,
         "command_ms": 1.0,
+        "runtime_task_persist_ms": 5.0,
+        "runtime_task_ephemeral_ms": 3.0,
         "default_tool_count": 8,
         "loaded_modules": 920,
         "default_prompt_tokens": 1000,
@@ -59,6 +63,8 @@ def test_collect_metrics_uses_median_and_default_surface():
         full_cli_sampler=lambda: 800.0,
         turn_sampler=iter([1.0, 2.0, 5.0]).__next__,
         command_sampler=iter([0.5, 0.7, 0.9]).__next__,
+        task_persist_sampler=lambda: 6.0,
+        task_ephemeral_sampler=lambda: 4.0,
         loaded_modules_sampler=lambda: 900.0,
     )
     assert metrics["fast_path_ms"] == 50.0
@@ -66,6 +72,8 @@ def test_collect_metrics_uses_median_and_default_surface():
     assert metrics["full_cli_import_ms"] == 800.0
     assert metrics["turn_ms"] == 2.0
     assert metrics["command_ms"] == 0.7
+    assert metrics["runtime_task_persist_ms"] == 6.0
+    assert metrics["runtime_task_ephemeral_ms"] == 4.0
     assert metrics["default_tool_count"] == 8
     assert metrics["loaded_modules"] == 900
     assert int(metrics["default_prompt_tokens"]) > 0

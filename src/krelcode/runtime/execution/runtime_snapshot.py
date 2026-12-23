@@ -63,6 +63,9 @@ class TaskRuntimeSnapshot:
         orchestration_snapshot_provider: (
             Callable[[], Mapping[str, object] | None] | None
         ) = None,
+        environment_metrics_provider: (
+            Callable[[], Mapping[str, float] | None] | None
+        ) = None,
     ) -> None:
         self.runtime = runtime
         self._clock = clock
@@ -72,6 +75,7 @@ class TaskRuntimeSnapshot:
         self._subagents = subagent_utilization_provider
         self._limit = limit_provider
         self._orchestration = orchestration_snapshot_provider
+        self._environment = environment_metrics_provider
 
     # -- 端口 --------------------------------------------------------------
     def snapshot(self) -> RuntimeSnapshot:
@@ -114,6 +118,23 @@ class TaskRuntimeSnapshot:
             getattr(self.runtime, "capacity", None), "limits", None)
         admission_limit = int(
             getattr(admissions, "max_active_tasks", 0) or 0)
+        capacity_metrics: dict[str, float] = {}
+        raw_metrics = getattr(metrics, "metrics", None)
+        if isinstance(raw_metrics, Mapping):
+            for key, value in raw_metrics.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    capacity_metrics[str(key)] = float(value)
+        env_provider = self._environment
+        if env_provider is not None:
+            try:
+                env_values = env_provider()
+            except Exception:
+                capacity_metrics["environment_metrics_error"] = 1.0
+                env_values = None
+            if isinstance(env_values, Mapping):
+                for key, value in env_values.items():
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        capacity_metrics[str(key)] = float(value)
         capacity = CapacitySection(
             storage_pressure=float(
                 getattr(self.runtime.capacity, "storage_pressure", 0.0) or 0.0),
@@ -121,6 +142,7 @@ class TaskRuntimeSnapshot:
                 getattr(metrics, "drain_state", "serving"), str)
             and str(getattr(metrics, "drain_state", "serving")) != "serving",
             admission_limit=admission_limit,
+            metrics=capacity_metrics,
         )
 
         concurrency = self.runtime.concurrency_snapshot()

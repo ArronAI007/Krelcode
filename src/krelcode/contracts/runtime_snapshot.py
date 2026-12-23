@@ -40,7 +40,7 @@ __all__ = [
     "ensure_compatible",
 ]
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 #: 必需段：三入口都必须具备；新增段要同步这里，否则门禁会红。
 REQUIRED_SECTIONS: Tuple[str, ...] = (
@@ -167,6 +167,8 @@ class CapacitySection:
     storage_pressure: float = 0.0
     draining: bool = False
     admission_limit: int = 0
+    #: 运行时的容量/环境池指标（如 warm_hit_rate、reuse_hits、reuse_attempts）
+    metrics: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -335,6 +337,10 @@ def _capacity_dict(section: CapacitySection | None) -> dict[str, object] | None:
         "storage_pressure": float(section.storage_pressure),
         "draining": bool(section.draining),
         "admission_limit": int(section.admission_limit),
+        "metrics": {
+            str(key): float(value)
+            for key, value in sorted(section.metrics.items())
+        },
     }
 
 

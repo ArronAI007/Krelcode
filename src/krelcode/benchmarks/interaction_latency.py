@@ -10,6 +10,8 @@ Measures the *harness* cost a user pays before/without model latency:
   (the conversation composition path);
 - ``turn_ms``: one scripted ``AgentLoop.run_turn`` (prepare → model → replay);
 - ``command_ms``: one slash-command round trip (``/help``);
+- ``runtime_task_persist_ms`` / ``runtime_task_ephemeral_ms``: submit + wait one
+  trivial ``LocalTaskRuntime`` task under ``balanced`` vs ``ephemeral``;
 - ``loaded_modules``: number of ``krelcode`` modules imported by the full CLI path;
 - ``default_tool_count``: number of tools preloaded by the ``standard`` profile;
 - ``default_prompt_tokens``: estimated tokens of the default system prompt.
@@ -53,6 +55,7 @@ DEFAULT_BASELINE = (
 LATENCY_KEYS = (
     "fast_path_ms", "app_facade_import_ms", "full_cli_import_ms",
     "turn_ms", "command_ms",
+    "runtime_task_persist_ms", "runtime_task_ephemeral_ms",
 )
 RATIO_KEYS = ("default_prompt_tokens", "loaded_modules")
 #: Backwards-compatible alias for callers that imported the old name.
@@ -122,6 +125,54 @@ def _measure_module_import_once(module: str) -> float:
     return elapsed
 
 
+def _measure_runtime_task_once(profile: str) -> float:
+    code = (
+        "import asyncio, tempfile, time\n"
+        "from pathlib import Path\n"
+        "from krelcode.contracts.application import ApplicationRequestFactory\n"
+        "from krelcode.contracts.runtime_task import RuntimeTask\n"
+        "from krelcode.runtime.execution import LocalTaskRuntime\n"
+        "class Done:\n"
+        "    async def execute(self, task):\n"
+        "        return 'ok'\n"
+        "async def main():\n"
+        "    with tempfile.TemporaryDirectory() as raw:\n"
+        "        root = Path(raw)\n"
+        "        runtime = LocalTaskRuntime(\n"
+        "            state_path=root / 'tasks.json',\n"
+        "            state_directory=root / 'tasks',\n"
+        f"            durability_profile={profile!r},\n"
+        "        )\n"
+        "        task = RuntimeTask(\n"
+        "            turn_id='latency', message='ping',\n"
+        "            application=ApplicationRequestFactory.from_input_source(\n"
+        "                'headless', goal='ping'),\n"
+        "        )\n"
+        "        started = time.perf_counter()\n"
+        "        handle = runtime.submit(task, Done())\n"
+        "        await handle.wait()\n"
+        "        elapsed = (time.perf_counter() - started) * 1000.0\n"
+        "        await runtime.close()\n"
+        "        return elapsed\n"
+        "print(round(asyncio.run(main()), 3))\n"
+    )
+    completed = _run_python(code)
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"runtime_task({profile}) probe failed: "
+            f"{completed.stderr.strip()[:200]}")
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    return float(lines[-1].strip()) if lines else 0.0
+
+
+def _measure_task_persist_once() -> float:
+    return _measure_runtime_task_once("balanced")
+
+
+def _measure_task_ephemeral_once() -> float:
+    return _measure_runtime_task_once("ephemeral")
+
+
 def _measure_loaded_modules_once() -> float:
     code = (
         "import sys; import krelcode.bootstrap.main; "
@@ -165,6 +216,8 @@ def collect_metrics(
     full_cli_sampler: Sampler = _measure_full_cli_once,
     turn_sampler: Sampler = _measure_turn_once,
     command_sampler: Sampler = _measure_command_once,
+    task_persist_sampler: Sampler = _measure_task_persist_once,
+    task_ephemeral_sampler: Sampler = _measure_task_ephemeral_once,
     loaded_modules_sampler: Sampler = _measure_loaded_modules_once,
 ) -> dict[str, MetricValue]:
     import_count = max(1, int(import_samples))
@@ -184,6 +237,10 @@ def collect_metrics(
             [turn_sampler() for _ in range(turn_samples)]), 3),
         "command_ms": round(_median(
             [command_sampler() for _ in range(turn_samples)]), 3),
+        "runtime_task_persist_ms": round(_median(
+            [task_persist_sampler() for _ in range(turn_samples)]), 3),
+        "runtime_task_ephemeral_ms": round(_median(
+            [task_ephemeral_sampler() for _ in range(turn_samples)]), 3),
         "loaded_modules": int(round(_median(
             [loaded_modules_sampler() for _ in range(import_count)]))),
         "default_tool_count": len(default_tool_names()),
