@@ -187,7 +187,7 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
         CommandSpec(
             "memory", "查看或管理分层记忆",
             argument_hint=(
-                "[list [scope]|show|trace|access|metrics|add|correct|forget|revoke|restore ...]"),
+                "[list [scope]|show|trace|access|metrics|add|correct|forget|revoke|restore|export ...]"),
             help=("查看 user/project/session 三层记忆；"
                   "/memory trace <id> 查看内容无关的生命周期 lineage；"
                   "/memory access 查看当前 Agent 的 Memory capability grant；"
@@ -200,7 +200,8 @@ def builtin_command_specs() -> tuple[CommandSpec, ...]:
                   "/memory search <关键词> 搜索；\n"
                   "/memory mode [off|suggest|auto] 设置 Auto Memory；"
                   "/memory review [pending|accepted|rejected|all|accept|reject <id>]；"
-                  "/memory migrate [scope] 迁移旧格式并备份。")),
+                  "/memory migrate [scope] 迁移旧格式并备份；"
+                  "/memory export [scope] [<path>] 导出为可读 Markdown。")),
         CommandSpec(
             "knowledge", "查看、刷新或检索组织知识",
             argument_hint="[list|refresh|search <query>]",

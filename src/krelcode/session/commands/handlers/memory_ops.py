@@ -47,6 +47,7 @@ from ....governance.change_pipeline import DefaultAdmissionGate
 from ....governance.control_plane.helpers import governance_for_change
 from ..context import CommandContext
 from ..types import CommandResult
+from .memory_export_ops import export_result
 from .memory_temporal_ops import invalidate_result, search_result
 from .memory_governance_ops import (
     access_result,
@@ -516,6 +517,9 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
     if operation == "invalidate":
         return await invalidate_result(ctx, store, rest)
 
+    if operation == "export":
+        return await export_result(ctx, store, rest)
+
     if operation in {"remove", "forget"}:
         entry_id = rest.split(maxsplit=1)[0] if rest else ""
         if not entry_id:
@@ -781,6 +785,6 @@ async def handle_memory(ctx: CommandContext) -> CommandResult:
     return _ok(
         "  用法: /memory [list [scope]|scopes|show|trace|access|metrics|add|correct|classify|"
         "remove|forget|revoke|restore|invalidate|pin|unpin|search|mode|review|"
-        "migrate|dream]",
+        "migrate|dream|export]",
         "  add 支持 --type、--why、--how、--topic、--sensitivity、"
         "--valid-from、--valid-to；search 支持 --scope、--as-of")
