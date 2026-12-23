@@ -167,3 +167,33 @@
      （P0 新路线），或合并/删除模块（同时下调 `[complexity]`）；
   3. 若日后仍要做注解导入审计，必须把 `tests/`、`scripts/`、`benchmarks/` 的
      `from X import name` 纳入"是否被再导出"检查，并逐文件跑全量收集与测试。
+
+
+## 10. 实证记录（修订后 P0 的可达上限，2026-12-23）
+
+对"按配置跳过可选子系统"做可行性核对，结论是**单靠它达不到原定 P0 门槛**：
+
+- 实测启动路径中可选子系统占比很小（按 self 时间）：`knowledge` 约 87ms、
+  `plugins` 约 60ms 级、`browser` 约 5–50ms 级，合计约 **120–200ms**
+  （总启动 self ≈ 4.7s，仅 ~3–4%）；
+- 且它们**默认都启用**：`[browser].enabled` 默认 true、knowledge 无条件构造
+  （`src/krelcode/bootstrap/composition/runtime.py` 的 `LocalKnowledgeBase` +
+  `KnowledgeSearchTool`）、plugins 默认加载；没有"默认关闭可直接跳过"的整块子系统；
+- 真正的大头是核心层本身：`contracts` 2.09s（44%）、`agent` 0.62s（13%）、
+  `core` 0.31s、`session` 0.27s，合计约 70%，且被 `AgentLoop` / 最终上下文装配
+  真实使用。
+
+因此：
+
+1. 原定 P0 指标「`loaded_modules` 920 → ≤780（-15%）」通过"可选子系统惰性化"
+   无法达成（上限约 -3~4%）；
+2. 要达到有意义的改进，只能做**核心层装载集合**的架构级改造（例如按需拆解
+   `contracts` 枢纽、把 `bootstrap/application.py` 的整图构造分段延迟到真正运行
+   模式），代价与风险显著高于普通优化，建议单独立项并在立项时重新评估是否值得；
+3. 当前保留的成果是：可复现的度量（`fast_path_ms` / `full_cli_import_ms` /
+   `loaded_modules` + gate）、门面政策边界记录、两次实证结论（方案 A 无效、
+   可选子系统跳过不足）。
+
+短期建议：**暂停冷启动专项**，把已建立的基准门禁用于防止冷启动回退；
+若未来启动时间成为用户痛点（例如 >5s 且影响 CLI 体验），再按本文件第 5 节
+的方案 C 做架构级立项。
