@@ -116,6 +116,13 @@ expand the context. Do not guess whitespace or force an ambiguous replacement.
         "type": "object",
         "properties": {
             "path": {"type": "string", "description": "文件路径（相对路径基于工作区根）"},
+            "operation_id": {
+                "type": "string",
+                "description": (
+                    "可选：显式逻辑操作 ID（同一次操作重试时复用，"
+                    "用于幂等去重与副作用身份稳定）"
+                ),
+            },
             "old_string": {"type": "string", "description": "要被替换的原文（逐字符精确匹配）"},
             "new_string": {"type": "string", "description": "替换后的新文本"},
             "replace_all": {"type": "boolean", "description": "替换所有匹配（默认 false，仅允许唯一匹配）"},

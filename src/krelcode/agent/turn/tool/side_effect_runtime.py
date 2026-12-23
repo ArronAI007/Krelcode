@@ -414,7 +414,8 @@ def _side_effect_identity(
     values = arguments if isinstance(arguments, Mapping) else {}
     # 逻辑操作 ID：工具声明了 operation_id_argument 时用它（跨重试稳定），
     # 未声明或参数缺失时回退到 tool_call_id。
-    logical_operation_id = (
+    explicit_operation_id = str(values.get("operation_id") or "").strip()
+    logical_operation_id = explicit_operation_id or (
         _configured_argument_value(contract, values, "operation_id_argument")
         if contract is not None else ""
     )

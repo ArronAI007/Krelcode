@@ -17,6 +17,7 @@ from krelcode.contracts.runtime_state import RuntimeTaskState
 from krelcode.contracts.runtime_task import RuntimeTask
 from krelcode.contracts.runtime_ports import RuntimeTaskExecutorPort, RuntimeTaskRecoveryContextPort
 from ...contracts.task_lifecycle import TaskRecoveryCheck
+from krelcode.contracts.task_errors import RuntimeSideEffectRecoveryRequired
 from krelcode.contracts.task_lifecycle import TaskContinuation, TaskRecoveryDecision
 from krelcode.contracts.side_effects import (
     SideEffectCommitPhase,
@@ -95,6 +96,26 @@ async def prepare_and_verify_recovery(
     finally:
         if binder is not None:
             binder.clear_recovery_context()
+
+
+async def reconcile_before_retry(
+    runtime: Any,
+    task_id: str,
+) -> RuntimeSideEffectRecoveryRequired | None:
+    """重试前按权威状态对账一次；仍不可证明可重放时返回阻塞原因（fail-closed）。"""
+    query = getattr(runtime, "authoritative_query", None)
+    if query is not None:
+        state = runtime.inspect(task_id)
+        if state.side_effects and not all(
+            SideEffectStatus(effect.status) in {
+                SideEffectStatus.NOT_APPLIED,
+                SideEffectStatus.COMPENSATED,
+            }
+            for effect in state.side_effects
+        ) and not evaluate_side_effect_replay(state.side_effects).allowed:
+            await reconcile_authoritative_side_effects(runtime, task_id, state)
+    blocked = runtime.side_effect_retry_error(task_id)
+    return blocked if isinstance(blocked, RuntimeSideEffectRecoveryRequired) else None
 
 
 async def reconcile_authoritative_side_effects(

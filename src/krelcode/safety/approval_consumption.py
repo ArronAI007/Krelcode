@@ -41,6 +41,8 @@ __all__ = ["InMemoryApprovalGrantConsumptionStore"]
 class InMemoryApprovalGrantConsumptionStore:
     """Bounded, thread-safe, non-durable consumption registry."""
 
+    durable = False
+
     def __init__(
         self,
         *,
@@ -157,6 +159,24 @@ class InMemoryApprovalGrantConsumptionStore:
                 if record.action_id == target:
                     return record
         return None
+
+    def stats(self) -> Mapping[str, object]:
+        """只读指标：状态分布与容量压力（供 `/permissions` 等观测面使用）。"""
+        with self._lock:
+            counts: dict[str, int] = {}
+            for record in self._records.values():
+                key = ApprovalGrantConsumptionStatus(record.status).value
+                counts[key] = counts.get(key, 0) + 1
+            return {
+                "durable": self.durable,
+                "records": len(self._records),
+                "reserved": counts.get("reserved", 0),
+                "consumed": counts.get("consumed", 0),
+                "released": counts.get("released", 0),
+                "unknown_hold": counts.get("unknown_hold", 0),
+                "capacity_failures": self.capacity_failures,
+                "evicted_reservations": self.evicted_reservations,
+            }
 
     # -- internals ---------------------------------------------------------
     def _store(self, key: str, record: ApprovalGrantConsumption) -> None:

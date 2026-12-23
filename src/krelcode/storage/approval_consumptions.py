@@ -21,6 +21,8 @@ from ..contracts.approval_consumption import (
 
 
 class LocalApprovalGrantConsumptionStore:
+    durable = True
+
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self._lock = threading.RLock()
@@ -127,6 +129,22 @@ class LocalApprovalGrantConsumptionStore:
                 record for record in self._records.values()
                 if record.action_id == action_id
             ), None)
+
+    def stats(self) -> Mapping[str, object]:
+        """只读指标：状态分布（读取前刷新磁盘权威视图）。"""
+        with self._serialized():
+            counts: dict[str, int] = {}
+            for record in self._records.values():
+                key = ApprovalGrantConsumptionStatus(record.status).value
+                counts[key] = counts.get(key, 0) + 1
+            return {
+                "durable": self.durable,
+                "records": len(self._records),
+                "reserved": counts.get("reserved", 0),
+                "consumed": counts.get("consumed", 0),
+                "released": counts.get("released", 0),
+                "unknown_hold": counts.get("unknown_hold", 0),
+            }
 
     def _load(self) -> None:
         try:

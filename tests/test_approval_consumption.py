@@ -110,3 +110,33 @@ def test_records_age_uses_reserved_at() -> None:
     record = store.get("old")
     assert record is not None
     assert now - record.reserved_at < 5, "reserved_at 必须是注入的墙钟时间"
+
+
+def test_consumption_store_stats_and_durability_flags(tmp_path) -> None:
+    from krelcode.storage.approval_consumptions import (
+        LocalApprovalGrantConsumptionStore,
+    )
+
+    memory = InMemoryApprovalGrantConsumptionStore()
+    assert memory.durable is False
+    _reserve(memory, "g1")
+    memory.settle("g1", status=ApprovalGrantConsumptionStatus.CONSUMED)
+    _reserve(memory, "g2")
+    stats = memory.stats()
+    assert stats["durable"] is False
+    assert stats["records"] == 2
+    assert stats["consumed"] == 1
+    assert stats["reserved"] == 1
+
+    local = LocalApprovalGrantConsumptionStore(tmp_path / "consumptions.json")
+    assert local.durable is True
+    local.reserve(
+        grant_id="g3",
+        case_id="case-g3",
+        action_id="action-g3",
+        idempotency_key="idem-g3",
+    )
+    local_stats = local.stats()
+    assert local_stats["durable"] is True
+    assert local_stats["records"] == 1
+    assert local_stats["reserved"] == 1

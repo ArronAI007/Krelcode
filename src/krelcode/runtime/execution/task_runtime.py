@@ -88,7 +88,7 @@ from .task_state_control import TaskStateControlMixin
 from .progress_commit import DurableProgressCoalescer
 from .recovery_control import (
     commit_recovery_continuation,
-    prepare_and_verify_recovery,
+    prepare_and_verify_recovery, reconcile_before_retry,
 )
 from .task_identity import task_request_digest
 from ..capacity import CapacityLimits, LocalCapacityController
@@ -1192,7 +1192,7 @@ class LocalTaskRuntime(
                         attempt < max_attempts
                         and task.retry_policy.retry_on_timeout
                     ):
-                        blocked = self.side_effect_retry_error(task_id)
+                        blocked = await reconcile_before_retry(self, task_id)
                         if blocked is not None:
                             self._fail_task(task_id, blocked)
                             return ""
@@ -1226,7 +1226,7 @@ class LocalTaskRuntime(
                         attempt < max_attempts
                         and task.retry_policy.retry_on_failure
                     ):
-                        blocked = self.side_effect_retry_error(task_id)
+                        blocked = await reconcile_before_retry(self, task_id)
                         if blocked is not None:
                             self._fail_task(task_id, blocked)
                             return ""

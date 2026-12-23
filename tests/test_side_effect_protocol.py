@@ -606,3 +606,72 @@ def test_declared_scope_label_is_accepted_only_with_proof() -> None:
         (committed("scope:"),)).allowed
     assert not evaluate_side_effect_replay(
         (committed("unscoped"),)).allowed
+
+
+def test_explicit_operation_id_argument_overrides_path_and_call_id() -> None:
+    from krelcode.tools.builtin.write_file import WriteFileTool
+
+    class Registry:
+        def descriptor(self, name: str) -> ToolDescriptor | None:
+            if name != "write_file":
+                return None
+            return ToolDescriptor.from_tool(WriteFileTool())
+
+    class TaskRuntime:
+        def __init__(self) -> None:
+            self.effects: list[TaskSideEffectRecord] = []
+            self.checkpoints = 0
+
+        def inspect(self, task_id: str) -> object:
+            return SimpleNamespace(side_effects=tuple(self.effects))
+
+        def record_side_effect(self, task_id: str, effect: TaskSideEffectRecord) -> None:
+            self.effects.append(effect)
+
+        def update_side_effect(
+            self,
+            task_id: str,
+            effect_id: str,
+            status: SideEffectStatus | str,
+            **updates: object,
+        ) -> None:
+            index = next(i for i, item in enumerate(self.effects)
+                         if item.effect_id == effect_id)
+            self.effects[index] = replace(
+                self.effects[index], status=SideEffectStatus(status), **updates)
+
+        def request_checkpoint(self, task_id: str, trigger: object, **kwargs: object) -> RuntimeCheckpointRef:
+            self.checkpoints += 1
+            return RuntimeCheckpointRef(
+                checkpoint_id=f"checkpoint-{self.checkpoints}",
+                kind="runtime",
+                task_id=task_id,
+            )
+
+    async def scenario() -> None:
+        task_runtime = TaskRuntime()
+        runtime = SimpleNamespace(
+            _query=SimpleNamespace(task_id="task-1", turn_id="turn-1"),
+            task_runtime=task_runtime,
+            bus=SimpleNamespace(),
+        )
+        loop = SimpleNamespace(
+            services=SimpleNamespace(core=SimpleNamespace(registry=Registry())))
+        args = {"path": "src/a.py", "content": "x", "operation_id": "op-release-1"}
+        first = ToolCall(id="call-1", name="write_file", arguments=dict(args))
+        retry = ToolCall(id="call-2", name="write_file", arguments=dict(args))
+        await record_side_effect_event(runtime, ToolCallStarted(first), loop)
+        await record_side_effect_event(runtime, ToolCallStarted(retry), loop)
+        assert len(task_runtime.effects) == 1
+        expected = SideEffectIdentity.derive(
+            task_id="task-1",
+            turn_id="turn-1",
+            tool_name="write_file",
+            tool_call_id="call-1",
+            arguments=args,
+            logical_operation_id="op-release-1",
+        )
+        assert task_runtime.effects[0].effect_id == expected.effect_id
+        assert "operation_id" in WriteFileTool.parameters["properties"]
+
+    asyncio.run(scenario())

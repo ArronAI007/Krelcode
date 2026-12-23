@@ -391,3 +391,77 @@ def test_needs_review_can_be_approved_through_waiting(tmp_path: Path) -> None:
     assert loop.acceptance_result is not None
     assert loop.acceptance_result.status is AcceptanceStatus.PASSED
     assert loop.acceptance_result.metadata["human_review"] == "approved"
+
+
+def test_task_retry_reconciles_unknown_side_effect_before_retrying() -> None:
+    """副作用 UNKNOWN 时重试前先查权威状态：确认未提交则允许重试，否则 fail-closed。"""
+    from types import SimpleNamespace
+
+    from krelcode.contracts.external_state import (
+        ExternalObjectObservation,
+        ExternalObjectRef,
+        ExternalObjectState,
+    )
+
+    class NotAppliedQuery:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def query(self, ref: ExternalObjectRef) -> ExternalObjectObservation:
+            self.calls += 1
+            return ExternalObjectObservation(
+                ref=ref,
+                state=ExternalObjectState.NOT_APPLIED,
+                authoritative=True,
+                version="1",
+            )
+
+    query = NotAppliedQuery()
+    runtime = LocalTaskRuntime(authoritative_query=query)
+
+    class EffectThenFail:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def execute(self, task: RuntimeTask) -> str:
+            self.calls += 1
+            if self.calls == 1:
+                runtime.record_side_effect(
+                    task.task_id,
+                    TaskSideEffectRecord(
+                        effect_id="effect-reconcile",
+                        task_id=task.task_id,
+                        kind="external_state",
+                        resource="publish",
+                        status=SideEffectStatus.UNKNOWN,
+                        external_object_id="publish-1",
+                        external_system="release-service",
+                        external_object_type="release",
+                        authoritative_query={"operation": "get_release"},
+                    ),
+                )
+                raise RuntimeError("response lost after side effect")
+            return "recovered"
+
+    async def scenario() -> None:
+        executor = EffectThenFail()
+        task = RuntimeTask(
+            task_id="retry-reconcile-task",
+            turn_id="turn-retry-reconcile",
+            message="publish",
+            application=ApplicationRequestFactory.from_input_source(
+                "headless", goal="publish"),
+            retry_policy=RuntimeRetryPolicy(
+                max_attempts=2,
+                retry_on_failure=True,
+            ),
+        )
+        handle = runtime.submit(task, executor)
+        assert await handle.wait() == "recovered"
+        assert executor.calls == 2
+        assert query.calls >= 1
+        state = runtime.inspect(handle.task_id)
+        assert state.attempts == 2
+        assert state.side_effects[0].status is SideEffectStatus.NOT_APPLIED
+
+    asyncio.run(scenario())

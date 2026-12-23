@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+from collections.abc import Mapping
 
 from ....agent.context import build_workspace_context_bundle
 from ....agent.context.context_inspection import ContextInspectionService
@@ -232,6 +233,7 @@ async def handle_permissions(ctx: CommandContext) -> CommandResult:
             if not rule_lines and not legacy_programs and not legacy_commands:
                 lines.append("  规则: （空，沿用内置风险分级）")
             lines.append("  优先级: deny > ask > allow；受限模式不能通过规则越权")
+        lines.extend(_approval_consumption_lines(ctx))
         mode_values = "|".join(
             mode.value for mode in (manager.mode_table.cycle
                                     if manager is not None
@@ -296,3 +298,33 @@ async def handle_permissions(ctx: CommandContext) -> CommandResult:
 async def handle_cost(ctx: CommandContext) -> CommandResult:
     return _ok(f"  [cost] {ctx.usage.summary()}" if ctx.usage
                else "  （用量统计不可用）")
+
+
+def _approval_consumption_lines(ctx: CommandContext) -> list[str]:
+    """审批授权消费摘要：单次消费记录分布与是否持久化（非持久化要给告警）。"""
+    store = getattr(getattr(ctx, "loop", None), "approval_consumption_store", None)
+    stats = getattr(store, "stats", None)
+    if not callable(stats):
+        return []
+    try:
+        values = stats()
+    except Exception as exc:  # 观测失败要可见，不能静默
+        return [f"  审批授权消费: 不可用（{type(exc).__name__}: {exc}）"]
+    if not isinstance(values, Mapping):
+        return []
+    durable = bool(values.get("durable", False))
+    line = (
+        "  审批授权消费: "
+        f"records={int(values.get('records', 0))}"
+        f" · reserved={int(values.get('reserved', 0))}"
+        f" · consumed={int(values.get('consumed', 0))}"
+        f" · released={int(values.get('released', 0))}"
+        f" · unknown_hold={int(values.get('unknown_hold', 0))}"
+        f" · durable={'yes' if durable else 'no'}"
+    )
+    lines = [line]
+    if not durable:
+        lines.append(
+            "  注意: 审批授权消费使用进程内存储（非持久化）；"
+            "跨重启的单次消费保护需要持久化 store（CLI 默认已注入）")
+    return lines

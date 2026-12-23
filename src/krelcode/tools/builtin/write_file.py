@@ -81,6 +81,13 @@ file when the full final content is known.
         "type": "object",
         "properties": {
             "path": {"type": "string", "description": "文件路径（相对路径基于工作区根）"},
+            "operation_id": {
+                "type": "string",
+                "description": (
+                    "可选：显式逻辑操作 ID（同一次操作重试时复用，"
+                    "用于幂等去重与副作用身份稳定）"
+                ),
+            },
             "content": {"type": "string", "description": "完整文件内容"},
         },
         "required": ["path", "content"],
