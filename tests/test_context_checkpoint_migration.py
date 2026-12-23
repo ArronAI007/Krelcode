@@ -102,3 +102,66 @@ def test_new_compact_writes_go_to_context_checkpoint_directory(
     assert not (tmp_path / ".krelcode" / "compact-checkpoints" /
                 f"{fresh.id}.json").exists()
     assert store.load(fresh.id).summary.digest == summary.digest
+
+
+def test_workspace_fingerprint_reuses_tree_walk_when_status_unchanged(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    import subprocess
+
+    from krelcode.agent.context import context_checkpoint_workspace as workspace_mod
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "--allow-empty", "-qm", "init"], cwd=root,
+                   check=True)
+    (root / "a.txt").write_text("one\n", encoding="utf-8")
+
+    workspace_mod._FINGERPRINT_CACHE.clear()
+    walks: list[Path] = []
+    original = workspace_mod._workspace_tree_digest
+
+    def counting_tree_digest(path: Path) -> str:
+        walks.append(path)
+        return original(path)
+
+    monkeypatch.setattr(
+        workspace_mod, "_workspace_tree_digest", counting_tree_digest)
+
+    first = workspace_mod.workspace_fingerprint(root)
+    second = workspace_mod.workspace_fingerprint(root)
+    assert len(walks) == 1
+    assert second.tree_digest == first.tree_digest
+    assert second.status_digest == first.status_digest
+
+    (root / "b.txt").write_text("two\n", encoding="utf-8")
+    third = workspace_mod.workspace_fingerprint(root)
+    assert len(walks) == 2
+    assert third.status_digest != first.status_digest
+    workspace_mod._FINGERPRINT_CACHE.clear()
+
+
+def test_hash_tracked_files_reuses_cache_and_invalidates_on_change(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    from krelcode.agent.context import context_checkpoint_models as models
+
+    models._FILE_HASH_CACHE.clear()
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    first = models.hash_tracked_files([target], tmp_path)
+    assert len(models._FILE_HASH_CACHE) == 1
+    second = models.hash_tracked_files([target], tmp_path)
+    assert second[0].sha256 == first[0].sha256
+
+    # 同尺寸内容变化 + 显式 mtime 变化必须让缓存失效
+    target.write_text("x = 2\n", encoding="utf-8")
+    stat = target.stat()
+    os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    third = models.hash_tracked_files([target], tmp_path)
+    assert third[0].sha256 != first[0].sha256
+    models._FILE_HASH_CACHE.clear()

@@ -449,7 +449,25 @@ def verify_file_hashes(
 
 
 
+# 进程内文件哈希缓存：key 含 inode/size/mtime/ctime，命中时跳过整文件读取。
+# 每个 turn 的 context checkpoint 都会 hash 最多 256 个 tracked files，未变化
+# 的文件不应反复读盘。
+_FILE_HASH_CACHE: dict[tuple[object, ...], tuple[str, int]] = {}
+_FILE_HASH_CACHE_MAX = 512
+
+
 def _hash_file(path: Path) -> tuple[Optional[str], int]:
+    try:
+        stat = path.stat()
+        key = (
+            str(path), stat.st_ino, stat.st_size,
+            stat.st_mtime_ns, stat.st_ctime_ns,
+        )
+    except OSError:
+        return None, 0
+    cached = _FILE_HASH_CACHE.get(key)
+    if cached is not None:
+        return cached
     digest = hashlib.sha256()
     size = 0
     try:
@@ -462,7 +480,11 @@ def _hash_file(path: Path) -> tuple[Optional[str], int]:
                 size += len(chunk)
     except OSError:
         return None, 0
-    return digest.hexdigest(), size
+    result = (digest.hexdigest(), size)
+    if len(_FILE_HASH_CACHE) >= _FILE_HASH_CACHE_MAX:
+        _FILE_HASH_CACHE.clear()
+    _FILE_HASH_CACHE[key] = result
+    return result
 
 
 def _resolve_workspace_path(root: Path, raw: str) -> Optional[Path]:
