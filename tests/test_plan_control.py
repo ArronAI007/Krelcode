@@ -434,3 +434,49 @@ def test_plan_edit_command_accepts_structured_json(tmp_path):
     assert state.plan_items == ("First", "Second")
     assert state.plan_control["revision"]["trigger_fact"] == "user split"
     assert coordinator.status is PlanApprovalStatus.PENDING
+
+
+def test_apply_default_task_shape_overrides_only_single_agent() -> None:
+    from krelcode.agent.turn.assemble.planning import apply_default_task_shape
+
+    base = ApplicationRequestFactory.from_input_source(
+        "repl", goal="long migration")
+    assert base.task_shape is TaskShape.SINGLE_AGENT
+    applied = apply_default_task_shape(base, "long-horizon")
+    assert applied is not None and applied.task_shape is TaskShape.LONG_HORIZON
+
+    explicit = ApplicationRequestFactory.from_input_source(
+        "repl", goal="multi", task_shape=TaskShape.MULTI_AGENT)
+    kept = apply_default_task_shape(explicit, "long-horizon")
+    assert kept is not None and kept.task_shape is TaskShape.MULTI_AGENT
+
+    assert apply_default_task_shape(None, "long-horizon") is None
+    assert apply_default_task_shape(base, None) is base
+
+
+def test_parser_accepts_task_shape_flag() -> None:
+    from krelcode.bootstrap.parser import build_parser
+
+    args = build_parser().parse_args(["--task-shape", "long-horizon"])
+    assert args.task_shape == "long-horizon"
+    assert build_parser().parse_args([]).task_shape is None
+
+
+def test_planner_executor_completed_node_requires_evidence() -> None:
+    nodes = (
+        PlanNode(
+            id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+            owner="planner", evidence_refs=("repo-map:1",)),
+        PlanNode(
+            id="execute", objective="Execute", status=PlanNodeStatus.COMPLETED,
+            owner="executor", depends_on=("plan",)),
+        PlanNode(
+            id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+            owner="verifier", depends_on=("execute",)),
+    )
+    with pytest.raises(ValueError, match="evidence_refs"):
+        PlanControl.from_nodes(
+            nodes,
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="completed node missing evidence",
+        )

@@ -44,7 +44,7 @@ from krelcode.agent.turn.replay.middleware_commit import MiddlewareHostMixin
 from krelcode.agent.turn.replay.loop_control import before_tool_execution, bind_loop_state, enter_waiting, record_observation, record_turn_error, record_verification_gaps, resume_waiting
 from krelcode.agent.turn.assemble.capability_lock import build_task_capability_lock
 from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
-from krelcode.agent.turn.assemble.planning import PlanControlPolicy
+from krelcode.agent.turn.assemble.planning import PlanControlPolicy, apply_default_task_shape
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler
 from krelcode.agent.turn.assemble.reminders import ReminderCatalog, ReminderSelection
 from krelcode.agent.turn.tool.tool_pool import TurnToolPool
@@ -160,6 +160,7 @@ class AgentLoop(
         acceptance_evidence_projection: Optional[
             AcceptanceEvidenceProjectionPort
         ] = None,
+        default_task_shape: Optional[str] = None,
     ) -> None:
         if external_events is not None:
             tool_context = replace(
@@ -199,6 +200,7 @@ class AgentLoop(
 
         # Non-service executor dependencies remain explicit attributes.
         self.max_steps = max_steps
+        self.default_task_shape = default_task_shape
         self.repeat_failure_limit = repeat_failure_limit
         self.tool_output_inline_limit = tool_output_inline_limit
         self.token_budget = token_budget
@@ -554,17 +556,15 @@ class AgentLoop(
             for item in (reminder_ids or ())
             if str(item).strip()
         ))
-        self.application_request = application_request
+        self.application_request = apply_default_task_shape(application_request, self.default_task_shape)
         self.agent_contract = agent_contract
         self._turn_abort_signal = TurnAbortSignal()
         snapshot = self.services.core.tool_context.runtime
         if self.runtime_snapshot_provider is not None:
             snapshot = self.runtime_snapshot_provider(snapshot)
-        snapshot = replace(
-            snapshot, turn_id=resolved_turn_id,
-            tool_allowlist=frozenset(tool_allowlist)
-            if tool_allowlist is not None else snapshot.tool_allowlist)
-        plan_control_mode = PlanControlPolicy().select_mode(application_request, permission_mode=snapshot.permission_mode)
+        allowed = frozenset(tool_allowlist) if tool_allowlist is not None else snapshot.tool_allowlist
+        snapshot = replace(snapshot, turn_id=resolved_turn_id, tool_allowlist=allowed)
+        plan_control_mode = PlanControlPolicy().select_mode(self.application_request, permission_mode=snapshot.permission_mode)
         self._turn_tool_context = replace(
             self.services.core.tool_context,
             runtime=snapshot,

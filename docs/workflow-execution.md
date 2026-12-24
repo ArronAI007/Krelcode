@@ -255,3 +255,22 @@ Action or Plan revision.
 `LocalWorkflowNodeExecutionStore` coordinate processes on one host. A
 multi-host deployment must provide shared implementations of the corresponding
 ports; these JSON files are not distributed workflow locks.
+
+## 接入状态与下一步（设计待办）
+
+`LocalWorkflowRunner` 与 `PlanScheduler` 已实现节点依赖汇合、检查点复用与副作用对账，
+但**尚未接入默认 turn / bootstrap 装配**（目前只有 `runtime/execution/__init__.py`
+导出与测试使用）。因此默认会话里 `planner_executor` 计划仍由模型按 `update_plan`
+内容自行推进，`PlanNode.runtime_task_id` / `checkpoint_id` 的写回只发生在显式调用
+`LocalWorkflowRunner.run_once()` 时。
+
+接入前需要先解决三点：
+
+1. **计划跨 turn 持久化**：`PlanControl` 目前存于回合级 `ToolContext` + `PlanUpdated`
+   事件；需要在 session/task 状态中保存可恢复的计划（含节点进度与绑定），否则父
+   turn 结束后无法继续推进节点。
+2. **节点 turn 隔离与并发**：`LoopTurnExecutor` 复合同一个 `HarnessTurnControlPort`；
+   `parallel_group` 节点并发执行需要独立的 turn/loop 或串行锁，不能与父 turn 共享
+   `AgentLoop` 历史并发运行（当前 `AgentRuntime.start_query` 单飞）。
+3. **触发点与审批**：`plan_mode` 需要人工批准后才放行；`planner_executor` 触发点应
+   在父 turn 完成/等待外部事件时由 runtime 调度，而不是在模型工具调用中途嵌套执行。

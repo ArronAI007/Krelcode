@@ -477,6 +477,7 @@ async def build_loop(
         artifact_store=artifact_store,
         media_memory=media_memory,
         external_events=external_event_broker,
+        default_task_shape=getattr(args, "task_shape", None),
     )
     loop.derived_view_runtime = derived_view_runtime
     loop.services.core.workspace_store = workspace_store

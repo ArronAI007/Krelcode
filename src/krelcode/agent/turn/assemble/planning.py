@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TypeAlias
+from dataclasses import replace
+from typing import Optional, TypeAlias
 
 from krelcode.contracts.application import (
     ApplicationRequest,
@@ -17,6 +18,21 @@ from krelcode.contracts.runtime_task import PermissionMode
 PlanControlAdapter: TypeAlias = (
     TodoControl | PlanModeControl | PlannerExecutorControl
 )
+
+
+def apply_default_task_shape(
+    request: Optional[ApplicationRequest],
+    default_shape: Optional[TaskShape | str],
+) -> Optional[ApplicationRequest]:
+    """CLI/配置指定的默认 task_shape：仅覆盖默认 SINGLE_AGENT，显式请求保持。"""
+    if request is None or default_shape is None:
+        return request
+    desired = TaskShape(default_shape)
+    if request.task_shape is not TaskShape.SINGLE_AGENT:
+        return request
+    if request.task_shape is desired:
+        return request
+    return replace(request, task_shape=desired)
 
 
 class PlanControlPolicy:

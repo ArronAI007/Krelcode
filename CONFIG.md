@@ -84,6 +84,7 @@ krelcode [子命令] [选项]
 | `--token-budget` | 不限 | 单轮 token 预算，超限优雅中止 |
 | `--retries` | 2 | LLM 瞬态失败（429/5xx/网络）重试次数，尊重 Retry-After，0 关闭 |
 | `--runtime-durability` | 按模式 | 任务状态持久化：`strict`/`balanced`/`ephemeral`；一次性运行默认 `ephemeral`，REPL 默认 `balanced` |
+| `--task-shape` | single-agent | 默认任务形态（`single-agent`/`long-horizon`/`multi-agent`/`hybrid`/`workflow`）；`long-horizon` 及以上启用 `planner_executor` 计划控制 |
 | `--context-tokens` | 窗口×75% | 压缩预算；未知模型回退 100000 |
 | `--no-compress` | — | 关闭上下文压缩（驱逐+摘要） |
 | `--no-context` | — | 跳过启动时工作区上下文注入 |

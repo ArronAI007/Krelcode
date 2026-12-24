@@ -512,6 +512,16 @@ def _validate_nodes(
         not node.owner for node in nodes
     ):
         raise ValueError("planner_executor 节点必须设置 owner")
+    if mode is PlanControlMode.PLANNER_EXECUTOR:
+        missing_evidence = [
+            node.id for node in nodes
+            if node.status is PlanNodeStatus.COMPLETED
+            and not node.evidence_refs
+        ]
+        if missing_evidence:
+            raise ValueError(
+                "planner_executor 已完成节点缺少 evidence_refs: "
+                + ", ".join(missing_evidence))
     if mode is PlanControlMode.PLANNER_EXECUTOR and nodes:
         roles = {node.role for node in nodes}
         required = {

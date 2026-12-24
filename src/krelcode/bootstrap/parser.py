@@ -125,6 +125,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--retries", type=int, default=2,
                    help="LLM 瞬态失败（429/5xx/网络）自动重试次数，指数退避（默认 2，0 关闭）")
     p.add_argument(
+        "--task-shape",
+        choices=(
+            "single-agent", "long-horizon", "multi-agent", "hybrid", "workflow",
+        ),
+        default=None,
+        help=(
+            "默认任务形态（影响计划模式选择）：single-agent / long-horizon / "
+            "multi-agent / hybrid / workflow；long-horizon 及以上会启用 "
+            "planner_executor 计划控制"))
+    p.add_argument(
         "--runtime-durability",
         choices=("strict", "balanced", "ephemeral"),
         default=None,
