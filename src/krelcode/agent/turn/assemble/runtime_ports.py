@@ -470,6 +470,7 @@ class ToolTurnHostPort(_EventHostPort, _ToolPoolHostPort, Protocol):
     _failure_counts: dict[str, int]
     _input_counter: Iterator[int]
     _turn_tool_context: "ToolContext"
+    tool_context: "ToolContext"
     prompt_profile_resolution: Optional["PromptProfileResolution"]
     agent_contract: Optional["AgentContract"]
     application_request: Optional[ApplicationRequest]

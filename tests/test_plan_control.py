@@ -480,3 +480,59 @@ def test_planner_executor_completed_node_requires_evidence() -> None:
             mode=PlanControlMode.PLANNER_EXECUTOR,
             trigger_fact="completed node missing evidence",
         )
+
+
+def test_plan_control_persists_across_turns_and_keeps_mode(tmp_path) -> None:
+    call = ToolCall("plan-1", "update_plan", {
+        "items": [
+            {
+                "id": "plan",
+                "step": "Plan the migration",
+                "status": "completed",
+                "owner": "planner",
+                "acceptance_checks": ["scope is known"],
+                "evidence_refs": ["repo-map:1"],
+            },
+            {
+                "id": "execute",
+                "step": "Apply the migration",
+                "status": "in_progress",
+                "owner": "executor",
+                "depends_on": ["plan"],
+            },
+            {
+                "id": "verify",
+                "step": "Verify rollback",
+                "status": "pending",
+                "owner": "verifier",
+                "depends_on": ["execute"],
+            },
+        ],
+        "trigger_fact": "long-horizon migration selected planner_executor",
+    })
+    loop = AgentLoop(
+        llm=MockProvider(scripted=[
+            Message.assistant(tool_calls=[call]),
+            "Plan accepted.",
+            "done",
+        ]),
+        registry=ToolRegistry([UpdatePlanTool()]),
+        tool_context=ToolContext(
+            workspace_root=tmp_path, sandbox_enabled=False),
+        policy=AllowAllPolicy(),
+        system_prompt="SYS",
+    )
+    request = ApplicationRequestFactory.from_input_source(
+        "repl", goal="long migration", task_shape=TaskShape.LONG_HORIZON)
+    assert asyncio.run(loop.run(
+        "long migration", application_request=request)) == "Plan accepted."
+    saved = loop.tool_context.plan_control
+    assert saved is not None
+    assert saved.mode is PlanControlMode.PLANNER_EXECUTOR
+
+    # 下一轮默认 single-agent 请求不应把已有计划及模式降级/丢失
+    assert asyncio.run(loop.run("follow up")) == "done"
+    assert loop.tool_context.plan_control is not None
+    assert loop._turn_tool_context.plan_control_mode is (
+        PlanControlMode.PLANNER_EXECUTOR)
+    assert loop._turn_tool_context.plan_control is not None

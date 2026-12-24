@@ -218,6 +218,11 @@ async def build_tool_run_context(
             plan_control=control,
             plan_control_mode=control.mode,
         )
+        host.tool_context = replace(
+            host.tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
         await host._emit(event)
 
     delegation_parent, usage_recorder = build_parent_delegation_context(

@@ -264,11 +264,12 @@ ports; these JSON files are not distributed workflow locks.
 内容自行推进，`PlanNode.runtime_task_id` / `checkpoint_id` 的写回只发生在显式调用
 `LocalWorkflowRunner.run_once()` 时。
 
-接入前需要先解决三点：
+接入前需要先解决三点（第 1 点已部分完成）：
 
-1. **计划跨 turn 持久化**：`PlanControl` 目前存于回合级 `ToolContext` + `PlanUpdated`
-   事件；需要在 session/task 状态中保存可恢复的计划（含节点进度与绑定），否则父
-   turn 结束后无法继续推进节点。
+1. **计划跨 turn 持久化**：`update_plan` 现在会把 `PlanControl` 同步到基础
+   `tool_context`，后续回合保留计划与模式，并随检查点 continuation 捕获/恢复；
+   `SessionTaskUpdate.plan_control` 也可在提交事件里反查计划快照。剩余：把计划
+   节点进度与 `RuntimeTask` 的 `runtime_task_id/checkpoint_id` 绑定成可恢复状态。
 2. **节点 turn 隔离与并发**：`LoopTurnExecutor` 复合同一个 `HarnessTurnControlPort`；
    `parallel_group` 节点并发执行需要独立的 turn/loop 或串行锁，不能与父 turn 共享
    `AgentLoop` 历史并发运行（当前 `AgentRuntime.start_query` 单飞）。

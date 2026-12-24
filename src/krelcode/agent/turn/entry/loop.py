@@ -562,9 +562,9 @@ class AgentLoop(
         snapshot = self.services.core.tool_context.runtime
         if self.runtime_snapshot_provider is not None:
             snapshot = self.runtime_snapshot_provider(snapshot)
-        allowed = frozenset(tool_allowlist) if tool_allowlist is not None else snapshot.tool_allowlist
-        snapshot = replace(snapshot, turn_id=resolved_turn_id, tool_allowlist=allowed)
-        plan_control_mode = PlanControlPolicy().select_mode(self.application_request, permission_mode=snapshot.permission_mode)
+        snapshot = replace(snapshot, turn_id=resolved_turn_id, tool_allowlist=(frozenset(tool_allowlist) if tool_allowlist is not None else snapshot.tool_allowlist))
+        existing_plan = self.services.core.tool_context.plan_control
+        plan_control_mode = existing_plan.mode if existing_plan is not None else PlanControlPolicy().select_mode(self.application_request, permission_mode=snapshot.permission_mode)
         self._turn_tool_context = replace(
             self.services.core.tool_context,
             runtime=snapshot,
