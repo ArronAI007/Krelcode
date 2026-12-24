@@ -479,6 +479,14 @@ async def build_loop(
         external_events=external_event_broker,
         default_task_shape=getattr(args, "task_shape", None),
     )
+    loop.services.core.progress_config = {
+        key: getattr(Settings.from_config(config).runtime, key)
+        for key in (
+            "progress_window", "progress_repeated_error_threshold",
+            "progress_no_fact_threshold", "progress_stagnant_plan_threshold",
+            "progress_max_replans",
+        )
+    }
     loop.derived_view_runtime = derived_view_runtime
     loop.services.core.workspace_store = workspace_store
     skill_manager.set_runtime_context(

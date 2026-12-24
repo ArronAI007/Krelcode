@@ -438,6 +438,11 @@ retry_attempts = 1                    # 默认不重试
 retry_backoff_seconds = 0             # 指数退避基数
 retry_on_failure = false
 retry_on_timeout = false
+# progress_window = 8               # ProgressMonitor 观察窗口步数
+# progress_repeated_error_threshold = 3   # 同签名错误重复 N 次判定停滞
+# progress_no_fact_threshold = 4    # 连续 N 步无新事实判定无进展
+# progress_stagnant_plan_threshold = 4    # 计划不变 N 步判定无进展
+# progress_max_replans = 1          # 允许的 REPLAN 次数（缺省用 agent contract）
 
 [environment]
 strict_contract = true               # Contract 能力不满足时 fail-closed

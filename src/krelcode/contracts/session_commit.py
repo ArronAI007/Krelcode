@@ -47,6 +47,8 @@ class SessionTaskUpdate:
     metadata: Mapping[str, object] = field(default_factory=dict)
     #: 与本次 Task 提交相关的副作用 effect_id（恢复时一条链查到底）
     side_effect_ids: tuple[str, ...] = ()
+    #: 可选的计划快照（节点进度），供恢复时还原 PlanControl
+    plan_control: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -67,6 +69,7 @@ class SessionTaskUpdate:
         object.__setattr__(self, "metadata", _mapping(self.metadata))
         object.__setattr__(
             self, "side_effect_ids", _strings(self.side_effect_ids))
+        object.__setattr__(self, "plan_control", _mapping(self.plan_control))
         if not self.task_id:
             raise ValueError("SessionTaskUpdate.task_id 不能为空")
 
@@ -86,6 +89,7 @@ class SessionTaskUpdate:
             "event_id": self.event_id,
             "metadata": dict(self.metadata),
             "side_effect_ids": list(self.side_effect_ids),
+            "plan_control": dict(self.plan_control),
         }
 
     @classmethod
@@ -100,6 +104,7 @@ class SessionTaskUpdate:
             event_id=str(raw.get("event_id") or ""),
             metadata=_mapping(raw.get("metadata")),
             side_effect_ids=_strings(raw.get("side_effect_ids")),
+            plan_control=_mapping(raw.get("plan_control")),
         )
 
 

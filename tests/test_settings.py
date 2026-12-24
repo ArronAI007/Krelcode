@@ -284,3 +284,27 @@ def test_parser_accepts_runtime_durability_flag() -> None:
     args = parser.parse_args(["--runtime-durability", "ephemeral"])
     assert args.runtime_durability == "ephemeral"
     assert parser.parse_args([]).runtime_durability is None
+
+
+def test_progress_thresholds_are_configurable() -> None:
+    defaults = Settings.from_config({}).runtime
+    assert defaults.progress_window == 8
+    assert defaults.progress_repeated_error_threshold == 3
+    assert defaults.progress_no_fact_threshold == 4
+    assert defaults.progress_stagnant_plan_threshold == 4
+    assert defaults.progress_max_replans is None
+
+    configured = Settings.from_config({
+        "runtime": {
+            "progress_window": 4,
+            "progress_repeated_error_threshold": 5,
+            "progress_no_fact_threshold": 2,
+            "progress_stagnant_plan_threshold": 3,
+            "progress_max_replans": 2,
+        }
+    }).runtime
+    assert configured.progress_window == 4
+    assert configured.progress_repeated_error_threshold == 5
+    assert configured.progress_no_fact_threshold == 2
+    assert configured.progress_stagnant_plan_threshold == 3
+    assert configured.progress_max_replans == 2

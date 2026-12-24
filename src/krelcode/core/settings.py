@@ -211,6 +211,11 @@ class RuntimeSettings:
     retry_backoff_seconds: float = 0.0
     retry_on_failure: bool = False
     retry_on_timeout: bool = False
+    progress_window: int = 8
+    progress_repeated_error_threshold: int = 3
+    progress_no_fact_threshold: int = 4
+    progress_stagnant_plan_threshold: int = 4
+    progress_max_replans: Optional[int] = None
     lifecycle: str = ""
     workspace_access: str = ""
     allowed_read_roots: Tuple[str, ...] = ()
@@ -247,6 +252,9 @@ class RuntimeSettings:
             retry_backoff_seconds=r.real("retry_backoff_seconds", 0.0),
             retry_on_failure=r.flag("retry_on_failure", False),
             retry_on_timeout=r.flag("retry_on_timeout", False),
+            progress_window=max(2, r.number("progress_window", 8)), progress_repeated_error_threshold=max(2, r.number("progress_repeated_error_threshold", 3)),
+            progress_no_fact_threshold=max(2, r.number("progress_no_fact_threshold", 4)), progress_stagnant_plan_threshold=max(2, r.number("progress_stagnant_plan_threshold", 4)),
+            progress_max_replans=(max(0, r.number("progress_max_replans", 1)) if r.has("progress_max_replans") else None),
             lifecycle=r.text("lifecycle"),
             workspace_access=r.text("workspace_access"),
             allowed_read_roots=r.texts("allowed_read_roots"),

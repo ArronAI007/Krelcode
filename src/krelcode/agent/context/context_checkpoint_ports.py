@@ -234,6 +234,7 @@ class CheckpointLoopPort(Protocol):
     @property
     def context_attachments(self) -> "ContextAttachmentStore": ...
     tool_context: ToolContext
+    _turn_tool_context: ToolContext
     context_manager: Optional["ContextManager"]
     @property
     def working_context_store(self) -> WorkingStorePort: ...

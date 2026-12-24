@@ -55,7 +55,7 @@ from .cancel_budget import (
 )
 from .loop_state import AgentLoopStateMachine
 from ..model.model_turn import finish_reason_failure
-from .progress import ProgressMonitor, record_recovery_decision
+from .progress import ProgressMonitor, progress_monitor_from_config, record_recovery_decision
 from ..assemble.runtime_ports import LLMTurnResultPort, LoopRunnerHostPort
 from ..assemble.budget_control import (
     BudgetControlHost,
@@ -145,10 +145,11 @@ class TurnLoopRunner:
             ),
             model=self.budget_model,
         )
-        self.progress = ProgressMonitor(
-            max_replans=(
-                host.agent_contract.max_recovery_attempts
-                if host.agent_contract is not None else 1))
+        services = getattr(host, "services", None)
+        core = getattr(services, "core", None)
+        self.progress = progress_monitor_from_config(
+            getattr(core, "progress_config", None),
+            max_replans_fallback=(host.agent_contract.max_recovery_attempts if host.agent_contract is not None else 1))
         return budget_host
 
     async def _steps(self, budget_host: BudgetControlHost) -> str:

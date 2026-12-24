@@ -342,7 +342,8 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
             else self.loop.agent_contract.acceptance.criteria
             if self.loop.agent_contract is not None else ()
         )
-        tool_context = self.loop.tool_context
+        tool_context = (
+            self.loop._turn_tool_context or self.loop.tool_context)
         plan_control = tool_context.plan_control
         plan = (
             plan_control.as_dict()
@@ -666,22 +667,23 @@ class SessionContinuationAdapter(RuntimeContinuationPort):
                     images=list(directive.images) or None,
                 ))
                 history_text += "\n" + directive.text
+        if continuation.plan:
+            control = PlanControl.from_mapping(continuation.plan)
+            self.loop.tool_context = replace(
+                self.loop.tool_context,
+                plan_control=control,
+                plan_control_mode=control.mode,
+            )
+            store.record_plan(
+                tuple(node.objective for node in control.nodes),
+                tuple(PlanNodeStatus(node.status).value for node in control.nodes),
+                active_index=-1,
+                explanation="recovery:projected_steering",
+            )
         projected_ids = continuation.metadata.get(
             "recovery_projected_directive_ids")
-        if not projected_ids or not continuation.plan:
+        if not projected_ids:
             return
-        control = PlanControl.from_mapping(continuation.plan)
-        self.loop.tool_context = replace(
-            self.loop.tool_context,
-            plan_control=control,
-            plan_control_mode=control.mode,
-        )
-        store.record_plan(
-            tuple(node.objective for node in control.nodes),
-            tuple(PlanNodeStatus(node.status).value for node in control.nodes),
-            active_index=-1,
-            explanation="recovery:projected_steering",
-        )
 
     def _requeue_pending_directives(
         self,

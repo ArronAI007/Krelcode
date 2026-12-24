@@ -465,3 +465,44 @@ def test_task_retry_reconciles_unknown_side_effect_before_retrying() -> None:
         assert state.side_effects[0].status is SideEffectStatus.NOT_APPLIED
 
     asyncio.run(scenario())
+
+
+def test_progress_monitor_from_config_and_fact_signal() -> None:
+    from krelcode.agent.turn.replay.progress import (
+        _observation_digest,
+        progress_monitor_from_config,
+    )
+    from krelcode.contracts.loop import Observation, ObservationSource, ObservationStatus
+
+    monitor = progress_monitor_from_config(
+        {
+            "progress_window": 4,
+            "progress_repeated_error_threshold": 5,
+            "progress_no_fact_threshold": 2,
+            "progress_stagnant_plan_threshold": 3,
+            "progress_max_replans": 2,
+        },
+        max_replans_fallback=9,
+    )
+    assert monitor.window == 4
+    assert monitor.repeated_error_threshold == 5
+    assert monitor.no_fact_threshold == 2
+    assert monitor.stagnant_plan_threshold == 3
+    assert monitor.max_replans == 2
+
+    fallback = progress_monitor_from_config({}, max_replans_fallback=9)
+    assert fallback.max_replans == 9
+
+    def obs(path: str) -> Observation:
+        return Observation(
+            observation_id=f"obs-{path}",
+            turn_id="t1",
+            source=ObservationSource.TOOL,
+            kind="tool.result",
+            status=ObservationStatus.OK,
+            summary="same summary",
+            data={"content_hash": "same", "path": path},
+        )
+
+    assert _observation_digest(obs("src/a.py")) != _observation_digest(obs("src/b.py"))
+    assert _observation_digest(obs("src/a.py")) == _observation_digest(obs("src/a.py"))

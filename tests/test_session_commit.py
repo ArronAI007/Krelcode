@@ -529,3 +529,15 @@ def test_session_commit_records_side_effect_ids_in_task_event(
             "effect-a", "effect-b"]
 
     asyncio.run(scenario())
+
+
+def test_session_task_update_roundtrips_plan_control() -> None:
+    control = {"mode": "todo", "nodes": [{"id": "a", "objective": "A"}]}
+    update = SessionTaskUpdate(
+        task_id="parent-task",
+        expected_sequence=1,
+        plan_control=control,
+    )
+    assert update.plan_control == control
+    restored = SessionTaskUpdate.from_dict(update.to_dict())
+    assert restored.plan_control == control

@@ -424,6 +424,8 @@ class SessionCommitService(SessionCommitPort):
             })
             if update.side_effect_ids:
                 payload["side_effect_ids"] = list(update.side_effect_ids)
+            if update.plan_control:
+                payload["plan_control"] = dict(update.plan_control)
             if request.document_patch is not None:
                 document = self._require_document(
                     request, request.document_patch.document_id)

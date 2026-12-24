@@ -174,12 +174,29 @@ def _new_fact_digests(
     return tuple(discovered)
 
 
+def _fact_signal(data: Mapping[str, object]) -> str:
+    """强进展信号：路径/命令/退出码/产物/节点等，而不只是文本摘要。"""
+    keys = (
+        "tool_name", "path", "file_path", "command", "exit_code",
+        "changed_paths", "artifact_ids", "workflow_node_id",
+        "plan_revision",
+    )
+    parts = []
+    for key in keys:
+        value = data.get(key)
+        if value in (None, "", [], ()):
+            continue
+        parts.append(f"{key}={value}")
+    return "|".join(parts)
+
+
 def _observation_digest(observation: Observation) -> str:
     data = observation.data
     return ":".join((
         observation.kind,
         str(data.get("content_hash") or ""),
         str(data.get("result_data") or ""),
+        _fact_signal(data),
         observation.summary,
     ))
 
@@ -227,8 +244,40 @@ def _plan_signature(
     )
 
 
+def progress_monitor_from_config(
+    config: object,
+    *,
+    max_replans_fallback: int = 1,
+) -> ProgressMonitor:
+    """从 [runtime] progress_* 配置构造 ProgressMonitor（缺省回落默认值）。"""
+    values = config if isinstance(config, Mapping) else {}
+
+    def _int(key: str, default: int) -> int:
+        raw = values.get(key)
+        if isinstance(raw, bool) or raw is None:
+            return default
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return default
+
+    max_replans_raw = values.get("progress_max_replans")
+    max_replans = (
+        _int("progress_max_replans", max_replans_fallback)
+        if max_replans_raw is not None else max_replans_fallback
+    )
+    return ProgressMonitor(
+        window=_int("progress_window", 8),
+        repeated_error_threshold=_int("progress_repeated_error_threshold", 3),
+        no_fact_threshold=_int("progress_no_fact_threshold", 4),
+        stagnant_plan_threshold=_int("progress_stagnant_plan_threshold", 4),
+        max_replans=max_replans,
+    )
+
+
 __all__ = [
     "ProgressMonitor",
     "RecoveryHostPort",
+    "progress_monitor_from_config",
     "record_recovery_decision",
 ]

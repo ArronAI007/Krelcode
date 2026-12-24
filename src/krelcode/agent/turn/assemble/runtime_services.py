@@ -384,6 +384,8 @@ class CoreRuntimeServices:
     runtime_snapshot_port: Optional[object] = None
     artifact_store: Optional["ArtifactStorePort"] = None
     workspace_store: Optional["WorkspaceStorePort"] = None
+    #: ProgressMonitor 阈值配置（来自 [runtime].progress_*，bootstrap 注入）
+    progress_config: Optional[Mapping[str, object]] = None
 
 
 @dataclass(slots=True)
