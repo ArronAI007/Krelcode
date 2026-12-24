@@ -11,6 +11,7 @@ from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.governance import ControlPlanePort
+from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeResourcePort, RuntimeResourceRegistryPort, RuntimeSnapshot
 from krelcode.contracts.gateway_routing_policy import RoutingTaskState
@@ -101,6 +102,12 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         mcp_supervisor = getattr(self._loop, "mcp_supervisor", None)
         rebind_roots = getattr(mcp_supervisor, "rebind_roots", None)
         if environment is None:
+            current = self._loop.tool_context
+            self._base_tool_context = replace(
+                self._base_tool_context,
+                plan_control=current.plan_control,
+                plan_control_mode=current.plan_control_mode,
+            )
             self._loop.tool_context = self._base_tool_context
             if callable(rebind_roots):
                 rebind_roots(self._base_tool_context.workspace_root)
@@ -109,6 +116,12 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
         contract = (
             EnvironmentContract.from_mapping(raw_contract)
             if isinstance(raw_contract, Mapping) else None
+        )
+        current = self._loop.tool_context
+        self._base_tool_context = replace(
+            self._base_tool_context,
+            plan_control=current.plan_control,
+            plan_control_mode=current.plan_control_mode,
         )
         rebound_sandbox = self._base_tool_context.sandbox
         rebind = getattr(rebound_sandbox, "rebind", None)
@@ -140,6 +153,26 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
     ) -> None:
         self._loop.verification_ports = dict(
             ports if isinstance(ports, Mapping) else {})
+
+    def plan_control(self) -> "PlanControl | None":
+        current = self._loop._turn_tool_context.plan_control
+        if current is not None:
+            return current
+        return self._loop.services.core.tool_context.plan_control
+
+    def store_plan_control(self, control: "PlanControl") -> None:
+        base = replace(
+            self._base_tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
+        self._base_tool_context = base
+        self._loop.tool_context = base
+        self._loop._turn_tool_context = replace(
+            self._loop._turn_tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
 
     def validate_harness_release(
         self,

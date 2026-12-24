@@ -13,6 +13,7 @@ from .gateway_routing_policy import RoutingTaskState
 from .checkpoint import CheckpointMetricsSummary, CheckpointPruneResult, CheckpointRetentionPolicy, CheckpointTrigger, IncrementalCheckpointDecision
 from .isolation import TaskCapabilityGrant
 from .environment import EnvironmentInstance
+from .plan_control import PlanControl
 from .identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from .loop import WaitCondition
 from .task_lifecycle import EventLogIntegrityResult, TaskEventCompactionResult, TaskEventRetentionPolicy
@@ -370,6 +371,10 @@ class HarnessTurnControlPort(Protocol):
         self,
         environment: Optional[EnvironmentInstance],
     ) -> None: ...
+
+    def plan_control(self) -> "PlanControl | None": ...
+
+    def store_plan_control(self, control: "PlanControl") -> None: ...
 
     def validate_harness_release(
         self,

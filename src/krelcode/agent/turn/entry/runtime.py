@@ -37,7 +37,15 @@ from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
 from krelcode.contracts.environment_runtime import EnvironmentLease, EnvironmentLifecyclePort
 from krelcode.contracts.governance import ControlPlanePort
-from krelcode.contracts.runtime_task import RuntimeRetryPolicy
+from krelcode.contracts.plan_control import PlanControl
+from krelcode.contracts.runtime_task import (
+    AcceptanceContractReference,
+    RuntimeRetryPolicy,
+    RuntimeTask,
+    TaskSubmission,
+    acceptance_contract_digest,
+)
+from krelcode.contracts.workflow_execution import PlanWorkflowDispatchPort
 from krelcode.contracts.identity import HarnessReleaseIdentity, RuntimeIdentity, RuntimeSandboxBinding
 from krelcode.contracts.runtime_state import RuntimeCheckpointRef, RuntimeStateRef, RuntimeTaskState
 from krelcode.contracts.runtime_ports import HarnessTurnControlPort, RuntimeSnapshot, RuntimeResourceRegistryPort, RuntimeTaskRuntimePort, RuntimeContinuationPort
@@ -191,6 +199,7 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     release_control: Optional[object] = None
     release_control_store: Optional[object] = None
     release_rollback: Optional[object] = None
+    plan_workflow: Optional[PlanWorkflowDispatchPort] = None
 
     def __init__(
         self,
@@ -460,6 +469,42 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             raise RuntimeError("Authoritative side-effect query unavailable")
         register(system, resolver)
 
+
+    async def dispatch_plan_workflow(
+        self,
+        control: Optional[PlanControl] = None,
+        *,
+        template: Optional[TaskSubmission] = None,
+    ) -> Optional[PlanControl]:
+        """显式把计划的可执行节点提交为 Runtime 子任务（需要注入 driver）。
+
+        节点 turn 通过串行锁复用同一 turn host，避免与父 turn 并发污染历史；
+        调用方应在没有活动 turn 时使用（例如等待用户批准 plan_mode 之后）。
+        """
+        target = control or self._turn.plan_control()
+        if target is None:
+            return None
+        driver = self.plan_workflow
+        if driver is None:
+            raise RuntimeError("workflow driver 未注入")
+        if template is None:
+            request = self.loop.application_request
+            if request is None:
+                raise RuntimeError(
+                    "dispatch_plan_workflow 需要 application_request 或 template")
+            task = RuntimeTask(
+                turn_id="", message=request.goal, application=request)
+            template = TaskSubmission(
+                name=request.goal,
+                task=task,
+                acceptance_ref=AcceptanceContractReference(
+                    contract_id="workflow-template",
+                    digest=acceptance_contract_digest(request.acceptance),
+                ),
+            )
+        updated = await driver.dispatch(target, template=template)
+        self._turn.store_plan_control(updated)
+        return updated
 
     def start_query(
         self,

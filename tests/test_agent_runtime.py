@@ -145,3 +145,8 @@ def test_close_releases_subagents_and_mcp_once(tmp_path):
     asyncio.run(scenario())
     assert subagents.calls == 1
     assert supervisor.calls == 1
+
+
+def test_dispatch_plan_workflow_without_plan_returns_none(tmp_path):
+    runtime = AgentRuntime(make_loop(tmp_path))
+    assert asyncio.run(runtime.dispatch_plan_workflow()) is None

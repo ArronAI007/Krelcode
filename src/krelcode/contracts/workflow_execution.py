@@ -315,7 +315,19 @@ class WorkflowWaitResolverPort(Protocol):
     ) -> tuple[str, str]: ...
 
 
+class PlanWorkflowDispatchPort(Protocol):
+    """Explicit plan -> Runtime node dispatch boundary (composed by bootstrap)."""
+
+    async def dispatch(
+        self,
+        control: PlanControl,
+        *,
+        template: TaskSubmission | None = None,
+    ) -> PlanControl: ...
+
+
 __all__ = [
+    "PlanWorkflowDispatchPort",
     "WorkflowBranchCancellation",
     "WorkflowBranchCancellationStatus",
     "WorkflowExecutionCycle",

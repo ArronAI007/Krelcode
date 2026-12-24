@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, replace
-from typing import Mapping, Optional, cast
+from pathlib import Path
+from typing import Callable, Mapping, Optional, cast
 
 from ... import __version__
 from ...agent.context.context_checkpoint_ports import CheckpointLoopPort
 from ...agent.turn.entry.loop import AgentLoop
+from ...agent.turn.entry.query_executor import LoopTurnExecutor
 from ...agent.turn.entry.runtime import AgentRuntime
 from ...application.acceptance import DefaultAcceptanceEvaluator
 from ...contracts.identity import (
@@ -17,7 +20,9 @@ from ...contracts.identity import (
 )
 from ...contracts.release_lifecycle import ReleaseBatchStatus
 from ...contracts.runtime_release import RuntimeReleaseManifest
-from ...contracts.runtime_task import RuntimeRetryPolicy
+from ...contracts.plan_control import PlanControl
+from ...contracts.runtime_ports import RuntimeTaskExecutorPort
+from ...contracts.runtime_task import RuntimeRetryPolicy, RuntimeTask, TaskSubmission
 from ...contracts.safety import SandboxPort
 from ...contracts.storage_scope import (
     StorageScopeError,
@@ -37,6 +42,13 @@ from ...runtime.execution.external_state import (
 )
 from ...runtime.execution.resources import LocalRuntimeResourceRegistry
 from ...runtime.execution.task_runtime import LocalTaskRuntime
+from ...runtime.execution.workflow_runner import (
+    LocalWorkflowNodeExecutionStore,
+    LocalWorkflowRunner,
+    TemplateWorkflowSubmissionFactory,
+    WaitStoreWorkflowWaitResolver,
+)
+from ...storage.workflow_checkpoint_store import LocalWorkflowCheckpointBindingStore
 from ...session.continuation import SessionContinuationAdapter
 from ...session.memory import MemoryStore
 from ...session.recovery_resources import RuntimeResourceInventory
@@ -60,6 +72,96 @@ from .context import ApplicationBuildContext, BuildStageError
 from .core_mcp import CoreMCPRuntime
 from .interactions import InteractionServices
 from .task_state_guard import open_task_runtime
+
+
+class _SerializedTurnExecutor(RuntimeTaskExecutorPort):
+    """Run one workflow node turn at a time on the shared harness turn host."""
+
+    def __init__(
+        self,
+        inner: RuntimeTaskExecutorPort,
+        lock: asyncio.Lock,
+    ) -> None:
+        self._inner = inner
+        self._lock = lock
+
+    async def execute(self, task: RuntimeTask) -> str:
+        async with self._lock:
+            return await self._inner.execute(task)
+
+
+class LocalPlanWorkflowDispatcher:
+    """Explicit PlanControl -> LocalWorkflowRunner dispatch (bootstrap-owned)."""
+
+    def __init__(
+        self,
+        *,
+        runtime_port: object,
+        turn_host: object,
+        node_store: LocalWorkflowNodeExecutionStore,
+        binding_store: LocalWorkflowCheckpointBindingStore,
+        wait_store: object | None = None,
+        session_id_provider: Callable[[], str] = lambda: "",
+    ) -> None:
+        self._runtime = runtime_port
+        self._turn_host = turn_host
+        self._node_store = node_store
+        self._binding_store = binding_store
+        self._wait_store = wait_store
+        self._session_id_provider = session_id_provider
+        self._lock = asyncio.Lock()
+
+    async def dispatch(
+        self,
+        control: PlanControl,
+        *,
+        template: TaskSubmission | None = None,
+    ) -> PlanControl:
+        if template is None:
+            raise RuntimeError("dispatch_plan_workflow 需要 template submission")
+        run_id = str(
+            control.metadata.get("plan_id") or control.revision.revision_id)
+        executors: dict[str, RuntimeTaskExecutorPort] = {}
+        for node in control.nodes:
+            inner = LoopTurnExecutor(
+                self._turn_host,  # type: ignore[arg-type]
+                session_id=self._session_id_provider(),
+            )
+            executors[node.id] = _SerializedTurnExecutor(inner, self._lock)
+        resolver = (
+            WaitStoreWorkflowWaitResolver(self._wait_store)
+            if self._wait_store is not None else None)
+        runner = LocalWorkflowRunner(
+            self._runtime,  # type: ignore[arg-type]
+            run_id=run_id,
+            binding_store=self._binding_store,
+            execution_store=self._node_store,
+            submission_factory=TemplateWorkflowSubmissionFactory(template),
+            executors=executors,
+            wait_resolver=resolver,
+        )
+        cycle = await runner.run_once(control)
+        return cycle.plan
+
+
+def wire_plan_workflow_driver(
+    runtime: AgentRuntime,
+    task_runtime: object,
+    workspace_root: Path,
+) -> LocalPlanWorkflowDispatcher:
+    """把显式 workflow 调度器注入 AgentRuntime（单飞/串行节点 turn）。"""
+    layout = WorkspaceLayout.for_workspace(workspace_root)
+    dispatcher = LocalPlanWorkflowDispatcher(
+        runtime_port=task_runtime,
+        turn_host=runtime.turn_host,
+        node_store=LocalWorkflowNodeExecutionStore(layout.workflow_nodes),
+        binding_store=LocalWorkflowCheckpointBindingStore(
+            layout.workflow_checkpoint_bindings),
+        wait_store=getattr(task_runtime, "wait_store", None),
+        session_id_provider=lambda: getattr(runtime, "_session_id", "") or "",
+    )
+    runtime.plan_workflow = dispatcher
+    return dispatcher
 
 
 @dataclass(frozen=True)
@@ -350,6 +452,8 @@ async def build_core_execution(
         release_control,
         agent_gateway,
     )
+    wire_plan_workflow_driver(
+        runtime, task_runtime, loop.tool_context.workspace_root)
     return CoreExecutionRuntime(
         runtime=runtime,
         agent_gateway=agent_gateway,

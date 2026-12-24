@@ -53,14 +53,11 @@ from ...contracts.workflow_execution import (
     WorkflowWaitResolverPort,
 )
 
-
 from .workflow_recovery import WorkflowBranchRecoveryMixin
 
 from .workflow_status import _compensation_required, _workflow_status
 
-
 from .workflow_checkpoint_binding import WorkflowCheckpointMixin
-
 
 class InMemoryWorkflowNodeExecutionStore:
     def __init__(self) -> None:
@@ -114,7 +111,6 @@ class InMemoryWorkflowNodeExecutionStore:
                     item.node_id,
                 ),
             ))
-
 
 class LocalWorkflowNodeExecutionStore:
     """Persistent host-local workflow node to Runtime Task index."""
@@ -760,6 +756,16 @@ WorkflowBranchRecoveryMixin):
         else:
             mapped = PlanNodeStatus.IN_PROGRESS
         attempts = int(str(execution.metadata.get("attempts") or 0))
+        evidence_refs = node.evidence_refs
+        if mapped is PlanNodeStatus.COMPLETED:
+            additions = tuple(
+                ref for ref in (
+                    f"workflow-checkpoint:{execution.checkpoint_id}"
+                    if execution.checkpoint_id else "",
+                    f"runtime-task:{execution.runtime_task_id}"
+                    if execution.runtime_task_id else "",
+                ) if ref)
+            evidence_refs = tuple(dict.fromkeys((*evidence_refs, *additions)))
         return replace(
             node,
             status=mapped,
@@ -767,14 +773,12 @@ WorkflowBranchRecoveryMixin):
             checkpoint_id=execution.checkpoint_id,
             wait_id=execution.wait_id,
             approval_case_id=execution.approval_case_id,
+            evidence_refs=evidence_refs,
             completed_at=(
                 execution.updated_at
                 if mapped.terminal else node.completed_at),
             retry_count=max(0, attempts - 1),
         )
-
-
-
 
 
 # re-exported from .workflow_status (public surface preserved)

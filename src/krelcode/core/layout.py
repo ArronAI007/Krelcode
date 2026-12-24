@@ -172,6 +172,14 @@ class WorkspaceLayout:
     def exports(self) -> Path:
         return self.root / "exports"
 
+    @property
+    def workflow_nodes(self) -> Path:
+        return self.root / "workflows" / "node-executions.json"
+
+    @property
+    def workflow_checkpoint_bindings(self) -> Path:
+        return self.root / "workflows" / "checkpoint-bindings.json"
+
     # -- approvals and policy ---------------------------------------------
     @property
     def approvals(self) -> Path:

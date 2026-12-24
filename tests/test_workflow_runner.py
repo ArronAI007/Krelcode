@@ -591,6 +591,7 @@ def test_any_success_cancel_failure_is_reported_and_late_result_audited(
                     objective="Root",
                     status=PlanNodeStatus.COMPLETED,
                     owner="planner",
+                    evidence_refs=("fixture:root",),
                 ),
                 PlanNode(
                     id="fast",
@@ -796,3 +797,78 @@ def test_plan_view_exposes_wait_retry_checkpoint_and_cancel_reason() -> None:
     assert "approval=case-1" in rendered
     assert "checkpoint=checkpoint-1234567" in rendered
     assert "reason=awaiting approver" in rendered
+
+
+def test_agent_runtime_explicit_plan_workflow_dispatch(tmp_path) -> None:
+    from dataclasses import replace as dc_replace
+
+    from krelcode.agent.turn.entry.loop import AgentLoop
+    from krelcode.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.bootstrap.application_stages.core_execution import (
+        wire_plan_workflow_driver,
+    )
+    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.safety.policy import AllowAllPolicy
+    from krelcode.safety.tool_context import ToolContext
+    from krelcode.tools.registry import ToolRegistry
+
+    async def scenario() -> None:
+        loop = AgentLoop(
+            llm=MockProvider(scripted=["executor done", "verify done"]),
+            registry=ToolRegistry(),
+            tool_context=ToolContext(
+                workspace_root=tmp_path, sandbox_enabled=False),
+            policy=AllowAllPolicy(),
+            system_prompt="SYS",
+        )
+        task_runtime = LocalTaskRuntime(state_path=tmp_path / "tasks.json")
+        runtime = AgentRuntime(loop, task_runtime=task_runtime)
+        request = ApplicationRequestFactory.from_input_source(
+            "headless", goal="plan workflow")
+        loop.application_request = request
+        control = PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                    owner="planner", evidence_refs=("read:1",)),
+                PlanNode(
+                    id="execute", objective="Execute", status=PlanNodeStatus.PENDING,
+                    owner="executor", depends_on=("plan",)),
+                PlanNode(
+                    id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+                    owner="verifier", depends_on=("execute",)),
+            ),
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="planner_executor dispatch",
+        )
+        loop.tool_context = dc_replace(
+            loop.tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
+        wire_plan_workflow_driver(runtime, task_runtime, tmp_path)
+
+        first = await runtime.dispatch_plan_workflow()
+        assert first is not None
+        execute_node = next(n for n in first.nodes if n.id == "execute")
+        assert execute_node.status is PlanNodeStatus.IN_PROGRESS
+        assert execute_node.runtime_task_id
+        await task_runtime.wait(execute_node.runtime_task_id)
+
+        second = await runtime.dispatch_plan_workflow()
+        assert second is not None
+        done = {node.id: node for node in second.nodes}
+        assert done["execute"].status is PlanNodeStatus.COMPLETED
+        assert done["execute"].runtime_task_id == execute_node.runtime_task_id
+        assert done["verify"].runtime_task_id != ""
+
+        await task_runtime.wait(done["verify"].runtime_task_id)
+        third = await runtime.dispatch_plan_workflow()
+        assert third is not None
+        assert {n.id: n.status for n in third.nodes}["verify"] is (
+            PlanNodeStatus.COMPLETED)
+        assert loop.tool_context.plan_control is not None
+        assert loop.tool_context.plan_control.nodes[2].status is (
+            PlanNodeStatus.COMPLETED)
+
+    asyncio.run(scenario())
