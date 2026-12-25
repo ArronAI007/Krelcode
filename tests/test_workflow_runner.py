@@ -1331,3 +1331,123 @@ def test_plan_revision_change_cancels_stale_node_executions() -> None:
         ) >= 1
 
     asyncio.run(scenario())
+
+
+def test_node_context_isolation_routes_to_inline_subagent_and_fail_closed(
+    tmp_path,
+) -> None:
+    from dataclasses import replace as dc_replace
+    from types import SimpleNamespace
+
+    from krelcode.agent.turn.entry.loop import AgentLoop
+    from krelcode.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.bootstrap.application_stages.core_execution import (
+        wire_plan_workflow_driver,
+    )
+    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.safety.policy import AllowAllPolicy
+    from krelcode.safety.tool_context import ToolContext
+    from krelcode.tools.registry import ToolRegistry
+
+    class _FakeSubagents:
+        def __init__(self) -> None:
+            self.definitions: list[str] = []
+            self._handles: dict[str, object] = {}
+
+        async def spawn(self, task, *, definition="", inline=False):
+            assert inline is True
+            self.definitions.append(definition)
+            agent_id = f"a{len(self.definitions)}"
+            handle = SimpleNamespace(
+                id=agent_id, error=None, result=f"isolated:{task}")
+            self._handles[agent_id] = handle
+            return handle
+
+        async def wait(self, agent_id, timeout=None):
+            del timeout
+            return self._handles[agent_id]
+
+    async def scenario() -> None:
+        loop = AgentLoop(
+            llm=MockProvider(scripted=[]),
+            registry=ToolRegistry(),
+            tool_context=ToolContext(
+                workspace_root=tmp_path, sandbox_enabled=False),
+            policy=AllowAllPolicy(),
+            system_prompt="SYS",
+        )
+        task_runtime = LocalTaskRuntime(state_path=tmp_path / "tasks.json")
+        runtime = AgentRuntime(loop, task_runtime=task_runtime)
+        loop.application_request = ApplicationRequestFactory.from_input_source(
+            "repl", goal="context isolation")
+        control = PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                    owner="planner", evidence_refs=("read:1",)),
+                PlanNode(
+                    id="isolated", objective="Isolated work",
+                    status=PlanNodeStatus.PENDING, owner="executor",
+                    depends_on=("plan",), context_isolation="isolated"),
+                PlanNode(
+                    id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+                    owner="verifier", depends_on=("isolated",)),
+            ),
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="context isolation",
+        )
+        loop.tool_context = dc_replace(
+            loop.tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
+        fake = _FakeSubagents()
+        wire_plan_workflow_driver(
+            runtime, task_runtime, tmp_path, subagents=fake)
+        first = await runtime.dispatch_plan_workflow()
+        assert first is not None
+        node = next(n for n in first.nodes if n.id == "isolated")
+        assert node.runtime_task_id
+        await task_runtime.wait(node.runtime_task_id)
+        assert fake.definitions == ["general-purpose"]
+
+        # 无 subagent manager 时 isolated 节点必须 fail-closed 并给出可见错误
+        second_runtime = AgentRuntime(loop, task_runtime=task_runtime)
+        pending_control = PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                    owner="planner", evidence_refs=("read:1",)),
+                PlanNode(
+                    id="isolated", objective="Isolated work v2",
+                    status=PlanNodeStatus.PENDING, owner="executor",
+                    depends_on=("plan",), context_isolation="isolated"),
+                PlanNode(
+                    id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+                    owner="verifier", depends_on=("isolated",)),
+            ),
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="no subagents",
+        )
+        loop.tool_context = dc_replace(
+            loop.tool_context,
+            plan_control=pending_control,
+            plan_control_mode=pending_control.mode,
+        )
+        wire_plan_workflow_driver(second_runtime, task_runtime, tmp_path)
+        isolated_plan = await second_runtime.dispatch_plan_workflow()
+        assert isolated_plan is not None
+        failing = next(
+            n for n in isolated_plan.nodes if n.id == "isolated")
+        assert failing.runtime_task_id
+        try:
+            await task_runtime.wait(failing.runtime_task_id)
+        except Exception:
+            pass
+        state = task_runtime.inspect(failing.runtime_task_id)
+        assert state.status is RuntimeTaskStatus.FAILED
+        detail = state.error or (
+            state.error_info.message if state.error_info is not None else "")
+        assert "context_isolation" in detail
+
+    asyncio.run(scenario())

@@ -64,6 +64,8 @@ class PlanNode:
     depends_on: tuple[str, ...] = ()
     parallel_group: str = ""
     owner: str = ""
+    #: 节点执行上下文：inherit（继承父 turn host）| isolated（独立 AgentLoop/子代理）
+    context_isolation: str = "inherit"
     acceptance_checks: tuple[str, ...] = ()
     evidence_refs: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -124,6 +126,11 @@ class PlanNode:
         for name in ("started_at", "completed_at", "retry_count"):
             object.__setattr__(
                 self, name, max(0, getattr(self, name)))
+        isolation = str(self.context_isolation or "inherit").strip().lower()
+        if isolation not in {"inherit", "isolated"}:
+            raise ValueError(
+                f"PlanNode.context_isolation 只能是 inherit|isolated: {isolation!r}")
+        object.__setattr__(self, "context_isolation", isolation)
         if (
             PlanNodeStatus(self.status) is PlanNodeStatus.COMPLETED
             and self.acceptance_checks
@@ -158,6 +165,7 @@ class PlanNode:
             "depends_on": list(self.depends_on),
             "parallel_group": self.parallel_group,
             "owner": self.owner,
+            "context_isolation": self.context_isolation,
             "acceptance_checks": list(self.acceptance_checks),
             "evidence_refs": list(self.evidence_refs),
             "metadata": dict(self.metadata),
@@ -183,6 +191,7 @@ class PlanNode:
             depends_on=_string_tuple(raw.get("depends_on")),
             parallel_group=str(raw.get("parallel_group") or ""),
             owner=str(raw.get("owner") or ""),
+            context_isolation=str(raw.get("context_isolation") or "inherit"),
             acceptance_checks=_string_tuple(raw.get("acceptance_checks")),
             evidence_refs=_string_tuple(raw.get("evidence_refs")),
             metadata=_mapping(raw.get("metadata")),

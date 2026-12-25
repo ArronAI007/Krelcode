@@ -536,3 +536,21 @@ def test_plan_control_persists_across_turns_and_keeps_mode(tmp_path) -> None:
     assert loop._turn_tool_context.plan_control_mode is (
         PlanControlMode.PLANNER_EXECUTOR)
     assert loop._turn_tool_context.plan_control is not None
+
+
+def test_plan_node_context_isolation_parsing_and_validation() -> None:
+    from krelcode.contracts.plan_ops import parse_plan_nodes
+
+    nodes = parse_plan_nodes([{
+        "id": "a", "step": "isolated", "status": "pending",
+        "owner": "executor", "context_isolation": "isolated",
+    }])
+    assert nodes[0].context_isolation == "isolated"
+    assert nodes[0].as_dict()["context_isolation"] == "isolated"
+    default = parse_plan_nodes([{"id": "b", "step": "inherit", "status": "pending"}])
+    assert default[0].context_isolation == "inherit"
+    with pytest.raises(ValueError, match="context_isolation"):
+        parse_plan_nodes([{
+            "id": "c", "step": "bad", "status": "pending",
+            "context_isolation": "bogus",
+        }])

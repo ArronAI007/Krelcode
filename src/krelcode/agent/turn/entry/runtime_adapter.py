@@ -155,10 +155,10 @@ class AgentLoopTurnAdapter(HarnessTurnControlPort):
             ports if isinstance(ports, Mapping) else {})
 
     def plan_control(self) -> "PlanControl | None":
-        current = self._loop._turn_tool_context.plan_control
+        current = self._loop.services.core.tool_context.plan_control
         if current is not None:
             return current
-        return self._loop.services.core.tool_context.plan_control
+        return self._loop._turn_tool_context.plan_control
 
     def store_plan_control(self, control: "PlanControl") -> None:
         base = replace(

@@ -118,6 +118,14 @@ only when the node's join semantics are explicit.
                             "minimum": 0,
                         },
                         "owner": {"type": "string", "maxLength": 160},
+                        "context_isolation": {
+                            "type": "string",
+                            "enum": ["inherit", "isolated"],
+                            "description": (
+                                "节点执行上下文：inherit 继承父 turn host；"
+                                "isolated 使用独立子代理上下文（并行组自动 isolated）"
+                            ),
+                        },
                         "acceptance_checks": {
                             "type": "array",
                             "items": {"type": "string"},

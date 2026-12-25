@@ -50,6 +50,8 @@ def parse_plan_nodes(
             depends_on=_string_tuple(record.get("depends_on")),
             parallel_group=str(record.get("parallel_group") or ""),
             owner=str(record.get("owner") or ""),
+            context_isolation=str(
+                record.get("context_isolation") or "inherit"),
             acceptance_checks=_string_tuple(record.get("acceptance_checks")),
             evidence_refs=_string_tuple(record.get("evidence_refs")),
             metadata=_mapping(record.get("metadata")),

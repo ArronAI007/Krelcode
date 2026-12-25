@@ -147,6 +147,16 @@ class _SerializedTurnExecutor(RuntimeTaskExecutorPort):
             return await self._inner.execute(task)
 
 
+class _FailingNodeExecutor(RuntimeTaskExecutorPort):
+    """显式失败执行器（isolated 节点缺少 subagent manager 时 fail-closed）。"""
+
+    def __init__(self, message: str) -> None:
+        self._message = message
+
+    async def execute(self, task: RuntimeTask) -> str:
+        raise RuntimeError(self._message)
+
+
 class _SubagentNodeExecutor(RuntimeTaskExecutorPort):
     """Parallel-group node executor: isolated inline subagent turn (no shared loop)."""
 
@@ -207,11 +217,17 @@ class LocalPlanWorkflowDispatcher:
             owner = str(getattr(node, "owner", "") or "").strip()
             if not definition and owner.lower().startswith("subagent:"):
                 definition = owner.split(":", 1)[1].strip()
+            isolated_requested = (
+                str(getattr(node, "context_isolation", "inherit")) == "isolated")
             if self._subagents is not None and (
-                node.parallel_group or definition
+                node.parallel_group or definition or isolated_requested
             ):
                 executors[node.id] = _SubagentNodeExecutor(
                     self._subagents, definition or "general-purpose")
+                continue
+            if isolated_requested:
+                executors[node.id] = _FailingNodeExecutor(
+                    "节点要求 context_isolation=isolated，但未注入 subagent")
                 continue
             inner = LoopTurnExecutor(
                 self._turn_host,  # type: ignore[arg-type]
