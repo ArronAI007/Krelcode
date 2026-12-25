@@ -281,5 +281,7 @@ ports; these JSON files are not distributed workflow locks.
    `AgentRuntime.schedule_plan_workflow()`（不再发 `approved_plan` 模型回合），
    否则回退旧提示回合。`plan_mode` 未批准（`approval=pending`）时不会自动执行。
    自动推进中单个节点等待/失败只记录 `last_workflow_error`，下一轮 reconcile 仍按
-   分支策略（如 `any_success`）继续。尚未实现：`parallel_group` 的独立 turn/loop
-   真并行（当前由串行锁保证安全）。
+   分支策略（如 `any_success`）继续。`parallel_group` 节点在注入了 subagent
+   manager 时通过 inline 子代理（独立 `AgentLoop`/history，节点 metadata 可用
+   `definition` 指定角色，默认 general-purpose）真并发执行；其余节点仍经串行
+   锁复用 turn host。

@@ -36,7 +36,7 @@ class SubagentOrchestrationMixin:
 
     async def _start_subagent(self, handle: "AgentHandle", message: str) -> None:
         port = getattr(self, "runtime_task_port", None)
-        if port is None:
+        if port is None or getattr(handle, "inline", False):
             handle.orchestrated = False
             handle.task_obj = asyncio.create_task(self._run(handle, message))
             return

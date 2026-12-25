@@ -1094,3 +1094,106 @@ def test_auto_workflow_continues_after_node_wait_error(tmp_path) -> None:
         assert "node task failed" in runtime.last_workflow_error
 
     asyncio.run(scenario())
+
+
+def test_parallel_group_nodes_run_concurrently_via_inline_subagents(
+    tmp_path,
+) -> None:
+    from dataclasses import replace as dc_replace
+    from types import SimpleNamespace
+
+    from krelcode.agent.turn.entry.loop import AgentLoop
+    from krelcode.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.bootstrap.application_stages.core_execution import (
+        wire_plan_workflow_driver,
+    )
+    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.safety.policy import AllowAllPolicy
+    from krelcode.safety.tool_context import ToolContext
+    from krelcode.tools.registry import ToolRegistry
+
+    class _FakeSubagents:
+        def __init__(self) -> None:
+            self.active = 0
+            self.max_active = 0
+            self.handles: dict[str, object] = {}
+
+        async def spawn(self, task, *, definition="", inline=False):
+            assert inline is True
+            agent_id = f"a{len(self.handles) + 1}"
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            handle = SimpleNamespace(
+                id=agent_id, error=None, result=f"done:{task}")
+            self.handles[agent_id] = handle
+            return handle
+
+        async def wait(self, agent_id, timeout=None):
+            del timeout
+            await asyncio.sleep(0.3)
+            self.active -= 1
+            return self.handles[agent_id]
+
+    async def scenario() -> None:
+        loop = AgentLoop(
+            llm=MockProvider(scripted=["verify done"]),
+            registry=ToolRegistry(),
+            tool_context=ToolContext(
+                workspace_root=tmp_path, sandbox_enabled=False),
+            policy=AllowAllPolicy(),
+            system_prompt="SYS",
+        )
+        task_runtime = LocalTaskRuntime(
+            state_path=tmp_path / "tasks.json", max_concurrency=2)
+        runtime = AgentRuntime(loop, task_runtime=task_runtime)
+        fake = _FakeSubagents()
+        loop.application_request = ApplicationRequestFactory.from_input_source(
+            "repl", goal="parallel workflow")
+        control = PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                    owner="planner", evidence_refs=("read:1",)),
+                PlanNode(
+                    id="a", objective="Do A", status=PlanNodeStatus.PENDING,
+                    owner="executor", depends_on=("plan",),
+                    parallel_group="race"),
+                PlanNode(
+                    id="b", objective="Do B", status=PlanNodeStatus.PENDING,
+                    owner="executor", depends_on=("plan",),
+                    parallel_group="race"),
+                PlanNode(
+                    id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+                    owner="verifier", depends_on=("a", "b")),
+            ),
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="parallel group",
+        )
+        loop.tool_context = dc_replace(
+            loop.tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
+        wire_plan_workflow_driver(
+            runtime, task_runtime, tmp_path, subagents=fake)
+
+        first = await runtime.dispatch_plan_workflow()
+        assert first is not None
+        nodes = {node.id: node for node in first.nodes}
+        assert nodes["a"].status is PlanNodeStatus.IN_PROGRESS
+        assert nodes["b"].status is PlanNodeStatus.IN_PROGRESS
+        await asyncio.gather(
+            task_runtime.wait(nodes["a"].runtime_task_id),
+            task_runtime.wait(nodes["b"].runtime_task_id),
+        )
+        assert fake.max_active == 2, "parallel_group 节点应并发执行"
+
+        second = await runtime.dispatch_plan_workflow()
+        assert second is not None
+        nodes = {node.id: node for node in second.nodes}
+        assert nodes["a"].status is PlanNodeStatus.COMPLETED
+        assert nodes["b"].status is PlanNodeStatus.COMPLETED
+        assert nodes["verify"].runtime_task_id
+        await task_runtime.wait(nodes["verify"].runtime_task_id)
+
+    asyncio.run(scenario())

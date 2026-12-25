@@ -90,6 +90,27 @@ class _SerializedTurnExecutor(RuntimeTaskExecutorPort):
             return await self._inner.execute(task)
 
 
+class _SubagentNodeExecutor(RuntimeTaskExecutorPort):
+    """Parallel-group node executor: isolated inline subagent turn (no shared loop)."""
+
+    def __init__(self, manager: object, definition: str = "general-purpose") -> None:
+        self._manager = manager
+        self._definition = definition
+
+    async def execute(self, task: RuntimeTask) -> str:
+        spawn = getattr(self._manager, "spawn", None)
+        wait = getattr(self._manager, "wait", None)
+        if not callable(spawn) or not callable(wait):
+            raise RuntimeError("subagent manager 不可用于并行节点")
+        handle = await spawn(
+            task.message, definition=self._definition, inline=True)
+        resolved = await wait(str(handle.id), timeout=None)
+        error = getattr(resolved, "error", None)
+        if error:
+            raise RuntimeError(str(error))
+        return str(getattr(resolved, "result", "") or "")
+
+
 class LocalPlanWorkflowDispatcher:
     """Explicit PlanControl -> LocalWorkflowRunner dispatch (bootstrap-owned)."""
 
@@ -102,6 +123,7 @@ class LocalPlanWorkflowDispatcher:
         binding_store: LocalWorkflowCheckpointBindingStore,
         wait_store: object | None = None,
         session_id_provider: Callable[[], str] = lambda: "",
+        subagents: object | None = None,
     ) -> None:
         self._runtime = runtime_port
         self._turn_host = turn_host
@@ -109,6 +131,7 @@ class LocalPlanWorkflowDispatcher:
         self._binding_store = binding_store
         self._wait_store = wait_store
         self._session_id_provider = session_id_provider
+        self._subagents = subagents
         self._lock = asyncio.Lock()
 
     async def dispatch(
@@ -123,6 +146,12 @@ class LocalPlanWorkflowDispatcher:
             control.metadata.get("plan_id") or control.revision.revision_id)
         executors: dict[str, RuntimeTaskExecutorPort] = {}
         for node in control.nodes:
+            if self._subagents is not None and node.parallel_group:
+                definition = str(
+                    node.metadata.get("definition") or "general-purpose")
+                executors[node.id] = _SubagentNodeExecutor(
+                    self._subagents, definition)
+                continue
             inner = LoopTurnExecutor(
                 self._turn_host,  # type: ignore[arg-type]
                 session_id=self._session_id_provider(),
@@ -148,6 +177,8 @@ def wire_plan_workflow_driver(
     runtime: AgentRuntime,
     task_runtime: object,
     workspace_root: Path,
+    *,
+    subagents: object | None = None,
 ) -> LocalPlanWorkflowDispatcher:
     """把显式 workflow 调度器注入 AgentRuntime（单飞/串行节点 turn）。"""
     layout = WorkspaceLayout.for_workspace(workspace_root)
@@ -159,6 +190,7 @@ def wire_plan_workflow_driver(
             layout.workflow_checkpoint_bindings),
         wait_store=getattr(task_runtime, "wait_store", None),
         session_id_provider=lambda: getattr(runtime, "_session_id", "") or "",
+        subagents=subagents,
     )
     runtime.plan_workflow = dispatcher
     return dispatcher
@@ -453,7 +485,8 @@ async def build_core_execution(
         agent_gateway,
     )
     wire_plan_workflow_driver(
-        runtime, task_runtime, loop.tool_context.workspace_root)
+        runtime, task_runtime, loop.tool_context.workspace_root,
+        subagents=subagents)
     return CoreExecutionRuntime(
         runtime=runtime,
         agent_gateway=agent_gateway,

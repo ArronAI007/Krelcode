@@ -127,6 +127,7 @@ class SubagentManager(
         contract: Optional[DelegationContract] = None,
         parent_context: Optional[DelegationParentContext] = None,
         origin_task_id: str = "",
+        inline: bool = False,
     ) -> AgentHandle:
         """创建并启动后台子代理。
 
@@ -166,6 +167,7 @@ class SubagentManager(
             authorization,
             agent_id,
         )
+        handle.inline = bool(inline)
         await self._acquire_slots(handle)
         try:
             await self._start_subagent(handle, effective_task)
