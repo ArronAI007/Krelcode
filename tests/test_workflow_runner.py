@@ -853,6 +853,13 @@ def test_agent_runtime_explicit_plan_workflow_dispatch(tmp_path) -> None:
         execute_node = next(n for n in first.nodes if n.id == "execute")
         assert execute_node.status is PlanNodeStatus.IN_PROGRESS
         assert execute_node.runtime_task_id
+        state = task_runtime.inspect(execute_node.runtime_task_id)
+        assert state.parent_task_id == ""
+        assert state.root_task_id == execute_node.runtime_task_id
+        from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+        snapshot_tasks = TaskRuntimeSnapshot(task_runtime).snapshot().tasks
+        assert snapshot_tasks is not None
+        assert snapshot_tasks.children_pending == 0
         await task_runtime.wait(execute_node.runtime_task_id)
 
         second = await runtime.dispatch_plan_workflow()

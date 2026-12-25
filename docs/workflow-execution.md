@@ -285,3 +285,7 @@ ports; these JSON files are not distributed workflow locks.
    inline 子代理（独立 `AgentLoop`/history）：`parallel_group` 节点真并发执行；
    `node.metadata["definition"]` 或 `owner="subagent:<definition>"` 可显式指定
    子代理角色（默认 general-purpose）；其余节点仍经串行锁复用 turn host。
+   拓扑约定：工作流节点任务不再把 `parent_task_id/root_task_id` 伪装成
+   `run_id`（`business_task_id=<run_id>:<node>`、`metadata.workflow_run_id`
+   保留归属），因此快照的 `children_pending` 只统计真实父子任务；inline 子代理
+   不向全局编排上限申领子代理槽，避免总上限受限时与节点任务互相等待。

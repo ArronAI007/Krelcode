@@ -625,8 +625,6 @@ WorkflowBranchRecoveryMixin):
             task_id=node_task_id,
             runtime_execution_id=node_task_id,
             business_task_id=f"{self.run_id}:{node.id}",
-            parent_task_id=self.run_id,
-            root_task_id=self.run_id,
             idempotency_key=task.idempotency_key or (
                 "workflow:"
                 f"{self.run_id}:{control.revision.revision_id}:{node.id}"),

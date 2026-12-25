@@ -62,3 +62,39 @@ def test_subagent_global_max_concurrency_blocks_second_spawn(
         await manager.shutdown()
 
     asyncio.run(go())
+
+
+def test_inline_subagent_skips_orchestration_limiter():
+    """inline 子代理随 workflow 节点运行，不向全局上限申领子代理槽。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from krelcode.runtime.orchestration.limiter import OrchestrationLimiter
+    from krelcode.subagent.manager_control import SubagentControlMixin
+
+    class _Host(SubagentControlMixin):
+        runtime_task_port = object()
+
+        def __init__(self) -> None:
+            self._spawn_slots = asyncio.Semaphore(1)
+            self.orchestration_limiter = OrchestrationLimiter(
+                total=1, task_active=lambda: 1)
+
+    async def scenario() -> None:
+        host = _Host()
+        inline = SimpleNamespace(
+            inline=True, orchestration_slot_acquired=False,
+            global_slot_acquired=False)
+        await asyncio.wait_for(host._acquire_slots(inline), timeout=0.2)
+        assert inline.orchestration_slot_acquired is False
+        blocked = SimpleNamespace(
+            inline=False, orchestration_slot_acquired=False,
+            global_slot_acquired=False)
+        try:
+            await asyncio.wait_for(host._acquire_slots(blocked), timeout=0.2)
+        except asyncio.TimeoutError:
+            pass
+        else:
+            raise AssertionError("非 inline 子代理应被总上限挡住")
+
+    asyncio.run(scenario())

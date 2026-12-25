@@ -40,6 +40,10 @@ class SubagentControlMixin:
 
     async def _acquire_slots(self, handle: AgentHandle) -> None:
         """拿并发槽与编排槽；后者失败要归还前者，避免槽位泄漏。"""
+        if getattr(handle, "inline", False):
+            # inline 子代理由 workflow 节点 RuntimeTask 自身占槽并直接复用其
+            # 执行上下文，不再向全局编排上限申领子代理槽（否则总上限受限时会死锁）
+            return
         if getattr(self, "runtime_task_port", None) is None:
             # 有运行时编排时由它排队；这里再加一道信号量会让"单一上限"失效。
             await self._spawn_slots.acquire()
