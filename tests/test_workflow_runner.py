@@ -1284,3 +1284,50 @@ def test_plan_node_owner_maps_to_inline_subagent_definition(tmp_path) -> None:
         assert fake.definitions == ["Explore"]
 
     asyncio.run(scenario())
+
+
+def test_plan_revision_change_cancels_stale_node_executions() -> None:
+    async def scenario() -> None:
+        runtime = _FakeRuntime()
+        runtime.cancel_succeeds = True
+        exporter = InMemoryMetricExporter()
+        executions = InMemoryWorkflowNodeExecutionStore()
+        runner = LocalWorkflowRunner(
+            cast(RuntimeTaskRuntimePort, runtime),
+            run_id="task-parent",
+            binding_store=InMemoryWorkflowCheckpointBindingStore(),
+            execution_store=executions,
+            submission_factory=_factory(),
+            executors={"inspect": _RecordingExecutor()},
+            metric_exporter=exporter,
+        )
+        first_plan = PlanControl.from_nodes(
+            (
+                PlanNode(id="inspect", objective="Inspect v1"),
+            ),
+            mode=PlanControlMode.TODO,
+            trigger_fact="initial",
+        )
+        first = await runner.run_once(first_plan)
+        first_execution = first.executions[0]
+        assert first_execution.runtime_task_id
+        revised_plan = first_plan.revise(
+            (PlanNode(id="inspect", objective="Inspect v2"),),
+            trigger_fact="scope changed",
+        )
+        await runner.run_once(revised_plan)
+        stale = executions.for_node(
+            "task-parent", first_plan.revision.revision_id, "inspect")
+        assert stale is not None
+        assert stale.status is WorkflowNodeExecutionStatus.CANCELLED
+        assert stale.metadata["stale_plan_revision"] == (
+            first_plan.revision.revision_id)
+        assert stale.metadata["stale_revision_cleanup"] == "cancelled"
+        assert runtime.states[first_execution.runtime_task_id].status is (
+            RuntimeTaskStatus.CANCELLED)
+        assert exporter.counter_value(
+            "krelcode.workflow.stale_revision_cleanups",
+            {"outcome": "cancelled"},
+        ) >= 1
+
+    asyncio.run(scenario())

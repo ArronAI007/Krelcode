@@ -404,6 +404,8 @@ WorkflowBranchRecoveryMixin):
             str(key): dict(value)
             for key, value in (inputs_by_node or {}).items()
         }
+        all_executions = tuple(self.execution_store.list_for_run(self.run_id))
+        await self._cancel_stale_revision_executions(control, all_executions)
         approval = PlanApprovalStatus(control.approval)
         if (
             approval is PlanApprovalStatus.PENDING
@@ -419,7 +421,7 @@ WorkflowBranchRecoveryMixin):
         nodes = {node.id: node for node in control.nodes}
         executions = {
             item.node_id: item
-            for item in self.execution_store.list_for_run(self.run_id)
+            for item in all_executions
             if item.plan_revision_id == control.revision.revision_id
         }
         cancellations: list[WorkflowBranchCancellation] = []

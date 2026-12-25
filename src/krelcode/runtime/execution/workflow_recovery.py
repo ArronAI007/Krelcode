@@ -17,6 +17,56 @@ from .workflow_status import _compensation_required, _workflow_status
 
 
 class WorkflowBranchRecoveryMixin:
+        async def _cancel_stale_revision_executions(
+            self,
+            control: PlanControl,
+            executions: tuple[WorkflowNodeExecution, ...],
+        ) -> None:
+            """计划修订后收尾旧 revision 的在飞节点任务，避免孤儿 RuntimeTask。"""
+            current = control.revision.revision_id
+            terminal = {
+                WorkflowNodeExecutionStatus.COMPLETED,
+                WorkflowNodeExecutionStatus.FAILED,
+                WorkflowNodeExecutionStatus.CANCELLED,
+                WorkflowNodeExecutionStatus.LATE,
+                WorkflowNodeExecutionStatus.CANCELLATION_FAILED,
+                WorkflowNodeExecutionStatus.REUSED,
+            }
+            for execution in executions:
+                if execution.plan_revision_id == current:
+                    continue
+                if WorkflowNodeExecutionStatus(execution.status) in terminal:
+                    continue
+                canceled = True
+                if execution.runtime_task_id:
+                    try:
+                        state = self.runtime.inspect(execution.runtime_task_id)
+                        if not RuntimeTaskStatus(state.status).terminal:
+                            cancel = getattr(self.runtime, "cancel", None)
+                            canceled = (
+                                bool(await cancel(state.task_id))
+                                if callable(cancel) else False)
+                    except (KeyError, RuntimeError):
+                        canceled = True
+                self.execution_store.put(replace(
+                    execution,
+                    status=(
+                        WorkflowNodeExecutionStatus.CANCELLED
+                        if canceled else execution.status),
+                    updated_at=time.time(),
+                    metadata={
+                        **dict(execution.metadata),
+                        "stale_plan_revision": execution.plan_revision_id,
+                        "stale_revision_cleanup": (
+                            "cancelled" if canceled else "cancel_failed"),
+                    },
+                ))
+                self._counter(
+                    "krelcode.workflow.stale_revision_cleanups",
+                    outcome="cancelled" if canceled else "cancel_failed",
+                )
+
+
         async def _cancel_branch(
             self,
             control: PlanControl,

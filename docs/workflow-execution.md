@@ -289,3 +289,6 @@ ports; these JSON files are not distributed workflow locks.
    `run_id`（`business_task_id=<run_id>:<node>`、`metadata.workflow_run_id`
    保留归属），因此快照的 `children_pending` 只统计真实父子任务；inline 子代理
    不向全局编排上限申领子代理槽，避免总上限受限时与节点任务互相等待。
+   计划修订（revision 变化）后，下一轮 `run_once` 会取消旧 revision 的在飞
+   runtime 任务并把旧 execution 标为 `CANCELLED`（带
+   `meta.stale_plan_revision/stale_revision_cleanup`），避免孤儿任务。

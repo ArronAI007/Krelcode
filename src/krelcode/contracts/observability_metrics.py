@@ -400,6 +400,12 @@ METRIC_DEFINITIONS: Mapping[str, MetricDefinition] = MappingProxyType({
         unit="1",
         allowed_labels=_WORKFLOW_NODE_LABELS,
     ),
+    "krelcode.workflow.stale_revision_cleanups": MetricDefinition(
+        "krelcode.workflow.stale_revision_cleanups",
+        MetricKind.COUNTER,
+        unit="1",
+        allowed_labels=("outcome",),
+    ),
     "krelcode.observability.events_dropped": MetricDefinition(
         "krelcode.observability.events_dropped",
         MetricKind.COUNTER,
