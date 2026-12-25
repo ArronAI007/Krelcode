@@ -70,6 +70,12 @@ def parse_plan_nodes(
             retry_count=max(0, int(str(
                 record.get("retry_count") or 0))),
             cancel_reason=str(record.get("cancel_reason") or ""),
+            max_attempts=max(1, int(str(
+                record.get("max_attempts") or 1))),
+            timeout_seconds=max(0.0, float(str(
+                record.get("timeout_seconds") or 0.0))),
+            max_steps=max(0, int(str(record.get("max_steps") or 0))),
+            max_tokens=max(0, int(str(record.get("max_tokens") or 0))),
         ))
     return tuple(nodes)
 

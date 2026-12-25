@@ -80,6 +80,11 @@ class PlanNode:
     completed_at: float = 0.0
     retry_count: int = 0
     cancel_reason: str = ""
+    #: 节点级执行约束（0 表示沿用任务/请求默认值）
+    max_attempts: int = 1
+    timeout_seconds: float = 0.0
+    max_steps: int = 0
+    max_tokens: int = 0
 
     def __post_init__(self) -> None:
         for name in (
@@ -126,6 +131,17 @@ class PlanNode:
         for name in ("started_at", "completed_at", "retry_count"):
             object.__setattr__(
                 self, name, max(0, getattr(self, name)))
+        if int(self.max_attempts) < 1:
+            raise ValueError("PlanNode.max_attempts 必须 >= 1")
+        if float(self.timeout_seconds) < 0:
+            raise ValueError("PlanNode.timeout_seconds 不能为负")
+        if int(self.max_steps) < 0 or int(self.max_tokens) < 0:
+            raise ValueError("PlanNode.max_steps/max_tokens 不能为负")
+        object.__setattr__(self, "max_attempts", max(1, int(self.max_attempts)))
+        object.__setattr__(
+            self, "timeout_seconds", max(0.0, float(self.timeout_seconds)))
+        object.__setattr__(self, "max_steps", max(0, int(self.max_steps)))
+        object.__setattr__(self, "max_tokens", max(0, int(self.max_tokens)))
         isolation = str(self.context_isolation or "inherit").strip().lower()
         if isolation not in {"inherit", "isolated"}:
             raise ValueError(
@@ -180,6 +196,10 @@ class PlanNode:
             "completed_at": self.completed_at,
             "retry_count": self.retry_count,
             "cancel_reason": self.cancel_reason,
+            "max_attempts": self.max_attempts,
+            "timeout_seconds": self.timeout_seconds,
+            "max_steps": self.max_steps,
+            "max_tokens": self.max_tokens,
         }
 
     @classmethod
@@ -207,6 +227,11 @@ class PlanNode:
             completed_at=_coerce_float(raw.get("completed_at")),
             retry_count=max(0, int(str(raw.get("retry_count") or 0))),
             cancel_reason=str(raw.get("cancel_reason") or ""),
+            max_attempts=max(1, int(str(raw.get("max_attempts") or 1))),
+            timeout_seconds=max(
+                0.0, float(str(raw.get("timeout_seconds") or 0.0))),
+            max_steps=max(0, int(str(raw.get("max_steps") or 0))),
+            max_tokens=max(0, int(str(raw.get("max_tokens") or 0))),
         )
 
 @dataclass(frozen=True)

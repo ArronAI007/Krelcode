@@ -118,6 +118,22 @@ only when the node's join semantics are explicit.
                             "minimum": 0,
                         },
                         "owner": {"type": "string", "maxLength": 160},
+                        "max_attempts": {
+                            "type": "integer", "minimum": 1,
+                            "description": "节点级最大尝试次数（>1 时自动 retry_on_failure）",
+                        },
+                        "timeout_seconds": {
+                            "type": "number", "minimum": 0,
+                            "description": "节点级超时（秒，0 表示沿用请求默认）",
+                        },
+                        "max_steps": {
+                            "type": "integer", "minimum": 0,
+                            "description": "节点级最大模型步数（0 表示沿用请求预算）",
+                        },
+                        "max_tokens": {
+                            "type": "integer", "minimum": 0,
+                            "description": "节点级最大 token（0 表示沿用请求预算）",
+                        },
                         "context_isolation": {
                             "type": "string",
                             "enum": ["inherit", "isolated"],

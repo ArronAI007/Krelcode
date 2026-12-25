@@ -287,7 +287,10 @@ ports; these JSON files are not distributed workflow locks.
    子代理角色（默认 general-purpose）；`PlanNode.context_isolation` 可取
    `inherit`（默认，共享 turn host 串行锁）或 `isolated`（必须走 inline
    子代理，未注入 subagent manager 时节点 fail-closed）；`parallel_group`
-   节点隐含 isolated；其余节点仍经串行锁复用 turn host。
+   节点隐含 isolated；其余节点仍经串行锁复用 turn host。节点级执行约束
+   `max_attempts`（>1 自动 `retry_on_failure`）、`timeout_seconds`
+   （写 `deadline_at`）、`max_steps` / `max_tokens`（覆盖任务预算）在
+   `_bind_submission` 写入 `RuntimeTask` / `RuntimeRetryPolicy`。
    拓扑约定：工作流节点任务不再把 `parent_task_id/root_task_id` 伪装成
    `run_id`（`business_task_id=<run_id>:<node>`、`metadata.workflow_run_id`
    保留归属），因此快照的 `children_pending` 只统计真实父子任务；inline 子代理

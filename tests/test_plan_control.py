@@ -554,3 +554,32 @@ def test_plan_node_context_isolation_parsing_and_validation() -> None:
             "id": "c", "step": "bad", "status": "pending",
             "context_isolation": "bogus",
         }])
+
+
+def test_plan_node_execution_constraints_parse_and_validate() -> None:
+    from krelcode.contracts.plan_ops import parse_plan_nodes
+
+    nodes = parse_plan_nodes([{
+        "id": "a", "step": "work", "status": "pending",
+        "max_attempts": 3, "timeout_seconds": 30.5,
+        "max_steps": 8, "max_tokens": 2000,
+    }])
+    node = nodes[0]
+    assert node.max_attempts == 3
+    assert node.timeout_seconds == 30.5
+    assert node.max_steps == 8
+    assert node.max_tokens == 2000
+    payload = node.as_dict()
+    assert payload["max_attempts"] == 3
+    assert payload["timeout_seconds"] == 30.5
+
+    default = parse_plan_nodes([{"id": "b", "step": "d", "status": "pending"}])[0]
+    assert default.max_attempts == 1
+    assert default.timeout_seconds == 0.0
+
+    with pytest.raises(ValueError, match="max_attempts"):
+        PlanNode(id="bad", objective="x", max_attempts=0)
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        PlanNode(id="bad", objective="x", timeout_seconds=-1.0)
+    with pytest.raises(ValueError, match="max_steps"):
+        PlanNode(id="bad", objective="x", max_steps=-2)

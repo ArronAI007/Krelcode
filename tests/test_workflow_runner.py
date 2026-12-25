@@ -1451,3 +1451,40 @@ def test_node_context_isolation_routes_to_inline_subagent_and_fail_closed(
         assert "context_isolation" in detail
 
     asyncio.run(scenario())
+
+
+def test_node_execution_constraints_applied_to_runtime_task(tmp_path) -> None:
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(max_concurrency=2)
+        executor = _RecordingExecutor()
+        plan = PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="bounded", objective="Bounded work",
+                    max_attempts=3, timeout_seconds=60.0,
+                    max_steps=5, max_tokens=1000),
+            ),
+            mode=PlanControlMode.TODO,
+            trigger_fact="constraints test",
+        )
+        runner = LocalWorkflowRunner(
+            runtime,
+            run_id="task-bounded",
+            binding_store=InMemoryWorkflowCheckpointBindingStore(),
+            execution_store=InMemoryWorkflowNodeExecutionStore(),
+            submission_factory=_factory(),
+            executors={"bounded": executor},
+        )
+        cycle = await runner.run_once(plan)
+        execution = cycle.executions[0]
+        assert execution.runtime_task_id
+        spec = runtime.task(execution.runtime_task_id)
+        assert spec.retry_policy.max_attempts == 3
+        assert spec.retry_policy.retry_on_failure is True
+        assert spec.application.budget.max_steps == 5
+        assert spec.application.budget.max_tokens == 1000
+        assert spec.deadline_at is not None
+        assert spec.deadline_at > time.time() + 50
+        await runtime.wait(execution.runtime_task_id)
+
+    asyncio.run(scenario())

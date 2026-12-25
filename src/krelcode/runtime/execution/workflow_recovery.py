@@ -10,6 +10,7 @@ from typing import Mapping
 from krelcode.contracts.plan import PlanNode, PlanNodeStatus
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime_state import RuntimeTaskStatus
+from krelcode.contracts.runtime_task import TaskSubmission
 from ...contracts.workflow_execution import WorkflowBranchCancellation, WorkflowBranchCancellationStatus, WorkflowLateResult, WorkflowNodeExecution, WorkflowNodeExecutionStatus
 
 
@@ -17,6 +18,51 @@ from .workflow_status import _compensation_required, _workflow_status
 
 
 class WorkflowBranchRecoveryMixin:
+        def _apply_node_execution_constraints(
+            self,
+            node: PlanNode,
+            submission: TaskSubmission,
+        ) -> TaskSubmission:
+            task = submission.task
+            application = task.application
+            if node.max_steps > 0 or node.max_tokens > 0:
+                budget = replace(
+                    application.budget,
+                    max_steps=node.max_steps or application.budget.max_steps,
+                    max_tokens=node.max_tokens or application.budget.max_tokens,
+                )
+                application = replace(application, budget=budget)
+            retry_policy = task.retry_policy
+            if node.max_attempts > 1:
+                retry_policy = replace(
+                    retry_policy,
+                    max_attempts=max(
+                        retry_policy.max_attempts, node.max_attempts),
+                    retry_on_failure=True,
+                )
+            deadline_at = task.deadline_at
+            if node.timeout_seconds > 0:
+                candidate = time.time() + float(node.timeout_seconds)
+                deadline_at = (
+                    min(deadline_at, candidate)
+                    if deadline_at is not None else candidate)
+            if (
+                application is task.application
+                and retry_policy is task.retry_policy
+                and deadline_at == task.deadline_at
+            ):
+                return submission
+            return replace(
+                submission,
+                task=replace(
+                    task,
+                    application=application,
+                    retry_policy=retry_policy,
+                    deadline_at=deadline_at,
+                ),
+            )
+
+
         async def _cancel_stale_revision_executions(
             self,
             control: PlanControl,

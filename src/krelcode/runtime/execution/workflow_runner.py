@@ -610,6 +610,7 @@ WorkflowBranchRecoveryMixin):
         node: PlanNode,
         submission: TaskSubmission,
     ) -> TaskSubmission:
+        submission = self._apply_node_execution_constraints(node, submission)
         task = submission.task
         if task.parent_task_id and task.parent_task_id != self.run_id:
             raise ValueError(
