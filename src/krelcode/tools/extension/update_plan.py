@@ -134,6 +134,14 @@ only when the node's join semantics are explicit.
                             "type": "integer", "minimum": 0,
                             "description": "节点级最大 token（0 表示沿用请求预算）",
                         },
+                        "write_paths": {
+                            "type": "array",
+                            "items": {"type": "string", "maxLength": 500},
+                            "description": (
+                                "节点会写入的工作区相对路径；并行组内重叠会被拒绝，"
+                                "运行期与已激活节点重叠时自动延后"
+                            ),
+                        },
                         "context_isolation": {
                             "type": "string",
                             "enum": ["inherit", "isolated"],

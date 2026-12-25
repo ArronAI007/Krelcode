@@ -18,6 +18,38 @@ from .workflow_status import _compensation_required, _workflow_status
 
 
 class WorkflowBranchRecoveryMixin:
+        def _write_conflict(
+            self,
+            candidate: PlanNode,
+            nodes: dict[str, PlanNode],
+            executions: Mapping[str, WorkflowNodeExecution],
+        ) -> bool:
+            """候选节点写路径与当前已激活节点重叠时延后，避免并发写冲突。"""
+            paths = tuple(candidate.write_paths)
+            if not paths:
+                return False
+            active = {
+                WorkflowNodeExecutionStatus.SUBMITTED,
+                WorkflowNodeExecutionStatus.RUNNING,
+                WorkflowNodeExecutionStatus.WAITING,
+            }
+            active_paths: list[str] = []
+            for execution in executions.values():
+                if WorkflowNodeExecutionStatus(execution.status) not in active:
+                    continue
+                node = nodes.get(execution.node_id)
+                if node is not None:
+                    active_paths.extend(node.write_paths)
+            if not active_paths:
+                return False
+            from krelcode.contracts.plan import _write_paths_overlap
+
+            if not _write_paths_overlap(tuple(active_paths), paths):
+                return False
+            self._counter("krelcode.workflow.write_conflicts", outcome="deferred")
+            return True
+
+
         def _apply_node_execution_constraints(
             self,
             node: PlanNode,

@@ -66,6 +66,8 @@ class PlanNode:
     owner: str = ""
     #: 节点执行上下文：inherit（继承父 turn host）| isolated（独立 AgentLoop/子代理）
     context_isolation: str = "inherit"
+    #: 声明节点会写入的工作区路径（相对路径）；并行组内重叠会被拒绝
+    write_paths: tuple[str, ...] = ()
     acceptance_checks: tuple[str, ...] = ()
     evidence_refs: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
@@ -100,7 +102,9 @@ class PlanNode:
         if not self.objective:
             raise ValueError(f"PlanNode.objective 不能为空: {self.id}")
         object.__setattr__(self, "status", PlanNodeStatus(self.status))
-        for name in ("depends_on", "acceptance_checks", "evidence_refs"):
+        for name in (
+            "depends_on", "acceptance_checks", "evidence_refs", "write_paths",
+        ):
             values = getattr(self, name)
             if isinstance(values, str):
                 values = (values,)
@@ -182,6 +186,7 @@ class PlanNode:
             "parallel_group": self.parallel_group,
             "owner": self.owner,
             "context_isolation": self.context_isolation,
+            "write_paths": list(self.write_paths),
             "acceptance_checks": list(self.acceptance_checks),
             "evidence_refs": list(self.evidence_refs),
             "metadata": dict(self.metadata),
@@ -212,6 +217,7 @@ class PlanNode:
             parallel_group=str(raw.get("parallel_group") or ""),
             owner=str(raw.get("owner") or ""),
             context_isolation=str(raw.get("context_isolation") or "inherit"),
+            write_paths=_string_tuple(raw.get("write_paths")),
             acceptance_checks=_string_tuple(raw.get("acceptance_checks")),
             evidence_refs=_string_tuple(raw.get("evidence_refs")),
             metadata=_mapping(raw.get("metadata")),
@@ -546,6 +552,17 @@ def _validate_nodes(
         not node.owner for node in nodes
     ):
         raise ValueError("planner_executor 节点必须设置 owner")
+    parallel_groups: dict[str, list[PlanNode]] = {}
+    for node in nodes:
+        if node.parallel_group:
+            parallel_groups.setdefault(node.parallel_group, []).append(node)
+    for group, members in parallel_groups.items():
+        for index, left in enumerate(members):
+            for right in members[index + 1:]:
+                if _write_paths_overlap(left.write_paths, right.write_paths):
+                    raise ValueError(
+                        f"parallel_group {group} 节点写路径重叠: "
+                        f"{left.id} <-> {right.id}")
     if mode is PlanControlMode.PLANNER_EXECUTOR:
         missing_evidence = [
             node.id for node in nodes
@@ -601,6 +618,32 @@ def _coerce_float(value: object) -> float:
         return max(0.0, float(str(value)))
     except (TypeError, ValueError):
         return 0.0
+
+def _write_paths_overlap(
+    left: tuple[str, ...],
+    right: tuple[str, ...],
+) -> bool:
+    if not left or not right:
+        return False
+
+    def norm(path: str) -> str:
+        value = str(path or "").strip().replace("\\", "/")
+        while value.startswith("./"):
+            value = value[2:]
+        return value.rstrip("/")
+
+    for a in left:
+        na = norm(a)
+        if not na:
+            continue
+        for b in right:
+            nb = norm(b)
+            if not nb:
+                continue
+            if na == nb or na.startswith(nb + "/") or nb.startswith(na + "/"):
+                return True
+    return False
+
 
 __all__ = [
     "PlanApprovalStatus",

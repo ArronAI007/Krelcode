@@ -239,7 +239,6 @@ class LocalWorkflowNodeExecutionStore:
             pass
         os.replace(temporary, self.path)
 
-
 class WaitStoreWorkflowWaitResolver:
     """Resolve existing WaitRecord/ApprovalCase IDs without duplicating state."""
 
@@ -269,7 +268,6 @@ class WaitStoreWorkflowWaitResolver:
             str(getattr(wait, "approval_case_id", "") or ""),
         )
 
-
 class ResultReferenceOutputProjector:
     """Keep node binding content-free; only persist stable result references."""
 
@@ -291,7 +289,6 @@ class ResultReferenceOutputProjector:
                 state.result.artifact_ids
                 if state.result is not None else ()),
         }
-
 
 class TemplateWorkflowSubmissionFactory:
     """Clone an existing TaskSubmission while replacing only node intent."""
@@ -437,6 +434,8 @@ WorkflowBranchRecoveryMixin):
 
         working = self._with_nodes(control, nodes)
         for node in self.scheduler.runnable_nodes(working):
+            if self._write_conflict(node, nodes, executions):
+                continue
             current = nodes[node.id]
             join = self.scheduler.dependency_decision(working, current)
             self._counter(

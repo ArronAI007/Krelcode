@@ -1488,3 +1488,55 @@ def test_node_execution_constraints_applied_to_runtime_task(tmp_path) -> None:
         await runtime.wait(execution.runtime_task_id)
 
     asyncio.run(scenario())
+
+
+def test_runtime_write_conflict_defers_overlapping_ready_node(tmp_path) -> None:
+    async def scenario() -> None:
+        runtime = LocalTaskRuntime(max_concurrency=2)
+        executor = _RecordingExecutor()
+        exporter = InMemoryMetricExporter()
+        plan = PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                    owner="planner", evidence_refs=("read:1",)),
+                PlanNode(
+                    id="a", objective="Edit A", status=PlanNodeStatus.PENDING,
+                    owner="executor", depends_on=("plan",),
+                    write_paths=("src/x.py",)),
+                PlanNode(
+                    id="b", objective="Edit B", status=PlanNodeStatus.PENDING,
+                    owner="executor", depends_on=("plan",),
+                    write_paths=("src/x.py",)),
+                PlanNode(
+                    id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+                    owner="verifier", depends_on=("a", "b")),
+            ),
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="write conflict",
+        )
+        runner = LocalWorkflowRunner(
+            runtime,
+            run_id="task-write-conflict",
+            binding_store=InMemoryWorkflowCheckpointBindingStore(),
+            execution_store=InMemoryWorkflowNodeExecutionStore(),
+            submission_factory=_factory(),
+            executors={"a": executor, "b": executor},
+            metric_exporter=exporter,
+        )
+        first = await runner.run_once(plan)
+        node_ids = {item.node_id for item in first.executions}
+        assert node_ids == {"a"}, f"重叠写路径的 b 应延后提交: {node_ids}"
+        assert exporter.counter_value(
+            "krelcode.workflow.write_conflicts", {"outcome": "deferred"},
+        ) == 1
+        first_a = first.executions[0]
+        await runtime.wait(first_a.runtime_task_id)
+        second = await runner.run_once(plan)
+        by_node = {item.node_id: item for item in second.executions}
+        assert by_node["a"].status is WorkflowNodeExecutionStatus.COMPLETED
+        assert "b" in by_node
+        assert by_node["b"].runtime_task_id
+        await runtime.wait(by_node["b"].runtime_task_id)
+
+    asyncio.run(scenario())

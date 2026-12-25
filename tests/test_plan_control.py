@@ -583,3 +583,58 @@ def test_plan_node_execution_constraints_parse_and_validate() -> None:
         PlanNode(id="bad", objective="x", timeout_seconds=-1.0)
     with pytest.raises(ValueError, match="max_steps"):
         PlanNode(id="bad", objective="x", max_steps=-2)
+
+
+def test_plan_write_paths_parse_and_parallel_overlap_rejected() -> None:
+    from krelcode.contracts.plan_ops import parse_plan_nodes
+
+    nodes = parse_plan_nodes([{
+        "id": "a", "step": "edit", "status": "pending",
+        "write_paths": ["src/a.py", "./src/dir/"],
+    }])
+    assert nodes[0].write_paths == ("src/a.py", "./src/dir/")
+    assert nodes[0].as_dict()["write_paths"] == ["src/a.py", "./src/dir/"]
+
+    with pytest.raises(ValueError, match="写路径重叠"):
+        PlanControl.from_nodes(
+            (
+                PlanNode(
+                    id="plan", objective="P", status=PlanNodeStatus.COMPLETED,
+                    owner="planner", evidence_refs=("read:1",)),
+                PlanNode(
+                    id="a", objective="A", status=PlanNodeStatus.PENDING,
+                    owner="executor", depends_on=("plan",),
+                    parallel_group="edit", write_paths=("src/a.py",)),
+                PlanNode(
+                    id="b", objective="B", status=PlanNodeStatus.PENDING,
+                    owner="executor", depends_on=("plan",),
+                    parallel_group="edit", write_paths=("src/",)),
+                PlanNode(
+                    id="verify", objective="V", status=PlanNodeStatus.PENDING,
+                    owner="verifier", depends_on=("a", "b")),
+            ),
+            mode=PlanControlMode.PLANNER_EXECUTOR,
+            trigger_fact="overlap",
+        )
+
+    allowed = PlanControl.from_nodes(
+        (
+            PlanNode(
+                id="plan", objective="P", status=PlanNodeStatus.COMPLETED,
+                owner="planner", evidence_refs=("read:1",)),
+            PlanNode(
+                id="a", objective="A", status=PlanNodeStatus.PENDING,
+                owner="executor", depends_on=("plan",),
+                parallel_group="edit", write_paths=("src/a.py",)),
+            PlanNode(
+                id="b", objective="B", status=PlanNodeStatus.PENDING,
+                owner="executor", depends_on=("plan",),
+                parallel_group="edit", write_paths=("src/b.py",)),
+            PlanNode(
+                id="verify", objective="V", status=PlanNodeStatus.PENDING,
+                owner="verifier", depends_on=("a", "b")),
+        ),
+        mode=PlanControlMode.PLANNER_EXECUTOR,
+        trigger_fact="disjoint",
+    )
+    assert len(allowed.nodes) == 4
