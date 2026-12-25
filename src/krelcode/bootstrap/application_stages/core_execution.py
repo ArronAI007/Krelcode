@@ -146,11 +146,15 @@ class LocalPlanWorkflowDispatcher:
             control.metadata.get("plan_id") or control.revision.revision_id)
         executors: dict[str, RuntimeTaskExecutorPort] = {}
         for node in control.nodes:
-            if self._subagents is not None and node.parallel_group:
-                definition = str(
-                    node.metadata.get("definition") or "general-purpose")
+            definition = str(node.metadata.get("definition") or "").strip()
+            owner = str(getattr(node, "owner", "") or "").strip()
+            if not definition and owner.lower().startswith("subagent:"):
+                definition = owner.split(":", 1)[1].strip()
+            if self._subagents is not None and (
+                node.parallel_group or definition
+            ):
                 executors[node.id] = _SubagentNodeExecutor(
-                    self._subagents, definition)
+                    self._subagents, definition or "general-purpose")
                 continue
             inner = LoopTurnExecutor(
                 self._turn_host,  # type: ignore[arg-type]
