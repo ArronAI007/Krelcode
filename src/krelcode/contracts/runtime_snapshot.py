@@ -27,6 +27,8 @@ __all__ = [
     "LeaseSection",
     "OrchestrationSection",
     "PendingReconcile",
+    "PlanNodeSection",
+    "PlanSection",
     "ReconcileSection",
     "RuntimeSnapshot",
     "ScheduleSection",
@@ -41,7 +43,7 @@ __all__ = [
     "ensure_compatible",
 ]
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: 必需段：三入口都必须具备；新增段要同步这里，否则门禁会红。
 REQUIRED_SECTIONS: Tuple[str, ...] = (
@@ -59,6 +61,7 @@ REQUIRED_SECTIONS: Tuple[str, ...] = (
     "reconcile",
     "orchestration",
     "schedules",
+    "plan",
 )
 
 
@@ -144,6 +147,27 @@ class SubagentSection:
 
 
 @dataclass(frozen=True)
+class PlanNodeSection:
+    id: str = ""
+    status: str = "pending"
+    owner: str = ""
+    parallel_group: str = ""
+    runtime_task_id: str = ""
+    depends_on: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PlanSection:
+    """PlanControl DAG 的只读投影（不含 objective 正文，保持内容轻量）。"""
+
+    mode: str = "todo"
+    revision_id: str = ""
+    approval: str = "none"
+    nodes: Sequence[PlanNodeSection] = ()
+    source: str = "live"
+
+
+@dataclass(frozen=True)
 class ScheduleSection:
     """周期/定时调度器的只读投影（无定义时为 available=false 语义）。"""
 
@@ -226,6 +250,7 @@ class RuntimeSnapshot:
     reconcile: ReconcileSection | None = None
     orchestration: OrchestrationSection | None = None
     schedules: ScheduleSection | None = None
+    plan: PlanSection | None = None
     unavailable_reason: str = ""
 
     def section_names(self) -> Tuple[str, ...]:
@@ -234,7 +259,7 @@ class RuntimeSnapshot:
         for name in (
             "tasks", "leases", "fairness", "subagents",
             "delivery", "stream", "capacity", "reconcile", "orchestration",
-            "schedules",
+            "schedules", "plan",
         ):
             if getattr(self, name) is not None:
                 names.append(name)
@@ -259,6 +284,7 @@ class RuntimeSnapshot:
         payload["reconcile"] = _reconcile_dict(self.reconcile)
         payload["orchestration"] = _orchestration_dict(self.orchestration)
         payload["schedules"] = _schedules_dict(self.schedules)
+        payload["plan"] = _plan_dict(self.plan)
         return payload
 
 
@@ -399,6 +425,28 @@ def _orchestration_dict(
         "default_basis": str(section.default_basis),
         "effective_total": _opt_int(section.effective_total),
         "observation_error": str(section.observation_error),
+    }
+
+
+def _plan_dict(section: PlanSection | None) -> dict[str, object] | None:
+    if section is None:
+        return None
+    return {
+        "mode": str(section.mode),
+        "revision_id": str(section.revision_id),
+        "approval": str(section.approval),
+        "nodes": [
+            {
+                "id": str(node.id),
+                "status": str(node.status),
+                "owner": str(node.owner),
+                "parallel_group": str(node.parallel_group),
+                "runtime_task_id": str(node.runtime_task_id),
+                "depends_on": [str(dep) for dep in node.depends_on],
+            }
+            for node in section.nodes
+        ],
+        "source": str(section.source),
     }
 
 

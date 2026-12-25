@@ -26,6 +26,8 @@ from krelcode.contracts.runtime_snapshot import (
     LeaseSection,
     OrchestrationSection,
     PendingReconcile,
+    PlanNodeSection,
+    PlanSection,
     ReconcileSection,
     RuntimeSnapshot,
     ScheduleSection,
@@ -73,6 +75,7 @@ class TaskRuntimeSnapshot:
         schedule_metrics_provider: (
             Callable[[], Mapping[str, object] | None] | None
         ) = None,
+        plan_control_provider: Callable[[], object | None] | None = None,
     ) -> None:
         self.runtime = runtime
         self._clock = clock
@@ -85,6 +88,7 @@ class TaskRuntimeSnapshot:
         self._environment = environment_metrics_provider
         self._reconcile = reconcile_metrics_provider
         self._schedules = schedule_metrics_provider
+        self._plan = plan_control_provider
 
     # -- 端口 --------------------------------------------------------------
     def snapshot(self) -> RuntimeSnapshot:
@@ -105,6 +109,7 @@ class TaskRuntimeSnapshot:
             reconcile=self._reconcile_section(now),
             orchestration=self._orchestration_section(),
             schedules=self._schedule_section(),
+            plan=self._plan_section(),
         )
 
     # -- 段 ----------------------------------------------------------------
@@ -349,6 +354,62 @@ class TaskRuntimeSnapshot:
             pending_occurrences=_as_int(values.get("pending_occurrences")),
             running=bool(values.get("running", False)),
             source=str(values.get("source") or "live"),
+        )
+
+    def _plan_section(self) -> PlanSection | None:
+        provider = self._plan
+        if provider is None:
+            return None
+        try:
+            control = provider()
+        except Exception as exc:
+            return PlanSection(source=f"error:{type(exc).__name__}")
+        if control is None:
+            return None
+        raw = getattr(control, "as_dict", None)
+        data: Mapping[str, object] | None
+        if callable(raw):
+            converted = raw()
+            data = converted if isinstance(converted, Mapping) else None
+        elif isinstance(control, Mapping):
+            data = control
+        else:
+            data = None
+        if data is None:
+            return None
+        raw_nodes = data.get("nodes")
+        nodes: list[PlanNodeSection] = []
+        if isinstance(raw_nodes, (list, tuple)):
+            for item in raw_nodes:
+                if not isinstance(item, Mapping):
+                    continue
+                deps = item.get("depends_on")
+                nodes.append(PlanNodeSection(
+                    id=str(item.get("id") or ""),
+                    status=str(
+                        getattr(item.get("status"), "value", item.get("status"))
+                        or ""),
+                    owner=str(item.get("owner") or ""),
+                    parallel_group=str(item.get("parallel_group") or ""),
+                    runtime_task_id=str(item.get("runtime_task_id") or ""),
+                    depends_on=tuple(
+                        str(dep) for dep in deps
+                    ) if isinstance(deps, (list, tuple)) else (),
+                ))
+        if not nodes:
+            return None
+        revision_raw = data.get("revision")
+        revision_id = str(data.get("revision_id") or "")
+        if not revision_id and isinstance(revision_raw, Mapping):
+            revision_id = str(revision_raw.get("revision_id") or "")
+        return PlanSection(
+            mode=str(
+                getattr(data.get("mode"), "value", data.get("mode")) or "todo"),
+            revision_id=revision_id,
+            approval=str(
+                getattr(data.get("approval"), "value", data.get("approval"))
+                or "none"),
+            nodes=tuple(nodes),
         )
 
     def _delivery_section(self, now: float) -> DeliverySection:

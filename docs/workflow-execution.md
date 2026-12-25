@@ -292,3 +292,6 @@ ports; these JSON files are not distributed workflow locks.
    计划修订（revision 变化）后，下一轮 `run_once` 会取消旧 revision 的在飞
    runtime 任务并把旧 execution 标为 `CANCELLED`（带
    `meta.stale_plan_revision/stale_revision_cleanup`），避免孤儿任务。
+   `RuntimeSnapshot.plan`（SCHEMA v6）投影当前 Plan DAG：mode/revision/approval
+   与每个节点的 id/status/owner/parallel_group/runtime_task_id/depends_on
+   （不含 objective 正文），`/status` 展示前 8 个节点。

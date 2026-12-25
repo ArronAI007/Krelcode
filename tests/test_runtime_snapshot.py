@@ -480,3 +480,60 @@ def test_status_text_renders_schedules_section(tmp_path: Path) -> None:
     )
     text = "\n".join(asyncio.run(handle_status(ctx)).output)
     assert "周期调度: 定义 2 · 启用 1 · 待触发 3 · running" in text
+
+
+def test_plan_section_projects_dag_nodes_and_status_line(tmp_path: Path) -> None:
+    from krelcode.contracts.plan import PlanControlMode, PlanNode, PlanNodeStatus
+    from krelcode.contracts.plan_control import PlanControl
+    from krelcode.session.commands.context import CommandContext
+    from krelcode.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.session.commands.registry import CommandRegistry
+    from krelcode.session.commands.types import CommandRequest
+
+    class _Loop:
+        services = object()
+
+    control = PlanControl.from_nodes(
+        (
+            PlanNode(
+                id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                owner="planner", evidence_refs=("read:1",)),
+            PlanNode(
+                id="execute", objective="Execute",
+                status=PlanNodeStatus.IN_PROGRESS, owner="executor",
+                depends_on=("plan",), runtime_task_id="task-1"),
+            PlanNode(
+                id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+                owner="verifier", depends_on=("execute",)),
+        ),
+        mode=PlanControlMode.PLANNER_EXECUTOR,
+        trigger_fact="plan projection",
+    )
+    runtime = _runtime(tmp_path)
+    snapshot = TaskRuntimeSnapshot(
+        runtime, plan_control_provider=lambda: control).snapshot()
+    plan = snapshot.plan
+    assert plan is not None
+    assert plan.mode == "planner_executor"
+    assert plan.revision_id == control.revision.revision_id
+    assert [node.id for node in plan.nodes] == ["plan", "execute", "verify"]
+    execute = plan.nodes[1]
+    assert execute.status == "in_progress"
+    assert execute.runtime_task_id == "task-1"
+    assert execute.depends_on == ("plan",)
+    payload = snapshot.as_dict()["plan"]
+    assert isinstance(payload, dict)
+    assert payload["nodes"][1]["runtime_task_id"] == "task-1"
+
+    port = TaskRuntimeSnapshot(runtime, plan_control_provider=lambda: control)
+    ctx = CommandContext(
+        request=CommandRequest(name="status", arguments=""),
+        loop=_Loop(),
+        command_registry=CommandRegistry(()),
+        workspace_root=tmp_path,
+        runtime_snapshot=port,
+    )
+    text = "\n".join(asyncio.run(handle_status(ctx)).output)
+    assert "计划: mode=planner_executor" in text
+    assert "approval=none" in text
+    assert "- execute [executor] in_progress · task=task-1" in text

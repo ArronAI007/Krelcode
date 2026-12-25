@@ -177,6 +177,26 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
                     )
             if parts:
                 lines.append("  环境/容量指标: " + " · ".join(parts))
+    plan = getattr(snapshot, "plan", None)
+    if plan is not None:
+        counts: dict[str, int] = {}
+        for node in plan.nodes:
+            counts[node.status] = counts.get(node.status, 0) + 1
+        summary = " ".join(
+            f"{key}={value}" for key, value in sorted(counts.items()))
+        lines.append(
+            f"  计划: mode={plan.mode} · rev={plan.revision_id[:12]}"
+            f" · approval={plan.approval} · 节点 {len(plan.nodes)}"
+            + (f"（{summary}）" if summary else "")
+        )
+        for node in plan.nodes[:8]:
+            task = f" · task={node.runtime_task_id}" if node.runtime_task_id else ""
+            print_parallel = (
+                f" · parallel={node.parallel_group}"
+                if node.parallel_group else "")
+            lines.append(
+                f"    - {node.id} [{node.owner or '-'}] {node.status}"
+                f"{print_parallel}{task}")
     schedules = getattr(snapshot, "schedules", None)
     if schedules is not None:
         lines.append(
