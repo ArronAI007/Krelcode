@@ -522,6 +522,12 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         except Exception as error:  # 自动触发失败要可见但不掩盖主流程
             self.last_workflow_error = f"{type(error).__name__}: {error}"
 
+    def schedule_plan_workflow(self) -> bool:
+        """手动/审批后触发工作流推进；返回是否真的启动了自动任务。"""
+        self._schedule_auto_plan_workflow()
+        auto = self._auto_workflow_task
+        return auto is not None and not auto.done()
+
     def _schedule_auto_plan_workflow(self) -> None:
         """父 turn 完成后，若有可执行计划就绪节点则自动推进工作流。"""
         if self.plan_workflow is None:

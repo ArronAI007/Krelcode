@@ -385,6 +385,16 @@ class SessionController:
         """Store a structured plan event for later tools and turns."""
         self.plan_manager.record_control(control)
 
+    def schedule_plan_workflow(self) -> bool:
+        """已批准计划若可工作流化，直接由 runtime 推进节点（跳过模型回合）。"""
+        trigger = getattr(self.runtime, "schedule_plan_workflow", None)
+        if not callable(trigger):
+            return False
+        try:
+            return bool(trigger())
+        except Exception:
+            return False
+
     def refresh_tool_services(self) -> None:
         """把命令/MCP 目录刷新为 ToolUseContext 中的只读窄快照。"""
         commands = tuple(

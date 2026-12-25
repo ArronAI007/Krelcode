@@ -274,10 +274,10 @@ ports; these JSON files are not distributed workflow locks.
    → `LocalWorkflowRunner.run_once`；节点 turn 通过串行锁复用同一 turn host，
    `PlanNode.runtime_task_id/checkpoint_id` 由执行记录回写，完成节点带
    `runtime-task:` / `workflow-checkpoint:` 证据引用。
-3. **自动触发与审批（已接入，边界明确）**：父 turn 正常完成后，
+3. **自动触发与审批（已接入）**：父 turn 正常完成后，
    `AgentRuntime._schedule_auto_plan_workflow` 会为 `planner_executor` 计划或
    已批准的 `plan_mode` 计划自动推进就绪节点（循环最多 16 轮、逐节点等待）；
-   `plan_mode` 未批准（`approval=pending`）时不会自动执行，批准后仍需经过
-   `/plan approve` 触发的 `approved_plan` 提示回合，随后自动推进剩余节点。
-   尚未实现：批准动作本身直接触发 workflow（跳过 model 提示回合），以及
-   `parallel_group` 的独立 turn/loop 真并行（当前由串行锁保证安全）。
+   `/plan approve` 在已注入 workflow driver 且有就绪节点时直接交给
+   `AgentRuntime.schedule_plan_workflow()`（不再发 `approved_plan` 模型回合），
+   否则回退旧提示回合。`plan_mode` 未批准（`approval=pending`）时不会自动执行。
+   尚未实现：`parallel_group` 的独立 turn/loop 真并行（当前由串行锁保证安全）。

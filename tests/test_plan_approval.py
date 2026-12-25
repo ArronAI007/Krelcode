@@ -233,3 +233,19 @@ def test_format_plan_lines_shows_pending_approval():
 
     assert "/plan approve" in text
     assert "/plan cancel" in text
+
+
+def test_plan_approve_can_hand_off_directly_to_workflow_driver(tmp_path):
+    plan = coordinator(tmp_path)
+    state = SessionViewState()
+    plan.start_request("修复登录")
+    plan.record(("检查", "修复", "验证"), ("pending", "pending", "pending"))
+    calls: list[int] = []
+
+    approved = handle_plan_command(
+        "approve", plan, state,
+        schedule_workflow=lambda: calls.append(1) or True)
+
+    assert calls == [1]
+    assert approved.run_prompt is None, "工作流已接管时不应再发 approved_plan 模型回合"
+    assert "工作流调度已启动" in "\n".join(approved.output)

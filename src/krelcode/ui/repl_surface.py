@@ -284,6 +284,7 @@ def handle_plan_command(
     state: SessionViewState,
     *,
     allow_actions: bool = True,
+    schedule_workflow: Optional[Callable[[], bool]] = None,
 ) -> CommandResult:
     """执行 `/plan` 的查看、生成、批准与取消动作。"""
     text = (arguments or "").strip()
@@ -297,6 +298,12 @@ def handle_plan_command(
         ok, message, prompt = plan_manager.approve()
         state.plan_approval_status = plan_manager.status.value
         _sync_plan_state(state, plan_manager.control)
+        if ok and schedule_workflow is not None and schedule_workflow():
+            return CommandResult(
+                handled=True,
+                output=(f"  [plan] {message}",
+                        "  [plan] 已批准，工作流调度已启动（节点由 runtime 推进）"),
+            )
         return CommandResult(
             handled=True,
             output=(f"  [plan] {message}",),

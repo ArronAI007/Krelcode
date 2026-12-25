@@ -56,6 +56,7 @@ async def run_command(
             controller.plan_manager,
             state,
             allow_actions=not state.is_running,
+            schedule_workflow=controller.schedule_plan_workflow,
         )
         if not presenter.show_command_output(tuple(plan_result.output)):
             for line in plan_result.output:

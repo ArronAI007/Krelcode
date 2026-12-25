@@ -993,14 +993,14 @@ def test_auto_workflow_respects_plan_mode_approval(tmp_path) -> None:
             plan_control=control,
             plan_control_mode=control.mode,
         )
-        runtime._schedule_auto_plan_workflow()
+        assert runtime.schedule_plan_workflow() is False
         assert runtime._auto_workflow_task is None
         assert driver.calls == 0
 
         approved = control.with_approval(PlanApprovalStatus.APPROVED)
         loop.tool_context = dc_replace(
             loop.tool_context, plan_control=approved)
-        runtime._schedule_auto_plan_workflow()
+        assert runtime.schedule_plan_workflow() is True
         auto = runtime._auto_workflow_task
         assert auto is not None
         await auto
