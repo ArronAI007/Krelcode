@@ -37,6 +37,11 @@ from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.environment import EnvironmentInstance, EnvironmentRuntimePort
 from krelcode.contracts.environment_runtime import EnvironmentLease, EnvironmentLifecyclePort
 from krelcode.contracts.governance import ControlPlanePort
+from krelcode.contracts.plan import (
+    PlanApprovalStatus,
+    PlanControlMode,
+    PlanNodeStatus,
+)
 from krelcode.contracts.plan_control import PlanControl
 from krelcode.contracts.runtime_task import (
     AcceptanceContractReference,
@@ -139,28 +144,21 @@ from krelcode.agent.turn.assemble.runtime_ports import (
 from krelcode.agent.turn.tool.wait_executor import WaitRecordExecutor
 from krelcode.agent.turn.tool.wait_resume import ResumeProbe, WaitResumeVerifier
 
-
 from ..model.runtime_capacity import RuntimeCapacityAndMetricsMixin
-
 
 from ..tool.runtime_wait_control import RuntimeWaitControlMixin
 
-
 from .runtime_session_validation import RuntimeSessionValidationMixin
-
 
 class _SubagentRuntimePort(Protocol):
     async def shutdown(self) -> None: ...
-
 
 class _MCPSupervisorPort(Protocol):
     def status(self) -> Sequence[Mapping[str, object]]: ...
     async def close_all(self) -> None: ...
 
-
 class _ShellJobsRuntimePort(Protocol):
     async def shutdown(self) -> None: ...
-
 
 class HarnessRuntimeFacade(
     RuntimeSessionValidationMixin,
@@ -200,6 +198,9 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     release_control_store: Optional[object] = None
     release_rollback: Optional[object] = None
     plan_workflow: Optional[PlanWorkflowDispatchPort] = None
+    _auto_workflow_task: Optional["asyncio.Task[None]"] = None
+    _workflow_template: Optional[TaskSubmission] = None
+    last_workflow_error: str = ""
 
     def __init__(
         self,
@@ -419,7 +420,6 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
     def turn_host(self) -> HarnessTurnControlPort:
         return self._turn
 
-
     @property
     def bus(self) -> EventBus:
         return self._turn.bus
@@ -445,14 +445,15 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         """当前是否有活动 turn（含仍在收尾取消的 turn，见 C-2.2）。"""
         if self._task is not None and not self._task.done():
             return True
+        auto = self._auto_workflow_task
+        if auto is not None and not auto.done():
+            return True
         return cancel_pending(self._query)
-
 
     def bind_session(self, session_id: Optional[str]) -> None:
         """绑定持久会话 id；每轮由 AgentLoop 生成新的 turn snapshot。"""
         self._session_id = session_id or ""
         self._turn.bind_session(session_id)
-
 
     def register_side_effect_query(
         self,
@@ -468,7 +469,6 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
         if not callable(register):
             raise RuntimeError("Authoritative side-effect query unavailable")
         register(system, resolver)
-
 
     async def dispatch_plan_workflow(
         self,
@@ -502,9 +502,83 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                     digest=acceptance_contract_digest(request.acceptance),
                 ),
             )
+        if self._workflow_template is None:
+            self._workflow_template = template
         updated = await driver.dispatch(target, template=template)
         self._turn.store_plan_control(updated)
         return updated
+
+    def _on_turn_done(self, task: "asyncio.Task[str]") -> None:
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except asyncio.CancelledError:
+            return
+        if exc is not None:
+            return
+        try:
+            self._schedule_auto_plan_workflow()
+        except Exception as error:  # 自动触发失败要可见但不掩盖主流程
+            self.last_workflow_error = f"{type(error).__name__}: {error}"
+
+    def _schedule_auto_plan_workflow(self) -> None:
+        """父 turn 完成后，若有可执行计划就绪节点则自动推进工作流。"""
+        if self.plan_workflow is None:
+            return
+        control = self._turn.plan_control()
+        if control is None:
+            return
+        approval = PlanApprovalStatus(control.approval)
+        mode = PlanControlMode(control.mode)
+        executable = mode is PlanControlMode.PLANNER_EXECUTOR or (
+            mode is PlanControlMode.PLAN_MODE
+            and approval is PlanApprovalStatus.APPROVED)
+        if not executable or approval is PlanApprovalStatus.PENDING:
+            return
+        if not any(
+            node.status is PlanNodeStatus.PENDING for node in control.nodes
+        ):
+            return
+        current = self._auto_workflow_task
+        if current is not None and not current.done():
+            return
+        self._auto_workflow_task = asyncio.get_running_loop().create_task(
+            self._run_auto_plan_workflow())
+
+    async def _run_auto_plan_workflow(self) -> None:
+        try:
+            for _ in range(16):
+                updated = await self.dispatch_plan_workflow()
+                if updated is None:
+                    break
+                active_ids = [
+                    node.runtime_task_id for node in updated.nodes
+                    if node.runtime_task_id and node.status is PlanNodeStatus.IN_PROGRESS]
+                if not active_ids:
+                    break
+                for task_id in active_ids:
+                    await self._wait_plan_task(task_id)
+        except Exception as error:
+            self.last_workflow_error = f"{type(error).__name__}: {error}"
+        finally:
+            self._auto_workflow_task = None
+
+    async def _wait_plan_task(self, task_id: str) -> None:
+        runtime = self.task_runtime
+        if runtime is None:
+            return
+        wait = getattr(runtime, "wait", None)
+        if callable(wait):
+            await wait(task_id)
+            return
+        terminal = {"completed", "failed", "cancelled", "timed_out", "interrupted"}
+        for _ in range(600):
+            state = runtime.inspect(task_id)
+            raw = getattr(state, "status", "")
+            if str(getattr(raw, "value", raw)) in terminal:
+                return
+            await asyncio.sleep(0.05)
 
     def start_query(
         self,
@@ -563,8 +637,8 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
             environment=environment,
         )
         self._task = self._query.task
+        self._task.add_done_callback(self._on_turn_done)
         return self._query
-
 
     def start_turn(
         self,
@@ -631,6 +705,12 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
 
     async def stop(self) -> bool:
         """取消当前 turn 并等待清理；无活动任务返回 False。"""
+        auto = self._auto_workflow_task
+        if auto is not None and not auto.done():
+            auto.cancel()
+            await asyncio.gather(auto, return_exceptions=True)
+            self._auto_workflow_task = None
+            return True
         task = self._task
         if task is None or task.done():
             self._task = None
@@ -699,11 +779,8 @@ from ..model.capacity_values import (
     _ratio as _ratio,
 )
 
-
-
 # Public compatibility name retained while callers migrate to the explicit
 # Harness/Production Runtime split.
 AgentRuntime = HarnessRuntimeFacade
-
 
 __all__ = ["AgentRuntime", "HarnessRuntimeFacade"]

@@ -872,3 +872,138 @@ def test_agent_runtime_explicit_plan_workflow_dispatch(tmp_path) -> None:
             PlanNodeStatus.COMPLETED)
 
     asyncio.run(scenario())
+
+
+def test_auto_workflow_triggers_after_parent_turn_completes(tmp_path) -> None:
+    from krelcode.agent.turn.entry.loop import AgentLoop
+    from krelcode.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.bootstrap.application_stages.core_execution import (
+        wire_plan_workflow_driver,
+    )
+    from krelcode.core.messages import Message, ToolCall
+    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.safety.policy import AllowAllPolicy
+    from krelcode.safety.tool_context import ToolContext
+    from krelcode.tools.extension.update_plan import UpdatePlanTool
+    from krelcode.tools.registry import ToolRegistry
+
+    call = ToolCall("plan-1", "update_plan", {
+        "items": [
+            {
+                "id": "plan", "step": "Plan", "status": "completed",
+                "owner": "planner", "acceptance_checks": ["scope known"],
+                "evidence_refs": ["repo-map:1"],
+            },
+            {
+                "id": "execute", "step": "Execute", "status": "pending",
+                "owner": "executor", "depends_on": ["plan"],
+            },
+            {
+                "id": "verify", "step": "Verify", "status": "pending",
+                "owner": "verifier", "depends_on": ["execute"],
+            },
+        ],
+        "trigger_fact": "planner_executor plan ready",
+    })
+
+    async def scenario() -> None:
+        loop = AgentLoop(
+            llm=MockProvider(scripted=[
+                Message.assistant(tool_calls=[call]),
+                "plan ready",
+                "executor done",
+                "verify done",
+            ]),
+            registry=ToolRegistry([UpdatePlanTool()]),
+            tool_context=ToolContext(
+                workspace_root=tmp_path, sandbox_enabled=False),
+            policy=AllowAllPolicy(),
+            system_prompt="SYS",
+            default_task_shape="long-horizon",
+        )
+        task_runtime = LocalTaskRuntime(state_path=tmp_path / "tasks.json")
+        runtime = AgentRuntime(loop, task_runtime=task_runtime)
+        wire_plan_workflow_driver(runtime, task_runtime, tmp_path)
+
+        await runtime.run_once("long migration")
+        for _ in range(100):
+            auto = runtime._auto_workflow_task
+            if auto is not None and not auto.done():
+                await auto
+                break
+            await asyncio.sleep(0.02)
+        auto = runtime._auto_workflow_task
+        if auto is not None and not auto.done():
+            await auto
+        control = loop.tool_context.plan_control
+        assert control is not None
+        statuses = {node.id: node.status for node in control.nodes}
+        assert statuses["execute"] is PlanNodeStatus.COMPLETED
+        assert statuses["verify"] is PlanNodeStatus.COMPLETED
+
+    asyncio.run(scenario())
+
+
+def test_auto_workflow_respects_plan_mode_approval(tmp_path) -> None:
+    from dataclasses import replace as dc_replace
+
+    from krelcode.agent.turn.entry.loop import AgentLoop
+    from krelcode.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.safety.policy import AllowAllPolicy
+    from krelcode.safety.tool_context import ToolContext
+    from krelcode.tools.registry import ToolRegistry
+
+    class _Driver:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def dispatch(self, control, *, template=None):
+            del template
+            self.calls += 1
+            return control
+
+    async def scenario() -> None:
+        loop = AgentLoop(
+            llm=MockProvider(scripted=[]),
+            registry=ToolRegistry(),
+            tool_context=ToolContext(
+                workspace_root=tmp_path, sandbox_enabled=False),
+            policy=AllowAllPolicy(),
+            system_prompt="SYS",
+        )
+        runtime = AgentRuntime(loop)
+        driver = _Driver()
+        runtime.plan_workflow = driver
+        loop.application_request = ApplicationRequestFactory.from_input_source(
+            "repl", goal="plan mode approval")
+        control = PlanControl.from_nodes(
+            (
+                PlanNode(id="a", objective="Run", status=PlanNodeStatus.PENDING),
+                PlanNode(
+                    id="b", objective="Verify", status=PlanNodeStatus.PENDING,
+                    depends_on=("a",)),
+            ),
+            mode=PlanControlMode.PLAN_MODE,
+            approval=PlanApprovalStatus.PENDING,
+            trigger_fact="awaiting approval",
+        )
+        loop.tool_context = dc_replace(
+            loop.tool_context,
+            plan_control=control,
+            plan_control_mode=control.mode,
+        )
+        runtime._schedule_auto_plan_workflow()
+        assert runtime._auto_workflow_task is None
+        assert driver.calls == 0
+
+        approved = control.with_approval(PlanApprovalStatus.APPROVED)
+        loop.tool_context = dc_replace(
+            loop.tool_context, plan_control=approved)
+        runtime._schedule_auto_plan_workflow()
+        auto = runtime._auto_workflow_task
+        assert auto is not None
+        await auto
+        assert driver.calls == 1
+
+    asyncio.run(scenario())
