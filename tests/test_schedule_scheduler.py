@@ -801,3 +801,57 @@ def test_cron_occurrence_preserves_local_and_utc_identity(
         )
 
     asyncio.run(scenario())
+
+
+def test_wire_schedule_scheduler_exposes_snapshot_and_closes(tmp_path: Path) -> None:
+    from krelcode.agent.turn.entry.loop import AgentLoop
+    from krelcode.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.bootstrap.application_stages.core_execution import (
+        wire_schedule_scheduler,
+    )
+    from krelcode.core.layout import WorkspaceLayout
+    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.runtime.execution.runtime_snapshot import TaskRuntimeSnapshot
+    from krelcode.safety.policy import AllowAllPolicy
+    from krelcode.safety.tool_context import ToolContext
+    from krelcode.tools.registry import ToolRegistry
+
+    async def scenario() -> None:
+        layout = WorkspaceLayout.for_workspace(tmp_path)
+        store = LocalScheduleStore(layout.schedule_definitions)
+        store.upsert_definition(_definition(
+            "future",
+            trigger=ScheduleTriggerType.SCHEDULED_AT,
+            scheduled_at=time.time() + 3600,
+        ))
+        loop = AgentLoop(
+            llm=MockProvider(scripted=[]),
+            registry=ToolRegistry(),
+            tool_context=ToolContext(
+                workspace_root=tmp_path, sandbox_enabled=False),
+            policy=AllowAllPolicy(),
+            system_prompt="SYS",
+        )
+        task_runtime = LocalTaskRuntime(state_path=tmp_path / "tasks.json")
+        runtime = AgentRuntime(loop, task_runtime=task_runtime)
+        provider = wire_schedule_scheduler(runtime, task_runtime, tmp_path)
+        assert provider is not None
+        values = provider()
+        assert values["definitions"] == 1
+        assert values["enabled"] == 1
+        assert values["running"] is True
+
+        snapshot = TaskRuntimeSnapshot(
+            task_runtime, schedule_metrics_provider=provider).snapshot()
+        schedules = snapshot.schedules
+        assert schedules is not None
+        assert schedules.definitions == 1
+        assert schedules.enabled == 1
+        payload = snapshot.as_dict()["schedules"]
+        assert isinstance(payload, dict)
+        assert payload["running"] is True
+
+        await runtime.close()
+        assert provider()["running"] is False
+
+    asyncio.run(scenario())

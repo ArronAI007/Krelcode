@@ -42,6 +42,10 @@ from ...runtime.execution.external_state import (
 )
 from ...runtime.execution.resources import LocalRuntimeResourceRegistry
 from ...runtime.execution.task_runtime import LocalTaskRuntime
+from ...runtime.execution.schedule_lease_store import LocalScheduleLeaseStore
+from ...runtime.execution.schedule_scheduler import LocalScheduleScheduler
+from ...runtime.execution.schedule_store import LocalScheduleStore
+from ...runtime.execution.resources import RuntimeResourceAdapter
 from ...runtime.execution.workflow_runner import (
     LocalWorkflowNodeExecutionStore,
     LocalWorkflowRunner,
@@ -72,6 +76,59 @@ from .context import ApplicationBuildContext, BuildStageError
 from .core_mcp import CoreMCPRuntime
 from .interactions import InteractionServices
 from .task_state_guard import open_task_runtime
+
+
+def wire_schedule_scheduler(
+    runtime: AgentRuntime,
+    task_runtime: object,
+    workspace_root: Path,
+) -> Optional[Callable[[], Mapping[str, object]]]:
+    """若工作区已有 schedule 定义则后台运行调度器，返回快照投影 provider。"""
+    layout = WorkspaceLayout.for_workspace(workspace_root)
+    store = LocalScheduleStore(layout.schedule_definitions)
+    definitions = store.list_definitions()
+    if not definitions:
+        return None
+    executors = {
+        definition.schedule_id: LoopTurnExecutor(
+            runtime.turn_host,
+            session_id="schedule:" + definition.schedule_id,
+        )
+        for definition in definitions
+    }
+    scheduler = LocalScheduleScheduler(
+        task_runtime,  # type: ignore[arg-type]
+        store,
+        executors,
+        lease_store=LocalScheduleLeaseStore(layout.schedule_leases),
+    )
+    stop_event = asyncio.Event()
+    task = asyncio.create_task(scheduler.run(stop_event, interval_seconds=5.0))
+
+    async def _close() -> None:
+        stop_event.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    runtime.resource_registry.register(
+        RuntimeResourceAdapter("schedules", _close))
+
+    def _metrics() -> Mapping[str, object]:
+        current = store.list_definitions()
+        pending = 0
+        for definition in current:
+            for occurrence in store.list_occurrences(definition.schedule_id):
+                raw = getattr(occurrence, "status", "")
+                if str(getattr(raw, "value", raw)) == "pending":
+                    pending += 1
+        return {
+            "definitions": len(current),
+            "enabled": sum(1 for item in current if item.enabled),
+            "pending_occurrences": pending,
+            "running": not task.done(),
+        }
+
+    return _metrics
 
 
 class _SerializedTurnExecutor(RuntimeTaskExecutorPort):
@@ -491,6 +548,8 @@ async def build_core_execution(
     wire_plan_workflow_driver(
         runtime, task_runtime, loop.tool_context.workspace_root,
         subagents=subagents)
+    loop.services.core.schedule_metrics_provider = wire_schedule_scheduler(
+        runtime, task_runtime, loop.tool_context.workspace_root)
     return CoreExecutionRuntime(
         runtime=runtime,
         agent_gateway=agent_gateway,

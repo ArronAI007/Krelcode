@@ -386,6 +386,10 @@ class CoreRuntimeServices:
     workspace_store: Optional["WorkspaceStorePort"] = None
     #: ProgressMonitor 阈值配置（来自 [runtime].progress_*，bootstrap 注入）
     progress_config: Optional[Mapping[str, object]] = None
+    #: 周期调度器快照投影（bootstrap 注入；未接线为 None）
+    schedule_metrics_provider: Optional[
+        Callable[[], Optional[Mapping[str, object]]]
+    ] = None
 
 
 @dataclass(slots=True)

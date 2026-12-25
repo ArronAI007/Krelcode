@@ -29,6 +29,7 @@ __all__ = [
     "PendingReconcile",
     "ReconcileSection",
     "RuntimeSnapshot",
+    "ScheduleSection",
     "RuntimeSnapshotPort",
     "SnapshotSchemaMismatch",
     "SnapshotSource",
@@ -40,7 +41,7 @@ __all__ = [
     "ensure_compatible",
 ]
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 #: 必需段：三入口都必须具备；新增段要同步这里，否则门禁会红。
 REQUIRED_SECTIONS: Tuple[str, ...] = (
@@ -57,6 +58,7 @@ REQUIRED_SECTIONS: Tuple[str, ...] = (
     "capacity",
     "reconcile",
     "orchestration",
+    "schedules",
 )
 
 
@@ -142,6 +144,17 @@ class SubagentSection:
 
 
 @dataclass(frozen=True)
+class ScheduleSection:
+    """周期/定时调度器的只读投影（无定义时为 available=false 语义）。"""
+
+    definitions: int = 0
+    enabled: int = 0
+    pending_occurrences: int = 0
+    running: bool = False
+    source: str = "live"
+
+
+@dataclass(frozen=True)
 class SubscriberHealth:
     name: str = ""
     failure_count: int = 0
@@ -212,6 +225,7 @@ class RuntimeSnapshot:
     capacity: CapacitySection | None = None
     reconcile: ReconcileSection | None = None
     orchestration: OrchestrationSection | None = None
+    schedules: ScheduleSection | None = None
     unavailable_reason: str = ""
 
     def section_names(self) -> Tuple[str, ...]:
@@ -220,6 +234,7 @@ class RuntimeSnapshot:
         for name in (
             "tasks", "leases", "fairness", "subagents",
             "delivery", "stream", "capacity", "reconcile", "orchestration",
+            "schedules",
         ):
             if getattr(self, name) is not None:
                 names.append(name)
@@ -243,6 +258,7 @@ class RuntimeSnapshot:
         payload["capacity"] = _capacity_dict(self.capacity)
         payload["reconcile"] = _reconcile_dict(self.reconcile)
         payload["orchestration"] = _orchestration_dict(self.orchestration)
+        payload["schedules"] = _schedules_dict(self.schedules)
         return payload
 
 
@@ -383,6 +399,18 @@ def _orchestration_dict(
         "default_basis": str(section.default_basis),
         "effective_total": _opt_int(section.effective_total),
         "observation_error": str(section.observation_error),
+    }
+
+
+def _schedules_dict(section: ScheduleSection | None) -> dict[str, object] | None:
+    if section is None:
+        return None
+    return {
+        "definitions": int(section.definitions),
+        "enabled": int(section.enabled),
+        "pending_occurrences": int(section.pending_occurrences),
+        "running": bool(section.running),
+        "source": str(section.source),
     }
 
 

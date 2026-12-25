@@ -177,6 +177,14 @@ def render_runtime_snapshot(snapshot: RuntimeSnapshot) -> tuple[str, ...]:
                     )
             if parts:
                 lines.append("  环境/容量指标: " + " · ".join(parts))
+    schedules = getattr(snapshot, "schedules", None)
+    if schedules is not None:
+        lines.append(
+            f"  周期调度: 定义 {schedules.definitions}"
+            f" · 启用 {schedules.enabled}"
+            f" · 待触发 {schedules.pending_occurrences}"
+            f" · {'running' if schedules.running else 'stopped'}"
+        )
     reconcile = snapshot.reconcile
     if reconcile is not None:
         counters = ""

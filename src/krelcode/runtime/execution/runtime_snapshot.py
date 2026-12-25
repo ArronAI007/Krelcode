@@ -28,6 +28,7 @@ from krelcode.contracts.runtime_snapshot import (
     PendingReconcile,
     ReconcileSection,
     RuntimeSnapshot,
+    ScheduleSection,
     SnapshotSource,
     StreamSection,
     SubagentSection,
@@ -69,6 +70,9 @@ class TaskRuntimeSnapshot:
         reconcile_metrics_provider: (
             Callable[[], Mapping[str, int] | None] | None
         ) = None,
+        schedule_metrics_provider: (
+            Callable[[], Mapping[str, object] | None] | None
+        ) = None,
     ) -> None:
         self.runtime = runtime
         self._clock = clock
@@ -80,6 +84,7 @@ class TaskRuntimeSnapshot:
         self._orchestration = orchestration_snapshot_provider
         self._environment = environment_metrics_provider
         self._reconcile = reconcile_metrics_provider
+        self._schedules = schedule_metrics_provider
 
     # -- 端口 --------------------------------------------------------------
     def snapshot(self) -> RuntimeSnapshot:
@@ -99,6 +104,7 @@ class TaskRuntimeSnapshot:
             capacity=capacity,
             reconcile=self._reconcile_section(now),
             orchestration=self._orchestration_section(),
+            schedules=self._schedule_section(),
         )
 
     # -- 段 ----------------------------------------------------------------
@@ -325,6 +331,24 @@ class TaskRuntimeSnapshot:
             active=int(active),
             slots_total=None if total is None else int(total),
             source="limiter",
+        )
+
+    def _schedule_section(self) -> ScheduleSection | None:
+        provider = self._schedules
+        if provider is None:
+            return None
+        try:
+            values = provider()
+        except Exception as exc:  # 观测失败可见
+            return ScheduleSection(source=f"error:{type(exc).__name__}")
+        if not isinstance(values, Mapping):
+            return None
+        return ScheduleSection(
+            definitions=_as_int(values.get("definitions")),
+            enabled=_as_int(values.get("enabled")),
+            pending_occurrences=_as_int(values.get("pending_occurrences")),
+            running=bool(values.get("running", False)),
+            source=str(values.get("source") or "live"),
         )
 
     def _delivery_section(self, now: float) -> DeliverySection:

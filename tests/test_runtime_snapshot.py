@@ -452,3 +452,31 @@ def test_reconcile_section_projects_query_counters_and_status_line(tmp_path: Pat
     assert "查询 3" in text
     assert "失败 1" in text
     assert "已确认 2" in text
+
+
+def test_status_text_renders_schedules_section(tmp_path: Path) -> None:
+    from krelcode.session.commands.context import CommandContext
+    from krelcode.session.commands.handlers.runtime_ops import handle_status
+    from krelcode.session.commands.registry import CommandRegistry
+    from krelcode.session.commands.types import CommandRequest
+
+    class _Loop:
+        services = object()
+
+    runtime = _runtime(tmp_path)
+    port = TaskRuntimeSnapshot(
+        runtime,
+        schedule_metrics_provider=lambda: {
+            "definitions": 2, "enabled": 1,
+            "pending_occurrences": 3, "running": True,
+        },
+    )
+    ctx = CommandContext(
+        request=CommandRequest(name="status", arguments=""),
+        loop=_Loop(),
+        command_registry=CommandRegistry(()),
+        workspace_root=tmp_path,
+        runtime_snapshot=port,
+    )
+    text = "\n".join(asyncio.run(handle_status(ctx)).output)
+    assert "周期调度: 定义 2 · 启用 1 · 待触发 3 · running" in text

@@ -180,6 +180,14 @@ class WorkspaceLayout:
     def workflow_checkpoint_bindings(self) -> Path:
         return self.root / "workflows" / "checkpoint-bindings.json"
 
+    @property
+    def schedule_definitions(self) -> Path:
+        return self.root / "schedules" / "definitions.json"
+
+    @property
+    def schedule_leases(self) -> Path:
+        return self.root / "schedules" / "leases.json"
+
     # -- approvals and policy ---------------------------------------------
     @property
     def approvals(self) -> Path:

@@ -143,6 +143,7 @@ def _build_runtime_snapshot(
         orchestration_snapshot_provider=_orchestration_snapshot_provider(core),
         environment_metrics_provider=_environment_metrics_provider(core),
         reconcile_metrics_provider=_reconcile_metrics_provider(task_runtime),
+        schedule_metrics_provider=core.loop.services.core.schedule_metrics_provider,
     )
 
 
