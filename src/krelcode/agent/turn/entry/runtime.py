@@ -564,7 +564,11 @@ EnvironmentRuntimeMixin, EnvironmentQueryMixin):
                 if not active_ids:
                     break
                 for task_id in active_ids:
-                    await self._wait_plan_task(task_id)
+                    try:
+                        await self._wait_plan_task(task_id)
+                    except Exception as error:
+                        # 节点失败/等待异常不终止工作流：下一轮 reconcile 分支策略
+                        self.last_workflow_error = f"{type(error).__name__}: {error}"
         except Exception as error:
             self.last_workflow_error = f"{type(error).__name__}: {error}"
         finally:

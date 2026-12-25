@@ -1007,3 +1007,90 @@ def test_auto_workflow_respects_plan_mode_approval(tmp_path) -> None:
         assert driver.calls == 1
 
     asyncio.run(scenario())
+
+
+def test_auto_workflow_continues_after_node_wait_error(tmp_path) -> None:
+    from dataclasses import replace as dc_replace
+
+    from krelcode.agent.turn.entry.loop import AgentLoop
+    from krelcode.agent.turn.entry.runtime import AgentRuntime
+    from krelcode.llm.providers.mock import MockProvider
+    from krelcode.safety.policy import AllowAllPolicy
+    from krelcode.safety.tool_context import ToolContext
+    from krelcode.tools.registry import ToolRegistry
+
+    completed = PlanControl.from_nodes(
+        (
+            PlanNode(
+                id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                owner="planner", evidence_refs=("read:1",)),
+            PlanNode(
+                id="execute", objective="Execute", status=PlanNodeStatus.COMPLETED,
+                owner="executor", depends_on=("plan",),
+                evidence_refs=("runtime-task:task-x",)),
+            PlanNode(
+                id="verify", objective="Verify", status=PlanNodeStatus.COMPLETED,
+                owner="verifier", depends_on=("execute",),
+                evidence_refs=("runtime-task:task-y",)),
+        ),
+        mode=PlanControlMode.PLANNER_EXECUTOR,
+        trigger_fact="completed",
+    )
+    in_progress = PlanControl.from_nodes(
+        (
+            PlanNode(
+                id="plan", objective="Plan", status=PlanNodeStatus.COMPLETED,
+                owner="planner", evidence_refs=("read:1",)),
+            PlanNode(
+                id="execute", objective="Execute", status=PlanNodeStatus.IN_PROGRESS,
+                owner="executor", depends_on=("plan",),
+                runtime_task_id="task-x"),
+            PlanNode(
+                id="verify", objective="Verify", status=PlanNodeStatus.PENDING,
+                owner="verifier", depends_on=("execute",)),
+        ),
+        mode=PlanControlMode.PLANNER_EXECUTOR,
+        trigger_fact="node running",
+    )
+
+    class _Driver:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def dispatch(self, control, *, template=None):
+            del control, template
+            self.calls += 1
+            return in_progress if self.calls == 1 else completed
+
+    async def scenario() -> None:
+        loop = AgentLoop(
+            llm=MockProvider(scripted=[]),
+            registry=ToolRegistry(),
+            tool_context=ToolContext(
+                workspace_root=tmp_path, sandbox_enabled=False),
+            policy=AllowAllPolicy(),
+            system_prompt="SYS",
+        )
+        runtime = AgentRuntime(loop)
+        driver = _Driver()
+        runtime.plan_workflow = driver
+        loop.application_request = ApplicationRequestFactory.from_input_source(
+            "repl", goal="auto workflow")
+        loop.tool_context = dc_replace(
+            loop.tool_context,
+            plan_control=in_progress,
+            plan_control_mode=in_progress.mode,
+        )
+
+        async def failing_wait(task_id: str) -> None:
+            raise RuntimeError(f"node task failed: {task_id}")
+
+        setattr(runtime, "_wait_plan_task", failing_wait)
+        assert runtime.schedule_plan_workflow() is True
+        auto = runtime._auto_workflow_task
+        assert auto is not None
+        await auto
+        assert driver.calls == 2
+        assert "node task failed" in runtime.last_workflow_error
+
+    asyncio.run(scenario())
