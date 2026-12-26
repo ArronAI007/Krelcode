@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import threading
@@ -10,60 +9,12 @@ import time
 from pathlib import Path
 from typing import Mapping, Optional
 
-from ..contracts.tool import SideEffectKind, ToolDescriptor
 from ..contracts.tool_definition_trust import (
     ToolDefinitionIdentity,
     ToolDefinitionTrustDecision,
     ToolDefinitionTrustRecord,
     ToolDefinitionTrustStatus,
 )
-
-
-def tool_definition_identity(
-    descriptor: ToolDescriptor,
-    prompt_spec: object | None = None,
-) -> ToolDefinitionIdentity:
-    payload = {
-        "name": descriptor.name if hasattr(descriptor, "name") else "",
-        "source": descriptor.source.value,
-        "mcp_server": descriptor.mcp_server or "",
-        "plugin_name": descriptor.plugin_name or "",
-        "version": descriptor.version,
-        "execution_runtime": descriptor.resolved_execution_runtime.value,
-        "read_only": descriptor.read_only,
-        "input_schema": _mapping(getattr(prompt_spec, "parameters", {})),
-        "output_schema": dict(descriptor.output_schema),
-        "description": str(getattr(prompt_spec, "description", "") or ""),
-        "instructions": str(getattr(prompt_spec, "instructions", "") or ""),
-        "when_to_use": _sequence(getattr(prompt_spec, "when_to_use", ())),
-        "when_not_to_use": _sequence(
-            getattr(prompt_spec, "when_not_to_use", ())),
-        "side_effect": _side_effect_payload(descriptor),
-        "metadata": dict(descriptor.metadata),
-        "implementation_digest": descriptor.implementation_digest,
-    }
-    fingerprint = hashlib.sha256(
-        _canonical(payload).encode("utf-8")
-    ).hexdigest()
-    name = str(
-        getattr(prompt_spec, "name", "")
-        or getattr(descriptor, "name", "")
-        or _mapping(descriptor.metadata).get("tool_name", "")
-    ).strip()
-    if not name:
-        name = str(descriptor.metadata.get("name") or "unnamed")
-    provider = descriptor.mcp_server or descriptor.plugin_name or (
-        descriptor.source.value)
-    return ToolDefinitionIdentity(
-        name=name,
-        source=descriptor.source.value,
-        provider=provider,
-        fingerprint=fingerprint,
-        version=descriptor.version,
-        implementation_digest=descriptor.implementation_digest,
-        side_effect=SideEffectKind(descriptor.side_effect.kind).value,
-        read_only=descriptor.read_only,
-    )
 
 
 class ToolDefinitionTrustStore:
@@ -236,30 +187,6 @@ class ToolDefinitionTrustStore:
             self.last_error = f"{type(exc).__name__}: {exc}"
 
 
-def _side_effect_payload(descriptor: ToolDescriptor) -> dict[str, object]:
-    value = descriptor.side_effect
-    return {
-        "kind": SideEffectKind(value.kind).value,
-        "replay_safe": value.replay_safe,
-        "idempotent": value.idempotent,
-        "preflight_check": value.preflight_check,
-        "compensation": value.compensation,
-        "metadata": dict(value.metadata),
-    }
-
-
-def _mapping(value: object) -> Mapping[str, object]:
-    return value if isinstance(value, Mapping) else {}
-
-
-def _sequence(value: object) -> list[str]:
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, (list, tuple)):
-        return [str(item) for item in value]
-    return []
-
-
 def _canonical(value: object) -> str:
     return json.dumps(
         value,
@@ -272,5 +199,4 @@ def _canonical(value: object) -> str:
 
 __all__ = [
     "ToolDefinitionTrustStore",
-    "tool_definition_identity",
 ]

@@ -1,6 +1,6 @@
 """Tool-layer access to the shared outbound data guard."""
 
-from ..safety.security_flow import (
+from ..contracts.tool_execution import (
     evaluate_outbound,
     tool_data_classification,
 )

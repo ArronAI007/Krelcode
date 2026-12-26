@@ -7,7 +7,6 @@ from .egress import (
     egress_enforcement_from_mapping,
 )
 from .file_scan import CallbackFileScanner
-from .security_flow import RuleBasedOutboundDataGuard
 from .tool_definition_trust import ToolDefinitionTrustStore
 
 __all__ = [
@@ -17,6 +16,5 @@ __all__ = [
     "EgressEnforcementError",
     "egress_enforcement_from_mapping",
     "CallbackFileScanner",
-    "RuleBasedOutboundDataGuard",
     "ToolDefinitionTrustStore",
 ]

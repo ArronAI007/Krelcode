@@ -22,7 +22,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
-from .commands import REDIRECTS, SEPARATORS, _tokenize
+from ..core.commands import REDIRECTS, SEPARATORS, _tokenize
 
 _WRAPPER_PROGRAMS = {
     "env", "command", "exec", "nohup", "nice", "time", "timeout", "xargs",

@@ -2,7 +2,7 @@
 
 import pytest
 
-from krelcode.safety.commands import RISK_ALLOW, RISK_ASK, RISK_DENY, classify_command
+from krelcode.core.commands import RISK_ALLOW, RISK_ASK, RISK_DENY, classify_command
 
 
 @pytest.mark.parametrize("cmd", [

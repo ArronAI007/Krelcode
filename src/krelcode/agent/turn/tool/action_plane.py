@@ -31,8 +31,8 @@ from ....core.events import ActionStateChanged, ArtifactLifecycleChanged
 from krelcode.core.events import AgentEvent
 from ....contracts.approvals import arguments_digest as approval_arguments_digest
 from ....safety.approval_context import action_id_for, verify_action_effect
-from ....safety.commands import RISK_ALLOW, classify_command
-from ....safety.security_flow import build_security_provenance, sinks_for_tool
+from ....core.commands import RISK_ALLOW, classify_command
+from ....contracts.tool_execution import build_security_provenance, sinks_for_tool
 
 
 class ActionHostPort(Protocol):

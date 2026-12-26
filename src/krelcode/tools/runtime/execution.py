@@ -30,7 +30,7 @@ from ...contracts.tool_execution import (
 )
 from ...core.messages import INVALID_ARGUMENTS_KEY
 from ...core.tool_schema import validate_json_value, validate_tool_arguments
-from ...safety.security_flow import (
+from ...contracts.tool_execution import (
     evaluate_outbound,
     tool_data_classification,
 )

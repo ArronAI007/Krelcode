@@ -46,7 +46,7 @@ from .delegation import DelegationParentContext
 from .credentials import CredentialBrokerPort
 from .environment import EnvironmentContract
 from .file_scan import FileScannerPort
-from .security_flow import OutboundDataGuardPort
+from ..contracts.security_flow import OutboundDataGuardPort
 from .agent_identity_lifecycle import AgentIdentityRegistryPort
 
 # The abort primitive owns an ``asyncio.Event`` and the exception it raises, so

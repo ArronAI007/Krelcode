@@ -52,15 +52,13 @@ from krelcode.core.messages import ToolCall
 from krelcode.enterprise.agent_identity import AgentIdentityRegistry
 from krelcode.governance.control_plane.core import DefaultControlPlane
 from krelcode.safety.file_scan import CallbackFileScanner
-from krelcode.safety.security_flow import (
+from krelcode.contracts.tool_execution import (
     RuleBasedOutboundDataGuard,
     build_security_provenance,
     sinks_for_tool,
 )
-from krelcode.safety.tool_definition_trust import (
-    ToolDefinitionTrustStore,
-    tool_definition_identity,
-)
+from krelcode.contracts.tool_definition_trust import tool_definition_identity
+from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.web.http import SafeHttpClient
 from krelcode.web.tools import WebFetchTool

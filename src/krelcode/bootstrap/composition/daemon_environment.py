@@ -185,7 +185,7 @@ async def start_daemon_environment(
         if environment_config.get("egress_proxy_url") else None
     )
     from ...enterprise.agent_identity import AgentIdentityRegistry
-    from ...safety.security_flow import RuleBasedOutboundDataGuard
+    from ...contracts.tool_execution import RuleBasedOutboundDataGuard
     agent_identity_registry = (
         AgentIdentityRegistry(
             layout.agent_identities,

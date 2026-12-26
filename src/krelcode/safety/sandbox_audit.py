@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence
 
-from .commands import REDIRECTS, SEPARATORS, _tokenize, _tokenize_cmd
+from ..core.commands import REDIRECTS, SEPARATORS, _tokenize, _tokenize_cmd
 from .sandbox_audit_paths import (
     SYSTEM_READ_ROOTS,
     _SAFE_DEVICE_PATHS,

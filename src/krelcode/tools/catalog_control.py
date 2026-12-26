@@ -16,11 +16,11 @@ from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
 from ..contracts.tool import ToolDescriptor
-from ..contracts.tool_definition_trust import ToolDefinitionTrustStatus
-from ..safety.tool_definition_trust import (
-    ToolDefinitionTrustStore,
+from ..contracts.tool_definition_trust import (
+    ToolDefinitionTrustStatus,
     tool_definition_identity,
 )
+from ..safety.tool_definition_trust import ToolDefinitionTrustStore
 from .registry import ToolRegistry
 
 

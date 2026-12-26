@@ -25,7 +25,7 @@ from .environment import EnvironmentContract
 from .service_ports import EnterprisePolicyPort, PrincipalPort
 from .agent_authority import AuthorityEnvelope
 from .agent_identity_lifecycle import AgentIdentityEvidence
-from .security_flow import SecurityProvenance
+from ..contracts.security_flow import SecurityProvenance
 
 
 @dataclass(frozen=True)

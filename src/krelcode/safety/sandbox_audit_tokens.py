@@ -13,7 +13,7 @@ import shlex
 import subprocess
 from typing import List, Optional, Sequence
 
-from .commands import (
+from ..core.commands import (
     FIND_ACTION_OPTIONS,
     REDIRECTS,
     SEPARATORS,

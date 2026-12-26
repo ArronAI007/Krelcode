@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Sequence
 from urllib.parse import ParseResult, urlparse
 
-from .commands import _tokenize, _tokenize_cmd
+from ..core.commands import _tokenize, _tokenize_cmd
 from .sandbox_audit_paths import _inside
 
 _INSTALL_NAME = re.compile(

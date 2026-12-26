@@ -3,7 +3,7 @@
 - AllowAllPolicy：全放行（--no-sandbox / 测试用）
 - SandboxPolicy（Step 6）：
   · 只读工具直接放行；文件写工具已被工作区路径约束兜底，放行
-  · run_command 走 safety.commands 风险分级：DENY 拒绝 / ALLOW 放行 / ASK 审批
+  · run_command 走 core.commands 风险分级：DENY 拒绝 / ALLOW 放行 / ASK 审批
   · ASK 的执行（审计入档 → 快捷放行 → 交互签发）在 ``approval_execution.py``
   · 未知工具保守 ASK
 
@@ -38,7 +38,7 @@ from .approval_execution import (
     AskBypass,
     ManagedPolicyPort,
 )
-from .commands import RISK_ALLOW, RISK_DENY, classify_command
+from ..core.commands import RISK_ALLOW, RISK_DENY, classify_command
 from .contract import local_read_only_tool
 from ..contracts.safety import restricts_to_local_read_only
 from ..contracts.approvals import ALLOW, ApprovalPolicy, Decision, deny
