@@ -17,7 +17,7 @@ from typing import Any, Iterator, Mapping
 
 from krelcode.contracts.runtime_task import PermissionMode, RunMode
 from krelcode.contracts.tool import RuntimeSnapshot
-from krelcode.safety.contract import (
+from krelcode.contracts.safety import (
     ModePermissionContract,
     ToolExposureSnapshot,
     build_mode_permission_contract,

@@ -99,7 +99,7 @@ if TYPE_CHECKING:
     )
     from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, TurnAbortSignal
     from krelcode.llm.base import LLMProvider
-    from krelcode.safety.contract import ModePermissionContract
+    from krelcode.contracts.safety import ModePermissionContract
     from krelcode.contracts.approvals import ApprovalPolicy
     from krelcode.tools.registry import ToolRegistry
 

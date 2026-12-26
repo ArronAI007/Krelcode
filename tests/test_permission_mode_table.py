@@ -24,7 +24,7 @@ from krelcode.contracts.security_modes import (
 from krelcode.contracts.tool import RuntimeSnapshot, ToolDescriptor
 from krelcode.core.messages import ToolCall
 from krelcode.enterprise.policy import EnterprisePolicy
-from krelcode.safety.contract import (
+from krelcode.contracts.safety import (
     ToolExposureSnapshot,
     build_mode_permission_contract,
 )

@@ -10,7 +10,7 @@ from krelcode.agent.context.attachments import ContextAttachment, ContextAttachm
 from krelcode.agent.context.workspace import WorkspaceContext, build_workspace_context_bundle
 from krelcode.agent.context.context_plan import history_digest
 from krelcode.agent.prompt.fragments import is_rule_fragment, refresh_registry_snapshot, sync_rule_fragments, workspace_rule_fragments
-from krelcode.safety.contract import build_mode_permission_contract
+from krelcode.contracts.safety import build_mode_permission_contract
 
 
 class ContextWorkspaceSyncMixin:

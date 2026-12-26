@@ -95,7 +95,7 @@ from krelcode.agent.turn.assemble.reminders import (
 )
 from krelcode.core.tokens import MessageTokenCache
 from krelcode.agent.context.tool_microcompact import MicrocompactReport
-from krelcode.safety.contract import build_mode_permission_contract
+from krelcode.contracts.safety import build_mode_permission_contract
 
 INTERRUPTED_NOTE = "[已被用户中止]"
 

@@ -53,7 +53,7 @@ if TYPE_CHECKING:
         ToolResult,
         TurnAbortSignal,
     )
-    from krelcode.safety.contract import ModePermissionContract
+    from krelcode.contracts.safety import ModePermissionContract
     from krelcode.contracts.approvals import ApprovalPolicy
     from krelcode.agent.context.attachments import ContextAttachmentDiff, ContextAttachmentStore
     from krelcode.agent.context.compression import CompactResult

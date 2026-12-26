@@ -24,11 +24,11 @@ from krelcode.contracts.tool import (
 )
 from krelcode.tools.registry import ToolRegistry
 from krelcode.core.tool_prompt import ToolPromptSpec
-from krelcode.safety.contract import (
+from krelcode.contracts.safety import (
     ToolExposureSnapshot,
-    local_read_only_tool,
     restricts_to_local_read_only,
 )
+from krelcode.safety.contract import local_read_only_tool
 from krelcode.agent.turn.assemble.intent import TurnIntent
 
 _TOOL_SEARCH_NAME = "tool_search"

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional, Tuple
 
 from krelcode.core.messages import Message
-from krelcode.safety.contract import (
+from krelcode.contracts.safety import (
     ToolExposureSnapshot,
     build_mode_permission_contract,
 )

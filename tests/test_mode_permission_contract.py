@@ -23,11 +23,11 @@ from krelcode.core.events import EventBus
 from krelcode.core.messages import Message, ToolCall
 from krelcode.llm.base import ProviderCapabilities, StreamFinished
 from krelcode.llm.providers.mock import MockProvider
-from krelcode.safety.contract import (
+from krelcode.contracts.safety import (
     ToolExposureSnapshot,
     build_mode_permission_contract,
-    narrow_permission_mode,
 )
+from krelcode.safety.contract import narrow_permission_mode
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.safety.rules import RuleDecision
 from krelcode.safety.runtime import RuntimePermissionManager

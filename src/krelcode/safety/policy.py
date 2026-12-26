@@ -39,7 +39,8 @@ from .approval_execution import (
     ManagedPolicyPort,
 )
 from .commands import RISK_ALLOW, RISK_DENY, classify_command
-from .contract import local_read_only_tool, restricts_to_local_read_only
+from .contract import local_read_only_tool
+from ..contracts.safety import restricts_to_local_read_only
 from ..contracts.approvals import ALLOW, ApprovalPolicy, Decision, deny
 from .rules import AllowRules, RuleDecision, RuleKind, RuleMatch
 

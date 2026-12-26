@@ -45,7 +45,7 @@ from krelcode.agent.prompt.fragments import (
     PromptFragment,
 )
 from krelcode.core.tokens import estimate_text_tokens
-from krelcode.safety.contract import ModePermissionContract
+from krelcode.contracts.safety import ModePermissionContract
 
 
 class _CatalogItem(Protocol):
