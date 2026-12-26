@@ -491,7 +491,7 @@ PACKAGE_ALLOWED_DEPENDENCIES: dict[str, frozenset[str]] = {
     "knowledge": frozenset({"contracts", "core", "tools"}),
     "plugins": frozenset({"contracts", "core", "skills"}),
     "enterprise": frozenset({"contracts", "core"}),
-    "agent": frozenset({"contracts", "core", "llm", "safety", "tools"}),
+    "agent": frozenset({"contracts", "core", "llm"}),
     "runtime": frozenset({
         "contracts", "core", "daemon", "jobs", "mcp", "safety", "tools",
     }),

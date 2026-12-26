@@ -18,7 +18,7 @@ Pi 的清晰度来自三块**单向依赖**的包：`pi-ai`（模型接入）、
 
 ```text
 core  ←  contracts  ←  llm / safety / tools / session / agent / runtime / ...
-agent 只允许 import: contracts, core, llm（+ 历史遗留 tools/safety 见 §4）
+agent 只允许 import: contracts, core, llm（已由白名单硬约束）
 runtime 不 import agent；agent 不 import runtime；bootstrap 可 import 一切
 ```
 
@@ -44,10 +44,11 @@ runtime 不 import agent；agent 不 import runtime；bootstrap 可 import 一�
 
 ## 4. 三支柱边界（已完成迁移）
 
-`tests/test_architecture.py::PACKAGE_ALLOWED_DEPENDENCIES` 仍保留 `agent -> tools/safety`
-历史白名单，但实际 import 计数已清零：`agent_tools_imports = 0`、`agent_safety_imports = 0`
-（计数口径：AST 项目 import 语句），由 `architecture/baseline.toml` 的 `[pillar_edges]`
-棘轮冻结（只降不升）。
+`tests/test_architecture.py::PACKAGE_ALLOWED_DEPENDENCIES` 的 `agent` 白名单已收紧为
+`contracts / core / llm`（不再允许 `tools`、`safety`），即出现任何 agent→tools/safety
+import 都会直接失败。实际 import 计数保持 `agent_tools_imports = 0`、
+`agent_safety_imports = 0`（计数口径：AST 项目 import 语句），同时由
+`architecture/baseline.toml` 的 `[pillar_edges]` 棘轮持续守卫（只降不升）。
 
 迁移路线（对齐 pi-agent-core 的"只认端口"）：
 
