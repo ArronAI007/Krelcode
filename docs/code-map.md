@@ -42,22 +42,27 @@ runtime 不 import agent；agent 不 import runtime；bootstrap 可 import 一�
   `EventBus`、`ContextSource` 等。
 - **可执行约束**：依赖白名单、契约纯度、turn 阶段、文件体积、复杂度、`[pillar_edges]` 都只降不升。
 
-## 4. 当前遗留债务：agent → tools/safety
+## 4. 三支柱边界（已完成迁移）
 
-`tests/test_architecture.py::PACKAGE_ALLOWED_DEPENDENCIES` 仍允许 `agent -> tools/safety`，
-现状为 `agent_tools_imports = 13`、`agent_safety_imports = 0`（计数口径：AST 项目 import 语句），
-由 `architecture/baseline.toml` 的 `[pillar_edges]` 棘轮冻结（只降不升）。
+`tests/test_architecture.py::PACKAGE_ALLOWED_DEPENDENCIES` 仍保留 `agent -> tools/safety`
+历史白名单，但实际 import 计数已清零：`agent_tools_imports = 0`、`agent_safety_imports = 0`
+（计数口径：AST 项目 import 语句），由 `architecture/baseline.toml` 的 `[pillar_edges]`
+棘轮冻结（只降不升）。
 
 迁移路线（对齐 pi-agent-core 的"只认端口"）：
 
-1. **已完成**：用 `[pillar_edges]` 棘轮冻结存量，禁止新增；并把纯通用助手
+1. **已完成（Phase 1）**：用 `[pillar_edges]` 棘轮冻结存量；把纯通用助手
    `tools/prompt.py`、`tools/schema.py`、`tools/fsutils.py` 下沉到 `core/`
    （`core/tool_prompt.py`、`core/tool_schema.py`、`core/fsutils.py`），
-   agent→tools 计数从 24 降到 13；
-2. **Phase 2**：把 agent 直接引用的具体符号逐类换成 `contracts/` 端口
-   （`ToolRegistryPort`、`ApprovalPolicyPort`、`ToolDefinitionTrustPort`、
-   `ExecutionRuntimeRouterPort`、权限模式表等），由 `bootstrap` 注入；
-3. **Phase 3**：迁完一类就在同一提交下调 `[pillar_edges]` 对应计数，直至删除该段；
+   并把命令风险分级、文件版本登记、安全读文件助手迁入 `core`；
+2. **已完成（Phase 2）**：agent 直接引用逐类换成 `contracts/` 端口与纯函数：
+   `ApprovalPolicy`/`Decision`/审批校验（`contracts/approvals.py`）、
+   `ModePermissionContract`/`ToolExposureSnapshot`（`contracts/safety.py`）、
+   `ToolDefinitionTrustStorePort`（`contracts/tool_definition_trust.py`）、
+   `ToolRegistryPort`（`contracts/tool_catalog_control.py`）、
+   `ToolExecutionRouter` 经 registry 的 `execution_runtime()` 端口获取；持久化实现
+   （`ToolDefinitionTrustStore`、`ToolRegistry` 等）由 `bootstrap` 注入；
+3. **已清零**：`[pillar_edges]` 两项计数均为 0，后续禁止再引入 agent→tools/safety 边；
 4. **不要**为了"像 Pi"把 `agent`/`runtime` 拆成新包（受 `[complexity]` 模块/包计数棘轮约束），
    也不要把 coding 能力塞进 `agent`。
 

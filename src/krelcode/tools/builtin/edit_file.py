@@ -19,12 +19,14 @@ from krelcode.contracts.tool import (
     ToolResult,
     ToolSideEffectContract,
 )
-from ..paths import (
+from ...core.fsutils import (
     FileChangedError,
-    PathOutsideWorkspaceError,
     UnsafeFileError,
-    atomic_write_text,
     read_text_file_with_snapshot,
+)
+from ..paths import (
+    PathOutsideWorkspaceError,
+    atomic_write_text,
     resolve_in_workspace,
 )
 from ...core.tool_prompt import ToolPromptExample

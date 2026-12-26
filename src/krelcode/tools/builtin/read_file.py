@@ -10,11 +10,13 @@ from typing import Any, Dict
 from ...contracts.json import ToolExecutionData
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult
-from ..paths import (
+from ...core.fsutils import (
     FileChangedError,
-    PathOutsideWorkspaceError,
     UnsafeFileError,
     read_text_file_with_snapshot,
+)
+from ..paths import (
+    PathOutsideWorkspaceError,
     resolve_in_workspace,
 )
 from ...core.secret_guard import classify_secret_path, redact_secret_text

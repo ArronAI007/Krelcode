@@ -19,7 +19,7 @@ from typing import Dict, Iterable, List, Mapping, Tuple
 
 from ..core.durable_files import atomic_write_text
 from ..core.layout import WorkspaceLayout
-from .paths import read_text_file_with_snapshot
+from ..core.fsutils import read_text_file_with_snapshot
 from .symbols import SOURCE_EXTENSIONS, Symbol, parse_symbols
 from .workspace_files import WorkspaceFile, iter_workspace_files
 

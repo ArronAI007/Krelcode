@@ -18,7 +18,7 @@ from krelcode.tools.builtin.edit_file import EditFileTool
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.write_file import WriteFileTool
 from krelcode.tools.registry import ToolRegistry
-from krelcode.tools.runtime.file_versions import InMemoryFileVersionRegistry
+from krelcode.core.fsutils import InMemoryFileVersionRegistry
 
 
 def _context(tmp_path: Path) -> ToolContext:

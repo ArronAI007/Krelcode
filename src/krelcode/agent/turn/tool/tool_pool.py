@@ -1,6 +1,6 @@
 """单轮动态工具池：固定本轮可发现、可加载、可执行的工具边界。
 
-Registry 是进程内能力目录；ToolRegistry 的快照先经过权限模式、运行模式、
+Registry 是进程内能力目录；ToolRegistryPort 的快照先经过权限模式、运行模式、
 功能开关、MCP 健康状态、用户禁用列表和 TurnIntent 过滤，再由本池决定暴露
 层级。Provider schema 与执行查询共用同一个池，避免“只隐藏 schema，却仍能
 执行”的边界漏洞。
@@ -23,7 +23,7 @@ from krelcode.contracts.tool import (
     ToolTier,
     local_read_only_tool,
 )
-from krelcode.tools.registry import ToolRegistry
+from krelcode.contracts.tool_catalog_control import ToolRegistryPort
 from krelcode.core.tool_prompt import ToolPromptSpec
 from krelcode.contracts.safety import (
     ToolExposureSnapshot,
@@ -79,7 +79,7 @@ class TurnToolPool:
 
     def __init__(
         self,
-        registry: ToolRegistry,
+        registry: ToolRegistryPort,
         intent: Optional[TurnIntent] = None,
         runtime: Optional[RuntimeSnapshot] = None,
         initial_tools: Optional[Iterable[str]] = None,

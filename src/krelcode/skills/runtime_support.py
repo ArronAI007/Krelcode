@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 
 from ..contracts.tool import ToolContext
-from ..tools.paths import (
+from ..core.fsutils import (
     FileChangedError,
-    PathOutsideWorkspaceError,
     UnsafeFileError,
+)
+from ..tools.paths import (
+    PathOutsideWorkspaceError,
     atomic_write_text,
     resolve_in_workspace,
 )

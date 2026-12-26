@@ -7,6 +7,7 @@ import json
 from typing import Dict, List, Optional, Tuple
 
 from krelcode.contracts.tool import SideEffectKind, Tool, ToolDescriptor
+from krelcode.contracts.tool_execution import ExecutionRuntimePort
 from ..core.tool_prompt import ToolPromptSpec
 
 
@@ -145,6 +146,13 @@ class ToolRegistry:
             separators=(",", ":"),
             default=str,
         ).encode("utf-8")).hexdigest()
+
+
+    def execution_runtime(self) -> ExecutionRuntimePort:
+        """Build the default execution router for this registry."""
+        from .runtime.router import build_execution_runtime_router
+
+        return build_execution_runtime_router(self)
 
     def tool_specs(self) -> List[dict[str, object]]:
         """生成统一 ToolSpec（{"name","description","parameters"}）。

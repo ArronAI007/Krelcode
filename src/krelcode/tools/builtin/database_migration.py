@@ -21,12 +21,11 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ...core.redact import redact_obvious_secrets
 from ...contracts.tool import ToolContext, ToolResult, ToolTier
+from ...core.fsutils import (
+    FileChangedError, UnsafeFileError, read_text_file_with_snapshot)
 from ..paths import (
-    FileChangedError,
     PathOutsideWorkspaceError,
-    UnsafeFileError,
     atomic_write_text,
-    read_text_file_with_snapshot,
     resolve_in_workspace,
     safe_file_in_workspace, find_existing_scaffold,
 )

@@ -15,7 +15,7 @@ from ..contracts.mcp_context import (
     MCPHealthStatus,
     aggregate_health_status,
 )
-from ..tools.registry import ToolRegistry
+from ..contracts.tool_catalog_control import ToolRegistryPort
 from .client import MCPClient, MCPServerConfig
 from .conformance import (
     STATUS_PARTIAL,
@@ -31,7 +31,7 @@ from .tools import server_prefix
 class MCPHealthMixin:
     clients: Dict[str, MCPClient]
     configs: Dict[str, MCPServerConfig]
-    registry: ToolRegistry
+    registry: ToolRegistryPort
     _dependency_health: Dict[str, MCPHealthLayer]
     _redactor: Any
 

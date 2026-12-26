@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from ....core.input_inbox import InputInbox
+from ....core.fsutils import InMemoryFileVersionRegistry
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -61,7 +62,7 @@ if TYPE_CHECKING:
     from krelcode.contracts.tool_execution import ExecutionRuntimePort
     from krelcode.llm.base import LLMProvider
     from krelcode.contracts.approvals import ApprovalPolicy
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.contracts.tool_catalog_control import ToolRegistryPort
     from krelcode.agent.context.context_assembler import ContextAssembler
     from krelcode.agent.context.tool_microcompact import ToolMicrocompactor
     from krelcode.agent.context.working_context import WorkingContextStore
@@ -367,7 +368,7 @@ class CoreRuntimeServices:
     """Provider, tools and turn-independent safety primitives."""
 
     llm: "LLMProvider"
-    registry: "ToolRegistry"
+    registry: "ToolRegistryPort"
     control_plane: Optional["ControlPlanePort"]
     execution_runtime: "ExecutionRuntimePort"
     tool_context: "ToolContext"
@@ -512,7 +513,7 @@ __all__ = [
 def build_agent_services(
     *,
     llm: "LLMProvider",
-    registry: "ToolRegistry",
+    registry: "ToolRegistryPort",
     tool_context: "ToolContext",
     policy: Optional["ApprovalPolicy"],
     bus: Optional["EventBus"],
@@ -538,10 +539,6 @@ def build_agent_services(
     # It is injected here (once per loop) rather than created inside tools, so
     # two sessions never share a registry and tools stay dependency-free.
     if tool_context.services.file_versions is None:
-        from krelcode.tools.runtime.file_versions import (
-            InMemoryFileVersionRegistry,
-        )
-
         tool_context = replace(
             tool_context,
             services=replace(
@@ -566,8 +563,6 @@ def build_agent_services(
     )
     from krelcode.agent.turn.assemble.reminders import default_reminder_catalog
     from krelcode.core.events import EventBus
-    from krelcode.tools.runtime.execution import resolver_from_registry
-    from krelcode.tools.runtime.router import ExecutionRuntimeRouter
 
     working_context = working_context_store or WorkingContextStore(
         tool_context.workspace_root,
@@ -616,7 +611,7 @@ def build_agent_services(
     })
     resolved_execution_runtime = (
         execution_runtime
-        or ExecutionRuntimeRouter(resolver_from_registry(registry))
+        or registry.execution_runtime()
     )
     return AgentServices(
         core=CoreRuntimeServices(

@@ -8,7 +8,7 @@ from typing import Dict, Iterator, Optional, Protocol
 from krelcode.contracts.application import ApplicationRequest
 from krelcode.contracts.tool import ToolContext, ToolResult, TurnAbortSignal
 from krelcode.core.messages import ToolCall
-from krelcode.tools.registry import ToolRegistry
+from krelcode.contracts.tool_catalog_control import ToolRegistryPort
 from ..assemble.intent import TurnIntent
 from .tool_pool import TurnToolPool
 from ..assemble.workflows import TaskWorkflowSelection
@@ -28,7 +28,7 @@ class DirectToolHost(Protocol):
     _current_turn_id: str
     _direct_counter: Iterator[int]
     application_request: Optional[ApplicationRequest]
-    registry: ToolRegistry
+    registry: ToolRegistryPort
 
     def _begin_turn(self, turn_id: str) -> None: ...
 

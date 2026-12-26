@@ -23,10 +23,8 @@ from krelcode.contracts.state_semantics import ProjectSemanticEntity, ProjectSem
 from ..contracts.ontology import OntologySchemaStatus
 from ..contracts.derived_view import DerivedViewStatus, DerivedViewWatermark
 from ..core.durable_files import atomic_write_text
-from .paths import (
-    read_text_file_with_snapshot,
-    safe_file_in_workspace,
-)
+from ..core.fsutils import read_text_file_with_snapshot
+from .paths import safe_file_in_workspace
 from .repo_index import IndexFingerprint, fingerprint_of, iter_source_files
 from .code_graph_parsing import (
     CodeGraphFile,

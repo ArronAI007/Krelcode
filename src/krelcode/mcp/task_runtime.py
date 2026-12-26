@@ -11,7 +11,7 @@ from ..contracts.environment import EnvironmentInstance
 from ..contracts.environment_models import EnvironmentContract, SecretDelivery
 from ..contracts.mcp_context import MCPHealthStatus
 from ..contracts.tool import ToolDescriptor, ToolSource
-from ..tools.registry import ToolRegistry
+from ..contracts.tool_catalog_control import ToolRegistryPort
 from .client import MCPClient, MCPServerConfig
 from .health import build_mcp_health_snapshot
 from .security import harden_untrusted_text
@@ -46,7 +46,7 @@ class _TaskScope:
 
     async def close(
         self,
-        registry: ToolRegistry,
+        registry: ToolRegistryPort,
     ) -> None:
         for instance in self.instances:
             registry.unregister_prefix(instance.tool_prefix)
@@ -63,7 +63,7 @@ class TaskMCPRuntime:
     def __init__(
         self,
         supervisor: Any,
-        registry: ToolRegistry,
+        registry: ToolRegistryPort,
         resources: EnvironmentResourceRegistryPort,
         *,
         sandbox: Optional[Any] = None,

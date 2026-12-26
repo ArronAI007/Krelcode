@@ -84,7 +84,7 @@ from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutio
 from krelcode.contracts.model_phase import ModelPhaseRecord
 from krelcode.contracts.tool_invocation import ModelToolDispatch
 from krelcode.agent.context.working_context import WorkingContextStore
-from krelcode.tools.registry import ToolRegistry
+from krelcode.contracts.tool_catalog_control import ToolRegistryPort
 from krelcode.contracts.acceptance import AcceptanceEvaluatorPort
 from krelcode.contracts.knowledge_index import KnowledgeServicePort
 
@@ -126,7 +126,7 @@ class AgentLoop(
     def __init__(
         self,
         llm: LLMProvider,
-        registry: ToolRegistry,
+        registry: ToolRegistryPort,
         tool_context: ToolContext,
         policy: Optional[ApprovalPolicy] = None,
         bus: Optional[EventBus] = None,

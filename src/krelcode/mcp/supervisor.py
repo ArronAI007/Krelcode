@@ -7,7 +7,7 @@
 - status()：给 REPL /mcp 展示
 - close_all()：退出时优雅关闭
 
-工具注册/注销都走 ToolRegistry（unregister_prefix 按 <server>__ 前缀清理），
+工具注册/注销都走 ToolRegistryPort（unregister_prefix 按 <server>__ 前缀清理），
 AgentLoop 无需感知服务器的来去。单服务器失败只告警，不阻断其他服务器。
 """
 
@@ -29,7 +29,7 @@ from ..contracts.mcp_context import (
     MCPHealthStatus,
 )
 from ..contracts.tool import ToolDescriptor, ToolSource
-from ..tools.registry import ToolRegistry
+from ..contracts.tool_catalog_control import ToolRegistryPort
 from .client import MCPClient, MCPServerConfig
 from .config import (
     config_from_spec,
@@ -49,7 +49,7 @@ from .tools import discover_tools, sanitize, server_prefix
 class MCPSupervisor(MCPHealthMixin):
     def __init__(
         self,
-        registry: ToolRegistry,
+        registry: ToolRegistryPort,
         log: Callable[[str], None] = print,
         sampler: Optional[Any] = None,
         roots: Optional[List[Dict[str, Any]]] = None,

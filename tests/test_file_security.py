@@ -9,11 +9,11 @@ from krelcode.safety.tool_context import ToolContext
 from krelcode.tools.builtin.edit_file import EditFileTool
 from krelcode.tools.builtin.read_file import ReadFileTool
 from krelcode.tools.builtin.write_file import WriteFileTool
-from krelcode.tools.paths import (
+from krelcode.core.fsutils import (
     FileChangedError,
-    atomic_write_text,
     read_text_file_with_snapshot,
 )
+from krelcode.tools.paths import atomic_write_text
 
 
 def run(coro):

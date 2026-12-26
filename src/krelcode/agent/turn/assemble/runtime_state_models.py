@@ -114,7 +114,6 @@ if TYPE_CHECKING:
     from krelcode.llm.base import LLMProvider
     from krelcode.contracts.safety import ModePermissionContract
     from krelcode.contracts.approvals import ApprovalPolicy
-    from krelcode.tools.registry import ToolRegistry
 
 
 class InstructionLayerPort(Protocol):

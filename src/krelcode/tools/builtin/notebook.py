@@ -17,13 +17,15 @@ from typing import Any, Dict, Mapping, Optional, Sequence, cast
 from ...core.redact import redact_obvious_secrets
 from ...contracts.tool import ToolContext
 from krelcode.contracts.tool import ToolResult, ToolTier
-from ..paths import (
+from ...core.fsutils import (
     FileChangedError,
     FileSnapshot,
-    PathOutsideWorkspaceError,
     UnsafeFileError,
-    atomic_write_text,
     read_text_file_with_snapshot,
+)
+from ..paths import (
+    PathOutsideWorkspaceError,
+    atomic_write_text,
     resolve_in_workspace,
 )
 from ...core.tool_prompt import ToolPromptExample

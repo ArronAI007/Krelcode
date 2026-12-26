@@ -18,7 +18,7 @@ from ..contracts.capability import (
 )
 from krelcode.contracts.remote_agent import RemoteAgentDescriptor
 from ..contracts.tool import SideEffectKind, ToolSource, ToolTier
-from ..tools.registry import ToolRegistry
+from ..contracts.tool_catalog_control import ToolRegistryPort
 
 
 class CapabilityRegistry(CapabilityRegistryPort):
@@ -27,7 +27,7 @@ class CapabilityRegistry(CapabilityRegistryPort):
     def __init__(
         self,
         *,
-        tools: ToolRegistry | None = None,
+        tools: ToolRegistryPort | None = None,
         mcp_servers: Callable[
             [], Sequence[Mapping[str, object]]
         ] | None = None,
@@ -134,7 +134,7 @@ class CapabilityRegistry(CapabilityRegistryPort):
 
 
 def _tool_capabilities(
-    registry: ToolRegistry,
+    registry: ToolRegistryPort,
     *,
     mcp_health: Mapping[str, CapabilityHealth],
 ) -> list[CapabilityDescriptor]:

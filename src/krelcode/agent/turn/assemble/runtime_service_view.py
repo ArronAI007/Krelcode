@@ -101,7 +101,7 @@ if TYPE_CHECKING:
     from krelcode.llm.base import LLMProvider
     from krelcode.contracts.safety import ModePermissionContract
     from krelcode.contracts.approvals import ApprovalPolicy
-    from krelcode.tools.registry import ToolRegistry
+    from krelcode.contracts.tool_catalog_control import ToolRegistryPort
 
 
     from .runtime_services import AgentServices
@@ -123,16 +123,13 @@ class RuntimeServiceView:
         self.dependencies.llm = value
 
     @property
-    def registry(self) -> ToolRegistry:
+    def registry(self) -> ToolRegistryPort:
         return self.services.core.registry
 
     @registry.setter
-    def registry(self, value: ToolRegistry) -> None:
-        from krelcode.tools.runtime.execution import resolver_from_registry
-        from krelcode.tools.runtime.router import ExecutionRuntimeRouter
-
+    def registry(self, value: ToolRegistryPort) -> None:
         self.services.core.registry = value
-        runtime = ExecutionRuntimeRouter(resolver_from_registry(value))
+        runtime = value.execution_runtime()
         self.services.core.execution_runtime = runtime
         self.dependencies.execution_runtime = runtime
 

@@ -16,6 +16,7 @@ from .execution import (
     MCPRuntime,
     RemoteRuntime,
     SandboxRuntime,
+    resolver_from_registry,
 )
 
 
@@ -60,3 +61,8 @@ class ExecutionRuntimeRouter:
 
 
 __all__ = ["ExecutionRuntimeRouter"]
+
+
+def build_execution_runtime_router(registry: object) -> ExecutionRuntimeRouter:
+    """Build the default runtime router from a tool registry port."""
+    return ExecutionRuntimeRouter(resolver_from_registry(registry))

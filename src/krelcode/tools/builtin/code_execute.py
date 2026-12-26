@@ -11,10 +11,12 @@ from typing import Any, Dict
 from ...contracts.tool import ToolContext, ToolExecutionRuntime, ToolResult, ToolTier
 from ...contracts.environment_models import EnvironmentKind
 from ...core.secret_guard import classify_secret_path
-from ..paths import (
+from ...core.fsutils import (
     FileChangedError,
-    PathOutsideWorkspaceError,
     UnsafeFileError,
+)
+from ..paths import (
+    PathOutsideWorkspaceError,
     atomic_write_text,
     resolve_in_workspace,
 )
