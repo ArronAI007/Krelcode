@@ -41,7 +41,7 @@ from krelcode.lsp.manager import LSPManager, LSPOptions
 from krelcode.plugins.signing import PluginSignatureError
 from krelcode.plugins.trust import PluginTrustError, PluginTrustStore
 from krelcode.safety.approval_execution import Approver
-from krelcode.safety.policy import ApprovalPolicy
+from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.safety.sandbox import ExecutionSandbox
 from krelcode.session.commands.custom import CustomCommandManager
 from krelcode.session.memory import MemoryStore

@@ -54,7 +54,7 @@ if TYPE_CHECKING:
         TurnAbortSignal,
     )
     from krelcode.safety.contract import ModePermissionContract
-    from krelcode.safety.policy import ApprovalPolicy
+    from krelcode.contracts.approvals import ApprovalPolicy
     from krelcode.agent.context.attachments import ContextAttachmentDiff, ContextAttachmentStore
     from krelcode.agent.context.compression import CompactResult
     from krelcode.agent.context.workspace import WorkspaceContext

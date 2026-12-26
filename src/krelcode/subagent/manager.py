@@ -20,7 +20,8 @@ from ..core.hooks import HookPort
 from ..core.messages import Message
 from ..core.redact import SecretRedactor
 from ..llm.base import LLMProvider
-from ..safety.policy import AllowAllPolicy, ApprovalPolicy
+from ..contracts.approvals import ApprovalPolicy
+from ..safety.policy import AllowAllPolicy
 from ..contracts.tool import Tool, ToolContext
 from ..contracts.application import ApplicationRequest
 from ..contracts.artifact import ArtifactStorePort

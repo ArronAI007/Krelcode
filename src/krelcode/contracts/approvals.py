@@ -6,10 +6,13 @@ import hashlib
 import json
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Protocol
+
+from ..core.messages import ToolCall
+from .tool import ToolContext
 
 
 class ApprovalScope(str, Enum):
@@ -468,8 +471,58 @@ def _optional_float(value: object) -> Optional[float]:
     return _float(value)
 
 
+@dataclass(frozen=True)
+class Decision:
+    """一次工具调用是否可执行的唯一结果形状。"""
+
+    allowed: bool
+    reason: str = ""
+    policy_id: str = "runtime-approval"
+    approval_id: str = ""
+    grant: Optional[ApprovalGrant] = None
+    matched_rule_ids: tuple[str, ...] = ()
+
+
+ALLOW = Decision(True)
+
+
+def deny(
+    reason: str,
+    *,
+    policy_id: str = "runtime-approval",
+    approval_id: str = "",
+    matched_rule_ids: tuple[str, ...] = (),
+) -> Decision:
+    return Decision(
+        False, reason, policy_id, approval_id,
+        matched_rule_ids=matched_rule_ids)
+
+
+def with_rule_ids(
+    decision: Decision,
+    rule_ids: tuple[str, ...],
+) -> Decision:
+    return replace(
+        decision,
+        matched_rule_ids=tuple(dict.fromkeys((
+            *decision.matched_rule_ids,
+            *rule_ids,
+        ))),
+    )
+
+
+class ApprovalPolicy(Protocol):
+    async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
+        ...
+
+
 __all__ = [
     "ActionApprovalRequest",
+    "ApprovalPolicy",
+    "ALLOW",
+    "Decision",
+    "deny",
+    "with_rule_ids",
     "ActionPreview",
     "ActionVerification",
     "ApprovalGrant",

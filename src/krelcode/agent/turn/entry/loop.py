@@ -76,7 +76,7 @@ from krelcode.agent.turn.assemble.workflows import TaskWorkflowSelection, select
 from krelcode.agent.turn.model.model_turn import LLMTurnResult, ModelTurnExecutor
 from krelcode.agent.turn.tool.tool_turn import ToolBatchExecutor
 from krelcode.agent.turn.tool.approval_runtime import approval_consumption_store_for
-from krelcode.safety.policy import ApprovalPolicy
+from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.contracts.trace import TraceContext
 from krelcode.contracts.tool import RuntimeSnapshot, ToolContext, ToolResult, TurnAbortSignal, DurableToolOperation  # noqa: E501
 from krelcode.contracts.tool_execution import ExecutionRuntimePort, ToolExecutionResult

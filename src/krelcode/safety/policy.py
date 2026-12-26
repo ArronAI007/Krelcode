@@ -40,13 +40,8 @@ from .approval_execution import (
 )
 from .commands import RISK_ALLOW, RISK_DENY, classify_command
 from .contract import local_read_only_tool, restricts_to_local_read_only
-from .decision import ALLOW, Decision, deny
+from ..contracts.approvals import ALLOW, ApprovalPolicy, Decision, deny
 from .rules import AllowRules, RuleDecision, RuleKind, RuleMatch
-
-
-class ApprovalPolicy(Protocol):
-    async def check(self, tool_call: ToolCall, ctx: ToolContext) -> Decision:
-        ...
 
 
 class AllowAllPolicy:

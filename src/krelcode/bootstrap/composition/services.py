@@ -31,7 +31,7 @@ from krelcode.agent.turn.entry.loop import AgentLoop
 from krelcode.contracts.service_ports import PrincipalPort, ShellJobManagerPort
 from krelcode.core.redact import SecretRedactor
 from krelcode.enterprise.policy import EnterprisePolicy
-from krelcode.safety.policy import ApprovalPolicy
+from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.session.memory import MemoryStore, sync_memory_fragment
 from krelcode.session.memory_candidate_coordinator import AutoMemoryCoordinator
 

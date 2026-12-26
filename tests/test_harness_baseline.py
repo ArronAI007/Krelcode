@@ -67,7 +67,8 @@ from krelcode.llm.providers.mock import MockProvider
 from krelcode.core.abort import TurnAbortSignal
 from krelcode.llm.base import FINISH_STOP, ProviderCapabilities, StreamFinished, TextDelta
 from krelcode.safety.approval_consumption import InMemoryApprovalGrantConsumptionStore
-from krelcode.safety.policy import AllowAllPolicy, ApprovalPolicy, ToolPermissionPolicy
+from krelcode.contracts.approvals import ApprovalPolicy
+from krelcode.safety.policy import AllowAllPolicy, ToolPermissionPolicy
 from krelcode.safety.tool_context import ToolContext
 from krelcode.session.controller import SessionController
 from krelcode.tools.builtin.edit_file import EditFileTool

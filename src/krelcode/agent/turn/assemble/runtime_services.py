@@ -60,7 +60,7 @@ if TYPE_CHECKING:
     from krelcode.contracts.governance import ControlPlanePort
     from krelcode.contracts.tool_execution import ExecutionRuntimePort
     from krelcode.llm.base import LLMProvider
-    from krelcode.safety.policy import ApprovalPolicy
+    from krelcode.contracts.approvals import ApprovalPolicy
     from krelcode.tools.registry import ToolRegistry
     from krelcode.agent.context.context_assembler import ContextAssembler
     from krelcode.agent.context.tool_microcompact import ToolMicrocompactor

@@ -8,7 +8,7 @@ import pytest
 
 from krelcode.core.events import ApprovalRequested, EventBus
 from krelcode.core.messages import ToolCall
-from krelcode.safety.decision import ALLOW
+from krelcode.contracts.approvals import ALLOW
 from krelcode.safety.policy import AllowAllPolicy, SandboxPolicy
 from krelcode.safety.rules import AllowRules, RuleDecision, command_program
 from krelcode.contracts.tool import PermissionMode, RunMode, RuntimeSnapshot, ToolDescriptor, ToolSource

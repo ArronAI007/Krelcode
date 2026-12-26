@@ -28,7 +28,7 @@ from ..core.events import EventBus
 from ..core.hooks import HookPort
 from ..core.layout import WorkspaceLayout
 from ..llm.base import LLMProvider
-from ..safety.policy import ApprovalPolicy
+from ..contracts.approvals import ApprovalPolicy
 from ..tools.registry import ToolRegistry
 from .contracts import STATUS_RUNNING
 from .control import AgentControl

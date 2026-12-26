@@ -43,7 +43,7 @@ from ..contracts.tool import (
 from ..core.hooks import HookPort
 from ..llm.base import LLMProvider
 from ..safety.contract import narrow_permission_mode
-from ..safety.policy import ApprovalPolicy
+from ..contracts.approvals import ApprovalPolicy
 from .builtin_agents import DEFAULT_BUILTIN_SUBAGENT_NAME
 from .authority import (
     build_subagent_authority,

@@ -22,8 +22,8 @@ from krelcode.enterprise.policy import (
     load_enterprise_policy,
 )
 from krelcode.safety.approval_execution import Approver
+from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.safety.policy import (
-    ApprovalPolicy,
     EnterpriseGuardPolicy,
     SandboxPolicy,
 )

@@ -25,7 +25,7 @@ from krelcode.agent.context.context_policy import ContextPolicy
 from krelcode.contracts.tool_execution import ExecutionRuntimePort
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.llm.base import LLMProvider
-from krelcode.safety.policy import ApprovalPolicy
+from krelcode.contracts.approvals import ApprovalPolicy
 from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.assemble.runtime_ports import (
     ContextCheckpointStorePort,

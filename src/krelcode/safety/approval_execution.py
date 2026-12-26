@@ -35,7 +35,7 @@ from .approval_context import (
     file_target_versions,
     grant_approval,
 )
-from .decision import Decision, deny, with_rule_ids
+from ..contracts.approvals import Decision, deny, with_rule_ids
 from .rules import AllowRules
 
 __all__ = [
