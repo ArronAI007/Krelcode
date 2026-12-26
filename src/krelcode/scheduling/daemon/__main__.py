@@ -7,7 +7,7 @@ import asyncio
 from pathlib import Path
 from typing import Sequence
 
-from krelcode.app import build_daemon_agent_runtime
+from ..bootstrap.composition.daemon import build_daemon_agent_runtime
 from .server import run_daemon
 
 

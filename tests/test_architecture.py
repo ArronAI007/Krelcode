@@ -715,6 +715,16 @@ def test_dependency_whitelist_itself_is_acyclic():
     assert not cycles
 
 
+def test_component_graph_has_no_strongly_connected_components():
+    """包与根模块合在一起也不允许出现跨层/跨组件双向调用环。"""
+    graph = imported_component_dependencies()
+    cycles = [
+        component for component in strongly_connected_components(graph)
+        if len(component) > 1
+    ]
+    assert not cycles, f"组件之间存在循环依赖: {cycles}"
+
+
 def test_root_module_dependency_whitelist_is_acyclic():
     root_modules = production_root_modules()
     whitelist = {
