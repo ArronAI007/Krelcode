@@ -73,11 +73,12 @@ class LLMGatewayRecoveryMixin:
                 and target_retry_possible
                 and budget_problem is None
             ):
-                delay = min(
+                delay_cap = min(
                     self.retry_base_delay_seconds
                     * (2.0 ** max(0, target_attempt - 1)),
                     self.retry_max_delay_seconds,
                 )
+                delay = self._jittered_retry_delay(delay_cap)
                 if classification.retry_after_seconds is not None:
                     delay = max(delay, classification.retry_after_seconds)
                     if (

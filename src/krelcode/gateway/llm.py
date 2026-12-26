@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import random
 import threading
 import time
 import uuid
@@ -26,7 +27,7 @@ from krelcode.contracts.dependency_policy import (
 )
 from krelcode.core.messages import Message
 from krelcode.llm.base import EvidenceChannel, LLMEvent, LLMProvider, PreparedLLMRequest, ProviderCapabilities, ToolSpec, supports_keyword_argument
-from krelcode.llm.retry import RetryingProvider
+from krelcode.llm.retry import RetryingProvider, full_jitter_delay
 from krelcode.llm.streaming import ContentRetentionPolicy, SSEParseLimits
 from .audit import NullGatewayAudit, StrictGatewayAudit
 from .attempt_diagnostics import record_gateway_decision
@@ -108,6 +109,7 @@ class LLMGateway(
         content_retention_policy: Optional[ContentRetentionPolicy] = None,
         clock: Optional[Callable[[], float]] = None,
         sleep: Optional[Callable[[float], Awaitable[None]]] = None,
+        jitter: Optional[Callable[[], float]] = None,
     ) -> None:
         if isinstance(providers, Mapping):
             if not providers:
@@ -198,6 +200,7 @@ class LLMGateway(
         self._clock = clock or time.time
         self.last_execution_audit_error = ""
         self._sleep = sleep or asyncio.sleep
+        self._jitter = jitter or random.random
         self.context = context or GatewayContext(
             request_id=f"llm-{uuid.uuid4().hex}",
             budget=TaskBudget(),
@@ -1146,6 +1149,10 @@ class LLMGateway(
         if isinstance(provider, RetryingProvider):
             return 1 + max(0, provider.retry_policy.max_retries)
         return 1
+
+    def _jittered_retry_delay(self, cap_seconds: float) -> float:
+        """Apply full jitter to the exponential retry cap."""
+        return full_jitter_delay(cap_seconds, self._jitter())
 
     def _max_attempts_for(self, provider: str) -> int:
         return self._provider_attempt_limits.get(provider, 1)

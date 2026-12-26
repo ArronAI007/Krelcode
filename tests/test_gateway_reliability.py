@@ -270,6 +270,7 @@ def test_rate_limit_retries_same_target_within_deadline() -> None:
         max_attempts_per_target=2,
         retry_base_delay_seconds=0.2,
         sleep=fake_sleep,
+        jitter=lambda: 1.0,
         metrics=metrics,
     )
     budget = LLMCallBudget(
@@ -449,3 +450,36 @@ def test_health_removal_is_recorded_separately_from_fallback() -> None:
     assert metrics.attempts[0].execution_uncertain is True
     assert metrics.recovery_events[0].execution_uncertain is True
     assert metrics.recovery_events[1].committed is False
+
+
+def test_gateway_retry_uses_full_jitter_and_respects_retry_after() -> None:
+    primary = ReliabilityProvider(
+        "primary",
+        errors=[LLMHTTPError(
+            429, "slow down", headers={"retry-after": "0.02"})],
+    )
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    metrics = InMemoryGatewayMetrics()
+    gateway = LLMGateway(
+        {"primary": primary},
+        max_attempts_per_target=2,
+        retry_base_delay_seconds=0.2,
+        sleep=fake_sleep,
+        jitter=lambda: 0.25,
+        metrics=metrics,
+    )
+    budget = LLMCallBudget(
+        call_id="call-jitter",
+        deadline_at=time.time() + 30,
+        attempts_remaining=3,
+    )
+
+    asyncio.run(_drain(gateway, _context(budget=budget)))
+
+    assert primary.calls == 2
+    assert delays == [0.05]
+    assert metrics.attempts[0].recovery_action == "retry_same_target"

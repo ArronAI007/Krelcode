@@ -71,7 +71,7 @@ def test_retry_uses_retry_after_when_larger_than_backoff():
     err = LLMHTTPError(429, "x", headers={"retry-after": "7"})
     inner = FlakyProvider([err, None])
     provider = RetryingProvider(inner, RetryPolicy(max_retries=2, base_delay=1.0),
-                                sleep=fake_sleep)
+                                sleep=fake_sleep, jitter=lambda: 1.0)
     asyncio.run(collect(provider, [Message.user("q")]))
     assert delays == [7.0]          # 服务器指定 7s > 退避 1s → 用 7s
 
@@ -85,7 +85,7 @@ def test_retry_keeps_backoff_when_retry_after_smaller():
     err = LLMHTTPError(429, "x", headers={"retry-after": "0.2"})
     inner = FlakyProvider([err, None])
     provider = RetryingProvider(inner, RetryPolicy(max_retries=2, base_delay=1.0),
-                                sleep=fake_sleep)
+                                sleep=fake_sleep, jitter=lambda: 1.0)
     asyncio.run(collect(provider, [Message.user("q")]))
     assert delays == [1.0]          # max(退避 1.0, retry-after 0.2)
 
@@ -112,7 +112,7 @@ def test_retry_after_absent_falls_back_to_backoff():
 
     inner = FlakyProvider([LLMHTTPError(500, "x"), None])
     provider = RetryingProvider(inner, RetryPolicy(max_retries=2, base_delay=1.0),
-                                sleep=fake_sleep)
+                                sleep=fake_sleep, jitter=lambda: 1.0)
     asyncio.run(collect(provider, [Message.user("q")]))
     assert delays == [1.0]
 
@@ -167,3 +167,21 @@ def test_generation_default_empty_no_payload_pollution():
     payload = json.loads(provider.build_request([Message.user("q")], None)["body"])
     assert set(payload) == {
         "model", "messages", "stream", "stream_options"}
+
+
+def test_retry_after_still_overrides_jittered_backoff():
+    delays = []
+
+    async def fake_sleep(d):
+        delays.append(d)
+
+    err = LLMHTTPError(429, "x", headers={"retry-after": "2"})
+    inner = FlakyProvider([err, None])
+    provider = RetryingProvider(
+        inner,
+        RetryPolicy(max_retries=1, base_delay=10.0),
+        sleep=fake_sleep,
+        jitter=lambda: 0.1,
+    )
+    asyncio.run(collect(provider, [Message.user("q")]))
+    assert delays == [2.0]

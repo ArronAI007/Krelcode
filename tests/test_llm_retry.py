@@ -8,7 +8,12 @@ from krelcode.core.errors import ConfigError, LLMError, LLMHTTPError
 from krelcode.core.messages import Message
 from krelcode.llm.base import StreamFinished, TextDelta, collect
 from krelcode.llm.providers.mock import MockProvider
-from krelcode.llm.retry import RetryPolicy, RetryingProvider, is_retryable
+from krelcode.llm.retry import (
+    RetryPolicy,
+    RetryingProvider,
+    full_jitter_delay,
+    is_retryable,
+)
 
 
 class FlakyProvider:
@@ -48,14 +53,18 @@ class EmitThenFailProvider:
         raise LLMHTTPError(500, "stream broken", "mid")
 
 
-def make_retry(inner, max_retries=3, delays=None):
+def make_retry(inner, max_retries=3, delays=None, jitter=None):
     recorded = []
 
     async def fake_sleep(d):
         recorded.append(d)
 
-    provider = RetryingProvider(inner, RetryPolicy(max_retries=max_retries),
-                                sleep=fake_sleep)
+    provider = RetryingProvider(
+        inner,
+        RetryPolicy(max_retries=max_retries),
+        sleep=fake_sleep,
+        jitter=jitter or (lambda: 1.0),
+    )
     return provider, recorded
 
 
@@ -143,6 +152,7 @@ def test_on_retry_callback_invoked():
     provider = RetryingProvider(
         inner, RetryPolicy(max_retries=2),
         sleep=lambda d: asyncio.sleep(0),
+        jitter=lambda: 1.0,
         on_retry=lambda attempt, delay, err: seen.append((attempt, delay, type(err).__name__)))
     asyncio.run(collect(provider, [Message.user("x")]))
     assert seen == [(1, 1.0, "LLMHTTPError")]
@@ -167,3 +177,20 @@ def test_app_retries_flag_and_wrapping(monkeypatch):
 
     args_mock = parser.parse_args(["--mock"])
     assert isinstance(build_llm(args_mock, {}), MockProvider)  # mock 不包装
+
+
+def test_full_jitter_scales_and_clamps_backoff_cap():
+    assert full_jitter_delay(8.0, 0.5) == 4.0
+    assert full_jitter_delay(8.0, 0.0) == 0.0
+    assert full_jitter_delay(8.0, 2.0) == 8.0
+    assert full_jitter_delay(8.0, -1.0) == 0.0
+    assert full_jitter_delay(0.0, 0.5) == 0.0
+
+
+def test_retry_applies_full_jitter_to_exponential_backoff():
+    inner = FlakyProvider([http(429), http(503), None])
+    provider, delays = make_retry(
+        inner, max_retries=2, jitter=lambda: 0.25)
+    finished = asyncio.run(collect(provider, [Message.user("x")]))
+    assert finished.message.content == "ok"
+    assert delays == [0.25, 0.5]

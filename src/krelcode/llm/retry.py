@@ -5,13 +5,15 @@
 - 不重试：401/403/400 等确定性错误、ConfigError（非 LLMError 家族）
 - **已开始产出事件后绝不重试**：TextDelta 已被消费，重放会造成重复输出；
   好在 HTTP 层错误（最常见的瞬态故障）都发生在首个事件之前
-- 指数退避：base_delay * backoff^attempt；sleep 可注入（测试零等待）
+- 指数退避 + full jitter：cap = base_delay * backoff^attempt，实际延迟为
+  cap * U(0, 1)（随机源可注入，测试可零随机）；sleep 可注入（测试零等待）
 - 被 LLMGateway 纳管时会剥离该包装，由 Gateway 统一持有重试预算
 """
 
 from __future__ import annotations
 
 import asyncio
+import random
 from dataclasses import dataclass
 from typing import AsyncIterator, Awaitable, Callable, Optional, Sequence, cast
 
@@ -28,6 +30,13 @@ RETRYABLE_STATUSES = frozenset({408, 409, 425, 429})
 RETRY_AFTER_HARD_CAP = 120.0
 
 
+def full_jitter_delay(cap_seconds: float, sample: float) -> float:
+    """Full jitter: uniform(0, cap) with an injectable uniform sample in [0, 1]."""
+    cap = max(0.0, float(cap_seconds))
+    fraction = min(1.0, max(0.0, float(sample)))
+    return cap * fraction
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
     max_retries: int = 2      # 额外重试次数（总尝试 = 1 + max_retries）
@@ -38,6 +47,10 @@ class RetryPolicy:
     def delay_for(self, attempt: int) -> float:
         """attempt 从 0 计：第 1 次重试前 delay_for(0)=base，之后指数增长。"""
         return min(self.base_delay * (self.backoff ** attempt), self.max_delay)
+
+    def jittered_delay_for(self, attempt: int, sample: float) -> float:
+        """Apply full jitter to the exponential cap for one retry attempt."""
+        return full_jitter_delay(self.delay_for(attempt), sample)
 
 
 def is_retryable(error: BaseException) -> bool:
@@ -53,11 +66,13 @@ class RetryingProvider:
         policy: Optional[RetryPolicy] = None,
         sleep: Optional[Callable[[float], Awaitable[None]]] = None,
         on_retry: Optional[Callable[[int, float, BaseException], None]] = None,
+        jitter: Optional[Callable[[], float]] = None,
     ) -> None:
         self._inner = inner
         self._policy = policy or RetryPolicy()
         self._sleep = sleep or asyncio.sleep
         self._on_retry = on_retry
+        self._jitter = jitter or random.random
         self.retry_count = 0  # 进程内累计（观测/测试用）
         # These are immutable provider identity values in practice. Keep them
         # as writable protocol attributes so immutable/retry providers share the
@@ -173,7 +188,8 @@ class RetryingProvider:
                 )
                 if not retryable:
                     raise
-                delay = self._policy.delay_for(attempt)
+                delay = self._policy.jittered_delay_for(
+                    attempt, self._jitter())
                 retry_after = getattr(e, "retry_after", None)
                 if retry_after is not None:
                     if retry_after > RETRY_AFTER_HARD_CAP:
