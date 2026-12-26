@@ -41,7 +41,6 @@ max_unlisted_lines = 800
 "agent/prompt/prompt_authoring.py" = 888
 "agent/prompt/prompt_plan.py" = 852
 "agent/context/working_context.py" = 863
-"agent/turn/entry/loop.py" = 786
 "enterprise/auth.py" = 814
 "llm/base.py" = 891
 "safety/sandbox.py" = 822
@@ -74,4 +73,4 @@ contract_modules = 188
 # pi 式三支柱边界债务：agent 核心对具体 coding 工具/安全包的 import 计数（只降不升）。
 # 目标：agent loop 只依赖 contracts/core/llm 端口，coding 实现由 bootstrap 注入。
 agent_tools_imports = 13
-agent_safety_imports = 2
+agent_safety_imports = 0

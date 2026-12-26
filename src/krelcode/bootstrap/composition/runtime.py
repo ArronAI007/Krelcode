@@ -48,6 +48,7 @@ from krelcode.agent.turn.assemble.runtime_services import (
 from krelcode.contracts.service_ports import PrincipalPort
 from krelcode.contracts.tool import Tool, ToolDescriptor, ToolSource
 from krelcode.enterprise.policy import EnterprisePolicy
+from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.extensions import ExtensionRegistry, replace_runtime_extensions
 from krelcode.knowledge import (
     KnowledgeSearchTool,
@@ -478,6 +479,8 @@ async def build_loop(
         media_memory=media_memory,
         external_events=external_event_broker,
         default_task_shape=getattr(args, "task_shape", None),
+        tool_definition_trust=ToolDefinitionTrustStore(
+            layout.tool_definition_trust),
     )
     loop.services.core.progress_config = {
         key: getattr(Settings.from_config(config).runtime, key)

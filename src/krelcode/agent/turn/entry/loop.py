@@ -4,8 +4,6 @@
 - 同批只读 tool_calls 并行、写操作串行，结果按原序回填
 - 卡死检测、重复失败守卫与最大步数守卫
 """
-from pathlib import Path
-from krelcode.core.layout import WorkspaceLayout
 import asyncio
 from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, cast
@@ -28,11 +26,15 @@ from krelcode.contracts.application import ApplicationRequest, ApplicationReques
 from krelcode.contracts.agent import AgentContract
 from krelcode.contracts.loop import Observation, VerificationGap, WaitCondition
 from krelcode.contracts.middleware import LoopMiddlewarePort
+from krelcode.contracts.tool_definition_trust import ToolDefinitionTrustStorePort
 from krelcode.contracts.verification import VerificationLevel, VerifierPort
 from krelcode.agent.context.compression import ContextManager
 from krelcode.agent.context.context_assembler import ContextAssembler
 from krelcode.agent.context.context_source import ContextAssembly
-from krelcode.agent.turn.assemble.dependencies import AgentDependencies
+from krelcode.agent.turn.assemble.dependencies import (
+    AgentDependencies,
+    InMemoryToolDefinitionTrustStore,
+)
 from krelcode.agent.context.context_cache_ledger import ContextCacheLedger
 from krelcode.agent.turn.assemble.contract_gate import validate_agent_contract_inputs
 from krelcode.agent.turn.tool.direct_tool import execute_direct_tool
@@ -43,7 +45,6 @@ from krelcode.agent.turn.replay.middleware import LoopMiddlewarePipeline
 from krelcode.agent.turn.replay.middleware_commit import MiddlewareHostMixin
 from krelcode.agent.turn.replay.loop_control import before_tool_execution, bind_loop_state, enter_waiting, record_observation, record_turn_error, record_verification_gaps, resume_waiting
 from krelcode.agent.turn.assemble.capability_lock import build_task_capability_lock
-from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.assemble.planning import PlanControlPolicy, apply_default_task_shape
 from krelcode.agent.prompt.prompt_assembler import PromptAssembler
 from krelcode.agent.turn.assemble.reminders import ReminderCatalog, ReminderSelection
@@ -161,6 +162,7 @@ class AgentLoop(
             AcceptanceEvidenceProjectionPort
         ] = None,
         default_task_shape: Optional[str] = None,
+        tool_definition_trust: Optional[ToolDefinitionTrustStorePort] = None,
     ) -> None:
         if external_events is not None:
             tool_context = replace(
@@ -283,11 +285,11 @@ class AgentLoop(
             repeat_failure_limit=self.repeat_failure_limit,
             max_steps=self.max_steps,
             token_budget=self.token_budget,
+            tool_definition_trust=tool_definition_trust,
         )
         if self.dependencies.tool_definition_trust is None:
-            self.dependencies.tool_definition_trust = ToolDefinitionTrustStore(
-                _layout(self.tool_context.workspace_root).tool_definition_trust
-            )
+            self.dependencies.tool_definition_trust = (
+                InMemoryToolDefinitionTrustStore())
         self.context_coordinator = ContextTurnCoordinator(
             cast(ContextTurnHostPort, self), self.dependencies)
         self.tool_executor = ToolBatchExecutor(
@@ -781,6 +783,3 @@ class AgentLoop(
     def set_llm(self, llm: LLMProvider) -> None:
         """Replace the provider through an explicit runtime-owned mutation."""
         self.llm = llm
-
-def _layout(root: Path) -> WorkspaceLayout:
-    return WorkspaceLayout.for_workspace(root)

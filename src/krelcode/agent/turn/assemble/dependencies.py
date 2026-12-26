@@ -8,6 +8,7 @@ resource (for example the provider after model configuration changes).
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable, Mapping, Optional
@@ -26,7 +27,6 @@ from krelcode.contracts.tool_execution import ExecutionRuntimePort
 from krelcode.contracts.artifact import ArtifactStorePort
 from krelcode.llm.base import LLMProvider
 from krelcode.contracts.approvals import ApprovalPolicy
-from krelcode.safety.tool_definition_trust import ToolDefinitionTrustStore
 from krelcode.agent.turn.assemble.runtime_ports import (
     ContextCheckpointStorePort,
     ContextAssemblerPort,
@@ -37,6 +37,15 @@ from krelcode.agent.turn.assemble.runtime_ports import (
     WorkingContextPort,
 )
 from krelcode.agent.turn.assemble.runtime_services import MediaMemoryServicePort
+
+
+from krelcode.contracts.tool_definition_trust import (
+    ToolDefinitionIdentity,
+    ToolDefinitionTrustDecision,
+    ToolDefinitionTrustRecord,
+    ToolDefinitionTrustStatus,
+    ToolDefinitionTrustStorePort,
+)
 
 
 @dataclass
@@ -76,11 +85,115 @@ class AgentDependencies:
     compaction_rehydration_policy: CompactionRehydrationPolicy = field(
         default_factory=CompactionRehydrationPolicy)
     context_policy: ContextPolicy = field(default_factory=ContextPolicy)
-    tool_definition_trust: Optional[ToolDefinitionTrustStore] = None
+    tool_definition_trust: Optional[ToolDefinitionTrustStorePort] = None
 
     @property
     def workspace_root(self) -> Path:
         return self.tool_context.workspace_root
 
 
-__all__ = ["AgentDependencies"]
+
+
+class InMemoryToolDefinitionTrustStore:
+    """Process-local trust store used when composition injects no durable one."""
+
+    def __init__(self, *, auto_trust_first_seen: bool = True) -> None:
+        self.auto_trust_first_seen = bool(auto_trust_first_seen)
+        self._records: dict[str, ToolDefinitionTrustRecord] = {}
+
+    def evaluate(
+        self,
+        identity: ToolDefinitionIdentity,
+    ) -> ToolDefinitionTrustDecision:
+        record = self._records.get(identity.key)
+        if record is None:
+            if self.auto_trust_first_seen:
+                record = ToolDefinitionTrustRecord(
+                    identity=identity,
+                    approved_at=time.time(),
+                    approved_by="trust-on-first-use",
+                )
+                self._records[identity.key] = record
+                return ToolDefinitionTrustDecision(
+                    identity=identity,
+                    status=ToolDefinitionTrustStatus.BASELINE,
+                    approved_fingerprint=identity.fingerprint,
+                    reason="tool definition baseline recorded",
+                    approved_at=record.approved_at,
+                    approved_by=record.approved_by,
+                )
+            return ToolDefinitionTrustDecision(
+                identity=identity,
+                status=ToolDefinitionTrustStatus.NEW,
+                requires_reauthorization=True,
+                reason="new external tool definition requires approval",
+            )
+        if record.revoked:
+            return ToolDefinitionTrustDecision(
+                identity=identity,
+                status=ToolDefinitionTrustStatus.REVOKED,
+                requires_reauthorization=True,
+                approved_fingerprint=record.identity.fingerprint,
+                reason="tool definition trust was revoked",
+                approved_at=record.approved_at,
+                approved_by=record.approved_by,
+            )
+        if record.identity.fingerprint != identity.fingerprint:
+            return ToolDefinitionTrustDecision(
+                identity=identity,
+                status=ToolDefinitionTrustStatus.CHANGED,
+                requires_reauthorization=True,
+                approved_fingerprint=record.identity.fingerprint,
+                reason="tool description, schema or implementation changed",
+                approved_at=record.approved_at,
+                approved_by=record.approved_by,
+            )
+        return ToolDefinitionTrustDecision(
+            identity=identity,
+            status=ToolDefinitionTrustStatus.TRUSTED,
+            approved_fingerprint=identity.fingerprint,
+            reason="tool definition fingerprint matches approval",
+            approved_at=record.approved_at,
+            approved_by=record.approved_by,
+        )
+
+    def approve(
+        self,
+        identity: ToolDefinitionIdentity,
+        *,
+        approved_by: str,
+        metadata: Mapping[str, object] | None = None,
+    ) -> ToolDefinitionTrustRecord:
+        record = ToolDefinitionTrustRecord(
+            identity=identity,
+            approved_at=time.time(),
+            approved_by=approved_by or "explicit-approval",
+            metadata=metadata or {},
+        )
+        self._records[identity.key] = record
+        return record
+
+    def revoke(self, identity: ToolDefinitionIdentity) -> bool:
+        current = self._records.get(identity.key)
+        if current is None:
+            return False
+        self._records[identity.key] = ToolDefinitionTrustRecord(
+            identity=current.identity,
+            approved_at=current.approved_at,
+            approved_by=current.approved_by,
+            revoked=True,
+            metadata=current.metadata,
+        )
+        return True
+
+    def records(self) -> tuple[ToolDefinitionTrustRecord, ...]:
+        return tuple(sorted(
+            self._records.values(),
+            key=lambda item: item.identity.key,
+        ))
+
+
+__all__ = [
+    "AgentDependencies",
+    "InMemoryToolDefinitionTrustStore",
+]

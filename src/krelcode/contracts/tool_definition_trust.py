@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, Protocol
 
 from .tool import SideEffectKind, ToolDescriptor
 
@@ -240,11 +240,32 @@ def _canonical(value: object) -> str:
         default=str,
     )
 
+class ToolDefinitionTrustStorePort(Protocol):
+    """Port used by the agent loop for tool-definition drift checks."""
+
+    def evaluate(
+        self,
+        identity: ToolDefinitionIdentity,
+    ) -> ToolDefinitionTrustDecision: ...
+
+    def approve(
+        self,
+        identity: ToolDefinitionIdentity,
+        *,
+        approved_by: str,
+        metadata: Mapping[str, object] | None = None,
+    ) -> ToolDefinitionTrustRecord: ...
+
+    def revoke(self, identity: ToolDefinitionIdentity) -> bool: ...
+
+    def records(self) -> tuple[ToolDefinitionTrustRecord, ...]: ...
+
 
 __all__ = [
     "ToolDefinitionIdentity",
     "ToolDefinitionTrustDecision",
     "ToolDefinitionTrustRecord",
     "ToolDefinitionTrustStatus",
+    "ToolDefinitionTrustStorePort",
     "tool_definition_identity",
 ]
