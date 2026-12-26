@@ -171,3 +171,27 @@ def test_checked_in_baseline_declares_complexity_ratchet():
     assert "[complexity]" in baseline_text
     for key in ("modules =", "packages =", "contract_modules ="):
         assert key in baseline_text, key
+
+
+def test_pillar_edge_budget_cannot_increase():
+    previous = {"pillar_edges": {
+        "agent_tools_imports": 24, "agent_safety_imports": 24}}
+    current = {"pillar_edges": {
+        "agent_tools_imports": 25, "agent_safety_imports": 24}}
+    assert ratchet.pillar_edge_violations(previous, current) == [
+        "pillar_edges.agent_tools_imports 从 24 提高到 25"]
+
+
+def test_pillar_edge_budget_may_shrink():
+    previous = {"pillar_edges": {
+        "agent_tools_imports": 24, "agent_safety_imports": 24}}
+    current = {"pillar_edges": {
+        "agent_tools_imports": 20, "agent_safety_imports": 18}}
+    assert ratchet.pillar_edge_violations(previous, current) == []
+
+
+def test_ratchet_violations_includes_pillar_edges():
+    previous = {"pillar_edges": {"agent_tools_imports": 24}}
+    current = {"pillar_edges": {"agent_tools_imports": 30}}
+    violations = ratchet.ratchet_violations(previous, current)
+    assert any("pillar_edges.agent_tools_imports" in item for item in violations)

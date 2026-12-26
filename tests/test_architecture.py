@@ -1131,3 +1131,54 @@ def test_production_complexity_stays_within_baseline() -> None:
         "生产模块/包/契约数量超过复杂度棘轮基线（只降不升）："
         f"{violations}。新增能力先合并或删除旧模块，而不是继续加文件；"
         "确需新增时必须走架构评审并在提交说明中解释。")
+
+
+# ---------------------------------------------------------------------------
+# Pi-style pillar boundary ratchet
+# ---------------------------------------------------------------------------
+
+def _pillar_import_counts() -> dict[str, int]:
+    root = ROOT / "agent"
+    counts = {"agent_tools_imports": 0, "agent_safety_imports": 0}
+    for path in root.rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        package = ".".join(
+            path.relative_to(ROOT.parent).with_suffix("").parts[:-1])
+        for node in ast.walk(tree):
+            targets: list[str] = []
+            if isinstance(node, ast.ImportFrom):
+                if node.level:
+                    base = package.split(".")
+                    base = (
+                        base[: len(base) - (node.level - 1)]
+                        if node.level > 1 else base)
+                    if node.module:
+                        base += node.module.split(".")
+                    targets.append(".".join(base))
+                else:
+                    targets.append(node.module or "")
+            elif isinstance(node, ast.Import):
+                targets.extend(alias.name for alias in node.names)
+            for target in targets:
+                if target.startswith("krelcode.tools"):
+                    counts["agent_tools_imports"] += 1
+                elif target.startswith("krelcode.safety"):
+                    counts["agent_safety_imports"] += 1
+    return counts
+
+
+def test_agent_core_concrete_pillar_imports_only_shrink() -> None:
+    """agent 核心对 tools/safety 的 legacy import 只降不升（pi-agent-core 边界）。"""
+    limits = architecture_baseline().get("pillar_edges", {})
+    assert isinstance(limits, dict), "baseline.toml 缺少 [pillar_edges]"
+    counts = _pillar_import_counts()
+    violations = {
+        key: {"current": value, "limit": int(limits.get(key, 0))}
+        for key, value in counts.items()
+        if value > int(limits.get(key, 0))
+    }
+    assert not violations, (
+        "agent 核心直接依赖了更多具体 coding 包（应先抽 contracts 端口，"
+        f"由 bootstrap 注入）: {violations}")

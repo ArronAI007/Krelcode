@@ -86,6 +86,31 @@ def complexity_violations(
     return violations
 
 
+def _pillar_edges_budget(value: Mapping[str, Any]) -> dict[str, int]:
+    section = value.get("pillar_edges", {})
+    if not isinstance(section, dict):
+        raise RatchetError("pillar_edges 必须是 TOML table")
+    return {
+        str(key): int(limit) for key, limit in section.items()
+        if isinstance(limit, (int, float))
+    }
+
+
+def pillar_edge_violations(
+    previous: Mapping[str, Any],
+    current: Mapping[str, Any],
+) -> list[str]:
+    """agent 核心到 tools/safety 的 legacy import 计数只允许下降。"""
+    prev = _pillar_edges_budget(previous)
+    curr = _pillar_edges_budget(current)
+    violations: list[str] = []
+    for key, value in curr.items():
+        old = prev.get(key)
+        if old is not None and value > old:
+            violations.append(f"pillar_edges.{key} 从 {old} 提高到 {value}")
+    return violations
+
+
 def ratchet_violations(
     previous: Mapping[str, Any],
     current: Mapping[str, Any],
@@ -110,6 +135,7 @@ def ratchet_violations(
             violations.append(
                 f"新基线文件 {path} 的上限 {limit} 超过默认值 {current_default}")
     violations.extend(complexity_violations(previous, current))
+    violations.extend(pillar_edge_violations(previous, current))
     return violations
 
 
